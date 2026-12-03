@@ -964,8 +964,12 @@ app.MapTasselliAuditExport(options =>
   `AddTasselliAccessChain`), or mapping throws at startup naming the missing
   call.
 - The step-up is mandatory. `RequireStepUp` is applied to the routes, mapping
-  throws without it, and every request fails unless its endpoint carries an
-  assurance requirement, so a convention that adds none cannot open the routes.
+  throws without it, and every request fails unless the Tasselli assurance
+  wrapper enforced a requirement on it (`IAssuranceVerifiedFeature`, set only
+  after the requirement was met). A convention that adds none, or that only
+  declares an `IAssuranceRequirementMetadata` of another type, cannot open the
+  routes. Export sets no minimum level: use at least `MultiFactor` within 5
+  minutes, as above.
 - The inspector recorded is the registered `IAuditActorSource` when it names a
   user. With `AddTasselliAuditSessionActor`, an export made in an impersonation
   session names the staff member present as the actor and the impersonated
@@ -1085,13 +1089,17 @@ builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.AddPolicy("audit-read", http => RateLimitPartition.GetFixedWindowLimiter(
-        http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "",
+        http.User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? http.Connection.RemoteIpAddress?.ToString() ?? "",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
     options.AddPolicy("audit-reveal", http => RateLimitPartition.GetFixedWindowLimiter(
-        http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "",
+        http.User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? http.Connection.RemoteIpAddress?.ToString() ?? "",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(10) }));
 });
 
+// After UseAuthentication, so the policies see the signed-in subject;
+// without one they fall back to the client IP.
 app.UseRateLimiter();
 app.MapTasselliAuditEntries(options =>
 {
@@ -1131,7 +1139,13 @@ app.MapTasselliAuditEntries(options =>
   another query answers 400. Errors use the Tasselli result envelope: 400 for
   an invalid partition, query or cursor, 403 without a permission or the
   reveal right, 404 when the port answers null, the database is unknown or
-  the id belongs to another partition, 429 from the rate limiter. Every
+  the id belongs to another partition, 429 from the rate limiter, 503
+  `Audit.RecordUnavailable` when a reveal or recorded view cannot be recorded.
+  On the reveal routes the step-up adds 401
+  `Authentication.ReauthenticationRequired` or
+  `Authentication.StepUpRequired` without a fresh enough authentication, 400
+  `Authentication.InvalidProof` for a stale, spent or insufficient proof and
+  409 `Impersonation.ActorRefused`. Every
   response the routes and the step-up write is `Cache-Control: no-store`; the
   rate limiter writes its 429 itself, so set the header in its
   `OnRejected` if you need it there.
@@ -1163,10 +1177,17 @@ most 20 entries a page (the default limit there).
   that one request, or an open session elevation window, which serves several
   pages while it lasts. Set `allowElevation: true` for the window to count; a
   host that wants one proof per reveal sets no elevation lifetime.
-- The floor is enforced: every assurance requirement on a reveal endpoint
-  must be at least `MultiFactor` within `RevealMaximumAge` (5 minutes by
-  default, at most 15). Mapping throws otherwise, and each request checks again,
-  so a convention added later that lowers the requirement fails the request.
+- The floor is enforced: every assurance requirement declared on a reveal
+  endpoint must be at least `MultiFactor` within `RevealMaximumAge` (5 minutes
+  by default, at most 15), or mapping throws. Each request then checks what the
+  Tasselli assurance wrapper enforced (`IAssuranceVerifiedFeature`), so a
+  convention added later that lowers the requirement, or a requirement type
+  nothing enforces, fails the request.
+- A header proof is spent once the step-up admits the request, before the
+  route runs: a reveal the route then refuses (400 for the query, 403
+  `Audit.RevealDenied`, 404, 503) has used it, and the next attempt needs a new
+  proof or an elevation window. A missing permission refuses before the proof
+  is read and leaves it unspent.
 - Impersonation sessions are refused (409 `Impersonation.ActorRefused`), also
   when the step-up convention allows impersonation.
 - `Audit.Revealed` is written in `Access:<partition>` through every
@@ -1197,8 +1218,21 @@ Generate a consumer migration after the upgrade. It adds the index
 `(ChainId, RecordedUtcTicks)` with `(ChainId, RecordedUtcTicks, Id)` on
 `audit_entries`, and widens `Format` of `authentication_audit_inspection` from
 16 to 80 characters, enough for `reveal:` and 64 hex characters. No hashed
-content changes. On large PostgreSQL tables, edit the generated migration to
-build the indexes concurrently.
+content changes.
+
+- PostgreSQL: to build the indexes without blocking writes on a large table,
+  create them concurrently in a migration of their own (Npgsql's
+  `IsCreatedConcurrently()`, or `migrationBuilder.Sql(..., suppressTransaction:
+  true)`). `CREATE INDEX CONCURRENTLY` cannot run inside a transaction; check
+  the generated migration before you apply it. Not verified in Tasselli's
+  tests.
+- SQL Server: replacing `(ChainId, RecordedUtcTicks)` rebuilds an index on
+  `audit_entries` and blocks writes to it while it runs; `ONLINE = ON` needs
+  Enterprise edition or Azure SQL. Plan a window on large tables.
+- Until the `Format` column is widened, PostgreSQL and SQL Server reject the
+  71-character `reveal:` and `view:` values, so every reveal, and every read
+  with `RecordViews`, answers 503 and shows nothing. Apply the identity
+  database migration before mapping the routes.
 
 ## Verify an export
 

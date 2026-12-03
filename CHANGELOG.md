@@ -318,6 +318,15 @@
   `(ChainId, RecordedUtcTicks, Id)`; `Format` of
   `authentication_audit_inspection` widens from 16 to 80 characters. No hashed
   content changes.
+- Behavior change for audit export and verify: a request now passes only when
+  the Tasselli assurance wrapper enforced a requirement on it. The new request
+  feature `IAssuranceVerifiedFeature` (in
+  `Tasselli.Application.Security.StrongAuthentication`) carries the folded
+  requirement and is set only after `RequireTasselliAssurance` admitted the
+  request. A host whose `RequireStepUp` convention only declared an
+  `IAssuranceRequirementMetadata` of its own type used to pass and now fails
+  every request; use `RequireTasselliAssurance`. The audit reveal routes check
+  the same feature against their `MultiFactor` floor.
 
 ## 0.31.0 (2026-12-02)
 

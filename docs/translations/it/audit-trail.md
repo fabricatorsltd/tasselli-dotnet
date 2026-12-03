@@ -1028,8 +1028,12 @@ app.MapTasselliAuditExport(options =>
   all'avvio indicando la chiamata mancante.
 - Lo step-up è obbligatorio. `RequireStepUp` viene applicato alle route, la
   mappatura lancia un'eccezione senza di esso e ogni richiesta fallisce se il
-  suo endpoint non porta un requisito di assurance, quindi una convenzione che
-  non ne aggiunge nessuno non può aprire le route.
+  wrapper di assurance di Tasselli non vi ha imposto un requisito
+  (`IAssuranceVerifiedFeature`, impostato solo dopo che il requisito è stato
+  soddisfatto). Una convenzione che non ne aggiunge nessuno, o che dichiara
+  soltanto un `IAssuranceRequirementMetadata` di un altro tipo, non può aprire
+  le route. L'export non fissa un livello minimo: usa almeno `MultiFactor`
+  entro 5 minuti, come sopra.
 - L'ispettore registrato è l'`IAuditActorSource` registrato quando indica un
   utente. Con `AddTasselliAuditSessionActor`, un export fatto in una sessione
   di impersonificazione indica come attore il membro dello staff presente e
@@ -1157,13 +1161,17 @@ builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.AddPolicy("audit-read", http => RateLimitPartition.GetFixedWindowLimiter(
-        http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "",
+        http.User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? http.Connection.RemoteIpAddress?.ToString() ?? "",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
     options.AddPolicy("audit-reveal", http => RateLimitPartition.GetFixedWindowLimiter(
-        http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "",
+        http.User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? http.Connection.RemoteIpAddress?.ToString() ?? "",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(10) }));
 });
 
+// After UseAuthentication, so the policies see the signed-in subject;
+// without one they fall back to the client IP.
 app.UseRateLimiter();
 app.MapTasselliAuditEntries(options =>
 {
@@ -1205,7 +1213,14 @@ app.MapTasselliAuditEntries(options =>
   envelope di Tasselli: 400 per una partizione, una query o un cursore non
   validi, 403 senza un permesso o il diritto di rivelazione, 404 quando la
   porta risponde null, il database è sconosciuto o l'id appartiene a un'altra
-  partizione, 429 dal rate limiter. Ogni risposta scritta dalle route e dallo
+  partizione, 429 dal rate limiter, 503 `Audit.RecordUnavailable` quando una
+  rivelazione o una consultazione registrata non si può registrare. Sulle
+  route di rivelazione lo step-up aggiunge 401
+  `Authentication.ReauthenticationRequired` o
+  `Authentication.StepUpRequired` senza un'autenticazione abbastanza recente,
+  400 `Authentication.InvalidProof` per una prova scaduta, già usata o
+  insufficiente e 409 `Impersonation.ActorRefused`. Ogni risposta scritta
+  dalle route e dallo
   step-up è `Cache-Control: no-store`; il rate limiter scrive da sé il suo 429,
   quindi imposta l'header nel suo `OnRejected` se ti serve anche lì.
 - `order=recorded` (predefinito) mette prima le voci più recenti per
@@ -1238,11 +1253,19 @@ serve al massimo 20 voci per pagina (il limite predefinito in quel caso).
   aperta, che serve più pagine finché dura. Imposta `allowElevation: true`
   perché la finestra conti; un host che vuole una prova per ogni rivelazione
   non imposta una durata di elevazione.
-- La soglia è imposta: ogni requisito di assurance su un endpoint di
-  rivelazione deve essere almeno `MultiFactor` entro `RevealMaximumAge` (5
-  minuti per impostazione predefinita, al massimo 15). Altrimenti la mappatura
-  lancia un'eccezione, e ogni richiesta verifica di nuovo, quindi una
-  convenzione aggiunta dopo che abbassa il requisito fa fallire la richiesta.
+- La soglia è imposta: ogni requisito di assurance dichiarato su un endpoint
+  di rivelazione deve essere almeno `MultiFactor` entro `RevealMaximumAge` (5
+  minuti per impostazione predefinita, al massimo 15), altrimenti la mappatura
+  lancia un'eccezione. Ogni richiesta verifica poi cosa ha imposto il wrapper
+  di assurance di Tasselli (`IAssuranceVerifiedFeature`), quindi una
+  convenzione aggiunta dopo che abbassa il requisito, o un tipo di requisito
+  che nessuno impone, fa fallire la richiesta.
+- Una prova nell'header viene consumata appena lo step-up ammette la
+  richiesta, prima che giri la route: una rivelazione che la route poi rifiuta
+  (400 per la query, 403 `Audit.RevealDenied`, 404, 503) l'ha già usata, e il
+  tentativo successivo richiede una nuova prova o una finestra di elevazione.
+  Un permesso mancante rifiuta prima che la prova venga letta e la lascia
+  intatta.
 - Le sessioni di impersonificazione vengono rifiutate (409
   `Impersonation.ActorRefused`), anche quando la convenzione di step-up ammette
   l'impersonificazione.
@@ -1275,8 +1298,23 @@ Genera una migrazione del consumer dopo l'aggiornamento. Aggiunge l'indice
 `(ChainId, RecordedUtcTicks)` con `(ChainId, RecordedUtcTicks, Id)` su
 `audit_entries`, e allarga `Format` di `authentication_audit_inspection` da 16
 a 80 caratteri, abbastanza per `reveal:` e 64 caratteri esadecimali. Nessun
-contenuto sottoposto a hash cambia. Sulle tabelle PostgreSQL grandi, modifica
-la migrazione generata per costruire gli indici in modo concorrente.
+contenuto sottoposto a hash cambia.
+
+- PostgreSQL: per costruire gli indici senza bloccare le scritture su una
+  tabella grande, creali in modo concorrente in una migrazione a parte
+  (`IsCreatedConcurrently()` di Npgsql, oppure `migrationBuilder.Sql(...,
+  suppressTransaction: true)`). `CREATE INDEX CONCURRENTLY` non può girare
+  dentro una transazione; controlla la migrazione generata prima di
+  applicarla. Non verificato nei test di Tasselli.
+- SQL Server: sostituire `(ChainId, RecordedUtcTicks)` ricostruisce un indice
+  su `audit_entries` e blocca le scritture finché è in corso; `ONLINE = ON`
+  richiede l'edizione Enterprise o Azure SQL. Pianifica una finestra sulle
+  tabelle grandi.
+- Finché la colonna `Format` non è allargata, PostgreSQL e SQL Server
+  rifiutano i valori `reveal:` e `view:` di 71 caratteri, quindi ogni
+  rivelazione, e ogni lettura con `RecordViews`, risponde 503 e non mostra
+  nulla. Applica la migrazione del database delle identità prima di mappare le
+  route.
 
 ## Verificare un'esportazione
 
