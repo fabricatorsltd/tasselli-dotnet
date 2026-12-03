@@ -1138,6 +1138,144 @@ con `@<cifre>` senza un database; una riga di ispezione scritta a mano prima
 della 0.32 la cui colonna della chain termina con `@<cifre>` ora si legge come
 riferita a un database, produce un hash diverso e risulta manomessa.
 
+## Leggere il registro delle modifiche
+
+`AddTasselliAuditEntryReader<TContext>()` registra `IAuditEntryReader`, che
+pagina le voci della chain Records di una partizione, e
+`MapTasselliAuditEntries` lo espone via HTTP. `AuditPayload.Read(payload,
+payloadVersion)` analizza un payload memorizzato di formato 1 o 2: i campi
+Protected ed Excluded tornano con la loro modalità di cattura e senza valori,
+quelli generati dallo store contrassegnati, i suggerimenti così come scritti;
+tutto il resto fallisce con `Audit.InvalidValue`.
+
+```csharp
+builder.Services.AddTasselliAssurance();
+builder.Services.AddTasselliAuditEntryReader<AppDbContext>();
+builder.Services.AddScoped<IAuditReadAccess, CompanyAuditReaders>();
+builder.Services.AddTasselliAuditInspectionRecorder<IdentityDbContext>();
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("audit-read", http => RateLimitPartition.GetFixedWindowLimiter(
+        http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
+    options.AddPolicy("audit-reveal", http => RateLimitPartition.GetFixedWindowLimiter(
+        http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(10) }));
+});
+
+app.UseRateLimiter();
+app.MapTasselliAuditEntries(options =>
+{
+    options.ReadPermission = "audit.read";
+    options.RevealPermission = "audit.reveal";
+    options.ReadRateLimitPolicy = "audit-read";
+    options.RevealRateLimitPolicy = "audit-reveal";
+    options.RequireStepUp = routes =>
+        routes.RequireTasselliAssurance(
+            AuthenticationAssurance.MultiFactor,
+            TimeSpan.FromMinutes(5),
+            allowElevation: true
+        );
+});
+```
+
+| Route | Richiede |
+| --- | --- |
+| `GET /audit/records/entries?partition=` | `ReadPermission`, un lettore da `IAuditReadAccess`, `ReadRateLimitPolicy` |
+| `GET /audit/records/entries/{id}?partition=` | lo stesso |
+| `GET /audit/records/entries/reveal?partition=` e `GET /audit/records/entries/{id}/reveal?partition=` | quanto sopra più `RevealPermission`, il `MayReveal` del lettore, lo step-up e `RevealRateLimitPolicy` |
+
+- Servono entrambi i permessi, entrambe le policy di rate limiting,
+  `RequireStepUp`, `IAuditReadAccess`, un `IAuditInspectionRecorder` e un
+  `ISecretProtector`, altrimenti la mappatura lancia un'eccezione all'avvio
+  indicando cosa manca.
+- `IAuditReadAccess.ResolveReaderAsync(principal, partition, ...)` decide per
+  partizione chi legge adesso; null risponde 404, quindi una partizione che il
+  chiamante non può leggere sembra una che non esiste. Anche il permission
+  binder vede la partizione nella query, come per l'export. Un lettore con il
+  permesso può paginare tutta la storia in chiaro di un'azienda; i valori
+  protetti escono solo tramite la rivelazione o l'export.
+- L'elenco accetta `entityType` (esatto, oppure un prefisso che termina con
+  `.` come `sales.`), `entityKey` (il testo dell'array JSON memorizzato, con
+  un `entityType` esatto), `action` (`created`, `modified`, `deleted`,
+  `annotated`), `fromUtc` (incluso), `toUtc` (escluso), `order`, `limit` (da 1
+  a 100, predefinito 50) e `cursor`. Un cursore appartiene alla query che lo
+  ha restituito; un'altra query risponde 400. Gli errori usano il result
+  envelope di Tasselli: 400 per una partizione, una query o un cursore non
+  validi, 403 senza un permesso o il diritto di rivelazione, 404 quando la
+  porta risponde null, il database è sconosciuto o l'id appartiene a un'altra
+  partizione, 429 dal rate limiter. Ogni risposta è `Cache-Control: no-store`.
+- `order=recorded` (predefinito) mette prima le voci più recenti per
+  `RecordedUtc`, l'orologio dell'applicazione al `SaveChanges`, preso prima del
+  commit. Una transazione che esegue il commit in ritardo può finire dietro un
+  cursore già restituito, e questo ordine può differire da quello della chain.
+  `order=sequence` elenca solo le voci sigillate, prima la sequenza più alta:
+  completo e stabile, in ritardo del tempo di sigillatura. Ogni elemento dice se
+  è sigillato e la sua sequenza. Una pagina è una vista, non una prova: per
+  quella servono export e verifica.
+- Ogni campo porta `key`, `capture` (`plain`, `protected`, `excluded`), `old`
+  e `new` per i valori in chiaro, `format`, `ref`, `oldLabel` e `newLabel`
+  quando scritti, e `storeGenerated`. Un elemento il cui payload memorizzato
+  non si analizza porta `fieldsError: "invalid"` al posto di `fields`.
+- Con un database per tenant il lettore segue la regola dell'export: con
+  `PrefixedPartitionsOnly` il prefisso `s{Index}.` della partizione indica il
+  database, aperto come principal dell'applicazione; una partizione senza
+  prefisso o un indice sconosciuto risponde 404. Ogni query filtra su
+  `Records:{partition}`, quindi un id dell'azienda B chiesto sotto l'azienda A
+  risponde 404 anche nello stesso database.
+
+### Rivelare i valori protetti
+
+Una rivelazione aggiunge `revealed: { "old", "new" }` a ogni campo protetto,
+oppure `revealError: "unavailable"` quando un valore non si può decifrare, e
+serve al massimo 20 voci per pagina (il limite predefinito in quel caso).
+
+- Lo step-up deve essere recente: una prova nell'header di step-up, riscattata
+  per quella sola richiesta, oppure una finestra di elevazione della sessione
+  aperta, che serve più pagine finché dura. Imposta `allowElevation: true`
+  perché la finestra conti; un host che vuole una prova per ogni rivelazione
+  non imposta una durata di elevazione.
+- La soglia è imposta: ogni requisito di assurance su un endpoint di
+  rivelazione deve essere almeno `MultiFactor` entro `RevealMaximumAge` (5
+  minuti per impostazione predefinita, al massimo 15). Altrimenti la mappatura
+  lancia un'eccezione, e ogni richiesta verifica di nuovo, quindi una
+  convenzione aggiunta dopo che abbassa il requisito fa fallire la richiesta.
+- Le sessioni di impersonificazione vengono rifiutate (409
+  `Impersonation.ActorRefused`), anche quando la convenzione di step-up ammette
+  l'impersonificazione.
+- `Audit.Revealed` viene scritto in `Access:<partition>` tramite ogni
+  `IAuditInspectionRecorder` prima che venga scritto qualsiasi valore. Porta
+  `Records:<partition>`, la sequenza sigillata più bassa e più alta della
+  pagina (0 e 0 quando nessuna è sigillata), `Format` = `reveal:` seguito da
+  `AuditEntryQuery.Hash()` (lo SHA-256 di partizione, filtri, ordine, cursore e
+  limite), `IncludesProtectedValues` e la persona presente. Per le voci non
+  sigillate l'evento indica la query, non le voci. Una registrazione fallita
+  risponde 503 `Audit.RecordUnavailable` e non rivela nulla.
+- `RevealRateLimitPolicy` è separata da quella delle letture; 30 richieste ogni
+  10 minuti per soggetto è un punto di partenza ragionevole.
+
+### Registrare le consultazioni
+
+`RecordViews = true` scrive `Audit.Viewed` per ogni elenco e lettura singola,
+con `Format` = `view:` seguito dall'hash della query e senza valori protetti;
+anche qui una registrazione fallita risponde 503. È disattivato per
+impostazione predefinita perché `Access:<partition>` non ha retention in
+Tasselli: una riga per ogni pagina consultata lo farebbe crescere senza limite
+e lo riempirebbe di rumore di consultazione, che i log delle richieste coprono
+già. Rivelazioni, export, verifiche e ritiri vengono sempre registrati, e la
+chain di accesso cresce con loro.
+
+### Migrazione
+
+Genera una migrazione del consumer dopo l'aggiornamento. Aggiunge l'indice
+`(ChainId, EntityType, EntityKey, RecordedUtcTicks, Id)` e sostituisce
+`(ChainId, RecordedUtcTicks)` con `(ChainId, RecordedUtcTicks, Id)` su
+`audit_entries`, e allarga `Format` di `authentication_audit_inspection` da 16
+a 80 caratteri, abbastanza per `reveal:` e 64 caratteri esadecimali. Nessun
+contenuto sottoposto a hash cambia. Sulle tabelle PostgreSQL grandi, modifica
+la migrazione generata per costruire gli indici in modo concorrente.
+
 ## Verificare un'esportazione
 
 `tasselli-audit` verifica un export JSON Lines su qualsiasi macchina, senza

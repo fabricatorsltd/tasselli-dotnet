@@ -1067,6 +1067,137 @@ recorder refuses a chain id that does not parse, so no new row can end in
 whose chain column ends in `@<digits>` now reads as naming a database,
 re-hashes differently and reports as tampered.
 
+## Read the change log
+
+`AddTasselliAuditEntryReader<TContext>()` registers `IAuditEntryReader`, which
+pages the entries of one partition's Records chain, and
+`MapTasselliAuditEntries` maps it over HTTP. `AuditPayload.Read(payload,
+payloadVersion)` parses a stored payload of format 1 or 2: Protected and
+Excluded fields come back with their capture and no values, store-generated
+ones flagged, hints as written; anything else fails with `Audit.InvalidValue`.
+
+```csharp
+builder.Services.AddTasselliAssurance();
+builder.Services.AddTasselliAuditEntryReader<AppDbContext>();
+builder.Services.AddScoped<IAuditReadAccess, CompanyAuditReaders>();
+builder.Services.AddTasselliAuditInspectionRecorder<IdentityDbContext>();
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("audit-read", http => RateLimitPartition.GetFixedWindowLimiter(
+        http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
+    options.AddPolicy("audit-reveal", http => RateLimitPartition.GetFixedWindowLimiter(
+        http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(10) }));
+});
+
+app.UseRateLimiter();
+app.MapTasselliAuditEntries(options =>
+{
+    options.ReadPermission = "audit.read";
+    options.RevealPermission = "audit.reveal";
+    options.ReadRateLimitPolicy = "audit-read";
+    options.RevealRateLimitPolicy = "audit-reveal";
+    options.RequireStepUp = routes =>
+        routes.RequireTasselliAssurance(
+            AuthenticationAssurance.MultiFactor,
+            TimeSpan.FromMinutes(5),
+            allowElevation: true
+        );
+});
+```
+
+| Route | Needs |
+| --- | --- |
+| `GET /audit/records/entries?partition=` | `ReadPermission`, a reader from `IAuditReadAccess`, `ReadRateLimitPolicy` |
+| `GET /audit/records/entries/{id}?partition=` | the same |
+| `GET /audit/records/entries/reveal?partition=` and `GET /audit/records/entries/{id}/reveal?partition=` | the above plus `RevealPermission`, the reader's `MayReveal`, the step-up and `RevealRateLimitPolicy` |
+
+- Both permissions, both rate limiting policies, `RequireStepUp`,
+  `IAuditReadAccess`, an `IAuditInspectionRecorder` and an `ISecretProtector`
+  are required, or mapping throws at startup naming what is missing.
+- `IAuditReadAccess.ResolveReaderAsync(principal, partition, ...)` decides per
+  partition who reads now; null answers 404, so a partition the caller may
+  not read looks like one that does not exist. The permission binder sees the
+  partition in the query as well, as for export. A reader with the permission
+  can page a company's whole plain history; protected values leave only
+  through reveal or export.
+- The list takes `entityType` (exact, or a prefix ending in `.` such as
+  `sales.`), `entityKey` (the stored JSON array text, with an exact
+  `entityType`), `action` (`created`, `modified`, `deleted`, `annotated`),
+  `fromUtc` (inclusive), `toUtc` (exclusive), `order`, `limit` (1 to 100,
+  default 50) and `cursor`. A cursor belongs to the query that returned it;
+  another query answers 400. Errors use the Tasselli result envelope: 400 for
+  an invalid partition, query or cursor, 403 without a permission or the
+  reveal right, 404 when the port answers null, the database is unknown or
+  the id belongs to another partition, 429 from the rate limiter. Every answer
+  is `Cache-Control: no-store`.
+- `order=recorded` (default) is newest first by `RecordedUtc`, the application
+  clock at `SaveChanges`, taken before commit. A transaction that commits late
+  can land behind a cursor already returned, and this order can differ from the
+  chain order. `order=sequence` lists sealed entries only, highest sequence
+  first: complete and stable, behind by the seal delay. Every item says whether
+  it is sealed and its sequence. A page is a view, not a proof: export and
+  verify for that.
+- Each field carries `key`, `capture` (`plain`, `protected`, `excluded`),
+  `old` and `new` for plain values, `format`, `ref`, `oldLabel` and
+  `newLabel` when written, and `storeGenerated`. An item whose stored payload
+  does not parse carries `fieldsError: "invalid"` instead of `fields`.
+- With a database per tenant the reader follows the export rule: with
+  `PrefixedPartitionsOnly` the partition's `s{Index}.` prefix names the
+  database, opened as the application principal; an unprefixed partition or
+  an unknown index answers 404. Every query filters on
+  `Records:{partition}`, so an id of company B asked under company A answers
+  404 even in the same database.
+
+### Reveal protected values
+
+A reveal adds `revealed: { "old", "new" }` to each protected field, or
+`revealError: "unavailable"` when a value cannot be decrypted, and serves at
+most 20 entries a page (the default limit there).
+
+- The step-up is a fresh one: a proof in the step-up header, redeemed for
+  that one request, or an open session elevation window, which serves several
+  pages while it lasts. Set `allowElevation: true` for the window to count; a
+  host that wants one proof per reveal sets no elevation lifetime.
+- The floor is enforced: every assurance requirement on a reveal endpoint
+  must be at least `MultiFactor` within `RevealMaximumAge` (5 minutes by
+  default, at most 15). Mapping throws otherwise, and each request checks again,
+  so a convention added later that lowers the requirement fails the request.
+- Impersonation sessions are refused (409 `Impersonation.ActorRefused`), also
+  when the step-up convention allows impersonation.
+- `Audit.Revealed` is written in `Access:<partition>` through every
+  `IAuditInspectionRecorder` before any value is written. It carries
+  `Records:<partition>`, the lowest and highest sealed sequence of the page (0
+  and 0 when none is sealed), `Format` = `reveal:` plus `AuditEntryQuery.Hash()`
+  (the SHA-256 of partition, filters, order, cursor and limit),
+  `IncludesProtectedValues` and the human present. For unsealed entries the
+  event names the query, not the entries. A failed record answers 503
+  `Audit.RecordUnavailable` and reveals nothing.
+- `RevealRateLimitPolicy` is separate from reads; 30 requests per 10 minutes
+  per subject is a reasonable start.
+
+### Record views
+
+`RecordViews = true` writes `Audit.Viewed` for every list and get, with
+`Format` = `view:` plus the query hash and no protected values; a failed record
+answers 503 there too. It is off by default because `Access:<partition>` has
+no retention in Tasselli: one row per page view would grow it without bound
+and fill it with view noise, which your request logs already cover. Reveals,
+exports, verifications and retirements are always recorded, and the access
+chain grows with them.
+
+### Migration
+
+Generate a consumer migration after the upgrade. It adds the index
+`(ChainId, EntityType, EntityKey, RecordedUtcTicks, Id)` and replaces
+`(ChainId, RecordedUtcTicks)` with `(ChainId, RecordedUtcTicks, Id)` on
+`audit_entries`, and widens `Format` of `authentication_audit_inspection` from
+16 to 80 characters, enough for `reveal:` and 64 hex characters. No hashed
+content changes. On large PostgreSQL tables, edit the generated migration to
+build the indexes concurrently.
+
 ## Verify an export
 
 `tasselli-audit` verifies a JSON Lines export on any machine, without the
