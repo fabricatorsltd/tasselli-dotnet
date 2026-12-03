@@ -58,6 +58,8 @@ public sealed class SlugTests
     public void Pathological_input_is_rejected_fast(string unit)
     {
         string value = string.Concat(Enumerable.Repeat(unit, 40_000)) + "!";
+        // Warm the matcher first: a cold first match includes its compilation.
+        _ = Slug.IsValid(value, maxLength: int.MaxValue);
         var watch = Stopwatch.StartNew();
 
         bool valid = Slug.IsValid(value, maxLength: int.MaxValue);
