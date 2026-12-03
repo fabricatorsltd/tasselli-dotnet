@@ -337,8 +337,7 @@ public sealed class AuditRetention : IDisposable
         if (
             await ((IAuditRetirementMapping)source).MapsRetirementsAsync(
                 cancellationToken
-            )
-            != true
+            ) != true
         )
         {
             throw new InvalidOperationException(
@@ -859,7 +858,10 @@ internal sealed class AuditRetirementMappingCheck(
         {
             try
             {
-                if (await source.MapsRetirementsAsync(cancellationToken) is { } maps)
+                if (
+                    await source.MapsRetirementsAsync(cancellationToken) is
+                    { } maps
+                )
                 {
                     return maps;
                 }
@@ -882,7 +884,9 @@ internal sealed class AuditRetirementMappingCheck(
                 TenantDatabaseAccess.Application,
                 cancellationToken
             );
-            return EfRecordsChainSource<DbContext>.MapsRetirements(context.Model);
+            return EfRecordsChainSource<DbContext>.MapsRetirements(
+                context.Model
+            );
         }
         return null;
     }

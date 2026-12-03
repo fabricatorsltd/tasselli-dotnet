@@ -31,12 +31,10 @@ public sealed class AuditRetentionHostTests
     {
         await using var f = new AuditRetentionFixture();
         await f.InitializeAsync();
-        using IHost host = Build(
-            f,
-            services =>
-                services.AddTasselliAuditSealer<RetentionContext>(options =>
-                    options.Signing.Keys = [new("k1", AuditFixture.Pem())]
-                )
+        using IHost host = Build(f, services =>
+            services.AddTasselliAuditSealer<RetentionContext>(options =>
+                options.Signing.Keys = [new("k1", AuditFixture.Pem())]
+            )
         );
 
         InvalidOperationException error =
@@ -51,14 +49,11 @@ public sealed class AuditRetentionHostTests
     {
         await using var f = new AuditRetentionFixture();
         await f.InitializeAsync();
-        using IHost host = Build(
-            f,
-            services =>
-            {
-                services.AddSingleton<IAuditCheckpointSigner>(f.Signer);
-                services.AddTasselliAccessChain<RetentionContext>();
-            }
-        );
+        using IHost host = Build(f, services =>
+        {
+            services.AddSingleton<IAuditCheckpointSigner>(f.Signer);
+            services.AddTasselliAccessChain<RetentionContext>();
+        });
 
         await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync());
     }
@@ -90,7 +85,10 @@ public sealed class AuditRetentionHostTests
             {
                 Keys = [new("r1", AuditFixture.Pem())],
             },
-            Classes = new(StringComparer.Ordinal) { [""] = AuditRetentionFixture.Year },
+            Classes = new(StringComparer.Ordinal)
+            {
+                [""] = AuditRetentionFixture.Year,
+            },
             CheckpointKeys = checkpoint.PublicKeys,
         };
         Assert.True(options.IsValid());

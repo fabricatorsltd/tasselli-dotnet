@@ -298,62 +298,50 @@ public sealed class AuditRetentionGrantsTests
         await Denied(sealer, context =>
             context.Set<AuditSealRecord>().ExecuteDeleteAsync()
         );
-        await Denied(
-            retention,
-            context =>
-                Insert(
-                    context,
-                    new AccessSealRecord
-                    {
-                        AuditId = Guid.NewGuid(),
-                        ChainId = "Access:default",
-                        Sequence = 99,
-                        PreviousHash = new string('a', 64),
-                        ContentHash = new string('a', 64),
-                        ChainHash = new string('a', 64),
-                        Status = AuditSealStatus.Sealed,
-                    }
-                )
-        );
-        await Denied(
-            retention,
-            context =>
-                Insert(
-                    context,
-                    new AuditSealRecord
-                    {
-                        EntryId = Guid.NewGuid(),
-                        ChainId = chain,
-                        Sequence = 99,
-                        PreviousHash = new string('a', 64),
-                        ContentHash = new string('a', 64),
-                        ChainHash = new string('a', 64),
-                        Status = AuditSealStatus.Sealed,
-                    }
-                )
-        );
+        await Denied(retention, context => Insert(
+                context,
+                new AccessSealRecord
+                {
+                    AuditId = Guid.NewGuid(),
+                    ChainId = "Access:default",
+                    Sequence = 99,
+                    PreviousHash = new string('a', 64),
+                    ContentHash = new string('a', 64),
+                    ChainHash = new string('a', 64),
+                    Status = AuditSealStatus.Sealed,
+                }
+            ));
+        await Denied(retention, context => Insert(
+                context,
+                new AuditSealRecord
+                {
+                    EntryId = Guid.NewGuid(),
+                    ChainId = chain,
+                    Sequence = 99,
+                    PreviousHash = new string('a', 64),
+                    ContentHash = new string('a', 64),
+                    ChainHash = new string('a', 64),
+                    Status = AuditSealStatus.Sealed,
+                }
+            ));
         await Denied(retention, context =>
             context.Set<AuditRetirementRecord>().ExecuteDeleteAsync()
         );
         foreach (RoleFactory writer in new[] { app, sealer })
         {
-            await Denied(
-                writer,
-                context =>
-                    Insert(
-                        context,
-                        new AuditRetirementRecord
-                        {
-                            Id = Guid.NewGuid(),
-                            ChainId = chain,
-                            ThroughSequence = 5,
-                            ThroughChainHash = new string('a', 64),
-                            KeyId = "r1",
-                            Algorithm = "ES256",
-                            Signature = "x",
-                        }
-                    )
-            );
+            await Denied(writer, context => Insert(
+                    context,
+                    new AuditRetirementRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        ChainId = chain,
+                        ThroughSequence = 5,
+                        ThroughChainHash = new string('a', 64),
+                        KeyId = "r1",
+                        Algorithm = "ES256",
+                        Signature = "x",
+                    }
+                ));
         }
     }
 
