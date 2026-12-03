@@ -386,11 +386,17 @@ le chiamate a `BeginPartition` nello stesso rilascio.
 
 Un host senza un `ITenantDatabaseRouter` registrato, oppure con
 `AddTasselliSingleTenantDatabase`, è un host con un solo database: non ha
-bisogno del prefisso, mantiene le sue partizioni e non esegue la protezione
-del database, salvo che una partizione della grammatica delle aziende che
-nomina un indice diverso da 0 (`s1.c-acme`) fallisce con
-`Audit.InvalidPartition`, così un host con un database per tenant che ha
-dimenticato di registrare il suo router fallisce alla prima scrittura.
+bisogno del prefisso, mantiene le sue partizioni senza prefisso e non esegue la
+protezione del database, con due eccezioni che falliscono con
+`Audit.InvalidPartition`. Una partizione della grammatica delle aziende che
+nomina un indice diverso da 0 (`s1.c-acme`) fallisce, così un host con un
+database per tenant che ha dimenticato di registrare il suo router fallisce
+alla prima scrittura. Fallisce anche una partizione che inizia con il prefisso
+ma non rispetta la grammatica delle aziende (`s1.archive`, `s0.legacy`): nomina
+un database senza nominare un'azienda, e la retention non sa collocarla.
+Rinomina una partizione del genere con un nome senza prefisso o con
+`s0.c-{companyKey}`; le chain già scritte con quel nome restano leggibili e
+verificabili, e la retention registra un avviso per esse a ogni passaggio.
 
 ### Sigillare un database per tenant
 
@@ -2398,7 +2404,10 @@ modifica di schema per te. Procedi con questi passi in ordine:
    di un tipo tuo passava e ora fa fallire ogni richiesta.
 4. Un host con un solo database non cambia altro. `AddTasselliAuditSealer`
    continua a funzionare, senza router o con quello integrato. Una partizione di
-   azienda che nomina un indice diverso da 0 viene rifiutata.
+   azienda che nomina un indice diverso da 0 viene rifiutata, e così una
+   partizione con prefisso fuori dalla grammatica delle aziende (`s1.legacy`):
+   rinominala nello stesso rilascio, con un nome senza prefisso o con
+   `s0.c-{companyKey}`.
 5. Un host con un database per tenant: prima esporta ogni partizione con prefisso
    che non segue la grammatica delle aziende (`s1.legacy`, per esempio). Fallo
    sulla 0.32.0 prima di registrare un tuo router o di impostare l'opt-in: fino

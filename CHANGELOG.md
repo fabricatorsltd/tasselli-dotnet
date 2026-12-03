@@ -146,8 +146,9 @@
   `Audit.InvalidPartition` and nothing is added; unprefixed partitions,
   `default` included, are refused from the first deploy, with no setting that
   admits them. Single-database hosts (no router, or the built-in one without
-  that opt-in) keep their partitions and run no guard, but refuse a company
-  partition of another index. Upgrade note: the tenant sealer treats a pre-0.32
+  that opt-in) keep their unprefixed partitions and run no database guard, but
+  refuse a company partition of another index and a prefixed partition outside
+  the company grammar. Upgrade note: the tenant sealer treats a pre-0.32
   chain named like `s<n>.x` (prefixed, outside the company grammar) as foreign
   and never seals it; rename such partitions before adopting the tenant sealer.
   `IAuditCapturePolicy` decides per partition and entity type whether an entry
@@ -325,6 +326,14 @@
   `(ChainId, RecordedUtcTicks, Id)`; `Format` of
   `authentication_audit_inspection` widens from 16 to 80 characters. No hashed
   content changes.
+- Behavior change for single-database hosts: an audit record write (the
+  `Records` stream) to a partition that starts with `s{digits}.` but breaks
+  the company grammar (`s1.archive`, `s0.legacy`) now fails with
+  `Audit.InvalidPartition` and its business change rolls back. Retention
+  cannot place such a chain, so its entries would be kept past every retention
+  period. Rename the partition (an unprefixed name, or `s0.c-{companyKey}`) in
+  the same deploy. Chains already written stay readable, exportable and
+  verifiable, and retention still logs a warning for them on every pass.
 - Behavior change for audit export and verify: a request now passes only when
   the Tasselli assurance wrapper enforced a requirement on it. The new request
   feature `IAssuranceVerifiedFeature` (in

@@ -358,10 +358,15 @@ business change rolls back. Change the partition resolution or the
 
 A host without a registered `ITenantDatabaseRouter`, or with
 `AddTasselliSingleTenantDatabase`, is a single-database host: it needs no
-prefix, keeps its partitions and runs no database guard, except that a
-partition of the company grammar naming an index other than 0 (`s1.c-acme`)
-fails with `Audit.InvalidPartition`, so a host with a database per tenant that
-forgot to register its router fails on its first write.
+prefix, keeps its unprefixed partitions and runs no database guard, with two
+exceptions that fail with `Audit.InvalidPartition`. A partition of the company
+grammar naming an index other than 0 (`s1.c-acme`) fails, so a host with a
+database per tenant that forgot to register its router fails on its first
+write. A partition that starts with the prefix but breaks the company grammar
+(`s1.archive`, `s0.legacy`) fails too: it names a database without naming a
+company, and retention cannot place it. Rename such a partition to an
+unprefixed name or to `s0.c-{companyKey}`; chains already written under it stay
+readable and verifiable, and retention logs a warning for them on every pass.
 
 ### Seal a database per tenant
 
@@ -2265,7 +2270,9 @@ steps in order:
    type used to pass and now fails every request.
 4. A host with one database changes nothing else. `AddTasselliAuditSealer`
    keeps working, with no router or with the built-in one. A company partition
-   that names an index other than 0 is refused.
+   that names an index other than 0 is refused, and so is a prefixed partition
+   outside the company grammar (`s1.legacy`): rename it in the same deploy, to
+   an unprefixed name or to `s0.c-{companyKey}`.
 5. A host with a database per tenant: first export every prefixed partition
    that does not follow the company grammar (`s1.legacy`, for example). Do it
    on 0.32.0 before you register a router of your own or set the opt-in: until

@@ -165,10 +165,11 @@
   altrimenti `Audit.InvalidPartition` e non viene aggiunto nulla; le partizioni
   senza prefisso, `default` compresa, sono rifiutate dal primo rilascio, senza
   impostazioni che le ammettano. Gli host con un solo database (nessun router, o
-  quello incluso senza quella scelta) mantengono le loro partizioni e non
-  eseguono la protezione, ma rifiutano una partizione di azienda di un altro
-  indice. Nota di aggiornamento: il sealer dei tenant tratta una chain
-  precedente alla 0.32 con un nome come `s<n>.x` (con prefisso, fuori dalla
+  quello incluso senza quella scelta) mantengono le loro partizioni senza
+  prefisso e non eseguono la protezione del database, ma rifiutano una
+  partizione di azienda di un altro indice e una partizione con prefisso fuori
+  dalla grammatica delle aziende. Nota di aggiornamento: il sealer dei tenant
+  tratta una chain precedente alla 0.32 con un nome come `s<n>.x` (con prefisso, fuori dalla
   grammatica delle aziende) come estranea e non la sigilla mai; rinomina queste
   partizioni prima di adottare il sealer dei tenant. `IAuditCapturePolicy`
   decide per partizione e tipo di
@@ -364,6 +365,16 @@
   RecordedUtcTicks)` diventa `(ChainId, RecordedUtcTicks, Id)`; `Format` di
   `authentication_audit_inspection` passa da 16 a 80 caratteri. Nessun
   contenuto sottoposto a hash cambia.
+- Cambio di comportamento per gli host con un solo database: una scrittura di
+  record di audit (lo stream `Records`) in una partizione che inizia con
+  `s{cifre}.` ma non rispetta la grammatica delle aziende (`s1.archive`,
+  `s0.legacy`) ora fallisce con `Audit.InvalidPartition` e la sua modifica di
+  business viene annullata. La retention non sa collocare una chain del
+  genere, quindi le sue voci verrebbero conservate oltre ogni periodo di
+  retention. Rinomina la partizione (un nome senza prefisso, oppure
+  `s0.c-{companyKey}`) nello stesso rilascio. Le chain già scritte restano
+  leggibili, esportabili e verificabili, e la retention continua a registrare
+  un avviso per esse a ogni passaggio.
 - Cambio di comportamento per export e verifica dell'audit: una richiesta ora
   passa solo quando il wrapper di assurance di Tasselli vi ha imposto un
   requisito. La nuova feature di richiesta `IAssuranceVerifiedFeature` (in
