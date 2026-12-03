@@ -406,6 +406,7 @@ internal sealed class SubjectErasureRun(
         CancellationToken cancellationToken
     )
     {
+        scope = scope with { EventAt = preflight.EventAt };
         foreach (SubjectErasureStage stage in Ordered)
         {
             if (stage == SubjectErasureStage.Legacy && !products)
@@ -474,15 +475,24 @@ internal sealed class SubjectErasureRun(
                 scope.AccountKey,
                 cancellationToken
             );
-        SubjectErasureStatus status = _reports.Any(report =>
-            report.Outcome
-                is SubjectErasureOutcome.Failed
-                    or SubjectErasureOutcome.Partial
-            || report.Pending > 0
-            || report.Unreadable > 0
-        )
-            ? SubjectErasureStatus.Incomplete
-            : SubjectErasureStatus.Completed;
+        // The longest delay any store asks for. A run that still owes a
+        // rerun, or after which the account row exists again, is not
+        // finished: a host that stops on Completed must not stop here.
+        TimeSpan? rerunAfter = _reports
+            .Where(report => report.RerunAfter > TimeSpan.Zero)
+            .Max(report => report.RerunAfter);
+        SubjectErasureStatus status =
+            recreated
+            || rerunAfter is not null
+            || _reports.Any(report =>
+                report.Outcome
+                    is SubjectErasureOutcome.Failed
+                        or SubjectErasureOutcome.Partial
+                || report.Pending > 0
+                || report.Unreadable > 0
+            )
+                ? SubjectErasureStatus.Incomplete
+                : SubjectErasureStatus.Completed;
         Count(status);
         return new(
             scope.ErasureId,
@@ -494,6 +504,7 @@ internal sealed class SubjectErasureRun(
         {
             EventWritten = eventWritten,
             AccountRecreated = recreated,
+            RerunAfter = rerunAfter,
         };
     }
 

@@ -23,6 +23,10 @@ internal sealed record SubjectErasureScope(
     public ImmutableArray<string> PreviewTexts { get; init; } = [];
     public Guid? LegacyTokenUserId { get; init; }
 
+    // When this erasure's event was written by an earlier run with the
+    // same ErasureId; null on the first run.
+    public DateTimeOffset? EventAt { get; init; }
+
     // The validated request product participants receive; null for a
     // legacy erasure, which runs no product participant.
     public SubjectErasureRequest? Request { get; init; }

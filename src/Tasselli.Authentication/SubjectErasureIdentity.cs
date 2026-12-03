@@ -12,7 +12,8 @@ internal interface ISubjectErasureIdentity
     // Read only. Conflict: authentication_audit holds a row with
     // Id = ErasureId that is not this erasure's event. EventAccountKey is
     // the subject key when audit rows already hold it, else null. Kept
-    // counts the subject's audit rows.
+    // counts the subject's audit rows. EventAt is when this erasure's own
+    // event was written, null before the first run that wrote it.
     Task<SubjectErasurePreflight> PreflightAsync(
         SubjectErasureScope scope,
         CancellationToken cancellationToken
@@ -48,6 +49,8 @@ internal sealed record SubjectErasurePreflight(
     int Kept
 )
 {
+    public DateTimeOffset? EventAt { get; init; }
+
     public override string ToString() => "[subject erasure preflight]";
 }
 

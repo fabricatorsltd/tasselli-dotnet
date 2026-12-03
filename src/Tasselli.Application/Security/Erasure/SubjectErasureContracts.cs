@@ -134,10 +134,10 @@ public interface ISubjectErasureParticipant
 /// <summary>How an erasure run ended.</summary>
 public enum SubjectErasureStatus
 {
-    /// <summary>Every store finished.</summary>
+    /// <summary>Every store finished, no rerun is owed and the account row is gone.</summary>
     Completed = 1,
 
-    /// <summary>A store failed, rows were in flight or unreadable; retry with the same ErasureId.</summary>
+    /// <summary>A store failed or was partial, rows were in flight or unreadable, a rerun is owed (RerunAfter) or the account row exists again; run again with the same ErasureId.</summary>
     Incomplete = 2,
 
     /// <summary>Nothing was touched: an invalid request or a gate that did not confirm.</summary>
@@ -172,8 +172,11 @@ public sealed record SubjectErasureReport(
     /// <summary>False on a retry whose event already exists, and on a refusal.</summary>
     public bool EventWritten { get; init; }
 
-    /// <summary>True when the account row exists again after the identity stage.</summary>
+    /// <summary>True when the account row exists again after the identity stage; the run is then Incomplete.</summary>
     public bool AccountRecreated { get; init; }
+
+    /// <summary>Run the erasure again with the same ErasureId after this delay: the longest RerunAfter of any store. A rerun after the delay returns null.</summary>
+    public TimeSpan? RerunAfter { get; init; }
 
     /// <summary>Refused runs only: Erasure.InvalidRequest, Erasure.NotConfirmed or Erasure.NotLegacy.</summary>
     public string? ErrorCode { get; init; }

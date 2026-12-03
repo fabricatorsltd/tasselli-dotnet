@@ -38,6 +38,10 @@ public static class DetectionErasureRegistration
 // still queued in memory on any node are written after this stage; the
 // report asks for a rerun with the same ErasureId after FlushInterval
 // (plus the longest node clock skew, which the guide asks the host to add).
+// The delay counts from the erasure event: a rerun once FlushInterval has
+// passed since the event asks for nothing more, so a host that obeys
+// RerunAfter converges; an earlier rerun (a batch slice, an impatient
+// retry) asks for the time left.
 internal sealed class EfDetectionErasure<TContext>(
     EfSecuritySignalEraser<TContext> eraser,
     IOptions<DetectionOptions> options
@@ -55,7 +59,7 @@ internal sealed class EfDetectionErasure<TContext>(
         CancellationToken cancellationToken
     )
     {
-        TimeSpan rerun = options.Value.FlushInterval;
+        TimeSpan? rerun = RerunAfter(scope, options.Value.FlushInterval);
         SignalErasureCounts counts;
         try
         {
@@ -94,6 +98,19 @@ internal sealed class EfDetectionErasure<TContext>(
     }
 
     public override string ToString() => "[detection erasure]";
+
+    private static TimeSpan? RerunAfter(
+        SubjectErasureScope scope,
+        TimeSpan flush
+    )
+    {
+        if (scope.EventAt is not { } written)
+        {
+            return flush;
+        }
+        TimeSpan left = written + flush - scope.Now;
+        return left > TimeSpan.Zero ? left : null;
+    }
 
     private static SubjectErasureStoreReport Failed(string store) =>
         new(Name, store, SubjectErasureOutcome.Failed)

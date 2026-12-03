@@ -58,6 +58,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 row.EventCode,
                 row.AuthorityHash,
                 row.AccountKey,
+                row.OccurredUtcTicks,
             })
             .FirstOrDefaultAsync(cancellationToken);
         bool conflict =
@@ -68,7 +69,16 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     == AuthenticationRules.Hash(scope.Authority)
                 && existing.AccountKey == eventKey
             );
-        return new(conflict, eventKey, kept);
+        return new(conflict, eventKey, kept)
+        {
+            EventAt =
+                existing is null || conflict
+                    ? null
+                    : new DateTimeOffset(
+                        existing.OccurredUtcTicks,
+                        TimeSpan.Zero
+                    ),
+        };
     }
 
     internal async Task<bool> ErasureAccountExistsAsync(
