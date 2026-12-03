@@ -668,7 +668,8 @@
         "type": "Project",
         "dependencies": {
           "Tasselli.Application": "[0.31.0, )",
-          "Tasselli.Kernel.AspNetCore": "[0.31.0, )"
+          "Tasselli.Kernel.AspNetCore": "[0.31.0, )",
+          "Tasselli.Realtime.SignalR": "[0.31.0, )"
         }
       },
       "tasselli.observability": {

@@ -501,7 +501,7 @@ public sealed class NotificationHttpTests
     }
 
     // Names the caller from X-Reader, as FakeAccess keys its readers.
-    private sealed class ReaderAuthentication(
+    internal sealed class ReaderAuthentication(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
         ILoggerFactory logger,
         UrlEncoder encoder

@@ -1,0 +1,345 @@
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Channels;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Notifications;
+using Tasselli.Infrastructure.Notifications;
+using Tasselli.Notifications.AspNetCore;
+using static Tasselli.Integrations.Tests.NotificationStoreFixture;
+
+namespace Tasselli.Integrations.Tests;
+
+// The notification hub of NT 9.7 and 10.1: Watch joins the hashed groups,
+// leaves the previous ones, is rate limited, and its refusals reach the .NET
+// client and the JSON hub protocol as sent with detailed errors off.
+public sealed class NotificationHubTests
+{
+    private const string Route = "/hubs/notifications";
+
+    [Fact]
+    public void GroupNamesAndSubjectKeysArePinned()
+    {
+        Assert.Equal(
+            "tasselli-inbox:3afaf96d5216a5677dee75185ec688e05ed2574be0914378caab685b5ef0e068",
+            InboxRealtimeGroups.Name(
+                "app",
+                "a/1",
+                InboxAudienceKind.Group,
+                "team"
+            )
+        );
+        Assert.Equal(
+            "e9d9395b73c2f0fcf7e4b0bafced0adc9735b6f2e4419637619fc350529c4cdf",
+            InboxRealtimeGroups.SubjectKey(Subject(1))
+        );
+        Assert.NotEqual(
+            InboxRealtimeGroups.Name(
+                "app",
+                "a/1",
+                InboxAudienceKind.Group,
+                "k"
+            ),
+            InboxRealtimeGroups.Name(
+                "app",
+                "a/1",
+                InboxAudienceKind.Subject,
+                "k"
+            )
+        );
+    }
+
+    [Fact]
+    public async Task TheSubjectKeyIsTheAudienceKeyTheStoreKeeps()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        await fixture.PublishAsync(Publication("a/1", "first"));
+        await using DbContext context = fixture.Open(0);
+        Assert.Equal(
+            InboxRealtimeGroups.SubjectKey(Subject(1)),
+            (await context.Set<NotificationRecord>().SingleAsync()).AudienceKey
+        );
+    }
+
+    [Fact]
+    public async Task WatchJoinsTheHashedGroupsLeavesThePreviousOnesAndIsRateLimited()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        fixture.Access.Reader(
+            "ada",
+            "a/1",
+            Subject(1),
+            null,
+            new InboxGroup("team", fixture.Clock.Now)
+        );
+        fixture.Access.Reader("ada", "b/2", Subject(1));
+        await using WebApplication app = await StartAsync(fixture);
+        IHubContext<TasselliNotificationHub> hub =
+            app.Services.GetRequiredService<
+                IHubContext<TasselliNotificationHub>
+            >();
+        string subject = InboxRealtimeGroups.SubjectKey(Subject(1));
+        string a = InboxRealtimeGroups.Name(
+            "app",
+            "a/1",
+            InboxAudienceKind.Subject,
+            subject
+        );
+        string account = InboxRealtimeGroups.Name(
+            "app",
+            NotificationKeys.AccountScope,
+            InboxAudienceKind.Subject,
+            subject
+        );
+        string team = InboxRealtimeGroups.Name(
+            "app",
+            "a/1",
+            InboxAudienceKind.Group,
+            "team"
+        );
+        string b = InboxRealtimeGroups.Name(
+            "app",
+            "b/2",
+            InboxAudienceKind.Subject,
+            subject
+        );
+        await using HubConnection connection = Connect(app, "ada");
+        var notices = Channel.CreateUnbounded<long>();
+        connection.On<JsonElement>("inbox", notice =>
+            notices.Writer.TryWrite(notice.GetProperty("v").GetInt64())
+        );
+        await connection.StartAsync();
+
+        // Nothing is joined before Watch.
+        await SendAsync(hub, a, 0);
+        await connection.InvokeAsync("Watch", "a/1");
+        await SendAsync(hub, b, 1);
+        await SendAsync(hub, a, 2);
+        await SendAsync(hub, account, 3);
+        await SendAsync(hub, team, 4);
+        Assert.Equal(2, await NextAsync(notices));
+        Assert.Equal(3, await NextAsync(notices));
+        Assert.Equal(4, await NextAsync(notices));
+
+        // A second Watch within two seconds is refused and leaves the groups.
+        HubException limited = await Assert.ThrowsAsync<HubException>(() =>
+            connection.InvokeAsync("Watch", "b/2")
+        );
+        Assert.EndsWith(
+            NotificationErrors.Unavailable,
+            limited.Message,
+            StringComparison.Ordinal
+        );
+        await SendAsync(hub, a, 5);
+
+        fixture.Clock.Advance(TasselliNotificationHub.WatchInterval);
+        await connection.InvokeAsync("Watch", "b/2");
+        await SendAsync(hub, team, 6);
+        await SendAsync(hub, account, 7);
+        await SendAsync(hub, b, 8);
+        Assert.Equal(7, await NextAsync(notices));
+        Assert.Equal(8, await NextAsync(notices));
+        // The refused Watch never reached the port.
+        Assert.Equal(2, fixture.Access.ReaderCalls);
+    }
+
+    [Fact]
+    public async Task DeniedAndUnavailableReachTheDotNetClientAsSent()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        fixture.Access.Reader("ada", "a/1", Subject(1));
+        await using WebApplication app = await StartAsync(fixture);
+        await using HubConnection connection = Connect(app, "ada");
+        await connection.StartAsync();
+
+        foreach (
+            string scope in new[] { "tasselli:account", "not a scope", "c/3" }
+        )
+        {
+            fixture.Clock.Advance(TasselliNotificationHub.WatchInterval);
+            Assert.Equal(
+                Expected(NotificationErrors.Denied),
+                (
+                    await Assert.ThrowsAsync<HubException>(() =>
+                        connection.InvokeAsync("Watch", scope)
+                    )
+                ).Message
+            );
+        }
+        fixture.Clock.Advance(TasselliNotificationHub.WatchInterval);
+        fixture.Access.ReaderFailure = new InvalidOperationException(
+            "a port detail"
+        );
+        Assert.Equal(
+            Expected(NotificationErrors.Unavailable),
+            (
+                await Assert.ThrowsAsync<HubException>(() =>
+                    connection.InvokeAsync("Watch", "a/1")
+                )
+            ).Message
+        );
+        fixture.Access.ReaderFailure = null;
+        fixture.Access.ReaderHangs = true;
+        fixture.Clock.Advance(TasselliNotificationHub.WatchInterval);
+        Assert.Equal(
+            Expected(NotificationErrors.Unavailable),
+            (
+                await Assert.ThrowsAsync<HubException>(() =>
+                    connection.InvokeAsync("Watch", "a/1")
+                )
+            ).Message
+        );
+        Assert.Equal(HubConnectionState.Connected, connection.State);
+    }
+
+    // What a JSON hub protocol client (the browser library and the kit's
+    // stream) reads: the completion's error string.
+    [Fact]
+    public async Task DeniedAndUnavailableReachTheJsonProtocolAsSent()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        fixture.Access.Reader("ada", "a/1", Subject(1));
+        await using WebApplication app = await StartAsync(fixture);
+        WebSocketClient client = app.GetTestServer().CreateWebSocketClient();
+        client.ConfigureRequest = request =>
+            request.Headers["X-Reader"] = "ada";
+        using WebSocket socket = await client.ConnectAsync(
+            new Uri("ws://localhost" + Route),
+            CancellationToken.None
+        );
+        await WriteAsync(socket, """{"protocol":"json","version":1}""");
+        Assert.Equal("{}", await ReadAsync(socket));
+
+        await WriteAsync(
+            socket,
+            """{"type":1,"invocationId":"1","target":"Watch","arguments":["c/3"]}"""
+        );
+        Assert.Equal(
+            Expected(NotificationErrors.Denied),
+            await CompletionErrorAsync(socket)
+        );
+        await WriteAsync(
+            socket,
+            """{"type":1,"invocationId":"2","target":"Watch","arguments":["a/1"]}"""
+        );
+        Assert.Equal(
+            Expected(NotificationErrors.Unavailable),
+            await CompletionErrorAsync(socket)
+        );
+        fixture.Clock.Advance(TasselliNotificationHub.WatchInterval);
+        await WriteAsync(
+            socket,
+            """{"type":1,"invocationId":"3","target":"Watch","arguments":["a/1"]}"""
+        );
+        Assert.Null(await CompletionErrorAsync(socket));
+    }
+
+    private static string Expected(string code) =>
+        "An unexpected error occurred invoking 'Watch' on the server. HubException: "
+        + code;
+
+    private static async Task<WebApplication> StartAsync(
+        NotificationStoreFixture fixture
+    )
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        fixture.AddServices(builder.Services);
+        builder.Services.AddTasselliNotificationHub();
+        builder
+            .Services.AddAuthentication("reader")
+            .AddScheme<
+                AuthenticationSchemeOptions,
+                NotificationHttpTests.ReaderAuthentication
+            >("reader", null);
+        builder
+            .Services.AddAuthorizationBuilder()
+            .AddPolicy("notifications", policy =>
+                policy.RequireAuthenticatedUser()
+            );
+        WebApplication app = builder.Build();
+        app.UseWebSockets();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapTasselliNotificationHub(Route, "notifications");
+        await app.StartAsync();
+        return app;
+    }
+
+    private static HubConnection Connect(WebApplication app, string reader) =>
+        new HubConnectionBuilder()
+            .WithUrl("http://localhost" + Route, options =>
+            {
+                options.HttpMessageHandlerFactory = _ =>
+                    app.GetTestServer().CreateHandler();
+                options.Transports = HttpTransportType.LongPolling;
+                options.Headers["X-Reader"] = reader;
+            })
+            .Build();
+
+    private static Task SendAsync(
+        IHubContext<TasselliNotificationHub> hub,
+        string group,
+        long v
+    ) => hub.Clients.Group(group).SendAsync("inbox", new { v });
+
+    private static async Task<long> NextAsync(Channel<long> notices) =>
+        await notices
+            .Reader.ReadAsync()
+            .AsTask()
+            .WaitAsync(TimeSpan.FromSeconds(5));
+
+    private static Task WriteAsync(WebSocket socket, string message) =>
+        socket.SendAsync(
+            Encoding.UTF8.GetBytes(message + "\u001e"),
+            WebSocketMessageType.Text,
+            true,
+            CancellationToken.None
+        );
+
+    private static async Task<string> ReadAsync(WebSocket socket)
+    {
+        byte[] buffer = new byte[8192];
+        using var timeout = new CancellationTokenSource(
+            TimeSpan.FromSeconds(10)
+        );
+        var text = new StringBuilder();
+        while (!text.ToString().EndsWith('\u001e'))
+        {
+            WebSocketReceiveResult result = await socket.ReceiveAsync(
+                buffer,
+                timeout.Token
+            );
+            text.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+        }
+        return text.ToString().TrimEnd('\u001e');
+    }
+
+    // Skips pings; null when the invocation completed without an error.
+    private static async Task<string?> CompletionErrorAsync(WebSocket socket)
+    {
+        while (true)
+        {
+            foreach (string frame in (await ReadAsync(socket)).Split('\u001e'))
+            {
+                using var json = JsonDocument.Parse(frame);
+                if (json.RootElement.GetProperty("type").GetInt32() == 3)
+                {
+                    return json.RootElement.TryGetProperty(
+                        "error",
+                        out JsonElement error
+                    )
+                        ? error.GetString()
+                        : null;
+                }
+            }
+        }
+    }
+}

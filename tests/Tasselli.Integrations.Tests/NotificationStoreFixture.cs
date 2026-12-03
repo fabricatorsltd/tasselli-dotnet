@@ -493,23 +493,35 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
         public List<InboxScopeChoice> Scopes { get; } = [];
 
+        // Thrown by ResolveReaderAsync when set.
+        public Exception? ReaderFailure { get; set; }
+
+        // ResolveReaderAsync waits for its token when set.
+        public bool ReaderHangs { get; set; }
+
         public int ReaderCalls { get; private set; }
 
-        public ValueTask<InboxReader?> ResolveReaderAsync(
+        public async ValueTask<InboxReader?> ResolveReaderAsync(
             ClaimsPrincipal principal,
             string scope,
             CancellationToken cancellationToken
         )
         {
             ReaderCalls++;
-            return ValueTask.FromResult(
-                Readers.TryGetValue(
-                    principal.Identity?.Name + "|" + scope,
-                    out InboxReader? reader
-                )
-                    ? reader
-                    : null
-            );
+            if (ReaderFailure is not null)
+            {
+                throw ReaderFailure;
+            }
+            if (ReaderHangs)
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            return Readers.TryGetValue(
+                principal.Identity?.Name + "|" + scope,
+                out InboxReader? reader
+            )
+                ? reader
+                : null;
         }
 
         public ValueTask<InboxGroupPage> ExpandAsync(
