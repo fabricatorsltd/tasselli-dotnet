@@ -1,0 +1,434 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Auditing;
+using Tasselli.Auditing;
+using Tasselli.Auditing.EntityFrameworkCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Tenancy;
+
+namespace Tasselli.Integrations.Tests;
+
+public sealed class AuditTenantExportTests
+{
+    [Fact]
+    public Task ExportAndVerifyReachTenantDatabasesWithoutAContextFactory() =>
+        ReachTenantDatabasesAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresExportAndVerifyReachTenantDatabasesWithoutAContextFactory() =>
+        ReachTenantDatabasesAsync(true);
+
+    [Fact]
+    public async Task OneDatabaseHostsKeepTheirRegisteredSources()
+    {
+        await using var tenant = new AuditFixture();
+        var sources = new AuditChainSources([tenant.Source]);
+        Assert.Same(
+            tenant.Source,
+            await sources.ForChainAsync("Records:default", default)
+        );
+        Assert.Same(
+            tenant.Source,
+            await sources.ForChainAsync("Records:s1.c-acme", default)
+        );
+        Assert.Same(
+            tenant.Source,
+            await sources.ForDatabaseAsync("Records:default", 0, default)
+        );
+        Assert.Null(
+            await sources.ForDatabaseAsync("Records:default", 1, default)
+        );
+        Assert.Null(await sources.ForChainAsync("Access:default", default));
+        Assert.Equal(
+            AuditErrorCodes.InvalidPartition,
+            (
+                await Assert.ThrowsAsync<AuditException>(async () =>
+                    await sources.ForDatabaseAsync(
+                        "Records:s0.c-acme",
+                        0,
+                        default
+                    )
+                )
+            ).Code
+        );
+    }
+
+    [Fact]
+    public Task InspectionRecorderAcceptsRevealViewAndRetireEvents() =>
+        RecordNewInspectionCodesAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresInspectionRecorderAcceptsRevealViewAndRetireEvents() =>
+        RecordNewInspectionCodesAsync(true);
+
+    /// <summary>Writes count batches into partition as a service actor.</summary>
+    internal static async Task AddEntriesAsync(
+        AuditFixture tenant,
+        string partition,
+        int count
+    )
+    {
+        using (
+            tenant.Scope.RunAs(new AuditActor("job-1", AuditActorKind.Service))
+        )
+        {
+            for (int index = 0; index < count; index++)
+            {
+                await using AuditTestContext context = tenant.CreateDbContext();
+                context.Add(
+                    new AuditBatch { Tenant = partition, Name = "B-" + index }
+                );
+                await context.SaveChangesAsync();
+                tenant.Clock.Advance(TimeSpan.FromSeconds(1));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Database 1 holds s1.c-acme (3 entries); database 2 holds the legacy
+    /// default chain (3 entries) and a one-entry copy of s1.c-acme that a
+    /// correct router never reads. Every chain is sealed with signer.
+    /// </summary>
+    internal static async Task<TestTenantRouter> TenantDatabasesAsync(
+        bool postgres,
+        IAuditCheckpointSigner signer
+    )
+    {
+        var router = new TestTenantRouter(postgres);
+        AuditFixture first = router.Tenants[1];
+        AuditFixture second = router.Tenants[2];
+        await first.InitializeAsync();
+        await second.InitializeAsync();
+        await AddEntriesAsync(first, "s1.c-acme", 3);
+        await AddEntriesAsync(second, "default", 3);
+        await AddEntriesAsync(second, "s1.c-acme", 1);
+        foreach (
+            (AuditFixture tenant, string chainId) in new[]
+            {
+                (first, "Records:s1.c-acme"),
+                (second, "Records:default"),
+                (second, "Records:s1.c-acme"),
+            }
+        )
+        {
+            await new AuditChainSealer(
+                tenant.Settings,
+                signer,
+                [],
+                tenant.Clock
+            ).SealAsync(tenant.Source, chainId, "sealer-a", default);
+        }
+        return router;
+    }
+
+    /// <summary>The entries line count and the manifest of a JSON Lines bundle.</summary>
+    internal static (int Entries, JsonElement Manifest) Bundle(byte[] body)
+    {
+        string[] lines = System
+            .Text.Encoding.UTF8.GetString(body)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        int entries = lines.Count(line =>
+            line.StartsWith("{\"type\":\"entry\"", StringComparison.Ordinal)
+        );
+        using var manifest = JsonDocument.Parse(lines[^1]);
+        return (entries, manifest.RootElement.Clone());
+    }
+
+    private static async Task ReachTenantDatabasesAsync(bool postgres)
+    {
+        using var signer = new PemAuditCheckpointSigner(
+            new AuditCheckpointSigningOptions
+            {
+                Keys = [new("k1", AuditFixture.Pem())],
+            }
+        );
+        await using TestTenantRouter router = await TenantDatabasesAsync(
+            postgres,
+            signer
+        );
+        var recorder = new CollectingRecorder();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<ITenantDatabaseRouter>(router);
+        services.AddSingleton<IAuditInspectionRecorder>(recorder);
+        services.AddTasselliAuditExport(options =>
+            options.PublicKeys = [.. signer.PublicKeys]
+        );
+        services.AddTasselliAuditTrail<AuditTestContext>();
+        await using ServiceProvider provider = services.BuildServiceProvider(
+            validateScopes: true
+        );
+
+        // No IDbContextFactory<AuditTestContext>: resolving every source
+        // succeeds, and only using the Records one says why it cannot.
+        Assert.Null(provider.GetService<IDbContextFactory<AuditTestContext>>());
+        IAuditChainSource registered = Assert.Single(
+            provider.GetServices<IAuditChainSource>()
+        );
+        Assert.Contains(
+            "IAuditChainSources",
+            (
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    registered.ReadHeadAsync("Records:s1.c-acme", default)
+                )
+            ).Message
+        );
+
+        IAuditExporter exporter = provider.GetRequiredService<IAuditExporter>();
+        IAuditChainSources sources =
+            provider.GetRequiredService<IAuditChainSources>();
+        AuditChainVerifier verifier =
+            provider.GetRequiredService<AuditChainVerifier>();
+
+        // The prefix names database 1, never the copy in database 2.
+        using (var output = new MemoryStream())
+        {
+            AuditExportResult result = await exporter.ExportAsync(
+                output,
+                new AuditExportRequest(
+                    "Records:s1.c-acme",
+                    AuditExportFormat.JsonLines
+                ),
+                default
+            );
+            Assert.Equal(3, result.Entries);
+            output.Position = 0;
+            Assert.True(
+                (
+                    await verifier.VerifyBundleAsync(output, signer.PublicKeys)
+                ).IsValid
+            );
+        }
+        IAuditChainSource? routed = await sources.ForChainAsync(
+            "Records:s1.c-acme",
+            default
+        );
+        Assert.NotNull(routed);
+        AuditVerificationReport report = await verifier.VerifySourceAsync(
+            routed,
+            "Records:s1.c-acme",
+            signer.PublicKeys
+        );
+        Assert.True(report.IsValid);
+        Assert.Equal(3, report.LastSequence);
+
+        // An unprefixed chain names no database; an unknown index has none.
+        Assert.Null(await sources.ForChainAsync("Records:default", default));
+        Assert.Null(await sources.ForChainAsync("Records:s9.c-acme", default));
+        Assert.Null(await sources.ForChainAsync("Records:s01.c-acme", default));
+        Assert.Null(
+            await sources.ForDatabaseAsync("Records:default", 9, default)
+        );
+
+        // Legacy reach names the database.
+        IAuditChainSource? legacy = await sources.ForDatabaseAsync(
+            "Records:default",
+            new TenantDatabase(2),
+            default
+        );
+        Assert.NotNull(legacy);
+        Assert.True(
+            (
+                await verifier.VerifySourceAsync(
+                    legacy,
+                    "Records:default",
+                    signer.PublicKeys
+                )
+            ).IsValid
+        );
+        using (var output = new MemoryStream())
+        {
+            AuditExportResult result = await exporter.ExportAsync(
+                output,
+                new TenantDatabase(2),
+                new AuditExportRequest(
+                    "Records:default",
+                    AuditExportFormat.JsonLines
+                ),
+                default
+            );
+            Assert.Equal(3, result.Entries);
+            output.Position = 0;
+            Assert.True(
+                (
+                    await verifier.VerifyBundleAsync(output, signer.PublicKeys)
+                ).IsValid
+            );
+        }
+
+        // A prefixed partition or an Access chain names its own source.
+        foreach (
+            string chainId in new[] { "Records:s1.c-acme", "Access:default" }
+        )
+        {
+            Assert.Equal(
+                AuditErrorCodes.InvalidPartition,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        exporter.ExportAsync(
+                            Stream.Null,
+                            new TenantDatabase(1),
+                            new AuditExportRequest(
+                                chainId,
+                                AuditExportFormat.JsonLines
+                            ),
+                            default
+                        )
+                    )
+                ).Code
+            );
+        }
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            exporter.ExportAsync(
+                Stream.Null,
+                new AuditExportRequest(
+                    "Records:default",
+                    AuditExportFormat.JsonLines
+                ),
+                default
+            )
+        );
+        Assert.Collection(
+            recorder.Inspections,
+            item => Assert.Equal("Records:s1.c-acme", item.ChainId),
+            item => Assert.Equal("Records:default", item.ChainId)
+        );
+    }
+
+    private static async Task RecordNewInspectionCodesAsync(bool postgres)
+    {
+        await using var f = AccessChainFixture.WithContext(postgres);
+        await f.InitializeAsync();
+        var recorder = new EfAuditInspectionRecorder<AccessChainContext>(
+            f,
+            f.StateProtector,
+            f.Clock
+        );
+        foreach (
+            string code in new[]
+            {
+                AuditInspection.Revealed,
+                AuditInspection.Viewed,
+                AuditInspection.Retired,
+            }
+        )
+        {
+            await recorder.RecordAsync(
+                new AuditInspection(code, "Records:t1", 1, 9)
+                {
+                    Format = "JsonLines",
+                    IncludesProtectedValues = code == AuditInspection.Revealed,
+                    SubjectKey = "auditor-1",
+                },
+                default
+            );
+        }
+        foreach (
+            string code in new[]
+            {
+                "Audit.Deleted",
+                "Audit.revealed",
+                "Authentication.Verified",
+            }
+        )
+        {
+            await Assert.ThrowsAsync<ArgumentException>(async () =>
+                await recorder.RecordAsync(
+                    new AuditInspection(code, "Records:t1", 1, 9),
+                    default
+                )
+            );
+        }
+        Assert.Equal(1, await f.CountAsync(AuditInspection.Revealed));
+        Assert.Equal(1, await f.CountAsync(AuditInspection.Viewed));
+        Assert.Equal(1, await f.CountAsync(AuditInspection.Retired));
+        Assert.Equal(3, await f.SealAsync("Access:t1"));
+        AuditFixture.Consistent(await f.VerifyAsync("Access:t1"));
+        await using AccessChainContext db = f.CreateDbContext();
+        Assert.Equal(
+            3,
+            await db.Set<AuthenticationAuditInspectionRecord>().CountAsync()
+        );
+    }
+
+    private sealed class CollectingRecorder : IAuditInspectionRecorder
+    {
+        public List<AuditInspection> Inspections { get; } = [];
+
+        public ValueTask RecordAsync(
+            AuditInspection inspection,
+            CancellationToken cancellationToken
+        )
+        {
+            Inspections.Add(inspection);
+            return ValueTask.CompletedTask;
+        }
+    }
+}
+
+/// <summary>
+/// A host router over AuditFixture databases with indexes 1 and 2; contexts
+/// open with the fixture's options, no IDbContextFactory is registered.
+/// </summary>
+internal sealed class TestTenantRouter(bool postgres)
+    : ITenantDatabaseRouter,
+        IAsyncDisposable
+{
+    public IReadOnlyDictionary<short, AuditFixture> Tenants { get; } =
+        new Dictionary<short, AuditFixture>
+        {
+            [1] = new(postgres, tenants: true),
+            [2] = new(postgres, tenants: true),
+        };
+
+    public TenantDatabase AccountDatabase { get; } = new(1);
+
+    public ValueTask<TenantDatabase?> ForScopeAsync(
+        string scope,
+        CancellationToken cancellationToken
+    ) => ValueTask.FromResult<TenantDatabase?>(null);
+
+    public ValueTask<TenantDatabase?> ForIndexAsync(
+        short index,
+        CancellationToken cancellationToken
+    ) =>
+        ValueTask.FromResult(
+            Tenants.ContainsKey(index) ? new TenantDatabase(index) : null
+        );
+
+    public async IAsyncEnumerable<TenantDatabase> AllAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken
+    )
+    {
+        await Task.CompletedTask;
+        foreach (short index in Tenants.Keys.Order())
+        {
+            yield return new TenantDatabase(index);
+        }
+    }
+
+    public ValueTask<short?> IndexOfAsync(
+        DbContext context,
+        CancellationToken cancellationToken
+    ) => ValueTask.FromResult<short?>(null);
+
+    public async ValueTask<DbContext> OpenAsync(
+        TenantDatabase database,
+        TenantDatabaseAccess access,
+        CancellationToken cancellationToken
+    )
+    {
+        await Task.CompletedTask;
+        return Tenants[database.Index].CreateDbContext();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (AuditFixture tenant in Tenants.Values)
+        {
+            await tenant.DisposeAsync();
+        }
+    }
+}
