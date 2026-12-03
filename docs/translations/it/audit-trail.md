@@ -1194,7 +1194,6 @@ coincidere con il checkpoint a `S`.
 
 ```csharp
 services.AddTasselliSingleTenantDatabase<AppDbContext>(
-    sealerContextFactory: provider => new SealerFactory(provider),
     retentionContextFactory: provider => new RetentionFactory(provider)
 );
 services.AddTasselliAccessChain<IdentityDbContext>();
@@ -1277,9 +1276,10 @@ L'host non si avvia senza un principal di retention, senza una chiave di
 retention valida adesso o senza la chain di accesso: `AddTasselliAuditRetention`
 richiede `AddTasselliAccessChain`, il cui sigillo di `Audit.Retired` attesta
 l'ora. `AddTasselliAccessChain` oggi chiede a sua volta un firmatario di
-checkpoint, quindi esegui il sealer di accesso sull'host del sealer e tieni la
-chiave privata di checkpoint fuori dall'host di retention (lì basta registrare
-un firmatario con le sole chiavi pubbliche).
+checkpoint registrato, in conflitto con il tenere la chiave privata di
+checkpoint fuori dall'host di retention; è un punto aperto noto di questa
+release. Esegui i sealer sull'host del sealer e non dare all'host di retention
+la chiave di firma dei checkpoint.
 
 ### Cosa dimostra la verifica di una chain ritirata
 

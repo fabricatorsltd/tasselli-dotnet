@@ -1121,7 +1121,6 @@ checkpoint at `S`.
 
 ```csharp
 services.AddTasselliSingleTenantDatabase<AppDbContext>(
-    sealerContextFactory: provider => new SealerFactory(provider),
     retentionContextFactory: provider => new RetentionFactory(provider)
 );
 services.AddTasselliAccessChain<IdentityDbContext>();
@@ -1197,9 +1196,10 @@ own.
 The host does not start without a retention principal, without a retention key
 valid now, or without the access chain: `AddTasselliAuditRetention` needs
 `AddTasselliAccessChain`, whose seal of `Audit.Retired` attests the time.
-`AddTasselliAccessChain` itself asks for a checkpoint signer today, so run the
-access sealer on the sealer host and keep the checkpoint private key off the
-retention host (a public-key-only signer registration is enough there).
+`AddTasselliAccessChain` itself asks for a registered checkpoint signer today,
+which conflicts with keeping the checkpoint private key off the retention host;
+this is a known open point of this release. Run the sealers on the sealer host
+and do not give the retention host the checkpoint signing key.
 
 ### What a verification of a retired chain proves
 
