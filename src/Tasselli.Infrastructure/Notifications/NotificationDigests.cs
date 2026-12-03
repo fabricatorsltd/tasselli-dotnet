@@ -1094,6 +1094,23 @@ internal sealed partial class NotificationDispatcher
         CancellationToken cancellationToken
     )
     {
+        // The rows are read before the transaction and then changed by key
+        // only. A statement filtered on DigestId inside it would scan on SQL
+        // Server and wait on the rows a fan-out's transaction B is inserting
+        // while holding this digest's lock, and B attaching to this digest
+        // waits on that lock: a deadlock. After the claim no row can attach,
+        // so this read is complete.
+        Guid[] pending = await context
+            .Set<NotificationRecipientRecord>()
+            .AsNoTracking()
+            .Where(row =>
+                row.DigestId == lease.Id
+                && row.State == NotificationRecipientState.Pending
+            )
+            .Select(row => row.Id)
+            .ToArrayAsync(cancellationToken);
+        var done = new HashSet<Guid>(sent);
+        Guid[] skipped = [.. pending.Where(id => !done.Contains(id))];
         bool finished = await context
             .Database.CreateExecutionStrategy()
             .ExecuteAsync(async () =>
@@ -1135,21 +1152,9 @@ internal sealed partial class NotificationDispatcher
                     await transaction.RollbackAsync(cancellationToken);
                     return false;
                 }
-                IQueryable<NotificationRecipientRecord> pending = context
-                    .Set<NotificationRecipientRecord>()
-                    .Where(row =>
-                        row.DigestId == lease.Id
-                        && row.State == NotificationRecipientState.Pending
-                    );
                 foreach (Guid[] chunk in sent.Chunk(StatementIds))
                 {
-                    await pending
-                        .Where(
-                            EfNotificationInbox.In<
-                                NotificationRecipientRecord,
-                                Guid
-                            >(row => row.Id, chunk)
-                        )
+                    await Recipients(context, chunk)
                         .ExecuteUpdateAsync(
                             update =>
                                 update
@@ -1164,14 +1169,18 @@ internal sealed partial class NotificationDispatcher
                             cancellationToken
                         );
                 }
-                await pending.ExecuteUpdateAsync(
-                    update =>
-                        update.SetProperty(
-                            row => row.State,
-                            NotificationRecipientState.Skipped
-                        ),
-                    cancellationToken
-                );
+                foreach (Guid[] chunk in skipped.Chunk(StatementIds))
+                {
+                    await Recipients(context, chunk)
+                        .ExecuteUpdateAsync(
+                            update =>
+                                update.SetProperty(
+                                    row => row.State,
+                                    NotificationRecipientState.Skipped
+                                ),
+                            cancellationToken
+                        );
+                }
                 await transaction.CommitAsync(cancellationToken);
                 return true;
             });
@@ -1192,6 +1201,21 @@ internal sealed partial class NotificationDispatcher
         }
         return finished;
     }
+
+    // Pending recipient rows by primary key.
+    private static IQueryable<NotificationRecipientRecord> Recipients(
+        DbContext context,
+        Guid[] ids
+    ) =>
+        context
+            .Set<NotificationRecipientRecord>()
+            .Where(row => row.State == NotificationRecipientState.Pending)
+            .Where(
+                EfNotificationInbox.In<NotificationRecipientRecord, Guid>(
+                    row => row.Id,
+                    ids
+                )
+            );
 
     internal sealed record DigestLease(Guid Id, Guid Token);
 
