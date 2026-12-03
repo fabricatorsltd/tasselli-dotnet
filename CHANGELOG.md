@@ -265,6 +265,23 @@
   or by verifying from the database. A bundle's retirement checks catch a
   changed origin, not a removed one: the manifest is not signed, so a bundle
   without `origin` verifies as a partial export from its `FromSequence`.
+- Add Tasselli's security notifications: `AddTasselliSecurityNotifications()`
+  in `Tasselli.Infrastructure.Notifications`, with `SecurityNotificationTypes`
+  and `SecurityNotificationOptions` in `Tasselli.Application.Notifications`.
+  An `IPostLoginHook` and `ISecurityEventObserver` publish eleven types to the
+  subject in `tasselli:account`: signed-in (in-app only unless
+  `SignedInMail`), password changed, reset and reset issued, factor added and
+  removed, recovery codes regenerated, factors reset and login provider
+  unlinked (mandatory, in-app and mail unless `Mail` is false), and, with
+  `ImpersonationNotices`, impersonation started and ended (opt-in, in-app,
+  mutable; their preference is stored once in the account store and the
+  preference list shows them in every scope). Texts come from a packaged
+  catalog of app `tasselli` in en and it, read with a null tenant and
+  overridable in the operator's base catalog. Each notice runs on its own
+  token within `PublishTimeout` (2 seconds) and failures are counted on
+  `tasselli.notifications.security.failed`; replayed hooks and events are
+  duplicates. The mail delivery keeps the directory address read at publish
+  as its snapshot. No authentication flow changes.
 
 ## 0.31.0 (2026-12-02)
 

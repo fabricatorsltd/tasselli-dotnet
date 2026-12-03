@@ -296,6 +296,25 @@
   rilevano un'origine modificata, non un'origine rimossa: il manifest non è
   firmato, quindi un bundle senza `origin` si verifica come un'esportazione
   parziale dal suo `FromSequence`.
+- Aggiunte le notifiche di sicurezza di Tasselli:
+  `AddTasselliSecurityNotifications()` in
+  `Tasselli.Infrastructure.Notifications`, con `SecurityNotificationTypes` e
+  `SecurityNotificationOptions` in `Tasselli.Application.Notifications`. Un
+  `IPostLoginHook` e un `ISecurityEventObserver` pubblicano undici tipi al
+  soggetto in `tasselli:account`: signed-in (solo in-app salvo
+  `SignedInMail`), password cambiata, reimpostata e reimpostazione emessa,
+  fattore aggiunto e rimosso, codici di recupero rigenerati, fattori
+  reimpostati e provider di accesso scollegato (obbligatori, in-app e posta
+  salvo `Mail` a false) e, con `ImpersonationNotices`, inizio e fine
+  dell'impersonificazione (opt-in, in-app, modificabili; la loro preferenza è
+  salvata una volta nello store dell'account e l'elenco delle preferenze li
+  mostra in ogni scope). I testi vengono da un catalogo incluso dell'app
+  `tasselli` in en e it, letto con tenant null e sovrascrivibile nel catalogo
+  base dell'operatore. Ogni avviso usa un token proprio entro
+  `PublishTimeout` (2 secondi) e i fallimenti sono contati su
+  `tasselli.notifications.security.failed`; hook ed eventi ripetuti sono
+  duplicati. La consegna di posta conserva come snapshot l'indirizzo della
+  directory letto alla pubblicazione. Nessun flusso di autenticazione cambia.
 
 ## 0.31.0 (2026-12-02)
 

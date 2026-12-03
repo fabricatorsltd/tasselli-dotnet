@@ -565,3 +565,93 @@ Metrics on the `Tasselli.Notifications` meter:
 `.realtime.dropped`, `.realtime.unsent`, `.mail.enqueued`, `.mail.skipped`,
 `.mail.leases_lost`, `.mail.errors`, `.mail.failed`, `.mail.recipient_caps`
 and `.purged`. Logs carry error types and codes only.
+
+## Security notifications
+
+`AddTasselliSecurityNotifications()`, on top of
+`AddTasselliNotifications<TContext>()`, publishes Tasselli's own notices to
+the person concerned, in the account scope `tasselli:account`, so they show in
+every product scope. It listens as an `IPostLoginHook` and an
+`ISecurityEventObserver` and changes nothing in the authentication flows.
+Start fails without `AddTasselliNotifications`, and a second call throws.
+
+```csharp
+services.AddTasselliNotifications<AppDbContext>();
+services.AddTasselliSecurityNotifications(options =>
+{
+    options.SignedInMail = false;          // the default: signed-in is in-app only
+    options.ImpersonationNotices = true;   // opt-in, off by default
+});
+```
+
+| Type (`SecurityNotificationTypes`) | Source | Kind | Channels |
+| --- | --- | --- | --- |
+| `tasselli.security.signed-in` | `IPostLoginHook`; an impersonation start is skipped | Mandatory | In-app; mail with `SignedInMail` |
+| `tasselli.security.password-changed` | `PasswordChanged`, `PasswordSet` | Mandatory | In-app and mail |
+| `tasselli.security.password-reset` | `PasswordReset` | Mandatory | In-app and mail |
+| `tasselli.security.password-reset-issued` | `PasswordResetIssued` (staff) | Mandatory | In-app and mail |
+| `tasselli.security.factor-added` | `FactorEnrolled` | Mandatory | In-app and mail |
+| `tasselli.security.factor-removed` | `FactorRemoved` | Mandatory | In-app and mail |
+| `tasselli.security.recovery-codes-regenerated` | `RecoveryCodesRegenerated` | Mandatory | In-app and mail |
+| `tasselli.security.factors-reset` | `FactorsReset` (staff) | Mandatory | In-app and mail |
+| `tasselli.security.login-provider-unlinked` | `LoginProviderUnlinked` | Mandatory | In-app and mail |
+| `tasselli.security.impersonation-started` | `ImpersonationStarted` | Opt-in, mutable | In-app |
+| `tasselli.security.impersonation-ended` | `ImpersonationEnded` | Opt-in, mutable | In-app |
+
+`PasswordImportedReplace` and `SessionAssuranceRaised` publish nothing.
+
+| Option (`SecurityNotificationOptions`) | Default | Meaning |
+| --- | --- | --- |
+| `Mail` | true | Mail for every type marked "in-app and mail"; false keeps them in-app only |
+| `SignedInMail` | false | Mail for signed-in too; needs `Mail` |
+| `ImpersonationNotices` | false | Registers the two impersonation types |
+| `PublishTimeout` | 2 seconds | 100 ms to 30 seconds per notice |
+
+The options are read and checked when `AddTasselliSecurityNotifications`
+runs; invalid options throw `ArgumentException` there.
+
+**Mandatory.** The person cannot mute the channels the product chose, and
+their mail is always immediate, never in a digest. The preference list does
+not show the mandatory types. The impersonation types are not mandatory:
+once the product enables them they start On, the preference list shows them
+in every scope, and a person's setting is stored once in the account store
+and applies to every scope.
+
+**Texts.** The packaged catalog of app `tasselli` holds the titles and texts
+in `en` and `it`, under the keys `<type>.title` and `<type>.text`. The texts
+are read with a null tenant, so a tenant catalog never changes them. An
+operator overrides any key in the base catalog of app `tasselli` (authority
+`CatalogAuthority`); the keys it leaves out keep the packaged pattern, and the
+packaged patterns answer alone during a catalog outage. The parameters are the
+login method (`LoginMethods`) for signed-in and the factor
+(`StrongAuthenticationMethods`) for the factor types, as an integer
+`method`; no address, device, IP or staff name. With a `DefaultLocale` other
+than `en` or `it` the operator must provide every key in that locale's base
+catalog, or start fails.
+
+**Address snapshot.** The publisher reads the subject's address from
+`IInboxRecipientDirectory` with the texts and keeps it on the mail delivery,
+so the mail goes to the address the account had when the change happened,
+even if it changes before sending. The dispatcher clears the snapshot when
+the delivery is Done or Failed. Tasselli does not own address changes: when a
+person changes their email, the product must notify the old address itself.
+`IInboxAccess.VisibleToAsync` and the directory must answer for
+`tasselli:account`; a subject the access port hides gets no mail.
+
+**Budget and failures.** The hooks pass the request's token; the publisher
+ignores it and runs each notice in its own service scope on its own token,
+bounded by `PublishTimeout`, so a client disconnect does not drop the notice
+and a slow store cannot hold the login longer than the budget. A store that
+ignores its token is abandoned at the budget. A failure or timeout is counted
+on `tasselli.notifications.security.failed` (tags: type and error type) and
+logged without identifiers, and the request goes on; the
+`authentication_audit` row stays the durable record.
+
+**Replays.** Source keys make a replayed hook or event a duplicate:
+`session:<session id>` for signed-in, and
+`<event kind>:<subject key>:<OccurredAt ticks>` for the events, plus the staff
+subject's key for the impersonation types, so two impersonations ended by one
+cascade at the same instant stay two notices.
+
+Mandatory mail carries no `List-Unsubscribe` header, and the opt-in types send
+no mail.

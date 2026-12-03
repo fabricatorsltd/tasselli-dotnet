@@ -596,3 +596,97 @@ Metriche sul meter `Tasselli.Notifications`:
 `.realtime.dropped`, `.realtime.unsent`, `.mail.enqueued`, `.mail.skipped`,
 `.mail.leases_lost`, `.mail.errors`, `.mail.failed`, `.mail.recipient_caps`
 e `.purged`. I log riportano solo tipi e codici di errore.
+
+## Notifiche di sicurezza
+
+`AddTasselliSecurityNotifications()`, sopra
+`AddTasselliNotifications<TContext>()`, pubblica gli avvisi propri di Tasselli
+alla persona interessata, nello scope dell'account `tasselli:account`, quindi
+compaiono in ogni scope del prodotto. Ascolta come `IPostLoginHook` e come
+`ISecurityEventObserver` e non cambia nulla nei flussi di autenticazione.
+L'avvio fallisce senza `AddTasselliNotifications` e una seconda chiamata
+lancia un'eccezione.
+
+```csharp
+services.AddTasselliNotifications<AppDbContext>();
+services.AddTasselliSecurityNotifications(options =>
+{
+    options.SignedInMail = false;          // il default: signed-in solo in-app
+    options.ImpersonationNotices = true;   // opt-in, spento per default
+});
+```
+
+| Tipo (`SecurityNotificationTypes`) | Origine | Natura | Canali |
+| --- | --- | --- | --- |
+| `tasselli.security.signed-in` | `IPostLoginHook`; l'avvio di un'impersonificazione è saltato | Obbligatorio | In-app; posta con `SignedInMail` |
+| `tasselli.security.password-changed` | `PasswordChanged`, `PasswordSet` | Obbligatorio | In-app e posta |
+| `tasselli.security.password-reset` | `PasswordReset` | Obbligatorio | In-app e posta |
+| `tasselli.security.password-reset-issued` | `PasswordResetIssued` (staff) | Obbligatorio | In-app e posta |
+| `tasselli.security.factor-added` | `FactorEnrolled` | Obbligatorio | In-app e posta |
+| `tasselli.security.factor-removed` | `FactorRemoved` | Obbligatorio | In-app e posta |
+| `tasselli.security.recovery-codes-regenerated` | `RecoveryCodesRegenerated` | Obbligatorio | In-app e posta |
+| `tasselli.security.factors-reset` | `FactorsReset` (staff) | Obbligatorio | In-app e posta |
+| `tasselli.security.login-provider-unlinked` | `LoginProviderUnlinked` | Obbligatorio | In-app e posta |
+| `tasselli.security.impersonation-started` | `ImpersonationStarted` | Opt-in, modificabile | In-app |
+| `tasselli.security.impersonation-ended` | `ImpersonationEnded` | Opt-in, modificabile | In-app |
+
+`PasswordImportedReplace` e `SessionAssuranceRaised` non pubblicano nulla.
+
+| Opzione (`SecurityNotificationOptions`) | Default | Significato |
+| --- | --- | --- |
+| `Mail` | true | Posta per ogni tipo indicato "in-app e posta"; false li lascia solo in-app |
+| `SignedInMail` | false | Posta anche per signed-in; richiede `Mail` |
+| `ImpersonationNotices` | false | Registra i due tipi di impersonificazione |
+| `PublishTimeout` | 2 secondi | da 100 ms a 30 secondi per avviso |
+
+Le opzioni sono lette e verificate quando `AddTasselliSecurityNotifications`
+viene eseguito; opzioni non valide lanciano lì `ArgumentException`.
+
+**Obbligatori.** La persona non può silenziare i canali scelti dal prodotto e
+la loro posta è sempre immediata, mai in un digest. L'elenco delle preferenze
+non mostra i tipi obbligatori. I tipi di impersonificazione non sono
+obbligatori: quando il prodotto li abilita partono su On, l'elenco delle
+preferenze li mostra in ogni scope e l'impostazione della persona è salvata
+una volta nello store dell'account e vale per ogni scope.
+
+**Testi.** Il catalogo incluso dell'app `tasselli` contiene titoli e testi in
+`en` e `it`, con le chiavi `<tipo>.title` e `<tipo>.text`. I testi sono letti
+con tenant null, quindi un catalogo di tenant non li cambia mai. Un operatore
+può sovrascrivere qualsiasi chiave nel catalogo base dell'app `tasselli`
+(autorità `CatalogAuthority`); le chiavi che non fornisce mantengono il
+pattern incluso, e i pattern inclusi rispondono da soli durante un'interruzione
+del catalogo. I parametri sono il metodo di accesso (`LoginMethods`) per
+signed-in e il fattore (`StrongAuthenticationMethods`) per i tipi dei fattori,
+come intero `method`; nessun indirizzo, dispositivo, IP o nome dello staff.
+Con un `DefaultLocale` diverso da `en` o `it` l'operatore deve fornire ogni
+chiave nel catalogo base di quella lingua, altrimenti l'avvio fallisce.
+
+**Indirizzo fissato.** Il publisher legge l'indirizzo del soggetto da
+`IInboxRecipientDirectory` insieme ai testi e lo conserva sulla consegna di
+posta, quindi la mail va all'indirizzo che l'account aveva al momento della
+modifica, anche se cambia prima dell'invio. Il dispatcher cancella l'indirizzo
+quando la consegna è Done o Failed. Tasselli non gestisce i cambi di
+indirizzo: quando una persona cambia email, il prodotto deve avvisare lui
+stesso il vecchio indirizzo. `IInboxAccess.VisibleToAsync` e la directory
+devono rispondere per `tasselli:account`; un soggetto nascosto dalla porta di
+accesso non riceve posta.
+
+**Budget e fallimenti.** Gli hook passano il token della richiesta; il
+publisher lo ignora ed esegue ogni avviso in uno scope di servizi proprio con
+un token proprio, limitato da `PublishTimeout`, così una disconnessione del
+client non perde l'avviso e uno store lento non trattiene il login oltre il
+budget. Uno store che ignora il suo token viene abbandonato allo scadere del
+budget. Un fallimento o un timeout è contato su
+`tasselli.notifications.security.failed` (tag: tipo e tipo di errore) e
+registrato nei log senza identificativi, e la richiesta prosegue; la riga di
+`authentication_audit` resta la traccia durevole.
+
+**Ripetizioni.** Le chiavi di origine rendono un hook o un evento ripetuto un
+duplicato: `session:<id sessione>` per signed-in e
+`<tipo di evento>:<chiave del soggetto>:<tick di OccurredAt>` per gli eventi,
+più la chiave del soggetto dello staff per i tipi di impersonificazione, così
+due impersonificazioni terminate da una stessa cascata nello stesso istante
+restano due avvisi.
+
+La posta obbligatoria non ha l'intestazione `List-Unsubscribe` e i tipi opt-in
+non inviano posta.
