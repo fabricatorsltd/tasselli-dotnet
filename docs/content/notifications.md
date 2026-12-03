@@ -2,9 +2,11 @@
 
 Planned for **0.32.0**. This page lists the contracts in
 `Tasselli.Application.Notifications`: the ports a product implements, the type
-registry, the key grammar, the options and the error codes. The store,
-dispatcher, hub and HTTP routes that use them are not in this build yet, and
-this page grows into the full guide when they land.
+registry, the key grammar, the options and the error codes, and the store in
+`Tasselli.Infrastructure.Notifications`: the tables, the writer, the inbox
+reads and the preference storage. The dispatcher, hub and HTTP routes that use
+them are not in this build yet, and this page grows into the full guide when
+they land.
 
 The existing `IRealtimePublisher`, `NotificationAudience` and `RealtimeNotice`
 are realtime routing types and do not change; the new types are named
@@ -51,8 +53,8 @@ services.AddTasselliNotificationTypes(types => types
 | Publisher app | The mail template identifier grammar: `[a-z0-9][a-z0-9._-]{0,127}` |
 | Scope | 1 to 200 ASCII letters, digits, `.`, `_`, `:`, `/` or `-`, opaque to Tasselli |
 | Reserved scopes | `tasselli:` in any case; `tasselli:account` holds Tasselli's security notifications |
-| Source and group keys | 1 to 200 characters, not blank, no control or format characters |
-| Parameters | An object of at most 20 string or safe integer values in 2048 UTF-8 bytes; names follow `[A-Za-z_][A-Za-z0-9_]{0,63}` |
+| Source and group keys | 1 to 200 characters, not blank, no control or format characters and no unpaired surrogate |
+| Parameters | An object of at most 20 string or safe integer values in 2048 UTF-8 bytes; names follow `[A-Za-z_][A-Za-z0-9_]{0,63}`. The bytes are the raw JSON text as given, whitespace and escapes included, and the store keeps that text |
 
 `NotificationKeys` exposes each rule and the caps as constants.
 
@@ -84,6 +86,14 @@ already published by the same app in the same scope.
 | --- | --- | --- |
 | `NotificationOptions.DefaultLifetime` | 90 days | 1 to 365 days |
 | `NotificationOptions.AllowedLinkOrigins` | empty: relative links only | `https` origins without path or user info |
+| `NotificationOptions.Locales`, `DefaultLocale` | `en`, `en` | at most 16 locales, the default among them |
+| `NotificationOptions.CatalogAuthority` | `app` | 1 to 128 characters, the authority passed to `ITranslationCatalogSource` |
+| `NotificationOptions.CatalogCacheDuration` | 30 seconds | 0 (no cache) to 1 hour |
+| `NotificationOptions.CatalogTimeout` | 2 seconds | 100 ms to 30 seconds |
+| `NotificationOptions.MaxGroupRecipients` | 10 000 | 1 to 1 000 000 subjects reached through one group publication |
+| `NotificationOptions.PublishBudget` | null: off | `Max` 1 to 1000 per `Window` of 1 second to 366 days, per publisher app |
+
+The host stops at start when an option is out of range.
 
 ## Error codes
 
@@ -95,3 +105,148 @@ already published by the same app in the same scope.
 | `Notifications.InvalidSetting` | A setting the channel does not accept, or a digest value out of range |
 | `Notifications.Denied` | The hub refused the scope; the client stops |
 | `Notifications.Unavailable` | A product port failed or timed out; the client retries |
+
+`NotificationException` carries one of these codes (or `ActionLimit.Exceeded`).
+`UseTasselliExceptionHandler` answers `Notifications.NotFound` with 404,
+`Notifications.Mandatory` with 409, `Notifications.InvalidSetting` with 400 and
+`ActionLimit.Exceeded` with 429 and `Retry-After`; `Notifications.WrongStore`
+is a programming error and stays a 500.
+
+## Store
+
+`AddTasselliNotifications<TContext>()` registers the writer, `IInboxPublisher`,
+`INotificationInbox`, the type registry and its start check (also when no type
+is registered) and, unless the host registered its own router,
+`AddTasselliSingleTenantDatabase<TContext>()`. The host maps the eleven tables
+in every database that holds notifications and generates the migrations, as
+for the mail outbox:
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+    modelBuilder.ApplyTasselliNotifications(schema: "notify");
+
+services.AddSingleton<ITranslationCatalogSource, ProductCatalogs>();
+services.AddTasselliNotifications<AppDbContext>(options =>
+{
+    options.Locales = ["en", "it"];
+    options.CatalogAuthority = "helpdesk";
+});
+```
+
+Each table has its own configuration class taking `(schema, table, customize)`,
+for example `new NotificationConfiguration("notify", "notifications", row =>
+...)`; `customize` runs last and may add shadow columns.
+
+| Table | Holds |
+| --- | --- |
+| `notifications` | One row per publication; unique on scope, publisher app and source key |
+| `notification_texts` | Title and text per stored locale, with the catalog revision |
+| `notification_mentions` | Mentioned subjects |
+| `notification_reads` | Single reads per subject |
+| `notification_read_marks` | Read-all watermarks per subject and scope |
+| `notification_deliveries` | One row per channel, claimed by the dispatcher |
+| `notification_recipients` | Mail recipients of a delivery |
+| `notification_digests` | Digest mails per subject, scope and period |
+| `notification_preferences` | Stored settings per subject, scope, type and channel |
+| `notification_digest_settings` | Digest switch, hour and weekday per subject and scope |
+| `notification_unsubscribe_targets` | Targets of unsubscribe tokens; a digest target stores an empty type, so its unique index holds on every provider |
+
+Subject columns hold the account key of `AuthenticationRules.SubjectKey`.
+Instants are UTC ticks. The tables run on SQLite and PostgreSQL in tests and on
+SQL Server 2022 through the `Category=Postgres` suite; the SQL Server DDL is
+checked without filtered indexes.
+
+### Publish
+
+`INotificationWriter` adds a publication to the caller's context;
+nothing is saved until the caller saves, so the notification commits or rolls
+back with the business change. `PrepareAsync` resolves the texts before the
+transaction opens; a prepared publication is valid for one minute, after which
+`PublishAsync` resolves the texts again. `IInboxPublisher.PublishAndSaveAsync`
+opens a context on the scope's database itself and answers `Duplicate = true`
+when a concurrent publication of the same source key won.
+
+`PublishAsync` checks, in this order:
+
+1. The shape: scope, publisher app, source key, a registered type the app is
+   granted, parameters, link, actor, at most 8 mentions, lifetime, and no
+   group in the account scope. A failure throws `ArgumentException` and adds
+   nothing. Types under `tasselli.` and scopes under `tasselli:` are refused:
+   only Tasselli's own security publisher reaches them.
+2. The store guard: `ITenantDatabaseRouter.IndexOfAsync(context)` must equal
+   the database of the scope (the account database for `tasselli:account`);
+   otherwise `Notifications.WrongStore` and nothing is added.
+3. The source key among added and stored rows: a match returns
+   `Duplicate = true` before any catalog read or budget use.
+4. `PublishBudget`, when set: over budget throws `ActionLimit.Exceeded` before
+   anything is added. The registered `IActionLimiter` records the acquisition
+   in its own storage, so it is not rolled back with the caller's transaction.
+5. The texts, unless prepared, then the rows: the notification, its texts and
+   mentions, and one pending delivery per channel the type allows.
+
+A link is a path starting with a single `/` (no `//`, `\`, control or format
+characters), or an `https` URL without user info whose origin is in
+`AllowedLinkOrigins`.
+
+### Texts
+
+Texts are stored in the default locale plus the recipients' locales: the
+directory locale of a subject audience, or `IInboxAccess.GroupLocalesAsync` of
+a group, at most 16 in all. For each locale the first success wins: the tenant
+pattern (the tenant from `IInboxCatalogScope`), the base pattern, then the same
+two for each parent locale; a locale that ends on the default's text stores no
+row of its own. A missing catalog or key, a malformed pattern or a parameter
+the pattern cannot use moves to the next candidate and counts the
+`tasselli.notifications.text_fallbacks` metric with the type and locale, never
+a value. Only the default locale's base pattern fails the publication, with
+`InvalidOperationException`: a parameter it needs that the publisher did not
+pass, a pattern shipped broken, or a catalog outage with no snapshot of it.
+Tasselli's own types always read the base catalog, so a tenant cannot rewrite
+a security notice.
+
+Catalog snapshots are cached in process per authority, app, tenant and locale
+for `CatalogCacheDuration`. When the source throws or exceeds `CatalogTimeout`,
+the last good snapshot is served at any age and
+`tasselli.notifications.stale_catalogs` counts it.
+
+At start the host formats the base patterns of every registered type in every
+configured locale with the type's `Sample`. A failure in the default locale
+stops the start; one in another locale logs a warning and counts
+`tasselli.notifications.start_check_warnings`, since publications fall back.
+The check also reports a declared sample parameter that no pattern uses, the
+sign of an apostrophe that swallowed a placeholder. A catalog source that loads
+lazily may answer differently later; the check does not cover that case.
+
+This build formats `{name}` placeholders only; plural selection arrives with
+the message formatter in this release.
+
+### Read
+
+`INotificationInbox` serves one product scope merged with the account scope.
+Every call resolves the reader through `IInboxAccess` first; a malformed or
+`tasselli:` scope, a null reader or a scope the router does not know throws
+`Notifications.NotFound` before any database opens.
+
+- Visible: not expired; the reader's subject, or a group of the reader with
+  the notification created at or after the group's `JoinedAt`; not authored by
+  the reader; on in-app for the reader (a stored Off mutes a type, a type whose
+  default is Off shows once turned on, a mandatory type ignores preferences,
+  and a type without the in-app channel never shows). At most 256 groups, one
+  predicate of at most 512 group parameters.
+- `ListAsync`: newest first by creation instant, the id breaking ties on the
+  provider, 1 to 50 per page. The cursor holds one position per database
+  index, so the scope's store and the account store page independently.
+  `Unread` counts up to 999.
+- `MarkReadAsync`: a read row in the database that holds the notification,
+  idempotent; an invisible id throws `Notifications.NotFound`.
+- `ReadAllAsync`: a watermark at the newest visible row of the scope and one
+  of the account scope. A notification committed later with an older creation
+  instant counts as read; the window is bounded by the publisher's
+  transaction.
+- `PreferencesAsync`, `SetPreferenceAsync`, `SetDigestAsync`: the digest
+  settings (enabled, 08:00, Monday without a row) and the registered product
+  types `VisibleTypesAsync` allows. A write on a mandatory type throws
+  `Notifications.Mandatory`; a setting the channel does not accept, an hour
+  outside 0 to 23 or a weekday outside 1 to 7 throws
+  `Notifications.InvalidSetting`.
+

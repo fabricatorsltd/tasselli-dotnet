@@ -87,6 +87,23 @@
   constructor that opens contexts through a delegate, and checkpoint refusals
   are kept per database and chain. No schema or hash change: existing chains
   verify unchanged.
+- Add the notification store in `Tasselli.Infrastructure.Notifications`:
+  `AddTasselliNotifications<TContext>()`, the eleven tables with
+  `(schema, table, customize)` configurations and
+  `ApplyTasselliNotifications`, `INotificationWriter` (prepare outside the
+  transaction, publish inside it), `IInboxPublisher`, the catalog snapshot
+  cache with the last good snapshot on an outage, texts in the recipients'
+  locales with a fallback chain where only the default base pattern can fail
+  a publication, the store guard (`Notifications.WrongStore`), and
+  `INotificationInbox` with `JoinedAt` visibility, a keyset cursor per
+  database, the account scope merge, mark read, read-all watermarks,
+  preferences and digest settings. New `NotificationOptions` members:
+  locales, catalog authority, cache duration and timeout,
+  `MaxGroupRecipients` (default 10 000, 1 to 1 000 000, checked at start) and
+  an optional per-publisher `PublishBudget`, off by default, that throws
+  `ActionLimit.Exceeded` before anything is added. `NotificationException`
+  maps the codes to 404, 409, 400 and 429. The writer refuses `tasselli.`
+  types and `tasselli:` scopes; notification keys refuse unpaired surrogates.
 
 ## 0.31.0 (2026-12-02)
 

@@ -98,6 +98,25 @@
   ottiene un costruttore che apre i contesti tramite un delegato, e i rifiuti
   dei checkpoint sono tenuti per database e chain. Nessuna modifica allo
   schema o agli hash: le chain esistenti si verificano come prima.
+- Aggiunto lo store delle notifiche in `Tasselli.Infrastructure.Notifications`:
+  `AddTasselliNotifications<TContext>()`, le undici tabelle con configurazioni
+  `(schema, table, customize)` e `ApplyTasselliNotifications`,
+  `INotificationWriter` (preparazione fuori dalla transazione, pubblicazione
+  al suo interno), `IInboxPublisher`, la cache degli snapshot dei cataloghi
+  con l'ultimo snapshot valido in caso di interruzione, i testi nei locale dei
+  destinatari con una catena di ripiego in cui solo il pattern di base del
+  locale predefinito può far fallire una pubblicazione, la guardia dello store
+  (`Notifications.WrongStore`) e `INotificationInbox` con la visibilità da
+  `JoinedAt`, un cursore keyset per database, l'unione con lo scope
+  dell'account, la lettura singola, i watermark di "segna tutto come letto",
+  le preferenze e le impostazioni del digest. Nuovi membri di
+  `NotificationOptions`: locale, autorità del catalogo, durata e timeout della
+  cache, `MaxGroupRecipients` (predefinito 10 000, da 1 a 1 000 000,
+  verificato all'avvio) e un `PublishBudget` facoltativo per app publisher,
+  disattivato per impostazione predefinita, che lancia `ActionLimit.Exceeded`
+  prima di aggiungere qualsiasi cosa. `NotificationException` associa i codici
+  a 404, 409, 400 e 429. Il writer rifiuta i tipi `tasselli.` e gli scope
+  `tasselli:`; le chiavi delle notifiche rifiutano i surrogati spaiati.
 
 ## 0.31.0 (2026-12-02)
 
