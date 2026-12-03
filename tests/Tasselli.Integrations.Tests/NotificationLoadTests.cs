@@ -398,6 +398,12 @@ public sealed class NotificationLoadTests(ITestOutputHelper output)
     // counted.
     private sealed class LoadStore
     {
+        public CommandCounter Commands { get; } = new();
+
+        public DbContextOptions<TenantStoreContext> Options { get; }
+
+        public LoadRouter Router { get; }
+
         public LoadStore(NotificationStoreFixture fixture, int stores, int pool)
         {
             string connection;
@@ -417,12 +423,6 @@ public sealed class NotificationLoadTests(ITestOutputHelper output)
                 .Options;
             Router = new LoadRouter(this, stores);
         }
-
-        public CommandCounter Commands { get; } = new();
-
-        public DbContextOptions<TenantStoreContext> Options { get; }
-
-        public LoadRouter Router { get; }
 
         public TenantStoreContext Open() => new(Options);
     }
@@ -614,8 +614,6 @@ public sealed class NotificationLoadTests(ITestOutputHelper output)
         private readonly int[] _expected = new int[Readers];
         private readonly DateTimeOffset _now;
 
-        private Seed(DateTimeOffset now) => _now = now;
-
         public int Notifications { get; private set; }
 
         public int ReadRows { get; private set; }
@@ -623,6 +621,8 @@ public sealed class NotificationLoadTests(ITestOutputHelper output)
         public string Shape =>
             $"{Readers} readers, {Notifications} notification rows, {ReadRows} read rows, "
             + $"{Readers / 2} read marks, {Readers / 10} preferences, {Teams + 1} groups, ANALYZE after the seed";
+
+        private Seed(DateTimeOffset now) => _now = now;
 
         public static async Task<Seed> WriteAsync(
             LoadStore store,
