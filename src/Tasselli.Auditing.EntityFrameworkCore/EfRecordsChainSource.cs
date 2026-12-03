@@ -86,6 +86,7 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
         CancellationToken cancellationToken
     )
     {
+        AuditChainSealer.RequireOwner(owner);
         await using DbContext context = await _open(cancellationToken);
         DbSet<AuditChainHeadRecord> heads = context.Set<AuditChainHeadRecord>();
         for (int attempt = 0; attempt < 2; attempt++)
@@ -158,6 +159,7 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
         CancellationToken cancellationToken
     )
     {
+        AuditChainSealer.RequireOwner(owner);
         await using DbContext context = await _open(cancellationToken);
         await context
             .Set<AuditChainHeadRecord>()
@@ -226,6 +228,7 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
         CancellationToken cancellationToken
     )
     {
+        AuditChainSealer.RequireOwner(owner);
         ArgumentNullException.ThrowIfNull(lease);
         ArgumentNullException.ThrowIfNull(seals);
         if (seals.Count == 0)
@@ -569,7 +572,7 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
                 head.ChainId.CompareTo(after) > 0
                 && (
                     head.LeaseOwner == null
-                    || !head.LeaseOwner.StartsWith(AuditChainClosing.Owner)
+                    || !head.LeaseOwner.StartsWith(AuditChainSealer.ClosedOwner)
                 )
             )
             .OrderBy(head => head.ChainId)
@@ -590,7 +593,7 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
                 head =>
                     head.ChainId == chainId
                     && head.LeaseOwner != null
-                    && head.LeaseOwner.StartsWith(AuditChainClosing.Owner),
+                    && head.LeaseOwner.StartsWith(AuditChainSealer.ClosedOwner),
                 cancellationToken
             );
     }

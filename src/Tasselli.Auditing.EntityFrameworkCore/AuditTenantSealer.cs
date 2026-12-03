@@ -14,6 +14,13 @@ namespace Tasselli.Auditing.EntityFrameworkCore;
 /// <summary>Options of AuditTenantSealer.</summary>
 public sealed class AuditTenantSealerOptions
 {
+    /// <summary>
+    /// Required: the host states that no node writes unprefixed partitions
+    /// any more, so a chain without the s{Index}. prefix is a legacy chain to
+    /// seal and close. The host refuses to start while it is false.
+    /// </summary>
+    public bool PrefixedPartitionsOnly { get; set; }
+
     /// <summary>Databases sealed at the same time; 1 to 256, default 4.</summary>
     public int Parallelism { get; set; } = 4;
 
@@ -83,6 +90,9 @@ public sealed class AuditTenantSealerOptions
 /// </summary>
 public sealed class AuditTenantSealer : BackgroundService
 {
+    internal const string RequiresPrefixedPartitions =
+        "Set AuditTenantSealerOptions.PrefixedPartitionsOnly once no node writes unprefixed partitions: the tenant sealer closes unprefixed chains.";
+
     private readonly Lock _gate = new();
     private readonly Dictionary<short, DatabaseState> _databases = [];
     private readonly ITenantDatabaseRouter _router;
@@ -124,6 +134,13 @@ public sealed class AuditTenantSealer : BackgroundService
         _targets = [.. targets];
         _maintenance = [.. maintenance];
         _options = options.Value;
+        if (!_options.PrefixedPartitionsOnly)
+        {
+            throw new ArgumentException(
+                RequiresPrefixedPartitions,
+                nameof(options)
+            );
+        }
         _clock = clock;
         _logger = logger;
         _sealer = new AuditChainSealer(
@@ -419,7 +436,7 @@ public sealed class AuditTenantSealer : BackgroundService
     // Under the lease: no pending entry left, quiet for OrphanAge (an old
     // node or a requeue may still add one), a final checkpoint that covers
     // the head and carries its receipt when anchors are registered, then the
-    // head is closed for good. Any failed step leaves the chain open.
+    // head is closed for good. False while the chain stays open.
     private async Task<bool> CloseAsync(
         TenantDatabase database,
         EfRecordsChainSource<DbContext> source,
@@ -456,23 +473,25 @@ public sealed class AuditTenantSealer : BackgroundService
             {
                 return false;
             }
-            AuditCheckpoint? final = null;
-            if (lease.Sequence > 0)
+            if (lease.Sequence == 0)
             {
-                final = await _sealer.FinalCheckpointAsync(
-                    source,
-                    chain,
-                    database.Index,
-                    cancellationToken
-                );
-                if (
-                    final is null
-                    || final.Sequence != lease.Sequence
-                    || _sealer.Anchored && final.ExternalReceipt is null
-                )
-                {
-                    return false;
-                }
+                // A head at genesis has nothing to sign: it is left open and
+                // not scanned again until an entry is sealed into it.
+                return true;
+            }
+            AuditCheckpoint? final = await _sealer.FinalCheckpointAsync(
+                source,
+                chain,
+                database.Index,
+                cancellationToken
+            );
+            if (
+                final is null
+                || final.Sequence != lease.Sequence
+                || _sealer.Anchored && final.ExternalReceipt is null
+            )
+            {
+                return false;
             }
             closed = await source.CloseAsync(
                 lease,
@@ -490,7 +509,7 @@ public sealed class AuditTenantSealer : BackgroundService
                         chain,
                         database.Index,
                         lease.Sequence,
-                        final?.Id
+                        final.Id
                     );
                 }
             }
@@ -695,12 +714,11 @@ internal enum ChainPlace
 
 internal static class AuditChainClosing
 {
-    // The lease owner prefix of a closed chain. A sealer's own owner is a
-    // machine name, a colon and 32 hex digits, so it never starts with this.
-    public const string Owner = "tasselli:closed";
-
+    // The closed owner records the database the chain was closed in.
     public static string OwnerFor(short index) =>
-        Owner + ":s" + index.ToString(CultureInfo.InvariantCulture);
+        AuditChainSealer.ClosedOwner
+        + ":s"
+        + index.ToString(CultureInfo.InvariantCulture);
 
     // Where a Records chain belongs from database index: its s{Index}.
     // prefix names this database (Own) or another (Foreign); a chain without
@@ -760,10 +778,13 @@ internal sealed class AuditWorkHintForwarder(IServiceProvider services)
 {
     private readonly Lazy<
         TenantDatabaseWorkHintInterceptor<AuditPendingRecord>
-    > _inner = new(() =>
-        services.GetRequiredService<
-            TenantDatabaseWorkHintInterceptor<AuditPendingRecord>
-        >()
+    > _inner = new(
+        () =>
+            services.GetRequiredService<
+                TenantDatabaseWorkHintInterceptor<AuditPendingRecord>
+            >(),
+        // A failed resolution is retried at the next save, not cached.
+        LazyThreadSafetyMode.PublicationOnly
     );
 
     public override InterceptionResult<int> SavingChanges(

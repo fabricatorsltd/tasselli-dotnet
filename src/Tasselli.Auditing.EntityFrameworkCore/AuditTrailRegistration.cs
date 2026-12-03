@@ -190,8 +190,8 @@ public static class AuditTrailRegistration
     /// host registered its own, and a work hint on TContext that seals a
     /// database once its audit entries commit. Call it after
     /// AddTasselliAuditTrail. A host with one database uses
-    /// AddTasselliAuditSealer; the host refuses to start with both, or with
-    /// the built-in single database router.
+    /// AddTasselliAuditSealer; the host refuses to start with both, or until
+    /// it sets PrefixedPartitionsOnly.
     /// </summary>
     public static IServiceCollection AddTasselliAuditTenantSealer<TContext>(
         this IServiceCollection services,
@@ -223,14 +223,11 @@ public static class AuditTrailRegistration
                 (_, registered) => !registered.IsService(typeof(AuditSealer)),
                 "AddTasselliAuditTenantSealer and AddTasselliAuditSealer cannot be combined."
             )
-            // Every partition of the built-in router is index 0, where an
-            // unprefixed chain is live, not legacy: the tenant sealer would
-            // close it.
-            .Validate<ITenantDatabaseRouter>(
-                (_, router) =>
-                    router.GetType().Assembly
-                    != typeof(ITenantDatabaseRouter).Assembly,
-                "AddTasselliAuditTenantSealer needs the host's own ITenantDatabaseRouter; with one database use AddTasselliAuditSealer."
+            // Closing unprefixed chains is safe only once nothing writes
+            // them: the host states it, whatever router it uses.
+            .Validate(
+                options => options.PrefixedPartitionsOnly,
+                AuditTenantSealer.RequiresPrefixedPartitions
             )
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);

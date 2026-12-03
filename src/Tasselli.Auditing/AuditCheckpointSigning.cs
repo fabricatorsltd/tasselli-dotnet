@@ -82,6 +82,18 @@ public interface IAuditCheckpointAnchor
         AuditCheckpoint checkpoint,
         CancellationToken cancellationToken
     );
+
+    /// <summary>
+    /// Anchors the final checkpoint of a legacy unprefixed chain, which exists
+    /// in several tenant databases: databaseIndex names the one it closes in.
+    /// Record it with the receipt to tell the copies apart. The default
+    /// anchors the checkpoint alone.
+    /// </summary>
+    ValueTask<string?> AnchorAsync(
+        AuditCheckpoint checkpoint,
+        short databaseIndex,
+        CancellationToken cancellationToken
+    ) => AnchorAsync(checkpoint, cancellationToken);
 }
 
 public sealed record AuditSigningKey(string KeyId, string PrivateKeyPem)

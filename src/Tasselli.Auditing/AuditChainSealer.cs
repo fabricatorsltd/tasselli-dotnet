@@ -38,6 +38,10 @@ public sealed class AuditChainSealer(
     IEnumerable<AuditPublicKey>? verificationKeys = null
 )
 {
+    // The lease owner prefix of a closed chain; no sealer may use it, or it
+    // could release the closed head and seal the chain again.
+    internal const string ClosedOwner = "tasselli:closed";
+
     private readonly IAuditCheckpointAnchor[] _anchors = [.. anchors];
     private readonly AuditPublicKey[] _verificationKeys =
     [
@@ -82,6 +86,7 @@ public sealed class AuditChainSealer(
     )
     {
         ArgumentNullException.ThrowIfNull(source);
+        RequireOwner(owner);
         long total = 0;
         try
         {
@@ -171,6 +176,18 @@ public sealed class AuditChainSealer(
         CancellationToken cancellationToken
     ) => CheckpointAsync(source, chainId, database, true, cancellationToken);
 
+    internal static void RequireOwner(string owner)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(owner);
+        if (owner.StartsWith(ClosedOwner, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                "The owner prefix tasselli:closed is reserved for closed chains.",
+                nameof(owner)
+            );
+        }
+    }
+
     private async Task<AuditCheckpoint?> CheckpointAsync(
         IAuditChainSource source,
         string chainId,
@@ -210,7 +227,7 @@ public sealed class AuditChainSealer(
                 return null;
             }
             return last.ExternalReceipt is null
-                ? await AnchorAsync(source, last, cancellationToken)
+                ? await AnchorAsync(source, last, database, cancellationToken)
                 : last;
         }
         bool due =
@@ -286,12 +303,20 @@ public sealed class AuditChainSealer(
                 )
                 : null;
         }
-        return await AnchorAsync(source, checkpoint, cancellationToken);
+        return await AnchorAsync(
+            source,
+            checkpoint,
+            final ? database : null,
+            cancellationToken
+        );
     }
 
+    // A legacy chain's final checkpoint names the database it closes in, so
+    // an anchor can record the index with its receipt.
     private async Task<AuditCheckpoint> AnchorAsync(
         IAuditChainSource source,
         AuditCheckpoint checkpoint,
+        short? database,
         CancellationToken cancellationToken
     )
     {
@@ -299,10 +324,13 @@ public sealed class AuditChainSealer(
         {
             try
             {
-                string? receipt = await anchor.AnchorAsync(
-                    checkpoint,
-                    cancellationToken
-                );
+                string? receipt = database is { } index
+                    ? await anchor.AnchorAsync(
+                        checkpoint,
+                        index,
+                        cancellationToken
+                    )
+                    : await anchor.AnchorAsync(checkpoint, cancellationToken);
                 if (receipt is not null)
                 {
                     await source.SetCheckpointReceiptAsync(
