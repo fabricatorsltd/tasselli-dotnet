@@ -124,6 +124,14 @@ public sealed class NotificationErasureTests
     }
 
     [Fact]
+    public Task ErasingTheStaffAndTheTargetOfImpersonationNoticesOnSqlite() =>
+        ImpersonationAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ErasingTheStaffAndTheTargetOfImpersonationNoticesOnTheTestServer() =>
+        ImpersonationAsync(server: true);
+
+    [Fact]
     public void RedactionKeepsTheTextWithinItsColumn()
     {
         System.Text.RegularExpressions.Regex[] texts =
@@ -363,6 +371,148 @@ public sealed class NotificationErasureTests
         Assert.Equal(4, await AddressedAsync(fixture, 1, other));
         Assert.True(await OwnRowsAsync(fixture, 1, other) > 0);
         Assert.Equal(0, await OwnRowsAsync(fixture, 1, key));
+    }
+
+    // Security notices published by the real publisher: impersonation of
+    // the other subject by the subject (as a subject, and by its staff
+    // actor key), and notices to the subject, one of them by the other
+    // subject as staff, with a mail snapshot of the subject's address.
+    // Erasing the staff member rewrites the staff part of the other
+    // subject's source keys; erasing the target deletes its notices.
+    private static async Task ImpersonationAsync(bool server)
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(server);
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            server,
+            tenants: true,
+            extra: services =>
+                services.AddTasselliSecurityNotifications(options =>
+                    options.ImpersonationNotices = true
+                )
+        );
+        await h.SeedAsync();
+        fixture.Directory.Addresses[h.A] = "ada@example.com";
+        ISecurityEventObserver observer = Assert.Single(
+            fixture.Services.GetServices<ISecurityEventObserver>()
+        );
+        DateTimeOffset at = fixture.Clock.GetUtcNow();
+        await observer.OnEventAsync(
+            new(SecurityEventKind.ImpersonationStarted, h.B, at)
+            {
+                Actor = h.A,
+            },
+            default
+        );
+        await observer.OnEventAsync(
+            new(SecurityEventKind.ImpersonationEnded, h.B, at)
+            {
+                ActorKey = "staff-ada",
+            },
+            default
+        );
+        await observer.OnEventAsync(
+            new(SecurityEventKind.PasswordChanged, h.A, at),
+            default
+        );
+        await observer.OnEventAsync(
+            new(SecurityEventKind.ImpersonationStarted, h.A, at)
+            {
+                Actor = h.B,
+            },
+            default
+        );
+        string key = AuthenticationRules.SubjectKey(h.A);
+        string other = AuthenticationRules.SubjectKey(h.B);
+        string staff = EfNotificationErasure.Hash("staff-ada");
+        NotificationRecord[] before = await AccountRowsAsync(fixture);
+        Assert.Equal(4, before.Length);
+        Assert.Equal(
+            2,
+            before.Count(row =>
+                row.SourceKey.EndsWith(":" + key, StringComparison.Ordinal)
+                || row.SourceKey.EndsWith(":" + staff, StringComparison.Ordinal)
+            )
+        );
+        Assert.Contains(
+            await Rows<NotificationDeliveryRecord>(fixture, 0),
+            row => row.SnapshotAddress == "ada@example.com"
+        );
+
+        SubjectErasureReport staffReport = await h.Eraser(
+                stores: [Store(fixture.Router)]
+            )
+            .EraseAsync(
+                Request(h) with
+                {
+                    ActorKeys = ["staff-ada"],
+                    MailAddresses = ["ada@example.com"],
+                },
+                default
+            );
+
+        Assert.Equal(SubjectErasureStatus.Completed, staffReport.Status);
+        Assert.Equal(2, Notifications(staffReport)[0].Redacted);
+        Assert.Equal(0, await AddressedAsync(fixture, 0, key));
+        NotificationRecord[] kept = await AccountRowsAsync(fixture);
+        Assert.Equal(2, kept.Length);
+        Assert.All(kept, row =>
+        {
+            Assert.DoesNotContain(key, row.SourceKey, StringComparison.Ordinal);
+            Assert.DoesNotContain(
+                staff,
+                row.SourceKey,
+                StringComparison.Ordinal
+            );
+            Assert.StartsWith(
+                "Impersonation",
+                row.SourceKey,
+                StringComparison.Ordinal
+            );
+            Assert.Contains(
+                ":" + other + ":",
+                row.SourceKey,
+                StringComparison.Ordinal
+            );
+            Assert.Contains(
+                ":erased-",
+                row.SourceKey,
+                StringComparison.Ordinal
+            );
+        });
+        Assert.DoesNotContain(
+            await Rows<NotificationDeliveryRecord>(fixture, 0),
+            row => row.SnapshotAddress == "ada@example.com"
+        );
+
+        // The target: its notices go, whoever was the staff member.
+        SubjectErasureReport targetReport = await h.Eraser(
+                stores: [Store(fixture.Router)]
+            )
+            .EraseAsync(new(h.B, "staff-1"), default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, targetReport.Status);
+        Assert.Empty(await AccountRowsAsync(fixture));
+        Assert.Empty(await Rows<NotificationDeliveryRecord>(fixture, 0));
+        Assert.Empty(await Rows<NotificationTextRecord>(fixture, 0));
+    }
+
+    private static async Task<NotificationRecord[]> AccountRowsAsync(
+        NotificationStoreFixture fixture
+    ) =>
+        [
+            .. (await Rows<NotificationRecord>(fixture, 0)).Where(row =>
+                row.Scope == NotificationKeys.AccountScope
+            ),
+        ];
+
+    private static async Task<T[]> Rows<T>(
+        NotificationStoreFixture fixture,
+        short index
+    )
+        where T : class
+    {
+        await using DbContext context = fixture.Open(index);
+        return await context.Set<T>().AsNoTracking().ToArrayAsync();
     }
 
     private static EfNotificationErasure Store(ITenantDatabaseRouter router) =>

@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq.Expressions;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -49,8 +51,9 @@ public static class NotificationErasureRegistration
 // the same ErasureId finishes it. Notifications the subject wrote or is
 // mentioned in are redacted in the same save that clears the author and
 // deletes the mention: that is how a rerun finds them, so no redacted row
-// loses its handle first. A Tasselli security notification that names the
-// subject as staff in its source key is redacted the same way, and an
+// loses its handle first. A Tasselli impersonation notice that names the
+// subject as staff in its source key (its account key, or the SHA-256 of
+// one of its ActorKeys) is redacted the same way, and an
 // address snapshot of the subject on a delivery it does not own is
 // cleared. A legacy scope (no request) looks up only the
 // old account key, as the detection stage does. Probe runs every lookup,
@@ -150,6 +153,12 @@ internal sealed class EfNotificationErasure(
             : maximum;
         return result[..end];
     }
+
+    // The staff key a security notice derives from an actor key.
+    internal static string Hash(string actorKey) =>
+        Convert.ToHexStringLower(
+            SHA256.HashData(Encoding.UTF8.GetBytes(actorKey))
+        );
 
     internal static Regex Word(string text) =>
         new(
@@ -301,18 +310,33 @@ internal sealed class EfNotificationErasure(
             NotificationRecord,
             string?
         >(row => row.ActorKey, actors);
-        // A Tasselli security notification may name the subject as the
-        // staff member in its source key (impersonation): the key is
-        // rewritten with a random token, so the row stays unique.
-        Expression<Func<NotificationRecord, bool>> other = row =>
-            mentions.Any(item => item.NotificationId == row.Id)
-            || row.Scope == NotificationKeys.AccountScope
-                && row.SourceKey.Contains(key);
+        Expression<Func<NotificationRecord, bool>> mentioned = row =>
+            mentions.Any(item => item.NotificationId == row.Id);
+        Expression body = Expression.OrElse(
+            authored.Body,
+            Expression.Invoke(mentioned, authored.Parameters[0])
+        );
+        // A Tasselli impersonation notice names the staff member at the end
+        // of its source key: the account key of a staff subject, or the
+        // SHA-256 of a staff actor key. Each is 64 hex characters, so it
+        // never matches part of another key; it is rewritten with a random
+        // token, so the row stays unique.
+        string[] staff =
+        [
+            .. actors.Select(actor => actor == key ? key : Hash(actor)),
+        ];
+        foreach (string named in staff)
+        {
+            Expression<Func<NotificationRecord, bool>> source = row =>
+                row.Scope == NotificationKeys.AccountScope
+                && row.SourceKey.Contains(named);
+            body = Expression.OrElse(
+                body,
+                Expression.Invoke(source, authored.Parameters[0])
+            );
+        }
         var either = Expression.Lambda<Func<NotificationRecord, bool>>(
-            Expression.OrElse(
-                authored.Body,
-                Expression.Invoke(other, authored.Parameters[0])
-            ),
+            body,
             authored.Parameters
         );
         while (true)
@@ -355,11 +379,17 @@ internal sealed class EfNotificationErasure(
             foreach (NotificationRecord row in rows)
             {
                 row.Params = Emptied;
-                row.SourceKey = row.SourceKey.Replace(
-                    key,
-                    "erased-" + Guid.NewGuid().ToString("N"),
-                    StringComparison.Ordinal
-                );
+                if (row.Scope == NotificationKeys.AccountScope)
+                {
+                    foreach (string named in staff)
+                    {
+                        row.SourceKey = row.SourceKey.Replace(
+                            named,
+                            "erased-" + Guid.NewGuid().ToString("N"),
+                            StringComparison.Ordinal
+                        );
+                    }
+                }
                 if (actors.Contains(row.ActorKey, StringComparer.Ordinal))
                 {
                     row.ActorKey = null;
