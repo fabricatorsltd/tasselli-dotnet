@@ -1198,10 +1198,11 @@ app.MapTasselliAuditEntries(options =>
   `old` and `new` for plain values, `format`, `ref`, `oldLabel` and
   `newLabel` when written, and `storeGenerated`. An item whose stored payload
   does not parse carries `fieldsError: "invalid"` instead of `fields`.
-- With a database per tenant the reader follows the export rule: under a
-  router of your own, or with `PrefixedPartitionsOnly`, the partition's
-  `s{Index}.` prefix names the database, opened as the application principal; an unprefixed partition or
-  an unknown index answers 404. Every query filters on
+- With a database per tenant the reader follows the same rule as the writer
+  and export (a router of your own, or `PrefixedPartitionsOnly`): the
+  partition's `s{Index}.` prefix names the database, opened as the application
+  principal; an unprefixed partition or an unknown index answers 404. Every
+  query filters on
   `Records:{partition}`, so an id of company B asked under company A answers
   404 even in the same database.
 
@@ -1853,9 +1854,8 @@ company the caller may not read looks like one that does not exist.
 `AuditReader.SubjectKey` is only the inspector recorded when no user actor is
 registered; set it to `AuthenticationRules.SubjectKey(subject)` of the
 signed-in subject, not to the raw claim, so it matches the actor keys in
-entries. Because
-the partition names a retention class (`s12.c-acme.r2`), the log of one company
-is one partition per class: ask once for each.
+entries. Because the partition names a retention class (`s12.c-acme.r2`), the
+log of one company is one partition per class: ask once for each.
 
 A list answers one page, newest first, and each item looks like this (values
 invented):
@@ -2225,12 +2225,15 @@ steps in order:
    then the registered sources still answer for them. Afterwards they are not
    reachable for export or verify, and the tenant sealer never seals such a
    chain, so stop writing to it and write new entries to company partitions.
-6. Implement and register `ITenantDatabaseRouter`, which 0.31.0 did not have
-   ("Step 1: Implement the router"). `AllAsync` must list every tenant database
-   and the `AccountDatabase`, and `ForIndexAsync` must answer each listed
-   index. Do this before you switch to `AddTasselliAuditTenantSealer`: the
-   host refuses to start when the router is missing or inconsistent.
-7. Then, in one deploy:
+6. Then, in one deploy, because each part breaks the host without the others:
+   - Implement and register `ITenantDatabaseRouter`, which 0.31.0 did not
+     have ("Step 1: Implement the router"). `AllAsync` must list every tenant
+     database and the `AccountDatabase`, and `ForIndexAsync` must answer each
+     listed index, or the host refuses to start. Registering it is what makes
+     partitions name databases: `AddTasselliAuditSealer` refuses to start next
+     to it, and every write to `default` or another unprefixed partition fails
+     with `Audit.InvalidPartition`. So it goes live together with the two
+     items below, never before them.
    - Change the partition resolution, or the `BeginPartition` calls, so every
      partition is `s{Index}.c-{company}`. From this deploy a write to
      `default`, or to any partition without the prefix, fails with
@@ -2246,9 +2249,9 @@ steps in order:
      unprefixed partitions once they have been quiet for `OrphanAge`. Entries
      written to one after it closed are never sealed. Reach a legacy chain
      with the `database` parameter ("Databases per tenant").
-8. If you retire entries, add the retention host, its keys and its principal
+7. If you retire entries, add the retention host, its keys and its principal
    last, after the chains verify on 0.32.0 ("Retire old entries").
-9. Use the 0.32 `tasselli-audit` tool for bundles of retired chains. A 0.31
+8. Use the 0.32 `tasselli-audit` tool for bundles of retired chains. A 0.31
    tool ignores `origin` and can report such a bundle valid without checking
    the retirement.
 
