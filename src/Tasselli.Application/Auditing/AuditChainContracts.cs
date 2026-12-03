@@ -171,7 +171,10 @@ public interface IAuditChainSource
     );
 }
 
-/// <summary>An export or verification of a chain range (Audit.Exported, Audit.Verified).</summary>
+/// <summary>
+/// An inspection of a chain range: Audit.Exported, Audit.Verified,
+/// Audit.Revealed, Audit.Viewed or Audit.Retired.
+/// </summary>
 public sealed record AuditInspection(
     string EventCode,
     string ChainId,
@@ -181,6 +184,9 @@ public sealed record AuditInspection(
 {
     public const string Exported = "Audit.Exported";
     public const string Verified = "Audit.Verified";
+    public const string Revealed = "Audit.Revealed";
+    public const string Viewed = "Audit.Viewed";
+    public const string Retired = "Audit.Retired";
 
     /// <summary>"JsonLines" or "Csv" for exports.</summary>
     public string? Format { get; init; }

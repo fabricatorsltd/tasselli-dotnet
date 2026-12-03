@@ -62,7 +62,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     private bool? _inspectionMapped;
 
     /// <summary>
-    /// Writes one Audit.Exported or Audit.Verified event in its own
+    /// Writes one Audit.Exported, Audit.Verified, Audit.Revealed,
+    /// Audit.Viewed or Audit.Retired event in its own
     /// transaction, with its chain rows when the chain is mapped and an
     /// authentication_audit_inspection row (chain, range, format, protected
     /// flag, performer and on-behalf-of) when that table is mapped; those
@@ -82,7 +83,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         ArgumentNullException.ThrowIfNull(inspection);
         if (
             inspection.EventCode
-            is not (AuditInspection.Exported or AuditInspection.Verified)
+            is not (
+                AuditInspection.Exported
+                or AuditInspection.Verified
+                or AuditInspection.Revealed
+                or AuditInspection.Viewed
+                or AuditInspection.Retired
+            )
         )
         {
             throw new ArgumentException(

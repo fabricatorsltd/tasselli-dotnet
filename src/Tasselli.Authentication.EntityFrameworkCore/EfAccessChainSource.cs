@@ -890,7 +890,10 @@ public sealed class AccessChainMaintenance<TContext>(
     }
 }
 
-/// <summary>Writes Audit.Exported and Audit.Verified events into authentication_audit.</summary>
+/// <summary>
+/// Writes audit inspection events (Audit.Exported, Audit.Verified,
+/// Audit.Revealed, Audit.Viewed, Audit.Retired) into authentication_audit.
+/// </summary>
 public sealed class EfAuditInspectionRecorder<TContext>(
     IDbContextFactory<TContext> factory,
     IAuthenticationStateProtector protector,
