@@ -159,6 +159,12 @@
   maps the inbox routes (list, unread count, mark read, read-all, scopes,
   preferences and digest settings). Both policy names are required; mapping
   throws without them or without `AddTasselliNotifications`.
+- Add the notification hub to `Tasselli.Notifications.AspNetCore`:
+  `AddTasselliNotificationHub`, `MapTasselliNotificationHub(route, policy)`
+  and `TasselliNotificationHub` with `Watch(scope)`, one call per 2 seconds,
+  joining the subject, account-scope and reader groups named by the new
+  `InboxRealtimeGroups`; refusals reach the client as
+  `HubException: Notifications.Denied` or `Notifications.Unavailable`.
 
 ## 0.31.0 (2026-12-02)
 

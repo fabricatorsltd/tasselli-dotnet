@@ -180,6 +180,12 @@
   letta, segna tutte come lette, scope, preferenze e impostazioni del digest).
   Entrambi i nomi delle policy sono obbligatori; il mapping lancia
   un'eccezione senza di essi o senza `AddTasselliNotifications`.
+- Aggiunto l'hub delle notifiche a `Tasselli.Notifications.AspNetCore`:
+  `AddTasselliNotificationHub`, `MapTasselliNotificationHub(route, policy)` e
+  `TasselliNotificationHub` con `Watch(scope)`, una chiamata ogni 2 secondi,
+  che entra nei gruppi del soggetto, dello scope dell'account e del lettore
+  nominati dal nuovo `InboxRealtimeGroups`; i rifiuti arrivano al client come
+  `HubException: Notifications.Denied` o `Notifications.Unavailable`.
 
 ## 0.31.0 (2026-12-02)
 

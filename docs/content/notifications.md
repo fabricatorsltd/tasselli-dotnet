@@ -302,3 +302,33 @@ scope answers 404.
 body is the `value` of the Tasselli result envelope
 (`{ "isSuccess": true, "value": ... }`); a failure is the envelope with
 `error.code` and `traceId`. Answers carry `Cache-Control: no-store`.
+
+## Realtime hub
+
+```csharp
+builder.Services.AddTasselliNotificationHub();
+app.MapTasselliNotificationHub("/hubs/notifications", "notifications");
+```
+
+`AddTasselliNotificationHub` uses the hub registration of
+`AddTasselliRealtime`: detailed errors off, 64 KiB messages, the
+immediate-close registry and the periodic re-authentication. The hub closes a
+connection when its authentication expires. A blank route or policy throws
+`ArgumentException`; a host without `AddTasselliNotificationHub` or an
+`IInboxAccess` throws `InvalidOperationException` at mapping.
+
+A connection joins nothing until it invokes `Watch(scope)`. `Watch` resolves
+the reader, leaves the groups of the previous `Watch` and joins the subject's
+group in the scope, the subject's group in `tasselli:account` and one group
+per reader group. Group names are `InboxRealtimeGroups.Name`: a SHA-256 of
+`NotificationOptions.CatalogAuthority`, the scope, the audience kind and the
+stored audience key, never sent to the client. Notices arrive as the `inbox`
+event with `{ v }`, a random value the client ignores.
+
+| Outcome | The invocation error the client reads | Client action |
+| --- | --- | --- |
+| Malformed or `tasselli:` scope, null reader | `An unexpected error occurred invoking 'Watch' on the server. HubException: Notifications.Denied` | Stop |
+| A second `Watch` within 2 seconds, a reader port that throws or takes more than 5 seconds | `An unexpected error occurred invoking 'Watch' on the server. HubException: Notifications.Unavailable` | Retry with jitter |
+
+Both refusals leave the previous groups. A reader with an invalid subject or
+group aborts the connection. Match the code at the end of the message.

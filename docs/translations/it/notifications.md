@@ -319,3 +319,35 @@ per `mail`. Altre grafie e i numeri rispondono 400. Un corpo 200 è il `value`
 dell'envelope dei risultati di Tasselli (`{ "isSuccess": true, "value": ... }`);
 un errore è l'envelope con `error.code` e `traceId`. Le risposte portano
 `Cache-Control: no-store`.
+
+## Hub in tempo reale
+
+```csharp
+builder.Services.AddTasselliNotificationHub();
+app.MapTasselliNotificationHub("/hubs/notifications", "notifications");
+```
+
+`AddTasselliNotificationHub` usa la registrazione dell'hub di
+`AddTasselliRealtime`: errori dettagliati disattivati, messaggi da 64 KiB, il
+registro di chiusura immediata e la riautenticazione periodica. L'hub chiude una
+connessione quando la sua autenticazione scade. Una route o una policy vuota
+lancia `ArgumentException`; un host senza `AddTasselliNotificationHub` o un
+`IInboxAccess` lancia `InvalidOperationException` durante il mapping.
+
+Una connessione non entra in nessun gruppo finché non invoca `Watch(scope)`.
+`Watch` risolve il lettore, lascia i gruppi del `Watch` precedente ed entra nel
+gruppo del soggetto nello scope, nel gruppo del soggetto in `tasselli:account`
+e in un gruppo per ogni gruppo del lettore. I nomi dei gruppi sono
+`InboxRealtimeGroups.Name`: uno SHA-256 di `NotificationOptions.CatalogAuthority`,
+dello scope, del tipo di destinatario e della chiave del destinatario
+memorizzata, mai inviato al client. Gli avvisi arrivano come evento `inbox` con
+`{ v }`, un valore casuale che il client ignora.
+
+| Esito | L'errore di invocazione che il client legge | Azione del client |
+| --- | --- | --- |
+| Scope malformato o `tasselli:`, lettore null | `An unexpected error occurred invoking 'Watch' on the server. HubException: Notifications.Denied` | Fermarsi |
+| Un secondo `Watch` entro 2 secondi, una porta del lettore che lancia un'eccezione o impiega più di 5 secondi | `An unexpected error occurred invoking 'Watch' on the server. HubException: Notifications.Unavailable` | Riprovare con jitter |
+
+Entrambi i rifiuti lasciano i gruppi precedenti. Un lettore con un soggetto o un
+gruppo non validi interrompe la connessione. Confronta il codice alla fine del
+messaggio.
