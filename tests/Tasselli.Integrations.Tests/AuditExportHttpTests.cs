@@ -542,8 +542,12 @@ public sealed partial class SessionHttpTests
         Assert.Equal(0, await chain.CountAsync(AuditInspection.Verified));
     }
 
-    [Fact]
-    public async Task AReExecutedRequestKeepsNoStepUpOfTheEndpointBefore()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AReExecutedRequestKeepsNoStepUpOfTheEndpointBefore(
+        bool exceptionHandler
+    )
     {
         await using AccessChainFixture<AccessChainContext> chain =
             await SealedChainAsync();
@@ -562,15 +566,30 @@ public sealed partial class SessionHttpTests
             },
             map: app =>
             {
-                // A status code page re-executes the request on the same
-                // features, here into routes whose step-up is only declared.
-                app.UseStatusCodePagesWithReExecute(
-                    "/audit-claimed/access/verify",
-                    "?partition=default"
-                );
+                // A status code page or the exception handler re-executes
+                // the request on the same features, here into routes whose
+                // step-up is only declared.
+                if (exceptionHandler)
+                {
+                    app.UseExceptionHandler("/audit-claimed/access/verify");
+                }
+                else
+                {
+                    app.UseStatusCodePagesWithReExecute(
+                        "/audit-claimed/access/verify",
+                        "?partition=default"
+                    );
+                }
                 app.UseRouting();
                 app.UseAuthorization();
                 app.MapPost("/assured-missing", () => Results.NotFound())
+                    .RequireTasselliAssurance(
+                        AuthenticationAssurance.Primary,
+                        TimeSpan.FromMinutes(5)
+                    );
+                app.MapPost("/assured-throws", IResult () =>
+                        throw new InvalidOperationException("thrown")
+                    )
                     .RequireTasselliAssurance(
                         AuthenticationAssurance.Primary,
                         TimeSpan.FromMinutes(5)
@@ -601,9 +620,16 @@ public sealed partial class SessionHttpTests
         Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
         InvalidOperationException error =
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                caller.SendAsync("/assured-missing", new { })
+                caller.SendAsync(
+                    exceptionHandler
+                        ? "/assured-throws?partition=default"
+                        : "/assured-missing",
+                    new { }
+                )
             );
-        Assert.Contains("step-up", error.Message);
+        // The re-executed verify refuses, so the exception handler, whose
+        // handler failed, rethrows the endpoint's own exception.
+        Assert.Contains(exceptionHandler ? "thrown" : "step-up", error.Message);
         Assert.Equal(0, await chain.CountAsync(AuditInspection.Verified));
     }
 
