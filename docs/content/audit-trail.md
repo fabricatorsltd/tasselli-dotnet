@@ -1020,12 +1020,13 @@ app.MapTasselliAuditExport(options =>
   within 15 minutes for every export.
 - `ProtectedExportRateLimitPolicy` is required, or mapping throws at startup.
   It runs on every export (not on verify), so a policy that limits protected
-  exports only partitions on the query value:
+  exports only partitions on the presence of the `protected` parameter, which
+  the route parses ignoring case (a `protected=false` export is limited too):
 
 ```csharp
 builder.Services.AddRateLimiter(options =>
     options.AddPolicy("audit-export", http =>
-        http.Request.Query["protected"] == "true"
+        http.Request.Query.ContainsKey("protected")
             ? RateLimitPartition.GetFixedWindowLimiter(
                 http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "",
                 _ => new FixedWindowRateLimiterOptions
@@ -1038,6 +1039,8 @@ builder.Services.AddRateLimiter(options =>
             : RateLimitPartition.GetNoLimiter("plain")
     )
 );
+
+app.UseRateLimiter();
 ```
 
 - The inspector recorded is the registered `IAuditActorSource` when it names a

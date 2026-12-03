@@ -381,8 +381,10 @@
   dell'host. `MapTasselliAuditExport` ora richiede
   `ProtectedExportRateLimitPolicy`, la policy di rate limiting della route di
   export, e senza di essa lancia un'eccezione all'avvio; la policy si applica
-  a ogni export, quindi partiziona su `Request.Query["protected"]` per
-  limitare solo gli export protetti. Un host il cui `RequireStepUp` chiede
+  a ogni export, quindi per limitare solo gli export protetti limita ogni
+  export che porta il parametro `protected`
+  (`Request.Query.ContainsKey("protected")`): la route ne interpreta il
+  valore senza distinguere maiuscole e minuscole. Un host il cui `RequireStepUp` chiede
   meno di `MultiFactor` entro 15 minuti non può più esportare valori protetti
   finché non lo alza, e così alza anche gli export semplici.
 - Aggiunta la fase delle notifiche della cancellazione del soggetto:

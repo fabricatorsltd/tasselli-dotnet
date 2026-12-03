@@ -340,8 +340,9 @@
   host's step-up. `MapTasselliAuditExport` now requires
   `ProtectedExportRateLimitPolicy`, the rate limiting policy of the export
   route, and throws at startup without it; the policy runs on every export,
-  so partition on `Request.Query["protected"]` to limit protected exports
-  only. A host whose `RequireStepUp` asks for less than `MultiFactor` within
+  so to limit protected exports only, limit every export that carries the
+  `protected` parameter (`Request.Query.ContainsKey("protected")`): the
+  route parses its value ignoring case. A host whose `RequireStepUp` asks for less than `MultiFactor` within
   15 minutes can no longer export protected values until it raises it, which
   also raises plain exports.
 - Add the notification stage of the subject erasure:

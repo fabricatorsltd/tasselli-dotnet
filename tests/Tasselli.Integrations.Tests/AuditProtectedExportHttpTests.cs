@@ -76,6 +76,19 @@ public sealed partial class SessionHttpTests
             );
         }
 
+        // The route parses protected ignoring case.
+        Assert.Equal(
+            "Audit.ProtectedExportStepUpTooWeak",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    "/export-primary" + RecordsExport + "&protected=True",
+                    null,
+                    (StepUpHeader, await FreshProofAsync(host, caller, secret))
+                ),
+                HttpStatusCode.Forbidden
+            )
+        );
+
         await using AccessChainContext db = chain.CreateDbContext();
         List<AuthenticationAuditInspectionRecord> exports =
             await db.Set<AuthenticationAuditInspectionRecord>().ToListAsync();
@@ -150,6 +163,11 @@ public sealed partial class SessionHttpTests
                     ProtectedRecordsExport,
                     (HttpStatusCode)StatusCodes.Status429TooManyRequests
                 ),
+                // The route parses the value ignoring case.
+                (
+                    RecordsExport + "&protected=True",
+                    (HttpStatusCode)StatusCodes.Status429TooManyRequests
+                ),
                 // The policy partitions on protected: plain exports pass.
                 (RecordsExport, HttpStatusCode.OK),
             }
@@ -222,7 +240,7 @@ public sealed partial class SessionHttpTests
                         RateLimitPartition.GetNoLimiter("export")
                     );
                     options.AddPolicy("audit-export-once", http =>
-                        http.Request.Query["protected"] == "true"
+                        http.Request.Query.ContainsKey("protected")
                             ? RateLimitPartition.GetFixedWindowLimiter(
                                 "protected",
                                 _ => new FixedWindowRateLimiterOptions

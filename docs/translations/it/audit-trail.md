@@ -1088,13 +1088,15 @@ app.MapTasselliAuditExport(options =>
   minuti per ogni export.
 - `ProtectedExportRateLimitPolicy` è obbligatoria, altrimenti la mappatura
   lancia un'eccezione all'avvio. Si applica a ogni export (non alla verifica),
-  quindi una policy che limita solo gli export protetti partiziona sul valore
-  della query:
+  quindi una policy che limita solo gli export protetti partiziona sulla
+  presenza del parametro `protected`, che la route interpreta senza
+  distinguere maiuscole e minuscole (viene limitato anche un export con
+  `protected=false`):
 
 ```csharp
 builder.Services.AddRateLimiter(options =>
     options.AddPolicy("audit-export", http =>
-        http.Request.Query["protected"] == "true"
+        http.Request.Query.ContainsKey("protected")
             ? RateLimitPartition.GetFixedWindowLimiter(
                 http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "",
                 _ => new FixedWindowRateLimiterOptions
@@ -1107,6 +1109,8 @@ builder.Services.AddRateLimiter(options =>
             : RateLimitPartition.GetNoLimiter("plain")
     )
 );
+
+app.UseRateLimiter();
 ```
 
 - L'ispettore registrato è l'`IAuditActorSource` registrato quando indica un
