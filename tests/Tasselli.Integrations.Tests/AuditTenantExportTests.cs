@@ -195,7 +195,7 @@ public sealed class AuditTenantExportTests
     }
 
     // Setup, partition, whether the writer accepts it; the export sources
-    // must reach exactly the chains the writer accepts.
+    // and the entry reader must reach exactly the chains the writer accepts.
     [Theory]
     [InlineData("none", "default", true)]
     [InlineData("none", "s0.c-x", true)]
@@ -212,14 +212,15 @@ public sealed class AuditTenantExportTests
     [InlineData("host+opt-in", "default", false)]
     [InlineData("host+opt-in", "s0.c-x", true)]
     [InlineData("host+opt-in", "s1.c-x", true)]
-    public async Task TheWriterAndTheExportSourcesFollowOneRule(
+    public async Task TheWriterTheExportSourcesAndTheReaderFollowOneRule(
         string setup,
         string partition,
         bool written
     )
     {
         await using var tenant = new AuditFixture();
-        var host = new IndexRouter();
+        await tenant.InitializeAsync();
+        var host = new IndexRouter { Open = tenant.CreateDbContext };
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IDbContextFactory<AuditTestContext>>(tenant);
@@ -239,6 +240,7 @@ public sealed class AuditTenantExportTests
         );
         services.AddTasselliAuditTrail<AuditTestContext>();
         services.AddTasselliAuditExport();
+        services.AddTasselliAuditEntryReader<AuditTestContext>();
         await using ServiceProvider provider = services.BuildServiceProvider(
             validateScopes: true
         );
@@ -266,8 +268,14 @@ public sealed class AuditTenantExportTests
                 .GetRequiredService<IAuditChainSources>()
                 .ForChainAsync("Records:" + partition, default)
             is not null;
+        bool read =
+            await provider
+                .GetRequiredService<IAuditEntryReader>()
+                .ListAsync(new AuditEntryQuery(partition), default)
+            is not null;
         Assert.Equal(written, accepted);
         Assert.Equal(accepted, reached);
+        Assert.Equal(accepted, read);
     }
 
     [Fact]
@@ -939,11 +947,14 @@ internal sealed class WriterRouter(short index) : ITenantDatabaseRouter
 }
 
 /// <summary>
-/// A host router over databases 0 and 1; every context is on Index.
+/// A host router over databases 0 and 1; every context is on Index, and
+/// Open, when set, opens both.
 /// </summary>
 internal sealed class IndexRouter : ITenantDatabaseRouter
 {
     public short Index { get; set; }
+
+    public Func<DbContext>? Open { get; init; }
 
     public TenantDatabase AccountDatabase { get; } = new(0);
 
@@ -978,5 +989,8 @@ internal sealed class IndexRouter : ITenantDatabaseRouter
         TenantDatabase database,
         TenantDatabaseAccess access,
         CancellationToken cancellationToken
-    ) => throw new NotSupportedException();
+    ) =>
+        Open is { } open
+            ? ValueTask.FromResult(open())
+            : throw new NotSupportedException();
 }

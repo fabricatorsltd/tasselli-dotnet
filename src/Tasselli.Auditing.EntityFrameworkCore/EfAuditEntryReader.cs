@@ -10,11 +10,12 @@ namespace Tasselli.Auditing.EntityFrameworkCore;
 public static class AuditEntryReaderRegistration
 {
     /// <summary>
-    /// Registers IAuditEntryReader over the audit tables. With
-    /// AuditPartitionOptions.PrefixedPartitionsOnly a partition is read from
+    /// Registers IAuditEntryReader over the audit tables. Where partitions
+    /// name databases (a router of the host's own, or any router with
+    /// AuditPartitionOptions.PrefixedPartitionsOnly) a partition is read from
     /// the database its s{Index}. prefix names through the registered
     /// ITenantDatabaseRouter, opened as the application principal; an
-    /// unprefixed partition or an unknown index is not found. Without it the
+    /// unprefixed partition or an unknown index is not found. Otherwise the
     /// IDbContextFactory of TContext answers, and a company partition of
     /// another index than 0 is not found.
     /// </summary>
@@ -34,7 +35,7 @@ public static class AuditEntryReaderRegistration
         return services;
     }
 
-    // The same database rule as export (TenantAuditChainSources).
+    // The one rule of the writer and export (AuditEntryWriter.IsMultiDatabase).
     private static async ValueTask<DbContext?> OpenAsync<TContext>(
         IServiceProvider provider,
         string partition,
@@ -47,13 +48,13 @@ public static class AuditEntryReaderRegistration
             out AuditCompanyPartition parsed
         );
         if (
-            provider
-                .GetRequiredService<IOptions<AuditPartitionOptions>>()
-                .Value.PrefixedPartitionsOnly
+            provider.GetService<ITenantDatabaseRouter>() is { } router
+            && AuditEntryWriter.IsMultiDatabase(
+                router,
+                provider.GetRequiredService<IOptions<AuditPartitionOptions>>()
+            )
         )
         {
-            ITenantDatabaseRouter router =
-                provider.GetRequiredService<ITenantDatabaseRouter>();
             return
                 company
                 && await router.ForIndexAsync(parsed.Index, cancellationToken)

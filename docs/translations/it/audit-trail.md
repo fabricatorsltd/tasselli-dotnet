@@ -1235,9 +1235,9 @@ app.MapTasselliAuditEntries(options =>
   e `new` per i valori in chiaro, `format`, `ref`, `oldLabel` e `newLabel`
   quando scritti, e `storeGenerated`. Un elemento il cui payload memorizzato
   non si analizza porta `fieldsError: "invalid"` al posto di `fields`.
-- Con un database per tenant il lettore segue la regola dell'export: con
-  `PrefixedPartitionsOnly` il prefisso `s{Index}.` della partizione indica il
-  database, aperto come principal dell'applicazione; una partizione senza
+- Con un database per tenant il lettore segue la regola dell'export: con un
+  router tuo, o con `PrefixedPartitionsOnly`, il prefisso `s{Index}.` della
+  partizione indica il database, aperto come principal dell'applicazione; una partizione senza
   prefisso o un indice sconosciuto risponde 404. Ogni query filtra su
   `Records:{partition}`, quindi un id dell'azienda B chiesto sotto l'azienda A
   risponde 404 anche nello stesso database.

@@ -1160,9 +1160,9 @@ app.MapTasselliAuditEntries(options =>
   `old` and `new` for plain values, `format`, `ref`, `oldLabel` and
   `newLabel` when written, and `storeGenerated`. An item whose stored payload
   does not parse carries `fieldsError: "invalid"` instead of `fields`.
-- With a database per tenant the reader follows the export rule: with
-  `PrefixedPartitionsOnly` the partition's `s{Index}.` prefix names the
-  database, opened as the application principal; an unprefixed partition or
+- With a database per tenant the reader follows the export rule: under a
+  router of your own, or with `PrefixedPartitionsOnly`, the partition's
+  `s{Index}.` prefix names the database, opened as the application principal; an unprefixed partition or
   an unknown index answers 404. Every query filters on
   `Records:{partition}`, so an id of company B asked under company A answers
   404 even in the same database.
