@@ -732,16 +732,16 @@ is due a checkpoint when it has entries after its last one and either limit is
 reached, so a chain with no new entries writes none. A chain that never had a
 checkpoint is due as soon as it has an entry.
 
-For the change-log chains of a host with a database per tenant, set
-`CheckpointInterval` to 24 hours. Such a host has one Records chain per
-company, and a company that writes a few entries a day still earns a
-checkpoint per interval. At the 1-hour default each active chain can write up
-to 24 checkpoints a day, each a row of about 350 bytes and one ES256
-signature. An
-estimate, not a measurement: 1,000 companies active every day for 10 years
-write at most 3.65 million checkpoint rows at 24 hours, about 1.3 GB, and up to
-24 times that at the default. The example under "Seal a database per tenant"
-sets 24 hours.
+For change-log chains, set `CheckpointInterval` to 24 hours. A host with a
+database per tenant has one Records chain per company, and one more per
+retention class a company uses, and a chain that writes a few entries a day
+still earns a checkpoint per interval. At the 1-hour default each active chain
+can write up to 24 checkpoints a day, each a row of about 350 bytes and one
+ES256 signature. An estimate, not a measurement: 1,000 companies with one
+chain each, active every day for 10 years, write at most 3.65 million
+checkpoint rows at 24 hours, about 1.3 GB, and up to 24 times that at the
+default. Each extra retention class per company multiplies the rows again. The
+example under "Seal a database per tenant" sets 24 hours.
 
 A longer interval has a price you accept knowingly:
 
@@ -749,8 +749,8 @@ A longer interval has a price you accept knowingly:
   consistent, but covered by no signature yet. With 24 hours, up to a day of
   entries can sit in that tail. A verification in the middle of an interval
   reports the tail, so export up to a checkpoint (`to`) when you hand over a
-  fully signed copy, and alert when `UnsignedTail` grows beyond the interval
-  you chose, not beyond an hour.
+  fully signed copy. `UnsignedTail` counts entries, not time: alert when it
+  exceeds the entries a chain normally writes in the interval you chose.
 - An external anchor receives a checkpoint when it is written, so the newest
   anchored state is up to one interval behind the head.
 - `CheckpointEvery` still forces a checkpoint after 10,000 entries on a busy
@@ -789,8 +789,8 @@ builder.Services.AddTasselliAccessChain<IdentityDbContext>(
   transaction, with or without `AddTasselliAccessChain`. That call plugs the
   stream into the sealer and into export, and it requires
   a sealer that registers the checkpoint signer, `AddTasselliAuditSealer` or
-  `AddTasselliAuditTenantSealer`. Pass `sealerContextFactory` here too: the access
-  stream seals through its own factory, `AddTasselliAuditSealer`'s factory
+  `AddTasselliAuditTenantSealer`. Pass `sealerContextFactory` here too: the
+  access stream seals through its own factory, `AddTasselliAuditSealer`'s factory
   serves only the records stream, and without this argument the access chain
   seals through the application factory with no warning, which the grants below
   refuse.
@@ -1540,21 +1540,12 @@ signer.
 
 ### The one rule: when partitions name databases
 
-The writer's database guard, the capture policy and the export and verify
-sources follow one rule. Partitions name databases when an
-`ITenantDatabaseRouter` is registered and either it is a router of your own, or
-`AuditPartitionOptions.PrefixedPartitionsOnly` is true on the built-in
-single-database router. Under that rule an unprefixed partition is refused on
-write and is a legacy chain on export. Otherwise every partition belongs to the
-one database and nothing is guarded, except that a company partition naming an
-index other than 0 is refused.
-
-The change-log reader (`AddTasselliAuditEntryReader`) is the exception: it
-reads through the router only when `PrefixedPartitionsOnly` is true, and
-otherwise answers 404 for a company partition of another index. A tenant sealer
-sets the option on its own node. Set it yourself, as below, on every node that
-reads or exports and does not run the sealer, and keep the value the same on
-all nodes.
+The writer, the capture policy, the change-log reader and export and verify
+follow one rule, stated under "Database per tenant: the database prefix" and
+"Databases per tenant": partitions name databases under a router of your own,
+or under the built-in router once `AuditPartitionOptions.PrefixedPartitionsOnly`
+is set. A tenant sealer sets the option on its own node. In this recipe, set it
+the same way on every node, as in Step 5.
 
 ### Step 1: Implement the router
 
@@ -1577,6 +1568,7 @@ public sealed class TenantDbContext(DbContextOptions<TenantDbContext> options, s
 
 public sealed class AppTenantRouter(TenantCatalog catalog, IServiceProvider services) : ITenantDatabaseRouter
 {
+    // The account database must be listed by AllAsync: catalog.Indexes has to contain 0.
     public TenantDatabase AccountDatabase { get; } = new(0);
 
     public ValueTask<TenantDatabase?> ForScopeAsync(string scope, CancellationToken cancellationToken) =>
@@ -1686,7 +1678,10 @@ prefixed partitions (see "Upgrade from 0.31.0"). The host reads the router's
 list again every minute, so a database you add is sealed from the next
 refresh. Use 24 hours for the checkpoint interval, as "Choose the checkpoint
 interval" explains. `AddTasselliAccessChain` needs a registered checkpoint
-signer, and the tenant sealer registers the default one.
+signer, and the tenant sealer registers the default one. No test seals an
+access chain under the tenant sealer yet; the registration check is the only
+part probed, so run your own seal and verify of an `Access` chain before you
+rely on it.
 
 The registrations refuse to start in these cases, for example, each naming the
 fix:
@@ -1782,7 +1777,7 @@ modelBuilder.Entity<Invoice>(invoice =>
 - Enum labels are stable keys, never translated text. Translate them on the
   screen.
 - Pin the audited shape with a test of `AuditModelSnapshot.Describe`, so a
-  renamed key fails the build instead of splitting a field's history.
+  renamed key fails a test instead of splitting a field's history.
 
 "Stable field keys and display hints" has the rules and what changes when you
 adopt `Field` on a field that already has entries.
@@ -1822,10 +1817,13 @@ id in the scope.
 
 ### Step 4: Let a company switch the log off
 
-A company that may turn its change log off needs the chain policy, so the
-trail itself shows when capture stopped and started. Authorize the caller
-first, as "Switch capture per company" explains. A company that never may
-needs nothing here: every entry is captured.
+A company that may turn its change log off needs the chain policy
+(`AddTasselliChainCapturePolicy`), so the trail itself shows when capture
+stopped and started. The policy requires a router: a host with one database
+registers `AddTasselliSingleTenantDatabase` first, and the host refuses to
+start without one. Authorize the caller first, as "Switch capture per company"
+explains. A company that never may needs nothing here: every entry is
+captured.
 
 ### Step 5: Read the log
 
@@ -1851,7 +1849,11 @@ public sealed class CompanyAuditReaders(ICompanyAccess companies) : IAuditReadAc
 ```
 
 `ICompanyAccess` and `CompanyRole` are your own. A null answer is a 404, so a
-company the caller may not read looks like one that does not exist. Because
+company the caller may not read looks like one that does not exist.
+`AuditReader.SubjectKey` is only the inspector recorded when no user actor is
+registered; set it to `AuthenticationRules.SubjectKey(subject)` of the
+signed-in subject, not to the raw claim, so it matches the actor keys in
+entries. Because
 the partition names a retention class (`s12.c-acme.r2`), the log of one company
 is one partition per class: ask once for each.
 
@@ -1955,9 +1957,10 @@ What follows from that:
   unless the record itself is under the retention duty. The name then lives in
   your own tables, where erasure reaches it.
 
-The erasure table in [the access context](doc:access-context) has one line for
-this: audit trail entries (the change log) are kept until the retirement of
-their chain, and actor keys stay computable from the user id.
+Tell your operators what the erasure table in
+[the access context](doc:access-context) says: audit trail entries (the change
+log) are kept until the retirement of their chain, and actor keys stay
+computable from the user id.
 
 ## Deploy it safely
 
@@ -2139,8 +2142,8 @@ per database. SQL Server users and roles belong to a database, so create them in
 each one.
 
 Add a new tenant database to this procedure before the router lists it. The
-tenant sealer opens every listed database as the sealer principal, and a
-database without the grants fails its pass.
+tenant sealer opens every listed database as the sealer principal, so expect
+the pass of a database without the grants to fail.
 
 The router chooses which principal each access role connects as. Tasselli
 cannot see it for a router of your own: a router that opens `Sealer` or
@@ -2216,40 +2219,47 @@ steps in order:
 4. A host with one database changes nothing else. `AddTasselliAuditSealer`
    keeps working, with no router or with the built-in one. A company partition
    that names an index other than 0 is refused.
-5. A host with a database per tenant has more to do, in one deploy:
+5. A host with a database per tenant: first export every prefixed partition
+   that does not follow the company grammar (`s1.legacy`, for example). Do it
+   on 0.32.0 before you register a router of your own or set the opt-in: until
+   then the registered sources still answer for them. Afterwards they are not
+   reachable for export or verify, and the tenant sealer never seals such a
+   chain, so stop writing to it and write new entries to company partitions.
+6. Implement and register `ITenantDatabaseRouter`, which 0.31.0 did not have
+   ("Step 1: Implement the router"). `AllAsync` must list every tenant database
+   and the `AccountDatabase`, and `ForIndexAsync` must answer each listed
+   index. Do this before you switch to `AddTasselliAuditTenantSealer`: the
+   host refuses to start when the router is missing or inconsistent.
+7. Then, in one deploy:
    - Change the partition resolution, or the `BeginPartition` calls, so every
      partition is `s{Index}.c-{company}`. From this deploy a write to
      `default`, or to any partition without the prefix, fails with
      `Audit.InvalidPartition` and its business change rolls back; there is no
      setting that admits it.
-   - Replace `AddTasselliAuditSealer` with `AddTasselliAuditTenantSealer` and set
-     `PrefixedPartitionsOnly`. `AddTasselliAuditSealer` refuses to start next to
-     a router of your own.
-   - Set `AuditPartitionOptions.PrefixedPartitionsOnly` on every node that reads
-     the change log or exports without sealing ("The one rule: when partitions
-     name databases").
+   - Replace `AddTasselliAuditSealer` with `AddTasselliAuditTenantSealer` and
+     set `PrefixedPartitionsOnly`. `AddTasselliAuditSealer` refuses to start
+     next to a router of your own.
+   - Set `AuditPartitionOptions.PrefixedPartitionsOnly` the same way on every
+     node that reads the change log or exports without sealing ("The one rule:
+     when partitions name databases").
    - Expect the tenant sealer to seal and close the chains of the old
      unprefixed partitions once they have been quiet for `OrphanAge`. Entries
-     written to one after it closed are never sealed. Reach a legacy chain with
-     the `database` parameter ("Databases per tenant").
-   - Export every prefixed partition that does not follow the company grammar
-     (`s1.legacy`, for example) before you set the opt-in or move to a router of
-     your own: it is not reachable for export or verify afterwards. The tenant
-     sealer also never seals such a chain, so stop writing to it and write new
-     entries to company partitions.
-6. If you retire entries, add the retention host, its keys and its principal
+     written to one after it closed are never sealed. Reach a legacy chain
+     with the `database` parameter ("Databases per tenant").
+8. If you retire entries, add the retention host, its keys and its principal
    last, after the chains verify on 0.32.0 ("Retire old entries").
-7. Use the 0.32 `tasselli-audit` tool for bundles of retired chains. A 0.31 tool
-   ignores `origin` and can report such a bundle valid without checking the
-   retirement.
+9. Use the 0.32 `tasselli-audit` tool for bundles of retired chains. A 0.31
+   tool ignores `origin` and can report such a bundle valid without checking
+   the retirement.
 
 The new members of the audit interfaces are default interface members
 (`IAuditScope.BeginPartition`, `IAuditChainSource.ReadOriginAsync`,
 `FindSealAsync` and `CountSealedAsync`, `IAuditCheckpointAnchor.AnchorAsync`
 with a database index and `AnchorRetirementAsync`), so an implementation of your
-own compiles unchanged, but a custom `IAuditScope` throws `NotSupportedException`
-from `BeginPartition` until it implements it. The inspection recorder now accepts `Audit.Revealed`,
-`Audit.Viewed` and `Audit.Retired`. `Tasselli.Auditing.EntityFrameworkCore` and
+own compiles unchanged, but a custom `IAuditScope` throws
+`NotSupportedException` from `BeginPartition` until it implements it. The
+inspection recorder now accepts `Audit.Revealed`, `Audit.Viewed` and
+`Audit.Retired`. `Tasselli.Auditing.EntityFrameworkCore` and
 `Tasselli.Infrastructure` now reference `Tasselli.Tenancy.EntityFrameworkCore`.
 
 Next: [the access context](doc:access-context) and
