@@ -311,7 +311,9 @@ public sealed class AuditRetention : IDisposable
                 "Retention needs audit_retirements: apply ApplyTasselliAuditRetirements to the context."
             );
         }
-        // 1. Resume: an interrupted retirement is finished first.
+        // 1. Resume: an interrupted retirement is finished first, and only
+        // when its signature, its checkpoint and its attested time hold: a
+        // row nobody signed never deletes anything.
         AuditRetirement? origin = await source.ReadOriginAsync(
             chainId,
             cancellationToken
@@ -325,6 +327,24 @@ public sealed class AuditRetention : IDisposable
             )
         )
         {
+            AuditVerificationReport resumed = await _verifier.VerifySourceAsync(
+                source,
+                chainId,
+                _checkpointKeys,
+                new AuditVerificationOptions
+                {
+                    ToSequence = origin.ThroughSequence,
+                    Origin = origin,
+                    RetentionKeys = _retentionKeys,
+                    MinimumRetention = _minimum,
+                    AccessSource = _access,
+                },
+                cancellationToken
+            );
+            if (!resumed.IsValid)
+            {
+                return Refused(chainId, "the retirement to resume does not verify");
+            }
             await DeleteAsync(source, origin, cancellationToken);
         }
         if (

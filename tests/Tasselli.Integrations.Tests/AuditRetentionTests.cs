@@ -231,6 +231,48 @@ public sealed class AuditRetentionTests
     }
 
     [Fact]
+    public async Task AnUnsignedRetirementRowNeverDeletesAnything()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(4);
+        AuditCheckpoint checkpoint = (await f.Source.LastCheckpointAsync(
+            AuditRetentionFixture.Chain,
+            default
+        ))!;
+        await using (RetentionContext db = f.CreateDbContext())
+        {
+            db.Add(
+                new AuditRetirementRecord
+                {
+                    Id = Guid.NewGuid(),
+                    ChainId = AuditRetentionFixture.Chain,
+                    ThroughSequence = checkpoint.Sequence,
+                    ThroughChainHash = checkpoint.ChainHash,
+                    CheckpointId = checkpoint.Id,
+                    CheckpointCreatedUtcTicks = checkpoint.CreatedUtcTicks,
+                    RetiredUtcTicks = f.Clock.GetUtcNow().UtcTicks,
+                    AccessEventId = Guid.NewGuid(),
+                    KeyId = "r1",
+                    Algorithm = "ES256",
+                    Signature = "forged",
+                }
+            );
+            await db.SaveChangesAsync();
+        }
+
+        (AuditRetirement? retired, bool refused) = await f.RetireAsync();
+
+        Assert.Null(retired);
+        Assert.True(refused);
+        Assert.Equal(4, await f.CountAsync<AuditEntryRecord>());
+        Assert.Contains(
+            (await f.VerifyAsync()).Issues,
+            issue => issue.Kind == AuditVerificationIssueKind.RetirementInvalid
+        );
+    }
+
+    [Fact]
     public async Task TheVerifierReportsEveryCauseOfAnInvalidRetirement()
     {
         await using AuditRetentionFixture f = await RetiredAsync();
