@@ -219,7 +219,20 @@ public sealed class AuditEntryConfiguration(
             .IsRequired()
             .HasMaxLength(AuditPayload.MaximumLength);
         builder.Property(row => row.ContentHash).IsRequired().HasMaxLength(64);
-        builder.HasIndex(row => new { row.ChainId, row.RecordedUtcTicks });
+        builder.HasIndex(row => new
+        {
+            row.ChainId,
+            row.RecordedUtcTicks,
+            row.Id,
+        });
+        builder.HasIndex(row => new
+        {
+            row.ChainId,
+            row.EntityType,
+            row.EntityKey,
+            row.RecordedUtcTicks,
+            row.Id,
+        });
         builder.HasIndex(row => new
         {
             row.EntityType,

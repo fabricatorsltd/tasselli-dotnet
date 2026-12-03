@@ -416,7 +416,7 @@ public static class AuditTrailRegistration
 
     // The one opt-in export and the tenant sealer both read; the sealer's
     // own PrefixedPartitionsOnly sets it too. Registered once.
-    private static void AddPartitionOptions(IServiceCollection services)
+    internal static void AddPartitionOptions(IServiceCollection services)
     {
         if (
             services.Any(descriptor =>
