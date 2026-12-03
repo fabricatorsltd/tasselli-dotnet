@@ -50,10 +50,9 @@ SQL Server" below means those tests cover it.
 | `EfNotificationUnsubscriber` and the unsubscribe targets | Infrastructure | Run in tests; PostgreSQL also with both content types, the issued-before rules and the one-write-per-batch target rule | Run live on SQL Server 2022 |
 | `EfNotificationErasure` | Infrastructure | Run in tests; PostgreSQL also with a failing database, a rerun and the redaction of rows the subject wrote | Run live on SQL Server 2022 |
 
-The notification tables follow the same rules. A unique index over a column
-that can be empty stores an empty value instead of null, as the digest target
-does with its type, so that PostgreSQL and SQL Server agree without a filter.
-Retention differs by table family: the unsubscribe targets, the digests and
-the delivery rows each have their own purge, and the subject erasure removes
-every row of a subject by its account key (see the
-[notification guide](../content/notifications.md#erasure)).
+The notification store follows the same rules. Its digest target stores an
+empty type instead of null, so that the unique index needs no filter and
+PostgreSQL and SQL Server agree. Retention differs by table family: the
+unsubscribe targets, the digests and the delivery rows each have their own
+purge, and the subject erasure removes every row of a subject by its account
+key (see the [notification guide](../content/notifications.md#erasure)).
