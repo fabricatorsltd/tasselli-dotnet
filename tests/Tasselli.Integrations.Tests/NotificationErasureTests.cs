@@ -1,0 +1,687 @@
+using System.Collections.Concurrent;
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Tasselli.Application.Notifications;
+using Tasselli.Application.Security.Erasure;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Infrastructure.Notifications;
+using Tasselli.Tenancy;
+using static Tasselli.Integrations.Tests.NotificationStoreFixture;
+
+namespace Tasselli.Integrations.Tests;
+
+// The notification stage of the subject erasure (NT 4.3) on the account
+// database (0) and two tenant databases (1 and 2), run through the eraser:
+// a failing database leaves the run Incomplete and a rerun with the same
+// ErasureId finishes it, a rerun of a finished erasure changes nothing,
+// notifications the subject wrote or is mentioned in are redacted and
+// kept, and a decoy run writes nothing. The rows are written through the
+// notification writer and inbox, so the erasure's account key is checked
+// against the key the store writes.
+public sealed class NotificationErasureTests
+{
+    private const string Scope = "a/1";
+    private const string OtherScope = "b/1";
+
+    [Fact]
+    public Task AFailingDatabaseLeavesTheRunIncompleteAndARerunFinishesItOnSqlite() =>
+        FailingAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task AFailingDatabaseLeavesTheRunIncompleteAndARerunFinishesItOnTheTestServer() =>
+        FailingAsync(server: true);
+
+    [Fact]
+    public Task WrittenAndMentioningNotificationsAreRedactedAndKeptOnSqlite() =>
+        RedactionAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task WrittenAndMentioningNotificationsAreRedactedAndKeptOnTheTestServer() =>
+        RedactionAsync(server: true);
+
+    [Fact]
+    public async Task ARerunWithTheSameErasureIdChangesNothingMore()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            tenants: true
+        );
+        await h.SeedAsync();
+        await SeedAsync(fixture, h.A, h.B);
+        var id = Guid.NewGuid();
+        EfNotificationErasure store = Store(fixture.Router);
+
+        SubjectErasureReport first = await h.Eraser(stores: [store])
+            .EraseAsync(Request(h) with { ErasureId = id }, default);
+        string after = await SnapshotAsync(fixture);
+        SubjectErasureReport second = await h.Eraser(stores: [store])
+            .EraseAsync(Request(h) with { ErasureId = id }, default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, first.Status);
+        Assert.True(Notifications(first).Sum(report => report.Deleted) > 0);
+        Assert.Equal(SubjectErasureStatus.Completed, second.Status);
+        Assert.False(second.EventWritten);
+        Assert.All(Notifications(second), report =>
+        {
+            Assert.Equal(SubjectErasureOutcome.Done, report.Outcome);
+            Assert.Equal(0, report.Deleted + report.Redacted);
+        });
+        Assert.Equal(after, await SnapshotAsync(fixture));
+    }
+
+    [Fact]
+    public async Task ADecoyRunReadsEveryDatabaseAndWritesNothing()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            tenants: true
+        );
+        await h.SeedAsync();
+        await SeedAsync(fixture, h.A, h.B);
+        var catalog = new FakeDecoyCatalog();
+        catalog.AddAccount(h.A, "decoy-a@example.invalid");
+        var router = new FaultyRouter(fixture.Router);
+        string before = await SnapshotAsync(fixture);
+
+        SubjectErasureReport decoy = await h.Eraser(
+                catalog: catalog,
+                signals: new RecordingSignalWriter(),
+                stores: [Store(router)]
+            )
+            .EraseAsync(
+                Request(h) with
+                {
+                    Logins = ["decoy-a@example.invalid"],
+                    ActorKeys = ["staff-ada"],
+                    PreviewTexts = ["Ada"],
+                },
+                default
+            );
+
+        Assert.Equal(before, await SnapshotAsync(fixture));
+        Assert.Equal(new short[] { 0, 1, 2 }, router.Opened.Order());
+        var empty = new AuthenticationSubject("cloud", TestUserIds.Of("empty"));
+        SubjectErasureReport real = await h.Eraser(
+                catalog: catalog,
+                signals: new RecordingSignalWriter(),
+                stores: [Store(fixture.Router)]
+            )
+            .EraseAsync(new(empty, "staff-1"), default);
+        Assert.Equal(SubjectErasureStatus.Completed, decoy.Status);
+        Assert.Equal(
+            Notifications(real)
+                .Select(report => (report.Store, report.Outcome)),
+            Notifications(decoy)
+                .Select(report => (report.Store, report.Outcome))
+        );
+        Assert.All(Notifications(decoy), report =>
+            Assert.Equal(0, report.Deleted + report.Redacted)
+        );
+    }
+
+    [Fact]
+    public void RedactionKeepsTheTextWithinItsColumn()
+    {
+        System.Text.RegularExpressions.Regex[] texts =
+        [
+            new("(?<![\\p{L}\\p{N}_])Ada(?![\\p{L}\\p{N}_])"),
+        ];
+        string title = string.Concat(Enumerable.Repeat("Ada ", 40));
+
+        string redacted = EfNotificationErasure.Redact(title, texts, 160);
+
+        Assert.Equal(160, redacted.Length);
+        Assert.DoesNotContain("Ada", redacted, StringComparison.Ordinal);
+        Assert.Equal(
+            159,
+            EfNotificationErasure
+                .Redact(new string('x', 159) + "\U0001F600", [], 160)
+                .Length
+        );
+    }
+
+    private static async Task FailingAsync(bool server)
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(server);
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            server,
+            tenants: true
+        );
+        await h.SeedAsync();
+        await SeedAsync(fixture, h.A, h.B);
+        var router = new FaultyRouter(fixture.Router);
+        router.Broken.Add(1);
+        var id = Guid.NewGuid();
+
+        SubjectErasureReport first = await h.Eraser(stores: [Store(router)])
+            .EraseAsync(Request(h) with { ErasureId = id }, default);
+
+        Assert.Equal(SubjectErasureStatus.Incomplete, first.Status);
+        Assert.True(first.EventWritten);
+        Assert.Equal(
+            [
+                ("notifications:0", SubjectErasureOutcome.Done),
+                ("notifications:1", SubjectErasureOutcome.Failed),
+                ("notifications:2", SubjectErasureOutcome.Done),
+            ],
+            Notifications(first)
+                .Select(report => (report.Store, report.Outcome))
+        );
+        Assert.Equal(
+            SubjectErasureErrors.ParticipantFailed,
+            Notifications(first)[1].ErrorCode
+        );
+        string key = AuthenticationRules.SubjectKey(h.A);
+        Assert.Equal(0, await AddressedAsync(fixture, 0, key));
+        Assert.Equal(1, await AddressedAsync(fixture, 1, key));
+        Assert.Equal(0, await AddressedAsync(fixture, 2, key));
+
+        router.Broken.Clear();
+        SubjectErasureReport retry = await h.Eraser(stores: [Store(router)])
+            .EraseAsync(Request(h) with { ErasureId = id }, default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, retry.Status);
+        Assert.False(retry.EventWritten);
+        Assert.True(Notifications(retry)[1].Deleted > 0);
+        foreach (short index in new short[] { 0, 1, 2 })
+        {
+            Assert.Equal(0, await AddressedAsync(fixture, index, key));
+            Assert.Equal(0, await OwnRowsAsync(fixture, index, key));
+        }
+        string other = AuthenticationRules.SubjectKey(h.B);
+        Assert.Equal(4, await AddressedAsync(fixture, 1, other));
+        Assert.True(await OwnRowsAsync(fixture, 1, other) > 0);
+    }
+
+    private static async Task RedactionAsync(bool server)
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(server);
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            server,
+            tenants: true
+        );
+        await h.SeedAsync();
+        Seeded seeded = await SeedAsync(fixture, h.A, h.B);
+        string key = AuthenticationRules.SubjectKey(h.A);
+        // A staff actor key of the subject, and a title at its 160
+        // character limit that grows when each name is masked.
+        string longTitle = string.Concat(Enumerable.Repeat("Ada ", 40));
+        await using (DbContext context = fixture.Open(1))
+        {
+            NotificationRecord staff = await context
+                .Set<NotificationRecord>()
+                .SingleAsync(row => row.Id == seeded.Staff);
+            staff.ActorKey = "staff-ada";
+            NotificationTextRecord text = await context
+                .Set<NotificationTextRecord>()
+                .SingleAsync(row =>
+                    row.NotificationId == seeded.Written && row.Locale == "en"
+                );
+            text.Title = longTitle;
+            await context.SaveChangesAsync();
+        }
+        string group = await RowAsync(fixture, 1, seeded.Group);
+
+        SubjectErasureReport report = await h.Eraser(
+                stores: [Store(fixture.Router)]
+            )
+            .EraseAsync(
+                Request(h) with
+                {
+                    ActorKeys = ["staff-ada"],
+                    PreviewTexts = ["Ada"],
+                },
+                default
+            );
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        Assert.Equal(3, Notifications(report)[1].Redacted);
+        await using (DbContext context = fixture.Open(1))
+        {
+            foreach (
+                Guid id in new[]
+                {
+                    seeded.Written,
+                    seeded.Mentioning,
+                    seeded.Staff,
+                }
+            )
+            {
+                NotificationRecord row = await context
+                    .Set<NotificationRecord>()
+                    .AsNoTracking()
+                    .SingleAsync(item => item.Id == id);
+                Assert.Null(row.ActorKey);
+                Assert.Equal("{}", row.Params);
+                NotificationTextRecord[] texts = await context
+                    .Set<NotificationTextRecord>()
+                    .AsNoTracking()
+                    .Where(item => item.NotificationId == id)
+                    .ToArrayAsync();
+                Assert.NotEmpty(texts);
+                Assert.All(texts, text =>
+                {
+                    Assert.DoesNotContain(
+                        "Ada",
+                        text.Title + text.Text,
+                        StringComparison.Ordinal
+                    );
+                    Assert.Contains("[redacted]", text.Title + text.Text);
+                });
+            }
+            NotificationTextRecord grown = await context
+                .Set<NotificationTextRecord>()
+                .AsNoTracking()
+                .SingleAsync(row =>
+                    row.NotificationId == seeded.Written && row.Locale == "en"
+                );
+            Assert.Equal(
+                NotificationKeys.MaximumTitleLength,
+                grown.Title.Length
+            );
+            Assert.Equal(
+                0,
+                await context
+                    .Set<NotificationMentionRecord>()
+                    .CountAsync(row => row.SubjectKey == key)
+            );
+            Assert.Equal(
+                1,
+                await context
+                    .Set<NotificationMentionRecord>()
+                    .CountAsync(row => row.NotificationId == seeded.Mentioning)
+            );
+        }
+        // A group notification that names neither subject is untouched,
+        // and the other subject keeps its rows.
+        Assert.Equal(group, await RowAsync(fixture, 1, seeded.Group));
+        string other = AuthenticationRules.SubjectKey(h.B);
+        Assert.Equal(4, await AddressedAsync(fixture, 1, other));
+        Assert.True(await OwnRowsAsync(fixture, 1, other) > 0);
+        Assert.Equal(0, await OwnRowsAsync(fixture, 1, key));
+    }
+
+    private static EfNotificationErasure Store(ITenantDatabaseRouter router) =>
+        new(router, NullLogger<EfNotificationErasure>.Instance);
+
+    private static SubjectErasureRequest Request(ErasureHarness h) =>
+        new(h.A, "staff-1");
+
+    private static SubjectErasureStoreReport[] Notifications(
+        SubjectErasureReport report
+    ) =>
+        [
+            .. report.Stores.Where(store =>
+                store.Participant == EfNotificationErasure.Name
+            ),
+        ];
+
+    // In every database: a notification to the subject (with a delivery, a
+    // recipient row, a read and a read-all watermark) and one to the other
+    // subject. In database 1 also: a notification to the other subject
+    // written by the subject, one that mentions it, one a staff key wrote,
+    // a group notification, preferences, digest settings, a digest and an
+    // unsubscribe target of both subjects.
+    private static async Task<Seeded> SeedAsync(
+        NotificationStoreFixture fixture,
+        AuthenticationSubject subject,
+        AuthenticationSubject other
+    )
+    {
+        ITasselliInboxPublisher tasselli =
+            fixture.Services.GetRequiredService<ITasselliInboxPublisher>();
+        foreach (AuthenticationSubject target in new[] { subject, other })
+        {
+            string suffix = target == subject ? "a" : "b";
+            await fixture.PublishAsync(
+                Publication(
+                    Scope,
+                    "own-" + suffix,
+                    InboxAudience.ForSubject(target)
+                )
+            );
+            await fixture.PublishAsync(
+                Publication(
+                    OtherScope,
+                    "own-" + suffix,
+                    InboxAudience.ForSubject(target)
+                )
+            );
+            await tasselli.PublishTasselliAndSaveAsync(
+                Publication(
+                    NotificationKeys.AccountScope,
+                    "own-" + suffix,
+                    InboxAudience.ForSubject(target),
+                    SecurityType
+                ) with
+                {
+                    PublisherApp = "tasselli",
+                    Params = default,
+                },
+                default
+            );
+        }
+        InboxPublishResult written = await fixture.PublishAsync(
+            Publication(Scope, "written", InboxAudience.ForSubject(other)) with
+            {
+                Actor = subject,
+            }
+        );
+        InboxPublishResult mentioning = await fixture.PublishAsync(
+            Publication(
+                Scope,
+                "mentioning",
+                InboxAudience.ForSubject(other)
+            ) with
+            {
+                Mentions = [subject, other],
+            }
+        );
+        InboxPublishResult staff = await fixture.PublishAsync(
+            Publication(Scope, "staff", InboxAudience.ForSubject(other))
+        );
+        InboxPublishResult group = await fixture.PublishAsync(
+            Publication(Scope, "group", InboxAudience.ForGroup("team")) with
+            {
+                Mentions = [other],
+            }
+        );
+        foreach (AuthenticationSubject target in new[] { subject, other })
+        {
+            string name = target == subject ? "ada" : "bob";
+            foreach (string scope in new[] { Scope, OtherScope })
+            {
+                ClaimsPrincipal reader = fixture.Access.Reader(
+                    name,
+                    scope,
+                    target
+                );
+                InboxPage page = await fixture.Inbox.ListAsync(
+                    reader,
+                    scope,
+                    null,
+                    50
+                );
+                await fixture.Inbox.MarkReadAsync(
+                    reader,
+                    scope,
+                    page.Items[^1].Id
+                );
+                await fixture.Inbox.ReadAllAsync(reader, scope);
+            }
+            ClaimsPrincipal first = fixture.Access.Reader(name, Scope, target);
+            await fixture.Inbox.SetPreferenceAsync(
+                first,
+                Scope,
+                TicketType,
+                InboxChannel.Mail,
+                InboxSetting.Off
+            );
+            await fixture.Inbox.SetDigestAsync(
+                first,
+                Scope,
+                new InboxDigestSettings(true, 9, 2)
+            );
+            await AddDeliveryRowsAsync(fixture, target);
+        }
+        return new(
+            written.NotificationId,
+            mentioning.NotificationId,
+            staff.NotificationId,
+            group.NotificationId
+        );
+    }
+
+    // The rows the dispatcher, the digest and the unsubscribe targets write
+    // for a subject, added by hand: a mail delivery with its recipient row
+    // on every notification addressed to it, and in database 1 a digest and
+    // an unsubscribe target.
+    private static async Task AddDeliveryRowsAsync(
+        NotificationStoreFixture fixture,
+        AuthenticationSubject target
+    )
+    {
+        string key = AuthenticationRules.SubjectKey(target);
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+        foreach (short index in new short[] { 0, 1, 2 })
+        {
+            await using DbContext context = fixture.Open(index);
+            Guid[] ids = await context
+                .Set<NotificationRecord>()
+                .Where(row => row.AudienceKey == key)
+                .Select(row => row.Id)
+                .ToArrayAsync();
+            foreach (Guid id in ids)
+            {
+                var delivery = Guid.NewGuid();
+                context.Add(
+                    new NotificationDeliveryRecord
+                    {
+                        Id = delivery,
+                        NotificationId = id,
+                        Channel = NotificationDeliveryChannel.Mail,
+                        State = NotificationDeliveryState.Done,
+                        DueUtcTicks = now,
+                        SnapshotAddress = index == 0 ? "ada@example.com" : null,
+                    }
+                );
+                context.Add(
+                    new NotificationRecipientRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        DeliveryId = delivery,
+                        SubjectKey = key,
+                        Mode = NotificationRecipientMode.Immediate,
+                        State = NotificationRecipientState.Done,
+                    }
+                );
+            }
+            if (index == 1)
+            {
+                context.Add(
+                    new NotificationDigestRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        SubjectKey = key,
+                        Scope = Scope,
+                        PeriodKey = "2026-12-03",
+                        DueUtcTicks = now,
+                    }
+                );
+                context.Add(
+                    new NotificationUnsubscribeTargetRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        SubjectKey = key,
+                        Scope = Scope,
+                        Kind = NotificationUnsubscribeKind.Type,
+                        Type = TicketType,
+                        ExpiresUtcTicks = now + TimeSpan.FromDays(180).Ticks,
+                    }
+                );
+            }
+            await context.SaveChangesAsync();
+        }
+    }
+
+    private static async Task<int> AddressedAsync(
+        NotificationStoreFixture fixture,
+        short index,
+        string key
+    )
+    {
+        await using DbContext context = fixture.Open(index);
+        return await context
+            .Set<NotificationRecord>()
+            .CountAsync(row =>
+                row.AudienceKind == InboxAudienceKind.Subject
+                && row.AudienceKey == key
+            );
+    }
+
+    // Every row that carries the subject key outside the notification.
+    private static async Task<int> OwnRowsAsync(
+        NotificationStoreFixture fixture,
+        short index,
+        string key
+    )
+    {
+        await using DbContext context = fixture.Open(index);
+        return await context
+                .Set<NotificationReadRecord>()
+                .CountAsync(row => row.SubjectKey == key)
+            + await context
+                .Set<NotificationReadMarkRecord>()
+                .CountAsync(row => row.SubjectKey == key)
+            + await context
+                .Set<NotificationRecipientRecord>()
+                .CountAsync(row => row.SubjectKey == key)
+            + await context
+                .Set<NotificationMentionRecord>()
+                .CountAsync(row => row.SubjectKey == key)
+            + await context
+                .Set<NotificationDigestRecord>()
+                .CountAsync(row => row.SubjectKey == key)
+            + await context
+                .Set<NotificationPreferenceRecord>()
+                .CountAsync(row => row.SubjectKey == key)
+            + await context
+                .Set<NotificationDigestSettingRecord>()
+                .CountAsync(row => row.SubjectKey == key)
+            + await context
+                .Set<NotificationUnsubscribeTargetRecord>()
+                .CountAsync(row => row.SubjectKey == key);
+    }
+
+    private static async Task<string> RowAsync(
+        NotificationStoreFixture fixture,
+        short index,
+        Guid id
+    )
+    {
+        await using DbContext context = fixture.Open(index);
+        return JsonSerializer.Serialize(
+            new object[]
+            {
+                await context
+                    .Set<NotificationRecord>()
+                    .AsNoTracking()
+                    .SingleAsync(row => row.Id == id),
+                await context
+                    .Set<NotificationTextRecord>()
+                    .AsNoTracking()
+                    .Where(row => row.NotificationId == id)
+                    .OrderBy(row => row.Locale)
+                    .ToArrayAsync(),
+                await context
+                    .Set<NotificationMentionRecord>()
+                    .AsNoTracking()
+                    .Where(row => row.NotificationId == id)
+                    .OrderBy(row => row.SubjectKey)
+                    .ToArrayAsync(),
+            }
+        );
+    }
+
+    // Every row of the eleven tables in every database, in a stable order.
+    private static async Task<string> SnapshotAsync(
+        NotificationStoreFixture fixture
+    )
+    {
+        var rows = new List<string>();
+        foreach (short index in new short[] { 0, 1, 2 })
+        {
+            await using DbContext context = fixture.Open(index);
+            await AddAsync<NotificationRecord>(context, rows, index);
+            await AddAsync<NotificationTextRecord>(context, rows, index);
+            await AddAsync<NotificationMentionRecord>(context, rows, index);
+            await AddAsync<NotificationReadRecord>(context, rows, index);
+            await AddAsync<NotificationReadMarkRecord>(context, rows, index);
+            await AddAsync<NotificationDeliveryRecord>(context, rows, index);
+            await AddAsync<NotificationRecipientRecord>(context, rows, index);
+            await AddAsync<NotificationDigestRecord>(context, rows, index);
+            await AddAsync<NotificationPreferenceRecord>(context, rows, index);
+            await AddAsync<NotificationDigestSettingRecord>(
+                context,
+                rows,
+                index
+            );
+            await AddAsync<NotificationUnsubscribeTargetRecord>(
+                context,
+                rows,
+                index
+            );
+        }
+        rows.Sort(StringComparer.Ordinal);
+        return string.Join("\n", rows);
+    }
+
+    private static async Task AddAsync<T>(
+        DbContext context,
+        List<string> rows,
+        short index
+    )
+        where T : class
+    {
+        foreach (T row in await context.Set<T>().AsNoTracking().ToArrayAsync())
+        {
+            rows.Add(index + typeof(T).Name + JsonSerializer.Serialize(row));
+        }
+    }
+
+    private sealed record Seeded(
+        Guid Written,
+        Guid Mentioning,
+        Guid Staff,
+        Guid Group
+    );
+
+    // The fixture's router that records the databases it opens and throws
+    // for the broken indexes.
+    private sealed class FaultyRouter(ITenantDatabaseRouter inner)
+        : ITenantDatabaseRouter
+    {
+        public HashSet<short> Broken { get; } = [];
+
+        public ConcurrentQueue<short> Opened { get; } = [];
+
+        public TenantDatabase AccountDatabase => inner.AccountDatabase;
+
+        public ValueTask<TenantDatabase?> ForScopeAsync(
+            string scope,
+            CancellationToken cancellationToken
+        ) => inner.ForScopeAsync(scope, cancellationToken);
+
+        public ValueTask<TenantDatabase?> ForIndexAsync(
+            short index,
+            CancellationToken cancellationToken
+        ) => inner.ForIndexAsync(index, cancellationToken);
+
+        public IAsyncEnumerable<TenantDatabase> AllAsync(
+            CancellationToken cancellationToken
+        ) => inner.AllAsync(cancellationToken);
+
+        public ValueTask<short?> IndexOfAsync(
+            DbContext context,
+            CancellationToken cancellationToken
+        ) => inner.IndexOfAsync(context, cancellationToken);
+
+        public ValueTask<DbContext> OpenAsync(
+            TenantDatabase database,
+            TenantDatabaseAccess access,
+            CancellationToken cancellationToken
+        )
+        {
+            if (Broken.Contains(database.Index))
+            {
+                throw new InvalidOperationException("Database outage.");
+            }
+            Opened.Enqueue(database.Index);
+            return inner.OpenAsync(database, access, cancellationToken);
+        }
+    }
+}
