@@ -271,11 +271,13 @@ public sealed class AuditTenantSealerTests
         );
         services.AddTasselliAuditTrail<AuditTestContext>();
         services.AddTasselliAuditTenantSealer<AuditTestContext>(options =>
+        {
+            options.PrefixedPartitionsOnly = true;
             options.Signing = new AuditCheckpointSigningOptions
             {
                 Keys = [new("k1", AuditFixture.Pem())],
-            }
-        );
+            };
+        });
         await using ServiceProvider provider = services.BuildServiceProvider(
             validateScopes: true
         );
@@ -339,7 +341,7 @@ public sealed class AuditTenantSealerTests
     }
 
     [Fact]
-    public async Task TheRegistrationRefusesTheSingleRouterAndTheSingleSealer()
+    public async Task TheRegistrationNeedsTheOptInAndRefusesTheSingleSealer()
     {
         var single = new ServiceCollection();
         single.AddLogging();
@@ -358,7 +360,7 @@ public sealed class AuditTenantSealerTests
                         >()
                         .Value
                 );
-            Assert.Contains("AddTasselliAuditSealer", error.Message);
+            Assert.Contains("PrefixedPartitionsOnly", error.Message);
         }
 
         await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
@@ -372,7 +374,9 @@ public sealed class AuditTenantSealerTests
             options.UseSqlite("Data Source=:memory:")
         );
         both.AddTasselliAuditSealer<AuditTestContext>(_ => { });
-        both.AddTasselliAuditTenantSealer<AuditTestContext>(_ => { });
+        both.AddTasselliAuditTenantSealer<AuditTestContext>(options =>
+            options.PrefixedPartitionsOnly = true
+        );
         await using (ServiceProvider provider = both.BuildServiceProvider())
         {
             OptionsValidationException error =
@@ -476,6 +480,21 @@ public sealed class AuditTenantSealerTests
                 .Source.LastCheckpointAsync("Records:default", default)
         )!;
         Assert.Null(covering.ExternalReceipt);
+        // A legacy head at genesis: leased once, nothing ever sealed.
+        Assert.NotNull(
+            await tenants
+                .Tenant(1)
+                .Source.TryLeaseAsync(
+                    "Records:empty",
+                    "old-node",
+                    tenants.Clock.GetUtcNow().UtcTicks,
+                    tenants.Clock.GetUtcNow().UtcTicks + 1,
+                    default
+                )
+        );
+        await tenants
+            .Tenant(1)
+            .Source.ReleaseAsync("Records:empty", "old-node", default);
 
         // The first pass seals the pending entries; the chains are not
         // closed while they were active within OrphanAge.
@@ -508,12 +527,15 @@ public sealed class AuditTenantSealerTests
             Assert.Equal(head.Sequence, final.Sequence);
             Assert.Equal("receipt:" + final.Id, final.ExternalReceipt);
             Assert.Contains(anchor.Anchored, item => item.Id == final.Id);
+            Assert.Equal(index, anchor.Databases[final.Id]);
             AuditVerificationReport report = await tenants.VerifyAsync(
                 fixture,
                 "Records:default"
             );
             Assert.Empty(report.Issues);
         }
+        // The genesis head has nothing to sign and is not closed.
+        Assert.Null(await tenants.HeadOwnerAsync(1, "Records:empty"));
         // Database 2 kept its covering checkpoint: no duplicate was signed.
         Assert.Equal(
             covering.Id,
@@ -533,6 +555,47 @@ public sealed class AuditTenantSealerTests
         tenants.Advance(TimeSpan.FromMinutes(10));
         Assert.Equal(0, await sealer.SealDatabaseAsync(tenants.Databases[0]));
         Assert.Equal(4, await tenants.SealedAsync(1));
+
+        // A sealer of an old node gets no lease on the closed head, and no
+        // sealer may take the reserved closed owner.
+        EfRecordsChainSource<AuditTestContext> legacy = tenants
+            .Tenant(1)
+            .Source;
+        long now = tenants.Clock.GetUtcNow().UtcTicks;
+        Assert.Null(
+            await legacy.TryLeaseAsync(
+                "Records:default",
+                "old-node",
+                now,
+                now + TimeSpan.TicksPerMinute,
+                default
+            )
+        );
+        Assert.Equal(
+            0,
+            await tenants
+                .LegacySealer()
+                .SealAsync(legacy, "Records:default", "old-node", default)
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            tenants
+                .LegacySealer()
+                .SealAsync(
+                    legacy,
+                    "Records:default",
+                    "tasselli:closed:s1",
+                    default
+                )
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            legacy.ReleaseAsync(
+                "Records:default",
+                "tasselli:closed:s1",
+                default
+            )
+        );
+        Assert.Equal("tasselli:closed:s1", await tenants.HeadOwnerAsync(1));
+        Assert.Equal(4, await tenants.SealedAsync(1));
         Assert.Empty(
             (
                 await tenants.VerifyAsync(tenants.Tenant(1), "Records:default")
@@ -549,6 +612,18 @@ public sealed class AuditTenantSealerTests
     private sealed class RecordingAnchor : IAuditCheckpointAnchor
     {
         public ConcurrentQueue<AuditCheckpoint> Anchored { get; } = new();
+
+        public ConcurrentDictionary<Guid, short> Databases { get; } = new();
+
+        public ValueTask<string?> AnchorAsync(
+            AuditCheckpoint checkpoint,
+            short databaseIndex,
+            CancellationToken cancellationToken
+        )
+        {
+            Databases[checkpoint.Id] = databaseIndex;
+            return AnchorAsync(checkpoint, cancellationToken);
+        }
 
         public ValueTask<string?> AnchorAsync(
             AuditCheckpoint checkpoint,
@@ -693,6 +768,7 @@ internal sealed class TenantDatabases : IAsyncDisposable
             Options.Create(
                 new AuditTenantSealerOptions
                 {
+                    PrefixedPartitionsOnly = true,
                     BatchSize = 3,
                     CheckpointEvery = 3,
                 }
@@ -758,13 +834,16 @@ internal sealed class TenantDatabases : IAsyncDisposable
         return await context.Set<AuditSealRecord>().CountAsync();
     }
 
-    public async Task<string?> HeadOwnerAsync(short index)
+    public async Task<string?> HeadOwnerAsync(
+        short index,
+        string chainId = "Records:default"
+    )
     {
         await using AuditTestContext context = _tenants[index]
             .CreateDbContext();
         return await context
             .Set<AuditChainHeadRecord>()
-            .Where(head => head.ChainId == "Records:default")
+            .Where(head => head.ChainId == chainId)
             .Select(head => head.LeaseOwner)
             .SingleAsync();
     }
