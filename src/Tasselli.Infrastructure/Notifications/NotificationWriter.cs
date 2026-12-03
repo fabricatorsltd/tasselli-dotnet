@@ -522,6 +522,13 @@ internal sealed class EfNotificationWriter(
                             Channel = delivery,
                             State = NotificationDeliveryState.Pending,
                             DueUtcTicks = ticks,
+                            // The fan-out needs the subject itself; the
+                            // notification row holds only its key.
+                            Cursor =
+                                delivery == NotificationDeliveryChannel.Mail
+                                && publication.Audience.Subject is { } target
+                                    ? FanOutCursor.ForSubject(target)
+                                    : null,
                         }
                     );
             }

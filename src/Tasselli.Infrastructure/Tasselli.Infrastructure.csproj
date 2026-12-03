@@ -18,4 +18,7 @@
         <PackageReference Include="ZiggyCreatures.FusionCache" />
         <PackageReference Include="Isopoh.Cryptography.Argon2" />
     </ItemGroup>
+    <ItemGroup>
+        <EmbeddedResource Include="Notifications/MailTemplates/*.json" LogicalName="Tasselli.Infrastructure.Notifications.MailTemplates.%(Filename)%(Extension)" WithCulture="false" />
+    </ItemGroup>
 </Project>

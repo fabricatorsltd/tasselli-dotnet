@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "appId": "tasselli",
+  "locale": "en",
+  "templates": [
+    {
+      "key": "tasselli.notification",
+      "subject": "{{ if ProductName != \"\" }}{{ ProductName }}: {{ end }}{{ Title }}",
+      "text": "{{ Title }}\n\n{{ Text }}\n{{ if Link }}\nOpen the notification: {{ Link }}\n{{ end }}",
+      "html": "<p><strong>{{ Title }}</strong></p><p style=\"white-space: pre-line\">{{ Text }}</p>{{ if Link }}<p><a href=\"{{ Link }}\">Open the notification</a></p>{{ end }}"
+    }
+  ]
+}

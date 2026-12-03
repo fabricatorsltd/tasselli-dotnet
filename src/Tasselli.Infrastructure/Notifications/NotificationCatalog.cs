@@ -26,6 +26,43 @@ internal static class NotificationTelemetry
         Meter.CreateCounter<long>(
             "tasselli.notifications.start_check_warnings"
         );
+
+    public static readonly Counter<long> RealtimeSent =
+        Meter.CreateCounter<long>("tasselli.notifications.realtime.sent");
+
+    // Tagged with the error type only.
+    public static readonly Counter<long> RealtimeFailed =
+        Meter.CreateCounter<long>("tasselli.notifications.realtime.failed");
+
+    public static readonly Counter<long> RealtimeDropped =
+        Meter.CreateCounter<long>("tasselli.notifications.realtime.dropped");
+
+    // Claimed while no IInboxRealtimeChannel is registered.
+    public static readonly Counter<long> RealtimeUnsent =
+        Meter.CreateCounter<long>("tasselli.notifications.realtime.unsent");
+
+    public static readonly Counter<long> MailEnqueued =
+        Meter.CreateCounter<long>("tasselli.notifications.mail.enqueued");
+
+    // No address, or an address the outbox refuses.
+    public static readonly Counter<long> MailSkipped =
+        Meter.CreateCounter<long>("tasselli.notifications.mail.skipped");
+
+    public static readonly Counter<long> LeasesLost =
+        Meter.CreateCounter<long>("tasselli.notifications.mail.leases_lost");
+
+    public static readonly Counter<long> FanOutErrors =
+        Meter.CreateCounter<long>("tasselli.notifications.mail.errors");
+
+    public static readonly Counter<long> FanOutFailed =
+        Meter.CreateCounter<long>("tasselli.notifications.mail.failed");
+
+    // A fan-out reached MaxGroupRecipients.
+    public static readonly Counter<long> RecipientCaps =
+        Meter.CreateCounter<long>("tasselli.notifications.mail.recipient_caps");
+
+    public static readonly Counter<long> Purged =
+        Meter.CreateCounter<long>("tasselli.notifications.purged");
 }
 
 internal static class NotificationSubjects

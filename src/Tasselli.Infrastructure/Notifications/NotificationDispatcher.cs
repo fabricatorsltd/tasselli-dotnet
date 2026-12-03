@@ -1,0 +1,1342 @@
+using System.Globalization;
+using System.Linq.Expressions;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Notifications;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Infrastructure.Mailing;
+using Tasselli.Tenancy;
+
+namespace Tasselli.Infrastructure.Notifications;
+
+// Delivers notifications, one pass per database of the router. A pass sends
+// one batch of realtime notices, runs one page of one mail fan-out and, every
+// MaintenanceInterval, the retention purge. Every state change of a delivery
+// is a conditional ExecuteUpdate keyed by its id (and lease token), so
+// dispatchers on several nodes can share a database; none goes through a
+// tracked save, which would trigger the work hint for the database itself.
+internal sealed class NotificationDispatcher : BackgroundService
+{
+    internal const int PageSize = 200;
+    internal const int MaxAttempts = 6;
+    internal const int ImmediateBatch = 50;
+
+    private static readonly TimeSpan RealtimeRetention = TimeSpan.FromDays(1);
+    private static readonly TimeSpan DigestRetention = TimeSpan.FromDays(30);
+
+    private readonly Lock _gate = new();
+    private readonly Dictionary<short, Lease> _held = [];
+    private readonly Dictionary<short, long> _maintenanceDue = [];
+    private readonly ITenantDatabaseRouter _router;
+    private readonly NotificationTypeRegistry _registry;
+    private readonly IServiceScopeFactory _scopes;
+    private readonly NotificationDispatcherOptions _options;
+    private readonly NotificationOptions _notifications;
+    private readonly MailTemplateLocales _locales;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<NotificationDispatcher> _logger;
+
+    internal TenantDatabasePasses Passes { get; }
+
+    public NotificationDispatcher(
+        ITenantDatabaseRouter router,
+        NotificationTypeRegistry registry,
+        IServiceScopeFactory scopes,
+        IOptions<NotificationDispatcherOptions> options,
+        IOptions<NotificationOptions> notifications,
+        TimeProvider clock,
+        ILogger<NotificationDispatcher> logger
+    )
+    {
+        _router = router;
+        _registry = registry;
+        _scopes = scopes;
+        _options = options.Value;
+        _notifications = notifications.Value;
+        _locales =
+            _notifications.TryLocales()
+            ?? throw new InvalidOperationException(
+                "Invalid notification locales."
+            );
+        _clock = clock;
+        _logger = logger;
+        Passes = new TenantDatabasePasses(
+            router,
+            new TenantDatabasePassesOptions
+            {
+                Parallelism = _options.Parallelism,
+                MinimumInterval = _options.PollInterval,
+                IdleInterval = _options.IdleInterval,
+            },
+            PassAsync,
+            logger,
+            clock
+        );
+    }
+
+    /// <summary>Fails start when a type allows mail and the mail ports are missing.</summary>
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (_registry.Types.Any(type => type.Allows(InboxChannel.Mail)))
+        {
+            await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
+            if (
+                scope.ServiceProvider.GetService<IMailOutbox>() is null
+                || scope.ServiceProvider.GetService<IInboxAccess>() is null
+                || scope.ServiceProvider.GetService<IInboxRecipientDirectory>()
+                    is null
+            )
+            {
+                throw new InvalidOperationException(
+                    "A notification type allows mail: the dispatcher needs IMailOutbox, IInboxAccess and IInboxRecipientDirectory."
+                );
+            }
+        }
+        await base.StartAsync(cancellationToken);
+    }
+
+    // Found work only when something was delivered or written: the passes
+    // rerun such a database at once.
+    internal async ValueTask<bool> PassAsync(
+        TenantDatabase database,
+        CancellationToken cancellationToken
+    )
+    {
+        bool found = await SendRealtimeAsync(database, cancellationToken) > 0;
+        found |= await FanOutAsync(database, cancellationToken);
+        if (TakeMaintenance(database.Index))
+        {
+            try
+            {
+                await MaintainAsync(database, cancellationToken);
+            }
+            catch (Exception error)
+                when (error is not OperationCanceledException
+                    || !cancellationToken.IsCancellationRequested
+                )
+            {
+                _logger.LogError(
+                    "Notification retention of database {Index} failed with {ErrorType}.",
+                    database.Index,
+                    error.GetType().Name
+                );
+            }
+        }
+        return found;
+    }
+
+    // Claims up to BatchSize Pending realtime rows, each with its own
+    // statement from Pending to Done (or Dropped when older than the
+    // backlog), then sends the claimed ones. A send that fails is counted;
+    // the row stays Done, so a notice is sent at most once. Returns the
+    // notices sent.
+    internal async Task<int> SendRealtimeAsync(
+        TenantDatabase database,
+        CancellationToken cancellationToken
+    )
+    {
+        long now = Now();
+        long oldest = now - _options.RealtimeBacklog.Ticks;
+        var claimed = new List<InboxNotice>();
+        await using (
+            DbContext context = await _router.OpenAsync(
+                database,
+                TenantDatabaseAccess.Application,
+                cancellationToken
+            )
+        )
+        {
+            DbSet<NotificationDeliveryRecord> deliveries =
+                context.Set<NotificationDeliveryRecord>();
+            var rows = await deliveries
+                .AsNoTracking()
+                .Where(row =>
+                    row.Channel == NotificationDeliveryChannel.Realtime
+                    && row.State == NotificationDeliveryState.Pending
+                    && row.DueUtcTicks <= now
+                )
+                .OrderBy(row => row.DueUtcTicks)
+                .ThenBy(row => row.Id)
+                .Take(_options.BatchSize)
+                .Join(
+                    context.Set<NotificationRecord>().AsNoTracking(),
+                    delivery => delivery.NotificationId,
+                    notification => notification.Id,
+                    (delivery, notification) =>
+                        new
+                        {
+                            delivery.Id,
+                            notification.Scope,
+                            notification.AudienceKind,
+                            notification.AudienceKey,
+                            notification.CreatedUtcTicks,
+                        }
+                )
+                .ToArrayAsync(cancellationToken);
+            foreach (var row in rows)
+            {
+                bool drop = row.CreatedUtcTicks < oldest;
+                NotificationDeliveryState state = drop
+                    ? NotificationDeliveryState.Dropped
+                    : NotificationDeliveryState.Done;
+                // DueUtcTicks becomes the finish instant the retention reads.
+                int moved = await deliveries
+                    .Where(item =>
+                        item.Id == row.Id
+                        && item.State == NotificationDeliveryState.Pending
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update
+                                .SetProperty(item => item.State, state)
+                                .SetProperty(item => item.DueUtcTicks, now),
+                        cancellationToken
+                    );
+                if (moved == 0)
+                {
+                    continue;
+                }
+                if (drop)
+                {
+                    NotificationTelemetry.RealtimeDropped.Add(1);
+                    continue;
+                }
+                claimed.Add(
+                    new(
+                        row.Scope,
+                        row.AudienceKind,
+                        row.AudienceKey,
+                        RandomValue()
+                    )
+                );
+            }
+        }
+        if (claimed.Count == 0)
+        {
+            return 0;
+        }
+        await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
+        IInboxRealtimeChannel? channel =
+            scope.ServiceProvider.GetService<IInboxRealtimeChannel>();
+        if (channel is null)
+        {
+            NotificationTelemetry.RealtimeUnsent.Add(claimed.Count);
+            return 0;
+        }
+        int sent = 0;
+        foreach (InboxNotice notice in claimed)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken
+            );
+            timeout.CancelAfter(_options.PublishTimeout);
+            try
+            {
+                await channel.SendAsync(notice, timeout.Token);
+                sent++;
+                NotificationTelemetry.RealtimeSent.Add(1);
+            }
+            catch (Exception error)
+                when (error is not OperationCanceledException
+                    || !cancellationToken.IsCancellationRequested
+                )
+            {
+                NotificationTelemetry.RealtimeFailed.Add(
+                    1,
+                    new KeyValuePair<string, object?>("error", error.GetType().Name)
+                );
+                _logger.LogWarning(
+                    "A realtime notice of database {Index} failed with {ErrorType}.",
+                    database.Index,
+                    error.GetType().Name
+                );
+            }
+        }
+        return sent;
+    }
+
+    // Runs one page of the mail fan-out this database holds, or of one it
+    // claims. A failure is logged and the lease left to expire, so the
+    // fan-out is retried up to MaxAttempts and the database keeps passing.
+    internal async Task<bool> FanOutAsync(
+        TenantDatabase database,
+        CancellationToken cancellationToken
+    )
+    {
+        Lease? lease;
+        lock (_gate)
+        {
+            _held.Remove(database.Index, out lease);
+        }
+        try
+        {
+            await using DbContext context = await _router.OpenAsync(
+                database,
+                TenantDatabaseAccess.Application,
+                cancellationToken
+            );
+            lease ??= await ClaimMailAsync(context, cancellationToken);
+            if (lease is null)
+            {
+                return false;
+            }
+            await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
+            (bool found, bool keep) = await PageAsync(
+                scope.ServiceProvider,
+                context,
+                lease,
+                cancellationToken
+            );
+            if (keep)
+            {
+                lock (_gate)
+                {
+                    _held[database.Index] = lease;
+                }
+            }
+            return found;
+        }
+        catch (Exception error)
+            when (error is not OperationCanceledException
+                || !cancellationToken.IsCancellationRequested
+            )
+        {
+            NotificationTelemetry.FanOutErrors.Add(
+                1,
+                new KeyValuePair<string, object?>("error", error.GetType().Name)
+            );
+            _logger.LogError(
+                "A notification mail fan-out of database {Index} failed with {ErrorType}; it is retried after its lease.",
+                database.Index,
+                error.GetType().Name
+            );
+            return false;
+        }
+    }
+
+    // Retention of one database: expired notifications with everything that
+    // hangs from them, finished realtime rows after a day, finished digests
+    // after 30 days, expired unsubscribe targets and read rows covered by a
+    // read-all watermark.
+    internal async Task MaintainAsync(
+        TenantDatabase database,
+        CancellationToken cancellationToken
+    )
+    {
+        long now = Now();
+        int batch = _options.PurgeBatchSize;
+        await using DbContext context = await _router.OpenAsync(
+            database,
+            TenantDatabaseAccess.Application,
+            cancellationToken
+        );
+        IQueryable<NotificationRecord> notifications =
+            context.Set<NotificationRecord>();
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            long[] edge = await notifications
+                .Where(row => row.ExpiresUtcTicks <= now)
+                .OrderBy(row => row.ExpiresUtcTicks)
+                .Skip(batch - 1)
+                .Select(row => row.ExpiresUtcTicks)
+                .Take(1)
+                .ToArrayAsync(cancellationToken);
+            long until = edge.Length == 0 ? now : edge[0];
+            IQueryable<NotificationRecord> expired = notifications.Where(row =>
+                row.ExpiresUtcTicks <= until
+            );
+            IQueryable<NotificationDeliveryRecord> deliveries = context
+                .Set<NotificationDeliveryRecord>()
+                .Where(row => expired.Any(item => item.Id == row.NotificationId));
+            await context
+                .Set<NotificationRecipientRecord>()
+                .Where(row => deliveries.Any(item => item.Id == row.DeliveryId))
+                .ExecuteDeleteAsync(cancellationToken);
+            await deliveries.ExecuteDeleteAsync(cancellationToken);
+            await context
+                .Set<NotificationTextRecord>()
+                .Where(row => expired.Any(item => item.Id == row.NotificationId))
+                .ExecuteDeleteAsync(cancellationToken);
+            await context
+                .Set<NotificationMentionRecord>()
+                .Where(row => expired.Any(item => item.Id == row.NotificationId))
+                .ExecuteDeleteAsync(cancellationToken);
+            await context
+                .Set<NotificationReadRecord>()
+                .Where(row => expired.Any(item => item.Id == row.NotificationId))
+                .ExecuteDeleteAsync(cancellationToken);
+            int deleted = await expired.ExecuteDeleteAsync(cancellationToken);
+            if (deleted > 0)
+            {
+                NotificationTelemetry.Purged.Add(
+                    deleted,
+                    new KeyValuePair<string, object?>("table", "notifications")
+                );
+            }
+            if (edge.Length == 0 || deleted == 0)
+            {
+                break;
+            }
+        }
+        await MailStoreParts.DeleteBeforeAsync(
+            context
+                .Set<NotificationDeliveryRecord>()
+                .Where(row =>
+                    row.Channel == NotificationDeliveryChannel.Realtime
+                    && (
+                        row.State == NotificationDeliveryState.Done
+                        || row.State == NotificationDeliveryState.Dropped
+                    )
+                ),
+            row => row.DueUtcTicks,
+            now - RealtimeRetention.Ticks,
+            batch,
+            cancellationToken
+        );
+        await MailStoreParts.DeleteBeforeAsync(
+            context
+                .Set<NotificationDigestRecord>()
+                .Where(row =>
+                    row.State == NotificationDigestState.Done
+                    || row.State == NotificationDigestState.Skipped
+                    || row.State == NotificationDigestState.Failed
+                ),
+            row => row.DueUtcTicks,
+            now - DigestRetention.Ticks,
+            batch,
+            cancellationToken
+        );
+        await MailStoreParts.DeleteBeforeAsync(
+            context.Set<NotificationUnsubscribeTargetRecord>(),
+            row => row.ExpiresUtcTicks,
+            now + 1,
+            batch,
+            cancellationToken
+        );
+        IQueryable<NotificationReadMarkRecord> marks =
+            context.Set<NotificationReadMarkRecord>();
+        await context
+            .Set<NotificationReadRecord>()
+            .Where(read =>
+                notifications.Any(row =>
+                    row.Id == read.NotificationId
+                    && marks.Any(mark =>
+                        mark.SubjectKey == read.SubjectKey
+                        && mark.Scope == row.Scope
+                        && (
+                            row.CreatedUtcTicks < mark.ReadBeforeUtcTicks
+                            || row.CreatedUtcTicks == mark.ReadBeforeUtcTicks
+                                && row.Id <= mark.ReadBeforeId
+                        )
+                    )
+                )
+            )
+            .ExecuteDeleteAsync(cancellationToken);
+    }
+
+    // Steps 2.1 and 2.2 of the fan-out for one page: the subjects the
+    // product lets see the audience now, their directory entries, their
+    // stored preferences and digest settings, and the mode of each. Ports
+    // are called before any transaction opens.
+    internal async Task<IReadOnlyList<RecipientPlan>> PlanAsync(
+        IServiceProvider services,
+        DbContext context,
+        NotificationRecord notification,
+        NotificationType type,
+        AuthenticationSubject? audienceSubject,
+        IReadOnlyList<AuthenticationSubject> subjects,
+        string? snapshotAddress,
+        CancellationToken cancellationToken
+    )
+    {
+        if (subjects.Count == 0)
+        {
+            return [];
+        }
+        IInboxAccess access = services.GetRequiredService<IInboxAccess>();
+        IInboxRecipientDirectory directory =
+            services.GetRequiredService<IInboxRecipientDirectory>();
+        InboxAudience audience = audienceSubject is not null
+            ? InboxAudience.ForSubject(audienceSubject)
+            : InboxAudience.ForGroup(notification.AudienceKey);
+        IReadOnlySet<AuthenticationSubject> visible =
+            await access.VisibleToAsync(
+                notification.Scope,
+                audience,
+                new DateTimeOffset(notification.CreatedUtcTicks, TimeSpan.Zero),
+                subjects,
+                cancellationToken
+            );
+        AuthenticationSubject[] allowed =
+        [
+            .. subjects.Where(visible.Contains).Distinct(),
+        ];
+        if (allowed.Length == 0)
+        {
+            return [];
+        }
+        Dictionary<AuthenticationSubject, InboxRecipient> found = [];
+        foreach (
+            InboxRecipient recipient in await directory.ResolveAsync(
+                notification.Scope,
+                allowed,
+                cancellationToken
+            )
+        )
+        {
+            found.TryAdd(recipient.Subject, recipient);
+        }
+        string[] keys = [.. allowed.Select(NotificationSubjects.Key)];
+        string scope = notification.Scope;
+        string typeKey = notification.Type;
+        Dictionary<string, InboxSetting> stored = (
+            await context
+                .Set<NotificationPreferenceRecord>()
+                .AsNoTracking()
+                .Where(row =>
+                    row.Scope == scope
+                    && row.Type == typeKey
+                    && row.Channel == InboxChannel.Mail
+                )
+                .Where(
+                    EfNotificationInbox.In<NotificationPreferenceRecord, string>(
+                        row => row.SubjectKey,
+                        keys
+                    )
+                )
+                .Select(row => new { row.SubjectKey, row.Setting })
+                .ToArrayAsync(cancellationToken)
+        ).ToDictionary(row => row.SubjectKey, row => row.Setting);
+        Dictionary<string, InboxDigestSettings> digests = (
+            await context
+                .Set<NotificationDigestSettingRecord>()
+                .AsNoTracking()
+                .Where(row => row.Scope == scope)
+                .Where(
+                    EfNotificationInbox.In<
+                        NotificationDigestSettingRecord,
+                        string
+                    >(row => row.SubjectKey, keys)
+                )
+                .ToArrayAsync(cancellationToken)
+        ).ToDictionary(
+            row => row.SubjectKey,
+            row => new InboxDigestSettings(row.Enabled, row.Hour, row.Weekday)
+        );
+        DateTimeOffset now = _clock.GetUtcNow();
+        var plans = new List<RecipientPlan>();
+        for (int index = 0; index < allowed.Length; index++)
+        {
+            string key = keys[index];
+            found.TryGetValue(allowed[index], out InboxRecipient? recipient);
+            string? address = snapshotAddress ?? recipient?.Address;
+            if (type.Mandatory)
+            {
+                plans.Add(new(key, recipient, address, null));
+                continue;
+            }
+            InboxSetting setting = stored.TryGetValue(
+                key,
+                out InboxSetting chosen
+            )
+                ? chosen
+                : type.Default(InboxChannel.Mail);
+            switch (setting)
+            {
+                case InboxSetting.Immediate:
+                    plans.Add(new(key, recipient, address, null));
+                    break;
+                case InboxSetting.Daily or InboxSetting.Weekly:
+                    InboxDigestSettings digest = digests.TryGetValue(
+                        key,
+                        out InboxDigestSettings? kept
+                    )
+                        ? kept
+                        : InboxDigestSettings.Default;
+                    if (digest.Enabled)
+                    {
+                        plans.Add(
+                            new(
+                                key,
+                                recipient,
+                                address,
+                                DigestPeriod(
+                                    Zone(recipient?.TimeZone),
+                                    setting,
+                                    digest,
+                                    now
+                                )
+                            )
+                        );
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+        return plans;
+    }
+
+    // The next digest instant after now in the recipient's zone: the next
+    // occurrence of the hour (Daily) or of the hour on the ISO weekday
+    // (Weekly). A local time in a DST gap moves to the next valid minute; an
+    // ambiguous one takes its first occurrence.
+    internal static DigestSlot DigestPeriod(
+        TimeZoneInfo zone,
+        InboxSetting setting,
+        InboxDigestSettings settings,
+        DateTimeOffset now
+    )
+    {
+        DateTime local = TimeZoneInfo.ConvertTime(now, zone).DateTime;
+        DateTime day = local.Date;
+        if (setting == InboxSetting.Weekly)
+        {
+            int today = ((int)day.DayOfWeek + 6) % 7 + 1;
+            day = day.AddDays((settings.Weekday - today + 7) % 7);
+        }
+        int step = setting == InboxSetting.Weekly ? 7 : 1;
+        while (true)
+        {
+            DateTimeOffset due = ToInstant(day.AddHours(settings.Hour), zone);
+            if (due > now)
+            {
+                return new(
+                    due,
+                    setting == InboxSetting.Weekly
+                        ? "w:"
+                            + ISOWeek
+                                .GetYear(day)
+                                .ToString("D4", CultureInfo.InvariantCulture)
+                            + "-W"
+                            + ISOWeek
+                                .GetWeekOfYear(day)
+                                .ToString("D2", CultureInfo.InvariantCulture)
+                        : "d:"
+                            + day.ToString(
+                                "yyyy-MM-dd",
+                                CultureInfo.InvariantCulture
+                            )
+                );
+            }
+            day = day.AddDays(step);
+        }
+    }
+
+    // An IANA (or system) zone id; UTC when unknown or invalid.
+    internal static TimeZoneInfo Zone(string? id) =>
+        id is { Length: > 0 and <= 64 }
+        && TimeZoneInfo.TryFindSystemTimeZoneById(id, out TimeZoneInfo? zone)
+            ? zone
+            : TimeZoneInfo.Utc;
+
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        Passes.RunAsync(stoppingToken);
+
+    private static DateTimeOffset ToInstant(DateTime local, TimeZoneInfo zone)
+    {
+        var wall = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
+        while (zone.IsInvalidTime(wall))
+        {
+            wall = wall.AddMinutes(1);
+        }
+        TimeSpan offset = zone.IsAmbiguousTime(wall)
+            ? zone.GetAmbiguousTimeOffsets(wall).Max()
+            : zone.GetUtcOffset(wall);
+        return new DateTimeOffset(wall, offset).ToUniversalTime();
+    }
+
+    private static long RandomValue() =>
+        BitConverter.ToInt64(RandomNumberGenerator.GetBytes(8));
+
+    private static Expression<
+        Func<NotificationDeliveryRecord, bool>
+    > Claimable(long now) =>
+        row =>
+            row.Channel == NotificationDeliveryChannel.Mail
+            && (
+                row.State == NotificationDeliveryState.Pending
+                    && row.DueUtcTicks <= now
+                || row.State == NotificationDeliveryState.Leased
+                    && row.LeaseExpiresUtcTicks <= now
+            );
+
+    private long Now() => _clock.GetUtcNow().UtcTicks;
+
+    private bool TakeMaintenance(short index)
+    {
+        long now = Now();
+        lock (_gate)
+        {
+            if (
+                _maintenanceDue.TryGetValue(index, out long due)
+                && now < due
+            )
+            {
+                return false;
+            }
+            _maintenanceDue[index] = now + _options.MaintenanceInterval.Ticks;
+            return true;
+        }
+    }
+
+    private async Task<Lease?> ClaimMailAsync(
+        DbContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        long now = Now();
+        DbSet<NotificationDeliveryRecord> set =
+            context.Set<NotificationDeliveryRecord>();
+        Guid[] candidates = await set.AsNoTracking()
+            .Where(Claimable(now))
+            .OrderBy(row => row.DueUtcTicks)
+            .ThenBy(row => row.Id)
+            .Select(row => row.Id)
+            .Take(8)
+            .ToArrayAsync(cancellationToken);
+        foreach (Guid id in candidates)
+        {
+            var token = Guid.NewGuid();
+            long until = now + _options.Lease.Ticks;
+            int claimed = await set.Where(row => row.Id == id)
+                .Where(Claimable(now))
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(
+                                row => row.State,
+                                NotificationDeliveryState.Leased
+                            )
+                            .SetProperty(row => row.LeaseToken, token)
+                            .SetProperty(row => row.LeaseExpiresUtcTicks, until)
+                            .SetProperty(
+                                row => row.Attempts,
+                                row => row.Attempts + 1
+                            ),
+                    cancellationToken
+                );
+            if (claimed == 1)
+            {
+                return new(id, token);
+            }
+        }
+        return null;
+    }
+
+    // One page: expand, plan, write the recipient rows (transaction B),
+    // enqueue the Immediate ones in batches, then advance the cursor. The
+    // cursor moves only after the page's mails are enqueued, so a retry
+    // expands the same page again, finds its recipient rows and reuses their
+    // ids, the mail deduplication keys. Returns whether work was done and
+    // whether the lease is kept for the next page.
+    private async Task<(bool Found, bool Keep)> PageAsync(
+        IServiceProvider services,
+        DbContext context,
+        Lease lease,
+        CancellationToken cancellationToken
+    )
+    {
+        long now = Now();
+        NotificationDeliveryRecord? delivery = await context
+            .Set<NotificationDeliveryRecord>()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                row =>
+                    row.Id == lease.Id
+                    && row.LeaseToken == lease.Token
+                    && row.State == NotificationDeliveryState.Leased,
+                cancellationToken
+            );
+        if (delivery is null)
+        {
+            NotificationTelemetry.LeasesLost.Add(1);
+            return (false, false);
+        }
+        if (delivery.Attempts > MaxAttempts)
+        {
+            await FinishAsync(
+                context,
+                lease,
+                NotificationDeliveryState.Failed,
+                "Notifications.Attempts",
+                cancellationToken
+            );
+            return (false, false);
+        }
+        NotificationRecord? notification = await context
+            .Set<NotificationRecord>()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                row => row.Id == delivery.NotificationId,
+                cancellationToken
+            );
+        NotificationType? type = notification is null
+            ? null
+            : _registry.Find(notification.Type);
+        if (
+            notification is null
+            || notification.ExpiresUtcTicks <= now
+            || type is null
+        )
+        {
+            await FinishAsync(
+                context,
+                lease,
+                NotificationDeliveryState.Dropped,
+                type is null && notification is not null
+                    ? "Notifications.UnknownType"
+                    : null,
+                cancellationToken
+            );
+            return (false, false);
+        }
+        var cursor = FanOutCursor.Parse(delivery.Cursor);
+        if (cursor.Exhausted)
+        {
+            return (
+                await CompleteAsync(context, lease, cancellationToken),
+                false
+            );
+        }
+        IReadOnlyList<AuthenticationSubject> subjects;
+        string next;
+        if (cursor.Subject is { } single)
+        {
+            subjects = [single];
+            next = FanOutCursor.Done;
+        }
+        else if (notification.AudienceKind == InboxAudienceKind.Group)
+        {
+            InboxGroupPage page = await services
+                .GetRequiredService<IInboxAccess>()
+                .ExpandAsync(
+                    notification.Scope,
+                    notification.AudienceKey,
+                    cursor.Group,
+                    PageSize,
+                    cancellationToken
+                );
+            if (
+                page.Subjects.IsDefault
+                || page.Subjects.Length > PageSize
+                || FanOutCursor.ForGroup(page.NextCursor) is not { } advanced
+            )
+            {
+                await FinishAsync(
+                    context,
+                    lease,
+                    NotificationDeliveryState.Failed,
+                    "Notifications.Expansion",
+                    cancellationToken
+                );
+                return (false, false);
+            }
+            subjects = [.. page.Subjects.Where(NotificationSubjects.IsSubject)];
+            next = advanced;
+        }
+        else
+        {
+            // A subject delivery without its subject (written before the
+            // writer stored it) cannot be resolved.
+            await FinishAsync(
+                context,
+                lease,
+                NotificationDeliveryState.Failed,
+                "Notifications.Expansion",
+                cancellationToken
+            );
+            return (false, false);
+        }
+        if (notification.ActorKey is { } actor)
+        {
+            subjects =
+            [
+                .. subjects.Where(subject =>
+                    NotificationSubjects.Key(subject) != actor
+                ),
+            ];
+        }
+        int reached = await context
+            .Set<NotificationRecipientRecord>()
+            .CountAsync(row => row.DeliveryId == lease.Id, cancellationToken);
+        int room = Math.Max(0, _notifications.MaxGroupRecipients - reached);
+        if (subjects.Count > room)
+        {
+            // MaxGroupRecipients ends the expansion.
+            subjects = [.. subjects.Take(room)];
+            next = FanOutCursor.Done;
+            NotificationTelemetry.RecipientCaps.Add(1);
+        }
+        IReadOnlyList<RecipientPlan> plans = await PlanAsync(
+            services,
+            context,
+            notification,
+            type,
+            cursor.Subject,
+            subjects,
+            delivery.SnapshotAddress,
+            cancellationToken
+        );
+        Dictionary<string, NotificationRecipientRecord>? rows =
+            await WriteRecipientsAsync(
+                context,
+                lease,
+                plans,
+                cancellationToken
+            );
+        if (rows is null)
+        {
+            NotificationTelemetry.LeasesLost.Add(1);
+            return (false, false);
+        }
+        int written = rows.Count;
+        (int enqueued, bool held) = await EnqueueAsync(
+            services,
+            context,
+            lease,
+            notification,
+            plans,
+            rows,
+            cancellationToken
+        );
+        if (!held || !await RenewAsync(context, lease, next, cancellationToken))
+        {
+            NotificationTelemetry.LeasesLost.Add(1);
+            return (enqueued > 0, false);
+        }
+        if (next == FanOutCursor.Done)
+        {
+            await CompleteAsync(context, lease, cancellationToken);
+            return (true, false);
+        }
+        return (written > 0 || enqueued > 0 || next != delivery.Cursor, true);
+    }
+
+    // Transaction B: the guarded renewal first, so on PostgreSQL and SQL
+    // Server its row lock holds off a concurrent claim until the commit;
+    // then the recipient rows the page does not have yet. Returns the page's
+    // rows by subject key, or null when the lease was lost.
+    private async Task<Dictionary<
+        string,
+        NotificationRecipientRecord
+    >?> WriteRecipientsAsync(
+        DbContext context,
+        Lease lease,
+        IReadOnlyList<RecipientPlan> plans,
+        CancellationToken cancellationToken
+    )
+    {
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+        if (!await RenewAsync(context, lease, null, cancellationToken))
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return null;
+        }
+        var rows = new Dictionary<string, NotificationRecipientRecord>(
+            StringComparer.Ordinal
+        );
+        if (plans.Count > 0)
+        {
+            foreach (
+                NotificationRecipientRecord row in await context
+                    .Set<NotificationRecipientRecord>()
+                    .AsNoTracking()
+                    .Where(row => row.DeliveryId == lease.Id)
+                    .Where(
+                        EfNotificationInbox.In<
+                            NotificationRecipientRecord,
+                            string
+                        >(row => row.SubjectKey, [.. plans.Select(plan => plan.Key)])
+                    )
+                    .ToArrayAsync(cancellationToken)
+            )
+            {
+                rows[row.SubjectKey] = row;
+            }
+            DateTimeOffset now = _clock.GetUtcNow();
+            foreach (RecipientPlan plan in plans)
+            {
+                if (rows.ContainsKey(plan.Key))
+                {
+                    continue;
+                }
+                var row = new NotificationRecipientRecord
+                {
+                    Id = Guid.CreateVersion7(now),
+                    DeliveryId = lease.Id,
+                    SubjectKey = plan.Key,
+                    Mode = plan.Digest is null
+                        ? NotificationRecipientMode.Immediate
+                        : NotificationRecipientMode.Digest,
+                    State = NotificationRecipientState.Pending,
+                };
+                context.Set<NotificationRecipientRecord>().Add(row);
+                rows[plan.Key] = row;
+            }
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+        context.ChangeTracker.Clear();
+        return rows;
+    }
+
+    // Step 3: the page's Pending Immediate recipients in batches, each batch
+    // after a guarded renewal. A mail the outbox already holds (same
+    // deduplication key) counts as sent.
+    private async Task<(int Enqueued, bool Held)> EnqueueAsync(
+        IServiceProvider services,
+        DbContext context,
+        Lease lease,
+        NotificationRecord notification,
+        IReadOnlyList<RecipientPlan> plans,
+        Dictionary<string, NotificationRecipientRecord> rows,
+        CancellationToken cancellationToken
+    )
+    {
+        RecipientPlan[] pending =
+        [
+            .. plans.Where(plan =>
+                plan.Digest is null
+                && rows[plan.Key].State == NotificationRecipientState.Pending
+                && rows[plan.Key].Mode == NotificationRecipientMode.Immediate
+            ),
+        ];
+        if (pending.Length == 0)
+        {
+            return (0, true);
+        }
+        IMailOutbox outbox = services.GetRequiredService<IMailOutbox>();
+        Guid notificationId = notification.Id;
+        Dictionary<string, NotificationTextRecord> texts = (
+            await context
+                .Set<NotificationTextRecord>()
+                .AsNoTracking()
+                .Where(row => row.NotificationId == notificationId)
+                .ToArrayAsync(cancellationToken)
+        ).ToDictionary(row => row.Locale, StringComparer.Ordinal);
+        int enqueued = 0;
+        foreach (RecipientPlan[] batch in pending.Chunk(ImmediateBatch))
+        {
+            if (!await RenewAsync(context, lease, null, cancellationToken))
+            {
+                return (enqueued, false);
+            }
+            foreach (RecipientPlan plan in batch)
+            {
+                NotificationRecipientRecord row = rows[plan.Key];
+                if (
+                    plan.Address is null
+                    || MailItem(notification, texts, plan, row.Id) is not { } item
+                )
+                {
+                    await MarkAsync(
+                        context,
+                        row.Id,
+                        NotificationRecipientState.Skipped,
+                        null,
+                        cancellationToken
+                    );
+                    NotificationTelemetry.MailSkipped.Add(1);
+                    continue;
+                }
+                MailEnqueueResult result;
+                try
+                {
+                    result = await outbox.EnqueueAndSaveAsync(
+                        item,
+                        cancellationToken
+                    );
+                }
+                catch (ArgumentException)
+                {
+                    // An address the outbox refuses.
+                    await MarkAsync(
+                        context,
+                        row.Id,
+                        NotificationRecipientState.Skipped,
+                        null,
+                        cancellationToken
+                    );
+                    NotificationTelemetry.MailSkipped.Add(1);
+                    continue;
+                }
+                await MarkAsync(
+                    context,
+                    row.Id,
+                    NotificationRecipientState.Done,
+                    result.ItemId == Guid.Empty ? null : result.ItemId,
+                    cancellationToken
+                );
+                enqueued++;
+                NotificationTelemetry.MailEnqueued.Add(1);
+            }
+        }
+        return (enqueued, true);
+    }
+
+    private MailOutboxItem? MailItem(
+        NotificationRecord notification,
+        Dictionary<string, NotificationTextRecord> texts,
+        RecipientPlan plan,
+        Guid recipientId
+    )
+    {
+        NotificationTextRecord? text = null;
+        foreach (string locale in _locales.Chain(plan.Recipient?.Locale))
+        {
+            if (texts.TryGetValue(locale, out text))
+            {
+                break;
+            }
+        }
+        text ??= texts.Values.OrderBy(row => row.Locale, StringComparer.Ordinal)
+            .FirstOrDefault();
+        if (text is null)
+        {
+            return null;
+        }
+        string? link = notification.Link switch
+        {
+            null => null,
+            ['/', ..] => _options.PublicOrigin is { } origin
+                ? origin + notification.Link
+                : null,
+            _ => notification.Link,
+        };
+        JsonElement model = JsonSerializer.SerializeToElement(
+            new Dictionary<string, string?>
+            {
+                ["Title"] = text.Title,
+                ["Text"] = text.Text,
+                ["Link"] = link,
+                ["Tone"] = ToneName(notification.Tone),
+                ["ProductName"] = _options.ProductName,
+            }
+        );
+        return new MailOutboxItem(
+            NotificationMailTemplates.AppId,
+            NotificationMailTemplates.NotificationKey,
+            plan.Address!,
+            model
+        )
+        {
+            Locale = text.Locale,
+            DeduplicationKey = "tn:" + recipientId.ToString("N"),
+        };
+    }
+
+    private static string ToneName(InboxTone tone) =>
+        tone switch
+        {
+            InboxTone.Success => "success",
+            InboxTone.Warning => "warning",
+            InboxTone.Error => "error",
+            _ => "info",
+        };
+
+    private static Task<int> MarkAsync(
+        DbContext context,
+        Guid id,
+        NotificationRecipientState state,
+        Guid? mailItemId,
+        CancellationToken cancellationToken
+    ) =>
+        context
+            .Set<NotificationRecipientRecord>()
+            .Where(row =>
+                row.Id == id && row.State == NotificationRecipientState.Pending
+            )
+            .ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(row => row.State, state)
+                        .SetProperty(row => row.MailItemId, mailItemId),
+                cancellationToken
+            );
+
+    // Extends the lease while the token still holds it; with a cursor, also
+    // stores the next fan-out position.
+    private async Task<bool> RenewAsync(
+        DbContext context,
+        Lease lease,
+        string? cursor,
+        CancellationToken cancellationToken
+    )
+    {
+        long until = Now() + _options.Lease.Ticks;
+        IQueryable<NotificationDeliveryRecord> held = context
+            .Set<NotificationDeliveryRecord>()
+            .Where(row =>
+                row.Id == lease.Id
+                && row.LeaseToken == lease.Token
+                && row.State == NotificationDeliveryState.Leased
+            );
+        int renewed = cursor is null
+            ? await held.ExecuteUpdateAsync(
+                update =>
+                    update.SetProperty(row => row.LeaseExpiresUtcTicks, until),
+                cancellationToken
+            )
+            : await held.ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(row => row.LeaseExpiresUtcTicks, until)
+                        .SetProperty(row => row.Cursor, cursor),
+                cancellationToken
+            );
+        return renewed == 1;
+    }
+
+    // Step 4: Immediate recipients a retry could not reach again (the group
+    // changed between attempts) are skipped, then the delivery is Done.
+    private async Task<bool> CompleteAsync(
+        DbContext context,
+        Lease lease,
+        CancellationToken cancellationToken
+    )
+    {
+        await context
+            .Set<NotificationRecipientRecord>()
+            .Where(row =>
+                row.DeliveryId == lease.Id
+                && row.Mode == NotificationRecipientMode.Immediate
+                && row.State == NotificationRecipientState.Pending
+            )
+            .ExecuteUpdateAsync(
+                update =>
+                    update.SetProperty(
+                        row => row.State,
+                        NotificationRecipientState.Skipped
+                    ),
+                cancellationToken
+            );
+        return await FinishAsync(
+            context,
+            lease,
+            NotificationDeliveryState.Done,
+            null,
+            cancellationToken
+        );
+    }
+
+    // Ends the delivery under its lease; the address snapshot of a security
+    // notification is cleared in the same statement.
+    private async Task<bool> FinishAsync(
+        DbContext context,
+        Lease lease,
+        NotificationDeliveryState state,
+        string? error,
+        CancellationToken cancellationToken
+    )
+    {
+        long now = Now();
+        int finished = await context
+            .Set<NotificationDeliveryRecord>()
+            .Where(row =>
+                row.Id == lease.Id
+                && row.LeaseToken == lease.Token
+                && row.State == NotificationDeliveryState.Leased
+            )
+            .ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(row => row.State, state)
+                        .SetProperty(row => row.LeaseToken, (Guid?)null)
+                        .SetProperty(row => row.LeaseExpiresUtcTicks, (long?)null)
+                        .SetProperty(row => row.SnapshotAddress, (string?)null)
+                        .SetProperty(row => row.LastError, error)
+                        .SetProperty(row => row.DueUtcTicks, now),
+                cancellationToken
+            );
+        if (finished == 1 && state == NotificationDeliveryState.Failed)
+        {
+            NotificationTelemetry.FanOutFailed.Add(1, new KeyValuePair<string, object?>("error", error));
+            _logger.LogWarning(
+                "A notification mail fan-out failed with {ErrorCode}.",
+                error
+            );
+        }
+        return finished == 1;
+    }
+
+    internal sealed record Lease(Guid Id, Guid Token);
+
+    /// <summary>One subject of a page: Digest is null for an Immediate mail.</summary>
+    internal sealed record RecipientPlan(
+        string Key,
+        InboxRecipient? Recipient,
+        string? Address,
+        DigestSlot? Digest
+    );
+
+    internal sealed record DigestSlot(DateTimeOffset Due, string PeriodKey);
+}
+
+// The fan-out position stored in a mail delivery's Cursor: null starts a
+// group expansion, "g:" and the product's cursor continues it, "s:" with the
+// authority and user id names the subject of a Subject audience (the
+// notification row holds only its key), "e" is exhausted.
+internal readonly record struct FanOutCursor(
+    bool Exhausted,
+    string? Group,
+    AuthenticationSubject? Subject
+)
+{
+    public const string Done = "e";
+
+    private const string GroupPrefix = "g:";
+    private const string SubjectPrefix = "s:";
+
+    public static string ForSubject(AuthenticationSubject subject) =>
+        SubjectPrefix + subject.Authority + "\n" + subject.UserId.ToString("D");
+
+    // Null when the product's cursor does not fit the column.
+    public static string? ForGroup(string? next) =>
+        next is null ? Done
+        : next.Length == 0
+        || next.Length > NotificationModel.CursorLength - GroupPrefix.Length
+            ? null
+        : GroupPrefix + next;
+
+    public static FanOutCursor Parse(string? value)
+    {
+        if (value is null)
+        {
+            return default;
+        }
+        if (value == Done)
+        {
+            return new(true, null, null);
+        }
+        if (value.StartsWith(GroupPrefix, StringComparison.Ordinal))
+        {
+            return new(false, value[GroupPrefix.Length..], null);
+        }
+        if (value.StartsWith(SubjectPrefix, StringComparison.Ordinal))
+        {
+            int split = value.LastIndexOf('\n');
+            if (
+                split > SubjectPrefix.Length
+                && Guid.TryParseExact(value[(split + 1)..], "D", out Guid user)
+            )
+            {
+                return new(
+                    false,
+                    null,
+                    new(value[SubjectPrefix.Length..split], user)
+                );
+            }
+        }
+        return new(true, null, null);
+    }
+}

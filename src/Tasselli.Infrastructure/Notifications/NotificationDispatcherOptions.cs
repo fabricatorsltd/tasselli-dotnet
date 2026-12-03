@@ -1,0 +1,74 @@
+namespace Tasselli.Infrastructure.Notifications;
+
+/// <summary>
+/// Trusted host configuration of the notification dispatcher. The
+/// dispatcher registration checks IsValid at start.
+/// </summary>
+public sealed class NotificationDispatcherOptions
+{
+    /// <summary>Realtime deliveries claimed per pass and mails enqueued per lease renewal; 1 to 500, default 50.</summary>
+    public int BatchSize { get; set; } = 50;
+
+    /// <summary>How long a claimed mail fan-out stays leased between renewals; 30 seconds to 1 hour, default 2 minutes.</summary>
+    public TimeSpan Lease { get; set; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>A realtime notice older than this is dropped, not sent; 1 second to 1 day, default 5 minutes.</summary>
+    public TimeSpan RealtimeBacklog { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>How long one realtime send may take; 100 ms to 30 seconds, default 2 seconds.</summary>
+    public TimeSpan PublishTimeout { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>Databases passed at the same time; 1 to 256, default 4.</summary>
+    public int Parallelism { get; set; } = 4;
+
+    /// <summary>Interval of a database after a pass with work or a work hint, and the base of the idle doubling; default 1 second.</summary>
+    public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Ceiling of the doubling interval of an idle database; default 30 seconds.</summary>
+    public TimeSpan IdleInterval { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How often a database runs the retention purge; 1 minute to 1 day, default 5 minutes.</summary>
+    public TimeSpan MaintenanceInterval { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Rows deleted per statement by the retention purge; 1 to 10 000, default 500.</summary>
+    public int PurgeBatchSize { get; set; } = 500;
+
+    /// <summary>
+    /// The https origin that turns a relative notification link into the
+    /// absolute link of a mail, such as "https://app.example.com"; null, the
+    /// default, leaves relative links out of mail.
+    /// </summary>
+    public string? PublicOrigin { get; set; }
+
+    /// <summary>The product name the mail templates show; at most 100 characters, default empty.</summary>
+    public string ProductName { get; set; } = "";
+
+    public bool IsValid() =>
+        BatchSize is >= 1 and <= 500
+        && Lease >= TimeSpan.FromSeconds(30)
+        && Lease <= TimeSpan.FromHours(1)
+        && RealtimeBacklog >= TimeSpan.FromSeconds(1)
+        && RealtimeBacklog <= TimeSpan.FromDays(1)
+        && PublishTimeout >= TimeSpan.FromMilliseconds(100)
+        && PublishTimeout <= TimeSpan.FromSeconds(30)
+        && Parallelism is >= 1 and <= 256
+        && PollInterval >= TimeSpan.FromMilliseconds(10)
+        && IdleInterval >= PollInterval
+        && IdleInterval <= TimeSpan.FromDays(1)
+        && MaintenanceInterval >= TimeSpan.FromMinutes(1)
+        && MaintenanceInterval <= TimeSpan.FromDays(1)
+        && PurgeBatchSize is >= 1 and <= 10_000
+        && (PublicOrigin is null || IsOrigin(PublicOrigin))
+        && ProductName is { Length: <= 100 }
+        && !ProductName.Any(char.IsControl);
+
+    private static bool IsOrigin(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
+        && uri.Scheme == Uri.UriSchemeHttps
+        && uri.UserInfo.Length == 0
+        && string.Equals(
+            uri.GetLeftPart(UriPartial.Authority),
+            value,
+            StringComparison.OrdinalIgnoreCase
+        );
+}
