@@ -1503,12 +1503,12 @@
   "A new context on the database, connected as the principal of the access role. A host router connects Sealer and Retention as their own principals and throws for Retention when none is configured.",
   "Timing of TenantDatabasePasses.",
   "Databases passed at the same time; 1 to 256, default 4.",
-  "Interval of a database whose last pass found work, or after a hint; default 1 second.",
-  "Ceiling of the doubling interval of an idle database; default 30 seconds.",
-  "A database whose pass failed is skipped this long; default 30 seconds.",
-  "How often the router's database list is read again; default 1 minute.",
-  "Runs one pass per database of the router, at most Parallelism at a time. A pass returns whether it found work: a database without work doubles its interval up to IdleInterval, one with work is passed again at once, one whose pass throws is skipped for FailureDelay. Hint resets a database to MinimumInterval and passes it at once. The owner calls RunAsync.",
+  "Base of the doubling idle interval (the first idle wait is twice this), and the shortest gap between router reads that a hint for an unknown index can cause; default 1 second.",
+  "Ceiling of the doubling interval of an idle database; default 30 seconds, at most one day.",
+  "A database whose pass failed is skipped this long, hints included; default 30 seconds, at most one day.",
+  "How often the router's database list is read again; default 1 minute, at most one day.",
+  "Runs one pass per database of the router, at most Parallelism at a time. A pass returns whether it found work: a database without work doubles its interval up to IdleInterval, one with work is passed again at once (a pass that always reports work runs without pause), one whose pass throws is skipped for FailureDelay. Hint passes a database at once, or when its failure skip ends, and restarts its doubling. A database never runs two passes at once. The owner calls RunAsync.",
   "Runs passes until cancellationToken is cancelled, then waits for the running ones.",
-  "Work was committed on the database with this index: pass it at once. An index not seen yet makes the next round read the router again.",
-  "Signals \"rows of type TRow were committed on database N\": after a save that added or changed TRow rows commits, it asks the router for the context's index and calls Hint on the passes. Without an explicit transaction it hints after SaveChanges; inside one, after the commit and never after a rollback. A transaction committed outside EF Core (an enlisted DbTransaction) sends no hint; the passes still poll."
+  "Work was committed on the database with this index: pass it at once, or when its failure skip ends. An index not seen yet makes the next round read the router again.",
+  "Signals \"rows of type TRow were committed on database N\": after a save that added or changed TRow rows commits, it asks the router for the context's index and calls Hint on the passes. Without an explicit transaction it hints after SaveChanges; inside one, after the commit and never after a rollback. A transaction committed outside EF Core (an enlisted DbTransaction) sends no hint; the passes still poll. On a synchronous save the hint is sent only when IndexOfAsync completes synchronously, so the save never blocks on the router."
 ]

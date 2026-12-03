@@ -106,12 +106,15 @@ The delegate answers whether it found work:
 | Option | Default | Effect |
 | --- | --- | --- |
 | `Parallelism` | 4 | databases passed at the same time (1 to 256) |
-| `MinimumInterval` | 1 s | interval after work or a hint |
-| `IdleInterval` | 30 s | ceiling of the interval, which doubles while a database finds no work |
-| `FailureDelay` | 30 s | a database whose pass throws is skipped this long |
-| `RefreshInterval` | 1 min | how often `AllAsync` is read again |
+| `MinimumInterval` | 1 s | base of the idle doubling (the first idle wait is twice this), and the shortest gap between router reads that hints for unknown indexes can cause |
+| `IdleInterval` | 30 s | ceiling of the interval, which doubles while a database finds no work; at most one day |
+| `FailureDelay` | 30 s | a database whose pass throws is skipped this long, hints included; at most one day |
+| `RefreshInterval` | 1 min | how often `AllAsync` is read again; at most one day |
 
-A database whose pass found work is passed again at once. A failing pass is
+A database whose pass found work is passed again at once, with no wait: a
+pass that always reports work runs without pause, so report work only when a
+pass did some. A database never runs two passes at once, even when the router
+stops listing it and lists it again while its pass runs. A failing pass is
 logged with its error type only, since exception messages can carry
 connection details. When a refresh lists a null, negative or duplicate index,
 or `AllAsync` throws, the previous list is kept and the error is logged.
@@ -124,15 +127,19 @@ queries of its owner.
 `TenantDatabaseWorkHintInterceptor<TRow>` shortens the wait on the node that
 writes: when a save that added or changed `TRow` rows commits, it asks the
 router for the context's index and calls `Hint(index)` on the passes, which run
-that database at once. Without an explicit transaction it hints after
-`SaveChanges`; inside one, after the commit and never after a rollback.
+that database at once (or when its failure skip ends). Without an explicit
+transaction it hints after `SaveChanges`; inside one, after the commit and
+never after a rollback.
 
 ```csharp
 options.AddInterceptors(new TenantDatabaseWorkHintInterceptor<OutboxRow>(router, passes));
 ```
 
-A hint never fails the save: a router that throws or answers null sends no
-hint and logs a warning. A transaction committed outside EF Core sends no hint.
+A hint never fails the save: a router that throws sends no hint and logs a
+warning; one that answers null sends no hint. On a synchronous `SaveChanges`
+the hint is sent only when `IndexOfAsync` completes synchronously, so the save
+never blocks on the router; answer from data already on the context, such as a
+tag. A transaction committed outside EF Core sends no hint.
 Other nodes rely on polling, so a write waits up to `IdleInterval` there. A hint
 for an index the passes do not know yet makes the next round read `AllAsync`
 again, at most once per `MinimumInterval`.

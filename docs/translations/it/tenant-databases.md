@@ -111,12 +111,16 @@ Il delegato risponde se ha trovato lavoro:
 | Opzione | Predefinito | Effetto |
 | --- | --- | --- |
 | `Parallelism` | 4 | database elaborati contemporaneamente (da 1 a 256) |
-| `MinimumInterval` | 1 s | intervallo dopo del lavoro o un suggerimento |
-| `IdleInterval` | 30 s | tetto dell'intervallo, che raddoppia finché un database non trova lavoro |
-| `FailureDelay` | 30 s | un database la cui passata lancia un'eccezione viene saltato per questo tempo |
-| `RefreshInterval` | 1 min | ogni quanto `AllAsync` viene riletto |
+| `MinimumInterval` | 1 s | base del raddoppio quando non c'è lavoro (la prima attesa è il doppio), e intervallo minimo tra le letture del router che i suggerimenti per indici sconosciuti possono causare |
+| `IdleInterval` | 30 s | tetto dell'intervallo, che raddoppia finché un database non trova lavoro; al massimo un giorno |
+| `FailureDelay` | 30 s | un database la cui passata lancia un'eccezione viene saltato per questo tempo, suggerimenti compresi; al massimo un giorno |
+| `RefreshInterval` | 1 min | ogni quanto `AllAsync` viene riletto; al massimo un giorno |
 
-Un database la cui passata ha trovato lavoro viene rielaborato subito. Una
+Un database la cui passata ha trovato lavoro viene rielaborato subito, senza
+attesa: una passata che segnala sempre lavoro gira senza pause, quindi segnala
+lavoro solo quando la passata ne ha svolto. Un database non esegue mai due
+passate contemporaneamente, nemmeno quando il router smette di elencarlo e lo
+elenca di nuovo mentre la sua passata è in corso. Una
 passata fallita viene registrata solo con il tipo di errore, perché i messaggi
 delle eccezioni possono contenere dettagli della connessione. Quando una
 rilettura elenca un indice null, negativo o duplicato, oppure `AllAsync` lancia
@@ -130,17 +134,21 @@ le query del proprio proprietario.
 `TenantDatabaseWorkHintInterceptor<TRow>` accorcia l'attesa sul nodo che
 scrive: quando un salvataggio che ha aggiunto o modificato righe `TRow` viene
 confermato, chiede al router l'indice del contesto e chiama `Hint(index)` sulle
-passate, che elaborano subito quel database. Senza una transazione esplicita il
-suggerimento arriva dopo `SaveChanges`; dentro una transazione, dopo il commit
-e mai dopo un rollback.
+passate, che elaborano subito quel database (o quando finisce il salto dopo un
+errore). Senza una transazione esplicita il suggerimento arriva dopo
+`SaveChanges`; dentro una transazione, dopo il commit e mai dopo un rollback.
 
 ```csharp
 options.AddInterceptors(new TenantDatabaseWorkHintInterceptor<OutboxRow>(router, passes));
 ```
 
 Un suggerimento non fa mai fallire il salvataggio: un router che lancia
-un'eccezione o risponde null non invia alcun suggerimento e registra un
-avviso. Una transazione confermata fuori da EF Core non invia suggerimenti. Gli
+un'eccezione non invia alcun suggerimento e registra un avviso; uno che
+risponde null non invia alcun suggerimento. Con un `SaveChanges` sincrono il
+suggerimento viene inviato solo quando `IndexOfAsync` termina in modo sincrono,
+così il salvataggio non resta mai bloccato sul router; rispondi con dati già
+presenti sul contesto, come un tag. Una transazione confermata fuori da EF Core
+non invia suggerimenti. Gli
 altri nodi si affidano al polling, quindi lì una scrittura attende fino a
 `IdleInterval`. Un suggerimento per un indice che le passate non conoscono
 ancora fa rileggere `AllAsync` al giro successivo, al massimo una volta per
