@@ -1196,7 +1196,7 @@ coincidere con il checkpoint a `S`.
 services.AddTasselliSingleTenantDatabase<AppDbContext>(
     retentionContextFactory: provider => new RetentionFactory(provider)
 );
-services.AddTasselliAccessChain<IdentityDbContext>();
+services.AddTasselliAccessChainRecorder<IdentityDbContext>();
 services.AddTasselliAuditRetention(options =>
 {
     options.Signing = new AuditCheckpointSigningOptions
@@ -1208,6 +1208,12 @@ services.AddTasselliAuditRetention(options =>
     options.CheckpointKeys = checkpointPublicKeys;
 });
 ```
+
+Questa è l'intera registrazione dell'audit dell'host di retention, accanto ad
+`AddDbContextFactory` di entrambi i context e agli store delle identità che il
+tuo host registra già. Non contiene `AddTasselliAuditSealer`,
+`AddTasselliAuditTenantSealer` né `AddTasselliAccessChain`: quelli girano
+sull'host del sealer.
 
 Mappa `audit_retirements` in ogni context che ritira, esporta o verifica una
 chain ritirata: `modelBuilder.ApplyTasselliAuditRetirements()` accanto ad
@@ -1273,13 +1279,20 @@ impostano le chiavi pubbliche di retention e la retention minima in
 registra la retention aggiunge le proprie.
 
 L'host non si avvia senza un principal di retention, senza una chiave di
-retention valida adesso o senza la chain di accesso: `AddTasselliAuditRetention`
-richiede `AddTasselliAccessChain`, il cui sigillo di `Audit.Retired` attesta
-l'ora. `AddTasselliAccessChain` oggi chiede a sua volta un firmatario di
-checkpoint registrato, in conflitto con il tenere la chiave privata di
-checkpoint fuori dall'host di retention; è un punto aperto noto di questa
-release. Esegui i sealer sull'host del sealer e non dare all'host di retention
-la chiave di firma dei checkpoint.
+retention valida adesso o senza sorgente e recorder della chain di accesso
+(`AddTasselliAccessChainRecorder`), che registrano `Audit.Retired` e leggono il
+sigillo scritto dall'host del sealer. Si rifiuta inoltre di avviarsi quando
+nello stesso container è registrato un `IAuditCheckpointSigner` o un sealer
+qualsiasi (`AddTasselliAuditSealer`, `AddTasselliAuditTenantSealer`,
+`AddTasselliAccessChain`), e rifiuta una chiave di retention il cui id o la cui
+chiave pubblica coincide con una chiave di checkpoint nota. Quando sono
+configurate chiavi di retention e il context di audit non mappa
+`audit_retirements`, all'avvio registra un avviso nel log.
+
+L'host di retention raggiunge il database delle identità come suo principal
+applicativo (la factory usata da `AddTasselliAccessChainRecorder`), mai come
+principal del sealer: inserisce l'evento `Audit.Retired` e legge i sigilli di
+accesso, e non deve poterli scrivere.
 
 ### Cosa dimostra la verifica di una chain ritirata
 
@@ -1305,6 +1318,12 @@ la sua origine. Un host di retention che cancella prima del passo 6 lascia una
 chain con voci mancanti e senza origine finché il ritiro non esiste; una
 verifica pianificata con un avviso limita quella finestra.
 
+Un secondo residuo: il principal di retention ha `DELETE` su `audit_entries` e
+`audit_pending`, quindi può cancellare righe registrate ma non ancora
+sigillate. Non ricevono mai una sequenza, quindi la chain non mostra alcun
+buco. Solo i record del prodotto (le righe di business che ogni voce descrive)
+lo rivelano.
+
 ### Esportazioni e bundle di una chain ritirata
 
 Un'esportazione parte dopo l'origine e scrive il ritiro nel manifest come
@@ -1321,7 +1340,11 @@ ritirate vengono ispezionate da bundle.
 `""`, per esempio `--minimum-retention default=3653d --minimum-retention
 r2=731d`), e rifiuta con codice di uscita 2 un bundle con un'origine quando
 manca uno dei due. Lo strumento non sa leggere il formato di ricevuta di un
-host, quindi lì un bundle ritirato segnala `RetirementUnattested`. Uno
+host, quindi lì un bundle ritirato segnala `RetirementUnattested`. Il manifest
+non è firmato, quindi i controlli sul ritiro di un bundle valgono solo contro
+le manomissioni successive all'esportazione, non contro chi ha preparato il
+bundle; per un giudizio su una chain ritirata verifica dal database o richiedi
+la ricevuta con marca temporale. Uno
 strumento 0.31 ignora `origin`: tratta un tale bundle come un'esportazione
 parziale che parte dopo il checkpoint a `S` e può dichiararlo valido senza
 controllare il ritiro, la sua firma o la sua ora (un bundle ritirato del tutto
@@ -1369,6 +1392,7 @@ naming convention. Le colonne mantengono i nomi delle proprietà EF.
 | Retention | `audit_entries`, `audit_seals`, `audit_pending`, `audit_checkpoints` | `SELECT`, `DELETE` |
 | Retention | `audit_chain_heads` | `SELECT` |
 | Retention | `audit_retirements` | `SELECT`, `INSERT` e `UPDATE` solo sulla colonna `ExternalReceipt` |
+| Host di retention, database delle identità | `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `access_pending`, `access_seals` | I diritti del principal applicativo sopra, mai il principal del sealer |
 
 Nessun principal ottiene `UPDATE` su voci, sigilli o `authentication_audit`, e
 solo il principal di retention, che non serve alcuna richiesta, ottiene

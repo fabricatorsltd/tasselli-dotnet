@@ -267,8 +267,11 @@
   righe ritirate a blocchi idempotenti. Un'esecuzione con un'ora di sigillo
   precedente al checkpoint più la retention minima della classe, o che va in
   timeout, viene rifiutata e contata su `tasselli.audit.retirements_refused`.
-  L'host non si avvia senza un principal di retention o senza la chain di
-  accesso. Il verificatore fa partire una chain ritirata dall'origine firmata
+  L'host di retention registra solo sorgente e recorder della chain di accesso
+  (nuovo `AddTasselliAccessChainRecorder`) e non si avvia senza di essi, senza un
+  principal di retention, con un firmatario di checkpoint o un sealer qualsiasi
+  nello stesso container, o con una chiave di retention che condivide id o
+  chiave pubblica con una chiave di checkpoint nota. Il verificatore fa partire una chain ritirata dall'origine firmata
   (nuovi membri predefiniti `IAuditChainSource.ReadOriginAsync`, `FindSealAsync`
   e `CountSealedAsync`), segnala `RetirementInvalid` e `RetirementUnattested` e
   riporta `RetiredThrough`, `RetirementPending` e `AnchorsRetired`;
@@ -285,8 +288,13 @@
   principal di retention, `SELECT` su `audit_retirements` per l'applicazione e
   il sealer e il `SELECT` mancante del sealer su
   `authentication_audit_inspection`; lo script PostgreSQL ora gira nei test.
-  `AuditInspection.EventId` permette a chi chiama di dare un id all'evento
-  registrato. Chain e hash esistenti non cambiano.
+  `AuditInspection.EventId`, solo per la retention, dà l'id all'evento
+  `Audit.Retired` registrato. Chain e hash esistenti non cambiano. Una verifica
+  VALID copre solo `[FromSequence, to]`: un giudizio su una chain ritirata
+  richiede `RetiredThrough` con l'ora attestata, da una ricevuta con marca
+  temporale o da una verifica dal database. Il manifest del bundle non è
+  firmato, quindi i controlli sul ritiro di un bundle sono indicativi nei
+  confronti di chi lo ha preparato.
 
 ## 0.31.0 (2026-12-02)
 

@@ -237,8 +237,12 @@
   `IAuditCheckpointAnchor.AnchorRetirementAsync`, and deletes the retired rows
   in idempotent batches. A run whose seal time is earlier than the checkpoint
   plus the class's minimum retention, or that times out, is refused and counted
-  on `tasselli.audit.retirements_refused`. The host refuses to start without a
-  retention principal or the access chain. The verifier starts a retired chain
+  on `tasselli.audit.retirements_refused`. The retention host registers only the
+  access chain's source and recorder (new `AddTasselliAccessChainRecorder`) and
+  refuses to start without them, without a retention principal, with a
+  checkpoint signer or any sealer in the same container, or with a retention
+  key that shares a key id or public key with a known checkpoint key. The
+  verifier starts a retired chain
   from the signed origin (new default members `IAuditChainSource.ReadOriginAsync`,
   `FindSealAsync` and `CountSealedAsync`), reports `RetirementInvalid` and
   `RetirementUnattested`, and states `RetiredThrough`, `RetirementPending` and
@@ -254,8 +258,12 @@
   The documented grants gain the retention principal, `SELECT` on
   `audit_retirements` for the application and the sealer, and the missing
   sealer `SELECT` on `authentication_audit_inspection`; the PostgreSQL script
-  now runs in the tests. `AuditInspection.EventId` lets a caller name the
-  recorded event. Existing chains and hashes are unchanged.
+  now runs in the tests. `AuditInspection.EventId`, for retention only, names
+  the recorded `Audit.Retired` event. Existing chains and hashes are unchanged.
+  A VALID verification covers only `[FromSequence, to]`: a verdict on a retired
+  chain needs `RetiredThrough` with its time attested, by a time-stamped receipt
+  or by verifying from the database. The bundle manifest is not signed, so the
+  retirement checks of a bundle are advisory against whoever prepared it.
 
 ## 0.31.0 (2026-12-02)
 

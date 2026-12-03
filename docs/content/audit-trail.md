@@ -1123,7 +1123,7 @@ checkpoint at `S`.
 services.AddTasselliSingleTenantDatabase<AppDbContext>(
     retentionContextFactory: provider => new RetentionFactory(provider)
 );
-services.AddTasselliAccessChain<IdentityDbContext>();
+services.AddTasselliAccessChainRecorder<IdentityDbContext>();
 services.AddTasselliAuditRetention(options =>
 {
     options.Signing = new AuditCheckpointSigningOptions
@@ -1135,6 +1135,12 @@ services.AddTasselliAuditRetention(options =>
     options.CheckpointKeys = checkpointPublicKeys;
 });
 ```
+
+This is the whole audit registration of the retention host, next to the
+`AddDbContextFactory` of both contexts and the identity stores your host
+already registers. It has no `AddTasselliAuditSealer`,
+`AddTasselliAuditTenantSealer` or `AddTasselliAccessChain`: those run on the
+sealer host.
 
 Map `audit_retirements` in every context that retires, exports or verifies a
 retired chain: `modelBuilder.ApplyTasselliAuditRetirements()` next to
@@ -1194,12 +1200,19 @@ and the minimum retention in `AddTasselliAuditExport`
 own.
 
 The host does not start without a retention principal, without a retention key
-valid now, or without the access chain: `AddTasselliAuditRetention` needs
-`AddTasselliAccessChain`, whose seal of `Audit.Retired` attests the time.
-`AddTasselliAccessChain` itself asks for a registered checkpoint signer today,
-which conflicts with keeping the checkpoint private key off the retention host;
-this is a known open point of this release. Run the sealers on the sealer host
-and do not give the retention host the checkpoint signing key.
+valid now, or without the access chain's source and recorder
+(`AddTasselliAccessChainRecorder`), which record `Audit.Retired` and read the
+seal the sealer host writes. It also refuses to start when an
+`IAuditCheckpointSigner` or any sealer (`AddTasselliAuditSealer`,
+`AddTasselliAuditTenantSealer`, `AddTasselliAccessChain`) is registered in the
+same container, and refuses a retention key whose key id or public key equals a
+known checkpoint key. When retention keys are configured and the audit context
+does not map `audit_retirements`, it logs a warning at start.
+
+The retention host reaches the identity database as its application principal
+(the factory `AddTasselliAccessChainRecorder` uses), never the sealer
+principal: it inserts the `Audit.Retired` event and reads the access seals, and
+must not be able to write them.
 
 ### What a verification of a retired chain proves
 
@@ -1224,6 +1237,11 @@ is. A retention host that deletes before step 6 leaves a chain with missing
 entries and no origin until the retirement exists; scheduled verification with
 an alert bounds that window.
 
+A second residual: the retention principal holds `DELETE` on `audit_entries`
+and `audit_pending`, so it can delete rows that were recorded but not yet sealed.
+They never get a sequence, so the chain shows no gap. Only the product's own
+records (the business rows each entry describes) reveal it.
+
 ### Exports and bundles of a retired chain
 
 An export starts after the origin and writes the retirement into the manifest
@@ -1239,7 +1257,10 @@ time-stamping anchor when retired chains are inspected from bundles.
 `""`, for example `--minimum-retention default=3653d --minimum-retention
 r2=731d`), and refuses with exit code 2 a bundle with an origin when either is
 missing. The tool cannot read a host's receipt format, so a retired bundle
-reports `RetirementUnattested` there. A 0.31 tool ignores `origin`: it treats
+reports `RetirementUnattested` there. The manifest is not signed, so a bundle's
+retirement checks hold only against tampering after export, not against
+whoever prepared the bundle; for a verdict on a retired chain, verify from the
+database or require the time-stamped receipt. A 0.31 tool ignores `origin`: it treats
 such a bundle as a partial export starting after the checkpoint at `S` and can
 report it valid without checking the retirement, its signature or its time (a
 fully retired bundle has no entries and is never valid there). Verify bundles of
@@ -1284,6 +1305,7 @@ convention. Columns keep their EF property names.
 | Retention | `audit_entries`, `audit_seals`, `audit_pending`, `audit_checkpoints` | `SELECT`, `DELETE` |
 | Retention | `audit_chain_heads` | `SELECT` |
 | Retention | `audit_retirements` | `SELECT`, `INSERT`, and `UPDATE` on the `ExternalReceipt` column only |
+| Retention host, identity database | `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `access_pending`, `access_seals` | The application principal's rights above, never the sealer principal |
 
 No principal gets `UPDATE` on entries, seals or `authentication_audit`, and only
 the retention principal, which runs no request, gets `DELETE` on entries and
