@@ -1700,5 +1700,7 @@
   "The whole session authentication, the product's ISessionPrincipalSource included.",
   "The session row and its access token only, for a principal source that is expensive to call.",
   "Impersonation sessions only: the account key of the staff subject, so the realtime registry closes the session with the staff account's ends.",
-  "Lets publisherApp publish the types under prefix, which ends with '.'; the prefix \"tasselli.\" and the publisher app \"tasselli\" are refused."
+  "Lets publisherApp publish the types under prefix, which ends with '.'; the prefix \"tasselli.\" and the publisher app \"tasselli\" are refused.",
+  "Anchors the final checkpoint of a legacy unprefixed chain, which exists in several tenant databases: databaseIndex names the one it closes in. Record it with the receipt to tell the copies apart. The default anchors the checkpoint alone.",
+  "Required: the host states that no node writes unprefixed partitions any more, so a chain without the s{Index}. prefix is a legacy chain to seal and close. The host refuses to start while it is false."
 ]
