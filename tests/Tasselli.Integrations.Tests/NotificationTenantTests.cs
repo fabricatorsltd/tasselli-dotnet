@@ -216,6 +216,7 @@ public sealed class NotificationTenantTests
             0,
             await fixture.CountAsync<NotificationDeliveryRecord>(0)
         );
+        Assert.Equal(0, await fixture.CountAsync<NotificationRecord>(0));
     }
 
     private static InboxPublication Account(string source) =>
@@ -329,7 +330,8 @@ public sealed class NotificationTenantTests
                 .PublishCoreAsync(Account("t-1"), null, context, true, default);
             await context.SaveChangesAsync();
         }
-        await StartAsync(dispatcher);
+        // The account database, hinted, and database 2, rerun after its work.
+        Assert.Equal(2, await StartAsync(dispatcher));
         Assert.Contains(fixture.Channel.Notices, notice =>
             notice.Scope == NotificationKeys.AccountScope
         );
