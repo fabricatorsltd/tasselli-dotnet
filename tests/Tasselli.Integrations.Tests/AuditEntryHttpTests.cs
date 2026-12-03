@@ -694,6 +694,49 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task AuditRevealRefusesARequirementThatNothingEnforces()
+    {
+        await using AuditFixture records = await EntryDataAsync();
+        await using var chain = AccessChainFixture.WithContext();
+        await chain.InitializeAsync();
+        await using var host = new HttpFixture();
+        // A host type that claims MultiFactor: it passes the mapping check,
+        // but no assurance wrapper enforces it.
+        await StartEntriesAsync(host, records, chain, map: app =>
+            app.MapTasselliAuditEntries(options =>
+            {
+                EntryOptions(
+                    options,
+                    "test.secret.read",
+                    "audit-reveal",
+                    "/audit-claimed"
+                );
+                options.RequireStepUp = routes =>
+                {
+                    routes.RequireAuthorization();
+                    routes.Add(endpoint =>
+                        endpoint.Metadata.Add(
+                            new WeakRequirement(
+                                new(
+                                    AuthenticationAssurance.MultiFactor,
+                                    TimeSpan.FromMinutes(5)
+                                )
+                            )
+                        )
+                    );
+                };
+            })
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                caller.SendAsync("/audit-claimed" + EntryReveal)
+            );
+        Assert.Contains("enforced", error.Message, StringComparison.Ordinal);
+        Assert.Equal(0, await chain.CountAsync(AuditInspection.Revealed));
+    }
+
+    [Fact]
     public Task AuditEntriesOfAnotherCompanyOrDatabaseAnswer404() =>
         OtherCompanyAsync(false);
 

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -467,7 +468,8 @@ public sealed partial class SessionHttpTests
             );
         Assert.Contains("RequireStepUp", missing.Message);
 
-        // A convention that adds no requirement fails every request.
+        // A convention that adds no requirement, or one that only declares
+        // it, fails every request.
         await using AccessChainFixture<AccessChainContext> chain =
             await SealedChainAsync();
         await using var host = new HttpFixture();
@@ -483,21 +485,53 @@ public sealed partial class SessionHttpTests
                 services.AddTasselliAuditInspectionRecorder<AccessChainContext>();
             },
             map: app =>
+            {
                 app.MapTasselliAuditExport(options =>
                 {
                     options.ExportPermission = "test.secret.read";
                     options.VerifyPermission = "test.secret.read";
                     options.ProtectedValuesPermission = "test.secret.read";
                     options.RequireStepUp = _ => { };
-                })
+                });
+                // Declared, never enforced: a host metadata type that
+                // claims a requirement no assurance wrapper checks.
+                app.MapTasselliAuditExport(options =>
+                {
+                    options.Prefix = "/audit-claimed";
+                    options.ExportPermission = "test.secret.read";
+                    options.VerifyPermission = "test.secret.read";
+                    options.ProtectedValuesPermission = "test.secret.read";
+                    options.RequireStepUp = routes =>
+                    {
+                        routes.RequireAuthorization();
+                        routes.Add(endpoint =>
+                            endpoint.Metadata.Add(
+                                new WeakRequirement(
+                                    new(
+                                        AuthenticationAssurance.MultiFactor,
+                                        TimeSpan.FromMinutes(5)
+                                    )
+                                )
+                            )
+                        );
+                    };
+                });
+            }
         );
         Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
-        InvalidOperationException error =
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                caller.SendAsync("/audit/access/export?partition=default", null)
-            );
-        Assert.Contains("step-up", error.Message);
+        foreach (string prefix in new[] { "/audit", "/audit-claimed" })
+        {
+            InvalidOperationException error =
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    caller.SendAsync(
+                        prefix + "/access/export?partition=default",
+                        null
+                    )
+                );
+            Assert.Contains("step-up", error.Message);
+        }
         Assert.Equal(0, await chain.CountAsync(AuditInspection.Exported));
+        Assert.Equal(0, await chain.CountAsync(AuditInspection.Verified));
     }
 
     private static async Task<
