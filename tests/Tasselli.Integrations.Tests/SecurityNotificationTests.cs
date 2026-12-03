@@ -98,7 +98,9 @@ public sealed class SecurityNotificationTests
                 default
             );
 
-        NotificationRecord row = Assert.Single(await Rows<NotificationRecord>(fixture));
+        NotificationRecord row = Assert.Single(
+            await Rows<NotificationRecord>(fixture)
+        );
         Assert.Equal(type, row.Type);
         Assert.Equal(NotificationKeys.AccountScope, row.Scope);
         Assert.Equal(SecurityNotificationTypes.AppId, row.PublisherApp);
@@ -108,7 +110,10 @@ public sealed class SecurityNotificationTests
         Assert.Null(row.ActorKey);
         Assert.Equal(method ? """{"method":2}""" : null, row.Params);
         Assert.Equal(
-            [NotificationDeliveryChannel.Realtime, NotificationDeliveryChannel.Mail],
+            [
+                NotificationDeliveryChannel.Realtime,
+                NotificationDeliveryChannel.Mail,
+            ],
             (await Rows<NotificationDeliveryRecord>(fixture))
                 .Select(delivery => delivery.Channel)
                 .Order()
@@ -117,13 +122,11 @@ public sealed class SecurityNotificationTests
             fixture
         );
         Assert.Equal(["en", "it"], texts.Select(text => text.Locale).Order());
-        Assert.All(
-            texts,
-            text =>
-                Assert.Equal(
-                    SecurityNotificationCatalog.Revision,
-                    text.CatalogRevision
-                )
+        Assert.All(texts, text =>
+            Assert.Equal(
+                SecurityNotificationCatalog.Revision,
+                text.CatalogRevision
+            )
         );
         if (method)
         {
@@ -142,13 +145,17 @@ public sealed class SecurityNotificationTests
 
         await Hook(fixture).OnLoginAsync(Login(Guid.NewGuid()), default);
 
-        NotificationRecord row = Assert.Single(await Rows<NotificationRecord>(fixture));
+        NotificationRecord row = Assert.Single(
+            await Rows<NotificationRecord>(fixture)
+        );
         Assert.Equal(SecurityNotificationTypes.SignedIn, row.Type);
         Assert.True(row.Mandatory);
         Assert.Equal("""{"method":2}""", row.Params);
         Assert.Equal(
             NotificationDeliveryChannel.Realtime,
-            Assert.Single(await Rows<NotificationDeliveryRecord>(fixture)).Channel
+            Assert
+                .Single(await Rows<NotificationDeliveryRecord>(fixture))
+                .Channel
         );
         Assert.Equal(
             "New sign-in to your account",
@@ -168,7 +175,10 @@ public sealed class SecurityNotificationTests
             options => options.SignedInMail = true
         );
         await Hook(withMail).OnLoginAsync(Login(Guid.NewGuid()), default);
-        Assert.Equal(2, (await Rows<NotificationDeliveryRecord>(withMail)).Length);
+        Assert.Equal(
+            2,
+            (await Rows<NotificationDeliveryRecord>(withMail)).Length
+        );
 
         await using NotificationStoreFixture withoutMail = await SecureAsync(
             options => options.Mail = false
@@ -180,7 +190,9 @@ public sealed class SecurityNotificationTests
             );
         Assert.Equal(
             NotificationDeliveryChannel.Realtime,
-            Assert.Single(await Rows<NotificationDeliveryRecord>(withoutMail)).Channel
+            Assert
+                .Single(await Rows<NotificationDeliveryRecord>(withoutMail))
+                .Channel
         );
         Assert.Throws<ArgumentException>(() =>
             new ServiceCollection().AddTasselliSecurityNotifications(options =>
@@ -270,9 +282,14 @@ public sealed class SecurityNotificationTests
         );
 
         Assert.True(replay.Replayed);
-        NotificationRecord row = Assert.Single(await Rows<NotificationRecord>(fixture));
+        NotificationRecord row = Assert.Single(
+            await Rows<NotificationRecord>(fixture)
+        );
         Assert.Equal(SecurityNotificationTypes.SignedIn, row.Type);
-        Assert.Equal("session:" + first.Session.Id.ToString("N"), row.SourceKey);
+        Assert.Equal(
+            "session:" + first.Session.Id.ToString("N"),
+            row.SourceKey
+        );
         Assert.Equal(
             NotificationSubjects.Key(sessions.Base.Subject),
             row.AudienceKey
@@ -306,10 +323,8 @@ public sealed class SecurityNotificationTests
         );
         var slow = new SlowDirectory();
         await using NotificationStoreFixture fixture = await SecureAsync(
-            options =>
-                options.PublishTimeout = TimeSpan.FromMilliseconds(200),
-            services =>
-                services.AddSingleton<IInboxRecipientDirectory>(slow)
+            options => options.PublishTimeout = TimeSpan.FromMilliseconds(200),
+            services => services.AddSingleton<IInboxRecipientDirectory>(slow)
         );
         var watch = Stopwatch.StartNew();
 
@@ -323,7 +338,10 @@ public sealed class SecurityNotificationTests
         // The directory ignores its token and holds for 30 seconds; the
         // event returns at the budget and nothing is stored.
         Assert.True(slow.Entered.IsSet);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), watch.Elapsed.ToString());
+        Assert.True(
+            watch.Elapsed < TimeSpan.FromSeconds(10),
+            watch.Elapsed.ToString()
+        );
         Assert.Empty(await Rows<NotificationRecord>(fixture));
         slow.Release.Set();
     }
@@ -386,8 +404,12 @@ public sealed class SecurityNotificationTests
         NotificationTypeRegistry registry =
             fixture.Services.GetRequiredService<NotificationTypeRegistry>();
 
-        Assert.Null(registry.Find(SecurityNotificationTypes.ImpersonationStarted));
-        Assert.Null(registry.Find(SecurityNotificationTypes.ImpersonationEnded));
+        Assert.Null(
+            registry.Find(SecurityNotificationTypes.ImpersonationStarted)
+        );
+        Assert.Null(
+            registry.Find(SecurityNotificationTypes.ImpersonationEnded)
+        );
         Assert.False(new SecurityNotificationOptions().ImpersonationNotices);
     }
 
@@ -451,7 +473,11 @@ public sealed class SecurityNotificationTests
         );
         Assert.Equal("Operator text", text.Title);
         // The keys the operator left out keep the packaged pattern.
-        Assert.StartsWith("The password of your account", text.Text, StringComparison.Ordinal);
+        Assert.StartsWith(
+            "The password of your account",
+            text.Text,
+            StringComparison.Ordinal
+        );
     }
 
     [Fact]
@@ -487,7 +513,10 @@ public sealed class SecurityNotificationTests
 
         MailOutboxItem item = Assert.Single(fixture.Outbox.Items);
         Assert.Null(item.ListUnsubscribe);
-        Assert.Equal(NotificationMailTemplates.NotificationKey, item.TemplateKey);
+        Assert.Equal(
+            NotificationMailTemplates.NotificationKey,
+            item.TemplateKey
+        );
     }
 
     [Fact]
@@ -517,7 +546,9 @@ public sealed class SecurityNotificationTests
         {
             Assert.Same(
                 Assert.Single(host.Services.GetServices<IPostLoginHook>()),
-                Assert.Single(host.Services.GetServices<ISecurityEventObserver>())
+                Assert.Single(
+                    host.Services.GetServices<ISecurityEventObserver>()
+                )
             );
         }
         finally
@@ -562,13 +593,18 @@ public sealed class SecurityNotificationTests
         await Observer(fixture).OnEventAsync(changed, default);
         // Another instant is another event.
         await Observer(fixture)
-            .OnEventAsync(changed with { OccurredAt = At.AddTicks(1) }, default);
+            .OnEventAsync(
+                changed with
+                {
+                    OccurredAt = At.AddTicks(1),
+                },
+                default
+            );
 
         NotificationRecord[] rows = await Rows<NotificationRecord>(fixture);
         Assert.Equal(3, rows.Length);
-        Assert.Single(
-            rows,
-            row => row.SourceKey == "session:" + login.Session.Id.ToString("N")
+        Assert.Single(rows, row =>
+            row.SourceKey == "session:" + login.Session.Id.ToString("N")
         );
     }
 
@@ -608,7 +644,11 @@ public sealed class SecurityNotificationTests
             server: server,
             tenants: true
         );
-        ClaimsPrincipal reader = fixture.Access.Reader("ada", "a/1", Subject(1));
+        ClaimsPrincipal reader = fixture.Access.Reader(
+            "ada",
+            "a/1",
+            Subject(1)
+        );
 
         await Observer(fixture)
             .OnEventAsync(
@@ -641,27 +681,32 @@ public sealed class SecurityNotificationTests
         Assert.All(rows, row => Assert.False(row.Mandatory));
         Assert.Equal(
             NotificationDeliveryChannel.Realtime,
-            Assert.Single(
-                (await Rows<NotificationDeliveryRecord>(fixture)).DistinctBy(
-                    delivery => delivery.Channel
+            Assert
+                .Single(
+                    (
+                        await Rows<NotificationDeliveryRecord>(fixture)
+                    ).DistinctBy(delivery => delivery.Channel)
                 )
-            ).Channel
+                .Channel
         );
-        Assert.Equal(3, (await fixture.Inbox.ListAsync(reader, "a/1", null, 50)).Items.Length);
+        Assert.Equal(
+            3,
+            (await fixture.Inbox.ListAsync(reader, "a/1", null, 50))
+                .Items
+                .Length
+        );
 
         InboxPreferences preferences = await fixture.Inbox.PreferencesAsync(
             reader,
             "a/1"
         );
-        InboxTypePreference started = Assert.Single(
-            preferences.Types,
-            type => type.Type == SecurityNotificationTypes.ImpersonationStarted
+        InboxTypePreference started = Assert.Single(preferences.Types, type =>
+            type.Type == SecurityNotificationTypes.ImpersonationStarted
         );
         Assert.False(started.Mandatory);
         Assert.Equal(InboxSetting.On, started.InApp);
-        Assert.DoesNotContain(
-            preferences.Types,
-            type => type.Type == SecurityNotificationTypes.PasswordChanged
+        Assert.DoesNotContain(preferences.Types, type =>
+            type.Type == SecurityNotificationTypes.PasswordChanged
         );
 
         await fixture.Inbox.SetPreferenceAsync(
@@ -687,9 +732,18 @@ public sealed class SecurityNotificationTests
         );
         // The setting lives in the account store, so another scope in
         // another database hides the notice too.
-        ClaimsPrincipal elsewhere = fixture.Access.Reader("ada", "b/1", Subject(1));
-        Assert.Single((await fixture.Inbox.ListAsync(elsewhere, "b/1", null, 50)).Items);
-        Assert.Equal(1, await fixture.CountAsync<NotificationPreferenceRecord>(0));
+        ClaimsPrincipal elsewhere = fixture.Access.Reader(
+            "ada",
+            "b/1",
+            Subject(1)
+        );
+        Assert.Single(
+            (await fixture.Inbox.ListAsync(elsewhere, "b/1", null, 50)).Items
+        );
+        Assert.Equal(
+            1,
+            await fixture.CountAsync<NotificationPreferenceRecord>(0)
+        );
         // The mandatory security types are not listed, so they cannot be set.
         NotificationException refused =
             await Assert.ThrowsAsync<NotificationException>(() =>
@@ -709,16 +763,11 @@ public sealed class SecurityNotificationTests
         Action<IServiceCollection>? extra = null,
         bool server = false,
         bool tenants = false
-    ) =>
-        CreateAsync(
-            server,
-            tenants,
-            extra: services =>
-            {
-                services.AddTasselliSecurityNotifications(configure);
-                extra?.Invoke(services);
-            }
-        );
+    ) => CreateAsync(server, tenants, extra: services =>
+        {
+            services.AddTasselliSecurityNotifications(configure);
+            extra?.Invoke(services);
+        });
 
     private static IPostLoginHook Hook(NotificationStoreFixture fixture) =>
         Assert.Single(fixture.Services.GetServices<IPostLoginHook>());
@@ -761,9 +810,8 @@ public sealed class SecurityNotificationTests
     private static async Task<NotificationDeliveryRecord> MailDelivery(
         NotificationStoreFixture fixture
     ) =>
-        Assert.Single(
-            await Rows<NotificationDeliveryRecord>(fixture),
-            row => row.Channel == NotificationDeliveryChannel.Mail
+        Assert.Single(await Rows<NotificationDeliveryRecord>(fixture), row =>
+            row.Channel == NotificationDeliveryChannel.Mail
         );
 
     private static NotificationDispatcher Dispatcher(

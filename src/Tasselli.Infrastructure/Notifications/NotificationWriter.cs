@@ -429,7 +429,9 @@ internal sealed class EfNotificationWriter(
                 locales = found.Select(recipient => recipient.Locale);
                 address = NotificationKeys.IsReservedType(type.Key)
                     ? found
-                        .FirstOrDefault(recipient => recipient.Subject == subject)
+                        .FirstOrDefault(recipient =>
+                            recipient.Subject == subject
+                        )
                         ?.Address
                     : null;
             }
@@ -451,7 +453,8 @@ internal sealed class EfNotificationWriter(
                 cancellationToken
             ),
             // Longer than the column: the fan-out reads the directory instead.
-            address is { Length: > 0 and <= NotificationModel.AddressLength } ? address
+            address is { Length: > 0 and <= NotificationModel.AddressLength }
+                ? address
                 : null
         );
     }

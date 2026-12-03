@@ -91,7 +91,11 @@ public static class SecurityNotificationRegistration
                     options.SignedInMail,
                     true
                 ),
-                (SecurityNotificationTypes.PasswordChanged, options.Mail, false),
+                (
+                    SecurityNotificationTypes.PasswordChanged,
+                    options.Mail,
+                    false
+                ),
                 (SecurityNotificationTypes.PasswordReset, options.Mail, false),
                 (
                     SecurityNotificationTypes.PasswordResetIssued,
@@ -114,19 +118,14 @@ public static class SecurityNotificationRegistration
             }
         )
         {
-            types.AddTasselli(
-                type,
-                builder =>
+            types.AddTasselli(type, builder =>
+            {
+                Describe(builder, type).Mandatory().Allow(mail ? both : inApp);
+                if (withMethod)
                 {
-                    Describe(builder, type)
-                        .Mandatory()
-                        .Allow(mail ? both : inApp);
-                    if (withMethod)
-                    {
-                        builder.Sample(method);
-                    }
+                    builder.Sample(method);
                 }
-            );
+            });
         }
         // Opt-in (D17): registered only when the product enables them, never
         // mandatory, so the person can mute them.
@@ -140,9 +139,8 @@ public static class SecurityNotificationRegistration
                 }
             )
             {
-                types.AddTasselli(
-                    type,
-                    builder => Describe(builder, type).Allow(inApp)
+                types.AddTasselli(type, builder =>
+                    Describe(builder, type).Allow(inApp)
                 );
             }
         }

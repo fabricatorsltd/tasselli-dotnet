@@ -110,9 +110,11 @@ internal sealed class SecurityNotificationPublisher(
         string source =
             securityEvent.Kind.ToString()
             + ":"
-            + (NotificationSubjects.IsSubject(subject)
-                ? NotificationSubjects.Key(subject)
-                : "")
+            + (
+                NotificationSubjects.IsSubject(subject)
+                    ? NotificationSubjects.Key(subject)
+                    : ""
+            )
             + ":"
             + securityEvent.OccurredAt.UtcTicks.ToString(
                 CultureInfo.InvariantCulture
@@ -223,7 +225,8 @@ internal sealed class SecurityNotificationPublisher(
     }
 
     private static string? Actor(SecurityEvent securityEvent) =>
-        securityEvent.Actor is { } actor && NotificationSubjects.IsSubject(actor)
+        securityEvent.Actor is { } actor
+        && NotificationSubjects.IsSubject(actor)
             ? NotificationSubjects.Key(actor)
         : securityEvent.ActorKey is { Length: > 0 } key
             ? Convert.ToHexStringLower(
@@ -304,11 +307,12 @@ internal static class SecurityNotificationCatalog
         foreach (
             string name in assembly
                 .GetManifestResourceNames()
-                .Where(name => name.StartsWith(prefix, StringComparison.Ordinal))
+                .Where(name =>
+                    name.StartsWith(prefix, StringComparison.Ordinal)
+                )
         )
         {
-            using Stream stream =
-                assembly.GetManifestResourceStream(name)
+            using Stream stream = assembly.GetManifestResourceStream(name)
                 ?? throw new InvalidDataException(
                     $"Packaged catalog '{name}' cannot be read."
                 );
