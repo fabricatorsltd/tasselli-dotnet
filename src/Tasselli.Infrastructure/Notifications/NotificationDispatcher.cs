@@ -584,7 +584,9 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 : recipient?.Address;
             if (type.Mandatory)
             {
-                plans.Add(new(allowed[index], key, recipient, address, null, null));
+                plans.Add(
+                    new(allowed[index], key, recipient, address, null, null)
+                );
                 continue;
             }
             InboxSetting setting = stored.TryGetValue(

@@ -153,9 +153,8 @@ public sealed class NotificationDigestTests
         Assert.Equal(53, mail.Model.GetProperty("Count").GetInt32());
         Assert.Equal(3, mail.Model.GetProperty("More").GetInt32());
         Assert.Equal(50, mail.Model.GetProperty("Items").GetArrayLength());
-        Assert.All(
-            await Recipients(fixture),
-            row => Assert.Equal(NotificationRecipientState.Done, row.State)
+        Assert.All(await Recipients(fixture), row =>
+            Assert.Equal(NotificationRecipientState.Done, row.State)
         );
     }
 
@@ -177,7 +176,12 @@ public sealed class NotificationDigestTests
                 "a" + member.UserId.ToString("N")[..8] + "@example.com";
         }
         await fixture.PublishAsync(
-            Publication("a/1", "s-1", InboxAudience.ForGroup("team"), DigestType)
+            Publication(
+                "a/1",
+                "s-1",
+                InboxAudience.ForGroup("team"),
+                DigestType
+            )
         );
         fixture.Commands.Recording = true;
 
@@ -204,9 +208,7 @@ public sealed class NotificationDigestTests
                 .Select(command =>
                     command
                         .Values.OfType<string>()
-                        .Single(value =>
-                            keys.ContainsValue(value)
-                        )
+                        .Single(value => keys.ContainsValue(value))
                 ),
         ];
         string[] attached =
@@ -252,20 +254,47 @@ public sealed class NotificationDigestTests
         {
             // Subject 1: tomorrow is finished. Subject 2: tomorrow is
             // claimed and the two periods after it are finished.
-            context.Add(Digest(Subject(1), Tomorrow, later, NotificationDigestState.Done));
             context.Add(
-                Digest(Subject(2), Tomorrow, later, NotificationDigestState.Leased)
+                Digest(
+                    Subject(1),
+                    Tomorrow,
+                    later,
+                    NotificationDigestState.Done
+                )
             );
             context.Add(
-                Digest(Subject(2), "d:2026-12-05", later, NotificationDigestState.Done)
+                Digest(
+                    Subject(2),
+                    Tomorrow,
+                    later,
+                    NotificationDigestState.Leased
+                )
             );
             context.Add(
-                Digest(Subject(2), "d:2026-12-06", later, NotificationDigestState.Skipped)
+                Digest(
+                    Subject(2),
+                    "d:2026-12-05",
+                    later,
+                    NotificationDigestState.Done
+                )
+            );
+            context.Add(
+                Digest(
+                    Subject(2),
+                    "d:2026-12-06",
+                    later,
+                    NotificationDigestState.Skipped
+                )
             );
             await context.SaveChangesAsync();
         }
         await fixture.PublishAsync(
-            Publication("a/1", "s-1", InboxAudience.ForGroup("team"), DigestType)
+            Publication(
+                "a/1",
+                "s-1",
+                InboxAudience.ForGroup("team"),
+                DigestType
+            )
         );
 
         await DrainAsync(Dispatcher(fixture));
@@ -281,9 +310,8 @@ public sealed class NotificationDigestTests
             next.DueUtcTicks
         );
         Assert.Equal(1, next.ItemCount);
-        Assert.All(
-            digests.Where(row => row.Id != next.Id),
-            row => Assert.Equal(0, row.ItemCount)
+        Assert.All(digests.Where(row => row.Id != next.Id), row =>
+            Assert.Equal(0, row.ItemCount)
         );
         NotificationRecipientRecord[] rows = await Recipients(fixture);
         Assert.Single(rows, row =>
@@ -299,7 +327,10 @@ public sealed class NotificationDigestTests
         Assert.Equal(NotificationRecipientState.Done, immediate.State);
         Assert.Null(immediate.DigestId);
         MailOutboxItem mail = Assert.Single(fixture.Outbox.Items);
-        Assert.Equal(NotificationMailTemplates.NotificationKey, mail.TemplateKey);
+        Assert.Equal(
+            NotificationMailTemplates.NotificationKey,
+            mail.TemplateKey
+        );
         Assert.Equal("bob@example.com", mail.Recipient);
     }
 
@@ -360,7 +391,8 @@ public sealed class NotificationDigestTests
         Assert.Equal(1, rolled.ItemCount);
         NotificationRecipientRecord[] rows = await Recipients(fixture);
         Assert.Single(rows, row =>
-            row.DigestId == sent.Id && row.State == NotificationRecipientState.Done
+            row.DigestId == sent.Id
+            && row.State == NotificationRecipientState.Done
         );
         Assert.Single(rows, row =>
             row.DigestId == rolled.Id
@@ -383,13 +415,19 @@ public sealed class NotificationDigestTests
                 .Set<NotificationDigestRecord>()
                 .ExecuteUpdateAsync(update =>
                     update
-                        .SetProperty(row => row.State, NotificationDigestState.Leased)
+                        .SetProperty(
+                            row => row.State,
+                            NotificationDigestState.Leased
+                        )
                         .SetProperty(row => row.LeaseToken, Guid.NewGuid())
                         .SetProperty(
                             row => row.LeaseExpiresUtcTicks,
                             fixture.Clock.Now.UtcTicks
                         )
-                        .SetProperty(row => row.Attempts, NotificationDispatcher.MaxAttempts)
+                        .SetProperty(
+                            row => row.Attempts,
+                            NotificationDispatcher.MaxAttempts
+                        )
                 );
         }
 
@@ -617,7 +655,12 @@ public sealed class NotificationDigestTests
         fixture.Directory.Addresses[Subject(1)] = "ada@example.com";
         fixture.Directory.Addresses[Subject(2)] = "bob@example.com";
         await fixture.PublishAsync(
-            Publication("a/1", "s-1", InboxAudience.ForGroup("team"), DigestType)
+            Publication(
+                "a/1",
+                "s-1",
+                InboxAudience.ForGroup("team"),
+                DigestType
+            )
         );
         NotificationDigestRecord racing = Digest(
             Subject(1),
@@ -648,7 +691,10 @@ public sealed class NotificationDigestTests
         fixture.Commands.Recording = false;
         Assert.Equal(1, fired);
         Assert.Contains(fixture.Commands.Failed, text =>
-            text.Contains("INSERT INTO notification_digests", StringComparison.Ordinal)
+            text.Contains(
+                "INSERT INTO notification_digests",
+                StringComparison.Ordinal
+            )
         );
         NotificationDigestRecord[] digests = await Digests(fixture);
         Assert.Equal(2, digests.Length);
@@ -691,7 +737,12 @@ public sealed class NotificationDigestTests
             Publication("a/1", "s-1", InboxAudience.ForGroup("up"), DigestType)
         );
         await fixture.PublishAsync(
-            Publication("a/1", "s-2", InboxAudience.ForGroup("down"), DigestType)
+            Publication(
+                "a/1",
+                "s-2",
+                InboxAudience.ForGroup("down"),
+                DigestType
+            )
         );
         using IHost other = fixture.Build();
         NotificationDispatcher[] dispatchers =
@@ -713,15 +764,12 @@ public sealed class NotificationDigestTests
 
         NotificationDigestRecord[] digests = await Digests(fixture);
         Assert.Equal(60, digests.Length);
-        Assert.All(
-            digests,
-            row =>
-            {
-                Assert.Equal(Tomorrow, row.PeriodKey);
-                Assert.Equal(2, row.ItemCount);
-                Assert.Equal(NotificationDigestState.Pending, row.State);
-            }
-        );
+        Assert.All(digests, row =>
+        {
+            Assert.Equal(Tomorrow, row.PeriodKey);
+            Assert.Equal(2, row.ItemCount);
+            Assert.Equal(NotificationDigestState.Pending, row.State);
+        });
         NotificationRecipientRecord[] rows = await Recipients(fixture);
         Assert.Equal(120, rows.Length);
         Assert.All(rows, row => Assert.NotNull(row.DigestId));
@@ -775,7 +823,12 @@ public sealed class NotificationDigestTests
             Publication("a/1", "s-1", InboxAudience.ForGroup("up"), DigestType)
         );
         await fixture.PublishAsync(
-            Publication("a/1", "s-2", InboxAudience.ForGroup("down"), DigestType)
+            Publication(
+                "a/1",
+                "s-2",
+                InboxAudience.ForGroup("down"),
+                DigestType
+            )
         );
         using IHost other = fixture.Build();
         NotificationDispatcher[] dispatchers =
@@ -819,42 +872,37 @@ public sealed class NotificationDigestTests
         ).ToDictionary(row => row.Id);
         NotificationRecipientRecord[] rows = await Recipients(fixture);
         Assert.Equal(80, rows.Length);
-        Assert.All(
-            rows,
-            row =>
+        Assert.All(rows, row =>
+        {
+            Assert.Equal(NotificationRecipientMode.Digest, row.Mode);
+            NotificationDigestRecord digest = digests[row.DigestId!.Value];
+            if (row.State == NotificationRecipientState.Done)
             {
-                Assert.Equal(NotificationRecipientMode.Digest, row.Mode);
-                NotificationDigestRecord digest = digests[row.DigestId!.Value];
-                if (row.State == NotificationRecipientState.Done)
-                {
-                    // In exactly one sent digest.
-                    Assert.Equal(NotificationDigestState.Done, digest.State);
-                    Assert.Equal(digest.MailItemId, row.MailItemId);
-                }
-                else
-                {
-                    // Or waiting in a later period.
-                    Assert.Equal(NotificationRecipientState.Pending, row.State);
-                    Assert.Equal(NotificationDigestState.Pending, digest.State);
-                    Assert.Equal("d:2026-12-05", digest.PeriodKey);
-                }
+                // In exactly one sent digest.
+                Assert.Equal(NotificationDigestState.Done, digest.State);
+                Assert.Equal(digest.MailItemId, row.MailItemId);
             }
-        );
+            else
+            {
+                // Or waiting in a later period.
+                Assert.Equal(NotificationRecipientState.Pending, row.State);
+                Assert.Equal(NotificationDigestState.Pending, digest.State);
+                Assert.Equal("d:2026-12-05", digest.PeriodKey);
+            }
+        });
         // Both outcomes happened: items sent by a claim, items attached
         // after one.
-        Assert.Contains(rows, row => row.State == NotificationRecipientState.Done);
-        Assert.Contains(
-            rows,
-            row => row.State == NotificationRecipientState.Pending
+        Assert.Contains(rows, row =>
+            row.State == NotificationRecipientState.Done
         );
-        Assert.All(
-            fixture.Outbox.Keys,
-            pair =>
-            {
-                Assert.StartsWith("td:", pair.Key, StringComparison.Ordinal);
-                Assert.Equal(1, pair.Value);
-            }
+        Assert.Contains(rows, row =>
+            row.State == NotificationRecipientState.Pending
         );
+        Assert.All(fixture.Outbox.Keys, pair =>
+        {
+            Assert.StartsWith("td:", pair.Key, StringComparison.Ordinal);
+            Assert.Equal(1, pair.Value);
+        });
         Assert.Equal(
             rows.Count(row => row.State == NotificationRecipientState.Done),
             fixture.Outbox.Items.Sum(item =>

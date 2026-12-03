@@ -808,8 +808,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             CancellationToken cancellationToken
         ) =>
             ValueTask.FromResult<IReadOnlySet<int>>(
-                HiddenItems ? []
-                    : Enumerable.Range(0, items.Count).ToHashSet()
+                HiddenItems ? [] : Enumerable.Range(0, items.Count).ToHashSet()
             );
 
         public ValueTask<IReadOnlySet<string>> GroupLocalesAsync(
@@ -856,8 +855,10 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     {
         public bool Recording { get; set; }
 
-        public ConcurrentQueue<(string Text, object?[] Values)> Executed { get; } =
-            [];
+        public ConcurrentQueue<(
+            string Text,
+            object?[] Values
+        )> Executed { get; } = [];
 
         public ConcurrentQueue<string> Failed { get; } = [];
 

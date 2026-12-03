@@ -188,10 +188,10 @@ internal sealed partial class NotificationDispatcher
             );
             return;
         }
-        AuthenticationSubject? subject =
-            digest is { SubjectAuthority: { } authority, SubjectUserId: { } user }
-                ? new(authority, user)
-                : null;
+        AuthenticationSubject? subject = digest
+            is { SubjectAuthority: { } authority, SubjectUserId: { } user }
+            ? new(authority, user)
+            : null;
         if (
             !NotificationSubjects.IsSubject(subject)
             || NotificationSubjects.Key(subject!) != digest.SubjectKey
@@ -208,7 +208,8 @@ internal sealed partial class NotificationDispatcher
             );
             return;
         }
-        DigestItem[] items = [
+        DigestItem[] items =
+        [
             .. (await LoadDigestAsync(context, digest, cancellationToken))
                 .Where(item =>
                     !item.Read
@@ -388,7 +389,10 @@ internal sealed partial class NotificationDispatcher
         CancellationToken cancellationToken
     )
     {
-        RecipientPlan[] digests = [.. plans.Where(plan => plan.Digest is not null)];
+        RecipientPlan[] digests =
+        [
+            .. plans.Where(plan => plan.Digest is not null),
+        ];
         if (digests.Length == 0)
         {
             return new(StringComparer.Ordinal);
@@ -452,7 +456,11 @@ internal sealed partial class NotificationDispatcher
                 .Where(
                     EfNotificationInbox.In<NotificationDigestRecord, string>(
                         row => row.PeriodKey,
-                        [.. sorted.Select(item => item.Slot.PeriodKey).Distinct()]
+                        [
+                            .. sorted
+                                .Select(item => item.Slot.PeriodKey)
+                                .Distinct(),
+                        ]
                     )
                 )
                 .Select(row => new
@@ -838,7 +846,10 @@ internal sealed partial class NotificationDispatcher
                 )
                 || PickText(
                     texts[item.NotificationId]
-                        .ToDictionary(row => row.Locale, StringComparer.Ordinal),
+                        .ToDictionary(
+                            row => row.Locale,
+                            StringComparer.Ordinal
+                        ),
                     locale
                 )
                     is not { } text
