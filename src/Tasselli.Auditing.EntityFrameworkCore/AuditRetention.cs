@@ -433,6 +433,7 @@ public sealed class AuditRetention : IDisposable
         long now = _clock.GetUtcNow().UtcTicks;
         long? keep = await source.ReadKeptSwitchAsync(
             chainId,
+            now,
             cancellationToken
         );
         AuditCheckpoint? target = null;

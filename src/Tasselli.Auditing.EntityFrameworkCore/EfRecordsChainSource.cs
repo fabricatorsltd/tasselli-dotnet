@@ -819,12 +819,14 @@ public sealed class EfRecordsChainSource<TContext>
     }
 
     // The lowest sealed sequence that retention must keep so the built-in
-    // capture policy answers as before: per pattern, its latest switch and
-    // every switch within the policy's clock skew of it, whatever their
+    // capture policy answers as before: per pattern, its latest switch not
+    // dated past now plus the policy's clock skew, every switch within the
+    // skew of it and every switch dated past that limit, whatever their
     // value or trust (a retired "on" under a kept "off" of a shorter prefix
     // turns capture off). Null when the chain holds no sealed switch.
     internal async Task<long?> ReadKeptSwitchAsync(
         string chainId,
+        long now,
         CancellationToken cancellationToken
     )
     {
@@ -859,6 +861,7 @@ public sealed class EfRecordsChainSource<TContext>
                 seal => seal.Sequence,
                 cancellationToken
             );
+        long limit = now + ChainAuditCapturePolicy.ClockSkew.Ticks;
         long? kept = null;
         foreach (
             var group in rows.GroupBy(
@@ -867,12 +870,17 @@ public sealed class EfRecordsChainSource<TContext>
             )
         )
         {
-            long latest = group.Max(row => row.RecordedUtcTicks);
+            long? latest = group
+                .Where(row => row.RecordedUtcTicks <= limit)
+                .Max(row => (long?)row.RecordedUtcTicks);
             foreach (var row in group)
             {
                 if (
-                    row.RecordedUtcTicks
-                        >= latest - ChainAuditCapturePolicy.ClockSkew.Ticks
+                    (
+                        row.RecordedUtcTicks > limit
+                        || row.RecordedUtcTicks
+                            >= latest - ChainAuditCapturePolicy.ClockSkew.Ticks
+                    )
                     && sequences.TryGetValue(row.Id, out long sequence)
                     && (kept is null || sequence < kept)
                 )
