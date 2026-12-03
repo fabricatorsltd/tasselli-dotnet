@@ -25,12 +25,16 @@ internal sealed partial class NotificationDispatcher
     internal const int DigestItems = 50;
     internal const int DigestBatch = 20;
 
+    // Rows of one transaction A, so a fallback to one savepoint per row
+    // stays below PostgreSQL's 64 cached subtransactions.
+    internal const int DigestInserts = 50;
+
     private const string DigestSavepoint = "tasselli_digest";
     private const int StatementIds = 100;
 
-    // Claims and sends up to DigestBatch due digests. A failure is logged and
-    // the lease left to expire, so the digest is retried up to MaxAttempts.
-    // Returns the digests claimed.
+    // Claims and sends up to DigestBatch due digests. A failed digest is
+    // logged and its lease left to expire, so it is retried up to
+    // MaxAttempts, and the batch goes on. Returns the digests claimed.
     internal async Task<int> SendDigestsAsync(
         TenantDatabase database,
         CancellationToken cancellationToken
@@ -64,12 +68,23 @@ internal sealed partial class NotificationDispatcher
                     break;
                 }
                 claimed++;
-                await SendDigestAsync(
-                    scope.ServiceProvider,
-                    context,
-                    lease,
-                    cancellationToken
-                );
+                try
+                {
+                    await SendDigestAsync(
+                        scope.ServiceProvider,
+                        context,
+                        lease,
+                        cancellationToken
+                    );
+                }
+                catch (Exception error)
+                    when (error is not OperationCanceledException
+                        || !cancellationToken.IsCancellationRequested
+                    )
+                {
+                    context.ChangeTracker.Clear();
+                    DigestError(database, error);
+                }
             }
         }
         catch (Exception error)
@@ -77,15 +92,7 @@ internal sealed partial class NotificationDispatcher
                 || !cancellationToken.IsCancellationRequested
             )
         {
-            NotificationTelemetry.FanOutErrors.Add(
-                1,
-                new KeyValuePair<string, object?>("error", error.GetType().Name)
-            );
-            _logger.LogError(
-                "A notification digest of database {Index} failed with {ErrorType}; it is retried after its lease.",
-                database.Index,
-                error.GetType().Name
-            );
+            DigestError(database, error);
         }
         return claimed;
     }
@@ -257,7 +264,7 @@ internal sealed partial class NotificationDispatcher
             await SkipDigestAsync(context, lease, cancellationToken);
             return;
         }
-        MailOutboxItem mail = await DigestMailAsync(
+        (MailOutboxItem mail, Guid[] sent) = await DigestMailAsync(
             context,
             digest.Id,
             address,
@@ -265,6 +272,13 @@ internal sealed partial class NotificationDispatcher
             items,
             cancellationToken
         );
+        // The ports may have outlasted the lease: renew it under its token,
+        // so a digest another node took over is not mailed from here too.
+        if (!await RenewDigestAsync(context, lease, cancellationToken))
+        {
+            NotificationTelemetry.LeasesLost.Add(1);
+            return;
+        }
         MailEnqueueResult result;
         try
         {
@@ -288,7 +302,7 @@ internal sealed partial class NotificationDispatcher
                 NotificationDigestState.Done,
                 null,
                 result.ItemId == Guid.Empty ? null : result.ItemId,
-                [.. items.Select(item => item.RecipientId)],
+                sent,
                 cancellationToken
             )
         )
@@ -298,12 +312,15 @@ internal sealed partial class NotificationDispatcher
     }
 
     // Transaction A of a fan-out page: the digest row of each (subject,
-    // period), inserted when missing. Inserts run in ascending (subject key,
-    // period key) order, so two fan-outs wait on each other's keys in the
-    // same order, each under a savepoint: a concurrent insert of the same key
-    // fails only that statement, which is rolled back (PostgreSQL aborts the
-    // whole transaction otherwise) before the committed row is read. Returns
-    // the digest id per subject key.
+    // period), inserted when missing, in transactions of at most
+    // DigestInserts rows. Rows go in ascending (subject key, period key)
+    // order, so two fan-outs wait on each other's keys in the same order. The
+    // missing rows of a transaction are inserted together under one
+    // savepoint; when a concurrent fan-out inserted one of them first, the
+    // batch is rolled back to it (PostgreSQL aborts the whole transaction
+    // otherwise) and the rows are inserted one by one, each under its own
+    // savepoint, reading the committed row on a conflict. Returns the digest
+    // id per subject key.
     internal async Task<Dictionary<string, Guid>> EnsureDigestsAsync(
         DbContext context,
         string scope,
@@ -311,22 +328,39 @@ internal sealed partial class NotificationDispatcher
         CancellationToken cancellationToken
     )
     {
-        if (wanted.Count == 0)
+        var ids = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        (RecipientPlan Plan, DigestSlot Slot)[] sorted =
+        [
+            .. wanted
+                .OrderBy(item => item.Plan.Key, StringComparer.Ordinal)
+                .ThenBy(item => item.Slot.PeriodKey, StringComparer.Ordinal),
+        ];
+        IExecutionStrategy strategy =
+            context.Database.CreateExecutionStrategy();
+        foreach (
+            (RecipientPlan Plan, DigestSlot Slot)[] chunk in sorted.Chunk(
+                DigestInserts
+            )
+        )
         {
-            return new(StringComparer.Ordinal);
-        }
-        return await context
-            .Database.CreateExecutionStrategy()
-            .ExecuteAsync(async () =>
+            Dictionary<string, Guid> written = await strategy.ExecuteAsync(
+                async () =>
+                {
+                    context.ChangeTracker.Clear();
+                    return await EnsureDigestsOnceAsync(
+                        context,
+                        scope,
+                        chunk,
+                        cancellationToken
+                    );
+                }
+            );
+            foreach ((string key, Guid id) in written)
             {
-                context.ChangeTracker.Clear();
-                return await EnsureDigestsOnceAsync(
-                    context,
-                    scope,
-                    wanted,
-                    cancellationToken
-                );
-            });
+                ids[key] = id;
+            }
+        }
+        return ids;
     }
 
     private static bool Unattached(NotificationRecipientRecord row) =>
@@ -434,12 +468,31 @@ internal sealed partial class NotificationDispatcher
         CancellationToken cancellationToken
     )
     {
-        (RecipientPlan Plan, DigestSlot Slot)[] sorted =
-        [
-            .. wanted
-                .OrderBy(item => item.Plan.Key, StringComparer.Ordinal)
-                .ThenBy(item => item.Slot.PeriodKey, StringComparer.Ordinal),
-        ];
+        // Only the savepoints below: EF would add one per SaveChanges.
+        bool automatic = context.Database.AutoSavepointsEnabled;
+        context.Database.AutoSavepointsEnabled = false;
+        try
+        {
+            return await EnsureDigestsInAsync(
+                context,
+                scope,
+                wanted,
+                cancellationToken
+            );
+        }
+        finally
+        {
+            context.Database.AutoSavepointsEnabled = automatic;
+        }
+    }
+
+    private async Task<Dictionary<string, Guid>> EnsureDigestsInAsync(
+        DbContext context,
+        string scope,
+        IReadOnlyList<(RecipientPlan Plan, DigestSlot Slot)> sorted,
+        CancellationToken cancellationToken
+    )
+    {
         await using IDbContextTransaction transaction =
             await context.Database.BeginTransactionAsync(cancellationToken);
         Dictionary<(string, string), Guid> found = (
@@ -471,34 +524,76 @@ internal sealed partial class NotificationDispatcher
                 })
                 .ToArrayAsync(cancellationToken)
         ).ToDictionary(row => (row.SubjectKey, row.PeriodKey), row => row.Id);
+        NotificationDigestRecord[] missing =
+        [
+            .. sorted
+                .Where(item =>
+                    !found.ContainsKey((item.Plan.Key, item.Slot.PeriodKey))
+                )
+                .DistinctBy(item => (item.Plan.Key, item.Slot.PeriodKey))
+                .Select(item => NewDigest(scope, item.Plan, item.Slot)),
+        ];
+        // EF orders the rows of one table by key within a batch: ids that
+        // ascend with the subject key keep the inserts in that order.
+        Guid[] ordered = [.. missing.Select(row => row.Id).Order()];
+        for (int index = 0; index < missing.Length; index++)
+        {
+            missing[index].Id = ordered[index];
+        }
+        if (missing.Length > 0)
+        {
+            await transaction.CreateSavepointAsync(
+                DigestSavepoint,
+                cancellationToken
+            );
+            context.AddRange(missing);
+            bool inserted;
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+                inserted = true;
+            }
+            catch (DbUpdateException conflict)
+            {
+                await RollbackToSavepointAsync(
+                    transaction,
+                    conflict,
+                    cancellationToken
+                );
+                inserted = false;
+            }
+            finally
+            {
+                context.ChangeTracker.Clear();
+            }
+            foreach (NotificationDigestRecord row in missing)
+            {
+                found[(row.SubjectKey, row.PeriodKey)] = inserted
+                    ? row.Id
+                    : await InsertDigestAsync(
+                        context,
+                        transaction,
+                        row,
+                        cancellationToken
+                    );
+            }
+        }
         var ids = new Dictionary<string, Guid>(StringComparer.Ordinal);
         foreach ((RecipientPlan plan, DigestSlot slot) in sorted)
         {
-            if (!found.TryGetValue((plan.Key, slot.PeriodKey), out Guid id))
-            {
-                id = await InsertDigestAsync(
-                    context,
-                    transaction,
-                    scope,
-                    plan,
-                    slot,
-                    cancellationToken
-                );
-                found[(plan.Key, slot.PeriodKey)] = id;
-            }
-            ids[plan.Key] = id;
+            ids[plan.Key] = found[(plan.Key, slot.PeriodKey)];
         }
         await transaction.CommitAsync(cancellationToken);
         context.ChangeTracker.Clear();
         return ids;
     }
 
-    private async Task<Guid> InsertDigestAsync(
+    // One row under its own savepoint; on a conflict the row a concurrent
+    // fan-out committed is read instead.
+    private static async Task<Guid> InsertDigestAsync(
         DbContext context,
         IDbContextTransaction transaction,
-        string scope,
-        RecipientPlan plan,
-        DigestSlot slot,
+        NotificationDigestRecord row,
         CancellationToken cancellationToken
     )
     {
@@ -506,17 +601,6 @@ internal sealed partial class NotificationDispatcher
             DigestSavepoint,
             cancellationToken
         );
-        var row = new NotificationDigestRecord
-        {
-            Id = Guid.CreateVersion7(_clock.GetUtcNow()),
-            SubjectKey = plan.Key,
-            Scope = scope,
-            PeriodKey = slot.PeriodKey,
-            DueUtcTicks = slot.Due.UtcTicks,
-            State = NotificationDigestState.Pending,
-            SubjectAuthority = plan.Subject.Authority,
-            SubjectUserId = plan.Subject.UserId,
-        };
         context.Add(row);
         try
         {
@@ -525,22 +609,14 @@ internal sealed partial class NotificationDispatcher
         }
         catch (DbUpdateException inserted)
         {
-            // When the transaction itself is gone, for example a deadlock
-            // victim, the rollback throws; the insert error is rethrown
-            // instead, so a retrying execution strategy still sees it.
-            try
-            {
-                await transaction.RollbackToSavepointAsync(
-                    DigestSavepoint,
-                    cancellationToken
-                );
-            }
-            catch (Exception) when (!cancellationToken.IsCancellationRequested)
-            {
-                ExceptionDispatchInfo.Throw(inserted);
-            }
-            string key = plan.Key;
-            string period = slot.PeriodKey;
+            await RollbackToSavepointAsync(
+                transaction,
+                inserted,
+                cancellationToken
+            );
+            string key = row.SubjectKey;
+            string scope = row.Scope;
+            string period = row.PeriodKey;
             Guid[] existing = await context
                 .Set<NotificationDigestRecord>()
                 .AsNoTracking()
@@ -561,6 +637,84 @@ internal sealed partial class NotificationDispatcher
         {
             context.Entry(row).State = EntityState.Detached;
         }
+    }
+
+    // When the transaction itself is gone, for example a deadlock victim or
+    // SQL Server with XACT_ABORT ON, the rollback throws; the insert error is
+    // rethrown instead, so a retrying execution strategy still sees it and
+    // the fan-out is retried after its lease.
+    private static async Task RollbackToSavepointAsync(
+        IDbContextTransaction transaction,
+        DbUpdateException inserted,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            await transaction.RollbackToSavepointAsync(
+                DigestSavepoint,
+                cancellationToken
+            );
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            ExceptionDispatchInfo.Throw(inserted);
+        }
+    }
+
+    private NotificationDigestRecord NewDigest(
+        string scope,
+        RecipientPlan plan,
+        DigestSlot slot
+    ) =>
+        new()
+        {
+            Id = Guid.CreateVersion7(_clock.GetUtcNow()),
+            SubjectKey = plan.Key,
+            Scope = scope,
+            PeriodKey = slot.PeriodKey,
+            DueUtcTicks = slot.Due.UtcTicks,
+            State = NotificationDigestState.Pending,
+            SubjectAuthority = plan.Subject.Authority,
+            SubjectUserId = plan.Subject.UserId,
+        };
+
+    private void DigestError(TenantDatabase database, Exception error)
+    {
+        NotificationTelemetry.DigestErrors.Add(
+            1,
+            new KeyValuePair<string, object?>("error", error.GetType().Name)
+        );
+        _logger.LogError(
+            "A notification digest of database {Index} failed with {ErrorType}; it is retried after its lease.",
+            database.Index,
+            error.GetType().Name
+        );
+    }
+
+    // Extends the digest's lease while its token still holds it.
+    private async Task<bool> RenewDigestAsync(
+        DbContext context,
+        DigestLease lease,
+        CancellationToken cancellationToken
+    )
+    {
+        long until = Now() + _options.Lease.Ticks;
+        return await context
+                .Set<NotificationDigestRecord>()
+                .Where(row =>
+                    row.Id == lease.Id
+                    && row.LeaseToken == lease.Token
+                    && row.State == NotificationDigestState.Leased
+                )
+                .ExecuteUpdateAsync(
+                    update =>
+                        update.SetProperty(
+                            row => row.LeaseExpiresUtcTicks,
+                            until
+                        ),
+                    cancellationToken
+                ) == 1;
     }
 
     // After transaction B: a digest subject whose period was claimed or
@@ -799,8 +953,10 @@ internal sealed partial class NotificationDispatcher
     }
 
     // The tasselli.notification-digest mail: at most DigestItems items,
-    // newest first, with the count of the rest; never the parameters.
-    private async Task<MailOutboxItem> DigestMailAsync(
+    // newest first, with the count of the rest; never the parameters. An
+    // item without a stored text is left out of the mail and of Count and
+    // More. Returns the mail and the recipient rows it carries.
+    private async Task<(MailOutboxItem Mail, Guid[] Sent)> DigestMailAsync(
         DbContext context,
         Guid digestId,
         string address,
@@ -809,83 +965,97 @@ internal sealed partial class NotificationDispatcher
         CancellationToken cancellationToken
     )
     {
-        DigestItem[] shown = [.. items.Take(DigestItems)];
-        Guid[] ids = [.. shown.Select(item => item.NotificationId)];
-        ILookup<Guid, NotificationTextRecord> texts = (
-            await context
-                .Set<NotificationTextRecord>()
-                .AsNoTracking()
-                .Where(
-                    EfNotificationInbox.In<NotificationTextRecord, Guid>(
-                        row => row.NotificationId,
-                        ids
-                    )
-                )
-                .ToArrayAsync(cancellationToken)
-        ).ToLookup(row => row.NotificationId);
-        NotificationRecord[] notifications = await context
-            .Set<NotificationRecord>()
-            .AsNoTracking()
-            .Where(
-                EfNotificationInbox.In<NotificationRecord, Guid>(
-                    row => row.Id,
-                    ids
-                )
-            )
-            .ToArrayAsync(cancellationToken);
-        Dictionary<Guid, NotificationRecord> byId = notifications.ToDictionary(
-            row => row.Id
-        );
         var lines = new List<Dictionary<string, string?>>();
-        foreach (DigestItem item in shown)
+        var sent = new List<Guid>();
+        int read = 0;
+        while (lines.Count < DigestItems && read < items.Length)
         {
-            if (
-                !byId.TryGetValue(
-                    item.NotificationId,
-                    out NotificationRecord? notification
-                )
-                || PickText(
-                    texts[item.NotificationId]
-                        .ToDictionary(
-                            row => row.Locale,
-                            StringComparer.Ordinal
-                        ),
-                    locale
-                )
-                    is not { } text
-            )
+            DigestItem[] chunk =
+            [
+                .. items.Skip(read).Take(DigestItems - lines.Count),
+            ];
+            read += chunk.Length;
+            Guid[] ids = [.. chunk.Select(item => item.NotificationId)];
+            ILookup<Guid, NotificationTextRecord> texts = (
+                await context
+                    .Set<NotificationTextRecord>()
+                    .AsNoTracking()
+                    .Where(
+                        EfNotificationInbox.In<NotificationTextRecord, Guid>(
+                            row => row.NotificationId,
+                            ids
+                        )
+                    )
+                    .ToArrayAsync(cancellationToken)
+            ).ToLookup(row => row.NotificationId);
+            Dictionary<Guid, NotificationRecord> notifications = (
+                await context
+                    .Set<NotificationRecord>()
+                    .AsNoTracking()
+                    .Where(
+                        EfNotificationInbox.In<NotificationRecord, Guid>(
+                            row => row.Id,
+                            ids
+                        )
+                    )
+                    .ToArrayAsync(cancellationToken)
+            ).ToDictionary(row => row.Id);
+            foreach (DigestItem item in chunk)
             {
-                continue;
-            }
-            lines.Add(
-                new()
+                if (
+                    !notifications.TryGetValue(
+                        item.NotificationId,
+                        out NotificationRecord? notification
+                    )
+                    || PickText(
+                        texts[item.NotificationId]
+                            .ToDictionary(
+                                row => row.Locale,
+                                StringComparer.Ordinal
+                            ),
+                        locale
+                    )
+                        is not { } text
+                )
                 {
-                    ["Title"] = text.Title,
-                    ["Text"] = text.Text,
-                    ["Link"] = MailLink(notification.Link),
-                    ["Tone"] = ToneName(notification.Tone),
+                    continue;
                 }
-            );
+                lines.Add(
+                    new()
+                    {
+                        ["Title"] = text.Title,
+                        ["Text"] = text.Text,
+                        ["Link"] = MailLink(notification.Link),
+                        ["Tone"] = ToneName(notification.Tone),
+                    }
+                );
+                sent.Add(item.RecipientId);
+            }
         }
+        int more = items.Length - read;
+        sent.AddRange(items.Skip(read).Select(item => item.RecipientId));
         JsonElement model = JsonSerializer.SerializeToElement(
             new
             {
                 _options.ProductName,
-                Count = items.Length,
-                More = items.Length - shown.Length,
+                Count = lines.Count + more,
+                More = more,
                 Items = lines,
             }
         );
-        return new MailOutboxItem(
-            NotificationMailTemplates.AppId,
-            NotificationMailTemplates.DigestKey,
-            address,
-            model
-        )
-        {
-            Locale = _locales.Chain(locale)[0],
-            DeduplicationKey = "td:" + digestId.ToString("N"),
-        };
+        return (
+            new MailOutboxItem(
+                NotificationMailTemplates.AppId,
+                NotificationMailTemplates.DigestKey,
+                address,
+                model
+            )
+            {
+                Locale = _locales.Chain(locale)[0],
+                DeduplicationKey = "td:" + digestId.ToString("N"),
+            },
+            [.. sent]
+        );
     }
 
     private async Task SkipDigestAsync(

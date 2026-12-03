@@ -172,6 +172,8 @@ public sealed class NotificationDigestRecord
     /// product ports (the key is a hash); cleared when the digest ends.
     /// </summary>
     public string? SubjectAuthority { get; set; }
+
+    /// <summary>The user id of the subject, kept and cleared with SubjectAuthority.</summary>
     public Guid? SubjectUserId { get; set; }
 
     public override string ToString() => "[notification digest record]";

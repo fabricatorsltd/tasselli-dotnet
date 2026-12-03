@@ -76,6 +76,10 @@ internal static class NotificationTelemetry
     public static readonly Counter<long> DigestsSkipped =
         Meter.CreateCounter<long>("tasselli.notifications.digest.skipped");
 
+    // A digest send that threw; retried after its lease.
+    public static readonly Counter<long> DigestErrors =
+        Meter.CreateCounter<long>("tasselli.notifications.digest.errors");
+
     public static readonly Counter<long> DigestsFailed =
         Meter.CreateCounter<long>("tasselli.notifications.digest.failed");
 
