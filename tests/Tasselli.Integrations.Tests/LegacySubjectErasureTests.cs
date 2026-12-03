@@ -21,6 +21,8 @@ public sealed class LegacySubjectErasureTests
 
     private const string LegacyLower = "legacy-user-1";
 
+    private static readonly Guid Replacement = TestUserIds.Of("re-enrolled");
+
     // G-6: a re-enrolled subject keeps its login; the legacy erasure leaves
     // the limits of a login the resolver maps to the replacement account
     // and erases those of a login nobody uses any more.
@@ -54,8 +56,6 @@ public sealed class LegacySubjectErasureTests
         Assert.NotEqual(0, await h.LoginLimitRowsAsync("ada@example.invalid"));
         Assert.Equal(0, await h.LoginLimitRowsAsync("old-ada@example.invalid"));
     }
-
-    private static readonly Guid Replacement = TestUserIds.Of("re-enrolled");
 
     [Fact]
     public Task OnlyTheExactLegacyPairsRowsAreErased() => Erases(false);

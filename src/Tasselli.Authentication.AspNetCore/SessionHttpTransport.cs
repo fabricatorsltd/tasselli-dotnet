@@ -136,8 +136,14 @@ public sealed class SessionHttpTransport(
 
     /// <summary>The session assertion; written only with AddTasselliSessionAssertions.</summary>
     public string ContextCookie => _options.CookiePrefix + "context";
+
     public IReadOnlyList<NativeSessionClient> NativeClients =>
         _options.NativeClients;
+
+    // The provider reauthentication handoff, set on the callback like the
+    // login outcome and read once by POST /reauthentication/external/complete.
+    internal string ReauthenticationCookie =>
+        _options.CookiePrefix + "reauthentication";
 
     public SessionClient BeginBrowser(HttpContext context)
     {
@@ -449,11 +455,6 @@ public sealed class SessionHttpTransport(
             ContinuationCookie,
             CookieOptions(clock.GetUtcNow())
         );
-
-    // The provider reauthentication handoff, set on the callback like the
-    // login outcome and read once by POST /reauthentication/external/complete.
-    internal string ReauthenticationCookie =>
-        _options.CookiePrefix + "reauthentication";
 
     internal void WriteReauthentication(
         HttpContext context,

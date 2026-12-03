@@ -1050,12 +1050,6 @@ internal sealed class EfIdentityErasure<TContext>(
         }
     }
 
-    private sealed record LoginOwnership(
-        ImmutableArray<string> Kept,
-        int Skipped,
-        bool Unchecked
-    );
-
     private SubjectErasureStoreReport Reached(SubjectErasureStoreReport report)
     {
         bool registered;
@@ -1105,4 +1099,10 @@ internal sealed class EfIdentityErasure<TContext>(
             ErrorCode = SubjectErasureErrors.StoreUnreachable,
         };
     }
+
+    private sealed record LoginOwnership(
+        ImmutableArray<string> Kept,
+        int Skipped,
+        bool Unchecked
+    );
 }
