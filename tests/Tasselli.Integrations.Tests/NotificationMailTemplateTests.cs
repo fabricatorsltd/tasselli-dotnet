@@ -57,7 +57,7 @@ public sealed class NotificationMailTemplateTests
             Model
         );
 
-        Assert.Equal(2, packaged.Templates.Count);
+        Assert.Equal(4, packaged.Templates.Count);
         Assert.Equal("Helpdesk: Ticket <1>", english.Subject);
         Assert.Contains(
             "Ticket &lt;1&gt;",
@@ -71,6 +71,78 @@ public sealed class NotificationMailTemplateTests
         );
         Assert.Contains(
             "Apri la notifica",
+            italian.TextBody,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task TheDigestTemplateListsItsItemsAndCountsTheRest()
+    {
+        using var renderer = new ScribanTemplateRenderer();
+        var templates = new LocalizedMailTemplates(
+            new PackagedMailTemplateStore(NotificationMailTemplates.Packaged),
+            renderer,
+            Locales
+        );
+        JsonElement model = JsonSerializer.SerializeToElement(
+            new
+            {
+                ProductName = "Helpdesk",
+                Count = 53,
+                More = 51,
+                Items = new[]
+                {
+                    new Dictionary<string, string?>
+                    {
+                        ["Title"] = "Ticket <1>",
+                        ["Text"] = "Ada has a ticket.",
+                        ["Link"] = "https://app.example.com/tickets/1",
+                        ["Tone"] = "info",
+                    },
+                    new Dictionary<string, string?>
+                    {
+                        ["Title"] = "Closed",
+                        ["Text"] = "A ticket was closed.",
+                        ["Link"] = null,
+                        ["Tone"] = "success",
+                    },
+                },
+            }
+        );
+
+        LocalizedMail english = await templates.RenderAsync(
+            NotificationMailTemplates.AppId,
+            NotificationMailTemplates.DigestKey,
+            "en",
+            model
+        );
+        LocalizedMail italian = await templates.RenderAsync(
+            NotificationMailTemplates.AppId,
+            NotificationMailTemplates.DigestKey,
+            "it",
+            model
+        );
+
+        Assert.Equal("Helpdesk: 53 new notifications", english.Subject);
+        Assert.Contains(
+            "Ticket &lt;1&gt;",
+            english.HtmlBody,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "Open the notification: https://app.example.com/tickets/1",
+            english.TextBody,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "51 more in the app.",
+            english.TextBody,
+            StringComparison.Ordinal
+        );
+        Assert.Equal("Helpdesk: 53 nuove notifiche", italian.Subject);
+        Assert.Contains(
+            "Altre 51 nell'app.",
             italian.TextBody,
             StringComparison.Ordinal
         );
@@ -116,7 +188,8 @@ public sealed class NotificationMailTemplateTests
             Model
         );
 
-        Assert.Equal(1, inserted.Added);
+        // The digest template in both locales and the English notification.
+        Assert.Equal(3, inserted.Added);
         Assert.Equal("Stored Ticket <1>", italian.Subject);
         Assert.Equal("en", german.Locale);
         Assert.Equal("Helpdesk: Ticket <1>", german.Subject);

@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Localization;
@@ -55,6 +57,9 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     public FakeChannel Channel { get; } = new();
 
     public ManualClock Clock { get; } = new();
+
+    // Sees every command of every context the fixture opens.
+    public CommandLog Commands { get; } = new();
 
     public int Opened => ((TestRouter)Router).Opened;
 
@@ -307,9 +312,15 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         DbContextOptions<T> options;
         if (_server)
         {
-            options = TestServer.Options<T>(
-                TestServer.ConnectionString(TestServer.NewDatabase("notify"))
-            );
+            options = new DbContextOptionsBuilder<T>(
+                TestServer.Options<T>(
+                    TestServer.ConnectionString(
+                        TestServer.NewDatabase("notify")
+                    )
+                )
+            )
+                .AddInterceptors(Commands)
+                .Options;
         }
         else
         {
@@ -320,6 +331,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             _files.Add(path);
             options = new DbContextOptionsBuilder<T>()
                 .UseSqlite("Data Source=" + path + ";Pooling=False")
+                .AddInterceptors(Commands)
                 .Options;
         }
         return () => create(options);
@@ -681,6 +693,8 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
     internal sealed class FakeAccess : IInboxAccess
     {
+        private int _expansions;
+
         public Dictionary<string, InboxReader?> Readers { get; } = [];
 
         public HashSet<string> GroupLocales { get; } = [];
@@ -708,6 +722,11 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         > Hidden { get; } = [];
 
         public int PageSize { get; set; } = 200;
+
+        // VisibleItemsAsync answers no item when set.
+        public bool HiddenItems { get; set; }
+
+        public int Expansions => _expansions;
 
         // Every page answers the first members again with a next cursor.
         public bool Cycling { get; set; }
@@ -743,6 +762,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             CancellationToken cancellationToken
         )
         {
+            Interlocked.Increment(ref _expansions);
             AuthenticationSubject[] members = Members.GetValueOrDefault(
                 group,
                 []
@@ -788,7 +808,8 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             CancellationToken cancellationToken
         ) =>
             ValueTask.FromResult<IReadOnlySet<int>>(
-                Enumerable.Range(0, items.Count).ToHashSet()
+                HiddenItems ? []
+                    : Enumerable.Range(0, items.Count).ToHashSet()
             );
 
         public ValueTask<IReadOnlySet<string>> GroupLocalesAsync(
@@ -826,6 +847,76 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             return new(
                 new ClaimsIdentity([new Claim(ClaimTypes.Name, name)], "test")
             );
+        }
+    }
+
+    // Records the text and parameter values of commands while Recording,
+    // failed ones in Failed; AfterReader runs once a query has executed.
+    internal sealed class CommandLog : DbCommandInterceptor
+    {
+        public bool Recording { get; set; }
+
+        public ConcurrentQueue<(string Text, object?[] Values)> Executed { get; } =
+            [];
+
+        public ConcurrentQueue<string> Failed { get; } = [];
+
+        public Func<DbCommand, Task>? AfterReader { get; set; }
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(
+            DbCommand command,
+            CommandExecutedEventData eventData,
+            DbDataReader result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Record(command);
+            if (AfterReader is { } hook)
+            {
+                await hook(command);
+            }
+            return result;
+        }
+
+        public override ValueTask<int> NonQueryExecutedAsync(
+            DbCommand command,
+            CommandExecutedEventData eventData,
+            int result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Record(command);
+            return ValueTask.FromResult(result);
+        }
+
+        public override Task CommandFailedAsync(
+            DbCommand command,
+            CommandErrorEventData eventData,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (Recording)
+            {
+                Failed.Enqueue(command.CommandText);
+            }
+            return Task.CompletedTask;
+        }
+
+        private void Record(DbCommand command)
+        {
+            if (Recording)
+            {
+                Executed.Enqueue(
+                    (
+                        command.CommandText,
+                        [
+                            .. command
+                                .Parameters.Cast<DbParameter>()
+                                .Select(parameter => parameter.Value),
+                        ]
+                    )
+                );
+            }
         }
     }
 

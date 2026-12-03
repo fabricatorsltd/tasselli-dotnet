@@ -353,7 +353,7 @@ public sealed class NotificationDispatcherTests
             row.SubjectKey == Key(Subject(2))
             && row.Mode == NotificationRecipientMode.Digest
             && row.State == NotificationRecipientState.Pending
-            && row.DigestId == null
+            && row.DigestId != null
         );
         Assert.Single(recipients, row =>
             row.SubjectKey == Key(Subject(4))
