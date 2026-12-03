@@ -2158,5 +2158,71 @@ Alert on a non-zero `retirements_refused`, `content_mismatches`, `orphan_entries
 `verification_failures`, `foreign_chains` or `closed_chain_pending`, and on a
 growing `seal_lag`.
 
+## Upgrade from 0.31.0
+
+What does not change: no hashed content, so every chain written by 0.31.0
+verifies unchanged and stays sealable. Tasselli's tests keep a database that
+0.31.0 wrote and sealed (five entries, five seals, one signed checkpoint) and
+check that its entries keep their hashes, that it verifies, and that it takes
+new entries with display hints and still verifies. No row is rewritten by the
+upgrade, and Tasselli applies no schema change for you. Work through these
+steps in order:
+
+1. Generate the consumer migrations for your contexts and read them before you
+   apply them. They add the index
+   `(ChainId, EntityType, EntityKey, RecordedUtcTicks, Id)` to `audit_entries`
+   and replace `(ChainId, RecordedUtcTicks)` with `(ChainId, RecordedUtcTicks,
+   Id)`; they widen `Format` of `authentication_audit_inspection` from 16 to 80
+   characters; and, if you map `ApplyTasselliAuditRetirements`, they create
+   `audit_retirements`. Apply the identity migration before you map the
+   reveal routes or turn on `RecordViews`, or every reveal answers 503. Apply
+   the `audit_retirements` migration to every database that retires, exports or
+   verifies a retired chain before the retention host runs. "Migration" has the
+   index build advice for PostgreSQL and SQL Server.
+2. Apply the new grants ("Grant database permissions"): `SELECT` on
+   `audit_retirements` for the application and sealer principals, the retention
+   principal if you retire, and `SELECT` on `authentication_audit_inspection`
+   for the sealer principal, which the grants documented for 0.31.0 did not
+   list.
+3. Check your export and verify routes. A request now passes only when
+   `RequireTasselliAssurance` enforced a requirement on it. A step-up
+   convention that only declares an `IAssuranceRequirementMetadata` of your own
+   type used to pass and now fails every request.
+4. A host with one database changes nothing else. `AddTasselliAuditSealer`
+   keeps working, with no router or with the built-in one. A company partition
+   that names an index other than 0 is refused.
+5. A host with a database per tenant has more to do, in one deploy:
+   - Change the partition resolution, or the `BeginPartition` calls, so every
+     partition is `s{Index}.c-{company}`. From this deploy a write to
+     `default`, or to any partition without the prefix, fails with
+     `Audit.InvalidPartition` and its business change rolls back; there is no
+     setting that admits it.
+   - Replace `AddTasselliAuditSealer` with `AddTasselliAuditTenantSealer` and set
+     `PrefixedPartitionsOnly`. `AddTasselliAuditSealer` refuses to start next to
+     a router of your own.
+   - Set `AuditPartitionOptions.PrefixedPartitionsOnly` on every node that reads
+     the change log or exports without sealing ("The one rule: when partitions
+     name databases").
+   - Expect the tenant sealer to seal and close the chains of the old
+     unprefixed partitions once they have been quiet for `OrphanAge`. Entries
+     written to one after it closed are never sealed. Reach a legacy chain with
+     the `database` parameter ("Databases per tenant").
+   - Export every prefixed partition that does not follow the company grammar
+     (`s1.legacy`, for example) before you set the opt-in or move to a router of
+     your own: it is not reachable for export or verify afterwards.
+6. If you retire entries, add the retention host, its keys and its principal
+   last, after the chains verify on 0.32.0 ("Retire old entries").
+7. Use the 0.32 `tasselli-audit` tool for bundles of retired chains. A 0.31 tool
+   ignores `origin` and can report such a bundle valid without checking the
+   retirement.
+
+The new members of the audit interfaces are default interface members
+(`IAuditScope.BeginPartition`, `IAuditChainSource.ReadOriginAsync`,
+`FindSealAsync` and `CountSealedAsync`, `IAuditCheckpointAnchor.AnchorAsync`
+with a database index and `AnchorRetirementAsync`), so an implementation of your
+own compiles unchanged. The inspection recorder now accepts `Audit.Revealed`,
+`Audit.Viewed` and `Audit.Retired`. `Tasselli.Auditing.EntityFrameworkCore` and
+`Tasselli.Infrastructure` now reference `Tasselli.Tenancy.EntityFrameworkCore`.
+
 Next: [the access context](doc:access-context) and
 [strong authentication](doc:strong-authentication).
