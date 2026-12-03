@@ -101,7 +101,15 @@ public sealed class SubjectErasureTests
             },
             valid with
             {
-                PreviewTexts = ["ab"],
+                PreviewTexts = [new string('a', 201)],
+            },
+            valid with
+            {
+                PreviewTexts = ["  "],
+            },
+            valid with
+            {
+                PreviewTexts = [.. Enumerable.Repeat("Ada", 9)],
             },
             valid with
             {
@@ -118,6 +126,94 @@ public sealed class SubjectErasureTests
             Assert.False(report.EventWritten);
         }
         Assert.Equal(before, await h.SnapshotAsync());
+    }
+
+    // G-5: a preview text of 1 or 2 characters does not refuse the run; it
+    // is left out of every stage and counted once per distinct text.
+    [Fact]
+    public async Task ShortPreviewTextsAreSkippedAndCounted()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        var product = new ProductParticipant(["users"], "users");
+
+        SubjectErasureReport report = await h.Eraser(participants: [product])
+            .EraseAsync(
+                new(h.A, "staff-1")
+                {
+                    PreviewTexts = ["Ada Lovelace", "Al", "A", "Al"],
+                },
+                default
+            );
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        Assert.True(report.EventWritten);
+        Assert.Equal(2, report.PreviewTextsSkipped);
+        Assert.Equal(
+            "Ada Lovelace",
+            Assert.Single(Assert.Single(product.Requests).PreviewTexts)
+        );
+        Assert.Equal(0, await h.AccountRowsAsync(h.KeyA));
+
+        SubjectErasureReport none = await h.Eraser()
+            .EraseAsync(
+                new(h.A, "staff-1") { PreviewTexts = ["Ada Lovelace"] },
+                default
+            );
+        Assert.Equal(0, none.PreviewTextsSkipped);
+    }
+
+    // G-5: a subject with more texts than one request takes is erased in
+    // slices under one ErasureId; each slice erases its own texts and only
+    // the first writes the event.
+    [Fact]
+    public async Task SlicesUnderOneErasureIdEraseEveryLoginWithOneEvent()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        string[] logins =
+        [
+            .. Enumerable.Range(1, 20).Select(i => $"a{i}@example.invalid"),
+        ];
+        foreach (string login in logins)
+        {
+            await h.AddLoginLimitsAsync(login);
+        }
+        var id = Guid.NewGuid();
+
+        SubjectErasureReport first = await h.Eraser()
+            .EraseAsync(
+                new(h.A, "staff-1")
+                {
+                    ErasureId = id,
+                    Logins = [.. logins[..16]],
+                },
+                default
+            );
+
+        Assert.Equal(SubjectErasureStatus.Completed, first.Status);
+        Assert.True(first.EventWritten);
+        Assert.Equal(0, await h.LoginLimitRowsAsync(logins[0]));
+        Assert.Equal(0, await h.LoginLimitRowsAsync(logins[15]));
+        Assert.NotEqual(0, await h.LoginLimitRowsAsync(logins[16]));
+
+        SubjectErasureReport second = await h.Eraser()
+            .EraseAsync(
+                new(h.A, "staff-1")
+                {
+                    ErasureId = id,
+                    Logins = [.. logins[16..]],
+                },
+                default
+            );
+
+        Assert.Equal(SubjectErasureStatus.Completed, second.Status);
+        Assert.False(second.EventWritten);
+        foreach (string login in logins)
+        {
+            Assert.Equal(0, await h.LoginLimitRowsAsync(login));
+        }
+        Assert.Equal(1, await h.ErasureEventsAsync());
     }
 
     [Fact]
@@ -1798,6 +1894,28 @@ internal sealed class ErasureHarness : IAsyncDisposable
             .SingleAsync(row => row.Id == id);
     }
 
+    // Rows of the password.login.name family for one login text, under
+    // every window configured now.
+    public async Task AddLoginLimitsAsync(string login)
+    {
+        long later = F.Clock.GetUtcNow().AddMinutes(10).UtcTicks;
+        await using ErasureContext context = F.CreateDbContext();
+        foreach (string digest in LoginDigests(login))
+        {
+            context.Add(Limit(digest, later));
+        }
+        await context.SaveChangesAsync();
+    }
+
+    public async Task<int> LoginLimitRowsAsync(string login)
+    {
+        string[] digests = LoginDigests(login);
+        await using ErasureContext context = F.CreateDbContext();
+        return await context
+            .Set<ActionLimitRecord>()
+            .CountAsync(row => digests.Contains(row.KeyHash));
+    }
+
     public async Task<bool> PairRowExistsAsync()
     {
         await using ErasureContext context = F.CreateDbContext();
@@ -1913,6 +2031,18 @@ internal sealed class ErasureHarness : IAsyncDisposable
             ),
         ];
     }
+
+    private string[] LoginDigests(string login) =>
+        [
+            .. new PasswordCredentialOptions().LoginNameLimits.Select(l =>
+                ActionLimitDigest.KeyHash(
+                    [.. Limits.PartitionKey],
+                    "password.login.name",
+                    l.Window.Ticks,
+                    AuthenticationRules.Hash(login.ToUpperInvariant())
+                )
+            ),
+        ];
 
     private string PairDigest() =>
         ActionLimitDigest.KeyHash(
