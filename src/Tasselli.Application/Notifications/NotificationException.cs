@@ -12,16 +12,16 @@ namespace Tasselli.Application.Notifications;
 /// </summary>
 public sealed class NotificationException : Exception, IRetryAfterException
 {
+    public string Code { get; }
+
+    /// <summary>Set with ActionLimit.Exceeded.</summary>
+    public int? RetryAfterSeconds { get; }
+
     public NotificationException(string code)
         : base("Notification error " + code + ".") => Code = code;
 
     public NotificationException(string code, int retryAfterSeconds)
         : this(code) => RetryAfterSeconds = retryAfterSeconds;
-
-    public string Code { get; }
-
-    /// <summary>Set with ActionLimit.Exceeded.</summary>
-    public int? RetryAfterSeconds { get; }
 
     public Error? ClientError =>
         Code switch

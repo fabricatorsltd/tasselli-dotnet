@@ -80,28 +80,6 @@ public static partial class NotificationKeys
         && !string.IsNullOrWhiteSpace(value)
         && IsKeyText(value);
 
-    private static bool IsKeyText(string value)
-    {
-        ReadOnlySpan<char> rest = value;
-        while (!rest.IsEmpty)
-        {
-            // An unpaired surrogate cannot be stored as UTF-8 or compared
-            // reliably, so it fails like a control character.
-            if (
-                Rune.DecodeFromUtf16(rest, out Rune rune, out int consumed)
-                    != System.Buffers.OperationStatus.Done
-                || Rune.GetUnicodeCategory(rune)
-                    is UnicodeCategory.Control
-                        or UnicodeCategory.Format
-            )
-            {
-                return false;
-            }
-            rest = rest[consumed..];
-        }
-        return true;
-    }
-
     /// <summary>A category: 1 to 64 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit.</summary>
     public static bool IsCategory(string? value) =>
         value is { Length: > 0 and <= MaximumCategoryLength }
@@ -155,6 +133,28 @@ public static partial class NotificationKeys
             {
                 return false;
             }
+        }
+        return true;
+    }
+
+    private static bool IsKeyText(string value)
+    {
+        ReadOnlySpan<char> rest = value;
+        while (!rest.IsEmpty)
+        {
+            // An unpaired surrogate cannot be stored as UTF-8 or compared
+            // reliably, so it fails like a control character.
+            if (
+                Rune.DecodeFromUtf16(rest, out Rune rune, out int consumed)
+                    != System.Buffers.OperationStatus.Done
+                || Rune.GetUnicodeCategory(rune)
+                    is UnicodeCategory.Control
+                        or UnicodeCategory.Format
+            )
+            {
+                return false;
+            }
+            rest = rest[consumed..];
         }
         return true;
     }

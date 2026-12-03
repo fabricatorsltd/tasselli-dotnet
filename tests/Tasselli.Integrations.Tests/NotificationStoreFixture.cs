@@ -34,8 +34,6 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     private IHost? _host;
     private IServiceScope? _scope;
 
-    private NotificationStoreFixture(bool server) => _server = server;
-
     public FakeCatalog Catalog { get; } = new();
 
     public FakeAccess Access { get; } = new();
@@ -55,6 +53,14 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     public ITenantDatabaseRouter Router { get; private set; } = null!;
 
     public bool Tenants { get; private set; }
+
+    public INotificationInbox Inbox =>
+        Services.GetRequiredService<INotificationInbox>();
+
+    public INotificationWriter Writer =>
+        Services.GetRequiredService<INotificationWriter>();
+
+    private NotificationStoreFixture(bool server) => _server = server;
 
     public static async Task<NotificationStoreFixture> CreateAsync(
         bool server = false,
@@ -160,12 +166,6 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     }
 
     public DbContext Open(short index) => _openers[index]();
-
-    public INotificationInbox Inbox =>
-        Services.GetRequiredService<INotificationInbox>();
-
-    public INotificationWriter Writer =>
-        Services.GetRequiredService<INotificationWriter>();
 
     public static AuthenticationSubject Subject(int number) =>
         new("tests", new Guid(number, 0, 0, new byte[8]));
