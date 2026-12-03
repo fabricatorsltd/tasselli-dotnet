@@ -172,20 +172,25 @@ public sealed class OidcTasselliReauthenticationTests
                 new { }
             )
         );
-        // Its proof raises only the session it was minted for.
-        using HttpResponseMessage foreign = await h.EnrollTotpResponseAsync(
-            second,
-            proof.GetProperty("proof").GetString()
+        // Its proof is refused by any other session.
+        await ErrorAsync(
+            await h.EnrollTotpResponseAsync(
+                second,
+                proof.GetProperty("proof").GetString()
+            ),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
         );
-        string body = await foreign.Content.ReadAsStringAsync();
-        Assert.True(
-            !foreign.IsSuccessStatusCode
-                || JsonDocument
-                    .Parse(body)
-                    .RootElement.GetProperty("value")
-                    .GetProperty("signInAgainForMfa")
-                    .GetBoolean(),
-            body
+        Assert.Equal(
+            "primary",
+            (
+                await LoginHost.ValueAsync(
+                    await second.GetAsync(Identity + "/state")
+                )
+            )
+                .GetProperty("session")
+                .GetProperty("assurance")
+                .GetString()
         );
     }
 
@@ -257,25 +262,15 @@ public sealed class OidcTasselliReauthenticationTests
         // The proof's authentication time is the provider's auth_time, now
         // older than StepUpMaximumAge.
         h.Oidc.Clock.Now += TimeSpan.FromMinutes(2);
-        using (
-            HttpResponseMessage late = await h.CompleteTotpAsync(
+        await ErrorAsync(
+            await h.CompleteTotpAsync(
                 browser,
                 totp,
                 proof.GetProperty("proof").GetString()
-            )
-        )
-        {
-            string body = await late.Content.ReadAsStringAsync();
-            Assert.True(
-                !late.IsSuccessStatusCode
-                    || JsonDocument
-                        .Parse(body)
-                        .RootElement.GetProperty("value")
-                        .GetProperty("signInAgainForMfa")
-                        .GetBoolean(),
-                body
-            );
-        }
+            ),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
         Assert.Equal(
             "primary",
             (
@@ -287,6 +282,36 @@ public sealed class OidcTasselliReauthenticationTests
                 .GetProperty("assurance")
                 .GetString()
         );
+    }
+
+    [Fact]
+    public async Task TheProofCarriesTheProviderAuthenticationTime()
+    {
+        await using Harness h = await Harness.StartAsync(
+            stepUpMaximumAge: TimeSpan.FromSeconds(30)
+        );
+        // The sign-in is 50 seconds old when the provider authenticates again:
+        // older than StepUpMaximumAge, so only the provider's auth_time can
+        // make the proof fresh enough to raise.
+        h.Oidc.Clock.Now = DateTimeOffset.UtcNow.AddSeconds(-50);
+        Browser browser = await h.SignedInAsync();
+        h.Oidc.Clock.Now = DateTimeOffset.UtcNow;
+        (await h.ReauthenticateAsync(browser)).Dispose();
+        JsonElement proof = await LoginHost.ValueAsync(
+            await browser.PostAsync(
+                Identity + "/reauthentication/external/complete",
+                new { }
+            )
+        );
+        JsonElement totp = await h.BeginTotpAsync(
+            browser,
+            proof.GetProperty("proof").GetString()
+        );
+        JsonElement enrolled = await LoginHost.ValueAsync(
+            await h.CompleteTotpAsync(browser, totp, null)
+        );
+        Assert.False(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
+        Assert.True(enrolled.TryGetProperty("session", out _));
     }
 
     [Fact]
@@ -445,11 +470,15 @@ public sealed class OidcTasselliReauthenticationTests
                 proof
             );
 
-        public async Task<JsonElement> BeginTotpAsync(Browser browser) =>
+        public async Task<JsonElement> BeginTotpAsync(
+            Browser browser,
+            string? proof = null
+        ) =>
             await LoginHost.ValueAsync(
                 await browser.PostAsync(
                     Identity + "/factors/totp/enrollment",
-                    new { name = "Phone" }
+                    new { name = "Phone" },
+                    stepUp: proof
                 )
             );
 
