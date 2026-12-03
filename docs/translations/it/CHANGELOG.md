@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.32.0 (2026-12-03)
 
 - Breaking per i client nativi: una registrazione di un fattore completata con
   una prova primaria recente ora sostituisce i token di accesso e di refresh

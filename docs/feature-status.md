@@ -1,6 +1,6 @@
 # Tasselli capability status
 
-Release candidate: **0.31.0**. Consumer upgrades and product deployment remain
+Release candidate: **0.32.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
 ## SQL Server verification
@@ -44,6 +44,23 @@ Other editions, case-sensitive collations and Azure SQL are not verified.
 CI status: the `sqlserver` job is configured but has not run. It runs on
 pushes to `main`, pull requests and manual dispatch, so a branch push alone
 does not start it; confirmation is the first successful run of that job.
+
+Version **0.32.0** adds notifications (inbox store, dispatcher with realtime,
+mail and digest delivery, one-click unsubscribe, security notifications and
+erasure), the `Tasselli.Notifications.AspNetCore` and
+`Tasselli.Tenancy.EntityFrameworkCore` packages, audit field keys and display
+hints (payload format 2), audit partitions per company and database with a
+tenant sealer, the audit read and reveal API, and audit retention by
+checkpoint; the capability rows below give the scope of each. Behavior
+changes: hub connections close on revocation, audit export and verify pass
+only under an enforced `RequireTasselliAssurance` requirement, and
+`AddTasselliAuditSealer` refuses to start next to a host router. Breaking for
+native clients: an enrollment under a fresh primary proof replaces the
+session's tokens. Hosts generate migrations for the audit indexes, the wider
+inspection `Format`, `audit_retirements` and the notification tables they map,
+and apply the new grants. Bundles of retired chains need the 0.32
+`tasselli-audit` tool. See [the changelog](../CHANGELOG.md). Local candidate
+verification covers 1038 unit tests.
 
 Version **0.31.0** defaults the Google and Microsoft `OidcProvider.Scopes` to
 `openid email profile`, so their signed `name` claim reaches

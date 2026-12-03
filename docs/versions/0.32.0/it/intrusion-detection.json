@@ -1,0 +1,5 @@
+{
+  "title": "Rilevare un'intrusione con decoy e avvisi",
+  "summary": "Pianta account e credenziali decoy, aggiungi route honeypot e consegna avvisi sigillati a un webhook o a una casella di posta, con chiavi, rotazione, escrow, privacy e un modello delle minacce.",
+  "group": "Sicurezza"
+}

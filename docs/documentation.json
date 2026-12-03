@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "tasselli-dotnet",
   "title": "Tasselli",
-  "version": "0.31.0",
+  "version": "0.32.0",
   "channel": "stable",
   "locale": "en",
   "pages": [
@@ -162,7 +162,7 @@
       "summary": "Register types, publish, read the inbox, deliver by realtime and mail, serve one-click unsubscribe and go live.",
       "group": "Application contracts",
       "kind": "guide",
-      "status": "preview",
+      "status": "released",
       "source": "docs/content/notifications.md",
       "keywords": [
         "notifications",

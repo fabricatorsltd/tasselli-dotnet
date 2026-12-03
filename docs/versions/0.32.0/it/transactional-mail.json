@@ -1,0 +1,5 @@
+{
+  "title": "Inviare posta transazionale da Microsoft 365 o Google Workspace",
+  "summary": "Risolvi gli errori di autenticazione del relay, prepara SPF, DKIM e DMARC e configura il mittente solo applicazione Graph o API Gmail.",
+  "group": "Integrazioni"
+}

@@ -22,7 +22,22 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.31.0**. It defaults the Google and Microsoft
+This bundle describes **0.32.0**. It adds
+[notifications](doc:notifications): an inbox store, realtime and mail
+delivery with a digest, one-click unsubscribe and Tasselli's own security
+notices, with inbox routes and a hub in the new
+`Tasselli.Notifications.AspNetCore` package. The new
+`Tasselli.Tenancy.EntityFrameworkCore` package routes notifications and the
+audit trail to [tenant databases](doc:tenant-databases). The audit trail gains
+stable field keys and display hints, partitions per company and database,
+[a change log read API](doc:audit-trail#read-the-change-log) with reveal, and
+[retention by checkpoint](doc:audit-trail#retire-old-entries); hosts generate
+migrations and apply new grants
+([upgrade from 0.31.0](doc:audit-trail#upgrade-from-0310)). Hub connections
+now [close on revocation](doc:strong-authentication#immediate-close-on-revocation),
+and a factor enrollment under a fresh primary proof replaces a native client's
+tokens (a breaking change for native clients).
+Version 0.31.0 defaults the Google and Microsoft
 [OIDC scopes](doc:oidc-scopes-profile#configure-exact-scopes) to
 `openid email profile`, so their signed name claim (and Google's picture claim)
 reach the external identity; Apple keeps `openid email`. Hosts that want the previous

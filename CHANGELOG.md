@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.32.0 (2026-12-03)
 
 - Breaking for native clients: a factor enrollment completed under a fresh
   primary proof now replaces the session's access and refresh tokens. A native

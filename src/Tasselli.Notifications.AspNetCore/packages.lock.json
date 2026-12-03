@@ -11,7 +11,7 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.31.0, )"
+          "Tasselli.Kernel": "[0.32.0, )"
         }
       },
       "tasselli.kernel": {
@@ -20,13 +20,13 @@
       "tasselli.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.31.0, )"
+          "Tasselli.Kernel": "[0.32.0, )"
         }
       },
       "tasselli.realtime.signalr": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.31.0, )"
+          "Tasselli.Application": "[0.32.0, )"
         }
       }
     }

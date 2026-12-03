@@ -1,0 +1,5 @@
+{
+  "title": "Posta con connessioni SMTP e Microsoft Graph",
+  "summary": "Configura l'invio SMTP e Graph, l'autorità corrente, le fonti dei token e gli esiti espliciti.",
+  "group": "Integrazioni"
+}
