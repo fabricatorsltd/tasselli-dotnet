@@ -1877,5 +1877,10 @@
   "The unsubscribe URL before the token, or null without an origin.",
   "Verifies the token and applies its target; never throws for a bad token.",
   "What one unsubscribe request did; the route answers every outcome the same way.",
-  "Where a GET of the unsubscribe route redirects with 303: a local path such as \"/settings/notifications\" or an absolute https URL of at most 2048 printable ASCII characters; null, the default, answers 404."
+  "Where a GET of the unsubscribe route redirects with 303: a local path such as \"/settings/notifications\" or an absolute https URL of at most 2048 printable ASCII characters; null, the default, answers 404.",
+  "Maps POST and GET on pattern, which ends with \"/{token}\". POST takes application/x-www-form-urlencoded or multipart/form-data of at most 8 KiB with one field List-Unsubscribe equal to One-Click, applies the token and answers 200 with an empty body whatever the outcome. GET changes nothing: 303 to NotificationOptions.PreferencesUrl when set, else 404. Every answer carries Cache-Control: no-store, Referrer-Policy: no-referrer and X-Robots-Tag: noindex. The route is anonymous and requires the named rate limiting policy; a blank policy or a malformed pattern throws ArgumentException, and missing AddTasselliNotifications or UnsubscribeKeys throws InvalidOperationException.",
+  "The largest POST body read, multipart boundaries and headers included.",
+  "The path the kit's unsubscribe forwarders and MapTasselliNotificationUnsubscribe use by default.",
+  "The route the kit's forwarders call by default.",
+  "Registers the notification writer, IInboxPublisher and the inbox, the type registry and its start check (also without any type), and the single-database router for TContext unless a router is registered. The host maps the records with ApplyTasselliNotifications, registers an ITranslationCatalogSource and generates the migrations. At start the host checks the options, requires an IActionLimiter when PublishBudget is set, and formats every type's base patterns in every locale with the type's sample: a failure in the default locale stops the start, one in another locale logs a warning. It also registers INotificationUnsubscriber, and start fails without UnsubscribeKeys when a type that is not mandatory allows mail."
 ]
