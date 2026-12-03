@@ -266,8 +266,9 @@ same check for code that holds a `SessionIdentity`.
 | --- | --- | --- | --- |
 | GET `/state` | session | `AllowRestrictedSession()` | authentication state v1 |
 | POST `/reauthentication/password` | session, only with passwords | `AllowRestrictedSession(RepairKinds)` | `{proof, assurance, expiresAt}` |
-| POST `/reauthentication/external/{providerId}/begin` | browser session, only with `AddTasselliIdentityOidcReauthentication` (0.33.0) | `AllowRestrictedSession(RepairKinds)` | `{authorizationUrl}` |
-| POST `/reauthentication/external/complete` | as above | as above | `{proof, assurance, expiresAt}` |
+| POST `/reauthentication/external/{providerId}/begin` | session, only with `AddTasselliIdentityOidcReauthentication` (0.33.0) | `AllowRestrictedSession(RepairKinds)` | `{authorizationUrl}` (browser) or `{challengeId, nonce, expiresAt}` (native) |
+| POST `/reauthentication/external/complete` | browser session, as above | as above | `{proof, assurance, expiresAt}` |
+| POST `/reauthentication/external/{providerId}/native/complete` | native session, as above, with the native delegates | as above | `{proof, assurance, expiresAt}` |
 | GET `/factors` | session | `AllowRestrictedSession(RepairKinds)` | `[{id, name, method, createdAt}]` |
 | POST `/factors/totp/enrollment` | session | as above, `AcceptTasselliStepUp()` | `{challengeId, sharedSecret, provisioningUri, expiresAt}` |
 | POST `/factors/totp/enrollment/complete` | session | as above | `{signInAgainForMfa}`, with the login grant when raised |
@@ -286,8 +287,9 @@ Request bodies are JSON: `{name}` for TOTP enrollment, `{challengeId, code}`
 for TOTP completion, `{challengeId, credential, name}` and
 `{challengeId, credential}` for passkeys, with `credential` the WebAuthn
 response object, `{password}` for password reauthentication, `{returnPath}`
-for the provider reauthentication begin and `{}` for the other begin routes and
-the provider reauthentication completion. Bodies are limited to 8 KB, and to 72 KB on the passkey completion
+(browser) or `{clientId}` (native) for the provider reauthentication begin,
+`{clientId, challengeId, nonce, idToken}` for its native completion and `{}`
+for the other begin routes and the browser completion. Bodies are limited to 8 KB, and to 72 KB on the passkey completion
 routes.
 
 The TOTP `provisioningUri` labels the account with the subject's `UserId`, or
@@ -709,7 +711,7 @@ services.AddTasselliIdentityOidcReauthentication((http, providerId, context) =>
         providerId == google.Id ? google : throw new InvalidOperationException(),
         context));
 
-app.MapTasselliIdentity(); // maps the two reauthentication/external routes
+app.MapTasselliIdentity(); // maps the reauthentication/external routes
 ```
 
 The delegate only starts the provider redirect: `Tasselli.Authentication.AspNetCore`
@@ -717,15 +719,18 @@ does not reference `Tasselli.Authentication.OpenIdConnect`, so the host passes
 the bridge call. Tasselli calls it only for a provider it already admitted and
 with a context it built. The call registers `TasselliOidcReauthenticationAuthority`
 as the `IOidcReauthenticationAuthority` unless the host registered its own, and
-needs `AddTasselliIdentity`, an `ILoginProviderLinks`, an `IOneTimeIntentStore`
-and an `IAuthenticationAttemptLimiter`; a missing one fails start with
-`OptionsValidationException`. A host that keeps its own authority must complete
+needs `AddTasselliIdentity`, an `ILoginProviderLinks` that implements
+`FindLinkAsync`, an `IOneTimeIntentStore` and an
+`IAuthenticationAttemptLimiter`; a missing one, or a port that keeps the default
+`FindLinkAsync`, fails start with `OptionsValidationException`. A host that keeps its own authority must complete
 the contexts of the begin route itself: only the Tasselli authority writes the
 handoff that the completion route reads.
 
 The flow has three steps:
 
-1. **Begin, as an XHR.** The SPA posts `{returnPath}`, a local path, to
+1. **Begin, as an XHR.** The SPA posts `{returnPath}`, a local path (a path
+   with a scheme, `//`, `\`, `%`, `?` or `#` answers 400
+   `Authentication.InvalidInput`), to
    `/reauthentication/external/{providerId}/begin` from the provider's
    `PublicOrigin` (or one of its `AdditionalPublicOrigins`), with the
    `X-Session-CSRF` header. The provider is offered under the same rules as the
@@ -761,10 +766,13 @@ The flow has three steps:
 
 | Code | Status | When |
 | --- | --- | --- |
-| `Authentication.ReauthenticationUnavailable` | 403 | The provider is not offered: unknown id or `SupportsReauthentication` false, no link, `ExternalProvider` disabled, a step-up that needs more than Primary, a Recovery or native session |
-| `Authentication.ReauthenticationRejected` | 403 | The bridge or the authority refused the begin or the callback |
+| `Authentication.InvalidInput` | 400 | A `returnPath` that is not a local path, or a missing `clientId`, `challengeId`, `nonce` or `idToken` |
+| `Authentication.ReauthenticationUnavailable` | 403 | The provider is not offered: unknown id or `SupportsReauthentication` false, no link, a links port that refuses the lookup, `ExternalProvider` disabled, a step-up that needs more than Primary, a Recovery session, or a native session without the native delegates |
+| `Authentication.ReauthenticationRejected` | 403 | The bridge or the authority refused the begin, the callback or the native token |
 | `Authentication.AttemptsExceeded` | 429 | A begin limit is full |
-| `Authentication.InvalidProof` | 400 | Completion without a handoff of this session: missing, expired, already used, made for another session, or the account versions changed |
+| `Authentication.InvalidSession` | 401 | At begin, the account's security or session version is no longer the session's |
+| `Authentication.InvalidProof` | 400 | Completion without a handoff of this session: missing, expired, already used, made for another session, or the session or security version changed since begin |
+| `Authentication.StepUpRequired` | 401 | At completion, the credential or session version changed between the callback and the completion (for example a password set) |
 | `Impersonation.ActorRefused` | 409 | An impersonation session |
 
 Each begin takes `external.reauth` per subject (`ReauthSubjectLimits`, 10 per
@@ -776,7 +784,49 @@ whatever the provider reports.
 `FindLinkAsync` is a new member of `ILoginProviderLinks` that returns a
 `LoginProviderLink(Issuer, ExternalSubject)`, or null when the subject has no
 link to the provider or more than one. Its default throws
-`NotSupportedException`, so the begin fails rather than guessing a link.
+`NotSupportedException`, and start refuses a port that keeps it. A port that
+throws `NotSupportedException` at run time answers 403
+`Authentication.ReauthenticationUnavailable` and logs an error; with a port that
+keeps the default, `/state` lists no reauthentication provider.
+
+### Native sessions
+
+The overload with `beginNative` and `completeNative` also serves native
+sessions, through the provider's native SDK and the existing native OIDC
+exchange:
+
+```csharp
+static OidcLoginBridge Bridge(HttpContext http) =>
+    http.RequestServices.GetRequiredService<OidcLoginBridge>();
+
+services.AddTasselliIdentityOidcReauthentication(
+    (http, id, context) => Bridge(http).BeginAsync(http, google, context),
+    (http, id, clientId, context, binding) =>
+        Bridge(http).BeginNativeAsync(http, google, clientId, context, binding),
+    (http, id, clientId, exchange, binding) =>
+        Bridge(http).CompleteNativeAsync(http, google, clientId, exchange, binding));
+```
+
+1. The app posts `{clientId}`, the id of an `OidcNativeClient` of the provider,
+   to `/reauthentication/external/{providerId}/begin` with its session binding
+   header and access token. The rules and the context are the browser's, and
+   the bridge challenge is bound to a secret Tasselli derives from the native
+   session's client binding. The answer is `{challengeId, nonce, expiresAt}`.
+2. The app runs the provider SDK with that nonce (`prompt=login` or its SDK
+   equivalent) and posts `{clientId, challengeId, nonce, idToken}` to
+   `/reauthentication/external/{providerId}/native/complete` on the same
+   session. The bridge validates the token, the expected issuer and subject
+   and a fresh `auth_time`, and consumes the challenge once; another session's
+   challenge or a replayed one answers 403
+   `Authentication.ReauthenticationRejected`. The handoff is redeemed in that
+   same token-authenticated request and the answer is the proof: nothing goes
+   through a redirect, a query string or a deep link.
+3. The app sends the proof with the factor enrollment. A raised native session
+   gets new `accessToken` and `refreshToken` in the enrollment answer, as
+   described above, and must store them.
+
+Without the native delegates a native session answers 403
+`Authentication.ReauthenticationUnavailable` at begin.
 
 `SupportsReauthentication` stays false by default. Turn it on per provider only
 after checking live that the provider returns a fresh signed `auth_time` for

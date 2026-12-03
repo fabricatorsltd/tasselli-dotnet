@@ -396,3 +396,8 @@ References: [Apple passkeys](https://developer.apple.com/documentation/authentic
 ## Related integration guides
 
 For the public/private-origin topology, follow [BFF integration](doc:bff-authentication). For native provider SDK tokens, see [the 0.19 OIDC exchange](doc:oidc-login#native-token-exchange-and-authenticated-bffs-0190).
+
+Since 0.33.0 a native session of a user who signs in only through an OIDC
+provider can get a Primary step-up proof from the provider's native SDK through
+the identity routes, so a factor enrollment raises the session and answers new
+tokens: see [native provider reauthentication](doc:identity-http#native-sessions).

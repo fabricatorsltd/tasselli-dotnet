@@ -62,7 +62,14 @@
   lega la sessione, il suo client e le versioni dell'account lette all'avvio, il
   callback registra un passaggio monouso (un intent monouso e il cookie
   sigillato `__Host-tasselli-reauthentication`) e la prova porta l'`auth_time`
-  del provider. Solo sessioni browser. L'avvio usa i nuovi limiti
+  del provider. Le sessioni native usano l'overload con `beginNative` e
+  `completeNative`: l'avvio risponde la challenge dell'SDK
+  `{challengeId, nonce, expiresAt}`, legata al client della sessione nativa, e
+  `POST /reauthentication/external/{providerId}/native/complete` valida il token
+  dell'SDK e risponde la prova nella stessa richiesta autenticata dal token.
+  `returnPath` deve essere un percorso locale. L'avvio dell'applicazione
+  fallisce quando l'`ILoginProviderLinks` mantiene il `FindLinkAsync`
+  predefinito. L'avvio usa i nuovi limiti
   `external.reauth` ed `external.network`. Richiede un `IOneTimeIntentStore`.
 - `ILoginProviderLinks.FindLinkAsync(subject, providerId)` restituisce il
   `LoginProviderLink(Issuer, ExternalSubject)` salvato di un soggetto, oppure

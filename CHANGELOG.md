@@ -54,7 +54,13 @@
   session, its client and the account versions read at begin, the callback
   records a single-use handoff (a one-time intent and the sealed
   `__Host-tasselli-reauthentication` cookie) and the proof carries the
-  provider's `auth_time`. Browser sessions only. Begin takes the new
+  provider's `auth_time`. Native sessions use the overload with
+  `beginNative` and `completeNative`: begin answers the SDK challenge
+  `{challengeId, nonce, expiresAt}`, bound to the native session's client, and
+  `POST /reauthentication/external/{providerId}/native/complete` validates the
+  SDK token and answers the proof in the same token-authenticated request.
+  `returnPath` must be a local path. Start fails when the `ILoginProviderLinks`
+  keeps the default `FindLinkAsync`. Begin takes the new
   `external.reauth` and `external.network` limits. Needs an
   `IOneTimeIntentStore`.
 - `ILoginProviderLinks.FindLinkAsync(subject, providerId)` returns the stored
