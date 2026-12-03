@@ -161,16 +161,11 @@ public sealed class NotificationLoadTests(ITestOutputHelper output)
             int maintenance = window.Count(command =>
                 IsMaintenance(command.Text)
             );
-            int purges = window.Count(command =>
-                command.Text.Contains("OFFSET", StringComparison.Ordinal)
-            );
             int claims = window.Length - maintenance;
-            long opens = opensAfter
-                .Zip(opensBefore, (a, b) => (long)a - b)
-                .Sum();
-            // Three contexts per pass (realtime, mail, digest) and one per
-            // retention purge.
-            double passes = (opens - purges) / 3.0;
+            // An idle pass runs one claim query each for realtime, mail and
+            // digest; the retention purge opens a fourth context, so the
+            // claims, not the opened contexts, count the passes.
+            double passes = claims / 3.0;
             int[] perStore = [.. opensAfter.Zip(opensBefore, (a, b) => a - b)];
             Assert.All(perStore, count => Assert.True(count > 0));
             Assert.Empty(store.Commands.Failed);
@@ -189,7 +184,7 @@ public sealed class NotificationLoadTests(ITestOutputHelper output)
                 $"{IdleWarmUp.TotalSeconds:F0} s warm-up then a {seconds:F0} s window: ",
                 $"{total:F1} commands per second ({claims / seconds:F1} claim, {maintenance / seconds:F1} retention purge), ",
                 $"{passes / seconds:F1} passes per second, a database passed every {seconds * stores / passes:F1} s on average ",
-                $"(fewest passes of one database {perStore.Min() / 3}, most {perStore.Max() / 3}), ",
+                $"(contexts opened per database {perStore.Min()} to {perStore.Max()}), ",
                 $"{(commitsAfter - commitsBefore) / seconds:F1} transactions per second by pg_stat_database; ",
                 $"threshold 200 per second: {Verdict(total, 200)}"
             );
