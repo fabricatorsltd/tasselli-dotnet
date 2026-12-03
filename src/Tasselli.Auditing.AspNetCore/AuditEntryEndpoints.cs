@@ -193,6 +193,22 @@ public static class AuditEntryEndpoints
         return group;
     }
 
+    internal static bool MeetsFloor(
+        AssuranceRequirement[] requirements,
+        TimeSpan maximumAge
+    ) =>
+        requirements.Length > 0
+        && requirements.All(requirement =>
+            Rank(requirement.Level) >= Rank(AuthenticationAssurance.MultiFactor)
+            && requirement.MaximumAge <= maximumAge
+        );
+
+    internal static async Task<bool> ImpersonatingAsync(HttpContext http) =>
+        http.User.HasClaim(claim => claim.Type == ImpersonationClaim)
+        || http.RequestServices.GetService<IAuditActorSource>() is { } source
+            && await source.GetCurrentAsync(http.RequestAborted)
+                is { OnBehalfOfKey: not null };
+
     private static async Task<IResult> ListAsync(
         HttpContext http,
         AuditEntryRouteOptions options,
@@ -740,16 +756,6 @@ public static class AuditEntryEndpoints
             maximumAge
         );
 
-    private static bool MeetsFloor(
-        AssuranceRequirement[] requirements,
-        TimeSpan maximumAge
-    ) =>
-        requirements.Length > 0
-        && requirements.All(requirement =>
-            Rank(requirement.Level) >= Rank(AuthenticationAssurance.MultiFactor)
-            && requirement.MaximumAge <= maximumAge
-        );
-
     // The payload's frozen wire names (AuditPayload); never the member names.
     private static string FormatName(AuditValueFormat format) =>
         format switch
@@ -774,12 +780,6 @@ public static class AuditEntryEndpoints
             AuthenticationAssurance.PhishingResistant => 3,
             _ => 0,
         };
-
-    private static async Task<bool> ImpersonatingAsync(HttpContext http) =>
-        http.User.HasClaim(claim => claim.Type == ImpersonationClaim)
-        || http.RequestServices.GetService<IAuditActorSource>() is { } source
-            && await source.GetCurrentAsync(http.RequestAborted)
-                is { OnBehalfOfKey: not null };
 
     // The human present, as export records it; else the access port's
     // subject key.

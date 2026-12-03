@@ -7,10 +7,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Auditing;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 
 namespace Tasselli.Auditing.AspNetCore;
 
-/// <summary>Permission names the host defines; none has a default.</summary>
+/// <summary>Permission names and the rate limiting policy the host defines; none has a default.</summary>
 public sealed class AuditExportRouteOptions
 {
     public string Prefix { get; set; } = "/audit";
@@ -25,6 +26,13 @@ public sealed class AuditExportRouteOptions
     public string ProtectedValuesPermission { get; set; } = "";
 
     /// <summary>
+    /// Required: the rate limiting policy of GET {prefix}/{stream}/export. It
+    /// runs on every export, so a policy that limits protected exports only
+    /// partitions on the protected query value.
+    /// </summary>
+    public string ProtectedExportRateLimitPolicy { get; set; } = "";
+
+    /// <summary>
     /// Optional, admin-only: required in addition to the export or verify
     /// permission for the database query parameter, which reaches an
     /// unprefixed legacy Records chain in the tenant database with that
@@ -37,7 +45,9 @@ public sealed class AuditExportRouteOptions
     /// routes => routes.RequireTasselliAssurance(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(5)).
     /// Each request also checks that the assurance wrapper enforced a
     /// requirement (IAssuranceVerifiedFeature) and fails otherwise; declared
-    /// metadata alone does not count.
+    /// metadata alone does not count. An export with protected=true is
+    /// refused with 403 unless that requirement is at least MultiFactor
+    /// within 15 minutes, the reveal floor.
     /// </summary>
     public Action<IEndpointConventionBuilder>? RequireStepUp { get; set; }
 }
@@ -60,13 +70,18 @@ public sealed record AuditVerifyInput(
 
 public static class AuditExportEndpoints
 {
+    private const string ProtectedExportAction = "tasselli.audit-export";
+
     /// <summary>
     /// Maps GET {prefix}/{stream}/export and POST {prefix}/{stream}/verify
     /// behind the host's permissions; the permission binder sees the request
     /// (partition in the query) and decides per partition. The
     /// fresh step-up is mandatory: options.RequireStepUp is applied to the
     /// group and every request fails unless the assurance wrapper enforced a
-    /// requirement on it. Requires AddTasselliAuditExport and an
+    /// requirement on it. An export with protected=true also needs
+    /// ProtectedValuesPermission and an enforced MultiFactor step-up within
+    /// 15 minutes, and is refused under impersonation; every export runs
+    /// ProtectedExportRateLimitPolicy. Requires AddTasselliAuditExport and an
     /// IAuditInspectionRecorder.
     /// </summary>
     public static RouteGroupBuilder MapTasselliAuditExport(
@@ -94,6 +109,12 @@ public static class AuditExportEndpoints
                 );
             }
         }
+        if (string.IsNullOrWhiteSpace(options.ProtectedExportRateLimitPolicy))
+        {
+            throw new InvalidOperationException(
+                "MapTasselliAuditExport needs ProtectedExportRateLimitPolicy (the rate limiting policy of export)."
+            );
+        }
         if (options.RequireStepUp is null)
         {
             throw new InvalidOperationException(
@@ -119,9 +140,9 @@ public static class AuditExportEndpoints
         }
         RouteGroupBuilder group = endpoints.MapGroup(options.Prefix);
         options.RequireStepUp(group);
-        // The design sets no minimum level for export: what the request met
-        // must be a requirement the assurance wrapper enforced, never only
-        // declared metadata.
+        // A plain export sets no minimum level: what the request met must be
+        // a requirement the assurance wrapper enforced, never only declared
+        // metadata. protected=true adds the reveal floor in the handler.
         group.AddEndpointFilter(
             (context, next) =>
                 context.HttpContext.Features.Get<IAssuranceVerifiedFeature>()
@@ -158,6 +179,43 @@ public static class AuditExportEndpoints
                     {
                         // Access events carry no protected values.
                         return Results.BadRequest();
+                    }
+                    if (
+                        @protected == true
+                        && await AuditEntryEndpoints.ImpersonatingAsync(http)
+                    )
+                    {
+                        // As reveal: the same plaintext, never on behalf of
+                        // someone else, whatever the step-up convention allows.
+                        return Result
+                            .Failure(
+                                new ImpersonationRefusedError(
+                                    ProtectedExportAction,
+                                    null
+                                )
+                            )
+                            .ToApiResult();
+                    }
+                    if (
+                        @protected == true
+                        && !(
+                            http.Features.Get<IAssuranceVerifiedFeature>()
+                                is { } verified
+                            && AuditEntryEndpoints.MeetsFloor(
+                                [verified.Requirement],
+                                AuditEntryRouteOptions.MaximumRevealAge
+                            )
+                        )
+                    )
+                    {
+                        return Result
+                            .Failure(
+                                Error.Forbidden(
+                                    "Audit.ProtectedExportStepUpTooWeak",
+                                    "Exporting protected values needs an enforced MultiFactor step-up within 15 minutes."
+                                )
+                            )
+                            .ToApiResult();
                     }
                     if (
                         @protected == true
@@ -206,7 +264,8 @@ public static class AuditExportEndpoints
                     return Results.Empty;
                 }
             )
-            .RequireTasselliPermission(options.ExportPermission);
+            .RequireTasselliPermission(options.ExportPermission)
+            .RequireRateLimiting(options.ProtectedExportRateLimitPolicy);
         group
             .MapPost(
                 "/{stream}/verify",
