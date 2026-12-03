@@ -794,6 +794,17 @@ public sealed class AuditChainTests
             sql,
             StringComparison.Ordinal
         );
+        // The read API's keyset indexes.
+        Assert.Contains(
+            "CREATE INDEX [IX_audit_entries_ChainId_RecordedUtcTicks_Id] ON [audit].[audit_entries] ([ChainId], [RecordedUtcTicks], [Id]);",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "CREATE INDEX [IX_audit_entries_ChainId_EntityType_EntityKey_RecordedUtcTicks_Id] ON [audit].[audit_entries] ([ChainId], [EntityType], [EntityKey], [RecordedUtcTicks], [Id]);",
+            sql,
+            StringComparison.Ordinal
+        );
         Assert.Contains(
             "REFERENCES [audit].[audit_entries] ([Id]) ON DELETE NO ACTION",
             sql,
