@@ -380,6 +380,14 @@ public sealed class AuditRetentionTests
     }
 
     [Fact]
+    public Task ARangeBeforeTheOriginReportsRangeRetired() =>
+        ARangeBeforeTheOriginReportsRangeRetiredCore(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresARangeBeforeTheOriginReportsRangeRetired() =>
+        ARangeBeforeTheOriginReportsRangeRetiredCore(true);
+
+    [Fact]
     public Task ABundleWithATimeStampedReceiptVerifies() =>
         ABundleWithATimeStampedReceiptVerifiesCore(false);
 
@@ -420,6 +428,47 @@ public sealed class AuditRetentionTests
                 ReceiptTime = receipts,
             }
         );
+    }
+
+    private static async Task ARangeBeforeTheOriginReportsRangeRetiredCore(
+        bool server
+    )
+    {
+        // Retired through 7 of 8.
+        await using AuditRetentionFixture f = await RetiredAsync(server);
+
+        AuditVerificationReport retired = await f.VerifyAsync(options =>
+            options with
+            {
+                FromSequence = 1,
+                ToSequence = 3,
+            }
+        );
+        Assert.False(retired.IsValid);
+        AuditVerificationIssue issue = Assert.Single(retired.Issues);
+        Assert.Equal(AuditVerificationIssueKind.RangeRetired, issue.Kind);
+        Assert.Equal(3, issue.Sequence);
+        Assert.Equal(0, retired.EntriesChecked);
+        Assert.Equal(7, retired.RetiredThrough);
+
+        // Ending at the origin checks the retirement: retention resumes
+        // with this range.
+        AuditFixture.Consistent(
+            await f.VerifyAsync(options => options with { ToSequence = 7 })
+        );
+
+        // A range partly retired starts after the origin, as before.
+        Assert.NotNull(await f.SignHeadAsync());
+        AuditVerificationReport partly = await f.VerifyAsync(options =>
+            options with
+            {
+                FromSequence = 2,
+                ToSequence = 8,
+            }
+        );
+        AuditFixture.Consistent(partly);
+        Assert.Equal(8, partly.FromSequence);
+        Assert.Equal(1, partly.EntriesChecked);
     }
 
     private static async Task ASealTimeTooEarlyIsRefusedAndTheEventStaysCore(

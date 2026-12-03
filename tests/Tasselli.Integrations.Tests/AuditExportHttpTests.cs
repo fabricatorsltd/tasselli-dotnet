@@ -105,6 +105,77 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task AuditVerifyRouteReportsARangeBeforeTheOriginAsRetired()
+    {
+        // Retired through 7 of 8.
+        await using AuditRetentionFixture f =
+            await AuditRetentionTests.RetiredAsync();
+        await using var host = new HttpFixture();
+        await host.StartAsync(
+            services: services =>
+            {
+                services.AddTasselliAssurance();
+                services.AddSingleton<IAuditChainSource>(f.Source);
+                services.AddSingleton<IAuditChainSource>(f.Access);
+                services.AddSingleton<IAuditInspectionRecorder>(f.Recorder);
+                services.AddSingleton(new AuditChainVerifier([], f.Clock));
+                services.AddTasselliAuditExport(options =>
+                {
+                    options.PublicKeys = f.Signer.PublicKeys;
+                    options.RetentionKeys = f.RetentionKeys;
+                    options.MinimumRetention = f.MinimumRetention;
+                });
+            },
+            map: app =>
+                app.MapTasselliAuditExport(options =>
+                {
+                    options.ExportPermission = "test.secret.read";
+                    options.VerifyPermission = "test.secret.read";
+                    options.ProtectedValuesPermission = "test.secret.denied";
+                    options.RequireStepUp = routes =>
+                        routes.RequireTasselliAssurance(
+                            AuthenticationAssurance.Primary,
+                            TimeSpan.FromMinutes(5)
+                        );
+                })
+        );
+        Caller caller = await OldSessionAsync(host, SessionProfile.Native);
+
+        async Task<JsonElement> VerifyAsync(object body)
+        {
+            using HttpResponseMessage report = await caller.SendAsync(
+                "/audit/records/verify?partition=default",
+                body,
+                (StepUpHeader, await StepUpAsync(caller))
+            );
+            report.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(
+                await report.Content.ReadAsStringAsync()
+            );
+            return json.RootElement.Clone();
+        }
+
+        JsonElement retired = await VerifyAsync(
+            new { fromSequence = 1, toSequence = 3 }
+        );
+        Assert.False(retired.GetProperty("isValid").GetBoolean());
+        Assert.Equal(7, retired.GetProperty("retiredThrough").GetInt64());
+        Assert.Equal(0, retired.GetProperty("entriesChecked").GetInt64());
+        JsonElement kind = Assert
+            .Single(retired.GetProperty("issues").EnumerateArray())
+            .GetProperty("kind");
+        Assert.Equal(
+            nameof(AuditVerificationIssueKind.RangeRetired),
+            kind.ValueKind == JsonValueKind.Number
+                ? ((AuditVerificationIssueKind)kind.GetInt32()).ToString()
+                : kind.GetString()
+        );
+
+        JsonElement origin = await VerifyAsync(new { toSequence = 7 });
+        Assert.True(origin.GetProperty("isValid").GetBoolean());
+    }
+
+    [Fact]
     public async Task AuditVerifyRouteReportsAndIsAudited()
     {
         await using AccessChainFixture<AccessChainContext> chain =

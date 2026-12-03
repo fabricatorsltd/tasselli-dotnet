@@ -460,13 +460,20 @@ internal sealed class AuditRetentionFixture
         );
     }
 
-    public async Task<string> ExportAsync()
+    public async Task<string> ExportAsync(
+        long? fromSequence = null,
+        long? toSequence = null
+    )
     {
         var exporter = new AuditExporter([Source], [], Clock, Signer);
         using var output = new MemoryStream();
         await exporter.ExportAsync(
             output,
-            new AuditExportRequest(Chain, AuditExportFormat.JsonLines),
+            new AuditExportRequest(Chain, AuditExportFormat.JsonLines)
+            {
+                FromSequence = fromSequence,
+                ToSequence = toSequence,
+            },
             CancellationToken.None
         );
         return System.Text.Encoding.UTF8.GetString(output.ToArray());

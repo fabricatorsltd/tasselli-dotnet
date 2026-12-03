@@ -114,11 +114,56 @@ public sealed partial class AuditToolTests
         Assert.Contains("BROKEN", early.Output);
     }
 
+    [Fact]
+    public async Task ARetiredRangeBundleReportsRangeRetired()
+    {
+        (string bundle, string keys, string retentionKeys) =
+            await RetiredBundleAsync(toSequence: 3);
+
+        ToolResult json = await RunToolAsync(
+            "verify",
+            bundle,
+            "--keys",
+            keys,
+            "--retention-keys",
+            retentionKeys,
+            "--minimum-retention",
+            "default=365d",
+            "--json"
+        );
+        ToolResult text = await RunToolAsync(
+            "verify",
+            bundle,
+            "--keys",
+            keys,
+            "--retention-keys",
+            retentionKeys,
+            "--minimum-retention",
+            "default=365d"
+        );
+
+        Assert.Equal(1, json.ExitCode);
+        using var report = JsonDocument.Parse(json.Output);
+        Assert.Equal(
+            "retired",
+            report.RootElement.GetProperty("status").GetString()
+        );
+        Assert.Contains(
+            nameof(AuditVerificationIssueKind.RangeRetired),
+            report
+                .RootElement.GetProperty("issues")
+                .EnumerateArray()
+                .Select(issue => issue.GetProperty("kind").GetString())
+        );
+        Assert.Equal(1, text.ExitCode);
+        Assert.Contains("Result: RETIRED.", text.Output);
+    }
+
     private async Task<(
         string Bundle,
         string Keys,
         string RetentionKeys
-    )> RetiredBundleAsync()
+    )> RetiredBundleAsync(long? toSequence = null)
     {
         // The tool checks the retirement time against its own clock, so the
         // retirement happened a month ago.
@@ -128,7 +173,7 @@ public sealed partial class AuditToolTests
             );
         Assert.NotNull(await f.SignHeadAsync());
         return (
-            Write("retired.jsonl", await f.ExportAsync()),
+            Write("retired.jsonl", await f.ExportAsync(toSequence: toSequence)),
             Write(
                 "keys.json",
                 JsonSerializer.Serialize(f.Signer.PublicKeys, Web)
