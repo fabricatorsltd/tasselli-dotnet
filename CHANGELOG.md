@@ -327,6 +327,17 @@
   `IAssuranceRequirementMetadata` of its own type used to pass and now fails
   every request; use `RequireTasselliAssurance`. The audit reveal routes check
   the same feature against their `MultiFactor` floor.
+- Add the notification stage of the subject erasure:
+  `AddTasselliNotificationErasure()` and `SubjectErasureStage.Notifications`
+  (150), which runs after the first mail pass in every database the router
+  lists, the account database included. Notifications addressed to the
+  subject are deleted with everything that hangs from them; notifications it
+  wrote or that mention it are kept with the author cleared, `PreviewTexts`
+  replaced in titles and texts and the parameters emptied; its reads, read
+  marks, preferences, digest settings, digests, recipient rows and
+  unsubscribe targets are deleted. The report holds one
+  `notifications:<index>` entry per database, and a failing database leaves
+  the run `Incomplete` for a rerun with the same `ErasureId`.
 
 ## 0.31.0 (2026-12-02)
 

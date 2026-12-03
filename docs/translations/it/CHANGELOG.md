@@ -365,6 +365,18 @@
   e ora fa fallire ogni richiesta; usa `RequireTasselliAssurance`. Le route di
   rivelazione dell'audit verificano la stessa feature rispetto alla loro
   soglia `MultiFactor`.
+- Aggiunta la fase delle notifiche della cancellazione del soggetto:
+  `AddTasselliNotificationErasure()` e `SubjectErasureStage.Notifications`
+  (150), eseguita dopo il primo passaggio della posta in ogni database elencato
+  dal router, compreso il database dell'account. Le notifiche indirizzate al
+  soggetto vengono eliminate con tutto ciò che ne dipende; quelle che ha
+  scritto o che lo menzionano restano, con l'autore rimosso, i `PreviewTexts`
+  sostituiti in titoli e testi e i parametri svuotati; le sue letture, i
+  watermark di lettura, le preferenze, le impostazioni del digest, i digest, le
+  righe dei destinatari e i target di disiscrizione vengono eliminati. Il
+  report contiene una voce `notifications:<index>` per database, e un database
+  che fallisce lascia l'esecuzione `Incomplete` per una nuova esecuzione con lo
+  stesso `ErasureId`.
 
 ## 0.31.0 (2026-12-02)
 

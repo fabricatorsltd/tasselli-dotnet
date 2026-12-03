@@ -192,6 +192,7 @@ Registralo con un partecipante per ogni pacchetto che usi. La fase di identità
 builder.Services.AddTasselliSubjectErasure();
 builder.Services.AddTasselliIdentityErasure<AppDbContext>();
 builder.Services.AddTasselliMailErasure<AppDbContext>();              // Tasselli.Infrastructure
+builder.Services.AddTasselliNotificationErasure();                    // Tasselli.Infrastructure, ogni database del router
 builder.Services.AddTasselliDetectionErasure<DetectionDbContext>();   // Tasselli.Detection.EntityFrameworkCore
 builder.Services.AddTasselliLegacySessionErasure<AppDbContext>();     // sessioni di refresh legacy
 builder.Services.AddTasselliSubjectErasureParticipant<UserErasure>(); // i tuoi store
@@ -262,6 +263,9 @@ identifica già un altro evento di audit.
 | Testi di errore di quelle righe e del log delle consegne | Sostituiti con `erased:<ErasureId>` |
 | Anteprime di quelle righe | Anonimizzate: indirizzi e `PreviewTexts` sostituiti, scadenza invariata |
 | Il soggetto in Cc, Ccn o Rispondi-a della posta in coda di altre persone | Tolto, nome visualizzato compreso; la posta viene comunque inviata. Le voci sono confrontate come testo (ignorando maiuscole, spazi interni, virgolette, commenti, parentesi angolari e punti finali), quindi sparisce anche una grafia che i parser di posta leggono in modo diverso; una voce che nessun parser legge ma che contiene ancora la parte locale del soggetto resta ed è contata `Unreadable`. Viene tolta anche una voce il cui nome visualizzato contiene l'indirizzo del soggetto (`"ada@example.com" <bob@example.com>`), quindi quel destinatario perde la copia |
+| Notifiche indirizzate al soggetto, con tutto ciò che ne dipende, in ogni database elencato dal router (dalla 0.32.0) | Eliminate |
+| Notifiche scritte dal soggetto o che lo menzionano | Conservate; autore e menzione rimossi, `PreviewTexts` sostituiti in titoli e testi, parametri svuotati |
+| Letture, watermark, preferenze, impostazioni del digest, digest, righe dei destinatari e target di disiscrizione delle notifiche del soggetto | Eliminati |
 | `RefreshSessions` e `UserSessionCounters` legacy | Eliminati per `LegacyTokenUserId` |
 | `authentication_audit`, catena di accesso, audit trail | Conservati; viene aggiunto un evento `Authentication.SubjectErased` |
 
@@ -278,7 +282,8 @@ una chiave attore fissa come `self-service`.
 ### Ordine, ripetizioni e report
 
 La posta viene eseguita per prima, così la posta in attesa non parte mentre
-girano le fasi più lente; poi detection, sessioni legacy e i tuoi partecipanti;
+girano le fasi più lente; poi le notifiche (una voce del report per database,
+vedi [Cancellazione](doc:notifications#erasure)), detection, sessioni legacy e i tuoi partecipanti;
 poi la fase di identità elimina le sue righe e scrive l'evento in una sola
 transazione; infine la posta viene eseguita di nuovo per ciò che è stato
 accodato nel frattempo. Ogni fase viene eseguita anche se una precedente è

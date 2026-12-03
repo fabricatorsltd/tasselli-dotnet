@@ -306,6 +306,45 @@ A database whose pass fails is skipped for 30 seconds, a fixed delay and not
 an option; a work hint does not shorten it, and the other databases keep their
 own schedule meanwhile.
 
+### Erasure
+
+`AddTasselliNotificationErasure()` adds the notification stage to the subject
+erasure (see [Erase a data subject](doc:access-context#erase-a-data-subject)).
+Call it after `AddTasselliNotifications` and `AddTasselliSubjectErasure`:
+
+```csharp
+builder.Services.AddTasselliNotificationErasure();
+```
+
+The stage (`SubjectErasureStage.Notifications`, 150) runs after the first mail
+pass and before detection. It opens every database `AllAsync` lists, the
+account database included, with `TenantDatabaseAccess.Application`, and finds
+the subject by its account key:
+
+| Rows | Action |
+| --- | --- |
+| Notifications addressed to the subject | Deleted with their texts, mentions, reads, deliveries (address snapshot included) and recipient rows |
+| Notifications the subject wrote (`Actor`, or an `ActorKeys` value) or that mention it | Kept: author cleared, each `PreviewTexts` value replaced with `[redacted]` in titles and texts (cut to 160 and 1000 characters), parameters set to `{}`, the subject's mention row deleted |
+| Reads, read-all watermarks, preferences, digest settings, digests, recipient rows and unsubscribe targets of the subject | Deleted |
+
+Group notifications that do not mention the subject are not touched. Mail the
+dispatcher already enqueued is erased by the mail stage, by address.
+
+The report holds one entry per database, `notifications:<index>`, with the
+rows deleted and the notifications redacted. A database that fails (it cannot
+be opened, or a statement throws) is `Failed` with `Erasure.ParticipantFailed`
+and logged with its index; the other databases are still erased and the run
+is `Incomplete`. Every step can run again, so a rerun with the same
+`ErasureId` finishes the failed database. A notification is redacted in the
+same save that clears its author and deletes the mention, so a failure never
+leaves a row the rerun cannot find. A decoy run opens every database and runs
+the same lookups, writes nothing and reports zeros. A legacy erasure looks up
+only the legacy account key.
+
+Your product makes the subject unknown to `IInboxAccess` and the recipient
+directory before it calls the eraser. A notification published while the
+erasure runs is removed by a rerun.
+
 ## HTTP routes
 
 `Tasselli.Notifications.AspNetCore` maps the inbox for the signed-in caller:

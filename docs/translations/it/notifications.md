@@ -324,6 +324,50 @@ Un database il cui passaggio fallisce viene saltato per 30 secondi, un ritardo
 fisso e non un'opzione; un segnale di lavoro non lo accorcia, e gli altri
 database mantengono intanto il proprio ritmo.
 
+### Cancellazione
+
+`AddTasselliNotificationErasure()` aggiunge la fase delle notifiche alla
+cancellazione del soggetto (vedi
+[Cancellare un interessato](doc:access-context#erase-a-data-subject)).
+Chiamalo dopo `AddTasselliNotifications` e `AddTasselliSubjectErasure`:
+
+```csharp
+builder.Services.AddTasselliNotificationErasure();
+```
+
+La fase (`SubjectErasureStage.Notifications`, 150) viene eseguita dopo il primo
+passaggio della posta e prima della detection. Apre ogni database elencato da
+`AllAsync`, compreso il database dell'account, con
+`TenantDatabaseAccess.Application`, e trova il soggetto dalla sua chiave
+dell'account:
+
+| Righe | Azione |
+| --- | --- |
+| Notifiche indirizzate al soggetto | Eliminate con testi, menzioni, letture, consegne (compreso lo snapshot dell'indirizzo) e righe dei destinatari |
+| Notifiche scritte dal soggetto (`Actor`, o un valore di `ActorKeys`) o che lo menzionano | Conservate: autore rimosso, ogni valore di `PreviewTexts` sostituito con `[redacted]` in titoli e testi (tagliati a 160 e 1000 caratteri), parametri impostati a `{}`, la riga di menzione del soggetto eliminata |
+| Letture, watermark di lettura, preferenze, impostazioni del digest, digest, righe dei destinatari e target di disiscrizione del soggetto | Eliminati |
+
+Le notifiche di gruppo che non menzionano il soggetto non vengono toccate. La
+posta che il dispatcher ha già messo in coda viene cancellata dalla fase della
+posta, per indirizzo.
+
+Il report contiene una voce per database, `notifications:<index>`, con le
+righe eliminate e le notifiche oscurate. Un database che fallisce (non si apre,
+o un'istruzione lancia un'eccezione) risulta `Failed` con
+`Erasure.ParticipantFailed` e viene registrato nel log con il suo indice; gli
+altri database vengono comunque cancellati e l'esecuzione è `Incomplete`. Ogni
+passo può essere ripetuto, quindi una nuova esecuzione con lo stesso
+`ErasureId` completa il database fallito. Una notifica viene oscurata nello
+stesso salvataggio che rimuove l'autore ed elimina la menzione, così un errore
+non lascia mai una riga che la nuova esecuzione non sa ritrovare.
+Un'esecuzione su un decoy apre ogni database ed esegue le stesse ricerche, non
+scrive nulla e riporta zero. Una cancellazione legacy cerca solo la chiave
+dell'account legacy.
+
+Il tuo prodotto rende il soggetto sconosciuto a `IInboxAccess` e alla
+directory dei destinatari prima di chiamare l'eraser. Una notifica pubblicata
+mentre la cancellazione è in corso viene rimossa da una nuova esecuzione.
+
 ## Route HTTP
 
 `Tasselli.Notifications.AspNetCore` mappa la inbox per il chiamante
