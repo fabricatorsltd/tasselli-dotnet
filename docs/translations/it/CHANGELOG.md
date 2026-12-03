@@ -32,11 +32,11 @@
   associa all'account sostitutivo, così il login attuale di un soggetto
   registrato di nuovo conserva i suoi limiti. Gli host senza resolver non
   cambiano.
-- Breaking (schema): `MailOutboxConfiguration` mappa una nuova colonna
+- Breaking: `MailOutboxConfiguration` mappa una nuova colonna
   `SubjectKey` nullable (64 caratteri) su `mail_outbox` con un indice non
   filtrato. Genera e applica la migrazione prima del deploy; contiene un
   `AddColumn` e un `CreateIndex` su SQLite, PostgreSQL e SQL Server. Senza di
-  essa ogni accodamento e ogni lettura del dispatcher falliscono. Un host che
+  essa falliscono ogni accodamento e la cancellazione della posta. Un host che
   non può ancora aggiungere la colonna chiama `Ignore(r => r.SubjectKey)`
   nell'hook `customize` e mantiene la cancellazione solo per grafia.
 - Un testo di anteprima di 1 o 2 caratteri nella cancellazione del soggetto

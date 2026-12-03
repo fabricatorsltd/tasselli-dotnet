@@ -315,7 +315,7 @@ texts. Decide on `Status`, never on the counts alone:
 
 | `Status` | When | What to do |
 | --- | --- | --- |
-| `Completed` | Every store `Done` or `Skipped`, nothing `Pending` or `Unreadable`, no `RerunAfter` and the account row gone | Nothing more for this request (or this slice) |
+| `Completed` | Every store `Done` or `Skipped` (not with `Erasure.ParticipantNotRun`), nothing `Pending` or `Unreadable`, no `RerunAfter` and the account row gone | Nothing more for this request (or this slice) |
 | `Incomplete` | A store `Failed` or `Partial`, a participant not run (`Erasure.ParticipantNotRun`), rows `Pending` or `Unreadable`, a `RerunAfter`, or `AccountRecreated` | Fix the cause the table below names, then run again with the same `ErasureId` |
 | `Refused` | An invalid request (`Erasure.InvalidRequest`), a gate that did not confirm (`Erasure.NotConfirmed`) or a legacy call on a current user id (`Erasure.NotLegacy`) | Nothing was touched; fix the request or the claim |
 

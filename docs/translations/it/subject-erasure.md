@@ -336,7 +336,7 @@ testi. Decidi in base a `Status`, mai sui soli conteggi:
 
 | `Status` | Quando | Cosa fare |
 | --- | --- | --- |
-| `Completed` | Ogni store `Done` o `Skipped`, nulla `Pending` o `Unreadable`, nessun `RerunAfter` e la riga dell'account eliminata | Nient'altro per questa richiesta (o questo blocco) |
+| `Completed` | Ogni store `Done` o `Skipped` (non con `Erasure.ParticipantNotRun`), nulla `Pending` o `Unreadable`, nessun `RerunAfter` e la riga dell'account eliminata | Nient'altro per questa richiesta (o questo blocco) |
 | `Incomplete` | Uno store `Failed` o `Partial`, un partecipante non eseguito (`Erasure.ParticipantNotRun`), righe `Pending` o `Unreadable`, un `RerunAfter`, oppure `AccountRecreated` | Risolvi la causa indicata dalla tabella qui sotto, poi esegui di nuovo con lo stesso `ErasureId` |
 | `Refused` | Una richiesta non valida (`Erasure.InvalidRequest`), un gate che non ha confermato (`Erasure.NotConfirmed`) o una chiamata legacy su un id utente attuale (`Erasure.NotLegacy`) | Nulla è stato toccato; correggi la richiesta o la presa in carico |
 

@@ -28,13 +28,13 @@
   login the resolver maps to the replacement account, so a re-enrolled
   subject's current login keeps its limits. Hosts without a resolver are
   unchanged.
-- Breaking (schema): `MailOutboxConfiguration` maps a new nullable
+- Breaking: `MailOutboxConfiguration` maps a new nullable
   `SubjectKey` column (64 characters) on `mail_outbox` with an unfiltered
   index. Generate and apply the migration before deploying; it holds one
   `AddColumn` and one `CreateIndex` on SQLite, PostgreSQL and SQL Server.
-  Without it every enqueue and dispatcher read fails. A host that cannot add
-  the column yet calls `Ignore(r => r.SubjectKey)` in the `customize` hook and
-  keeps the spelling-only erasure.
+  Without it every enqueue fails, and so does the mail erasure. A host that
+  cannot add the column yet calls `Ignore(r => r.SubjectKey)` in the
+  `customize` hook and keeps the spelling-only erasure.
 - A subject erasure preview text of 1 or 2 characters is skipped instead of
   refusing the whole request, and counted in the new
   `SubjectErasureReport.PreviewTextsSkipped`; the other request limits are
