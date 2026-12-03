@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Notifications;
 
@@ -10,10 +11,11 @@ namespace Tasselli.Notifications.AspNetCore;
 /// Notifications.Denied (stop) and Notifications.Unavailable (retry with
 /// jitter) as the end of the invocation error, also with detailed errors off.
 /// </summary>
-public sealed class TasselliNotificationHub(
+public sealed partial class TasselliNotificationHub(
     IInboxAccess access,
     IOptions<NotificationOptions> options,
-    TimeProvider clock
+    TimeProvider clock,
+    ILogger<TasselliNotificationHub> logger
 ) : Hub
 {
     /// <summary>The fewest time between two Watch calls of one connection.</summary>
@@ -70,9 +72,11 @@ public sealed class TasselliNotificationHub(
                     timeout.Token
                 );
             }
-            catch (Exception)
+            catch (Exception error)
                 when (!Context.ConnectionAborted.IsCancellationRequested)
             {
+                // The type only: a port message may carry product data.
+                ReaderFailed(logger, error.GetType().Name);
                 await LeaveAsync();
                 throw new HubException(NotificationErrors.Unavailable);
             }
@@ -147,4 +151,11 @@ public sealed class TasselliNotificationHub(
             }
         }
     }
+
+    [LoggerMessage(
+        EventId = 1,
+        Level = LogLevel.Warning,
+        Message = "Watch answered Notifications.Unavailable: IInboxAccess.ResolveReaderAsync failed with {ErrorType}."
+    )]
+    private static partial void ReaderFailed(ILogger logger, string errorType);
 }
