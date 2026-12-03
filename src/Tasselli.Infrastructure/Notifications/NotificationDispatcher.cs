@@ -872,9 +872,23 @@ internal sealed class NotificationDispatcher : BackgroundService
                 ),
             ];
         }
-        int reached = await context
+        // Rows an earlier attempt wrote for this same page do not count, or
+        // a retry would cut the page and skip its recipients.
+        IQueryable<NotificationRecipientRecord> prior = context
             .Set<NotificationRecipientRecord>()
-            .CountAsync(row => row.DeliveryId == lease.Id, cancellationToken);
+            .Where(row => row.DeliveryId == lease.Id);
+        int reached = await prior.CountAsync(cancellationToken);
+        if (subjects.Count > 0)
+        {
+            reached -= await prior
+                .Where(
+                    EfNotificationInbox.In<NotificationRecipientRecord, string>(
+                        row => row.SubjectKey,
+                        [.. subjects.Select(NotificationSubjects.Key)]
+                    )
+                )
+                .CountAsync(cancellationToken);
+        }
         int room = Math.Max(0, _notifications.MaxGroupRecipients - reached);
         if (subjects.Count > room)
         {

@@ -432,6 +432,57 @@ public sealed class NotificationDispatcherTests
     }
 
     [Fact]
+    public async Task ARetryAtTheRecipientCapKeepsThePageItWroteBefore()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            configure: options => options.MaxGroupRecipients = 5
+        );
+        AuthenticationSubject[] members =
+        [
+            .. Enumerable.Range(1, 8).Select(Subject),
+        ];
+        fixture.Access.Members["team"] = members;
+        fixture.Access.PageSize = 3;
+        foreach (AuthenticationSubject member in members)
+        {
+            fixture.Directory.Addresses[member] =
+                "a" + member.UserId.ToString("N")[..8] + "@example.com";
+        }
+        await fixture.PublishAsync(
+            Publication("a/1", "s-1", InboxAudience.ForGroup("team"))
+        );
+        // The other node runs with the same cap.
+        using IHost other = fixture.Build(options =>
+            options.MaxGroupRecipients = 5
+        );
+        NotificationDispatcher second =
+            other.Services.GetRequiredService<NotificationDispatcher>();
+        bool taken = false;
+        fixture.Outbox.OnEnqueue = async _ =>
+        {
+            if (taken || fixture.Outbox.Items.Count != 4)
+            {
+                return;
+            }
+            // The first dispatcher dies on page 2 after writing its rows;
+            // another node retries that page at the cap boundary.
+            taken = true;
+            fixture.Clock.Advance(TimeSpan.FromMinutes(3));
+            await DrainAsync(second);
+            throw new InvalidOperationException("Node lost.");
+        };
+
+        await DrainAsync(Dispatcher(fixture));
+
+        Assert.True(taken);
+        NotificationRecipientRecord[] recipients = await Recipients(fixture);
+        Assert.Equal(5, recipients.Length);
+        Assert.All(recipients, row =>
+            Assert.Equal(NotificationRecipientState.Done, row.State)
+        );
+    }
+
+    [Fact]
     public async Task AFanOutFailsAfterSixAttemptsAndClearsTheSnapshot()
     {
         await using NotificationStoreFixture fixture = await CreateAsync();
