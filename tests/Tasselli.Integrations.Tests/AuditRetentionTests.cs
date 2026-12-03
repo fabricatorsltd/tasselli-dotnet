@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Tasselli.Application.Auditing;
 using Tasselli.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
@@ -218,11 +220,13 @@ public sealed class AuditRetentionTests
         {
             // Sealed by a single-database host: a prefix outside the company
             // grammar, and a company partition of another index.
+            // An Access chain is never retained here, so never warned about.
             foreach (
                 string chainId in new[]
                 {
                     "Records:s1.legacy",
                     "Records:s1.c-x",
+                    "Access:s1.legacy",
                 }
             )
             {
@@ -238,7 +242,7 @@ public sealed class AuditRetentionTests
             await context.SaveChangesAsync();
         }
         f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
-        var logger = new CountingLogger<AuditRetention>();
+        var logger = new WarningLogger<AuditRetention>();
         using AuditRetention retention = f.Retention(logger);
 
         AuditRetentionResult first = await retention.RetireDatabaseAsync(
@@ -250,7 +254,31 @@ public sealed class AuditRetentionTests
 
         Assert.Equal(1, first.ChainsRetired);
         Assert.Equal(0, second.ChainsRetired);
-        Assert.Equal(4, logger.Warnings);
+        // Each pass names both Records chains, and nothing else.
+        Assert.Equal(
+            [
+                "Records:s1.c-x",
+                "Records:s1.c-x",
+                "Records:s1.legacy",
+                "Records:s1.legacy",
+            ],
+            logger
+                .Warnings.Select(message =>
+                {
+                    Assert.StartsWith(
+                        "Audit retention cannot retire chain ",
+                        message,
+                        StringComparison.Ordinal
+                    );
+                    Assert.EndsWith(
+                        " in database 0: its partition prefix names no retention class or another database.",
+                        message,
+                        StringComparison.Ordinal
+                    );
+                    return message.Split(' ')[5];
+                })
+                .Order(StringComparer.Ordinal)
+        );
     }
 
     [Fact]
@@ -718,5 +746,33 @@ public sealed class AuditRetentionTests
             .OrderBy(row => row.Sequence)
             .Select(row => row.Sequence)
             .ToListAsync();
+    }
+}
+
+// Keeps the text of every warning.
+internal sealed class WarningLogger<T> : ILogger<T>
+{
+    private readonly ConcurrentQueue<string> _warnings = new();
+
+    public IReadOnlyList<string> Warnings => [.. _warnings];
+
+    public IDisposable? BeginScope<TState>(TState state)
+        where TState : notnull => null;
+
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(
+        LogLevel logLevel,
+        EventId eventId,
+        TState state,
+        Exception? exception,
+        Func<TState, Exception?, string> formatter
+    )
+    {
+        ArgumentNullException.ThrowIfNull(formatter);
+        if (logLevel == LogLevel.Warning)
+        {
+            _warnings.Enqueue(formatter(state, exception));
+        }
     }
 }
