@@ -182,12 +182,15 @@ public static partial class IdentityEndpoints
                 ) =>
                     HandleAsync(http, async () =>
                         Ok(
-                            await state.ReadAsync(
-                                Feature(http).Identity,
-                                string.IsNullOrEmpty(tenantId)
-                                    ? null
-                                    : tenantId,
-                                http.RequestAborted
+                            WithoutUnsupportedProviders(
+                                http,
+                                await state.ReadAsync(
+                                    Feature(http).Identity,
+                                    string.IsNullOrEmpty(tenantId)
+                                        ? null
+                                        : tenantId,
+                                    http.RequestAborted
+                                )
                             )
                         )
                     )
@@ -304,8 +307,31 @@ public static partial class IdentityEndpoints
             );
         });
 
+    // With the built-in provider reauthentication, a links port that cannot
+    // look a link up offers no provider (start refuses one; this covers a
+    // port resolved differently per request).
+    private static AuthenticationStateV2 WithoutUnsupportedProviders(
+        HttpContext http,
+        AuthenticationStateV2 state
+    ) =>
+        state.Reauthentication.Providers.IsDefaultOrEmpty
+        || http.RequestServices.GetService<OidcReauthenticationRegistration>()
+            is null
+        || http.RequestServices.GetService<ILoginProviderLinks>()
+            is not { } links
+        || TasselliOidcReauthentication.SupportsFindLink(links)
+            ? state
+            : state with
+            {
+                Reauthentication = state.Reauthentication with
+                {
+                    Providers = [],
+                },
+            };
+
     // AddTasselliIdentityOidcReauthentication: begin answers the provider's
-    // authorization URL, complete the Primary step-up proof.
+    // authorization URL (browser) or the SDK challenge (native); complete
+    // answers the Primary step-up proof.
     private static void MapProviderReauthentication(
         RouteGroupBuilder group,
         TasselliIdentityRouteOptions routes
@@ -323,7 +349,35 @@ public static partial class IdentityEndpoints
                             await SessionEndpoints.ReadAsync<ReauthenticationInput>(
                                 http
                             );
-                        if (string.IsNullOrEmpty(input.ReturnPath))
+                        if (feature.Client.Profile == SessionProfile.Native)
+                        {
+                            if (string.IsNullOrEmpty(input.ClientId))
+                            {
+                                throw new StrongAuthenticationException(
+                                    "Authentication.InvalidInput"
+                                );
+                            }
+                            OidcNativeChallenge challenge =
+                                await TasselliOidcReauthentication.BeginNativeAsync(
+                                    http,
+                                    feature,
+                                    providerId,
+                                    input.ClientId
+                                );
+                            return Ok(
+                                new
+                                {
+                                    challengeId = challenge.Id,
+                                    challenge.Nonce,
+                                    challenge.ExpiresAt,
+                                }
+                            );
+                        }
+                        if (
+                            !TasselliOidcReauthentication.LocalPath(
+                                input.ReturnPath
+                            )
+                        )
                         {
                             throw new StrongAuthenticationException(
                                 "Authentication.InvalidInput"
@@ -334,9 +388,53 @@ public static partial class IdentityEndpoints
                                 http,
                                 feature,
                                 providerId,
-                                input.ReturnPath
+                                input.ReturnPath!
                             );
                         return Ok(new { authorizationUrl = location });
+                    })
+            )
+            .RequireAuthorization(SessionScheme)
+            .RefuseImpersonation(ImpersonationActions.StepUp)
+            .AllowRestrictedSessionKinds(routes.RepairKinds);
+        group
+            .MapPost(
+                "/reauthentication/external/{providerId}/native/complete",
+                (HttpContext http, string providerId) =>
+                    HandleAsync(http, async () =>
+                    {
+                        SessionHttpIdentityFeature feature = Feature(http);
+                        RefuseImpersonation(http, feature);
+                        NativeReauthenticationInput input =
+                            await SessionEndpoints.ReadAsync<NativeReauthenticationInput>(
+                                http,
+                                PasskeyBodyBytes
+                            );
+                        if (
+                            feature.Client.Profile != SessionProfile.Native
+                            || string.IsNullOrEmpty(input.ClientId)
+                            || string.IsNullOrEmpty(input.ChallengeId)
+                            || string.IsNullOrEmpty(input.Nonce)
+                            || string.IsNullOrEmpty(input.IdToken)
+                        )
+                        {
+                            throw new StrongAuthenticationException(
+                                "Authentication.InvalidInput"
+                            );
+                        }
+                        AuthenticationTicket proof =
+                            await TasselliOidcReauthentication.CompleteNativeAsync(
+                                http,
+                                feature,
+                                providerId,
+                                input.ClientId,
+                                new(
+                                    input.ChallengeId,
+                                    input.Nonce,
+                                    input.IdToken
+                                ),
+                                Passkeys(http)
+                            );
+                        return Ok(Proof(proof));
                     })
             )
             .RequireAuthorization(SessionScheme)
@@ -1368,7 +1466,18 @@ public static partial class IdentityEndpoints
 
     private sealed record EmptyInput;
 
-    private sealed record ReauthenticationInput(string? ReturnPath);
+    // Browser sessions send ReturnPath, native sessions ClientId.
+    private sealed record ReauthenticationInput(
+        string? ReturnPath = null,
+        string? ClientId = null
+    );
+
+    private sealed record NativeReauthenticationInput(
+        string? ClientId,
+        string? ChallengeId,
+        string? Nonce,
+        string? IdToken
+    );
 
     private sealed record PasswordInput(string Password)
     {

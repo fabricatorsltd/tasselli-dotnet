@@ -1,9 +1,12 @@
+using System.Collections.Concurrent;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.ActionLimits;
 using Tasselli.Application.Security.OneTimeIntents;
@@ -21,8 +24,9 @@ namespace Tasselli.Authentication.AspNetCore;
 /// the Reauthenticate contexts made by POST
 /// /reauthentication/external/{providerId}/begin and rejects every other
 /// context. The callback records a single-use handoff bound to the session
-/// that began it; POST /reauthentication/external/complete turns it into a
-/// Primary step-up proof. Provider amr and acr never count as local MFA.
+/// that began it; POST /reauthentication/external/complete, or the native
+/// completion in its own request, turns it into a Primary step-up proof.
+/// Provider amr and acr never count as local MFA.
 /// </summary>
 public sealed class TasselliOidcReauthenticationAuthority(
     IHttpContextAccessor http
@@ -64,18 +68,36 @@ public sealed class TasselliOidcReauthenticationAuthority(
         );
 }
 
+/// <summary>Starts a native provider reauthentication, for example OidcLoginBridge.BeginNativeAsync with the OidcProvider of providerId; clientBinding is derived by Tasselli from the native session.</summary>
+public delegate Task<OidcNativeChallenge> OidcNativeReauthenticationBegin(
+    HttpContext http,
+    string providerId,
+    string clientId,
+    OidcLoginContext context,
+    string clientBinding
+);
+
+/// <summary>Completes a native provider reauthentication, for example OidcLoginBridge.CompleteNativeAsync with the OidcProvider of providerId and the same clientBinding as the begin.</summary>
+public delegate Task OidcNativeReauthenticationComplete(
+    HttpContext http,
+    string providerId,
+    string clientId,
+    OidcNativeTokenExchange exchange,
+    string clientBinding
+);
+
 public static partial class IdentityEndpoints
 {
     /// <summary>
     /// Built-in reauthentication through the OIDC providers registered with
-    /// SupportsReauthentication. Registers TasselliOidcReauthenticationAuthority
-    /// as IOidcReauthenticationAuthority unless the host registered its own,
-    /// and lets MapTasselliIdentity map POST
-    /// /reauthentication/external/{providerId}/begin and POST
+    /// SupportsReauthentication, for browser sessions. Registers
+    /// TasselliOidcReauthenticationAuthority as IOidcReauthenticationAuthority
+    /// unless the host registered its own, and lets MapTasselliIdentity map
+    /// POST /reauthentication/external/{providerId}/begin and POST
     /// /reauthentication/external/complete. challenge starts the provider
     /// redirect, for example OidcLoginBridge.BeginAsync with the OidcProvider
     /// of providerId. Requires AddTasselliIdentity, an ILoginProviderLinks
-    /// with FindLinkAsync, an IOneTimeIntentStore and an
+    /// that implements FindLinkAsync, an IOneTimeIntentStore and an
     /// IAuthenticationAttemptLimiter, checked at start.
     /// </summary>
     public static IServiceCollection AddTasselliIdentityOidcReauthentication(
@@ -83,16 +105,43 @@ public static partial class IdentityEndpoints
         Func<HttpContext, string, OidcLoginContext, Task> challenge
     )
     {
-        ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(challenge);
+        return services.AddOidcReauthentication(new(challenge, null, null));
+    }
+
+    /// <summary>
+    /// AddTasselliIdentityOidcReauthentication for browser and native
+    /// sessions: native sessions begin through beginNative and complete
+    /// through POST /reauthentication/external/{providerId}/native/complete,
+    /// which calls completeNative and answers the proof.
+    /// </summary>
+    public static IServiceCollection AddTasselliIdentityOidcReauthentication(
+        this IServiceCollection services,
+        Func<HttpContext, string, OidcLoginContext, Task> challenge,
+        OidcNativeReauthenticationBegin beginNative,
+        OidcNativeReauthenticationComplete completeNative
+    )
+    {
+        ArgumentNullException.ThrowIfNull(challenge);
+        ArgumentNullException.ThrowIfNull(beginNative);
+        ArgumentNullException.ThrowIfNull(completeNative);
+        return services.AddOidcReauthentication(
+            new(challenge, beginNative, completeNative)
+        );
+    }
+
+    private static IServiceCollection AddOidcReauthentication(
+        this IServiceCollection services,
+        OidcReauthenticationRegistration registration
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
         services.AddHttpContextAccessor();
         services.TryAddScoped<
             IOidcReauthenticationAuthority,
             TasselliOidcReauthenticationAuthority
         >();
-        services.TryAddSingleton(
-            new OidcReauthenticationRegistration(challenge)
-        );
+        services.TryAddSingleton(registration);
         services
             .AddOptions<TasselliIdentityOptions>()
             .Validate<IServiceProviderIsService>(
@@ -113,12 +162,17 @@ public static partial class IdentityEndpoints
                     ),
                 "Tasselli provider reauthentication needs an IOneTimeIntentStore and an IAuthenticationAttemptLimiter, for example AddTasselliOneTimeIntentStore and AddTasselliPasswordStore."
             )
+            .Validate<IServiceProvider>(
+                (_, provider) =>
+                    TasselliOidcReauthentication.LinksSupported(provider),
+                "Tasselli provider reauthentication needs an ILoginProviderLinks that implements FindLinkAsync."
+            )
             .ValidateOnStart();
         return services;
     }
 }
 
-internal static class TasselliOidcReauthentication
+internal static partial class TasselliOidcReauthentication
 {
     internal const string Purpose = "oidc.reauthentication";
     internal const string Unavailable =
@@ -127,11 +181,11 @@ internal static class TasselliOidcReauthentication
 
     private const string ContextPrefix = "tasselli.reauthentication:";
     private static readonly TimeSpan HandoffLifetime = TimeSpan.FromMinutes(5);
+    private static readonly ConcurrentDictionary<Type, bool> Implemented =
+        new();
 
-    // POST /reauthentication/external/{providerId}/begin: the context comes
-    // only from the live session and the subject's stored link, never from
-    // the body, which carries the return path alone. Returns the provider's
-    // authorization URL.
+    // POST /reauthentication/external/{providerId}/begin on a browser
+    // session. Returns the provider's authorization URL.
     internal static async Task<string> BeginAsync(
         HttpContext http,
         SessionHttpIdentityFeature feature,
@@ -139,81 +193,20 @@ internal static class TasselliOidcReauthentication
         string returnPath
     )
     {
-        IServiceProvider services = http.RequestServices;
-        OidcReauthenticationRegistration registration =
-            services.GetRequiredService<OidcReauthenticationRegistration>();
-        SessionState session = feature.Identity.Session;
-        AuthenticationSubject subject = session.Authentication.Subject;
-        AuthenticationPolicyEvaluator evaluator = await RequireEligibleAsync(
-            services,
+        OidcLoginContext context = await ContextAsync(
+            http,
             feature,
             providerId,
-            http.RequestAborted
-        );
-        await AcquireAsync(services, http, subject, evaluator.Now);
-        AuthenticationAccount account = await services
-            .GetRequiredService<IStrongAuthenticationStore>()
-            .ReadAsync(subject, http.RequestAborted)
-            ?? AuthenticationRules.Empty(subject);
-        if (
-            account.SecurityVersion != session.Authentication.SecurityVersion
-            || account.SessionVersion != session.Authentication.SessionVersion
-        )
-        {
-            throw new StrongAuthenticationException(
-                "Authentication.InvalidSession"
-            );
-        }
-        LoginProviderLink link = await LinkAsync(
-            services,
-            subject,
-            providerId,
-            http.RequestAborted
-        ) ?? throw Refused(Unavailable);
-        string bindingHash = AuthenticationRules.Hash(feature.Client.Binding);
-        var binding = new OidcReauthenticationContext(
-            subject,
-            session.Id,
-            bindingHash,
-            link.Issuer,
-            link.ExternalSubject,
-            ActionBinding(
-                subject,
-                session.Id,
-                bindingHash,
-                link.Issuer,
-                link.ExternalSubject,
-                account
-            ),
-            evaluator.Options.StepUpMaximumAge
-        );
-        var context = new OidcLoginContext(
-            ContextPrefix + providerId,
-            OidcLoginPurpose.Reauthenticate,
             returnPath
-        )
-        {
-            Reauthentication = binding,
-        };
-        try
-        {
-            await registration.Challenge(http, providerId, context);
-        }
-        // The bridge refuses with these messages; anything else is a host
-        // fault and reaches the exception handler.
-        catch (InvalidOperationException error)
-            when (error.Message
-                    is Unavailable
-                        or Rejected
-                        or "Authentication.ExternalRejected"
-            )
-        {
-            throw Refused(
-                error.Message == Unavailable ? Unavailable : Rejected
-            );
-        }
-        // A cross-origin XHR cannot follow the 302 challenge: answer its
-        // location as JSON and keep the Set-Cookie headers.
+        );
+        await BridgeAsync(() =>
+            http
+                .RequestServices.GetRequiredService<OidcReauthenticationRegistration>()
+                .Challenge(http, providerId, context)
+        );
+        // The challenge is a 302 to the provider, which the begin XHR cannot
+        // follow as a top-level navigation: answer its location as JSON and
+        // keep the Set-Cookie headers.
         if (
             http.Response.StatusCode != StatusCodes.Status302Found
             || http.Response.Headers.Location.ToString()
@@ -227,6 +220,83 @@ internal static class TasselliOidcReauthentication
         http.Response.Headers.Remove("Location");
         http.Response.StatusCode = StatusCodes.Status200OK;
         return location;
+    }
+
+    // The same begin on a native session: the challenge (id and nonce) for
+    // the provider SDK, bound to this native session's client.
+    internal static async Task<OidcNativeChallenge> BeginNativeAsync(
+        HttpContext http,
+        SessionHttpIdentityFeature feature,
+        string providerId,
+        string clientId
+    )
+    {
+        OidcNativeReauthenticationBegin begin =
+            http.RequestServices.GetRequiredService<OidcReauthenticationRegistration>().BeginNative
+            ?? throw Refused(Unavailable);
+        OidcLoginContext context = await ContextAsync(
+            http,
+            feature,
+            providerId,
+            "/"
+        );
+        OidcNativeChallenge? challenge = null;
+        await BridgeAsync(async () =>
+            challenge = await begin(
+                http,
+                providerId,
+                clientId,
+                context,
+                NativeBinding(feature)
+            )
+        );
+        return challenge
+            ?? throw new InvalidOperationException(
+                "The native provider reauthentication returned no challenge."
+            );
+    }
+
+    // POST /reauthentication/external/{providerId}/native/complete: the
+    // bridge validates the SDK token and consumes the challenge of this
+    // native client; the authority's handoff is redeemed in the same
+    // token-authenticated request, so no proof travels through a redirect.
+    internal static async Task<AuthenticationTicket> CompleteNativeAsync(
+        HttpContext http,
+        SessionHttpIdentityFeature feature,
+        string providerId,
+        string clientId,
+        OidcNativeTokenExchange exchange,
+        StrongAuthenticationService proofs
+    )
+    {
+        OidcNativeReauthenticationComplete complete =
+            http.RequestServices.GetRequiredService<OidcReauthenticationRegistration>().CompleteNative
+            ?? throw Refused(Unavailable);
+        _ = await RequireEligibleAsync(
+            http.RequestServices,
+            feature,
+            providerId,
+            http.RequestAborted
+        );
+        var sink = new NativeHandoffSink();
+        http.Items[typeof(NativeHandoffSink)] = sink;
+        try
+        {
+            await BridgeAsync(() =>
+                complete(
+                    http,
+                    providerId,
+                    clientId,
+                    exchange,
+                    NativeBinding(feature)
+                )
+            );
+        }
+        finally
+        {
+            http.Items.Remove(typeof(NativeHandoffSink));
+        }
+        return await RedeemAsync(http, feature, proofs, sink.Handoff);
     }
 
     // At begin through the bridge and again at the callback: the session's
@@ -253,8 +323,11 @@ internal static class TasselliOidcReauthentication
             .GetRequiredService<IStrongAuthenticationStore>()
             .ReadAsync(context.Subject, ct)
             ?? AuthenticationRules.Empty(context.Subject);
-        // A context Tasselli did not make, or one whose account changed
-        // since begin (a reset, a factor change, a revoke-all), fails here.
+        // The binding is a plain SHA-256 of known fields, not a MAC: it does
+        // not prove who made the context (the server-side intent store does),
+        // it pins the session, the link and the account versions read at
+        // begin, so a reset, a factor change or a revoke-all since then fails
+        // here.
         if (
             !Same(
                 context.ActionBinding,
@@ -355,25 +428,180 @@ internal static class TasselliOidcReauthentication
                 ),
                 ct
             );
+        if (http.Items[typeof(NativeHandoffSink)] is NativeHandoffSink sink)
+        {
+            sink.Handoff = handoff;
+            return;
+        }
         services
             .GetRequiredService<SessionHttpTransport>()
             .WriteReauthentication(http, handoff);
     }
 
-    // POST /reauthentication/external/complete: the handoff of this session
-    // and client, consumed once, becomes a Primary step-up proof whose
-    // authentication time is the provider's auth_time.
-    internal static async Task<AuthenticationTicket> RedeemAsync(
+    // POST /reauthentication/external/complete on a browser session: the
+    // handoff cookie the callback set.
+    internal static Task<AuthenticationTicket> RedeemAsync(
         HttpContext http,
         SessionHttpIdentityFeature feature,
         StrongAuthenticationService proofs
     )
     {
-        IServiceProvider services = http.RequestServices;
         SessionHttpTransport transport =
-            services.GetRequiredService<SessionHttpTransport>();
+            http.RequestServices.GetRequiredService<SessionHttpTransport>();
         ReauthenticationHandoff? handoff = transport.ReadReauthentication(http);
         transport.ClearReauthentication(http);
+        return RedeemAsync(http, feature, proofs, handoff);
+    }
+
+    internal static StrongAuthenticationException Refused(string code) =>
+        new(code)
+        {
+            MappedError = Error.Forbidden(
+                code,
+                code == Unavailable
+                    ? "Reauthentication with this provider is not available."
+                    : "The provider reauthentication was rejected."
+            ),
+        };
+
+    // Start-time check: the registered port overrides FindLinkAsync.
+    internal static bool LinksSupported(IServiceProvider provider)
+    {
+        using IServiceScope scope = provider.CreateScope();
+        return scope.ServiceProvider.GetService<ILoginProviderLinks>()
+                is not { } links
+            || SupportsFindLink(links);
+    }
+
+    internal static bool SupportsFindLink(ILoginProviderLinks links) =>
+        Implemented.GetOrAdd(links.GetType(), static type =>
+        {
+            InterfaceMapping map = type.GetInterfaceMap(
+                typeof(ILoginProviderLinks)
+            );
+            int index = Array.FindIndex(map.InterfaceMethods, method =>
+                method.Name == nameof(ILoginProviderLinks.FindLinkAsync)
+            );
+            return map.TargetMethods[index].DeclaringType
+                != typeof(ILoginProviderLinks);
+        });
+
+    // A local path, as OidcLoginBridge requires of a return path; checked
+    // here too so a host challenge cannot redirect elsewhere.
+    internal static bool LocalPath(string? path) =>
+        !string.IsNullOrWhiteSpace(path)
+        && path.Length <= 512
+        && !path.Any(char.IsControl)
+        && path[0] == '/'
+        && !path.StartsWith("//", StringComparison.Ordinal)
+        && !path.Contains('\\')
+        && !path.Contains('%')
+        && !path.Contains('?')
+        && !path.Contains('#');
+
+    // The context comes only from the live session and the subject's stored
+    // link, never from the request body.
+    private static async Task<OidcLoginContext> ContextAsync(
+        HttpContext http,
+        SessionHttpIdentityFeature feature,
+        string providerId,
+        string returnPath
+    )
+    {
+        IServiceProvider services = http.RequestServices;
+        SessionState session = feature.Identity.Session;
+        AuthenticationSubject subject = session.Authentication.Subject;
+        AuthenticationPolicyEvaluator evaluator = await RequireEligibleAsync(
+            services,
+            feature,
+            providerId,
+            http.RequestAborted
+        );
+        await AcquireAsync(services, http, subject, evaluator.Now);
+        AuthenticationAccount account = await services
+            .GetRequiredService<IStrongAuthenticationStore>()
+            .ReadAsync(subject, http.RequestAborted)
+            ?? AuthenticationRules.Empty(subject);
+        if (
+            account.SecurityVersion != session.Authentication.SecurityVersion
+            || account.SessionVersion != session.Authentication.SessionVersion
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidSession"
+            );
+        }
+        LoginProviderLink link = await LinkAsync(
+            services,
+            subject,
+            providerId,
+            http.RequestAborted
+        ) ?? throw Refused(Unavailable);
+        string bindingHash = AuthenticationRules.Hash(feature.Client.Binding);
+        return new OidcLoginContext(
+            ContextPrefix + providerId,
+            OidcLoginPurpose.Reauthenticate,
+            returnPath
+        )
+        {
+            Reauthentication = new(
+                subject,
+                session.Id,
+                bindingHash,
+                link.Issuer,
+                link.ExternalSubject,
+                ActionBinding(
+                    subject,
+                    session.Id,
+                    bindingHash,
+                    link.Issuer,
+                    link.ExternalSubject,
+                    account
+                ),
+                evaluator.Options.StepUpMaximumAge
+            ),
+        };
+    }
+
+    // The bridge refuses with these messages; anything else is a host fault
+    // and reaches the exception handler.
+    private static async Task BridgeAsync(Func<Task> call)
+    {
+        try
+        {
+            await call();
+        }
+        catch (InvalidOperationException error)
+            when (error.Message
+                    is Unavailable
+                        or Rejected
+                        or "Authentication.ExternalRejected"
+            )
+        {
+            throw Refused(
+                error.Message == Unavailable ? Unavailable : Rejected
+            );
+        }
+    }
+
+    // The bridge's per-client native secret, derived from the session's own
+    // client binding so the session secret itself is never handed out.
+    private static string NativeBinding(SessionHttpIdentityFeature feature) =>
+        AuthenticationRules.Hash(
+            "oidc-reauthentication-native:" + feature.Client.Binding
+        );
+
+    // The handoff of this session and client, consumed once, becomes a
+    // Primary step-up proof whose authentication time is the provider's
+    // auth_time.
+    private static async Task<AuthenticationTicket> RedeemAsync(
+        HttpContext http,
+        SessionHttpIdentityFeature feature,
+        StrongAuthenticationService proofs,
+        ReauthenticationHandoff? handoff
+    )
+    {
+        IServiceProvider services = http.RequestServices;
         SessionState session = feature.Identity.Session;
         SessionAuthentication login = session.Authentication;
         if (
@@ -434,19 +662,8 @@ internal static class TasselliOidcReauthentication
             );
     }
 
-    internal static StrongAuthenticationException Refused(string code) =>
-        new(code)
-        {
-            MappedError = Error.Forbidden(
-                code,
-                code == Unavailable
-                    ? "Reauthentication with this provider is not available."
-                    : "The provider reauthentication was rejected."
-            ),
-        };
-
-    // The /state rules for listing a provider, plus a browser session that is
-    // not an impersonation.
+    // The /state rules for listing a provider, plus a session that is not an
+    // impersonation; native sessions only with the native delegates.
     private static async Task<AuthenticationPolicyEvaluator> RequireEligibleAsync(
         IServiceProvider services,
         SessionHttpIdentityFeature feature,
@@ -465,7 +682,11 @@ internal static class TasselliOidcReauthentication
         AuthenticationPolicyEvaluator evaluator =
             services.GetRequiredService<AuthenticationPolicyEvaluator>();
         if (
-            feature.Client.Profile != SessionProfile.Browser
+            feature.Client.Profile == SessionProfile.Native
+                && services
+                    .GetRequiredService<OidcReauthenticationRegistration>()
+                    .BeginNative
+                    is null
             || login.Assurance == AuthenticationAssurance.Recovery
             || !AuthenticationRules.Meets(
                 login.Assurance,
@@ -560,15 +781,34 @@ internal static class TasselliOidcReauthentication
     {
         ILoginProviderLinks links =
             services.GetRequiredService<ILoginProviderLinks>();
-        LoginProviderLink? link = await links.FindLinkAsync(
-            subject,
-            providerId,
-            ct
-        );
+        LoginProviderLink? link;
+        try
+        {
+            link = SupportsFindLink(links)
+                ? await links.FindLinkAsync(subject, providerId, ct)
+                : throw new NotSupportedException();
+        }
+        // Start refuses such a port; this covers one registered later or
+        // one that refuses at run time.
+        catch (NotSupportedException)
+        {
+            LogLinksUnsupported(
+                services
+                    .GetRequiredService<ILoggerFactory>()
+                    .CreateLogger(typeof(TasselliOidcReauthentication))
+            );
+            throw Refused(Unavailable);
+        }
         return link is { Issuer.Length: > 0, ExternalSubject.Length: > 0 }
             ? link
             : null;
     }
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "Provider reauthentication refused: the ILoginProviderLinks port does not implement FindLinkAsync."
+    )]
+    private static partial void LogLinksUnsupported(ILogger logger);
 
     // Commits the begin's session, client, link and account versions; the
     // context is stored server-side, so this is what the callback rechecks.
@@ -609,5 +849,14 @@ internal static class TasselliOidcReauthentication
 }
 
 internal sealed record OidcReauthenticationRegistration(
-    Func<HttpContext, string, OidcLoginContext, Task> Challenge
+    Func<HttpContext, string, OidcLoginContext, Task> Challenge,
+    OidcNativeReauthenticationBegin? BeginNative,
+    OidcNativeReauthenticationComplete? CompleteNative
 );
+
+// Set by the native completion route: the authority hands the handoff over
+// in the same token-authenticated request instead of a cookie.
+internal sealed class NativeHandoffSink
+{
+    internal SessionHttpTransport.ReauthenticationHandoff? Handoff { get; set; }
+}
