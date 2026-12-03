@@ -711,7 +711,9 @@ internal sealed class SubjectErasureRun(
     // One report per declared store, in declared order, on every run. A
     // decoy run never calls a product participant: decoys have real product
     // rows. A report for an undeclared store breaks the contract, so the
-    // participant's result is not trusted.
+    // participant's result is not trusted. A declared store the participant
+    // did not report is Failed, never assumed Done: silence is no proof that
+    // the store was erased.
     private static async Task<
         ImmutableArray<SubjectErasureStoreReport>
     > ParticipantAsync(
@@ -780,7 +782,14 @@ internal sealed class SubjectErasureRun(
                             StringComparison.Ordinal
                         )
                     )
-                    ?? new(participant.Name, store, SubjectErasureOutcome.Done)
+                    ?? new(
+                        participant.Name,
+                        store,
+                        SubjectErasureOutcome.Failed
+                    )
+                    {
+                        ErrorCode = SubjectErasureErrors.StoreNotReported,
+                    }
                 ) with
                 {
                     Participant = participant.Name,

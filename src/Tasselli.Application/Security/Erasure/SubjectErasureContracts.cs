@@ -20,6 +20,9 @@ public static class SubjectErasureErrors
 
     /// <summary>A registered store keeps its rows where the identity stage cannot reach them (another context, or not an EF store); the run stays Incomplete until the identity erasure context maps that table.</summary>
     public const string StoreUnreachable = "Erasure.StoreUnreachable";
+
+    /// <summary>A participant returned no entry for one of its declared stores; that store is Failed and the run Incomplete.</summary>
+    public const string StoreNotReported = "Erasure.StoreNotReported";
 }
 
 /// <summary>
@@ -114,16 +117,17 @@ public interface ISubjectErasureParticipant
     SubjectErasureStage Stage { get; }
 
     /// <summary>
-    /// The stores this participant reports, in report order. The report holds
-    /// one entry per declared store on every run, so a run with nothing to
-    /// erase has the same shape as any other.
+    /// The stores this participant reports, in report order. Return one entry
+    /// per declared store on every run, zeros included, so a run with nothing
+    /// to erase has the same shape as any other. A declared store left out is
+    /// reported Failed with Erasure.StoreNotReported.
     /// </summary>
     ImmutableArray<string> Stores { get; }
 
     /// <summary>
     /// Idempotent per ErasureId: a second call changes nothing more. Never
     /// throws for "nothing found"; throws on failure, and the run records it
-    /// as Failed and goes on. Reports only declared stores.
+    /// as Failed and goes on. Reports every declared store and only those.
     /// </summary>
     Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
         SubjectErasureContext context,
