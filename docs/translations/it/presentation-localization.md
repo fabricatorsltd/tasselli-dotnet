@@ -434,17 +434,19 @@ de, en, es, fr, hr, it, nl, pl, pt, ro, ru, sk, sl e uk. Proviene da CLDR 49
 generato), e `InboxPluralRules.CldrVersion` ne registra la versione. I
 messaggi formattano solo interi, quindi le regole sono valutate senza cifre
 decimali e senza esponente compatto: in it, fr, es e pt, 1000000 e i suoi
-multipli sono `many`. `pt` è la regola brasiliana (0 e 1 sono `one`); una
-regione non seleziona un'altra regola CLDR. Un prodotto aggiunge una lingua o
-sostituisce una regione con `With` e passa le regole a `Format`:
+multipli sono `many`. `pt` è la regola brasiliana (0 e 1 sono `one`), e la tabella contiene anche
+`pt-PT`, l'unica regola regionale che CLDR definisce per queste lingue (solo 1
+è `one`). Ogni altra regione usa la regola del genitore. Un prodotto aggiunge
+una lingua o una regione, o ne sostituisce una, con `With` e passa le regole a
+`Format`:
 
 ```csharp
 InboxPluralRules rules = InboxPluralRules.Cldr.With(
     "pt-PT", n => n == 1 ? InboxPluralCategory.One : InboxPluralCategory.Other);
 ```
 
-Un locale senza regola fa fallire `Format` con `MissingPluralRule` quando il
-pattern ha un plurale. `Supports` permette a un controllo all'avvio di
+Un locale senza regola fa fallire `Format` con `MissingPluralRule` ogni volta
+che il pattern ha un plurale, anche se un ramo esatto `=N` corrisponderebbe. `Supports` permette a un controllo all'avvio di
 rifiutare un tale locale. Rigenera la tabella con
 `dotnet run --project tools/Tasselli.Notifications.Cldr.Tool`; lo strumento
 scarica la release fissata, rifiuta un file con hash diverso e riscrive la
@@ -457,12 +459,16 @@ tabella e i campioni dei test byte per byte uguali a ogni esecuzione
   scelto; i valori in più sono ignorati. Gli argomenti di un plurale devono
   essere interi, e gli interi devono stare entro +/- (2^53 - 1).
 - I valori di testo perdono i caratteri Cc e Cf (controlli bidi, caratteri a
-  larghezza zero e altri caratteri di formato) e sono tagliati a 120 caratteri
+  larghezza zero e altri caratteri di formato), i caratteri tag (da U+E0000 a
+  U+E007F), i controlli di annotazione interlineare (da U+FFF9 a U+FFFB) e i
+  caratteri di formato deprecati (da U+206A a U+206F); U+2028 e U+2029
+  diventano uno spazio. Sono tagliati a 120 caratteri
   su un confine di elemento di testo, con `...` compresi nei 120. Un valore non
   viene mai riesaminato, quindi graffe e apostrofi in un valore restano testo.
 - Il risultato mantiene ZWJ, ZWNJ, LRM e RLM del testo del traduttore, e
   rimuove i controlli bidi di embedding, override e isolate (da U+202A a U+202E,
-  da U+2066 a U+2069) e i Cc tranne l'a capo. I surrogati isolati sono
+  da U+2066 a U+2069), i caratteri tag, di annotazione e di formato deprecati
+  sopra e i Cc tranne l'a capo. I surrogati isolati sono
   scartati ovunque. `InboxFormatLimits.Title` è una riga di al massimo 160
   caratteri, dove un a capo, U+2028 o U+2029 del pattern diventa uno spazio, e
   `InboxFormatLimits.Text` mantiene gli a capo fino a 1000. Un testo

@@ -379,17 +379,18 @@ en, es, fr, hr, it, nl, pl, pt, ro, ru, sk, sl and uk. It comes from CLDR 49
 file), and `InboxPluralRules.CldrVersion` records the version. Messages only
 format integers, so the rules are evaluated with no fraction digits and no
 compact exponent: in it, fr, es and pt, 1000000 and its multiples are `many`.
-`pt` is the Brazilian rule (0 and 1 are `one`); a region does not select another
-CLDR rule. A product adds a language or replaces a region with `With`, and
-passes the rules to `Format`:
+`pt` is the Brazilian rule (0 and 1 are `one`), and the table also holds
+`pt-PT`, the one regional rule CLDR defines for these languages (only 1 is
+`one`). Any other region takes its parent's rule. A product adds a language or
+a region, or replaces one, with `With`, and passes the rules to `Format`:
 
 ```csharp
 InboxPluralRules rules = InboxPluralRules.Cldr.With(
     "pt-PT", n => n == 1 ? InboxPluralCategory.One : InboxPluralCategory.Other);
 ```
 
-A locale without a rule fails `Format` with `MissingPluralRule` when the
-pattern has a plural. `Supports` lets a start check refuse such a locale.
+A locale without a rule fails `Format` with `MissingPluralRule` whenever the
+pattern has a plural, even if an exact `=N` branch would match. `Supports` lets a start check refuse such a locale.
 Regenerate the table with
 `dotnet run --project tools/Tasselli.Notifications.Cldr.Tool`; the tool
 downloads the pinned release, refuses a file whose hash differs, and rewrites
@@ -402,12 +403,15 @@ only compares).
   not chosen; extra values are ignored. Plural arguments must be integers, and
   integers must be within +/- (2^53 - 1).
 - Text values lose Cc and Cf characters (bidi controls, zero-width and other
-  format characters) and are cut at 120 characters at a text element boundary,
+  format characters), tag characters (U+E0000 to U+E007F), interlinear
+  annotation controls (U+FFF9 to U+FFFB) and the deprecated format characters
+  (U+206A to U+206F); U+2028 and U+2029 become a space. They are cut at 120 characters at a text element boundary,
   with `...` counted in the 120. A value is never scanned again, so braces and
   apostrophes in a value stay text.
 - The result keeps ZWJ, ZWNJ, LRM and RLM from the translator text, and drops
   the bidi embedding, override and isolate controls (U+202A to U+202E, U+2066
-  to U+2069) and Cc except newline. Lone surrogates are dropped everywhere.
+  to U+2069), the tag, annotation and deprecated format characters above and Cc
+  except newline. Lone surrogates are dropped everywhere.
   `InboxFormatLimits.Title` is one line of at most 160 characters, where a
   newline, U+2028 or U+2029 in the pattern becomes a space, and
   `InboxFormatLimits.Text` keeps newlines up to 1000. Longer text is cut at a
