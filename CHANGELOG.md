@@ -66,6 +66,12 @@
   `LoginProviderLink(Issuer, ExternalSubject)` of a subject, or null with no
   link or more than one. The default throws `NotSupportedException`; implement
   it to use provider reauthentication.
+- Audit retention picks the capture switch it keeps as `ChainAuditCapturePolicy`
+  does: it groups switches by their parsed pattern rather than by the raw
+  entity key, and only switches the policy trusts (current payload format,
+  matching content hash, an "off" with its pending or seal row) count. A newer
+  switch the policy ignores no longer lets retention retire the one the policy
+  uses, and an untrusted switch dated ahead no longer stops a run.
 
 ## 0.32.0 (2026-12-03)
 

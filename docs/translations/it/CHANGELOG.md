@@ -76,6 +76,14 @@
   null senza collegamento o con più di uno. L'implementazione predefinita lancia
   `NotSupportedException`; implementalo per usare la riautenticazione tramite
   provider.
+- La retention dell'audit sceglie l'interruttore di cattura da mantenere come
+  fa `ChainAuditCapturePolicy`: raggruppa gli interruttori per pattern
+  analizzato anziché per chiave grezza dell'entità, e contano solo gli
+  interruttori di cui la policy si fida (formato di payload corrente, hash del
+  contenuto corrispondente, un "off" con la sua riga pending o di sigillo). Un
+  interruttore più recente che la policy ignora non permette più alla
+  retention di ritirare quello che la policy usa, e un interruttore non
+  affidabile datato più avanti non ferma più un'esecuzione.
 
 ## 0.32.0 (2026-12-03)
 
