@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Tasselli.Application.Mailing;
+using Tasselli.Application.Security.StrongAuthentication;
 
 namespace Tasselli.Application.Notifications;
 
@@ -79,6 +80,14 @@ public static partial class NotificationKeys
         value is { Length: > 0 and <= MaximumKeyLength }
         && !string.IsNullOrWhiteSpace(value)
         && IsKeyText(value);
+
+    /// <summary>A notification subject: a user id that is not empty and an authority of 1 to 128 characters, not blank, without control characters.</summary>
+    public static bool IsSubject(AuthenticationSubject? subject) =>
+        subject is not null
+        && subject.UserId != Guid.Empty
+        && !string.IsNullOrWhiteSpace(subject.Authority)
+        && subject.Authority.Length <= 128
+        && !subject.Authority.Any(char.IsControl);
 
     /// <summary>A category: 1 to 64 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit.</summary>
     public static bool IsCategory(string? value) =>

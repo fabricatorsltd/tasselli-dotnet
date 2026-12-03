@@ -13,6 +13,32 @@ public sealed class NotificationContractTests
     private static readonly Action<NotificationTypeBuilder> Typical = type =>
         Catalogued(type);
 
+    [Fact]
+    public void Subjects_share_one_check_and_key()
+    {
+        var subject = new AuthenticationSubject("tests", Guid.NewGuid());
+        Assert.True(NotificationKeys.IsSubject(subject));
+        foreach (
+            AuthenticationSubject? invalid in new AuthenticationSubject?[]
+            {
+                null,
+                new("tests", Guid.Empty),
+                new(" ", Guid.NewGuid()),
+                new(new string('a', 129), Guid.NewGuid()),
+                new("te\nsts", Guid.NewGuid()),
+            }
+        )
+        {
+            Assert.False(NotificationKeys.IsSubject(invalid));
+            if (invalid is not null)
+            {
+                Assert.Throws<ArgumentException>(() =>
+                    InboxRealtimeGroups.SubjectKey(invalid)
+                );
+            }
+        }
+    }
+
     [Theory]
     [InlineData("a.b")]
     [InlineData("helpdesk.ticket.assigned")]

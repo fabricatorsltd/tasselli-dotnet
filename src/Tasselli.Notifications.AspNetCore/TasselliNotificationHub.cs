@@ -83,9 +83,7 @@ public sealed class TasselliNotificationHub(
             throw new HubException(NotificationErrors.Denied);
         }
         if (
-            reader.Subject is null
-            || string.IsNullOrWhiteSpace(reader.Subject.Authority)
-            || reader.Subject.UserId == Guid.Empty
+            !NotificationKeys.IsSubject(reader.Subject)
             || reader.Groups.IsDefault
             || reader.Groups.Length > NotificationKeys.MaximumGroupsPerReader
             || reader.Groups.Any(group =>
@@ -96,7 +94,7 @@ public sealed class TasselliNotificationHub(
             await LeaveAsync();
             Context.Abort();
             throw new InvalidOperationException(
-                "IInboxAccess answered a reader without a subject, or with more than 256 groups or an invalid group key."
+                "IInboxAccess answered a reader without a valid subject, or with more than 256 groups or an invalid group key."
             );
         }
         string authority = options.Value.CatalogAuthority;

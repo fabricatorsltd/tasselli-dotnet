@@ -47,10 +47,15 @@ public static class InboxRealtimeGroups
     /// <summary>
     /// The audience key the store keeps for a subject: the lowercase hex
     /// SHA-256 of the authority, a 0x00 byte and the "D" text of the user id.
+    /// Throws ArgumentException unless NotificationKeys.IsSubject accepts
+    /// subject.
     /// </summary>
     public static string SubjectKey(AuthenticationSubject subject)
     {
-        ArgumentNullException.ThrowIfNull(subject);
+        if (!NotificationKeys.IsSubject(subject))
+        {
+            throw new ArgumentException("Invalid subject.", nameof(subject));
+        }
         return Convert.ToHexStringLower(
             SHA256.HashData(
                 Encoding.UTF8.GetBytes(

@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
-using System.Security.Cryptography;
-using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Localization;
@@ -69,30 +67,13 @@ internal static class NotificationTelemetry
 
 internal static class NotificationSubjects
 {
-    // The account key of AuthenticationRules.SubjectKey: lowercase hex SHA-256
-    // of the authority, a 0x00 byte and the "D" text of the user id. The
-    // eraser derives the same key.
-    public static string Key(AuthenticationSubject subject)
-    {
-        if (!IsSubject(subject))
-        {
-            throw new ArgumentException("Invalid subject.", nameof(subject));
-        }
-        return Convert.ToHexStringLower(
-            SHA256.HashData(
-                Encoding.UTF8.GetBytes(
-                    subject.Authority + "\0" + subject.UserId.ToString("D")
-                )
-            )
-        );
-    }
+    // The account key of AuthenticationRules.SubjectKey; the eraser and the
+    // notification hub derive the same key.
+    public static string Key(AuthenticationSubject subject) =>
+        InboxRealtimeGroups.SubjectKey(subject);
 
     public static bool IsSubject(AuthenticationSubject? subject) =>
-        subject is not null
-        && subject.UserId != Guid.Empty
-        && !string.IsNullOrWhiteSpace(subject.Authority)
-        && subject.Authority.Length <= 128
-        && !subject.Authority.Any(char.IsControl);
+        NotificationKeys.IsSubject(subject);
 }
 
 // Catalog snapshots per (authority, app, tenant, locale). A fresh entry is
