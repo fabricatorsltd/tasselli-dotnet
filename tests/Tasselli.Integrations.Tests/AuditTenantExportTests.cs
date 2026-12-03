@@ -12,6 +12,13 @@ namespace Tasselli.Integrations.Tests;
 
 public sealed class AuditTenantExportTests
 {
+    private const string GoldenInspectionHash =
+        "9a31cd7bb4e7c9c881019a8d62a1a46f522393297aad961379bb1017bfa737f0";
+
+    private const string GoldenInspectionJson = """
+        {"id":"0192f1d2-3c4b-7a00-8000-000000000001","chainId":"Access:default","occurredUtcTicks":638000000000000000,"authorityHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","accountKey":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","eventCode":"Audit.Exported","actorKey":"auditor-1","sessionId":null,"commitment":null,"inspection":{"chainId":"Records:default","fromSequence":1,"toSequence":9,"format":"JsonLines","includesProtectedValues":true,"performedByKey":"auditor-1","onBehalfOfKey":null},"contentHash":"9a31cd7bb4e7c9c881019a8d62a1a46f522393297aad961379bb1017bfa737f0"}
+        """;
+
     [Fact]
     public Task ExportAndVerifyReachTenantDatabasesWithoutAContextFactory() =>
         ReachTenantDatabasesAsync(false);
@@ -62,6 +69,16 @@ public sealed class AuditTenantExportTests
     [PostgresFact, Trait("Category", "Postgres")]
     public Task PostgresInspectionRecorderAcceptsRevealViewAndRetireEvents() =>
         RecordNewInspectionCodesAsync(true);
+
+    [Fact]
+    public void AnInspectionWithoutADatabaseHashesAsBefore()
+    {
+        AccessAuditContent content = InspectionContent(null);
+        string hash = content.ComputeHash();
+        // Pinned before the database field existed (0.31.0 encoding).
+        Assert.Equal(GoldenInspectionHash, hash);
+        Assert.Equal(GoldenInspectionJson, content.ToJson(hash).GetRawText());
+    }
 
     /// <summary>Writes count batches into partition as a service actor.</summary>
     internal static async Task AddEntriesAsync(
@@ -352,6 +369,30 @@ public sealed class AuditTenantExportTests
             await db.Set<AuthenticationAuditInspectionRecord>().CountAsync()
         );
     }
+
+    private static AccessAuditContent InspectionContent(short? database) =>
+        new(
+            Guid.Parse("0192f1d2-3c4b-7a00-8000-000000000001"),
+            "Access:default",
+            638_000_000_000_000_000,
+            new string('a', 64),
+            new string('b', 64),
+            AuditInspection.Exported,
+            "auditor-1",
+            null,
+            null
+        )
+        {
+            Inspection = new AccessInspectionDetails(
+                "Records:default",
+                1,
+                9,
+                "JsonLines",
+                true,
+                "auditor-1",
+                null
+            ),
+        };
 
     private sealed class CollectingRecorder : IAuditInspectionRecorder
     {
