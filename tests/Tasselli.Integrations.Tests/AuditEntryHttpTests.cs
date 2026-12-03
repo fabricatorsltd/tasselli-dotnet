@@ -3,7 +3,6 @@ using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Auditing;
@@ -82,11 +81,15 @@ public sealed partial class SessionHttpTests
         );
         Assert.Equal(
             1,
-            Assert.Single(rest.GetProperty("items").EnumerateArray())
+            Assert
+                .Single(rest.GetProperty("items").EnumerateArray())
                 .GetProperty("sequence")
                 .GetInt64()
         );
-        Assert.Equal(JsonValueKind.Null, rest.GetProperty("nextCursor").ValueKind);
+        Assert.Equal(
+            JsonValueKind.Null,
+            rest.GetProperty("nextCursor").ValueKind
+        );
 
         string id = items[1].GetProperty("id").GetString()!;
         JsonElement single = await JsonOfAsync(
@@ -110,20 +113,41 @@ public sealed partial class SessionHttpTests
             )[]
             {
                 // The access port answers null: unknown, not forbidden.
-                ("/audit/records/entries?partition=nobody", HttpStatusCode.NotFound),
+                (
+                    "/audit/records/entries?partition=nobody",
+                    HttpStatusCode.NotFound
+                ),
                 (
                     "/audit/records/entries/" + id + "?partition=nobody",
                     HttpStatusCode.NotFound
                 ),
                 ("/audit-noread" + EntryList, HttpStatusCode.Forbidden),
-                ("/audit/records/entries?partition=Default", HttpStatusCode.BadRequest),
+                (
+                    "/audit/records/entries?partition=Default",
+                    HttpStatusCode.BadRequest
+                ),
                 ("/audit" + EntryList + "&limit=0", HttpStatusCode.BadRequest),
-                ("/audit" + EntryList + "&limit=101", HttpStatusCode.BadRequest),
-                ("/audit" + EntryList + "&order=random", HttpStatusCode.BadRequest),
+                (
+                    "/audit" + EntryList + "&limit=101",
+                    HttpStatusCode.BadRequest
+                ),
+                (
+                    "/audit" + EntryList + "&order=random",
+                    HttpStatusCode.BadRequest
+                ),
                 ("/audit" + EntryList + "&action=1", HttpStatusCode.BadRequest),
-                ("/audit" + EntryList + "&cursor=abc", HttpStatusCode.BadRequest),
-                ("/audit" + EntryList + "&entityKey=x", HttpStatusCode.BadRequest),
-                ("/audit" + EntryList + "&limit=1&limit=2", HttpStatusCode.BadRequest),
+                (
+                    "/audit" + EntryList + "&cursor=abc",
+                    HttpStatusCode.BadRequest
+                ),
+                (
+                    "/audit" + EntryList + "&entityKey=x",
+                    HttpStatusCode.BadRequest
+                ),
+                (
+                    "/audit" + EntryList + "&limit=1&limit=2",
+                    HttpStatusCode.BadRequest
+                ),
             }
         )
         {
@@ -157,7 +181,11 @@ public sealed partial class SessionHttpTests
 
         await StatusAsync(caller, "/audit" + EntryList, HttpStatusCode.OK);
         Assert.Equal(0, await chain.CountAsync(AuditInspection.Viewed));
-        await StatusAsync(caller, "/audit-viewed" + EntryList, HttpStatusCode.OK);
+        await StatusAsync(
+            caller,
+            "/audit-viewed" + EntryList,
+            HttpStatusCode.OK
+        );
         Assert.Equal(1, await chain.CountAsync(AuditInspection.Viewed));
         await using AccessChainContext db = chain.CreateDbContext();
         AuthenticationAuditInspectionRecord viewed =
@@ -223,7 +251,9 @@ public sealed partial class SessionHttpTests
             note.GetProperty("revealed").GetProperty("new").GetString()
         );
         Assert.False(note.TryGetProperty("new", out _));
-        Assert.False(Field(items[0], "Secret").TryGetProperty("revealed", out _));
+        Assert.False(
+            Field(items[0], "Secret").TryGetProperty("revealed", out _)
+        );
         Assert.Equal(1, await chain.CountAsync(AuditInspection.Revealed));
         await using (AccessChainContext db = chain.CreateDbContext())
         {
@@ -240,7 +270,10 @@ public sealed partial class SessionHttpTests
             );
             Assert.Equal(71, revealed.Format!.Length);
             Assert.True(revealed.IncludesProtectedValues);
-            Assert.Equal((1L, 3L), (revealed.FromSequence, revealed.ToSequence));
+            Assert.Equal(
+                (1L, 3L),
+                (revealed.FromSequence, revealed.ToSequence)
+            );
         }
 
         // A header proof serves one request.
@@ -290,7 +323,10 @@ public sealed partial class SessionHttpTests
                     "/audit/records/entries/reveal?partition=nobody",
                     HttpStatusCode.NotFound
                 ),
-                ("/audit" + EntryReveal + "&limit=21", HttpStatusCode.BadRequest),
+                (
+                    "/audit" + EntryReveal + "&limit=21",
+                    HttpStatusCode.BadRequest
+                ),
             }
         )
         {
@@ -343,6 +379,33 @@ public sealed partial class SessionHttpTests
         );
         Assert.Equal(2, await chain.CountAsync(AuditInspection.Revealed));
 
+        // A value the protector refuses is reported, the others still shown.
+        await using (AuditTestContext context = records.CreateDbContext())
+        {
+            context.Add(
+                AuditEntryReaderTests.Row(
+                    "Records:other",
+                    "batch",
+                    AuditFixture.Start.UtcTicks,
+                    """[{"name":"Name","new":"X"},{"name":"Note","capture":"protected","new":"not-a-cipher"}]"""
+                )
+            );
+            await context.SaveChangesAsync();
+        }
+        JsonElement broken = (
+            await JsonOfAsync(
+                await caller.SendAsync(
+                    "/audit/records/entries/reveal?partition=other"
+                )
+            )
+        ).GetProperty("items")[0];
+        Assert.Equal(
+            "unavailable",
+            Field(broken, "Note").GetProperty("revealError").GetString()
+        );
+        Assert.Equal("X", Field(broken, "Name").GetProperty("new").GetString());
+        Assert.Equal(3, await chain.CountAsync(AuditInspection.Revealed));
+
         // The window closes.
         host.State.Base.Clock.Advance(TimeSpan.FromMinutes(6));
         await caller.RefreshAsync();
@@ -353,7 +416,7 @@ public sealed partial class SessionHttpTests
                 HttpStatusCode.Unauthorized
             )
         );
-        Assert.Equal(2, await chain.CountAsync(AuditInspection.Revealed));
+        Assert.Equal(3, await chain.CountAsync(AuditInspection.Revealed));
     }
 
     [Fact]
@@ -381,7 +444,9 @@ public sealed partial class SessionHttpTests
             );
             Assert.Equal(HttpStatusCode.Conflict, status);
             Assert.Equal(
-                prefix == "/audit" ? "tasselli.step-up" : "tasselli.audit-reveal",
+                prefix == "/audit"
+                    ? "tasselli.step-up"
+                    : "tasselli.audit-reveal",
                 action
             );
         }
@@ -397,21 +462,16 @@ public sealed partial class SessionHttpTests
         var order = new OrderRecorder();
         await using (var host = new HttpFixture())
         {
-            await StartEntriesAsync(
-                host,
-                records,
-                chain,
-                more: services =>
+            await StartEntriesAsync(host, records, chain, more: services =>
+            {
+                services.AddHttpContextAccessor();
+                services.AddSingleton<IAuditInspectionRecorder>(provider =>
                 {
-                    services.AddHttpContextAccessor();
-                    services.AddSingleton<IAuditInspectionRecorder>(provider =>
-                    {
-                        order.Http =
-                            provider.GetRequiredService<IHttpContextAccessor>();
-                        return order;
-                    });
-                }
-            );
+                    order.Http =
+                        provider.GetRequiredService<IHttpContextAccessor>();
+                    return order;
+                });
+            });
             (Caller caller, string secret) = await MultiFactorCallerAsync(host);
             await StatusAsync(
                 caller,
@@ -443,7 +503,11 @@ public sealed partial class SessionHttpTests
             );
             Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
             string body = await failed.Content.ReadAsStringAsync();
-            Assert.Contains("Audit.RecordUnavailable", body, StringComparison.Ordinal);
+            Assert.Contains(
+                "Audit.RecordUnavailable",
+                body,
+                StringComparison.Ordinal
+            );
             Assert.DoesNotContain("note", body, StringComparison.Ordinal);
             Assert.DoesNotContain("B-", body, StringComparison.Ordinal);
 
@@ -531,7 +595,10 @@ public sealed partial class SessionHttpTests
                 ),
                 (options => options.RequireStepUp = _ => { }, "MultiFactor"),
                 (options => options.RequireStepUp = null, "RequireStepUp"),
-                (options => options.RevealRateLimitPolicy = "", "rate limiting"),
+                (
+                    options => options.RevealRateLimitPolicy = "",
+                    "rate limiting"
+                ),
                 (options => options.RevealPermission = " ", "permissions"),
             }
         )
@@ -559,9 +626,14 @@ public sealed partial class SessionHttpTests
         WebApplication bare = EntryMappingApp(access: false);
         Assert.Contains(
             "IAuditReadAccess",
-            Assert.Throws<InvalidOperationException>(() =>
+            Assert
+                .Throws<InvalidOperationException>(() =>
                     bare.MapTasselliAuditEntries(options =>
-                        EntryOptions(options, "test.secret.read", "audit-reveal")
+                        EntryOptions(
+                            options,
+                            "test.secret.read",
+                            "audit-reveal"
+                        )
                     )
                 )
                 .Message,
@@ -576,49 +648,48 @@ public sealed partial class SessionHttpTests
         await using var chain = AccessChainFixture.WithContext();
         await chain.InitializeAsync();
         await using var host = new HttpFixture();
-        await StartEntriesAsync(
-            host,
-            records,
-            chain,
-            map: app =>
-            {
-                IEndpointConventionBuilder lowered =
-                    app.MapTasselliAuditEntries(options =>
-                        EntryOptions(
-                            options,
-                            "test.secret.read",
-                            "audit-reveal",
-                            "/audit-lowered"
-                        )
-                    );
-                lowered.Finally(endpoint =>
-                {
-                    foreach (
-                        object item in endpoint
-                            .Metadata.OfType<IAssuranceRequirementMetadata>()
-                            .ToList()
+        await StartEntriesAsync(host, records, chain, map: app =>
+        {
+            IEndpointConventionBuilder lowered = app.MapTasselliAuditEntries(
+                options =>
+                    EntryOptions(
+                        options,
+                        "test.secret.read",
+                        "audit-reveal",
+                        "/audit-lowered"
                     )
-                    {
-                        endpoint.Metadata.Remove(item);
-                    }
-                    endpoint.Metadata.Add(
-                        new WeakRequirement(
-                            new(
-                                AuthenticationAssurance.Primary,
-                                TimeSpan.FromMinutes(5)
-                            )
+            );
+            lowered.Finally(endpoint =>
+            {
+                foreach (
+                    object item in endpoint
+                        .Metadata.OfType<IAssuranceRequirementMetadata>()
+                        .ToList()
+                )
+                {
+                    endpoint.Metadata.Remove(item);
+                }
+                endpoint.Metadata.Add(
+                    new WeakRequirement(
+                        new(
+                            AuthenticationAssurance.Primary,
+                            TimeSpan.FromMinutes(5)
                         )
-                    );
-                });
-            }
-        );
+                    )
+                );
+            });
+        });
         Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
         InvalidOperationException error =
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 caller.SendAsync("/audit-lowered" + EntryReveal)
             );
         Assert.Contains("MultiFactor", error.Message, StringComparison.Ordinal);
-        await StatusAsync(caller, "/audit-lowered" + EntryList, HttpStatusCode.OK);
+        await StatusAsync(
+            caller,
+            "/audit-lowered" + EntryList,
+            HttpStatusCode.OK
+        );
         Assert.Equal(0, await chain.CountAsync(AuditInspection.Revealed));
     }
 
@@ -765,14 +836,49 @@ public sealed partial class SessionHttpTests
         {
             app.UseRateLimiter();
             foreach (
-                (string prefix, string read, string reveal, string limit) in new[]
+                (
+                    string prefix,
+                    string read,
+                    string reveal,
+                    string limit
+                ) in new[]
                 {
-                    ("/audit", "test.secret.read", "test.secret.read", "audit-reveal"),
-                    ("/audit-denied", "test.secret.read", "test.secret.denied", "audit-reveal"),
-                    ("/audit-noread", "test.secret.denied", "test.secret.read", "audit-reveal"),
-                    ("/audit-once", "test.secret.read", "test.secret.read", "audit-reveal-once"),
-                    ("/audit-viewed", "test.secret.read", "test.secret.read", "audit-reveal"),
-                    ("/audit-lenient", "test.secret.read", "test.secret.read", "audit-reveal"),
+                    (
+                        "/audit",
+                        "test.secret.read",
+                        "test.secret.read",
+                        "audit-reveal"
+                    ),
+                    (
+                        "/audit-denied",
+                        "test.secret.read",
+                        "test.secret.denied",
+                        "audit-reveal"
+                    ),
+                    (
+                        "/audit-noread",
+                        "test.secret.denied",
+                        "test.secret.read",
+                        "audit-reveal"
+                    ),
+                    (
+                        "/audit-once",
+                        "test.secret.read",
+                        "test.secret.read",
+                        "audit-reveal-once"
+                    ),
+                    (
+                        "/audit-viewed",
+                        "test.secret.read",
+                        "test.secret.read",
+                        "audit-reveal"
+                    ),
+                    (
+                        "/audit-lenient",
+                        "test.secret.read",
+                        "test.secret.read",
+                        "audit-reveal"
+                    ),
                 }
             )
             {
@@ -800,16 +906,14 @@ public sealed partial class SessionHttpTests
             ? StartImpersonationAsync(
                 host,
                 new Authorizer(),
-                options =>
-                    options.ElevationLifetime = TimeSpan.FromMinutes(5),
+                options => options.ElevationLifetime = TimeSpan.FromMinutes(5),
                 Services,
                 Map
             )
             : StartIdentityAsync(
                 host,
                 Admitted(host),
-                options =>
-                    options.ElevationLifetime = TimeSpan.FromMinutes(5),
+                options => options.ElevationLifetime = TimeSpan.FromMinutes(5),
                 Services,
                 map: Map
             );
@@ -834,26 +938,22 @@ public sealed partial class SessionHttpTests
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            options.AddPolicy(
-                "audit-read",
-                _ => RateLimitPartition.GetNoLimiter("read")
+            options.AddPolicy("audit-read", _ =>
+                RateLimitPartition.GetNoLimiter("read")
             );
-            options.AddPolicy(
-                "audit-reveal",
-                _ => RateLimitPartition.GetNoLimiter("reveal")
+            options.AddPolicy("audit-reveal", _ =>
+                RateLimitPartition.GetNoLimiter("reveal")
             );
-            options.AddPolicy(
-                "audit-reveal-once",
-                _ =>
-                    RateLimitPartition.GetFixedWindowLimiter(
-                        "once",
-                        _ => new FixedWindowRateLimiterOptions
-                        {
-                            PermitLimit = 1,
-                            Window = TimeSpan.FromHours(1),
-                            QueueLimit = 0,
-                        }
-                    )
+            options.AddPolicy("audit-reveal-once", _ =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    "once",
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 1,
+                        Window = TimeSpan.FromHours(1),
+                        QueueLimit = 0,
+                    }
+                )
             );
         });
     }
@@ -999,9 +1099,7 @@ public sealed partial class SessionHttpTests
             CancellationToken cancellationToken
         )
         {
-            ResponseStarted.Add(
-                Http?.HttpContext?.Response.HasStarted ?? true
-            );
+            ResponseStarted.Add(Http?.HttpContext?.Response.HasStarted ?? true);
             return ValueTask.CompletedTask;
         }
     }
