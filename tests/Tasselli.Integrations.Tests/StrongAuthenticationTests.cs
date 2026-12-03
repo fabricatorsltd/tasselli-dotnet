@@ -1087,8 +1087,10 @@ public sealed class StrongAuthenticationTests
 
     internal sealed class TestClock : TimeProvider
     {
+        // Starts at the real now: SignalR's expiry close compares the
+        // ticket expiry with the wall clock, not this provider.
         private DateTimeOffset _now = DateTimeOffset.FromUnixTimeSeconds(
-            1_800_000_000
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds()
         );
 
         public long? Timestamp { get; set; }
