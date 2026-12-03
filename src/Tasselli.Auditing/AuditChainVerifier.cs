@@ -46,6 +46,24 @@ public enum AuditVerificationIssueKind
     /// that.
     /// </summary>
     Unauthenticated = 10,
+
+    /// <summary>
+    /// The retirement that is the chain's origin does not hold: its
+    /// signature fails with the retention keys; the checkpoint at its
+    /// sequence is missing, unsigned, untrusted or disagrees with
+    /// ThroughChainHash; the times break CreatedUtcTicks(S) plus the class's
+    /// minimum retention at or before RetiredUtcTicks at or before now; no
+    /// minimum retention is known for its class; or the Audit.Retired event's
+    /// seal or receipt contradicts it.
+    /// </summary>
+    RetirementInvalid = 11,
+
+    /// <summary>
+    /// The retirement is consistent but its time is unproven: no access
+    /// chain to read the Audit.Retired seal from, or (bundles) no parsable
+    /// time-stamped receipt. Not an integrity issue, like Unauthenticated.
+    /// </summary>
+    RetirementUnattested = 12,
 }
 
 public sealed record AuditVerificationIssue(
@@ -68,6 +86,15 @@ public sealed record AuditVerificationReport(
 
     /// <summary>The first sequence whose recomputed chain diverges, or null.</summary>
     public long? FirstBreak { get; init; }
+
+    /// <summary>The ThroughSequence of the chain's origin retirement, or null.</summary>
+    public long? RetiredThrough { get; init; }
+
+    /// <summary>Seals at or below the origin still present (an interrupted retirement); not an issue.</summary>
+    public long RetirementPending { get; init; }
+
+    /// <summary>Trusted anchors below the origin; their entries are gone, so they are not checked.</summary>
+    public int AnchorsRetired { get; init; }
 }
 
 /// <summary>Optional inputs: a range, the head, and checkpoints known from outside the database.</summary>
@@ -86,6 +113,32 @@ public sealed record AuditVerificationOptions
     /// </summary>
     public ImmutableArray<AuditCheckpoint> TrustedCheckpoints { get; init; } =
     [];
+
+    /// <summary>
+    /// The retirement the chain starts after; VerifySourceAsync reads it
+    /// from the source when null. The effective start is the larger of
+    /// FromSequence and its ThroughSequence plus one.
+    /// </summary>
+    public AuditRetirement? Origin { get; init; }
+
+    /// <summary>Keys that verify retirements; never the checkpoint keys.</summary>
+    public ImmutableArray<AuditPublicKey> RetentionKeys { get; init; } = [];
+
+    /// <summary>Minimum retention per retention class ("" for partitions without one).</summary>
+    public ImmutableDictionary<
+        string,
+        TimeSpan
+    > MinimumRetention { get; init; } = [];
+
+    /// <summary>
+    /// The access chain source; from the database the seal of the origin's
+    /// Audit.Retired event attests RetiredUtcTicks. Without it the origin is
+    /// RetirementUnattested.
+    /// </summary>
+    public IAuditChainSource? AccessSource { get; init; }
+
+    /// <summary>Bundles: parses the time of the origin's anchor receipt; without it the origin is RetirementUnattested.</summary>
+    public IAuditReceiptTime? ReceiptTime { get; init; }
 }
 
 /// <summary>
@@ -95,10 +148,15 @@ public sealed record AuditVerificationOptions
 public sealed class AuditChainVerifier
 {
     private readonly ImmutableArray<IAuditContentHasher> _hashers;
+    private readonly TimeProvider _clock;
 
-    public AuditChainVerifier(IEnumerable<IAuditContentHasher> hashers)
+    public AuditChainVerifier(
+        IEnumerable<IAuditContentHasher> hashers,
+        TimeProvider? clock = null
+    )
     {
         ArgumentNullException.ThrowIfNull(hashers);
+        _clock = clock ?? TimeProvider.System;
         _hashers =
         [
             new AuditRecordContentHasher(),
@@ -119,6 +177,11 @@ public sealed class AuditChainVerifier
         options ??= new AuditVerificationOptions();
         AuditChainHead? head = options.Head
             ?? await source.ReadHeadAsync(chainId, cancellationToken);
+        AuditRetirement? origin = options.Origin
+            ?? await source.ReadOriginAsync(chainId, cancellationToken);
+        long from = origin is null
+            ? options.FromSequence
+            : Math.Max(options.FromSequence, origin.ThroughSequence + 1);
         var checkpoints = new List<AuditCheckpoint>();
         await foreach (
             AuditCheckpoint checkpoint in source.ReadCheckpointsAsync(
@@ -133,7 +196,7 @@ public sealed class AuditChainVerifier
             chainId,
             source.ReadSealedAsync(
                 chainId,
-                options.FromSequence,
+                from,
                 options.ToSequence ?? long.MaxValue,
                 cancellationToken
             ),
@@ -142,9 +205,31 @@ public sealed class AuditChainVerifier
             options with
             {
                 Head = head,
+                Origin = origin,
+                FromSequence = from,
             },
             cancellationToken
         );
+        if (origin is not null)
+        {
+            report = report with
+            {
+                RetirementPending = await source.CountSealedAsync(
+                    chainId,
+                    origin.ThroughSequence,
+                    cancellationToken
+                ),
+            };
+            AuditVerificationIssue? attestation = await AttestAsync(
+                origin,
+                options.AccessSource,
+                cancellationToken
+            );
+            if (attestation is not null)
+            {
+                report = Failed(report, attestation);
+            }
+        }
         return Authenticated(report, trusted: true);
     }
 
@@ -158,10 +243,30 @@ public sealed class AuditChainVerifier
     /// manifest's range), are Truncated. A bundle without entries is never
     /// valid.
     /// </summary>
-    public async Task<AuditVerificationReport> VerifyBundleAsync(
+    public Task<AuditVerificationReport> VerifyBundleAsync(
         Stream bundle,
         IReadOnlyList<AuditPublicKey>? trustedKeys = null,
         ImmutableArray<AuditCheckpoint> trustedCheckpoints = default,
+        CancellationToken cancellationToken = default
+    ) =>
+        VerifyBundleAsync(
+            bundle,
+            trustedKeys,
+            trustedCheckpoints,
+            null,
+            cancellationToken
+        );
+
+    /// <summary>
+    /// As VerifyBundleAsync, with the retention keys, minimum retention and
+    /// receipt parser that a bundle whose manifest carries an origin needs;
+    /// the range, head and checkpoints still come from the bundle.
+    /// </summary>
+    public async Task<AuditVerificationReport> VerifyBundleAsync(
+        Stream bundle,
+        IReadOnlyList<AuditPublicKey>? trustedKeys,
+        ImmutableArray<AuditCheckpoint> trustedCheckpoints,
+        AuditVerificationOptions? options,
         CancellationToken cancellationToken = default
     )
     {
@@ -206,21 +311,60 @@ public sealed class AuditChainVerifier
                 "No content hasher for the bundle's stream."
             );
         bundle.Position = start;
+        options ??= new AuditVerificationOptions();
+        AuditRetirement? origin = manifest.Origin;
         AuditVerificationReport report = await VerifyAsync(
             manifest.ChainId,
             BundleItemsAsync(bundle, hasher, cancellationToken),
             checkpoints,
             trustedKeys ?? manifest.PublicKeys,
-            new AuditVerificationOptions
+            options with
             {
-                FromSequence = manifest.FromSequence,
+                FromSequence = origin is null
+                    ? manifest.FromSequence
+                    : Math.Max(
+                        manifest.FromSequence,
+                        origin.ThroughSequence + 1
+                    ),
                 ToSequence = manifest.ToSequence,
+                Head = null,
+                Origin = origin,
+                AccessSource = null,
                 TrustedCheckpoints = trustedCheckpoints.IsDefault
                     ? []
                     : trustedCheckpoints,
             },
             cancellationToken
         );
+        // The seal of the Audit.Retired event is a plain bundle field that
+        // whoever prepares the bundle could choose: only a time-stamped
+        // receipt attests the retirement time here.
+        if (origin is not null)
+        {
+            DateTimeOffset? receipt = options.ReceiptTime?.ReceiptTime(origin);
+            if (receipt is null)
+            {
+                report = report with
+                {
+                    Issues = report.Issues.Add(
+                        new(
+                            AuditVerificationIssueKind.RetirementUnattested,
+                            origin.ThroughSequence
+                        )
+                    ),
+                };
+            }
+            else if (receipt.Value.UtcTicks < origin.RetiredUtcTicks)
+            {
+                report = Failed(
+                    report,
+                    new(
+                        AuditVerificationIssueKind.RetirementInvalid,
+                        origin.ThroughSequence
+                    )
+                );
+            }
+        }
         // The manifest is unsigned, but entries short of the range it
         // declares are missing entries whoever wrote it.
         long declared = manifest.ToSequence;
@@ -238,10 +382,13 @@ public sealed class AuditChainVerifier
             );
         }
         // Manifest keys travel with the bundle, so they prove nothing, and a
-        // bundle without entries has nothing a signature could cover.
+        // bundle without entries has nothing a signature could cover, unless
+        // it is the origin of a fully retired chain.
         return
             trustedKeys is not null
-            && report.LastSequence >= report.FromSequence
+            && (
+                report.LastSequence >= report.FromSequence || origin is not null
+            )
             && report.UnsignedTail == 0
             && report.CheckpointsVerified > 0
             ? report
@@ -274,6 +421,25 @@ public sealed class AuditChainVerifier
         long from = Math.Max(1, options.FromSequence);
         long to = options.ToSequence ?? long.MaxValue;
         bool openEnded = options.ToSequence is null;
+        AuditRetirement? origin = options.Origin;
+        int anchorsRetired = 0;
+        if (origin is not null)
+        {
+            from = Math.Max(from, origin.ThroughSequence + 1);
+            anchorsRetired = options.TrustedCheckpoints.Count(item =>
+                item.ChainId == chainId
+                && item.Sequence < origin.ThroughSequence
+            );
+            if (!OriginHolds(origin, chainId, checkpoints, keys, options))
+            {
+                issues.Add(
+                    new(
+                        AuditVerificationIssueKind.RetirementInvalid,
+                        origin.ThroughSequence
+                    )
+                );
+            }
+        }
 
         // Every checkpoint is checked once: signature now, chain hash when the
         // walk reaches its sequence.
@@ -317,22 +483,60 @@ public sealed class AuditChainVerifier
         }
 
         // A range starting after 1 trusts a signed checkpoint at from - 1, or
-        // else the first seal's PreviousHash.
+        // else the first seal's PreviousHash. A retired chain starts from the
+        // origin's signed ThroughChainHash, which the checkpoint at its
+        // sequence must equal.
+        if (
+            origin is not null
+            && from == origin.ThroughSequence + 1
+            && signed.TryGetValue(
+                origin.ThroughSequence,
+                out List<AuditCheckpoint>? atOrigin
+            )
+            && atOrigin.Any(item => item.ChainHash != origin.ThroughChainHash)
+            && !issues.Contains(
+                new(
+                    AuditVerificationIssueKind.RetirementInvalid,
+                    origin.ThroughSequence
+                )
+            )
+        )
+        {
+            issues.Add(
+                new(
+                    AuditVerificationIssueKind.RetirementInvalid,
+                    origin.ThroughSequence
+                )
+            );
+        }
         string? strict =
             from == 1 ? AuditHashes.Genesis(chainId)
-            : signed.TryGetValue(from - 1, out List<AuditCheckpoint>? origin)
-                ? origin[0].ChainHash
+            : origin is not null && from == origin.ThroughSequence + 1
+                ? origin.ThroughChainHash
+            : signed.TryGetValue(from - 1, out List<AuditCheckpoint>? start)
+                ? start[0].ChainHash
             : null;
         string? linked = strict;
         long expected = from;
         long checkedCount = 0;
         long? firstBreak = null;
         long lastValidCheckpoint = signed.ContainsKey(from - 1) ? from - 1 : 0;
+        long pending = 0;
         await foreach (
             AuditChainItem item in items.WithCancellation(cancellationToken)
         )
         {
             AuditSeal seal = item.Seal;
+            // Rows an interrupted retirement left are not evidence any more.
+            if (
+                origin is not null
+                && seal.ChainId == chainId
+                && seal.Sequence <= origin.ThroughSequence
+            )
+            {
+                pending++;
+                continue;
+            }
             if (seal.Sequence < expected || seal.ChainId != chainId)
             {
                 issues.Add(
@@ -520,6 +724,37 @@ public sealed class AuditChainVerifier
         {
             issues.Add(new(AuditVerificationIssueKind.Truncated, sequence));
         }
+        if (
+            origin is not null
+            && options.Head is { } retiredHead
+            && retiredHead.ChainId == chainId
+        )
+        {
+            // A head behind the origin contradicts it; a fully retired chain
+            // ends at the origin, whose hash the head must still carry.
+            if (retiredHead.Sequence < origin.ThroughSequence)
+            {
+                issues.Add(
+                    new(
+                        AuditVerificationIssueKind.RetirementInvalid,
+                        retiredHead.Sequence
+                    )
+                );
+            }
+            else if (
+                retiredHead.Sequence == origin.ThroughSequence
+                && last < from
+                && retiredHead.ChainHash != origin.ThroughChainHash
+            )
+            {
+                issues.Add(
+                    new(
+                        AuditVerificationIssueKind.HeadMismatch,
+                        retiredHead.Sequence
+                    )
+                );
+            }
+        }
         if (openEnded && options.Head is { } head && head.ChainId == chainId)
         {
             if (head.Sequence > last)
@@ -550,6 +785,9 @@ public sealed class AuditChainVerifier
         )
         {
             FirstBreak = firstBreak,
+            RetiredThrough = origin?.ThroughSequence,
+            RetirementPending = pending,
+            AnchorsRetired = anchorsRetired,
         };
         if (!report.IsValid)
         {
@@ -614,8 +852,130 @@ public sealed class AuditChainVerifier
         );
     }
 
+    /// <summary>
+    /// Checks the origin against the database: the seal of its Audit.Retired
+    /// event, read through the access chain, must carry RetiredUtcTicks and
+    /// the event must name this chain, its sequence and the retire format.
+    /// Null when it holds.
+    /// </summary>
+    internal static async Task<AuditVerificationIssue?> AttestAsync(
+        AuditRetirement origin,
+        IAuditChainSource? access,
+        CancellationToken cancellationToken
+    )
+    {
+        if (access is null)
+        {
+            return new(
+                AuditVerificationIssueKind.RetirementUnattested,
+                origin.ThroughSequence
+            );
+        }
+        AuditChainItem? item = await access.FindSealAsync(
+            origin.AccessEventId,
+            cancellationToken
+        );
+        return item is not null && Attests(item, origin)
+            ? null
+            : new(
+                AuditVerificationIssueKind.RetirementInvalid,
+                origin.ThroughSequence
+            );
+    }
+
+    internal static bool Attests(AuditChainItem item, AuditRetirement origin)
+    {
+        if (
+            item.Seal.SealedUtcTicks != origin.RetiredUtcTicks
+            || item.Seal.EntryId != origin.AccessEventId
+            || item.RecomputedContentHash is null
+            || item.RecomputedContentHash != item.Seal.ContentHash
+            || item.Content is not { } content
+            || !AuditChains.TryParse(
+                item.Seal.ChainId,
+                out AuditStream stream,
+                out string accessPartition
+            )
+            || stream != AuditStream.Access
+            || !AuditChains.TryParse(
+                origin.ChainId,
+                out _,
+                out string partition
+            )
+            || accessPartition != partition
+        )
+        {
+            return false;
+        }
+        try
+        {
+            var retired = AccessAuditContent.FromJson(content);
+            return retired.Id == origin.AccessEventId
+                && retired.EventCode == AuditInspection.Retired
+                && retired.Inspection is { } details
+                && details.ChainId == origin.ChainId
+                && details.ToSequence == origin.ThroughSequence
+                && details.Format == AuditRetirements.Format;
+        }
+        catch (Exception error)
+            when (error
+                    is KeyNotFoundException
+                        or FormatException
+                        or InvalidOperationException
+            )
+        {
+            return false;
+        }
+    }
+
     internal static string Encode(byte[] signature) =>
         Base64Url.EncodeToString(signature);
+
+    // Signature with the retention keys, the signed checkpoint at the
+    // origin, and the class's minimum retention between its signed time and
+    // the attested retirement time, which is not in the future.
+    private bool OriginHolds(
+        AuditRetirement origin,
+        string chainId,
+        IReadOnlyList<AuditCheckpoint> checkpoints,
+        IReadOnlyList<AuditPublicKey> keys,
+        AuditVerificationOptions options
+    )
+    {
+        if (
+            origin.ChainId != chainId
+            || !AuditRetirements.SignatureValid(origin, options.RetentionKeys)
+            || AuditRetirements.RetentionClass(chainId)
+                is not { } retentionClass
+            || !options.MinimumRetention.TryGetValue(
+                retentionClass,
+                out TimeSpan minimum
+            )
+            || minimum < TimeSpan.Zero
+            || origin.RetiredUtcTicks > _clock.GetUtcNow().UtcTicks
+            || origin.CheckpointCreatedUtcTicks
+                > origin.RetiredUtcTicks - minimum.Ticks
+        )
+        {
+            return false;
+        }
+        AuditCheckpoint[] atOrigin =
+        [
+            .. checkpoints
+                .Concat(options.TrustedCheckpoints)
+                .Where(item =>
+                    item.ChainId == chainId
+                    && item.Sequence == origin.ThroughSequence
+                ),
+        ];
+        return atOrigin.Any(item =>
+                item.Id == origin.CheckpointId
+                && item.CreatedUtcTicks == origin.CheckpointCreatedUtcTicks
+                && item.ChainHash == origin.ThroughChainHash
+                && SignatureValid(item, keys)
+            )
+            && atOrigin.All(item => item.ChainHash == origin.ThroughChainHash);
+    }
 
     private static AuditVerificationReport Failed(
         AuditVerificationReport report,

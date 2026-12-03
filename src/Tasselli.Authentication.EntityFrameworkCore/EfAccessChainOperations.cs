@@ -75,6 +75,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     /// key is the account; any other performer is kept as ActorKey when it
     /// fits that column. The inspection row keeps performer and on-behalf-of
     /// as given (at most 128 characters), so who inspected is never lost.
+    /// The event takes the inspection's EventId when one is given.
     /// </summary>
     internal Task RecordInspectionAsync(
         AuditInspection inspection,
@@ -132,6 +133,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     _clock.GetUtcNow(),
                     actor
                 );
+                // Retention names the event so it can wait for its seal.
+                if (inspection.EventId is { } eventId)
+                {
+                    audit.Id = eventId;
+                }
                 AccessInspectionDetails? details = InspectionMapped(context)
                     ? new(
                         inspection.ChainId,

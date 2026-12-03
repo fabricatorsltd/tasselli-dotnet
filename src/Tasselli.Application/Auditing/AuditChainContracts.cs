@@ -55,6 +55,35 @@ public sealed record AuditCheckpoint(
 }
 
 /// <summary>
+/// The signed origin of a chain whose positions up to ThroughSequence were
+/// retired through the checkpoint CheckpointId at that sequence.
+/// RetiredUtcTicks is the access sealer's seal time of the Audit.Retired
+/// event AccessEventId. Signature is base64url (no padding) over the
+/// canonical retirement encoding, made with a retention key, never a
+/// checkpoint key. EntriesRetired is informative and not signed.
+/// </summary>
+public sealed record AuditRetirement(
+    Guid Id,
+    string ChainId,
+    long ThroughSequence,
+    string ThroughChainHash,
+    Guid CheckpointId,
+    long CheckpointCreatedUtcTicks,
+    long RetiredUtcTicks,
+    Guid AccessEventId,
+    long EntriesRetired,
+    string KeyId,
+    string Algorithm,
+    string Signature
+)
+{
+    /// <summary>Receipt of the external anchor, written once after the row.</summary>
+    public string? ExternalReceipt { get; init; }
+
+    public override string ToString() => "[audit retirement]";
+}
+
+/// <summary>
 /// A sealed position with its entry. The entry fields are null when the entry
 /// row is missing. Content carries the hashed columns, named as in the export,
 /// so a bundle can be verified without the database.
@@ -169,6 +198,25 @@ public interface IAuditChainSource
         long toUtcTicks,
         CancellationToken cancellationToken
     );
+
+    /// <summary>The latest retirement of the chain, its origin; null when none.</summary>
+    Task<AuditRetirement?> ReadOriginAsync(
+        string chainId,
+        CancellationToken cancellationToken
+    ) => Task.FromResult<AuditRetirement?>(null);
+
+    /// <summary>The sealed position of one entry with its content; null when it is not sealed.</summary>
+    Task<AuditChainItem?> FindSealAsync(
+        Guid entryId,
+        CancellationToken cancellationToken
+    ) => Task.FromResult<AuditChainItem?>(null);
+
+    /// <summary>Seals at or below toSequence; after a retirement, the rows an interrupted run left.</summary>
+    Task<long> CountSealedAsync(
+        string chainId,
+        long toSequence,
+        CancellationToken cancellationToken
+    ) => Task.FromResult(0L);
 }
 
 /// <summary>
@@ -188,7 +236,13 @@ public sealed record AuditInspection(
     public const string Viewed = "Audit.Viewed";
     public const string Retired = "Audit.Retired";
 
-    /// <summary>"JsonLines" or "Csv" for exports.</summary>
+    /// <summary>
+    /// The id the recorded event gets; null lets the recorder choose one.
+    /// Retention sets it to find the event's seal afterwards.
+    /// </summary>
+    public Guid? EventId { get; init; }
+
+    /// <summary>"JsonLines" or "Csv" for exports, "retire" for retirements.</summary>
     public string? Format { get; init; }
 
     public bool IncludesProtectedValues { get; init; }

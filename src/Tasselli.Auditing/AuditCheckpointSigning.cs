@@ -25,6 +25,21 @@ public sealed class AuditVerificationKeys
 {
     public ImmutableArray<AuditPublicKey> Keys { get; }
 
+    /// <summary>
+    /// Keys that verify retirements only; a checkpoint key never verifies a
+    /// retirement and a retention key never verifies a checkpoint.
+    /// </summary>
+    public ImmutableArray<AuditPublicKey> RetentionKeys { get; init; } = [];
+
+    /// <summary>
+    /// Minimum retention per retention class ("" for partitions without
+    /// one); a retirement of a class without a value is RetirementInvalid.
+    /// </summary>
+    public ImmutableDictionary<
+        string,
+        TimeSpan
+    > MinimumRetention { get; init; } = [];
+
     public AuditVerificationKeys(
         IEnumerable<AuditPublicKey> configured,
         IAuditCheckpointSigner? signer = null
@@ -94,6 +109,16 @@ public interface IAuditCheckpointAnchor
         short databaseIndex,
         CancellationToken cancellationToken
     ) => AnchorAsync(checkpoint, cancellationToken);
+
+    /// <summary>
+    /// The receipt of a retirement, stored once on its row (max 16384), or
+    /// null. A time-stamping receipt is the only proof of RetiredUtcTicks
+    /// inside an export bundle.
+    /// </summary>
+    ValueTask<string?> AnchorRetirementAsync(
+        AuditRetirement retirement,
+        CancellationToken cancellationToken
+    ) => ValueTask.FromResult<string?>(null);
 }
 
 public sealed record AuditSigningKey(string KeyId, string PrivateKeyPem)

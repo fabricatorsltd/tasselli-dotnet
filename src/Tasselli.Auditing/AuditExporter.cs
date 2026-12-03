@@ -150,12 +150,28 @@ public sealed class AuditExporter(
             request.ChainId,
             cancellationToken
         );
+        // A retired chain starts after its origin; the bundle carries the
+        // retirement and the checkpoint at its sequence.
+        AuditRetirement? origin = await source.ReadOriginAsync(
+            request.ChainId,
+            cancellationToken
+        );
         (long from, long to) = await RangeAsync(
             source,
             request,
             head,
             cancellationToken
         );
+        if (origin is not null)
+        {
+            from = Math.Max(from, origin.ThroughSequence + 1);
+            // A range that starts later is a partial export like any other:
+            // the checkpoint before it is its start.
+            if (from != origin.ThroughSequence + 1)
+            {
+                origin = null;
+            }
+        }
         var inspection = new AuditInspection(
             AuditInspection.Exported,
             request.ChainId,
@@ -192,6 +208,7 @@ public sealed class AuditExporter(
                     stream,
                     partition,
                     head,
+                    origin,
                     from,
                     to,
                     cancellationToken
@@ -229,6 +246,7 @@ public sealed class AuditExporter(
         AuditStream stream,
         string partition,
         AuditChainHead? head,
+        AuditRetirement? origin,
         long from,
         long to,
         CancellationToken cancellationToken
@@ -302,6 +320,11 @@ public sealed class AuditExporter(
         writer.WriteNumber("headSequence", head?.Sequence ?? 0);
         writer.WriteString("headChainHash", head?.ChainHash);
         writer.WriteNumber("checkpoints", checkpoints);
+        if (origin is not null)
+        {
+            writer.WritePropertyName("origin");
+            AuditBundleFormat.WriteRetirement(writer, origin);
+        }
         writer.WriteStartArray("publicKeys");
         foreach (AuditPublicKey key in keys?.Keys ?? signer?.PublicKeys ?? [])
         {

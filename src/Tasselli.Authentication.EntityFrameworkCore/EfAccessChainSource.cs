@@ -559,6 +559,45 @@ public sealed class EfAccessChainSource<TContext>(
         }
     }
 
+    /// <summary>The sealed position of one access event with its content; null when it is not sealed.</summary>
+    public async Task<AuditChainItem?> FindSealAsync(
+        Guid entryId,
+        CancellationToken cancellationToken
+    )
+    {
+        AccessSealRecord? seal;
+        await using (
+            TContext context = await factory.CreateDbContextAsync(
+                cancellationToken
+            )
+        )
+        {
+            seal = await context
+                .Set<AccessSealRecord>()
+                .AsNoTracking()
+                .FirstOrDefaultAsync(
+                    row => row.AuditId == entryId,
+                    cancellationToken
+                );
+        }
+        if (seal is null)
+        {
+            return null;
+        }
+        await foreach (
+            AuditChainItem item in ReadSealedAsync(
+                seal.ChainId,
+                seal.Sequence,
+                seal.Sequence,
+                cancellationToken
+            )
+        )
+        {
+            return item;
+        }
+        return null;
+    }
+
     public async Task<(long From, long To)?> FindSequenceRangeAsync(
         string chainId,
         long fromUtcTicks,

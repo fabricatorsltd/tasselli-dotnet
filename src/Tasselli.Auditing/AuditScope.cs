@@ -173,6 +173,15 @@ internal static class AuditMetrics
     public static readonly Counter<long> ObserverFailures =
         Telemetry.CreateCounter<long>("tasselli.audit.observer_failures");
 
+    public static readonly Counter<long> RetirementsRefused =
+        Telemetry.CreateCounter<long>(
+            "tasselli.audit.retirements_refused",
+            description: "Retention runs refused: the range did not verify, the Audit.Retired event was not sealed in time, or its seal time was too early."
+        );
+
+    public static readonly Counter<long> EntriesRetired =
+        Telemetry.CreateCounter<long>("tasselli.audit.entries_retired");
+
     public static readonly Counter<long> ForeignChains =
         Telemetry.CreateCounter<long>(
             "tasselli.audit.foreign_chains",

@@ -15,6 +15,9 @@ public sealed record AuditBundleManifest(
     ImmutableArray<AuditPublicKey> PublicKeys
 )
 {
+    /// <summary>The retirement the exported chain starts after, from the optional "origin" member.</summary>
+    public AuditRetirement? Origin { get; init; }
+
     public override string ToString() => "[audit bundle manifest]";
 }
 
@@ -23,7 +26,9 @@ public sealed record AuditBundleManifest(
 /// ({"type":"entry","content":{...}}, plus "revealed" with decrypted
 /// protected values when requested) followed by its "seal" line; then one
 /// "checkpoint" line per checkpoint in the range; last the "manifest" line.
-/// The content object carries every hashed column exactly as stored.
+/// The content object carries every hashed column exactly as stored. The
+/// manifest of a retired chain carries its retirement as "origin"; readers
+/// that predate it ignore the member.
 /// </summary>
 public static class AuditBundleFormat
 {
@@ -89,6 +94,59 @@ public static class AuditBundleFormat
         writer.WriteEndObject();
     }
 
+    /// <summary>Writes the retirement as a JSON object (the manifest's "origin").</summary>
+    public static void WriteRetirement(
+        Utf8JsonWriter writer,
+        AuditRetirement retirement
+    )
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(retirement);
+        writer.WriteStartObject();
+        writer.WriteString("id", retirement.Id.ToString("D"));
+        writer.WriteString("chainId", retirement.ChainId);
+        writer.WriteNumber("throughSequence", retirement.ThroughSequence);
+        writer.WriteString("throughChainHash", retirement.ThroughChainHash);
+        writer.WriteString(
+            "checkpointId",
+            retirement.CheckpointId.ToString("D")
+        );
+        writer.WriteNumber(
+            "checkpointCreatedUtcTicks",
+            retirement.CheckpointCreatedUtcTicks
+        );
+        writer.WriteNumber("retiredUtcTicks", retirement.RetiredUtcTicks);
+        writer.WriteString(
+            "accessEventId",
+            retirement.AccessEventId.ToString("D")
+        );
+        writer.WriteNumber("entriesRetired", retirement.EntriesRetired);
+        writer.WriteString("keyId", retirement.KeyId);
+        writer.WriteString("algorithm", retirement.Algorithm);
+        writer.WriteString("signature", retirement.Signature);
+        writer.WriteString("externalReceipt", retirement.ExternalReceipt);
+        writer.WriteEndObject();
+    }
+
+    public static AuditRetirement ReadRetirement(JsonElement value) =>
+        new(
+            Guid.Parse(value.GetProperty("id").GetString()!),
+            value.GetProperty("chainId").GetString()!,
+            value.GetProperty("throughSequence").GetInt64(),
+            value.GetProperty("throughChainHash").GetString()!,
+            Guid.Parse(value.GetProperty("checkpointId").GetString()!),
+            value.GetProperty("checkpointCreatedUtcTicks").GetInt64(),
+            value.GetProperty("retiredUtcTicks").GetInt64(),
+            Guid.Parse(value.GetProperty("accessEventId").GetString()!),
+            value.GetProperty("entriesRetired").GetInt64(),
+            value.GetProperty("keyId").GetString()!,
+            value.GetProperty("algorithm").GetString()!,
+            value.GetProperty("signature").GetString()!
+        )
+        {
+            ExternalReceipt = value.GetProperty("externalReceipt").GetString(),
+        };
+
     public static AuditSeal ReadSeal(JsonElement line) =>
         new(
             Guid.Parse(line.GetProperty("entryId").GetString()!),
@@ -137,7 +195,14 @@ public static class AuditBundleFormat
                         key.GetProperty("publicKey").GetString()!
                     )),
             ]
-        );
+        )
+        {
+            Origin =
+                line.TryGetProperty("origin", out JsonElement origin)
+                && origin.ValueKind == JsonValueKind.Object
+                    ? ReadRetirement(origin)
+                    : null,
+        };
     }
 
     /// <summary>Reads one JSON value per line; blank lines are skipped.</summary>

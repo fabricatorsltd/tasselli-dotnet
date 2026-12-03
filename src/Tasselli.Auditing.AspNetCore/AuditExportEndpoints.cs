@@ -243,6 +243,19 @@ public static class AuditExportEndpoints
                             [],
                             services.GetService<IAuditCheckpointSigner>()
                         );
+                    // A retired chain's origin is checked with the
+                    // retention keys and minimum retention, and its time
+                    // against the Audit.Retired seal in the access chain.
+                    IAuditChainSource? access =
+                        services.GetService<IAuditChainSources>() is { } chains
+                            ? await chains.ForChainAsync(
+                                AuditChains.ChainId(
+                                    AuditStream.Access,
+                                    partition
+                                ),
+                                http.RequestAborted
+                            )
+                            : null;
                     AuditVerificationReport report = await services
                         .GetRequiredService<AuditChainVerifier>()
                         .VerifySourceAsync(
@@ -253,6 +266,9 @@ public static class AuditExportEndpoints
                             {
                                 FromSequence = input.FromSequence ?? 1,
                                 ToSequence = input.ToSequence,
+                                RetentionKeys = keys.RetentionKeys,
+                                MinimumRetention = keys.MinimumRetention,
+                                AccessSource = access,
                                 TrustedCheckpoints =
                                 [
                                     .. (
