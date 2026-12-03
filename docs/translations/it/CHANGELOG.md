@@ -278,7 +278,8 @@
   precedente al checkpoint più la retention minima della classe, o che va in
   timeout, viene rifiutata e contata su `tasselli.audit.retirements_refused`.
   Un'esecuzione si ferma sotto l'ultimo interruttore di cattura di ogni pattern
-  (e ogni interruttore nei due minuti precedenti), così un interruttore ritirato
+  non datato più di due minuti avanti (e ogni interruttore nei due minuti
+  precedenti o datato più avanti), così un interruttore ritirato
   non riattiva mai la cattura; registrare di nuovo lo stesso interruttore
   permette alla retention di superarlo.
   L'host di retention registra solo sorgente e recorder della chain di accesso

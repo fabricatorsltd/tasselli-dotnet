@@ -1448,7 +1448,9 @@ The built-in capture policy reads its switches from the chain, and a pattern
 without a switch entry is captured. Retention therefore keeps, for every
 pattern, its latest switch and any switch recorded within two minutes before
 it, whether it is on or off, and stops at a checkpoint below them; the run logs
-the sequence it stops before at `Information`. A switch that is never recorded
+the sequence it stops before at `Information`. As in the policy, the latest
+switch is the latest dated at most two minutes after the retention host's
+clock; a switch dated later is kept too. A switch that is never recorded
 again holds back retention of everything after it. To let retention pass it,
 record the same value again with `IAuditCaptureSwitch.RecordAsync`: the new
 entry becomes the latest and the old one can be retired.

@@ -1545,7 +1545,10 @@ pattern senza una voce di interruttore viene catturato. Per questo la retention
 conserva, per ogni pattern, il suo ultimo interruttore e ogni interruttore
 registrato nei due minuti precedenti, acceso o spento che sia, e si ferma a un
 checkpoint sotto di essi; l'esecuzione registra nel log a livello
-`Information` la sequenza prima della quale si ferma. Un interruttore che non
+`Information` la sequenza prima della quale si ferma. Come nella policy,
+l'ultimo interruttore è l'ultimo datato al massimo due minuti dopo l'orologio
+dell'host di retention; anche un interruttore datato più avanti viene
+conservato. Un interruttore che non
 viene più registrato trattiene la retention di tutto ciò che lo segue. Per
 permettere alla retention di superarlo, registra di nuovo lo stesso valore con
 `IAuditCaptureSwitch.RecordAsync`: la nuova voce diventa l'ultima e quella

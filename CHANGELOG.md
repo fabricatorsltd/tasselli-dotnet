@@ -246,7 +246,8 @@
   in idempotent batches. A run whose seal time is earlier than the checkpoint
   plus the class's minimum retention, or that times out, is refused and counted
   on `tasselli.audit.retirements_refused`. A run stops below the latest capture
-  switch of every pattern (and any switch within two minutes before it), so a
+  switch of every pattern not dated more than two minutes ahead (and any switch
+  within two minutes before it or dated later), so a
   retired switch never turns capture back on; recording the same switch again
   lets retention pass it. The retention host registers only the
   access chain's source and recorder (new `AddTasselliAccessChainRecorder`) and
