@@ -1092,6 +1092,13 @@ indici di database esistono; il permission binder decide per partizione, quindi
 rifiuta lì le partizioni fuori dai database del chiamante se l'elenco degli
 indici non è pubblico.
 
+Autorizza nel permission binder l'intera partizione, `s{Index}.` compreso, mai
+la sola chiave dell'azienda. Le chiavi delle aziende possono essere uniche solo
+all'interno di un database di tenant, quindi `s1.c-acme` e `s2.c-acme` possono
+essere due aziende diverse, e con un tuo router le chain di ogni database sono
+raggiungibili anche senza la scelta; un binder che controlla solo `acme`
+lascerebbe leggere a un chiamante la chain di un altro tenant.
+
 ```csharp
 IAuditChainSource? source = await chainSources.ForChainAsync(
     "Records:s12.c-acme",

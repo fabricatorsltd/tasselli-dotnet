@@ -1023,6 +1023,13 @@ export or verify permission can therefore learn which database indexes exist;
 the permission binder decides per partition, so refuse partitions outside the
 caller's own databases there if the index list is not public.
 
+Authorize the whole partition in the permission binder, `s{Index}.` included,
+never the company key alone. Company keys may be unique only within one tenant
+database, so `s1.c-acme` and `s2.c-acme` can be two different companies, and
+under a router of your own every database's chains are reachable without the
+opt-in; a binder that checks only `acme` would let a caller read another
+tenant's chain.
+
 ```csharp
 IAuditChainSource? source = await chainSources.ForChainAsync(
     "Records:s12.c-acme",

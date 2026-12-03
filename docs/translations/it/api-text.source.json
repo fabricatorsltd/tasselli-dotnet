@@ -1766,7 +1766,6 @@
   "The tenant database index of a legacy chain read by naming it; null for every other inspection, whose digest and JSON then stay as before.",
   "The tenant database index of a legacy chain read by naming it; null otherwise.",
   "How audit partitions map to databases.",
-  "The host states that every partition carries the s{Index}. prefix of its tenant database and no node writes unprefixed partitions any more. Export and verify then read a Records chain from the database its prefix names through the ITenantDatabaseRouter, which must be registered or the host refuses to start, and reach an unprefixed legacy chain only by naming the database. False by default: the registered chain sources, as in a host with one database. AuditTenantSealerOptions.PrefixedPartitionsOnly sets it as well.",
   "The first registered source of each stream: a host with one database, whose only database index is 0. A Records chain whose company partition names another index has no source here.",
   "The audience key the store keeps for a subject: the lowercase hex SHA-256 of the authority, a 0x00 byte and the \"D\" text of the user id. Throws ArgumentException unless NotificationKeys.IsSubject accepts subject.",
   "A notification subject: a user id that is not empty and an authority of 1 to 128 characters, not blank, without control characters.",
