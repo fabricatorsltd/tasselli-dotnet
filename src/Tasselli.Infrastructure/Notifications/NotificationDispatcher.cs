@@ -161,9 +161,8 @@ internal sealed class NotificationDispatcher : BackgroundService
                     && row.State == NotificationDeliveryState.Pending
                     && row.DueUtcTicks <= now
                 )
-                .OrderBy(row => row.DueUtcTicks)
-                .ThenBy(row => row.Id)
-                .Take(_options.BatchSize)
+                // Joined before the limit, so a row whose notification is
+                // gone never holds a place in the batch.
                 .Join(
                     context.Set<NotificationRecord>().AsNoTracking(),
                     delivery => delivery.NotificationId,
@@ -172,12 +171,16 @@ internal sealed class NotificationDispatcher : BackgroundService
                         new
                         {
                             delivery.Id,
+                            delivery.DueUtcTicks,
                             notification.Scope,
                             notification.AudienceKind,
                             notification.AudienceKey,
                             notification.CreatedUtcTicks,
                         }
                 )
+                .OrderBy(row => row.DueUtcTicks)
+                .ThenBy(row => row.Id)
+                .Take(_options.BatchSize)
                 .ToArrayAsync(cancellationToken);
             foreach (var row in rows)
             {
@@ -230,8 +233,20 @@ internal sealed class NotificationDispatcher : BackgroundService
             return 0;
         }
         int sent = 0;
+        int failed = 0;
         foreach (InboxNotice notice in claimed)
         {
+            if (failed > 0)
+            {
+                // After a timeout the rest of the batch is counted, not
+                // sent, so a hanging channel cannot hold the pass (and a
+                // fan-out lease) for the whole batch.
+                NotificationTelemetry.RealtimeFailed.Add(
+                    1,
+                    new KeyValuePair<string, object?>("error", "Skipped")
+                );
+                continue;
+            }
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken
             );
@@ -254,6 +269,10 @@ internal sealed class NotificationDispatcher : BackgroundService
                         error.GetType().Name
                     )
                 );
+                if (error is OperationCanceledException)
+                {
+                    failed++;
+                }
                 _logger.LogWarning(
                     "A realtime notice of database {Index} failed with {ErrorType}.",
                     database.Index,
@@ -433,23 +452,29 @@ internal sealed class NotificationDispatcher : BackgroundService
         );
         IQueryable<NotificationReadMarkRecord> marks =
             context.Set<NotificationReadMarkRecord>();
-        await context
-            .Set<NotificationReadRecord>()
-            .Where(read =>
-                notifications.Any(row =>
-                    row.Id == read.NotificationId
-                    && marks.Any(mark =>
-                        mark.SubjectKey == read.SubjectKey
-                        && mark.Scope == row.Scope
-                        && (
-                            row.CreatedUtcTicks < mark.ReadBeforeUtcTicks
-                            || row.CreatedUtcTicks == mark.ReadBeforeUtcTicks
-                                && row.Id <= mark.ReadBeforeId
+        await MailStoreParts.DeleteBeforeAsync(
+            context
+                .Set<NotificationReadRecord>()
+                .Where(read =>
+                    notifications.Any(row =>
+                        row.Id == read.NotificationId
+                        && marks.Any(mark =>
+                            mark.SubjectKey == read.SubjectKey
+                            && mark.Scope == row.Scope
+                            && (
+                                row.CreatedUtcTicks < mark.ReadBeforeUtcTicks
+                                || row.CreatedUtcTicks
+                                    == mark.ReadBeforeUtcTicks
+                                    && row.Id <= mark.ReadBeforeId
+                            )
                         )
                     )
-                )
-            )
-            .ExecuteDeleteAsync(cancellationToken);
+                ),
+            row => row.ReadUtcTicks,
+            long.MaxValue,
+            batch,
+            cancellationToken
+        );
     }
 
     // Steps 2.1 and 2.2 of the fan-out for one page: the subjects the
@@ -956,6 +981,32 @@ internal sealed class NotificationDispatcher : BackgroundService
         CancellationToken cancellationToken
     )
     {
+        // Through the execution strategy, so a host with retry on failure
+        // can open the transaction; every try starts from a clean tracker.
+        return await context
+            .Database.CreateExecutionStrategy()
+            .ExecuteAsync(async () =>
+            {
+                context.ChangeTracker.Clear();
+                return await WriteRecipientsOnceAsync(
+                    context,
+                    lease,
+                    plans,
+                    cancellationToken
+                );
+            });
+    }
+
+    private async Task<Dictionary<
+        string,
+        NotificationRecipientRecord
+    >?> WriteRecipientsOnceAsync(
+        DbContext context,
+        Lease lease,
+        IReadOnlyList<RecipientPlan> plans,
+        CancellationToken cancellationToken
+    )
+    {
         await using IDbContextTransaction transaction =
             await context.Database.BeginTransactionAsync(cancellationToken);
         if (!await RenewAsync(context, lease, null, cancellationToken))
@@ -1029,9 +1080,10 @@ internal sealed class NotificationDispatcher : BackgroundService
     {
         RecipientPlan[] pending =
         [
+            // The stored mode decides: a row written Immediate by an earlier
+            // attempt is mailed even if the setting changed since.
             .. plans.Where(plan =>
-                plan.Digest is null
-                && rows[plan.Key].State == NotificationRecipientState.Pending
+                rows[plan.Key].State == NotificationRecipientState.Pending
                 && rows[plan.Key].Mode == NotificationRecipientMode.Immediate
             ),
         ];
@@ -1082,9 +1134,13 @@ internal sealed class NotificationDispatcher : BackgroundService
                         cancellationToken
                     );
                 }
-                catch (ArgumentException)
+                catch (ArgumentException error)
                 {
-                    // An address the outbox refuses.
+                    // An address or item the outbox refuses.
+                    _logger.LogWarning(
+                        "The mail outbox refused a notification mail with {ErrorType}; the recipient is skipped.",
+                        error.GetType().Name
+                    );
                     await MarkAsync(
                         context,
                         row.Id,

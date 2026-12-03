@@ -388,7 +388,9 @@ chiave memorizzata per l'instradamento del canale; l'unico valore destinato al
 client è `V`, un valore casuale a 64 bit nuovo per ogni avviso, mai un
 contatore, un id o un tipo. Un invio fallito viene contato
 (`tasselli.notifications.realtime.failed`) e mai ripetuto: il realtime arriva
-al massimo una volta e il client rilegge l'inbox. Un avviso più vecchio di
+al massimo una volta e il client rilegge l'inbox. Dopo un invio che va in
+timeout, il resto del gruppo viene contato come fallito senza invio, così un
+canale bloccato non trattiene il passaggio. Un avviso più vecchio di
 `RealtimeBacklog` diventa Dropped senza invio. Senza un canale registrato gli
 avvisi vengono presi e contati (`tasselli.notifications.realtime.unsent`), non
 inviati.

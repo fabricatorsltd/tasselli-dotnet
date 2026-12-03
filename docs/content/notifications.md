@@ -366,7 +366,9 @@ The notice names the scope, the audience kind and its stored key for the
 channel's routing; the only value meant for the client is `V`, a fresh random
 64-bit value per notice, never a counter, an id or a type. A failed send is
 counted (`tasselli.notifications.realtime.failed`) and never retried: realtime
-is at most once, and the client reads the inbox again. A notice older than
+is at most once, and the client reads the inbox again. After a send that
+times out, the rest of the batch is counted as failed without a send, so a
+hanging channel cannot hold the pass. A notice older than
 `RealtimeBacklog` is marked Dropped without a send. Without a registered
 channel, notices are claimed and counted
 (`tasselli.notifications.realtime.unsent`), not sent.
