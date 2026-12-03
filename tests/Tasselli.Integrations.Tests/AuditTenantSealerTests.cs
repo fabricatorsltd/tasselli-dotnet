@@ -594,6 +594,13 @@ public sealed class AuditTenantSealerTests
                 default
             )
         );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            legacy.ReleaseAsync(
+                "Records:default",
+                "TASSELLI:CLOSED:S1",
+                default
+            )
+        );
         Assert.Equal("tasselli:closed:s1", await tenants.HeadOwnerAsync(1));
         Assert.Equal(4, await tenants.SealedAsync(1));
         Assert.Empty(

@@ -179,7 +179,7 @@ public sealed class AuditChainSealer(
     internal static void RequireOwner(string owner)
     {
         ArgumentException.ThrowIfNullOrEmpty(owner);
-        if (owner.StartsWith(ClosedOwner, StringComparison.Ordinal))
+        if (owner.StartsWith(ClosedOwner, StringComparison.OrdinalIgnoreCase))
         {
             throw new ArgumentException(
                 "The owner prefix tasselli:closed is reserved for closed chains.",
