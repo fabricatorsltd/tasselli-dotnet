@@ -344,6 +344,18 @@ databases at a time) and attaches a work hint to `TContext`: a save that
 commits delivery rows passes that database at once on the publishing node.
 Other nodes find the work by polling, at most `IdleInterval` later.
 
+A database whose contexts are of another `DbContext` type, such as an account
+database (NT 5), gets the same hint with
+`AddTasselliNotificationWorkHint<TOtherContext>()`, called after the
+dispatcher registration. For context options built by hand, add the
+registered `NotificationWorkHintForwarder` as an interceptor:
+
+```csharp
+services.AddTasselliNotificationWorkHint<AccountDbContext>();
+// Or: options.AddInterceptors(
+//     provider.GetRequiredService<NotificationWorkHintForwarder>());
+```
+
 ```csharp
 services.AddSingleton<IInboxRealtimeChannel, ProductInboxChannel>();
 services.AddTasselliNotificationDispatcher<AppDbContext>(options =>
@@ -367,7 +379,8 @@ channel's routing; the only value meant for the client is `V`, a fresh random
 64-bit value per notice, never a counter, an id or a type. A failed send is
 counted (`tasselli.notifications.realtime.failed`) and never retried: realtime
 is at most once, and the client reads the inbox again. After a send that
-times out, the rest of the batch is counted as failed without a send, so a
+times out (or a channel that ignores its token outlives `PublishTimeout`),
+the rest of the batch is counted as failed without a send, so a
 hanging channel cannot hold the pass. A notice older than
 `RealtimeBacklog` is marked Dropped without a send. Without a registered
 channel, notices are claimed and counted
@@ -412,9 +425,26 @@ When the cursor is exhausted the delivery is Done; a Security notification's
 address snapshot is cleared in the same statement. A fan-out retried more than
 6 times is Failed (`Notifications.Attempts`); an expansion the dispatcher
 cannot store (a product cursor over 198 characters) is Failed
-(`Notifications.Expansion`). Mail retries after that belong to the outbox and
-reach `IMailOutboxObserver`. Digest recipients stay Pending for the digest
-mail, which is not in this build yet.
+(`Notifications.Expansion`), as is an expansion that runs more than
+`MaxGroupRecipients + 1` pages under one lease (a product cursor that never
+ends; every page must carry at least one member). Every end of a delivery
+also clears its cursor, which names the subject of a single-subject
+audience. Mail retries after that belong to the outbox and reach
+`IMailOutboxObserver`. Digest recipients stay Pending for the digest mail,
+which ships in the same release; a build without it sends Daily and Weekly
+subscribers nothing.
+
+`ExpandAsync` cursors must be keyset-stable: the same cursor answers the same
+position even when members join or leave, as a cursor on the member key
+does. A retry expands the page again from its stored cursor, and an offset
+cursor that shifted meanwhile can skip a subject whose recipient row the
+first attempt wrote; that row is then marked Skipped.
+
+The no-double-mail guarantee rests on the outbox markers: the
+`mail_outbox_markers` table (`MailOutboxMarkerConfiguration`) must be mapped
+in the outbox's context. Without it every enqueue with a deduplication key
+throws, so the fan-out fails loudly and is retried; it never sends without
+the check.
 
 When a registered type allows mail, start fails without `IMailOutbox`,
 `IInboxAccess` and `IInboxRecipientDirectory`.

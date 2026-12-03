@@ -174,8 +174,13 @@
   is a random `V`. Mail fan-out leases one delivery, expands pages of 200
   outside any transaction, skips Off and digest-off subjects, renews the lease
   per batch of 50 and enqueues with `tn:` deduplication keys, so a lost lease
-  never mails anyone twice; after 6 attempts it is Failed and the address
-  snapshot is cleared. Retention purges expired notifications, finished
+  never mails anyone twice as long as the outbox markers are mapped (without
+  them the enqueue throws); after 6 attempts, or a cursor that never ends, it
+  is Failed and the address snapshot and cursor are cleared. Digest
+  recipients wait for the digest mail of the same release.
+  `AddTasselliNotificationWorkHint<TOtherContext>()` and the public
+  `NotificationWorkHintForwarder` hint a database whose context is of
+  another type. Retention purges expired notifications, finished
   realtime rows, digests, unsubscribe targets and read rows under a watermark.
   `NotificationMailTemplates.Packaged` ships `tasselli.notification` in en
   and it. Mail deliveries of a subject audience store the subject in their

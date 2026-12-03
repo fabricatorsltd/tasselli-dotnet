@@ -364,6 +364,18 @@ lavoro: un salvataggio che conferma righe di consegna fa passare subito quel
 database sul nodo che pubblica. Gli altri nodi trovano il lavoro con il
 polling, al massimo `IdleInterval` dopo.
 
+Un database i cui contesti sono di un altro tipo di `DbContext`, come un
+database dell'account (NT 5), riceve lo stesso segnale con
+`AddTasselliNotificationWorkHint<TOtherContext>()`, chiamato dopo la
+registrazione del dispatcher. Per opzioni di contesto costruite a mano,
+aggiungi come interceptor il `NotificationWorkHintForwarder` registrato:
+
+```csharp
+services.AddTasselliNotificationWorkHint<AccountDbContext>();
+// Oppure: options.AddInterceptors(
+//     provider.GetRequiredService<NotificationWorkHintForwarder>());
+```
+
 ```csharp
 services.AddSingleton<IInboxRealtimeChannel, ProductInboxChannel>();
 services.AddTasselliNotificationDispatcher<AppDbContext>(options =>
@@ -389,7 +401,7 @@ client è `V`, un valore casuale a 64 bit nuovo per ogni avviso, mai un
 contatore, un id o un tipo. Un invio fallito viene contato
 (`tasselli.notifications.realtime.failed`) e mai ripetuto: il realtime arriva
 al massimo una volta e il client rilegge l'inbox. Dopo un invio che va in
-timeout, il resto del gruppo viene contato come fallito senza invio, così un
+timeout (o un canale che ignora il token e supera `PublishTimeout`), il resto del gruppo viene contato come fallito senza invio, così un
 canale bloccato non trattiene il passaggio. Un avviso più vecchio di
 `RealtimeBacklog` diventa Dropped senza invio. Senza un canale registrato gli
 avvisi vengono presi e contati (`tasselli.notifications.realtime.unsent`), non
@@ -435,10 +447,29 @@ A cursore esaurito la consegna è Done; lo snapshot dell'indirizzo di una
 notifica di sicurezza viene cancellato nella stessa istruzione.
 Un'espansione ritentata più di 6 volte è Failed (`Notifications.Attempts`);
 un'espansione che il dispatcher non può memorizzare (un cursore del prodotto
-oltre 198 caratteri) è Failed (`Notifications.Expansion`). Da lì i nuovi
-tentativi di posta spettano all'outbox e arrivano a `IMailOutboxObserver`. I
-destinatari del digest restano Pending per la mail di digest, che non è
-ancora in questa build.
+oltre 198 caratteri) è Failed (`Notifications.Expansion`), come
+un'espansione che supera `MaxGroupRecipients + 1` pagine sotto un lease (un
+cursore del prodotto che non finisce mai; ogni pagina deve contenere almeno
+un membro). Ogni fine di una consegna cancella anche il cursore, che nomina
+il soggetto di un destinatario singolo. Da lì i nuovi tentativi di posta
+spettano all'outbox e arrivano a `IMailOutboxObserver`. I destinatari del
+digest restano Pending per la mail di digest, che arriva nella stessa
+release; una build senza di essa non invia nulla agli iscritti Daily e
+Weekly.
+
+I cursori di `ExpandAsync` devono essere stabili per chiave: lo stesso cursore
+indica la stessa posizione anche quando i membri entrano o escono, come un
+cursore sulla chiave del membro. Un nuovo tentativo riespande la pagina dal
+cursore memorizzato, e un cursore a offset spostato nel frattempo può saltare
+un soggetto la cui riga di destinatario il primo tentativo aveva scritto;
+quella riga diventa allora Skipped.
+
+La garanzia di non inviare due volte la stessa mail poggia sui marker
+dell'outbox: la tabella `mail_outbox_markers`
+(`MailOutboxMarkerConfiguration`) deve essere mappata nel contesto
+dell'outbox. Senza, ogni accodamento con una chiave di deduplicazione lancia
+un'eccezione, così l'espansione fallisce in modo visibile e viene ritentata;
+non invia mai senza il controllo.
 
 Quando un tipo registrato consente la posta, l'avvio fallisce senza
 `IMailOutbox`, `IInboxAccess` e `IInboxRecipientDirectory`.

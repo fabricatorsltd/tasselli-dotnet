@@ -197,8 +197,14 @@
   L'espansione della posta prende in lease una consegna, espande pagine di 200
   fuori da ogni transazione, salta i soggetti con Off o digest spento, rinnova
   il lease a ogni gruppo di 50 e accoda con chiavi di deduplicazione `tn:`,
-  così un lease perso non invia mai due volte la stessa mail; dopo 6
-  tentativi è Failed e lo snapshot dell'indirizzo viene cancellato. La
+  così un lease perso non invia mai due volte la stessa mail purché i marker
+  dell'outbox siano mappati (senza, l'accodamento lancia un'eccezione); dopo
+  6 tentativi, o con un cursore che non finisce mai, è Failed e lo snapshot
+  dell'indirizzo e il cursore vengono cancellati. I destinatari del digest
+  attendono la mail di digest della stessa release.
+  `AddTasselliNotificationWorkHint<TOtherContext>()` e il
+  `NotificationWorkHintForwarder` pubblico segnalano un database il cui
+  contesto è di un altro tipo. La
   conservazione elimina le notifiche scadute, le righe realtime concluse, i
   digest, i target di disiscrizione e le letture sotto un watermark.
   `NotificationMailTemplates.Packaged` include `tasselli.notification` in en e
