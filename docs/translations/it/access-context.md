@@ -267,7 +267,8 @@ identifica già un altro evento di audit.
 | Notifiche scritte dal soggetto, che lo menzionano o che lo nominano come staff nella chiave sorgente | Conservate; autore, menzione e riferimento nella chiave sorgente rimossi, `MailAddresses` e `PreviewTexts` sostituiti in titoli e testi, parametri svuotati, link conservato; snapshot dell'indirizzo delle consegne uguali a `MailAddresses` rimossi |
 | Letture, watermark, preferenze, impostazioni del digest, digest, righe dei destinatari e target di disiscrizione delle notifiche del soggetto | Eliminati |
 | `RefreshSessions` e `UserSessionCounters` legacy | Eliminati per `LegacyTokenUserId` |
-| `authentication_audit`, catena di accesso, audit trail | Conservati; viene aggiunto un evento `Authentication.SubjectErased` |
+| `authentication_audit`, catena di accesso | Conservati; viene aggiunto un evento `Authentication.SubjectErased` |
+| Voci dell'audit trail (registro delle modifiche) | Conservate fino al ritiro della loro chain; le chiavi attore restano calcolabili dall'id utente (vedi [l'audit trail](doc:audit-trail#erasure-and-the-audit-trail)) |
 
 Il token `erased:<ErasureId>` rimanda all'evento di cancellazione, il cui `Id`
 è l'`ErasureId`. Chi può leggere `authentication_audit` e conosce l'id utente
