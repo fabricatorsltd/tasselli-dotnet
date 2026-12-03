@@ -402,6 +402,7 @@ public sealed class NotificationDigestTests
             await dispatcher.SendDigestAsync(
                 fixture.Services,
                 context,
+                0,
                 lease,
                 default
             );

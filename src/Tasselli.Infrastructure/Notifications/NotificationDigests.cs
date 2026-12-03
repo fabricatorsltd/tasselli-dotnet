@@ -73,9 +73,9 @@ internal sealed partial class NotificationDispatcher
                     await SendDigestAsync(
                         scope.ServiceProvider,
                         context,
+                        database.Index,
                         lease,
-                        cancellationToken,
-                        database.Index
+                        cancellationToken
                     );
                 }
                 catch (Exception error)
@@ -163,9 +163,9 @@ internal sealed partial class NotificationDispatcher
     internal async Task SendDigestAsync(
         IServiceProvider services,
         DbContext context,
+        short index,
         DigestLease lease,
-        CancellationToken cancellationToken,
-        short index = 0
+        CancellationToken cancellationToken
     )
     {
         long now = Now();
@@ -215,6 +215,26 @@ internal sealed partial class NotificationDispatcher
                 [],
                 cancellationToken
             );
+            return;
+        }
+        // A digest switched off since its items were attached, by the
+        // subject or a one-click unsubscribe, is not sent.
+        string key = digest.SubjectKey;
+        string digestScope = digest.Scope;
+        if (
+            await context
+                .Set<NotificationDigestSettingRecord>()
+                .AsNoTracking()
+                .AnyAsync(
+                    row =>
+                        row.SubjectKey == key
+                        && row.Scope == digestScope
+                        && !row.Enabled,
+                    cancellationToken
+                )
+        )
+        {
+            await SkipDigestAsync(context, lease, cancellationToken);
             return;
         }
         DigestItem[] items =
