@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
 using Tasselli.Application.Security.Secrets;
+using Tasselli.Tenancy;
 
 namespace Tasselli.Auditing.EntityFrameworkCore;
 
@@ -123,6 +124,141 @@ internal sealed class AuditEntryWriter(
         CancellationToken cancellationToken
     ) => await partitions.ResolveAsync(request, cancellationToken);
 
+    /// <summary>
+    /// The partition of an entry under a scope partition: the resolver may
+    /// only agree with it or answer the default partition. With before (the
+    /// old values of a modified record) a change of the resolver's answer is
+    /// Audit.PartitionChanged, checked before the scope rule, so moving a
+    /// record out of the company is reported as a move.
+    /// </summary>
+    public async ValueTask<string> EffectivePartitionAsync(
+        AuditPartitionRequest request,
+        AuditPartitionRequest? before,
+        CancellationToken cancellationToken
+    )
+    {
+        string scoped = scope.Current?.Partition
+            ?? throw new InvalidOperationException(
+                "No partition scope is open."
+            );
+        string resolved = AuditChains.RequirePartition(
+            await partitions.ResolveAsync(request, cancellationToken)
+        );
+        if (
+            before is not null
+            && AuditChains.RequirePartition(
+                await partitions.ResolveAsync(before, cancellationToken)
+            ) != resolved
+        )
+        {
+            throw new AuditException(AuditErrorCodes.PartitionChanged);
+        }
+        return resolved != AuditChains.DefaultPartition && resolved != scoped
+            ? throw new AuditException(AuditErrorCodes.InvalidPartition)
+            : scoped;
+    }
+
+    /// <summary>
+    /// The context match under a scope partition: a User actor with a
+    /// selected context must belong to the partition; one without a context
+    /// is admitted (the scope is the authorization); services and the system
+    /// are not checked.
+    /// </summary>
+    public async ValueTask MatchContextAsync(
+        AuditActor actor,
+        string partition,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            options.Value.RequireContextMatch == false
+            || scope.Current?.CrossPartition == true
+            || actor.Kind != AuditActorKind.User
+            || actor.ContextKey is null
+        )
+        {
+            return;
+        }
+        string? own = await partitions.ResolveActorPartitionAsync(
+            actor,
+            actor.ContextKey,
+            cancellationToken
+        );
+        if (own is not null && own != partition)
+        {
+            throw new AuditException(AuditErrorCodes.InvalidPartition);
+        }
+    }
+
+    /// <summary>
+    /// The database guard, before any row is added. In a multi-database host
+    /// (a router other than the built-in single one) the partition must
+    /// follow the company grammar, name a database the router knows, and be
+    /// the database the context is connected to. Elsewhere a partition that
+    /// names a database must name index 0.
+    /// </summary>
+    public async ValueTask GuardAsync(
+        DbContext context,
+        string partition,
+        CancellationToken cancellationToken
+    )
+    {
+        ITenantDatabaseRouter? router = services.GetService<ITenantDatabaseRouter>();
+        if (!IsMultiDatabase(router))
+        {
+            if (
+                AuditPartitions.IsPrefixed(partition)
+                && (
+                    !AuditPartitions.TryParse(partition, out AuditCompanyPartition single)
+                    || single.Index != 0
+                )
+            )
+            {
+                throw new AuditException(AuditErrorCodes.InvalidPartition);
+            }
+            return;
+        }
+        if (
+            !AuditPartitions.TryParse(partition, out AuditCompanyPartition company)
+            || await router!.IndexOfAsync(context, cancellationToken)
+                != company.Index
+            || await router.ForIndexAsync(company.Index, cancellationToken)
+                is null
+        )
+        {
+            throw new AuditException(AuditErrorCodes.InvalidPartition);
+        }
+    }
+
+    /// <summary>The capture policy's answer; a skipped entry is counted.</summary>
+    public async ValueTask<bool> IsCapturedAsync(
+        string partition,
+        string entityType,
+        CancellationToken cancellationToken
+    )
+    {
+        IAuditCapturePolicy? policy = services.GetService<IAuditCapturePolicy>();
+        if (
+            policy is null
+            || await policy.IsEnabledAsync(partition, entityType, cancellationToken)
+        )
+        {
+            return true;
+        }
+        AuditMetrics.CaptureSkipped.Add(1);
+        return false;
+    }
+
+    /// <summary>Draft authority, else scope authority, else the partition scope's.</summary>
+    public string? Authority(string? own)
+    {
+        AuditScopeState? current = scope.Current;
+        return own ?? current?.Authority ?? current?.PartitionAuthority;
+    }
+
+    public static bool IsMultiDatabase(ITenantDatabaseRouter? router) =>
+        router is not null and not ISingleTenantDatabaseRouter;
+
     public (AuditEntryRecord Entry, AuditPendingRecord Pending) Create(
         Guid transactionId,
         long now,
@@ -228,17 +364,60 @@ internal sealed class EfAuditTrail(AuditEntryWriter writer) : IAuditTrail
         {
             throw new AuditException(AuditErrorCodes.InvalidValue);
         }
-        AuditActor actor = await writer.ActorAsync(cancellationToken);
-        string partition = await writer.PartitionAsync(
-            actor,
-            new AuditPartitionRequest(AuditStream.Records, actor.SubjectKey)
+        AuditActor actor;
+        string partition;
+        if (writer.Scope.Current?.Partition is not null)
+        {
+            // Scope, guard and policy come first: a disabled entry resolves
+            // no actor.
+            partition = await writer.EffectivePartitionAsync(
+                new AuditPartitionRequest(AuditStream.Records, null)
+                {
+                    EntityType = draft.EntityType,
+                    Values = draft.PartitionValues,
+                },
+                null,
+                cancellationToken
+            );
+            await writer.GuardAsync(context, partition, cancellationToken);
+            if (
+                !await writer.IsCapturedAsync(
+                    partition,
+                    draft.EntityType,
+                    cancellationToken
+                )
+            )
             {
-                EntityType = draft.EntityType,
-                Values = draft.PartitionValues,
-                ActorContextKey = actor.ContextKey,
-            },
-            cancellationToken
-        );
+                return;
+            }
+            actor = await writer.ActorAsync(cancellationToken);
+            await writer.MatchContextAsync(actor, partition, cancellationToken);
+        }
+        else
+        {
+            actor = await writer.ActorAsync(cancellationToken);
+            partition = await writer.PartitionAsync(
+                actor,
+                new AuditPartitionRequest(AuditStream.Records, actor.SubjectKey)
+                {
+                    EntityType = draft.EntityType,
+                    Values = draft.PartitionValues,
+                    ActorContextKey = actor.ContextKey,
+                },
+                cancellationToken
+            );
+            await writer.GuardAsync(context, partition, cancellationToken);
+            if (
+                !await writer.IsCapturedAsync(
+                    partition,
+                    draft.EntityType,
+                    cancellationToken
+                )
+            )
+            {
+                return;
+            }
+        }
         AuditScopeState? scope = writer.Scope.Current;
         (AuditEntryRecord entry, AuditPendingRecord pending) = writer.Create(
             Guid.CreateVersion7(),
@@ -249,7 +428,7 @@ internal sealed class EfAuditTrail(AuditEntryWriter writer) : IAuditTrail
             draft.EntityType,
             draft.EntityKey,
             draft.Reason ?? scope?.Reason,
-            draft.Authority ?? scope?.Authority,
+            writer.Authority(draft.Authority),
             draft.TargetEntryId,
             AuditPayload.FromChanges(draft.Changes)
         );

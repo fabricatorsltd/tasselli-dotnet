@@ -49,6 +49,8 @@ public static class AuditTrailRegistration
             )
         );
         services.TryAddSingleton<IAuditTrail, EfAuditTrail>();
+        services.TryAddSingleton<AuditCaptureCache>();
+        services.TryAddSingleton<IAuditCaptureSwitch, EfAuditCaptureSwitch>();
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<
                 IAuditChainSource,
@@ -59,7 +61,8 @@ public static class AuditTrailRegistration
             (provider, options) =>
                 options.AddInterceptors(
                     provider.GetRequiredService<TasselliAuditSaveChangesInterceptor>(),
-                    AuditLoadTracker.Instance
+                    AuditLoadTracker.Instance,
+                    provider.GetRequiredService<AuditCaptureCache>()
                 )
         );
         return services;
@@ -75,7 +78,8 @@ public static class AuditTrailRegistration
         ArgumentNullException.ThrowIfNull(services);
         return builder.AddInterceptors(
             services.GetRequiredService<TasselliAuditSaveChangesInterceptor>(),
-            AuditLoadTracker.Instance
+            AuditLoadTracker.Instance,
+            services.GetRequiredService<AuditCaptureCache>()
         );
     }
 
@@ -90,8 +94,48 @@ public static class AuditTrailRegistration
         ArgumentNullException.ThrowIfNull(services);
         return builder.AddInterceptors(
             services.GetRequiredService<TasselliAuditSaveChangesInterceptor>(),
-            AuditLoadTracker.Instance
+            AuditLoadTracker.Instance,
+            services.GetRequiredService<AuditCaptureCache>()
         );
+    }
+
+    /// <summary>
+    /// Registers ChainAuditCapturePolicy as the IAuditCapturePolicy, in place
+    /// of any registered earlier: the latest tasselli.audit-capture entries
+    /// of a partition (written with IAuditCaptureSwitch) decide what the
+    /// interceptor and IAuditTrail capture. Requires AddTasselliAuditTrail and
+    /// an ITenantDatabaseRouter (AddTasselliSingleTenantDatabase in a
+    /// single-database host); the host refuses to start without a router.
+    /// </summary>
+    public static IServiceCollection AddTasselliChainCapturePolicy(
+        this IServiceCollection services,
+        Action<AuditCapturePolicyOptions>? configure = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services
+            .AddOptions<AuditCapturePolicyOptions>()
+            .Configure(configure ?? (_ => { }))
+            .Validate(
+                options => options.IsValid(),
+                "Invalid audit capture policy configuration."
+            )
+            .ValidateOnStart();
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<AuditCaptureCache>();
+        services.RemoveAll<IAuditCapturePolicy>();
+        services.AddSingleton<IAuditCapturePolicy>(
+            provider => new ChainAuditCapturePolicy(
+                provider.GetRequiredService<ITenantDatabaseRouter>(),
+                provider.GetRequiredService<AuditCaptureCache>(),
+                provider.GetRequiredService<TimeProvider>(),
+                provider.GetRequiredService<
+                    IOptions<AuditCapturePolicyOptions>
+                >()
+            )
+        );
+        services.RequireTenantDatabaseAccess(TenantDatabaseAccess.Application);
+        return services;
     }
 
     /// <summary>

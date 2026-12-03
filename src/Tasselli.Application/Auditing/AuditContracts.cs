@@ -93,6 +93,12 @@ public sealed record AuditScopeState(
     /// <summary>Set by RunAs for jobs; null means the registered IAuditActorSource decides.</summary>
     public AuditActor? Actor { get; init; }
 
+    /// <summary>Set by BeginPartition: every entry in the flow goes to this partition.</summary>
+    public string? Partition { get; init; }
+
+    /// <summary>The product decision that admitted the flow into Partition; the entry authority when no other is given.</summary>
+    public string? PartitionAuthority { get; init; }
+
     public override string ToString() => "[audit scope]";
 }
 
@@ -117,6 +123,30 @@ public interface IAuditScope
 
     /// <summary>Runs the enclosed work as the given actor (jobs and services).</summary>
     IDisposable RunAs(AuditActor actor);
+
+    /// <summary>
+    /// Sends every entry of the enclosed flow to partition. Open it after the
+    /// product's own authorization (tenant and company membership); authority
+    /// names that decision. A nested call with another partition throws
+    /// unless the outer scope is cross-partition. The default implementation
+    /// throws NotSupportedException.
+    /// </summary>
+    IDisposable BeginPartition(string partition, string authority) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>
+/// Decides per partition and entity type whether the interceptor and
+/// IAuditTrail write entries. A disabled entry resolves no actor and writes
+/// nothing. Register at most one; without one every entry is written.
+/// </summary>
+public interface IAuditCapturePolicy
+{
+    ValueTask<bool> IsEnabledAsync(
+        string partition,
+        string entityType,
+        CancellationToken cancellationToken
+    );
 }
 
 /// <summary>

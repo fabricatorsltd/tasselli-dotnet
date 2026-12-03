@@ -233,7 +233,72 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
             {
                 await ReloadDisconnectedAsync(root, sync, cancellationToken);
             }
-            actor ??= await _writer.ActorAsync(cancellationToken);
+            bool original = action == AuditAction.Deleted;
+            string partition;
+            if (_writer.Scope.Current?.Partition is not null)
+            {
+                // Scope, database guard and policy first: a disabled entry
+                // resolves no actor. The resolver sees values only.
+                partition = await _writer.EffectivePartitionAsync(
+                    ScopeRequest(root, Values(entry, original)),
+                    action == AuditAction.Modified
+                        ? ScopeRequest(root, Values(entry, true))
+                        : null,
+                    cancellationToken
+                );
+                await _writer.GuardAsync(context, partition, cancellationToken);
+                if (
+                    !await _writer.IsCapturedAsync(
+                        partition,
+                        root.Settings.EntityType,
+                        cancellationToken
+                    )
+                )
+                {
+                    continue;
+                }
+                actor ??= await _writer.ActorAsync(cancellationToken);
+                await _writer.MatchContextAsync(
+                    actor,
+                    partition,
+                    cancellationToken
+                );
+            }
+            else
+            {
+                actor ??= await _writer.ActorAsync(cancellationToken);
+                partition = await _writer.PartitionAsync(
+                    actor,
+                    Request(root, actor, Values(entry, original)),
+                    cancellationToken
+                );
+                if (action == AuditAction.Modified)
+                {
+                    string before = AuditChains.RequirePartition(
+                        await _writer.ResolveAsync(
+                            Request(root, actor, Values(entry, true)),
+                            cancellationToken
+                        )
+                    );
+                    if (before != partition)
+                    {
+                        throw new AuditException(
+                            AuditErrorCodes.PartitionChanged
+                        );
+                    }
+                }
+                await _writer.GuardAsync(context, partition, cancellationToken);
+                if (
+                    !await _writer.IsCapturedAsync(
+                        partition,
+                        root.Settings.EntityType,
+                        cancellationToken
+                    )
+                )
+                {
+                    continue;
+                }
+            }
             AuditReason? reason = _writer.Scope.CurrentReason;
             if (
                 reason is null
@@ -247,26 +312,7 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
             {
                 throw new AuditException(AuditErrorCodes.ReasonRequired);
             }
-            bool original = action == AuditAction.Deleted;
-            string partition = await _writer.PartitionAsync(
-                actor,
-                Request(root, actor, Values(entry, original)),
-                cancellationToken
-            );
-            if (action == AuditAction.Modified)
-            {
-                string before = AuditChains.RequirePartition(
-                    await _writer.ResolveAsync(
-                        Request(root, actor, Values(entry, true)),
-                        cancellationToken
-                    )
-                );
-                if (before != partition)
-                {
-                    throw new AuditException(AuditErrorCodes.PartitionChanged);
-                }
-            }
-            string? authority = _writer.Scope.Current?.Authority;
+            string? authority = _writer.Authority(null);
             if (
                 action == AuditAction.Created
                 && entry
@@ -985,6 +1031,16 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
             EntityType = root.Settings.EntityType,
             Values = values,
             ActorContextKey = actor.ContextKey,
+        };
+
+    private static AuditPartitionRequest ScopeRequest(
+        Root root,
+        Dictionary<string, object?> values
+    ) =>
+        new(AuditStream.Records, null)
+        {
+            EntityType = root.Settings.EntityType,
+            Values = values,
         };
 
     private sealed class SaveState

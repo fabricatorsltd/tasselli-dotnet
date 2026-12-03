@@ -51,6 +51,8 @@ public sealed class AuditScope : IAuditScope
             )
             {
                 Actor = outer?.Actor,
+                Partition = outer?.Partition,
+                PartitionAuthority = outer?.PartitionAuthority,
             }
         );
     }
@@ -61,6 +63,40 @@ public sealed class AuditScope : IAuditScope
         AuditScopeState outer = Top.Value?.State
             ?? new AuditScopeState(null, null, null, false);
         return Push(outer with { Actor = actor });
+    }
+
+    public IDisposable BeginPartition(string partition, string authority)
+    {
+        if (!AuditChains.IsValidPartition(partition))
+        {
+            throw new AuditException(AuditErrorCodes.InvalidPartition);
+        }
+        if (string.IsNullOrWhiteSpace(authority) || authority.Length > 256)
+        {
+            throw new ArgumentException(
+                "A partition scope needs the authority that admitted it.",
+                nameof(authority)
+            );
+        }
+        AuditScopeState outer = Top.Value?.State
+            ?? new AuditScopeState(null, null, null, false);
+        // A flow admitted into one company cannot switch to another; only a
+        // cross-partition scope, opened under its own authority, may.
+        if (
+            outer.Partition is not null
+            && outer.Partition != partition
+            && !outer.CrossPartition
+        )
+        {
+            throw new AuditException(AuditErrorCodes.InvalidPartition);
+        }
+        return Push(
+            outer with
+            {
+                Partition = partition,
+                PartitionAuthority = authority,
+            }
+        );
     }
 
     private static Frame Push(AuditScopeState state)
@@ -120,6 +156,12 @@ internal static class AuditMetrics
         Telemetry.CreateCounter<long>(
             "tasselli.audit.checkpoints_refused",
             description: "Due checkpoints not written because the head does not follow from the last signed checkpoint."
+        );
+
+    public static readonly Counter<long> CaptureSkipped =
+        Telemetry.CreateCounter<long>(
+            "tasselli.audit.capture_skipped",
+            description: "Entries not written because the capture policy disabled their partition and entity type."
         );
 
     public static readonly Counter<long> ObserverFailures =
