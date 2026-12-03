@@ -45,3 +45,15 @@ SQL Server" below means those tests cover it.
 | `EfSignalStore`, signal flush and markers | Detection.EntityFrameworkCore | Run in tests; PostgreSQL also with two and four concurrent stores on the same counter rows and a 10,000-signal flood | DDL checked; `Contains` parameter counts checked against the padded size; run live on SQL Server 2022 |
 | `SecurityAlertDispatcher` | Detection.EntityFrameworkCore | Run in tests; PostgreSQL also with two concurrent dispatchers (no row delivered twice) | DDL and the claim command checked, run live on SQL Server 2022 |
 | `SignalRetentionService`, `EfSecuritySignalEraser`, `DecoySweep` | Detection.EntityFrameworkCore | Run in tests, including key lists beyond one batch and 1,000-key chunks | DDL and command parameter counts checked (at most 1,003 against the 2,100 limit), run live on SQL Server 2022 |
+| `EfNotificationWriter` and `EfNotificationInbox` | Infrastructure | Run in tests; PostgreSQL also with concurrent publications of one source key, a 256-group visibility predicate and the merged cursor of two stores | DDL checked without filtered indexes; the group predicate checked against the parameter limit; run live on SQL Server 2022 |
+| `NotificationDispatcher` (claims, mail fan-out, digests, retention) | Infrastructure | Run in tests; PostgreSQL also with two dispatchers that claim each delivery once, two fan-outs racing one digest insert and a digest attach while dispatchers claim | Run live on SQL Server 2022; a digest ends by primary key because a filtered statement deadlocked there |
+| `EfNotificationUnsubscriber` and the unsubscribe targets | Infrastructure | Run in tests; PostgreSQL also with both content types, the issued-before rules and the one-write-per-batch target rule | Run live on SQL Server 2022 |
+| `EfNotificationErasure` | Infrastructure | Run in tests; PostgreSQL also with a failing database, a rerun and the redaction of rows the subject wrote | Run live on SQL Server 2022 |
+
+The notification tables follow the same rules. A unique index over a column
+that can be empty stores an empty value instead of null, as the digest target
+does with its type, so that PostgreSQL and SQL Server agree without a filter.
+Retention differs by table family: the unsubscribe targets, the digests and
+the delivery rows each have their own purge, and the subject erasure removes
+every row of a subject by its account key (see the
+[notification guide](../content/notifications.md#erasure)).
