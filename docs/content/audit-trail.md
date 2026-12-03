@@ -989,6 +989,7 @@ app.MapTasselliAuditExport(options =>
     options.ExportPermission = "audit.export";
     options.VerifyPermission = "audit.verify";
     options.ProtectedValuesPermission = "audit.export-protected";
+    options.ProtectedExportRateLimitPolicy = "audit-export";
     options.RequireStepUp = routes =>
         routes.RequireTasselliAssurance(
             AuthenticationAssurance.MultiFactor,
@@ -1006,8 +1007,39 @@ app.MapTasselliAuditExport(options =>
   wrapper enforced a requirement on it (`IAssuranceVerifiedFeature`, set only
   after the requirement was met). A convention that adds none, or that only
   declares an `IAssuranceRequirementMetadata` of another type, cannot open the
-  routes. Export sets no minimum level: use at least `MultiFactor` within 5
-  minutes, as above.
+  routes. A plain export sets no minimum level: use at least `MultiFactor`
+  within 5 minutes, as above.
+- `protected=true` holds an export to the reveal floor. The enforced
+  requirement must be at least `MultiFactor` within 15 minutes, or the export
+  answers 403 `Audit.ProtectedExportStepUpTooWeak` before anything is read or
+  recorded. An impersonation session is refused with 409
+  `Impersonation.ActorRefused` (action `tasselli.audit-export`), even when
+  `RequireStepUp` adds `AllowImpersonation()`. A plain export keeps the
+  requirement of `RequireStepUp`. One route serves both, so a host that
+  exports protected values sets `RequireStepUp` to at least `MultiFactor`
+  within 15 minutes for every export.
+- `ProtectedExportRateLimitPolicy` is required, or mapping throws at startup.
+  It runs on every export (not on verify), so a policy that limits protected
+  exports only partitions on the query value:
+
+```csharp
+builder.Services.AddRateLimiter(options =>
+    options.AddPolicy("audit-export", http =>
+        http.Request.Query["protected"] == "true"
+            ? RateLimitPartition.GetFixedWindowLimiter(
+                http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "",
+                _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 5,
+                    Window = TimeSpan.FromHours(1),
+                    QueueLimit = 0,
+                }
+            )
+            : RateLimitPartition.GetNoLimiter("plain")
+    )
+);
+```
+
 - The inspector recorded is the registered `IAuditActorSource` when it names a
   user. With `AddTasselliAuditSessionActor`, an export made in an impersonation
   session names the staff member present as the actor and the impersonated

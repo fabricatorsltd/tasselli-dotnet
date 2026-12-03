@@ -370,6 +370,21 @@
   e ora fa fallire ogni richiesta; usa `RequireTasselliAssurance`. Le route di
   rivelazione dell'audit verificano la stessa feature rispetto alla loro
   soglia `MultiFactor`.
+- Cambio di comportamento per l'export dell'audit con `protected=true`: ora
+  rispetta la soglia minima della rivelazione. Lo step-up imposto
+  (`IAssuranceVerifiedFeature`) deve essere almeno `MultiFactor` entro 15
+  minuti, altrimenti l'export risponde 403
+  `Audit.ProtectedExportStepUpTooWeak`; una sessione di impersonificazione
+  viene rifiutata con 409 `Impersonation.ActorRefused` (azione
+  `tasselli.audit-export`) anche quando le route consentono
+  l'impersonificazione. Gli export senza `protected` mantengono lo step-up
+  dell'host. `MapTasselliAuditExport` ora richiede
+  `ProtectedExportRateLimitPolicy`, la policy di rate limiting della route di
+  export, e senza di essa lancia un'eccezione all'avvio; la policy si applica
+  a ogni export, quindi partiziona su `Request.Query["protected"]` per
+  limitare solo gli export protetti. Un host il cui `RequireStepUp` chiede
+  meno di `MultiFactor` entro 15 minuti non può più esportare valori protetti
+  finché non lo alza, e così alza anche gli export semplici.
 - Aggiunta la fase delle notifiche della cancellazione del soggetto:
   `AddTasselliNotificationErasure()` e `SubjectErasureStage.Notifications`
   (150), eseguita dopo il primo passaggio della posta e di nuovo dopo la fase di

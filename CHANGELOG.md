@@ -331,6 +331,19 @@
   `IAssuranceRequirementMetadata` of its own type used to pass and now fails
   every request; use `RequireTasselliAssurance`. The audit reveal routes check
   the same feature against their `MultiFactor` floor.
+- Behavior change for audit export with `protected=true`: it now meets the
+  reveal floor. The enforced step-up (`IAssuranceVerifiedFeature`) must be at
+  least `MultiFactor` within 15 minutes, or the export answers 403
+  `Audit.ProtectedExportStepUpTooWeak`; an impersonation session is refused
+  with 409 `Impersonation.ActorRefused` (action `tasselli.audit-export`) even
+  when the routes allow impersonation. Exports without `protected` keep the
+  host's step-up. `MapTasselliAuditExport` now requires
+  `ProtectedExportRateLimitPolicy`, the rate limiting policy of the export
+  route, and throws at startup without it; the policy runs on every export,
+  so partition on `Request.Query["protected"]` to limit protected exports
+  only. A host whose `RequireStepUp` asks for less than `MultiFactor` within
+  15 minutes can no longer export protected values until it raises it, which
+  also raises plain exports.
 - Add the notification stage of the subject erasure:
   `AddTasselliNotificationErasure()` and `SubjectErasureStage.Notifications`
   (150), which runs after the first mail pass and again after the identity
