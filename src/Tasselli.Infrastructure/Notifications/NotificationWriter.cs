@@ -147,16 +147,21 @@ internal sealed class EfNotificationWriter(
             return new(duplicate, true);
         }
         DateTimeOffset now = clock.GetUtcNow();
-        await SpendBudgetAsync(
-            publication.PublisherApp,
-            now,
-            cancellationToken
-        );
         IReadOnlyList<NotificationText> resolved =
             prepared is not null
             && now - prepared.PreparedAt <= PreparedLifetime
                 ? prepared.Texts
                 : await ResolveTextsAsync(publication, type, cancellationToken);
+        // Texts first, so a failing default pattern spends no budget; Tasselli's
+        // own notices never spend the product's budget.
+        if (!trusted)
+        {
+            await SpendBudgetAsync(
+                publication.PublisherApp,
+                now,
+                cancellationToken
+            );
+        }
         return new(Add(context, publication, type, resolved, now), false);
     }
 
@@ -390,6 +395,12 @@ internal sealed class EfNotificationWriter(
                     cancellationToken
                 )
             : null;
+        if (tenant is not null && string.IsNullOrWhiteSpace(tenant))
+        {
+            throw new InvalidOperationException(
+                "IInboxCatalogScope answered an empty catalog tenant; answer null for base catalogs only."
+            );
+        }
         IEnumerable<string?> locales = [];
         if (publication.Audience.Subject is { } subject)
         {

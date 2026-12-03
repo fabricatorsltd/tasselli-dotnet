@@ -49,6 +49,15 @@ public sealed class NotificationContractTests
         Assert.False(NotificationKeys.IsType("a." + new string('b', 159)));
     }
 
+    [Theory]
+    [InlineData("tasselli")]
+    [InlineData("Tasselli")]
+    [InlineData("TASSELLI")]
+    public void The_tasselli_publisher_app_cannot_be_granted(string app) =>
+        Assert.Throws<ArgumentException>(() =>
+            new NotificationTypeRegistryBuilder().Grant(app, "helpdesk.")
+        );
+
     [Fact]
     public void Tasselli_type_and_scope_prefixes_are_reserved()
     {

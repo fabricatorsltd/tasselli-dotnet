@@ -247,6 +247,9 @@ public sealed class NotificationTypeBuilder
 /// </summary>
 public sealed class NotificationTypeRegistryBuilder
 {
+    // Tasselli's security publisher; no product grant may name it.
+    private const string ReservedPublisherApp = "tasselli";
+
     private readonly Dictionary<string, NotificationType> types = new(
         StringComparer.Ordinal
     );
@@ -268,7 +271,7 @@ public sealed class NotificationTypeRegistryBuilder
         return Register(type, configure);
     }
 
-    /// <summary>Lets publisherApp publish the types under prefix, which ends with '.'; "tasselli." is refused.</summary>
+    /// <summary>Lets publisherApp publish the types under prefix, which ends with '.'; the prefix "tasselli." and the publisher app "tasselli" are refused.</summary>
     public NotificationTypeRegistryBuilder Grant(
         string publisherApp,
         string prefix
@@ -279,6 +282,19 @@ public sealed class NotificationTypeRegistryBuilder
             throw new ArgumentException(
                 "Grants under \"tasselli.\" are reserved for Tasselli.",
                 nameof(prefix)
+            );
+        }
+        if (
+            string.Equals(
+                publisherApp,
+                ReservedPublisherApp,
+                StringComparison.OrdinalIgnoreCase
+            )
+        )
+        {
+            throw new ArgumentException(
+                "The publisher app \"tasselli\" is reserved for Tasselli.",
+                nameof(publisherApp)
             );
         }
         return AddGrant(publisherApp, prefix);

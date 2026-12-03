@@ -496,6 +496,74 @@ public sealed class NotificationWriterTests
     }
 
     [Fact]
+    public async Task TasselliNoticesNeverSpendTheProductBudget()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            configure: options =>
+                options.PublishBudget = new(TimeSpan.FromMinutes(1), 5),
+            limiter: true
+        );
+        fixture.Limiter.Remaining = 0;
+
+        InboxPublishResult result = await fixture
+            .Services.GetRequiredService<ITasselliInboxPublisher>()
+            .PublishTasselliAndSaveAsync(
+                Publication(
+                    NotificationKeys.AccountScope,
+                    "s-1",
+                    type: SecurityType
+                ) with
+                {
+                    PublisherApp = "tasselli",
+                },
+                default
+            );
+
+        Assert.False(result.Duplicate);
+        Assert.Empty(fixture.Limiter.Keys);
+    }
+
+    [Fact]
+    public async Task AFailingDefaultPatternSpendsNoBudget()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            configure: options =>
+                options.PublishBudget = new(TimeSpan.FromMinutes(1), 5),
+            limiter: true
+        );
+        await using DbContext context = fixture.Open(0);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Writer.PublishAsync(
+                Publication("a/1", "s-1") with
+                {
+                    Params = Json("""{"other":"x"}"""),
+                },
+                context
+            )
+        );
+
+        Assert.Empty(fixture.Limiter.Keys);
+        Assert.Empty(context.ChangeTracker.Entries());
+    }
+
+    [Fact]
+    public async Task AnEmptyCatalogTenantIsRefused()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        fixture.CatalogTenants["a/1"] = "";
+        await using DbContext context = fixture.Open(0);
+        int reads = fixture.Catalog.Reads;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Writer.PublishAsync(Publication("a/1", "s-1"), context)
+        );
+
+        Assert.Equal(reads, fixture.Catalog.Reads);
+        Assert.Empty(context.ChangeTracker.Entries());
+    }
+
+    [Fact]
     public async Task TheBudgetIsOffByDefault()
     {
         await using NotificationStoreFixture fixture = await CreateAsync(
