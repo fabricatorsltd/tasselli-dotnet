@@ -400,7 +400,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
                     ["closed.title"] = "Chiuso",
                     ["closed.text"] = "Un ticket chiuso.",
                     ["security.title"] = "Sicurezza",
-                    ["security.text"] = "Qualcosa è cambiato.",
+                    ["security.text"] = "Qualcosa cambia.",
                 }
             );
         }

@@ -112,7 +112,7 @@ public sealed class NotificationWriterTests
     [InlineData("/\\evil.example", false)]
     [InlineData("\\inbox", false)]
     [InlineData("inbox/1", false)]
-    [InlineData("/a​b", false)]
+    [InlineData("/a\u200bb", false)]
     [InlineData("/a\nb", false)]
     [InlineData("https://app.example.com/x", true)]
     [InlineData("https://APP.example.com/x", true)]
