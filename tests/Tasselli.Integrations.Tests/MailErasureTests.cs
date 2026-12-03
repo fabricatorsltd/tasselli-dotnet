@@ -85,52 +85,15 @@ public sealed class MailErasureTests
     [PostgresFact, Trait("Category", "Postgres")]
     public Task PostgresDispatchedMailKeepsItsKey() => Dispatched(true);
 
-    // A decoy run matches nothing by key: its own keyed rows count as
-    // another subject's, as for a subject with nothing to erase.
+    // A decoy run reports exactly what a subject with the same key and
+    // addresses reports when it has no rows: its own keyed and unkeyed rows,
+    // in flight or with an unreadable preview, leave no count, and other
+    // people's rows count the same.
     [Fact]
-    public async Task ADecoyRunReportsAsASubjectWithoutKeyedMail()
-    {
-        await using var mail = new MailHarness(false);
-        await mail.InitializeAsync();
-        Guid leased = await mail.EnqueueAsync(AddressA, subject: A);
-        await mail.SetStateAsync(leased, MailOutboxState.Leased);
-        await mail.EnqueueAsync(Old, subject: A);
-        string empty = AuthenticationRules.SubjectKey(
-            new("cloud", TestUserIds.Of("empty"))
-        );
+    public Task ADecoyRunReportsAsASubjectWithoutRows() => Decoy(false);
 
-        foreach (
-            string[] addresses in new[] { Array.Empty<string>(), [AddressA] }
-        )
-        {
-            ImmutableArray<SubjectErasureStoreReport> decoy =
-                await mail.EraseAsync(
-                    mail.Scope(AddressA) with
-                    {
-                        Probe = true,
-                        MailAddresses = [.. addresses],
-                    }
-                );
-            ImmutableArray<SubjectErasureStoreReport> nothing =
-                await mail.EraseAsync(
-                    mail.Scope(AddressA) with
-                    {
-                        AccountKey = empty,
-                        MailAddresses = [.. addresses],
-                    }
-                );
-
-            Assert.Equal(
-                JsonSerializer.Serialize(nothing),
-                JsonSerializer.Serialize(decoy)
-            );
-        }
-        Assert.Equal(1, await mail.CountAsync(Old));
-        Assert.Equal(
-            MailOutboxState.Leased,
-            (await mail.RowAsync(leased)).State
-        );
-    }
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresADecoyRunReportsAsASubjectWithoutRows() => Decoy(true);
 
     [Fact]
     public async Task TheOutboxStoresTheSubjectsAccountKeyOnly()
@@ -871,6 +834,69 @@ public sealed class MailErasureTests
             EfMailErasure<MailOutboxContext>.Placeholder,
             (await mail.RowAsync(sent)).Recipient
         );
+    }
+
+    private static async Task Decoy(bool postgres)
+    {
+        await using var decoy = new MailHarness(postgres);
+        await decoy.InitializeAsync();
+        await using var empty = new MailHarness(postgres);
+        await empty.InitializeAsync();
+        foreach (MailHarness mail in new[] { decoy, empty })
+        {
+            await mail.EnqueueAsync(AddressA, subject: B);
+            Guid copy = await mail.EnqueueAsync(AddressB, cc: [AddressA]);
+            await mail.SetStateAsync(copy, MailOutboxState.Leased);
+        }
+        Guid keyedLeased = await decoy.EnqueueAsync(AddressA, subject: A);
+        await decoy.SetStateAsync(keyedLeased, MailOutboxState.Leased);
+        await decoy.EnqueueAsync(Old, subject: A);
+        Guid leased = await decoy.EnqueueAsync(AddressA);
+        await decoy.SetStateAsync(leased, MailOutboxState.Leased);
+        Guid sent = await decoy.EnqueueAsync(AddressA);
+        await decoy.SetStateAsync(sent, MailOutboxState.Accepted);
+        await decoy.AddPreviewAsync(
+            sent,
+            new("en", null, "Hi", "Hi o'ada@example.invalid", null)
+        );
+        await decoy.CorruptPreviewAsync(sent);
+        await decoy.AddLogAsync(keyedLeased, AddressA, "550", null);
+        string before = await decoy.RowsAsync(AddressA);
+
+        foreach (
+            string[] addresses in new[] { Array.Empty<string>(), [AddressA] }
+        )
+        {
+            ImmutableArray<SubjectErasureStoreReport> probe =
+                await decoy.EraseAsync(
+                    decoy.Scope(AddressA) with
+                    {
+                        Probe = true,
+                        MailAddresses = [.. addresses],
+                    }
+                );
+            ImmutableArray<SubjectErasureStoreReport> real =
+                await empty.EraseAsync(
+                    empty.Scope(AddressA) with
+                    {
+                        MailAddresses = [.. addresses],
+                    }
+                );
+
+            Assert.Equal(
+                JsonSerializer.Serialize(real),
+                JsonSerializer.Serialize(probe)
+            );
+        }
+        Assert.Equal(
+            1,
+            Store(
+                await empty.EraseAsync(empty.Scope(AddressA)),
+                "mail_outbox"
+            ).Protected
+        );
+        Assert.Equal(before, await decoy.RowsAsync(AddressA));
+        Assert.Equal(1, await decoy.CountAsync(Old));
     }
 
     private static async Task Protected(bool postgres)
