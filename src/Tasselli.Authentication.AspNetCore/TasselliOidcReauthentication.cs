@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -32,16 +33,18 @@ public sealed class TasselliOidcReauthenticationAuthority(
     IHttpContextAccessor http
 ) : IOidcReauthenticationAuthority
 {
-    public async Task AuthorizeAsync(
+    public Task AuthorizeAsync(
         OidcReauthenticationContext context,
         CancellationToken cancellationToken
     )
     {
         ArgumentNullException.ThrowIfNull(context);
-        _ = await TasselliOidcReauthentication.AuthorizeAsync(
-            Services(),
-            context,
-            cancellationToken
+        return Observed(async () =>
+            _ = await TasselliOidcReauthentication.AuthorizeAsync(
+                Services(),
+                context,
+                cancellationToken
+            )
         );
     }
 
@@ -51,14 +54,42 @@ public sealed class TasselliOidcReauthenticationAuthority(
     )
     {
         ArgumentNullException.ThrowIfNull(verification);
-        return TasselliOidcReauthentication.CompleteAsync(
-            http.HttpContext
-                ?? throw new InvalidOperationException(
-                    "Tasselli provider reauthentication completes only inside the callback request."
-                ),
-            verification,
-            cancellationToken
+        return Observed(() =>
+            TasselliOidcReauthentication.CompleteAsync(
+                http.HttpContext
+                    ?? throw new InvalidOperationException(
+                        "Tasselli provider reauthentication completes only inside the callback request."
+                    ),
+                verification,
+                cancellationToken
+            )
         );
+    }
+
+    // The native bridge answers every failure as a rejected token; the native
+    // completion route keeps the first failure that is not a refusal of the
+    // provider answer, so a link-port refusal or a store failure is not
+    // reported as one.
+    private async Task Observed(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception error)
+            when (error
+                    is not OperationCanceledException
+                        and not InvalidOperationException
+                        {
+                            Message: TasselliOidcReauthentication.Rejected,
+                        }
+                && http.HttpContext?.Items[typeof(NativeHandoffSink)]
+                    is NativeHandoffSink sink
+            )
+        {
+            sink.Failure ??= ExceptionDispatchInfo.Capture(error);
+            throw;
+        }
     }
 
     private IServiceProvider Services() =>
@@ -272,11 +303,19 @@ internal static partial class TasselliOidcReauthentication
         OidcNativeReauthenticationComplete complete =
             http.RequestServices.GetRequiredService<OidcReauthenticationRegistration>().CompleteNative
             ?? throw Refused(Unavailable);
-        _ = await RequireEligibleAsync(
+        AuthenticationPolicyEvaluator evaluator = await RequireEligibleAsync(
             http.RequestServices,
             feature,
             providerId,
             http.RequestAborted
+        );
+        // A token that fails validation leaves the challenge unconsumed, so
+        // each attempt takes the begin's limits.
+        await AcquireAsync(
+            http.RequestServices,
+            http,
+            feature.Identity.Session.Authentication.Subject,
+            evaluator.Now
         );
         var sink = new NativeHandoffSink();
         http.Items[typeof(NativeHandoffSink)] = sink;
@@ -291,6 +330,11 @@ internal static partial class TasselliOidcReauthentication
                     NativeBinding(feature)
                 )
             );
+        }
+        catch (Exception) when (sink.Failure is not null)
+        {
+            sink.Failure.Throw();
+            throw;
         }
         finally
         {
@@ -859,4 +903,6 @@ internal sealed record OidcReauthenticationRegistration(
 internal sealed class NativeHandoffSink
 {
     internal SessionHttpTransport.ReauthenticationHandoff? Handoff { get; set; }
+
+    internal ExceptionDispatchInfo? Failure { get; set; }
 }

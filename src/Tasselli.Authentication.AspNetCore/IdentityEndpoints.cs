@@ -53,6 +53,9 @@ public static partial class IdentityEndpoints
 {
     private const int PasskeyBodyBytes = 72 * 1024;
 
+    // The native OIDC bridge refuses larger requests.
+    private const int NativeReauthenticationBodyBytes = 32 * 1024;
+
     private static readonly JsonSerializerOptions Json =
         new JsonSerializerOptions(
             JsonSerializerDefaults.Web
@@ -307,19 +310,23 @@ public static partial class IdentityEndpoints
             );
         });
 
-    // With the built-in provider reauthentication, a links port that cannot
-    // look a link up offers no provider (start refuses one; this covers a
-    // port resolved differently per request).
+    // With the built-in provider reauthentication, no provider is offered
+    // that its routes would refuse: a links port that cannot look a link up
+    // (start refuses one; this covers a port resolved differently per
+    // request), or a native session without the native delegates.
     private static AuthenticationStateV2 WithoutUnsupportedProviders(
         HttpContext http,
         AuthenticationStateV2 state
     ) =>
         state.Reauthentication.Providers.IsDefaultOrEmpty
         || http.RequestServices.GetService<OidcReauthenticationRegistration>()
-            is null
-        || http.RequestServices.GetService<ILoginProviderLinks>()
-            is not { } links
-        || TasselliOidcReauthentication.SupportsFindLink(links)
+            is not { } registration
+        || http.RequestServices.GetService<ILoginProviderLinks>() is { } links
+            && TasselliOidcReauthentication.SupportsFindLink(links)
+            && (
+                Feature(http).Client.Profile != SessionProfile.Native
+                || registration.BeginNative is not null
+            )
             ? state
             : state with
             {
@@ -407,7 +414,7 @@ public static partial class IdentityEndpoints
                         NativeReauthenticationInput input =
                             await SessionEndpoints.ReadAsync<NativeReauthenticationInput>(
                                 http,
-                                PasskeyBodyBytes
+                                NativeReauthenticationBodyBytes
                             );
                         if (
                             feature.Client.Profile != SessionProfile.Native
