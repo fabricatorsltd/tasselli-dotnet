@@ -169,7 +169,9 @@ internal sealed class SecurityNotificationPublisher(
                     )
                     : default,
             };
-            error = await PublishInScopeAsync(publication)
+            // Off the calling thread, so a store that blocks synchronously
+            // cannot hold the request past the budget either.
+            error = await Task.Run(() => PublishInScopeAsync(publication))
                 .WaitAsync(settings.Options.PublishTimeout);
         }
         catch (TimeoutException)

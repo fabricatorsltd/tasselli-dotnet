@@ -347,6 +347,29 @@ public sealed class SecurityNotificationTests
     }
 
     [Fact]
+    public async Task AStoreThatBlocksItsThreadCannotHoldTheLogin()
+    {
+        var blocking = new BlockingDirectory();
+        await using NotificationStoreFixture fixture = await SecureAsync(
+            options => options.PublishTimeout = TimeSpan.FromMilliseconds(200),
+            services =>
+                services.AddSingleton<IInboxRecipientDirectory>(blocking)
+        );
+        var watch = Stopwatch.StartNew();
+
+        // The directory sleeps on the thread that calls it, before any await.
+        await Hook(fixture).OnLoginAsync(Login(Guid.NewGuid()), default);
+
+        watch.Stop();
+        Assert.True(
+            watch.Elapsed < TimeSpan.FromSeconds(3),
+            watch.Elapsed.ToString()
+        );
+        Assert.True(blocking.Entered.Wait(TimeSpan.FromSeconds(10)));
+        Assert.Empty(await Rows<NotificationRecord>(fixture));
+    }
+
+    [Fact]
     public Task TheSnapshotAddressIsMailedAfterAnAddressChangeAndClearedWhenDone() =>
         SnapshotAsync(server: false);
 
@@ -828,6 +851,23 @@ public sealed class SecurityNotificationTests
             }
         }
         throw new InvalidOperationException("The dispatcher never went idle.");
+    }
+
+    // Blocks the calling thread for 5 seconds, ignoring its token.
+    private sealed class BlockingDirectory : IInboxRecipientDirectory
+    {
+        public ManualResetEventSlim Entered { get; } = new();
+
+        public ValueTask<IReadOnlyList<InboxRecipient>> ResolveAsync(
+            string scope,
+            IReadOnlyList<AuthenticationSubject> subjects,
+            CancellationToken cancellationToken
+        )
+        {
+            Entered.Set();
+            Thread.Sleep(TimeSpan.FromSeconds(5));
+            return ValueTask.FromResult<IReadOnlyList<InboxRecipient>>([]);
+        }
     }
 
     // Holds every call for 30 seconds or until released, ignoring its token.
