@@ -1086,12 +1086,14 @@ app.MapTasselliAuditExport(options =>
   `RequireStepUp`. Una sola route serve entrambi, quindi un host che esporta
   valori protetti imposta `RequireStepUp` ad almeno `MultiFactor` entro 15
   minuti per ogni export.
-- `ProtectedExportRateLimitPolicy` è obbligatoria, altrimenti la mappatura
-  lancia un'eccezione all'avvio. Si applica a ogni export (non alla verifica),
-  quindi una policy che limita solo gli export protetti partiziona sulla
-  presenza del parametro `protected`, che la route interpreta senza
-  distinguere maiuscole e minuscole (viene limitato anche un export con
-  `protected=false`):
+- `ProtectedExportRateLimitPolicy` attiva gli export protetti. Senza di essa,
+  `protected=true` risponde 403 `Audit.ProtectedExportUnavailable` prima di
+  leggere o registrare qualsiasi cosa, e gli export semplici non applicano
+  alcuna policy. Una volta indicata, si applica a ogni export (non alla
+  verifica), quindi una policy che limita solo gli export protetti
+  partiziona sulla presenza del parametro `protected`, che la route
+  interpreta senza distinguere maiuscole e minuscole (viene limitato anche un
+  export con `protected=false`):
 
 ```csharp
 builder.Services.AddRateLimiter(options =>

@@ -184,40 +184,52 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
-    public async Task AuditExportRoutesNeedAProtectedExportRateLimitPolicy()
+    public async Task AuditProtectedExportIsOffWithoutARateLimitPolicy()
     {
+        await using AuditFixture records = await EntryDataAsync();
+        await using var chain = AccessChainFixture.WithContext();
+        await chain.InitializeAsync();
         await using var host = new HttpFixture();
-        InvalidOperationException error =
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                host.StartAsync(
-                    services: services => services.AddTasselliAuditExport(),
-                    map: app =>
-                        app.MapTasselliAuditExport(options =>
-                        {
-                            options.ExportPermission = "test.secret.read";
-                            options.VerifyPermission = "test.secret.read";
-                            options.ProtectedValuesPermission =
-                                "test.secret.read";
-                            options.RequireStepUp = routes =>
-                                routes.RequireTasselliAssurance(
-                                    AuthenticationAssurance.MultiFactor,
-                                    TimeSpan.FromMinutes(5)
-                                );
-                        })
+        // Mapping without the policy starts.
+        await StartProtectedExportAsync(host, records, chain);
+        (Caller caller, string secret) = await MultiFactorCallerAsync(host);
+
+        foreach (string query in new[] { "&protected=true", "&protected=True" })
+        {
+            Assert.Equal(
+                "Audit.ProtectedExportUnavailable",
+                await EnvelopeAsync(
+                    await caller.SendAsync(
+                        "/export-off" + RecordsExport + query,
+                        null,
+                        (
+                            StepUpHeader,
+                            await FreshProofAsync(host, caller, secret)
+                        )
+                    ),
+                    HttpStatusCode.Forbidden
                 )
             );
-        Assert.Contains(
-            "ProtectedExportRateLimitPolicy",
-            error.Message,
-            StringComparison.Ordinal
-        );
+        }
+        Assert.Equal(0, await chain.CountAsync(AuditInspection.Exported));
+
+        foreach (string query in new[] { "", "&protected=false" })
+        {
+            using HttpResponseMessage plain = await caller.SendAsync(
+                "/export-off" + RecordsExport + query,
+                null,
+                (StepUpHeader, await FreshProofAsync(host, caller, secret))
+            );
+            plain.EnsureSuccessStatusCode();
+        }
+        Assert.Equal(2, await chain.CountAsync(AuditInspection.Exported));
     }
 
     // The entries host with the records chain exportable: /export-mfa needs
     // MultiFactor within 5 minutes, /export-primary Primary, /export-stale
     // MultiFactor within 20 minutes, /export-lenient lets impersonation
     // through its convention and /export-once allows one protected export an
-    // hour.
+    // hour; /export-off names no rate limiting policy.
     private static Task StartProtectedExportAsync(
         HttpFixture host,
         AuditFixture records,
@@ -280,6 +292,7 @@ public sealed partial class SessionHttpTests
                             AuthenticationAssurance.MultiFactor,
                             5
                         ),
+                        ("/export-off", AuthenticationAssurance.MultiFactor, 5),
                     }
                 )
                 {
@@ -289,10 +302,12 @@ public sealed partial class SessionHttpTests
                         options.ExportPermission = "test.secret.read";
                         options.VerifyPermission = "test.secret.read";
                         options.ProtectedValuesPermission = "test.secret.read";
-                        options.ProtectedExportRateLimitPolicy =
-                            prefix == "/export-once"
-                                ? "audit-export-once"
-                                : "audit-export";
+                        options.ProtectedExportRateLimitPolicy = prefix switch
+                        {
+                            "/export-once" => "audit-export-once",
+                            "/export-off" => "",
+                            _ => "audit-export",
+                        };
                         options.RequireStepUp = routes =>
                         {
                             routes.RequireTasselliAssurance(

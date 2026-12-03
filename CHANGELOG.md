@@ -337,14 +337,16 @@
   `Audit.ProtectedExportStepUpTooWeak`; an impersonation session is refused
   with 409 `Impersonation.ActorRefused` (action `tasselli.audit-export`) even
   when the routes allow impersonation. Exports without `protected` keep the
-  host's step-up. `MapTasselliAuditExport` now requires
-  `ProtectedExportRateLimitPolicy`, the rate limiting policy of the export
-  route, and throws at startup without it; the policy runs on every export,
-  so to limit protected exports only, limit every export that carries the
-  `protected` parameter (`Request.Query.ContainsKey("protected")`): the
-  route parses its value ignoring case. A host whose `RequireStepUp` asks for less than `MultiFactor` within
-  15 minutes can no longer export protected values until it raises it, which
-  also raises plain exports.
+  host's step-up. Protected exports are off until the host names a rate
+  limiting policy in the new `ProtectedExportRateLimitPolicy`: without it,
+  `protected=true` answers 403 `Audit.ProtectedExportUnavailable` and plain
+  exports run as before, so a host that only exports plain chains changes
+  nothing. Once named, the policy runs on every export, so to limit
+  protected exports only, limit every export that carries the `protected`
+  parameter (`Request.Query.ContainsKey("protected")`): the route parses its
+  value ignoring case. A host whose `RequireStepUp` asks for less than
+  `MultiFactor` within 15 minutes can no longer export protected values until
+  it raises it, which also raises plain exports.
 - Add the notification stage of the subject erasure:
   `AddTasselliNotificationErasure()` and `SubjectErasureStage.Notifications`
   (150), which runs after the first mail pass and again after the identity

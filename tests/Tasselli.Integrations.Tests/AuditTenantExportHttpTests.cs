@@ -368,7 +368,6 @@ public sealed partial class SessionHttpTests
                         options.Prefix = prefix;
                         options.ExportPermission = "test.secret.read";
                         options.VerifyPermission = "test.secret.read";
-                        options.ProtectedExportRateLimitPolicy = "audit-export";
                         options.ProtectedValuesPermission =
                             "test.secret.denied";
                         options.LegacyChainPermission = legacy;

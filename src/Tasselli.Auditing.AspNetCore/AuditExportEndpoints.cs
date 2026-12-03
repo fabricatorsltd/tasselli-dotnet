@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Auditing;
@@ -26,9 +27,10 @@ public sealed class AuditExportRouteOptions
     public string ProtectedValuesPermission { get; set; } = "";
 
     /// <summary>
-    /// Required: the rate limiting policy of GET {prefix}/{stream}/export. It
+    /// Optional: the rate limiting policy of GET {prefix}/{stream}/export. It
     /// runs on every export, so a policy that limits protected exports only
-    /// partitions on the protected query value.
+    /// partitions on the protected query value. Empty: protected=true is
+    /// refused with 403 and plain exports run no policy.
     /// </summary>
     public string ProtectedExportRateLimitPolicy { get; set; } = "";
 
@@ -80,8 +82,8 @@ public static class AuditExportEndpoints
     /// group and every request fails unless the assurance wrapper enforced a
     /// requirement on it. An export with protected=true also needs
     /// ProtectedValuesPermission and an enforced MultiFactor step-up within
-    /// 15 minutes, and is refused under impersonation; every export runs
-    /// ProtectedExportRateLimitPolicy. Requires AddTasselliAuditExport and an
+    /// 15 minutes and ProtectedExportRateLimitPolicy, which every export then
+    /// runs, and is refused under impersonation. Requires AddTasselliAuditExport and an
     /// IAuditInspectionRecorder.
     /// </summary>
     public static RouteGroupBuilder MapTasselliAuditExport(
@@ -108,12 +110,6 @@ public static class AuditExportEndpoints
                     "MapTasselliAuditExport needs export, verify and protected-values permissions."
                 );
             }
-        }
-        if (string.IsNullOrWhiteSpace(options.ProtectedExportRateLimitPolicy))
-        {
-            throw new InvalidOperationException(
-                "MapTasselliAuditExport needs ProtectedExportRateLimitPolicy (the rate limiting policy of export)."
-            );
         }
         if (options.RequireStepUp is null)
         {
@@ -179,6 +175,23 @@ public static class AuditExportEndpoints
                     {
                         // Access events carry no protected values.
                         return Results.BadRequest();
+                    }
+                    if (
+                        @protected == true
+                        && string.IsNullOrWhiteSpace(
+                            options.ProtectedExportRateLimitPolicy
+                        )
+                    )
+                    {
+                        // No rate limit named: protected exports are off.
+                        return Result
+                            .Failure(
+                                Error.Forbidden(
+                                    "Audit.ProtectedExportUnavailable",
+                                    "Exporting protected values needs a rate limiting policy."
+                                )
+                            )
+                            .ToApiResult();
                     }
                     if (
                         @protected == true
@@ -265,7 +278,18 @@ public static class AuditExportEndpoints
                 }
             )
             .RequireTasselliPermission(options.ExportPermission)
-            .RequireRateLimiting(options.ProtectedExportRateLimitPolicy);
+            .WithMetadata(
+                string.IsNullOrWhiteSpace(
+                    options.ProtectedExportRateLimitPolicy
+                )
+                    ? []
+                    :
+                    [
+                        new EnableRateLimitingAttribute(
+                            options.ProtectedExportRateLimitPolicy
+                        ),
+                    ]
+            );
         group
             .MapPost(
                 "/{stream}/verify",

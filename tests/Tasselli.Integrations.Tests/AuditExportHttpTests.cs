@@ -435,8 +435,6 @@ public sealed partial class SessionHttpTests
                         {
                             options.ExportPermission = "test.secret.read";
                             options.VerifyPermission = "test.secret.read";
-                            options.ProtectedExportRateLimitPolicy =
-                                "audit-export";
                             options.ProtectedValuesPermission =
                                 "test.secret.read";
                             options.RequireStepUp = routes =>
@@ -463,8 +461,6 @@ public sealed partial class SessionHttpTests
                         {
                             options.ExportPermission = "test.secret.read";
                             options.VerifyPermission = "test.secret.read";
-                            options.ProtectedExportRateLimitPolicy =
-                                "audit-export";
                             options.ProtectedValuesPermission =
                                 "test.secret.read";
                         })
@@ -494,7 +490,6 @@ public sealed partial class SessionHttpTests
                 {
                     options.ExportPermission = "test.secret.read";
                     options.VerifyPermission = "test.secret.read";
-                    options.ProtectedExportRateLimitPolicy = "audit-export";
                     options.ProtectedValuesPermission = "test.secret.read";
                     options.RequireStepUp = _ => { };
                 });
@@ -505,7 +500,6 @@ public sealed partial class SessionHttpTests
                     options.Prefix = "/audit-claimed";
                     options.ExportPermission = "test.secret.read";
                     options.VerifyPermission = "test.secret.read";
-                    options.ProtectedExportRateLimitPolicy = "audit-export";
                     options.ProtectedValuesPermission = "test.secret.read";
                     options.RequireStepUp = routes =>
                     {
@@ -605,7 +599,6 @@ public sealed partial class SessionHttpTests
                     options.Prefix = "/audit-claimed";
                     options.ExportPermission = "test.secret.read";
                     options.VerifyPermission = "test.secret.read";
-                    options.ProtectedExportRateLimitPolicy = "audit-export";
                     options.ProtectedValuesPermission = "test.secret.read";
                     options.RequireStepUp = routes =>
                     {
@@ -685,7 +678,6 @@ public sealed partial class SessionHttpTests
                         options.Prefix = prefix;
                         options.ExportPermission = permission;
                         options.VerifyPermission = permission;
-                        options.ProtectedExportRateLimitPolicy = "audit-export";
                         options.ProtectedValuesPermission =
                             "test.secret.denied";
                         options.RequireStepUp = routes =>

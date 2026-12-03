@@ -1018,8 +1018,10 @@ app.MapTasselliAuditExport(options =>
   requirement of `RequireStepUp`. One route serves both, so a host that
   exports protected values sets `RequireStepUp` to at least `MultiFactor`
   within 15 minutes for every export.
-- `ProtectedExportRateLimitPolicy` is required, or mapping throws at startup.
-  It runs on every export (not on verify), so a policy that limits protected
+- `ProtectedExportRateLimitPolicy` turns protected exports on. Without it,
+  `protected=true` answers 403 `Audit.ProtectedExportUnavailable` before
+  anything is read or recorded, and plain exports run no policy. Once named,
+  it runs on every export (not on verify), so a policy that limits protected
   exports only partitions on the presence of the `protected` parameter, which
   the route parses ignoring case (a `protected=false` export is limited too):
 

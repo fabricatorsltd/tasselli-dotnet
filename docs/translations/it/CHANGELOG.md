@@ -378,15 +378,18 @@
   viene rifiutata con 409 `Impersonation.ActorRefused` (azione
   `tasselli.audit-export`) anche quando le route consentono
   l'impersonificazione. Gli export senza `protected` mantengono lo step-up
-  dell'host. `MapTasselliAuditExport` ora richiede
-  `ProtectedExportRateLimitPolicy`, la policy di rate limiting della route di
-  export, e senza di essa lancia un'eccezione all'avvio; la policy si applica
-  a ogni export, quindi per limitare solo gli export protetti limita ogni
-  export che porta il parametro `protected`
-  (`Request.Query.ContainsKey("protected")`): la route ne interpreta il
-  valore senza distinguere maiuscole e minuscole. Un host il cui `RequireStepUp` chiede
-  meno di `MultiFactor` entro 15 minuti non può più esportare valori protetti
-  finché non lo alza, e così alza anche gli export semplici.
+  dell'host. Gli export protetti sono disattivati finché l'host non indica
+  una policy di rate limiting nella nuova `ProtectedExportRateLimitPolicy`:
+  senza di essa, `protected=true` risponde 403
+  `Audit.ProtectedExportUnavailable` e gli export semplici funzionano come
+  prima, quindi un host che esporta solo catene semplici non cambia nulla.
+  Una volta indicata, la policy si applica a ogni export, quindi per limitare
+  solo gli export protetti limita ogni export che porta il parametro
+  `protected` (`Request.Query.ContainsKey("protected")`): la route ne
+  interpreta il valore senza distinguere maiuscole e minuscole. Un host il
+  cui `RequireStepUp` chiede meno di `MultiFactor` entro 15 minuti non può
+  più esportare valori protetti finché non lo alza, e così alza anche gli
+  export semplici.
 - Aggiunta la fase delle notifiche della cancellazione del soggetto:
   `AddTasselliNotificationErasure()` e `SubjectErasureStage.Notifications`
   (150), eseguita dopo il primo passaggio della posta e di nuovo dopo la fase di
