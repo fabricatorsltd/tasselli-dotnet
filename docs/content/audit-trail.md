@@ -1894,6 +1894,56 @@ Export one partition and range as in "Export for inspection", and give the
 inspector the public keys and `tasselli-audit` ("Verify an export"). Export up
 to a checkpoint (`to`) to hand over a fully signed copy.
 
+## Erasure and the audit trail
+
+This section states the position the library takes and what it leaves to you.
+It is a technical position, not legal advice: your counsel confirms it for your
+product and your jurisdiction.
+
+The audit trail is kept, not erased. `ISubjectEraser` leaves the audit trail
+alone and adds one `Authentication.SubjectErased` event (see
+[the access context](doc:access-context)). An entry is hashed into a chain, so
+editing or deleting one breaks the chain by design. The only way entries leave
+is retirement: whole positions up to a signed checkpoint, once the chain's
+retention period has passed ("Retire old entries"). Per-subject key shredding
+is not in 0.32.0: no part of the library encrypts entries per subject, and the
+`Protected` capture is not a substitute, because its key scope is
+(partition, entity type, field), not a subject.
+
+What follows from that:
+
+- GDPR Article 17(3)(b) covers records the controller must keep under a legal
+  retention duty, and only those. Put an entity type in a chain with the long
+  retention period only when such a duty covers it, for example accounting
+  records in several EU member states. Every other entity type needs its own
+  basis and a shorter period: write it to a chain with another retention class
+  (`AuditPartitions.Company(index, company, "r2")`) and give that class a
+  shorter period in `AuditRetentionOptions.Classes`. Retirement works per chain,
+  so each class retires on its own schedule. Kept entries are processed only for
+  the retention purpose and read only with the change-log permission. Whether an
+  Article 18 restriction applies to them is for counsel to decide.
+- One flow writes one partition, and a nested `BeginPartition` with another
+  partition throws unless the outer scope is cross-partition, so a use case that
+  changes entities of two classes saves them in two scopes, one after the other.
+- The write-once copy of an `IAuditRetirementArchive` is a copy of personal
+  data. It needs its own end date and its own deletion, or it outlives the
+  period it was made for.
+- Actor keys are pseudonyms, not anonymous. The key is the lowercase hex
+  SHA-256 of the authority, a zero byte and the user id, so anyone who holds a
+  user id and the authority can compute it, and the `EntityKey` of a user or
+  person record can carry that user id. This is the same pseudonymization the
+  erasure event describes for `erased:<ErasureId>`.
+- `DisplayName` and the free text of an `AuditReason` are stored plain and
+  hashed, so neither can be removed. Leave `DisplayName` null (the session actor
+  does) and send reason codes, never text that can name a person.
+- A value that names a person is a key with a `Reference` hint, not the name,
+  unless the record itself is under the retention duty. The name then lives in
+  your own tables, where erasure reaches it.
+
+The erasure table in [the access context](doc:access-context) has one line for
+this: audit trail entries (the change log) are kept until the retirement of
+their chain, and actor keys stay computable from the user id.
+
 ## Deploy it safely
 
 The chain proves integrity after sealing. The database permissions below keep
