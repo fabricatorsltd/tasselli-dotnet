@@ -5,6 +5,8 @@ using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Erasure;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.EntityFrameworkCore;
 
@@ -18,6 +20,40 @@ public sealed class LegacySubjectErasureTests
     private const string Legacy = "LEGACY-User-1";
 
     private const string LegacyLower = "legacy-user-1";
+
+    // G-6: a re-enrolled subject keeps its login; the legacy erasure leaves
+    // the limits of a login the resolver maps to the replacement account
+    // and erases those of a login nobody uses any more.
+    [Fact]
+    public async Task TheReplacementSubjectsLoginsKeepTheirLimits()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        await SeedAsync(h, Legacy);
+        await h.AddLoginLimitsAsync("ada@example.invalid");
+        await h.AddLoginLimitsAsync("old-ada@example.invalid");
+        await using ServiceProvider services = new ServiceCollection()
+            .AddSingleton<IAuthenticationAccountResolver>(
+                new ReplacementResolver()
+            )
+            .BuildServiceProvider();
+        LegacySubjectErasureRequest request = Request() with
+        {
+            Logins = ["ada@example.invalid", "old-ada@example.invalid"],
+        };
+
+        SubjectErasureReport report = await Eraser(
+                h,
+                new Authorizer(request),
+                services: services
+            )
+            .EraseLegacyAsync(request, default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        Assert.Equal(1, report.LoginsSkipped);
+        Assert.NotEqual(0, await h.LoginLimitRowsAsync("ada@example.invalid"));
+        Assert.Equal(0, await h.LoginLimitRowsAsync("old-ada@example.invalid"));
+    }
 
     private static readonly Guid Replacement = TestUserIds.Of("re-enrolled");
 
@@ -341,7 +377,8 @@ public sealed class LegacySubjectErasureTests
         ErasureHarness h,
         ILegacySubjectErasureAuthorizer authorizer,
         SubjectErasureOptions? options = null,
-        IDecoyCatalog? catalog = null
+        IDecoyCatalog? catalog = null,
+        IServiceProvider? services = null
     ) =>
         new(
             new EfIdentityErasure<ErasureContext>(
@@ -349,7 +386,7 @@ public sealed class LegacySubjectErasureTests
                 Options.Create(h.Limits),
                 Options.Create(new PasswordCredentialOptions()),
                 Options.Create(new TasselliIdentityOptions()),
-                new ServiceCollection().BuildServiceProvider()
+                services ?? new ServiceCollection().BuildServiceProvider()
             ),
             [],
             authorizer,
@@ -511,6 +548,21 @@ public sealed class LegacySubjectErasureTests
             );
         }
         await context.SaveChangesAsync();
+    }
+
+    // The product resolves the subject's current login to its re-enrolled
+    // account.
+    private sealed class ReplacementResolver : IAuthenticationAccountResolver
+    {
+        public Task<AuthenticationSubject?> FindByLoginAsync(
+            string login,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult<AuthenticationSubject?>(
+                login == "ada@example.invalid"
+                    ? new AuthenticationSubject("cloud", Replacement)
+                    : null
+            );
     }
 
     private sealed class Authorizer(LegacySubjectErasureRequest? expected)

@@ -249,7 +249,12 @@ public sealed class SubjectErasureTests
             .EraseAsync(
                 new(h.A, "staff-1")
                 {
-                    Logins = [.. logins, " Own@example.invalid "],
+                    Logins =
+                    [
+                        .. logins,
+                        " Own@example.invalid ",
+                        "RECYCLED@example.invalid",
+                    ],
                 },
                 default
             );
@@ -268,8 +273,22 @@ public sealed class SubjectErasureTests
                 .Stores.Single(store => store.Store == "action_limits")
                 .Outcome
         );
-        Assert.Contains("recycled@example.invalid", resolver.Asked);
-        Assert.Contains("Own@example.invalid", resolver.Asked);
+        // One question per login the digests tell apart.
+        Assert.Single(resolver.Asked, login =>
+            string.Equals(
+                login,
+                "recycled@example.invalid",
+                StringComparison.OrdinalIgnoreCase
+            )
+        );
+        Assert.Single(resolver.Asked, login =>
+            string.Equals(
+                login,
+                "own@example.invalid",
+                StringComparison.OrdinalIgnoreCase
+            )
+        );
+        Assert.Equal(3, resolver.Asked.Count);
     }
 
     // G-6: a resolver that cannot answer keeps the login's rows (fail
@@ -598,7 +617,11 @@ public sealed class SubjectErasureTests
                 participants: [product]
             )
             .EraseAsync(
-                new(h.A, "staff-1") { Logins = ["decoy-a@example.invalid"] },
+                new(h.A, "staff-1")
+                {
+                    Logins = ["decoy-a@example.invalid"],
+                    PreviewTexts = ["Al", "Ada Lovelace"],
+                },
                 default
             );
 
@@ -635,10 +658,18 @@ public sealed class SubjectErasureTests
                 signals: signals,
                 participants: [new ProductParticipant(["users"], "users", 0)]
             )
-            .EraseAsync(new(empty, "staff-1"), default);
+            .EraseAsync(
+                new(empty, "staff-1") { PreviewTexts = ["Al", "Ada Lovelace"] },
+                default
+            );
 
         Assert.Equal(real.Status, decoy.Status);
         Assert.Equal(Shape(real), Shape(decoy));
+        Assert.Equal(real.RerunAfter, decoy.RerunAfter);
+        Assert.Equal(real.LoginsSkipped, decoy.LoginsSkipped);
+        Assert.Equal(1, decoy.PreviewTextsSkipped);
+        Assert.Equal(real.PreviewTextsSkipped, decoy.PreviewTextsSkipped);
+        Assert.Equal(real.AccountRecreated, decoy.AccountRecreated);
         Assert.Equal(SubjectErasureStatus.Completed, decoy.Status);
         Assert.Single(signals.Signals);
     }
