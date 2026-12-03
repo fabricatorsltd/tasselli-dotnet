@@ -361,6 +361,34 @@ public sealed class TenantPartitions : IAuditPartitionResolver
   diverse fallisce con `Audit.PartitionChanged`. Sposta un record come
   un'eliminazione più una creazione.
 
+### Database per tenant: il prefisso del database
+
+In un host con un database per tenant, l'host implementa
+`ITenantDatabaseRouter` (vedi [database dei tenant](doc:tenant-databases)), e
+ogni partizione dell'audit nomina il suo database: `s{Index}.c-{companyKey}` oppure
+`s{Index}.c-{companyKey}.{retentionClass}`, costruita con
+`AuditPartitions.Company(index, companyKey, retentionClass)`. `companyKey` è
+`[a-z0-9_-]{1,64}` senza `.`, `retentionClass` è `[a-z][a-z0-9_-]{0,15}`,
+l'indice non ha segno né zeri iniziali e non sono ammessi altri segmenti.
+`AuditPartitions.TryParse` la rilegge.
+
+Prima di aggiungere qualsiasi riga, chi scrive (interceptor, `IAuditTrail` e
+l'interruttore di cattura) chiede al router a quale database è connesso il
+contesto (`IndexOfAsync`). La risposta deve essere nota e uguale al prefisso
+della partizione, e `ForIndexAsync` deve conoscere l'indice; altrimenti il
+salvataggio fallisce con `Audit.InvalidPartition` e non viene aggiunto nulla,
+così un contesto del database A non può mai scrivere in una chain del database
+B. Nessuna impostazione ammette una partizione senza prefisso: dal primo
+rilascio di questa versione una scrittura su `default` (o su qualsiasi
+partizione senza prefisso) fallisce in un host di questo tipo, e la sua
+modifica di business viene annullata. Cambia la risoluzione delle partizioni o
+le chiamate a `BeginPartition` nello stesso rilascio.
+
+Un host con un solo database (nessun router, oppure
+`AddTasselliSingleTenantDatabase`) non ha bisogno del prefisso e mantiene le
+sue partizioni; una partizione che inizia come un prefisso (`s`, cifre, `.`)
+deve seguire la grammatica e nominare l'indice 0.
+
 ### Sigillare un database per tenant
 
 Un host con un database per tenant implementa `ITenantDatabaseRouter` (vedi
@@ -378,9 +406,9 @@ services.AddTasselliAuditTenantSealer<TenantDbContext>(options =>
 });
 ```
 
-Ogni partizione di un database del tenant inizia con l'indice del database,
-`s{Index}.`, per esempio `s12.c-acme` nel database 12. Il prefisso indica il
-database in cui una chain è nata; una chain non si sposta mai.
+Ogni partizione di un database del tenant porta il prefisso `s{Index}.`
+descritto sopra, per esempio `s12.c-acme` nel database 12. Il prefisso indica
+il database in cui una chain è nata; una chain non si sposta mai.
 
 `PrefixedPartitionsOnly` è obbligatorio: impostandolo l'host dichiara che
 nessun nodo scrive più partizioni senza prefisso, quindi il sealer tratta
@@ -470,6 +498,89 @@ ancora; il suo checkpoint finale ancorato e l'indice registrato distinguono le
 copie in database diversi. Completa il passaggio di ogni scrittore a
 partizioni con prefisso prima dell'aggiornamento, altrimenti le voci scritte
 in una chain legacy dopo la chiusura non vengono mai sigillate.
+
+### Partizione dallo scope di esecuzione
+
+Quando il prodotto ha già deciso per quale azienda lavora un caso d'uso
+(tenant e appartenenza all'azienda verificati), può mandare ogni voce del
+flusso nella partizione di quell'azienda invece di derivarla da ogni record:
+
+```csharp
+using (auditScope.BeginPartition(AuditPartitions.Company(database.Index, companyKey), "company-member"))
+using (auditScope.Begin(correlationId: operationRowId.ToString("N")))
+{
+    await useCase.RunAsync(context, cancellationToken);
+}
+```
+
+- `BeginPartition(partition, authority)` non è un'autorizzazione: aprilo solo
+  dopo il tuo controllo. `authority` nomina quella decisione e diventa
+  l'`Authority` della voce quando né la bozza né un `Begin` interno ne danno
+  una.
+- `Begin` e `RunAs` al suo interno mantengono la partizione. Un
+  `BeginPartition` annidato con la stessa partizione è ammesso; un'altra
+  partizione solleva `Audit.InvalidPartition`, a meno che lo scope esterno sia
+  cross-partition.
+- Il resolver viene comunque interrogato, con i soli valori del record (nessun
+  `SubjectKey`, nessun `ActorContextKey`). Può rispondere `default` o la
+  partizione dello scope; qualsiasi altra risposta fallisce con
+  `Audit.InvalidPartition`. Un resolver su una colonna dell'azienda continua
+  quindi a proteggere la colonna: un record modificato i cui valori vecchi e
+  nuovi risolvono in modo diverso fallisce con `Audit.PartitionChanged`, e con
+  il resolver predefinito i record modificati si salvano normalmente.
+- Un attore `User` con un contesto selezionato deve appartenere alla partizione
+  (`ResolveActorPartitionAsync` risponde null o la partizione), a meno che lo
+  scope sia cross-partition o `RequireContextMatch` sia `false`. Un attore
+  `User` senza contesto è ammesso: lo scope è l'autorizzazione. Gli attori di
+  servizio e di sistema non vengono controllati.
+
+## Attivare la cattura per azienda
+
+`IAuditCapturePolicy.IsEnabledAsync(partition, entityType)` decide se
+l'interceptor e `IAuditTrail.AppendAsync` scrivono una voce. Sotto una
+partizione di scope girano prima la partizione e la protezione del database,
+poi la policy; una voce disattivata non risolve alcun attore e non scrive
+nulla, mentre la sua modifica di business si salva. Sotto una partizione del
+resolver girano prima attore, resolver e corrispondenza del contesto, poi la
+policy. Ogni voce saltata incrementa `tasselli.audit.capture_skipped` (senza
+tag di partizione). Senza una policy registrata si cattura tutto.
+
+La policy consigliata tiene l'interruttore nella chain stessa:
+
+```csharp
+services.AddTasselliSingleTenantDatabase<AppDbContext>(); // oppure il tuo router
+services.AddTasselliAuditTrail<AppDbContext>();
+services.AddTasselliChainCapturePolicy(options => options.CacheDuration = TimeSpan.FromSeconds(30));
+
+// Nella transazione che cambia l'impostazione dell'azienda:
+await captureSwitch.RecordAsync(context, partition, "sales.", enabled: false,
+    new AuditReason("company.change-log-disabled"), cancellationToken);
+await context.SaveChangesAsync(cancellationToken);
+```
+
+- `IAuditCaptureSwitch.RecordAsync` aggiunge una voce `tasselli.audit-capture`
+  (chiave: il pattern; campo `enabled` con il valore vecchio e nuovo) alla chain
+  dell'azienda nella tua transazione. Passa la protezione del database e la
+  corrispondenza del contesto e la policy non la salta mai, così la chain
+  mostra quando la cattura si è fermata e quando è ripartita.
+- Un pattern è una chiave di tipo di entità, un prefisso che termina con `.`
+  (`sales.`) oppure `*`. Per un tipo di entità decide il pattern più specifico
+  con una voce di interruttore: la chiave esatta, poi il prefisso più lungo,
+  poi `*`. Nessuna voce significa attivo.
+- `ChainAuditCapturePolicy` legge le ultime voci di interruttore della
+  partizione tramite il router come principal dell'applicazione, su una
+  connessione propria, e le tiene in cache per partizione per `CacheDuration`
+  (30 secondi per impostazione predefinita, al massimo 1 ora). Un interruttore
+  salvato sullo stesso nodo svuota la cache dopo il suo commit; un altro nodo
+  applica lo stato precedente per al massimo `CacheDuration`. Un interruttore
+  salvato dentro un `TransactionScope` ambientale la svuota solo al
+  salvataggio.
+- Voci esplicite: è possibile anche saltare `AppendAsync` per un'azienda
+  disattivata. La chain prova allora che ciò che hai scritto non è stato
+  cambiato dopo, non che ogni modifica sia stata scritta.
+- Una policy tua al posto della policy sulla chain deve scrivere una voce di
+  interruttore nella transazione che cambia la sua risposta; un cambio senza
+  voce nasconde un periodo senza voci che la chain non può rilevare.
 
 ## Cosa non viene catturato
 
@@ -1103,7 +1214,7 @@ fallisce non scrive nulla:
 | `Audit.DisconnectedUpdate` | Un aggiornamento scollegato con `DisconnectedUpdates.Refuse` |
 | `Audit.TransactionRequired` | Una chiave generata dal database senza transazione esplicita |
 | `Audit.PayloadTooLarge` | Le modifiche serializzate superano i 262.144 caratteri |
-| `Audit.InvalidPartition` | Una partizione fuori da `[a-z0-9._-]{1,128}`, o un contesto non corrispondente |
+| `Audit.InvalidPartition` | Una partizione fuori da `[a-z0-9._-]{1,128}`, un contesto non corrispondente, una risposta del resolver fuori dalla partizione dello scope, o una partizione che non nomina il database del contesto |
 | `Audit.PartitionChanged` | Un record modificato è stato spostato tra partizioni |
 | `Audit.InvalidValue` | Una stringa malformata, un carattere NUL o un motivo non valido |
 
@@ -1114,12 +1225,13 @@ configurazione e restano inattesi.
 Il meter `Tasselli.Auditing` pubblica `tasselli.audit.entries`,
 `tasselli.audit.seal_lag` (secondi, istogramma),
 `tasselli.audit.orphan_entries`, `tasselli.audit.pending_rejected`,
-`tasselli.audit.content_mismatches`, `tasselli.audit.verification_failures`
-e `tasselli.audit.observer_failures`. Il sealer dei tenant aggiunge
-`tasselli.audit.foreign_chains`, `tasselli.audit.closed_chain_pending` e
-`tasselli.audit.chains_closed`, con il tag `tasselli.database` che porta
-l'indice. Imposta avvisi su `content_mismatches`, `orphan_entries`,
-`verification_failures`, `foreign_chains` o `closed_chain_pending` diversi da
+`tasselli.audit.content_mismatches`, `tasselli.audit.verification_failures`,
+`tasselli.audit.observer_failures` e `tasselli.audit.capture_skipped`. Il
+sealer dei tenant aggiunge `tasselli.audit.foreign_chains`,
+`tasselli.audit.closed_chain_pending` e `tasselli.audit.chains_closed`, con il
+tag `tasselli.database` che porta l'indice. Imposta avvisi su
+`content_mismatches`, `orphan_entries`, `verification_failures`,
+`foreign_chains` o `closed_chain_pending` diversi da
 zero, e su un `seal_lag` in crescita.
 
 Avanti: l'[access context](doc:access-context) e l'[autenticazione

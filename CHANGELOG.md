@@ -126,6 +126,27 @@
   `OverloadResolutionPriority(-1)`). Impersonation sessions carry the new
   `InteractiveSessionDefaults.ActorKeyClaim` (`tasselli:actor_key`, the staff
   account key), so their connections close with the staff account's ends.
+- Add partition scopes, the database guard and per-company capture to the
+  audit trail. `IAuditScope.BeginPartition(partition, authority)` (a default
+  member that throws `NotSupportedException`) sends every entry of a flow to
+  one partition; `AuditScopeState` gains `Partition` and `PartitionAuthority`,
+  `Begin` keeps them, and the partition authority is the entry's `Authority`
+  when no other is given. Under it the resolver may only answer `default` or
+  that partition, a company-column change still fails with
+  `Audit.PartitionChanged`, and a `User` actor with a context of another
+  partition is refused. `AuditPartitions.Company` and `TryParse` build and read
+  `s{Index}.c-{companyKey}[.{retentionClass}]`. With an `ITenantDatabaseRouter`
+  other than the built-in single one, every write must use that grammar and
+  name the database the context is connected to, else
+  `Audit.InvalidPartition` and nothing is added; unprefixed partitions,
+  `default` included, are refused from the first deploy, with no setting that
+  admits them. Single-database hosts keep their partitions.
+  `IAuditCapturePolicy` decides per partition and entity type whether an entry
+  is written (skips counted on `tasselli.audit.capture_skipped`);
+  `AddTasselliChainCapturePolicy()` registers `ChainAuditCapturePolicy`, which
+  follows the `tasselli.audit-capture` switch entries `IAuditCaptureSwitch`
+  writes into the company's chain. `Tasselli.Auditing.EntityFrameworkCore`
+  now references `Tasselli.Tenancy.EntityFrameworkCore`.
 
 ## 0.31.0 (2026-12-02)
 

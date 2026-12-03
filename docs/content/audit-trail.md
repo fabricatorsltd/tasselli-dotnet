@@ -334,6 +334,32 @@ public sealed class TenantPartitions : IAuditPartitionResolver
 - A modified record whose old and new values resolve to different partitions
   fails with `Audit.PartitionChanged`. Move a record as a delete plus a create.
 
+### Database per tenant: the database prefix
+
+In a host with a database per tenant, the host implements
+`ITenantDatabaseRouter` (see [tenant databases](doc:tenant-databases)), and
+every audit partition names its database:
+`s{Index}.c-{companyKey}` or `s{Index}.c-{companyKey}.{retentionClass}`, built
+with `AuditPartitions.Company(index, companyKey, retentionClass)`.
+`companyKey` is `[a-z0-9_-]{1,64}` with no `.`, `retentionClass` is
+`[a-z][a-z0-9_-]{0,15}`, the index has no sign and no leading zero, and no
+other segment is allowed. `AuditPartitions.TryParse` reads one back.
+
+Before any row is added, the writer (interceptor, `IAuditTrail` and the
+capture switch) asks the router which database the context is connected to
+(`IndexOfAsync`). The answer must be known and equal the partition's prefix,
+and `ForIndexAsync` must know the index; otherwise the save fails with
+`Audit.InvalidPartition` and nothing is added, so a context of database A can
+never write into a chain of database B. There is no setting that admits an
+unprefixed partition: from the first deploy of this version a write to
+`default` (or any partition without the prefix) fails in such a host, and its
+business change rolls back. Change the partition resolution or the
+`BeginPartition` calls in the same deploy.
+
+A host with one database (no router, or `AddTasselliSingleTenantDatabase`)
+needs no prefix and keeps its partitions; a partition that starts like a
+prefix (`s`, digits, `.`) must follow the grammar and name index 0.
+
 ### Seal a database per tenant
 
 A host with a database per tenant implements `ITenantDatabaseRouter` (see
@@ -351,9 +377,9 @@ services.AddTasselliAuditTenantSealer<TenantDbContext>(options =>
 });
 ```
 
-Each partition of a tenant database starts with the database index,
-`s{Index}.`, for example `s12.c-acme` in database 12. The prefix names the
-database a chain was born in; a chain never moves.
+Each partition of a tenant database carries the `s{Index}.` prefix described
+above, for example `s12.c-acme` in database 12. The prefix names the database
+a chain was born in; a chain never moves.
 
 `PrefixedPartitionsOnly` is required: by setting it the host states that no
 node writes unprefixed partitions any more, so the sealer treats every chain
@@ -435,6 +461,84 @@ verifies; its anchored final checkpoint and the recorded index tell copies in
 different databases apart. Finish moving every writer to prefixed partitions
 before the upgrade, or entries written to a legacy chain after it closed are
 never sealed.
+
+### Partition from the execution scope
+
+When the product already decided which company a use case works for (tenant
+and company membership checked), it can send every entry of the flow to that
+company's partition instead of deriving it from each record:
+
+```csharp
+using (auditScope.BeginPartition(AuditPartitions.Company(database.Index, companyKey), "company-member"))
+using (auditScope.Begin(correlationId: operationRowId.ToString("N")))
+{
+    await useCase.RunAsync(context, cancellationToken);
+}
+```
+
+- `BeginPartition(partition, authority)` is not an authorization: open it only
+  after your own check. `authority` names that decision and becomes the entry's
+  `Authority` when neither the draft nor an inner `Begin` gives one.
+- `Begin` and `RunAs` inside it keep the partition. A nested `BeginPartition`
+  with the same partition is allowed; another partition throws
+  `Audit.InvalidPartition` unless the outer scope is cross-partition.
+- The resolver is still asked, with the record's values only (no
+  `SubjectKey`, no `ActorContextKey`). It may answer `default` or the scope's
+  partition; any other answer fails with `Audit.InvalidPartition`. A resolver
+  over a company column therefore still guards the column: a modified record
+  whose old and new values resolve differently fails with
+  `Audit.PartitionChanged`, and with the default resolver modified records save
+  normally.
+- A `User` actor with a selected context must belong to the partition
+  (`ResolveActorPartitionAsync` answers null or the partition), unless the scope
+  is cross-partition or `RequireContextMatch` is `false`. A `User` actor without
+  a context is admitted: the scope is the authorization. Service and system
+  actors are not checked.
+
+## Switch capture per company
+
+`IAuditCapturePolicy.IsEnabledAsync(partition, entityType)` decides whether the
+interceptor and `IAuditTrail.AppendAsync` write an entry. Under a scope
+partition the partition and the database guard run first, then the policy; a
+disabled entry resolves no actor and writes nothing, while its business change
+saves. Under a resolver partition the actor, resolver and context match run
+first, then the policy. Each skipped entry increments
+`tasselli.audit.capture_skipped` (no partition tag). Without a registered policy
+everything is captured.
+
+The recommended policy keeps the switch in the chain itself:
+
+```csharp
+services.AddTasselliSingleTenantDatabase<AppDbContext>(); // or your own router
+services.AddTasselliAuditTrail<AppDbContext>();
+services.AddTasselliChainCapturePolicy(options => options.CacheDuration = TimeSpan.FromSeconds(30));
+
+// In the transaction that changes the company's setting:
+await captureSwitch.RecordAsync(context, partition, "sales.", enabled: false,
+    new AuditReason("company.change-log-disabled"), cancellationToken);
+await context.SaveChangesAsync(cancellationToken);
+```
+
+- `IAuditCaptureSwitch.RecordAsync` appends a `tasselli.audit-capture` entry
+  (key: the pattern; field `enabled` with its old and new value) to the
+  company's chain in your transaction. It passes the database guard and the
+  context match and is never skipped by the policy, so the chain shows when
+  capture stopped and started.
+- A pattern is an entity type key, a prefix ending in `.` (`sales.`) or `*`. For
+  an entity type the most specific pattern with a switch entry decides: the
+  exact key, then the longest prefix, then `*`. No entry means enabled.
+- `ChainAuditCapturePolicy` reads the latest switch entries of the partition
+  through the router as the application principal, on a connection of its own,
+  and caches them per partition for `CacheDuration` (30 seconds by default, at
+  most 1 hour). A switch saved on the same node clears the cache after its
+  commit; another node applies the old state for up to `CacheDuration`. A
+  switch saved inside an ambient `TransactionScope` clears it at the save only.
+- Explicit appends: skipping `AppendAsync` for a disabled company is also
+  possible. The chain then proves that what you wrote was not changed
+  afterwards, not that every change was written.
+- A policy of your own instead of the chain policy must write a switch entry in
+  the transaction that changes its answer; a change without one hides a period
+  without entries that the chain cannot detect.
 
 ## What is not captured
 
@@ -1038,7 +1142,7 @@ nothing:
 | `Audit.DisconnectedUpdate` | A detached update with `DisconnectedUpdates.Refuse` |
 | `Audit.TransactionRequired` | A database-generated key without an explicit transaction |
 | `Audit.PayloadTooLarge` | The serialized changes exceed 262,144 characters |
-| `Audit.InvalidPartition` | A partition outside `[a-z0-9._-]{1,128}`, or a context mismatch |
+| `Audit.InvalidPartition` | A partition outside `[a-z0-9._-]{1,128}`, a context mismatch, a resolver answer outside the scope partition, or a partition that does not name the context's database |
 | `Audit.PartitionChanged` | A modified record moved between partitions |
 | `Audit.InvalidValue` | A malformed string, a NUL character or an invalid reason |
 
@@ -1048,10 +1152,11 @@ validation errors; the others are configuration problems and stay unexpected.
 The meter `Tasselli.Auditing` publishes `tasselli.audit.entries`,
 `tasselli.audit.seal_lag` (seconds, histogram),
 `tasselli.audit.orphan_entries`, `tasselli.audit.pending_rejected`,
-`tasselli.audit.content_mismatches`, `tasselli.audit.verification_failures`
-and `tasselli.audit.observer_failures`. The tenant sealer adds
-`tasselli.audit.foreign_chains`, `tasselli.audit.closed_chain_pending` and
-`tasselli.audit.chains_closed`, tagged `tasselli.database` with the index.
+`tasselli.audit.content_mismatches`, `tasselli.audit.verification_failures`,
+`tasselli.audit.observer_failures` and `tasselli.audit.capture_skipped`. The
+tenant sealer adds `tasselli.audit.foreign_chains`,
+`tasselli.audit.closed_chain_pending` and `tasselli.audit.chains_closed`,
+tagged `tasselli.database` with the index.
 Alert on a non-zero `content_mismatches`, `orphan_entries`,
 `verification_failures`, `foreign_chains` or `closed_chain_pending`, and on a
 growing `seal_lag`.

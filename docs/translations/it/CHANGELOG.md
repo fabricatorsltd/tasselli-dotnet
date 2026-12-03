@@ -143,6 +143,29 @@
   nuovo `InteractiveSessionDefaults.ActorKeyClaim` (`tasselli:actor_key`, la
   chiave dell'account dello staff), quindi le loro connessioni si chiudono con
   le fini dell'account dello staff.
+- Aggiunti all'audit trail gli scope di partizione, la protezione del database
+  e la cattura per azienda. `IAuditScope.BeginPartition(partition, authority)`
+  (un membro predefinito che solleva `NotSupportedException`) manda ogni voce
+  di un flusso in una partizione; `AuditScopeState` ottiene `Partition` e
+  `PartitionAuthority`, `Begin` li mantiene, e l'autorità della partizione è
+  l'`Authority` della voce quando non ne viene data un'altra. Al suo interno il
+  resolver può rispondere solo `default` o quella partizione, un cambio della
+  colonna dell'azienda fallisce ancora con `Audit.PartitionChanged`, e un
+  attore `User` con un contesto di un'altra partizione viene rifiutato.
+  `AuditPartitions.Company` e `TryParse` costruiscono e leggono
+  `s{Index}.c-{companyKey}[.{retentionClass}]`. Con un `ITenantDatabaseRouter`
+  diverso da quello singolo incluso, ogni scrittura deve usare questa
+  grammatica e nominare il database a cui il contesto è connesso, altrimenti
+  `Audit.InvalidPartition` e non viene aggiunto nulla; le partizioni senza
+  prefisso, `default` compresa, sono rifiutate dal primo rilascio, senza
+  impostazioni che le ammettano. Gli host con un solo database mantengono le
+  loro partizioni. `IAuditCapturePolicy` decide per partizione e tipo di
+  entità se una voce viene scritta (le voci saltate si contano su
+  `tasselli.audit.capture_skipped`); `AddTasselliChainCapturePolicy()`
+  registra `ChainAuditCapturePolicy`, che segue le voci di interruttore
+  `tasselli.audit-capture` scritte da `IAuditCaptureSwitch` nella chain
+  dell'azienda. `Tasselli.Auditing.EntityFrameworkCore` ora referenzia
+  `Tasselli.Tenancy.EntityFrameworkCore`.
 
 ## 0.31.0 (2026-12-02)
 

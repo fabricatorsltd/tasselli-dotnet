@@ -1702,5 +1702,19 @@
   "Impersonation sessions only: the account key of the staff subject, so the realtime registry closes the session with the staff account's ends.",
   "Lets publisherApp publish the types under prefix, which ends with '.'; the prefix \"tasselli.\" and the publisher app \"tasselli\" are refused.",
   "Anchors the final checkpoint of a legacy unprefixed chain, which exists in several tenant databases: databaseIndex names the one it closes in. Record it with the receipt to tell the copies apart. The default anchors the checkpoint alone.",
-  "Required: the host states that no node writes unprefixed partitions any more, so a chain without the s{Index}. prefix is a legacy chain to seal and close. The host refuses to start while it is false."
+  "Required: the host states that no node writes unprefixed partitions any more, so a chain without the s{Index}. prefix is a legacy chain to seal and close. The host refuses to start while it is false.",
+  "A partition of a multi-database host, parsed from s{Index}.c-{CompanyKey}[.{RetentionClass}].",
+  "Partitions of hosts with a database per tenant: s{Index}.c-{companyKey} or s{Index}.c-{companyKey}.{retentionClass}. The index names the tenant database; companyKey is [a-z0-9_-]{1,64} with no '.', retentionClass is [a-z][a-z0-9_-]{0,15}; no other segment is allowed. The index has no sign and no leading zero, so one database has one prefix.",
+  "The company partition; throws Audit.InvalidPartition when a part breaks the grammar.",
+  "True when partition follows the company grammar exactly.",
+  "True when partition starts with s, digits and a dot: it names a database, so it must parse with TryParse to be written anywhere.",
+  "Decides per partition and entity type whether the interceptor and IAuditTrail write entries. A disabled entry resolves no actor and writes nothing. Register at most one; without one every entry is written.",
+  "Sends every entry of the enclosed flow to partition. Open it after the product's own authorization (tenant and company membership); authority names that decision. A nested call with another partition throws unless the outer scope is cross-partition. The default implementation throws NotSupportedException.",
+  "Set by BeginPartition: every entry in the flow goes to this partition.",
+  "The product decision that admitted the flow into Partition; the entry authority when no other is given.",
+  "How long a node keeps a partition's switches; another node sees a switch at most this late.",
+  "Records a capture switch: a Tasselli entry (entity type tasselli.audit-capture, key the pattern, field enabled with its old and new value) in the partition's own chain, so the chain shows when capture stopped and started. Write it in the transaction that changes the product's setting.",
+  "Adds the switch entry to context; it commits with the next SaveChanges and bypasses the capture policy. entityTypePattern is an entity type key, a prefix ending in '.', or \"*\". The partition passes the database guard and, for a User actor, the context match.",
+  "The built-in capture policy: the latest switch entry decides. For an entity type the most specific pattern with an entry wins (the exact key, then the longest prefix ending in '.', then \"*\"); no entry means enabled. It reads the partition's database through the tenant database router as the application principal and caches each partition for CacheDuration; a switch saved on this node clears the cache after its commit.",
+  "Registers ChainAuditCapturePolicy as the IAuditCapturePolicy, in place of any registered earlier: the latest tasselli.audit-capture entries of a partition (written with IAuditCaptureSwitch) decide what the interceptor and IAuditTrail capture. Requires AddTasselliAuditTrail and an ITenantDatabaseRouter (AddTasselliSingleTenantDatabase in a single-database host); the host refuses to start without a router."
 ]
