@@ -103,7 +103,9 @@
   an optional per-publisher `PublishBudget`, off by default, that throws
   `ActionLimit.Exceeded` before anything is added. `NotificationException`
   maps the codes to 404, 409, 400 and 429. The writer refuses `tasselli.`
-  types and `tasselli:` scopes; notification keys refuse unpaired surrogates.
+  types and `tasselli:` scopes and `Grant` refuses the publisher app
+  `tasselli`; Tasselli's own notices never spend the publish budget, which is
+  per publisher app. Notification keys refuse unpaired surrogates.
 - Hub connections now close on revocation. `AddTasselliRealtime` registers
   every TasselliSession connection in a `RealtimeConnectionRegistry`, and the
   Tasselli services publish a `SessionEnd` to every `ISessionEndChannel` after
@@ -120,9 +122,6 @@
   `OverloadResolutionPriority(-1)`). Impersonation sessions carry the new
   `InteractiveSessionDefaults.ActorKeyClaim` (`tasselli:actor_key`, the staff
   account key), so their connections close with the staff account's ends.
-  types and `tasselli:` scopes and `Grant` refuses the publisher app
-  `tasselli`; Tasselli's own notices never spend the publish budget, which is
-  per publisher app. Notification keys refuse unpaired surrogates.
 
 ## 0.31.0 (2026-12-02)
 

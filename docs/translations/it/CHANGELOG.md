@@ -116,7 +116,9 @@
   disattivato per impostazione predefinita, che lancia `ActionLimit.Exceeded`
   prima di aggiungere qualsiasi cosa. `NotificationException` associa i codici
   a 404, 409, 400 e 429. Il writer rifiuta i tipi `tasselli.` e gli scope
-  `tasselli:`; le chiavi delle notifiche rifiutano i surrogati spaiati.
+  `tasselli:` e `Grant` rifiuta l'app publisher `tasselli`; gli avvisi di
+  Tasselli non consumano mai il budget di pubblicazione, che è per app
+  publisher. Le chiavi delle notifiche rifiutano i surrogati spaiati.
 - Le connessioni degli hub ora si chiudono alla revoca. `AddTasselliRealtime`
   registra ogni connessione TasselliSession in un
   `RealtimeConnectionRegistry` e i servizi Tasselli pubblicano un `SessionEnd`
@@ -136,9 +138,6 @@
   nuovo `InteractiveSessionDefaults.ActorKeyClaim` (`tasselli:actor_key`, la
   chiave dell'account dello staff), quindi le loro connessioni si chiudono con
   le fini dell'account dello staff.
-  `tasselli:` e `Grant` rifiuta l'app publisher `tasselli`; gli avvisi di
-  Tasselli non consumano mai il budget di pubblicazione, che è per app
-  publisher. Le chiavi delle notifiche rifiutano i surrogati spaiati.
 
 ## 0.31.0 (2026-12-02)
 
