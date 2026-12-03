@@ -760,6 +760,21 @@ public sealed class AuditChainTests
         using var context = new AuditSqlServerContext();
         string sql = SqlServerDdl(context);
         Assert.Contains(
+            "CREATE TABLE [audit].[audit_retirements]",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "CREATE UNIQUE INDEX [IX_audit_retirements_ChainId_ThroughSequence] ON [audit].[audit_retirements] ([ChainId], [ThroughSequence]);",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "[ThroughChainHash] nvarchar(64) NOT NULL",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
             "CREATE TABLE [audit].[audit_entries]",
             sql,
             StringComparison.Ordinal
@@ -1465,6 +1480,8 @@ public sealed class AuditChainTests
             );
 
         protected override void OnModelCreating(ModelBuilder modelBuilder) =>
-            modelBuilder.ApplyTasselliAuditTables("audit");
+            modelBuilder
+                .ApplyTasselliAuditTables("audit")
+                .ApplyTasselliAuditRetirements("audit");
     }
 }
