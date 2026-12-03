@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -103,7 +104,8 @@ public sealed class NotificationErasureTests
             );
 
         Assert.Equal(before, await SnapshotAsync(fixture));
-        Assert.Equal(new short[] { 0, 1, 2 }, router.Opened.Order());
+        // Both passes open every database.
+        Assert.Equal(new short[] { 0, 1, 2, 0, 1, 2 }, router.Opened);
         var empty = new AuthenticationSubject("cloud", TestUserIds.Of("empty"));
         SubjectErasureReport real = await h.Eraser(
                 catalog: catalog,
@@ -132,6 +134,140 @@ public sealed class NotificationErasureTests
         ImpersonationAsync(server: true);
 
     [Fact]
+    public void ActorKeysCompareWithoutCaseAndAddressesAreReplaced()
+    {
+        Assert.True(EfNotificationErasure.Named("STAFF-ADA", ["staff-ada"]));
+        Assert.False(EfNotificationErasure.Named(null, ["staff-ada"]));
+        Assert.False(EfNotificationErasure.Named("staff-bob", ["staff-ada"]));
+        Assert.Equal(
+            "Mail erased@erased.invalid.",
+            EfNotificationErasure.Redact(
+                "Mail Ada@Example.com.",
+                [],
+                ["ada@example.com"],
+                1000
+            )
+        );
+    }
+
+    // A product participant (stage 400) publishes to the subject during the
+    // run: the second notification pass after the identity stage removes
+    // it, and its count joins the first pass's entry.
+    [Fact]
+    public async Task TheSecondPassRemovesNotificationsWrittenByALaterStage()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            tenants: true
+        );
+        await h.SeedAsync();
+        await SeedAsync(fixture, h.A, h.B);
+        var late = new LatePublisher(fixture, h.A);
+
+        SubjectErasureReport report = await h.Eraser(
+                stores: [Store(fixture.Router)],
+                participants: [late]
+            )
+            .EraseAsync(Request(h), default);
+
+        Assert.Equal(1, late.Calls);
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        Assert.Equal(
+            ["notifications:0", "notifications:1", "notifications:2"],
+            Notifications(report).Select(item => item.Store)
+        );
+        string key = AuthenticationRules.SubjectKey(h.A);
+        foreach (short index in new short[] { 0, 1, 2 })
+        {
+            Assert.Equal(0, await AddressedAsync(fixture, index, key));
+        }
+    }
+
+    // The redaction save of a batch fails (a SQLite trigger refuses the
+    // text update): the author and the mention stay, so the rerun finds
+    // the rows and finishes them.
+    [Fact]
+    public async Task AFailedRedactionSaveKeepsTheHandlesForTheRerun()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            tenants: true
+        );
+        await h.SeedAsync();
+        Seeded seeded = await SeedAsync(fixture, h.A, h.B);
+        string key = AuthenticationRules.SubjectKey(h.A);
+        await using (DbContext context = fixture.Open(1))
+        {
+            await context.Database.ExecuteSqlRawAsync(
+                "CREATE TRIGGER refuse_texts BEFORE UPDATE ON notification_texts BEGIN SELECT RAISE(ABORT, 'outage'); END;"
+            );
+        }
+        var id = Guid.NewGuid();
+        SubjectErasureRequest request = Request(h) with
+        {
+            ErasureId = id,
+            PreviewTexts = ["Ada"],
+        };
+
+        SubjectErasureReport first = await h.Eraser(
+                stores: [Store(fixture.Router)]
+            )
+            .EraseAsync(request, default);
+
+        Assert.Equal(SubjectErasureStatus.Incomplete, first.Status);
+        Assert.Equal(
+            SubjectErasureOutcome.Failed,
+            Notifications(first)[1].Outcome
+        );
+        // The subject's own notifications went before the failing save.
+        Assert.Equal(0, await AddressedAsync(fixture, 1, key));
+        await using (DbContext context = fixture.Open(1))
+        {
+            Assert.Equal(
+                key,
+                (
+                    await context
+                        .Set<NotificationRecord>()
+                        .AsNoTracking()
+                        .SingleAsync(row => row.Id == seeded.Written)
+                ).ActorKey
+            );
+            Assert.Equal(
+                1,
+                await context
+                    .Set<NotificationMentionRecord>()
+                    .CountAsync(row =>
+                        row.NotificationId == seeded.Mentioning
+                        && row.SubjectKey == key
+                    )
+            );
+            await context.Database.ExecuteSqlRawAsync(
+                "DROP TRIGGER refuse_texts;"
+            );
+        }
+
+        SubjectErasureReport retry = await h.Eraser(
+                stores: [Store(fixture.Router)]
+            )
+            .EraseAsync(request, default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, retry.Status);
+        Assert.Equal(2, Notifications(retry)[1].Redacted);
+        Assert.Equal(0, await OwnRowsAsync(fixture, 1, key));
+        await using (DbContext context = fixture.Open(1))
+        {
+            Assert.Null(
+                (
+                    await context
+                        .Set<NotificationRecord>()
+                        .AsNoTracking()
+                        .SingleAsync(row => row.Id == seeded.Written)
+                ).ActorKey
+            );
+        }
+    }
+
+    [Fact]
     public void RedactionKeepsTheTextWithinItsColumn()
     {
         System.Text.RegularExpressions.Regex[] texts =
@@ -140,14 +276,14 @@ public sealed class NotificationErasureTests
         ];
         string title = string.Concat(Enumerable.Repeat("Ada ", 40));
 
-        string redacted = EfNotificationErasure.Redact(title, texts, 160);
+        string redacted = EfNotificationErasure.Redact(title, texts, [], 160);
 
         Assert.Equal(160, redacted.Length);
         Assert.DoesNotContain("Ada", redacted, StringComparison.Ordinal);
         Assert.Equal(
             159,
             EfNotificationErasure
-                .Redact(new string('x', 159) + "\U0001F600", [], 160)
+                .Redact(new string('x', 159) + "\U0001F600", [], [], 160)
                 .Length
         );
     }
@@ -223,13 +359,14 @@ public sealed class NotificationErasureTests
             NotificationRecord staff = await context
                 .Set<NotificationRecord>()
                 .SingleAsync(row => row.Id == seeded.Staff);
-            staff.ActorKey = "staff-ada";
+            staff.ActorKey = "Staff-Ada";
             NotificationTextRecord text = await context
                 .Set<NotificationTextRecord>()
                 .SingleAsync(row =>
                     row.NotificationId == seeded.Written && row.Locale == "en"
                 );
             text.Title = longTitle;
+            text.Text = "Write to ADA@EXAMPLE.COM today.";
             await context.SaveChangesAsync();
         }
         // A security notification to the other subject that names the
@@ -274,7 +411,7 @@ public sealed class NotificationErasureTests
             .EraseAsync(
                 Request(h) with
                 {
-                    ActorKeys = ["staff-ada"],
+                    ActorKeys = ["Staff-Ada"],
                     PreviewTexts = ["Ada"],
                     MailAddresses = ["ada@example.com"],
                 },
@@ -367,6 +504,28 @@ public sealed class NotificationErasureTests
         // A group notification that names neither subject is untouched,
         // and the other subject keeps its rows.
         Assert.Equal(group, await RowAsync(fixture, 1, seeded.Group));
+        await using (DbContext context = fixture.Open(1))
+        {
+            NotificationTextRecord written = await context
+                .Set<NotificationTextRecord>()
+                .AsNoTracking()
+                .SingleAsync(row =>
+                    row.NotificationId == seeded.Written && row.Locale == "en"
+                );
+            Assert.Equal("Write to erased@erased.invalid today.", written.Text);
+            IQueryable<Guid> groupDeliveries = context
+                .Set<NotificationDeliveryRecord>()
+                .Where(row => row.NotificationId == seeded.Group)
+                .Select(row => row.Id);
+            Assert.Equal(
+                [AuthenticationRules.SubjectKey(h.B)],
+                await context
+                    .Set<NotificationRecipientRecord>()
+                    .Where(row => groupDeliveries.Contains(row.DeliveryId))
+                    .Select(row => row.SubjectKey)
+                    .ToArrayAsync()
+            );
+        }
         string other = AuthenticationRules.SubjectKey(h.B);
         Assert.Equal(4, await AddressedAsync(fixture, 1, other));
         Assert.True(await OwnRowsAsync(fixture, 1, other) > 0);
@@ -648,8 +807,9 @@ public sealed class NotificationErasureTests
 
     // The rows the dispatcher, the digest and the unsubscribe targets write
     // for a subject, added by hand: a mail delivery with its recipient row
-    // on every notification addressed to it, and in database 1 a digest and
-    // an unsubscribe target.
+    // on every notification addressed to it, a recipient row on a delivery
+    // of the group notification in database 1, and in databases 1 and 2 a
+    // digest and an unsubscribe target.
     private static async Task AddDeliveryRowsAsync(
         NotificationStoreFixture fixture,
         AuthenticationSubject target
@@ -693,12 +853,43 @@ public sealed class NotificationErasureTests
             }
             if (index == 1)
             {
+                // A recipient row of the subject on a group delivery.
+                Guid group = await context
+                    .Set<NotificationRecord>()
+                    .Where(row => row.AudienceKind == InboxAudienceKind.Group)
+                    .Select(row => row.Id)
+                    .SingleAsync();
+                var delivery = Guid.NewGuid();
+                context.Add(
+                    new NotificationDeliveryRecord
+                    {
+                        Id = delivery,
+                        NotificationId = group,
+                        Channel = NotificationDeliveryChannel.Mail,
+                        State = NotificationDeliveryState.Leased,
+                        DueUtcTicks = now,
+                    }
+                );
+                context.Add(
+                    new NotificationRecipientRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        DeliveryId = delivery,
+                        SubjectKey = key,
+                        Mode = NotificationRecipientMode.Immediate,
+                        State = NotificationRecipientState.Pending,
+                    }
+                );
+            }
+            if (index != 0)
+            {
+                string scope = index == 1 ? Scope : OtherScope;
                 context.Add(
                     new NotificationDigestRecord
                     {
                         Id = Guid.NewGuid(),
                         SubjectKey = key,
-                        Scope = Scope,
+                        Scope = scope,
                         PeriodKey = "2026-12-03",
                         DueUtcTicks = now,
                     }
@@ -708,7 +899,7 @@ public sealed class NotificationErasureTests
                     {
                         Id = Guid.NewGuid(),
                         SubjectKey = key,
-                        Scope = Scope,
+                        Scope = scope,
                         Kind = NotificationUnsubscribeKind.Type,
                         Type = TicketType,
                         ExpiresUtcTicks = now + TimeSpan.FromDays(180).Ticks,
@@ -841,6 +1032,33 @@ public sealed class NotificationErasureTests
         foreach (T row in await context.Set<T>().AsNoTracking().ToArrayAsync())
         {
             rows.Add(index + typeof(T).Name + JsonSerializer.Serialize(row));
+        }
+    }
+
+    // Publishes a notification to the subject the first time it runs.
+    private sealed class LatePublisher(
+        NotificationStoreFixture fixture,
+        AuthenticationSubject subject
+    ) : ISubjectErasureParticipant
+    {
+        public int Calls { get; private set; }
+
+        public string Name => "product.late";
+
+        public SubjectErasureStage Stage => SubjectErasureStage.Product;
+
+        public ImmutableArray<string> Stores => ["late"];
+
+        public async Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+            SubjectErasureContext context,
+            CancellationToken cancellationToken
+        )
+        {
+            Calls++;
+            await fixture.PublishAsync(
+                Publication(Scope, "late", InboxAudience.ForSubject(subject))
+            );
+            return [];
         }
     }
 
