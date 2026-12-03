@@ -859,7 +859,6 @@
   "Required for POST /audit/{stream}/verify.",
   "Required in addition to ExportPermission when protected=true.",
   "Required with FactorChangeSessionEffect.RevokeOthers: the session that stays signed in.",
-  "Required: applies the fresh step-up the routes demand, for example routes => routes.RequireTasselliAssurance(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(5)). Each request also checks that its endpoint carries an assurance requirement (IAssuranceRequirementMetadata) and fails otherwise.",
   "Requires JSON numbers and offset-qualified ISO instants. Reads normalize to UTC; DateTimeOffset writes preserve their explicit offset. DateTime writes require UTC kind. DateOnly is unchanged. Configure both HTTP and any product-owned durable serializers explicitly.",
   "Requires a TasselliSession whose authentication, or a step-up proof sent in the step-up header, meets level within maximumAge and the host step-up policy. The proof is redeemed only after authorization admitted the request. allowElevation also accepts the session's elevation window. Composes with RequireTasselliPermission and AllowRestrictedSession.",
   "Requires a registered capability, not a claim or a role name.",
