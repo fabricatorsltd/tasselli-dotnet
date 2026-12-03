@@ -8,6 +8,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.Secrets;
 using Tasselli.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
 using Tasselli.Tenancy;
@@ -16,6 +17,11 @@ namespace Tasselli.Integrations.Tests;
 
 public sealed class AuditTenantSealerTests
 {
+    private static readonly AuditActor Worker = new(
+        "worker-1",
+        AuditActorKind.Service
+    );
+
     [Theory]
     [InlineData("Records:s1.c-acme", "Own")]
     [InlineData("Records:s1.", "Own")]
@@ -253,9 +259,17 @@ public sealed class AuditTenantSealerTests
                 new EfRecordsChainSource<AuditTestContext>(identity)
             )
         );
+        services.AddSingleton<ISecretProtector>(AuditFixture.Protector);
+        services.AddSingleton<
+            IAuditPartitionResolver,
+            TenantPartitionResolver
+        >();
         services.AddDbContextFactory<AuditTestContext>(options =>
-            options.UseSqlite("Data Source=:memory:")
+            options.UseSqlite(
+                "Data Source=" + tenants.Tenant(1).Path + ";Pooling=False"
+            )
         );
+        services.AddTasselliAuditTrail<AuditTestContext>();
         services.AddTasselliAuditTenantSealer<AuditTestContext>(options =>
             options.Signing = new AuditCheckpointSigningOptions
             {
@@ -309,6 +323,19 @@ public sealed class AuditTenantSealerTests
         {
             await hosted.StopAsync(default);
         }
+
+        // A save through the registered context factory commits entries
+        // and the work hint asks the router for the context's database.
+        int asked = tenants.IndexQueries;
+        using (provider.GetRequiredService<IAuditScope>().RunAs(Worker))
+        {
+            await using AuditTestContext context = await provider
+                .GetRequiredService<IDbContextFactory<AuditTestContext>>()
+                .CreateDbContextAsync();
+            context.Add(new AuditBatch { Tenant = "s1.c-acme", Name = "hint" });
+            await context.SaveChangesAsync();
+        }
+        Assert.True(tenants.IndexQueries > asked);
     }
 
     [Fact]
@@ -501,6 +528,8 @@ public sealed class AuditTenantSealerTests
         // the chain still verifies at its final checkpoint.
         await tenants.WriteAsync(1, "default");
         Assert.Equal(0, await sealer.SealDatabaseAsync(tenants.Databases[0]));
+        // Listed again without the excluded closed chain.
+        Assert.Equal(0, await sealer.SealDatabaseAsync(tenants.Databases[0]));
         tenants.Advance(TimeSpan.FromMinutes(10));
         Assert.Equal(0, await sealer.SealDatabaseAsync(tenants.Databases[0]));
         Assert.Equal(4, await tenants.SealedAsync(1));
@@ -577,11 +606,14 @@ internal sealed class TenantDatabases : IAsyncDisposable
     );
 
     private readonly Dictionary<short, AuditFixture> _tenants = [];
+    private readonly int[] _indexQueries = [0];
     private readonly DbContextOptions _account;
     private readonly bool _postgres;
     private readonly string _accountPath;
 
     public TestClock Clock { get; }
+
+    public int IndexQueries => Volatile.Read(ref _indexQueries[0]);
 
     // A delegate, so the router hands each context to its caller to dispose.
     public Func<short, DbContext> Open =>
@@ -828,7 +860,11 @@ internal sealed class TenantDatabases : IAsyncDisposable
         public ValueTask<short?> IndexOfAsync(
             DbContext context,
             CancellationToken cancellationToken
-        ) => ValueTask.FromResult<short?>(null);
+        )
+        {
+            Interlocked.Increment(ref owner._indexQueries[0]);
+            return ValueTask.FromResult<short?>(null);
+        }
 
         public ValueTask<DbContext> OpenAsync(
             TenantDatabase database,
