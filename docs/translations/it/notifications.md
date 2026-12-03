@@ -336,7 +336,10 @@ builder.Services.AddTasselliNotificationErasure();
 ```
 
 La fase (`SubjectErasureStage.Notifications`, 150) viene eseguita dopo il primo
-passaggio della posta e prima della detection. Apre ogni database elencato da
+passaggio della posta e prima della detection, e di nuovo dopo la fase di
+identità, prima dell'ultimo passaggio della posta, così una notifica scritta
+nel frattempo da un partecipante del prodotto o da un avviso di sicurezza viene
+rimossa nella stessa esecuzione. Ogni passaggio apre ogni database elencato da
 `AllAsync`, compreso il database dell'account, con
 `TenantDatabaseAccess.Application`, e trova il soggetto dalla sua chiave
 dell'account:
@@ -344,17 +347,21 @@ dell'account:
 | Righe | Azione |
 | --- | --- |
 | Notifiche indirizzate al soggetto | Eliminate con testi, menzioni, letture, consegne (compreso lo snapshot dell'indirizzo) e righe dei destinatari |
-| Notifiche scritte dal soggetto (`Actor`, o un valore di `ActorKeys`) o che lo menzionano | Conservate: autore rimosso, ogni valore di `PreviewTexts` sostituito con `[redacted]` in titoli e testi (tagliati a 160 e 1000 caratteri), parametri impostati a `{}`, la riga di menzione del soggetto eliminata |
+| Notifiche scritte dal soggetto (`Actor`, o un valore di `ActorKeys`) o che lo menzionano | Conservate: autore rimosso, ogni valore di `MailAddresses` sostituito con `erased@erased.invalid` e ogni valore di `PreviewTexts` con `[redacted]` in titoli e testi (tagliati a 160 e 1000 caratteri), parametri impostati a `{}`, la riga di menzione del soggetto eliminata; il link resta, perché lo controlla il tuo prodotto |
 | Notifiche `tasselli:account` la cui chiave sorgente nomina il soggetto come membro dello staff di un'impersonificazione (la sua chiave dell'account, o lo SHA-256 di uno degli `ActorKeys`) | Conservate e oscurate come sopra; quella chiave nella chiave sorgente sostituita con un token casuale `erased-` |
 | Snapshot dell'indirizzo delle consegne uguali a uno dei `MailAddresses` | Rimossi |
 | Letture, watermark di lettura, preferenze, impostazioni del digest, digest, righe dei destinatari e target di disiscrizione del soggetto | Eliminati |
 
+Le chiavi attore vengono confrontate senza distinguere maiuscole e minuscole.
 Le notifiche di gruppo che non menzionano il soggetto non vengono toccate. La
 posta che il dispatcher ha già messo in coda viene cancellata dalla fase della
 posta, per indirizzo.
 
-Il report contiene una voce per database, `notifications:<index>`, con le
-righe eliminate e le notifiche oscurate. Un database che fallisce (non si apre,
+Il report contiene una voce per database, `notifications:<index>`: `Deleted`
+conta le righe eliminate, `Redacted` le notifiche oscurate più gli snapshot
+dell'indirizzo rimossi, sommati sui due passaggi. Un blocco di oscuramento che
+non cambierebbe nulla ferma quel database come `Partial`, e l'esecuzione è
+`Incomplete`. Un database che fallisce (non si apre,
 o un'istruzione lancia un'eccezione) risulta `Failed` con
 `Erasure.ParticipantFailed` e viene registrato nel log con il suo indice; gli
 altri database vengono comunque cancellati e l'esecuzione è `Incomplete`. Ogni
@@ -362,13 +369,14 @@ passo può essere ripetuto, quindi una nuova esecuzione con lo stesso
 `ErasureId` completa il database fallito. Una notifica viene oscurata nello
 stesso salvataggio che rimuove l'autore ed elimina la menzione, così un errore
 non lascia mai una riga che la nuova esecuzione non sa ritrovare.
-Un'esecuzione su un decoy apre ogni database ed esegue le stesse ricerche, non
+Un'esecuzione su un decoy apre ogni database in entrambi i passaggi ed esegue
+le stesse ricerche, non
 scrive nulla e riporta zero. Una cancellazione legacy cerca solo la chiave
 dell'account legacy.
 
 Il tuo prodotto rende il soggetto sconosciuto a `IInboxAccess` e alla
 directory dei destinatari prima di chiamare l'eraser. Una notifica pubblicata
-mentre la cancellazione è in corso viene rimossa da una nuova esecuzione.
+dopo il secondo passaggio viene rimossa da una nuova esecuzione.
 
 ## Route HTTP
 

@@ -252,7 +252,7 @@ store is read. So does an `ErasureId` that already names another audit event.
 | Mail previews of those rows | Anonymized: addresses and `PreviewTexts` replaced, expiry unchanged |
 | The subject in Cc, Bcc or Reply-To of other people's queued mail | Removed, display name included; the mail is still sent. Entries are compared as text (case, inner whitespace, quotes, comments, angle brackets and trailing dots ignored), so a spelling the mail parsers read differently goes too; an entry no parser reads that still carries the subject's local part stays and is counted `Unreadable`. An entry whose display name holds the subject's address (`"ada@example.com" <bob@example.com>`) is removed too, so that recipient loses the copy |
 | Notifications addressed to the subject, with everything that hangs from them, in every database the router lists (since 0.32.0) | Deleted |
-| Notifications the subject wrote, that mention it or that name it as staff in their source key | Kept; author, mention and source key reference removed, `PreviewTexts` replaced in titles and texts, parameters emptied; delivery address snapshots matching `MailAddresses` cleared |
+| Notifications the subject wrote, that mention it or that name it as staff in their source key | Kept; author, mention and source key reference removed, `MailAddresses` and `PreviewTexts` replaced in titles and texts, parameters emptied, link kept; delivery address snapshots matching `MailAddresses` cleared |
 | The subject's notification reads, watermarks, preferences, digest settings, digests, recipient rows and unsubscribe targets | Deleted |
 | Legacy `RefreshSessions` and `UserSessionCounters` | Deleted for `LegacyTokenUserId` |
 | `authentication_audit`, access chain, audit trail | Kept; one `Authentication.SubjectErased` event added |
@@ -269,9 +269,10 @@ a subject without audit rows, pass a fixed actor key such as `self-service`.
 
 Mail runs first, so pending mail is not sent while slower stages run; then
 notifications (one report entry per database, see
-[Erasure](doc:notifications#erasure)), detection, legacy sessions and your participants; then the identity stage
-deletes its rows and writes the event in one transaction; then mail runs again
-for anything enqueued meanwhile. Every stage runs even when an earlier one
+[Erasure](doc:notifications#erasure)), detection, legacy sessions and your
+participants; then the identity stage deletes its rows and writes the event in
+one transaction; then notifications and mail run again for anything written or
+enqueued meanwhile. Every stage runs even when an earlier one
 failed, and every stage is idempotent.
 
 The report carries counts per participant and store, never keys, addresses or

@@ -367,11 +367,13 @@
   soglia `MultiFactor`.
 - Aggiunta la fase delle notifiche della cancellazione del soggetto:
   `AddTasselliNotificationErasure()` e `SubjectErasureStage.Notifications`
-  (150), eseguita dopo il primo passaggio della posta in ogni database elencato
-  dal router, compreso il database dell'account. Le notifiche indirizzate al
+  (150), eseguita dopo il primo passaggio della posta e di nuovo dopo la fase di
+  identità in ogni database elencato dal router, compreso il database
+  dell'account. Le notifiche indirizzate al
   soggetto vengono eliminate con tutto ciò che ne dipende; quelle che ha
-  scritto o che lo menzionano restano, con l'autore rimosso, i `PreviewTexts`
-  sostituiti in titoli e testi e i parametri svuotati (così anche le notifiche
+  scritto o che lo menzionano restano, con l'autore rimosso, `MailAddresses` e
+  `PreviewTexts` sostituiti in titoli e testi, il link conservato e i
+  parametri svuotati (così anche le notifiche
   `tasselli:account` la cui chiave sorgente nomina il soggetto come staff che
   impersona, con la sua chiave dell'account o lo SHA-256 di un valore di
   `ActorKeys`, sostituita con un token casuale); gli snapshot dell'indirizzo delle

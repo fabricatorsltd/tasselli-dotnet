@@ -329,11 +329,12 @@
   the same feature against their `MultiFactor` floor.
 - Add the notification stage of the subject erasure:
   `AddTasselliNotificationErasure()` and `SubjectErasureStage.Notifications`
-  (150), which runs after the first mail pass in every database the router
-  lists, the account database included. Notifications addressed to the
+  (150), which runs after the first mail pass and again after the identity
+  stage in every database the router lists, the account database included. Notifications addressed to the
   subject are deleted with everything that hangs from them; notifications it
-  wrote or that mention it are kept with the author cleared, `PreviewTexts`
-  replaced in titles and texts and the parameters emptied (so are
+  wrote or that mention it are kept with the author cleared, `MailAddresses`
+  and `PreviewTexts` replaced in titles and texts, the link kept and the
+  parameters emptied (so are
   `tasselli:account` notifications whose source key names the subject as
   impersonating staff, by its account key or the SHA-256 of an `ActorKeys`
   value, which is replaced with a random token); delivery address

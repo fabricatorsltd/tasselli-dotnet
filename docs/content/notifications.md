@@ -317,35 +317,41 @@ builder.Services.AddTasselliNotificationErasure();
 ```
 
 The stage (`SubjectErasureStage.Notifications`, 150) runs after the first mail
-pass and before detection. It opens every database `AllAsync` lists, the
+pass and before detection, and again after the identity stage, before the
+last mail pass, so a notification a product participant or a security notice
+wrote meanwhile is removed in the same run. Each pass opens every database `AllAsync` lists, the
 account database included, with `TenantDatabaseAccess.Application`, and finds
 the subject by its account key:
 
 | Rows | Action |
 | --- | --- |
 | Notifications addressed to the subject | Deleted with their texts, mentions, reads, deliveries (address snapshot included) and recipient rows |
-| Notifications the subject wrote (`Actor`, or an `ActorKeys` value) or that mention it | Kept: author cleared, each `PreviewTexts` value replaced with `[redacted]` in titles and texts (cut to 160 and 1000 characters), parameters set to `{}`, the subject's mention row deleted |
+| Notifications the subject wrote (`Actor`, or an `ActorKeys` value) or that mention it | Kept: author cleared, each `MailAddresses` value replaced with `erased@erased.invalid` and each `PreviewTexts` value with `[redacted]` in titles and texts (cut to 160 and 1000 characters), parameters set to `{}`, the subject's mention row deleted; the link stays, since your product controls it |
 | `tasselli:account` notifications whose source key names the subject as the staff member of an impersonation (its account key, or the SHA-256 of one of `ActorKeys`) | Kept and redacted as above; that key in the source key replaced with a random `erased-` token |
 | Delivery address snapshots equal to one of `MailAddresses` | Cleared |
 | Reads, read-all watermarks, preferences, digest settings, digests, recipient rows and unsubscribe targets of the subject | Deleted |
 
-Group notifications that do not mention the subject are not touched. Mail the
+Actor keys are compared without case. Group notifications that do not
+mention the subject are not touched. Mail the
 dispatcher already enqueued is erased by the mail stage, by address.
 
-The report holds one entry per database, `notifications:<index>`, with the
-rows deleted and the notifications redacted. A database that fails (it cannot
+The report holds one entry per database, `notifications:<index>`: `Deleted`
+counts the rows deleted, `Redacted` the notifications redacted plus the
+address snapshots cleared, summed over both passes. A redaction batch that
+would change nothing stops that database as `Partial`, and the run is
+`Incomplete`. A database that fails (it cannot
 be opened, or a statement throws) is `Failed` with `Erasure.ParticipantFailed`
 and logged with its index; the other databases are still erased and the run
 is `Incomplete`. Every step can run again, so a rerun with the same
 `ErasureId` finishes the failed database. A notification is redacted in the
 same save that clears its author and deletes the mention, so a failure never
-leaves a row the rerun cannot find. A decoy run opens every database and runs
-the same lookups, writes nothing and reports zeros. A legacy erasure looks up
+leaves a row the rerun cannot find. A decoy run opens every database in both
+passes and runs the same lookups, writes nothing and reports zeros. A legacy erasure looks up
 only the legacy account key.
 
 Your product makes the subject unknown to `IInboxAccess` and the recipient
-directory before it calls the eraser. A notification published while the
-erasure runs is removed by a rerun.
+directory before it calls the eraser. A notification published after the
+second pass is removed by a rerun.
 
 ## HTTP routes
 
