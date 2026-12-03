@@ -33,8 +33,8 @@ Cinque termini reggono il resto di questa guida.
 
 Una pubblicazione viene scritta nella transazione del chiamante: la notifica, i
 suoi testi nei locale dei destinatari e una consegna in attesa per ogni canale
-che il tipo abilita. Un dispatcher in hosting prende poi in carico le
-consegne. Invia l'avviso in tempo reale, espande un gruppo, applica le
+che il tipo abilita. Un dispatcher che gira come servizio in background prende poi in
+carico le consegne. Invia l'avviso in tempo reale, espande un gruppo, applica le
 preferenze di ciascuna persona e accoda la posta tramite `IMailOutbox`. Le
 letture dell'inbox (`INotificationInbox`, le route HTTP) e l'hub servono la
 persona connessa; la route di disiscrizione serve un provider di posta.
@@ -295,8 +295,8 @@ arrivano fino a loro. Dai loro queste indicazioni:
 
 - Usa i segnaposto che il tipo dichiara e nessun altro. Il `Sample` di un tipo
   ne nomina i parametri; un pattern che richiede un parametro che il publisher
-  non ha passato fa fallire la pubblicazione nel locale predefinito e ripiega
-  su un altro negli altri locale.
+  non ha passato fa fallire la pubblicazione nel locale predefinito, mentre negli
+  altri locale ripiega sul candidato successivo.
 - Scrivi i plurali con `plural` e sempre con un ramo `other`, come in
   `{n, plural, one {# file} other {# file}}`. Un ramo esatto `=0` vince su una
   categoria. Le lingue con più di due categorie hanno bisogno di rami propri:
@@ -310,7 +310,7 @@ arrivano fino a loro. Dai loro queste indicazioni:
   o ordinali. Formatta una data o un numero nel tuo prodotto e passalo come
   stringa.
 - Passa il numero di un plurale come numero JSON, non come stringa.
-- I pattern sono testo semplice per l'interfaccia, e il template di posta lo
+- I pattern sono testo semplice per l'interfaccia, e il template di posta li
   codifica per l'HTML. Un titolo è una riga di al massimo 160 caratteri e un
   testo mantiene gli a capo fino a 1000; un valore di parametro è tagliato a
   120 caratteri. Tieni markup e link fuori dal pattern: il link è un campo a
@@ -812,7 +812,7 @@ Eseguilo prima di `UseRateLimiter` e imposta `Network:TrustBffClientIpHeader` e
 Senza, il limiter vede l'indirizzo del forwarder stesso, e un solo mittente può
 esaurire il limite per tutti i destinatari.
 
-### Pubblicare su Node
+### Distribuire su Node
 
 Avvia l'app con il wrapper del Kit al posto di `build/index.js`, passando
 `unsubscribe` con la configurazione del BFF. Il wrapper risponde al prefisso
@@ -832,7 +832,7 @@ configurazione.
   wrapper esce con codice 1 all'avvio.
 - Una build senza hub realtime passa `realtime: false`.
 
-### Pubblicare su Cloudflare Workers
+### Distribuire su Cloudflare Workers
 
 adapter-cloudflare genera il Worker dell'app senza un entry personalizzato,
 quindi pubblica il forwarder come Worker a sé, su una route per il prefisso del
@@ -849,7 +849,7 @@ tuo dominio personalizzato, per esempio
 - Non verificato: una route su un dominio personalizzato. Il forwarder è stato
   provato su un host `workers.dev` e in esecuzioni locali.
 
-### Pubblicare dietro un proxy
+### Distribuire dietro un proxy
 
 Un reverse proxy o una regola di edge può mandare al backend solo il prefisso.
 L'URL della mail nomina l'origine pubblica, mai l'host del backend.
@@ -860,12 +860,12 @@ L'URL della mail nomina l'origine pubblica, mai l'host del backend.
   nel proprio secret store.
 - Un proxy che non può aggiungere header ha bisogno di un proprio limite per
   client sul prefisso. Il limite del backend vede allora il proxy come un solo
-  client, quindi allenta quella policy: una raffica di clic risposta con 429
+  client, quindi allenta quella policy: una raffica di clic a cui si risponde con 429
   arriva al provider di posta come un fallimento e quelle disiscrizioni vanno
   perse.
 - Non mettere il prefisso in cache. Le risposte portano `Cache-Control: no-store`.
 
-### Verificare la pubblicazione
+### Verificare la distribuzione
 
 Invia un token ben formato che nessuna chiave ha firmato (i forwarder rifiutano
 un token malformato prima del backend) e leggi la risposta da fuori dalla tua
@@ -1223,7 +1223,7 @@ Controlla ogni punto prima che la prima notifica raggiunga una persona.
   ([Database per tenant](doc:notifications#per-tenant-databases)).
 - Con più nodi, l'hub ha il backplane SignalR del prodotto ed è registrato un
   `ISessionEndChannel` distribuito
-  ([Hub in tempo reale](doc:notifications#realtime-hub)).
+  ([Chiusura immediata alla revoca](doc:strong-authentication#immediate-close-on-revocation)).
 - La tabella `mail_outbox_markers` è mappata nel contesto dell'outbox, e
   `MailOutboxOptions.MarkerRetention` copre la durata delle notifiche più la
   finestra di nuovi tentativi ([Conservazione](doc:notifications#retention)).
@@ -1239,7 +1239,7 @@ Controlla ogni punto prima che la prima notifica raggiunga una persona.
 - La route è mappata con stato di rifiuto 429, un rate limit dimensionato per i
   provider di posta e `UseBffClientIp` prima di `UseRateLimiter`.
 - Un forwarder o un proxy risponde al prefisso, `PreferencesUrl` è una pagina
-  pubblica, e la prova in [Verificare la pubblicazione](doc:notifications#check-the-deployment)
+  pubblica, e la prova in [Verificare la distribuzione](doc:notifications#check-the-deployment)
   riesce da fuori dalla tua rete.
 - Una mail consegnata mostra entrambi gli header nella sua `DKIM-Signature`,
   oppure accetti che il tuo mittente (Microsoft 365, per esempio) non offra il
@@ -1333,7 +1333,7 @@ identificativo né un valore; i log portano solo tipi di errore e codici.
 
 | Metrica | Conta | Tag |
 | --- | --- | --- |
-| `tasselli.notifications.text_fallbacks` | Un testo candidato è fallito e la risoluzione è andata avanti | tipo, locale, motivo |
+| `tasselli.notifications.text_fallbacks` | Un testo candidato è fallito e la risoluzione è andata avanti | tipo, locale, motivo, tenant (booleano) |
 | `tasselli.notifications.stale_catalogs` | Un'ultima istantanea valida del catalogo servita perché la sorgente ha fallito o è scaduta | |
 | `tasselli.notifications.start_check_warnings` | Un errore del controllo all'avvio in un locale diverso da quello predefinito | |
 | `tasselli.notifications.realtime.sent` | Avvisi inviati | |
@@ -1351,7 +1351,7 @@ identificativo né un valore; i log portano solo tipi di errore e codici.
 | `tasselli.notifications.digest.errors` | Invii di digest che hanno lanciato e verranno ritentati | |
 | `tasselli.notifications.digest.failed` | Digest finiti in Failed | |
 | `tasselli.notifications.digest.roll_overs` | Agganci spostati al periodo successivo | `result=immediate` quando un elemento ha rinunciato al digest |
-| `tasselli.notifications.purged` | Righe eliminate dalla rimozione periodica | table |
+| `tasselli.notifications.purged` | Notifiche scadute eliminate dalla rimozione periodica (tag `table=notifications`) | |
 | `tasselli.notifications.security.failed` | Avvisi di sicurezza falliti o che hanno esaurito il loro budget | tipo, tipo di errore |
 | `tasselli.notifications.unsubscribes` | Richieste con un clic | esito: `Applied`, `Unchanged`, `Superseded`, `Refused` |
 | `tasselli.notifications.unsubscribe.refused_bodies` | POST rifiutate prima che il token venisse letto | |
@@ -1374,7 +1374,7 @@ Kit attende da 0 a `spreadMs` (2 secondi per impostazione predefinita),
 raggruppa le letture e legge solo il conteggio a meno che la campanella sia
 aperta.
 
-| Misura | Stima | Soglia di superamento | Misurato |
+| Misura | Stima | Soglia di accettazione | Misurato |
 | --- | --- | --- | --- |
 | Conteggio dei non letti per un lettore tra 10 000 lettori | nessuna | p95 al massimo 50 ms | PLACEHOLDER: da compilare dalla prova di carico P22 |
 | 1 000 database inattivi con `IdleInterval` di 30 secondi | circa 100 query al secondo per nodo (INFERRED) | al massimo 200 query al secondo per nodo | PLACEHOLDER: da compilare dalla prova di carico P22 |

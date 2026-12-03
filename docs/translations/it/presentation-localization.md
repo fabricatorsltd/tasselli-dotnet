@@ -147,7 +147,7 @@ dall'app. Per ogni locale dai precedenza ai valori del tenant rispetto a
 quelli del catalogo di base. Registra il locale effettivamente usato.
 La sorgente e il compositore operano solo sul locale dell'ambito esplicito.
 Per pluralizzazione e interpolazione di parametri dei testi delle notifiche
-usa il [formatter dei messaggi di notifica](doc:presentation-localization#formatter-dei-messaggi-di-notifica);
+usa il [formatter dei messaggi di notifica](doc:presentation-localization#notification-message-formatter);
 il testo formattato serve un formatter sottoposto a revisione separata. Tratta i messaggi come dati
 semplici, evitando di eseguirli come template o di considerarli HTML
 attendibile. Applica l'escape adatto al contesto di output.
