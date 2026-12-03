@@ -43,12 +43,7 @@ public sealed class AuditEntryReaderTests
     {
         AuditPayloadField[] written =
         [
-            new(
-                "status",
-                AuditFieldCapture.Plain,
-                Json("1"),
-                Json("2")
-            )
+            new("status", AuditFieldCapture.Plain, Json("1"), Json("2"))
             {
                 Format = AuditValueFormat.Enum,
                 OldLabel = "draft",
@@ -80,7 +75,9 @@ public sealed class AuditEntryReaderTests
             payload,
             2
         );
-        AuditPayloadField status = fields.Single(field => field.Name == "status");
+        AuditPayloadField status = fields.Single(field =>
+            field.Name == "status"
+        );
         Assert.Equal(AuditValueFormat.Enum, status.Format);
         Assert.Equal("draft", status.OldLabel);
         Assert.Equal("posted", status.NewLabel);
@@ -101,7 +98,8 @@ public sealed class AuditEntryReaderTests
         // Format 1 never carries hints.
         Assert.Equal(
             AuditErrorCodes.InvalidValue,
-            Assert.Throws<AuditException>(() => AuditPayload.Read(payload, 1))
+            Assert
+                .Throws<AuditException>(() => AuditPayload.Read(payload, 1))
                 .Code
         );
     }
@@ -134,7 +132,8 @@ public sealed class AuditEntryReaderTests
     {
         Assert.Equal(
             AuditErrorCodes.InvalidValue,
-            Assert.Throws<AuditException>(() =>
+            Assert
+                .Throws<AuditException>(() =>
                     AuditPayload.Read(payload, version)
                 )
                 .Code
@@ -150,13 +149,31 @@ public sealed class AuditEntryReaderTests
             AuditEntryQuery invalid in new[]
             {
                 new AuditEntryQuery("Default"),
-                query with { EntityKey = "[\"1\"]" },
+                query with
+                {
+                    EntityKey = "[\"1\"]",
+                },
                 new AuditEntryQuery("default") { EntityKey = "[\"1\"]" },
-                query with { Limit = 0 },
-                query with { Limit = AuditEntryQuery.MaximumLimit + 1 },
-                query with { Action = (AuditAction)4 },
-                query with { EntityType = "" },
-                query with { EntityType = new string('a', 257) },
+                query with
+                {
+                    Limit = 0,
+                },
+                query with
+                {
+                    Limit = AuditEntryQuery.MaximumLimit + 1,
+                },
+                query with
+                {
+                    Action = (AuditAction)4,
+                },
+                query with
+                {
+                    EntityType = "",
+                },
+                query with
+                {
+                    EntityType = new string('a', 257),
+                },
                 query with
                 {
                     FromUtc = AuditFixture.Start,
@@ -176,18 +193,40 @@ public sealed class AuditEntryReaderTests
         foreach (
             AuditEntryQuery other in new[]
             {
-                query with { Cursor = cursor, EntityType = "sales.invoice" },
-                query with { Cursor = cursor, Order = AuditEntryOrder.Sequence },
-                new AuditEntryQuery("other") { Cursor = cursor, EntityType = "sales." },
-                query with { Cursor = cursor[..^2] },
-                query with { Cursor = cursor + "==" },
-                query with { Cursor = "not a cursor" },
+                query with
+                {
+                    Cursor = cursor,
+                    EntityType = "sales.invoice",
+                },
+                query with
+                {
+                    Cursor = cursor,
+                    Order = AuditEntryOrder.Sequence,
+                },
+                new AuditEntryQuery("other")
+                {
+                    Cursor = cursor,
+                    EntityType = "sales.",
+                },
+                query with
+                {
+                    Cursor = cursor[..^2],
+                },
+                query with
+                {
+                    Cursor = cursor + "==",
+                },
+                query with
+                {
+                    Cursor = "not a cursor",
+                },
             }
         )
         {
             Assert.Equal(
                 AuditErrorCodes.InvalidValue,
-                Assert.Throws<AuditException>(() => AuditEntryCursor.Read(other))
+                Assert
+                    .Throws<AuditException>(() => AuditEntryCursor.Read(other))
                     .Code
             );
         }
@@ -220,9 +259,7 @@ public sealed class AuditEntryReaderTests
                 details.Write(writer);
             }
             using var json = JsonDocument.Parse(buffer.WrittenMemory);
-            var read = AccessInspectionDetails.Read(
-                json.RootElement
-            );
+            var read = AccessInspectionDetails.Read(json.RootElement);
             Assert.Equal(details, read);
             Assert.Equal(details.Digest(), read.Digest());
             Assert.Equal(
@@ -480,7 +517,10 @@ public sealed class AuditEntryReaderTests
             .Id;
         List<AuditEntryView> rest = await PageAsync(
             reader,
-            query with { Cursor = first.NextCursor }
+            query with
+            {
+                Cursor = first.NextCursor,
+            }
         );
         Assert.DoesNotContain(
             late,
@@ -490,7 +530,10 @@ public sealed class AuditEntryReaderTests
         await SealAllAsync(f);
         List<AuditEntryView> sealedOnes = await PageAsync(
             reader,
-            query with { Order = AuditEntryOrder.Sequence }
+            query with
+            {
+                Order = AuditEntryOrder.Sequence,
+            }
         );
         Assert.Equal(5, sealedOnes.Count);
         Assert.Contains(late, sealedOnes.Select(item => item.Id));

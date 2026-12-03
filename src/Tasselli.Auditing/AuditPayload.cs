@@ -241,7 +241,8 @@ public static class AuditPayload
             }
             return
             [
-                .. document.RootElement.EnumerateArray()
+                .. document
+                    .RootElement.EnumerateArray()
                     .Select(field => ReadField(field, hinted)),
             ];
         }
@@ -325,8 +326,7 @@ public static class AuditPayload
         string? oldLabel = Text(members, "oldLabel");
         string? newLabel = Text(members, "newLabel");
         if (
-            !hinted
-            && (format ?? reference ?? oldLabel ?? newLabel) is not null
+            !hinted && (format ?? reference ?? oldLabel ?? newLabel) is not null
         )
         {
             throw new AuditException(AuditErrorCodes.InvalidValue);
@@ -348,14 +348,10 @@ public static class AuditPayload
         };
         bool values = members.ContainsKey("old") || members.ContainsKey("new");
         if (
-            storeGenerated
-                && (members.ContainsKey("capture") || values)
+            storeGenerated && (members.ContainsKey("capture") || values)
             || capture == AuditFieldCapture.Excluded && values
             || capture == AuditFieldCapture.Protected
-                && !(
-                    Cipher(members, "old")
-                    && Cipher(members, "new")
-                )
+                && !(Cipher(members, "old") && Cipher(members, "new"))
         )
         {
             throw new AuditException(AuditErrorCodes.InvalidValue);

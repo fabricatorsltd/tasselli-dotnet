@@ -79,10 +79,7 @@ public sealed record AuditEntryQuery(string Partition)
     /// order, cursor, limit); reveals and views record it.
     /// </summary>
     public string Hash() =>
-        Canonical("audit-entry-query")
-            .Text(Cursor)
-            .Number32(Limit)
-            .Sha256();
+        Canonical("audit-entry-query").Text(Cursor).Number32(Limit).Sha256();
 
     public override string ToString() => "[audit entry query]";
 
@@ -171,11 +168,7 @@ internal static class AuditEntryCursor
     private const byte Version = 1;
     private const int Length = 1 + 1 + 8 + 16 + 16;
 
-    public static string Write(
-        AuditEntryQuery query,
-        long key,
-        Guid id
-    )
+    public static string Write(AuditEntryQuery query, long key, Guid id)
     {
         Span<byte> bytes = stackalloc byte[Length];
         bytes[0] = Version;

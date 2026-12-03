@@ -69,9 +69,9 @@ public static class AuditEntryReaderRegistration
         {
             return null;
         }
-        IDbContextFactory<TContext> factory =
-            provider.GetService<IDbContextFactory<TContext>>()
-            ?? new MissingAuditContextFactory<TContext>();
+        IDbContextFactory<TContext> factory = provider.GetService<
+            IDbContextFactory<TContext>
+        >() ?? new MissingAuditContextFactory<TContext>();
         return await factory.CreateDbContextAsync(cancellationToken);
     }
 }

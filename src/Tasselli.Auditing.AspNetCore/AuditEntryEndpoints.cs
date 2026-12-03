@@ -109,7 +109,8 @@ public static class AuditEntryEndpoints
         }
         if (
             options.RevealMaximumAge <= TimeSpan.Zero
-            || options.RevealMaximumAge > AuditEntryRouteOptions.MaximumRevealAge
+            || options.RevealMaximumAge
+                > AuditEntryRouteOptions.MaximumRevealAge
         )
         {
             throw new InvalidOperationException(
@@ -153,10 +154,8 @@ public static class AuditEntryEndpoints
         RouteGroupBuilder reads = group.MapGroup("/records/entries");
         reads.RequireTasselliPermission(options.ReadPermission);
         reads.RequireRateLimiting(options.ReadRateLimitPolicy);
-        reads.MapGet(
-            "",
-            (HttpContext http, string partition) =>
-                ListAsync(http, options, partition, reveal: false)
+        reads.MapGet("", (HttpContext http, string partition) =>
+            ListAsync(http, options, partition, reveal: false)
         );
         reads.MapGet(
             "/{id:guid}",
@@ -182,10 +181,8 @@ public static class AuditEntryEndpoints
                         "The reveal routes require a MultiFactor step-up within RevealMaximumAge."
                     )
         );
-        reveals.MapGet(
-            "/reveal",
-            (HttpContext http, string partition) =>
-                ListAsync(http, options, partition, reveal: true)
+        reveals.MapGet("/reveal", (HttpContext http, string partition) =>
+            ListAsync(http, options, partition, reveal: true)
         );
         reveals.MapGet(
             "/{id:guid}/reveal",
@@ -333,9 +330,7 @@ public static class AuditEntryEndpoints
         {
             long[] sealedSequences =
             [
-                .. items
-                    .Select(item => item.Sequence)
-                    .OfType<long>(),
+                .. items.Select(item => item.Sequence).OfType<long>(),
             ];
             (string? subject, string? onBehalfOf) = await InspectorAsync(http);
             var inspection = new AuditInspection(
@@ -359,7 +354,8 @@ public static class AuditEntryEndpoints
                     await recorder.RecordAsync(inspection, http.RequestAborted);
                 }
             }
-            catch (Exception error) when (error is not OperationCanceledException)
+            catch (Exception error)
+                when (error is not OperationCanceledException)
             {
                 // Nothing is shown that was not recorded.
                 return Results.Json(
@@ -401,7 +397,10 @@ public static class AuditEntryEndpoints
                 writer.WriteEndObject();
             }
         }
-        return Results.Bytes(buffer.WrittenMemory.ToArray(), "application/json");
+        return Results.Bytes(
+            buffer.WrittenMemory.ToArray(),
+            "application/json"
+        );
     }
 
     private static void WriteEntry(
@@ -472,9 +471,7 @@ public static class AuditEntryEndpoints
             return;
         }
         Dictionary<string, (JsonElement? Old, JsonElement? New)?> revealed =
-            protector is null
-                ? []
-                : Reveal(entry, partition, protector);
+            protector is null ? [] : Reveal(entry, partition, protector);
         writer.WriteStartArray("fields");
         foreach (AuditPayloadField field in fields)
         {
@@ -742,7 +739,8 @@ public static class AuditEntryEndpoints
         ];
         return requirements.Length > 0
             && requirements.All(requirement =>
-                Rank(requirement.Level) >= Rank(AuthenticationAssurance.MultiFactor)
+                Rank(requirement.Level)
+                    >= Rank(AuthenticationAssurance.MultiFactor)
                 && requirement.MaximumAge <= maximumAge
             );
     }
