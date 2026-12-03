@@ -651,7 +651,11 @@ una mail per notifica. I tipi obbligatori non vanno mai in un digest.
   riga di destinatario diventa Skipped. Il digest diventa poi
   Done, con l'id della mail, e nella stessa transazione le sue righe di
   destinatario inviate diventano Done e tutte le altre Skipped, così nessun
-  destinatario resta Pending sotto un digest concluso.
+  destinatario resta Pending sotto un digest concluso. Quelle righe vengono
+  lette dopo la presa in carico e modificate per chiave primaria:
+  un'istruzione filtrata sul digest dentro quella transazione farebbe una
+  scansione su SQL Server e andrebbe in deadlock con un'espansione che
+  inserisce righe di destinatario mentre aggancia.
 - **Nuovi tentativi.** Un digest che fallisce viene ritentato dopo il suo
   lease; preso in carico più di 6 volte è Failed (`Notifications.Attempts`)
   e le sue righe di destinatario Skipped; una riga senza un soggetto valido

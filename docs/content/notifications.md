@@ -606,7 +606,10 @@ mail per notification. Mandatory types never go to a digest.
   recipient row ends Skipped. The digest is then Done,
   with the mail item id, and in the same transaction its sent recipient rows
   are Done and every other one Skipped, so no recipient stays Pending under a
-  finished digest.
+  finished digest. Those rows are read after the claim and changed by
+  primary key: a statement filtered on the digest inside that transaction
+  would scan on SQL Server and deadlock with a fan-out inserting recipient
+  rows while it attaches.
 - **Retries.** A digest that fails is retried after its lease; claimed more
   than 6 times it is Failed (`Notifications.Attempts`) and its recipient rows
   Skipped; a row without a valid subject is Failed at once
