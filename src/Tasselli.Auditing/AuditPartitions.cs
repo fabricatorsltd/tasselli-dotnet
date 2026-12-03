@@ -35,7 +35,8 @@ public static class AuditPartitions
             + ".c-"
             + companyKey
             + (retentionClass is null ? "" : "." + retentionClass);
-        return index >= 0
+        return
+            index >= 0
             && IsCompanyKey(companyKey)
             && (retentionClass is null || IsRetentionClass(retentionClass))
             && AuditChains.IsValidPartition(partition)
@@ -86,14 +87,22 @@ public static class AuditPartitions
             return false;
         }
         int digits = 1;
-        while (digits < partition.Length && char.IsAsciiDigit(partition[digits]))
+        while (
+            digits < partition.Length && char.IsAsciiDigit(partition[digits])
+        )
         {
             digits++;
         }
-        return digits > 1 && digits < partition.Length && partition[digits] == '.';
+        return digits > 1
+            && digits < partition.Length
+            && partition[digits] == '.';
     }
 
-    private static bool TryPrefix(string? partition, out short index, out int rest)
+    private static bool TryPrefix(
+        string? partition,
+        out short index,
+        out int rest
+    )
     {
         index = 0;
         rest = 0;

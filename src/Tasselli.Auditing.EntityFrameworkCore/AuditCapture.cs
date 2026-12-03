@@ -82,8 +82,7 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
         ArgumentNullException.ThrowIfNull(entityType);
         AuditChains.RequirePartition(partition);
         long now = _clock.GetUtcNow().UtcTicks;
-        IReadOnlyDictionary<string, bool> switches =
-            _cache.Find(partition, now)
+        IReadOnlyDictionary<string, bool> switches = _cache.Find(partition, now)
             ?? await LoadAsync(partition, now, cancellationToken);
         return AuditCaptureSwitches.Decide(switches, entityType);
     }
@@ -167,12 +166,18 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
         CancellationToken cancellationToken
     )
     {
-        if (AuditPartitions.TryParse(partition, out AuditCompanyPartition company))
+        if (
+            AuditPartitions.TryParse(
+                partition,
+                out AuditCompanyPartition company
+            )
+        )
         {
             return await _router.ForIndexAsync(company.Index, cancellationToken)
                 ?? throw new AuditException(AuditErrorCodes.InvalidPartition);
         }
-        return !AuditEntryWriter.IsMultiDatabase(_router)
+        return
+            !AuditEntryWriter.IsMultiDatabase(_router)
             && !AuditPartitions.IsPrefixed(partition)
             ? _router.AccountDatabase
             : throw new AuditException(AuditErrorCodes.InvalidPartition);
@@ -324,7 +329,9 @@ internal sealed class EfAuditCaptureSwitch(
                 new AuditPayloadField(
                     AuditCaptureSwitches.Field,
                     AuditFieldCapture.Plain,
-                    old is null ? null : JsonSerializer.SerializeToElement(old.Value),
+                    old is null
+                        ? null
+                        : JsonSerializer.SerializeToElement(old.Value),
                     JsonSerializer.SerializeToElement(enabled)
                 ),
             ]
@@ -352,9 +359,15 @@ internal sealed class AuditCaptureCache
     private readonly ConcurrentDictionary<string, long> _generations = new(
         StringComparer.Ordinal
     );
-    private readonly ConditionalWeakTable<DbContext, HashSet<string>> _pending = [];
+    private readonly ConditionalWeakTable<
+        DbContext,
+        HashSet<string>
+    > _pending = [];
 
-    public IReadOnlyDictionary<string, bool>? Find(string partition, long now) =>
+    public IReadOnlyDictionary<string, bool>? Find(
+        string partition,
+        long now
+    ) =>
         _entries.TryGetValue(partition, out Entry? entry)
         && entry.ExpiresUtcTicks > now
             ? entry.Switches

@@ -203,13 +203,17 @@ internal sealed class AuditEntryWriter(
         CancellationToken cancellationToken
     )
     {
-        ITenantDatabaseRouter? router = services.GetService<ITenantDatabaseRouter>();
+        ITenantDatabaseRouter? router =
+            services.GetService<ITenantDatabaseRouter>();
         if (!IsMultiDatabase(router))
         {
             if (
                 AuditPartitions.IsPrefixed(partition)
                 && (
-                    !AuditPartitions.TryParse(partition, out AuditCompanyPartition single)
+                    !AuditPartitions.TryParse(
+                        partition,
+                        out AuditCompanyPartition single
+                    )
                     || single.Index != 0
                 )
             )
@@ -219,7 +223,10 @@ internal sealed class AuditEntryWriter(
             return;
         }
         if (
-            !AuditPartitions.TryParse(partition, out AuditCompanyPartition company)
+            !AuditPartitions.TryParse(
+                partition,
+                out AuditCompanyPartition company
+            )
             || await router!.IndexOfAsync(context, cancellationToken)
                 != company.Index
             || await router.ForIndexAsync(company.Index, cancellationToken)
@@ -237,10 +244,15 @@ internal sealed class AuditEntryWriter(
         CancellationToken cancellationToken
     )
     {
-        IAuditCapturePolicy? policy = services.GetService<IAuditCapturePolicy>();
+        IAuditCapturePolicy? policy =
+            services.GetService<IAuditCapturePolicy>();
         if (
             policy is null
-            || await policy.IsEnabledAsync(partition, entityType, cancellationToken)
+            || await policy.IsEnabledAsync(
+                partition,
+                entityType,
+                cancellationToken
+            )
         )
         {
             return true;
