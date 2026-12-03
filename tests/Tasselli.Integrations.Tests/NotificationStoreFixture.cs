@@ -1,14 +1,18 @@
+using System.Collections.Concurrent;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Localization;
+using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
 using Tasselli.Application.Security.ActionLimits;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Infrastructure.Notifications;
 using Tasselli.Kernel.Common;
+using Tasselli.Kernel.Common.Pagination;
 using Tasselli.Tenancy;
 
 namespace Tasselli.Integrations.Tests;
@@ -24,6 +28,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     public const string MailType = "helpdesk.ticket.closed";
     public const string QuietType = "helpdesk.ticket.watched";
     public const string MandatoryType = "helpdesk.ticket.escalated";
+    public const string DigestType = "helpdesk.ticket.summarized";
     public const string App = "helpdesk";
     public const string SecurityType = "tasselli.security.test";
 
@@ -41,6 +46,10 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     public FakeDirectory Directory { get; } = new();
 
     public FakeLimiter Limiter { get; } = new();
+
+    public FakeOutbox Outbox { get; } = new();
+
+    public FakeChannel Channel { get; } = new();
 
     public ManualClock Clock { get; } = new();
 
@@ -66,7 +75,8 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         bool server = false,
         bool tenants = false,
         Action<NotificationOptions>? configure = null,
-        bool limiter = false
+        bool limiter = false,
+        Action<NotificationDispatcherOptions>? dispatch = null
     )
     {
         var fixture = new NotificationStoreFixture(server)
@@ -100,7 +110,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         fixture.Router = tenants
             ? new TestRouter(fixture)
             : new TestRouter(fixture, single: true);
-        fixture._host = fixture.Build(configure, limiter);
+        fixture._host = fixture.Build(configure, limiter, dispatch);
         fixture._scope = fixture._host.Services.CreateScope();
         fixture.Services = fixture._scope.ServiceProvider;
         return fixture;
@@ -108,13 +118,14 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
     public IHost Build(
         Action<NotificationOptions>? configure = null,
-        bool limiter = false
+        bool limiter = false,
+        Action<NotificationDispatcherOptions>? dispatch = null
     )
     {
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(
             new HostApplicationBuilderSettings()
         );
-        AddServices(builder.Services, configure, limiter);
+        AddServices(builder.Services, configure, limiter, dispatch, true);
         return builder.Build();
     }
 
@@ -122,7 +133,9 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     public void AddServices(
         IServiceCollection services,
         Action<NotificationOptions>? configure = null,
-        bool limiter = false
+        bool limiter = false,
+        Action<NotificationDispatcherOptions>? dispatch = null,
+        bool dispatcher = false
     )
     {
         services.AddLogging();
@@ -131,6 +144,8 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         services.AddSingleton<ITranslationCatalogSource>(Catalog);
         services.AddSingleton<IInboxAccess>(Access);
         services.AddSingleton<IInboxRecipientDirectory>(Directory);
+        services.AddSingleton<IMailOutbox>(Outbox);
+        services.AddSingleton<IInboxRealtimeChannel>(Channel);
         services.AddSingleton<IInboxCatalogScope>(
             new FakeCatalogScope(CatalogTenants)
         );
@@ -159,6 +174,11 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
                         .Allow(InboxChannel.InApp, InboxChannel.Mail)
                         .Mandatory()
                 )
+                .Add(DigestType, type =>
+                    type.Catalog(App, "closed.title", "closed.text")
+                        .Defaults(InboxSetting.On, InboxSetting.Daily)
+                        .Allow(InboxChannel.InApp, InboxChannel.Mail)
+                )
                 .Grant(App, "helpdesk.")
                 .AddTasselli(SecurityType, type =>
                     type.Catalog(App, "security.title", "security.text")
@@ -172,6 +192,14 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             options.DefaultLocale = "en";
             configure?.Invoke(options);
         });
+        // Only hosts the dispatcher tests build run it, so a started web
+        // host never claims deliveries behind a test's back.
+        if (dispatcher)
+        {
+            services.AddTasselliNotificationDispatcher<TenantStoreContext>(
+                options => dispatch?.Invoke(options)
+            );
+        }
     }
 
     public DbContext Open(short index) => _openers[index]();
@@ -464,23 +492,113 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
     internal sealed class FakeDirectory : IInboxRecipientDirectory
     {
-        public Dictionary<AuthenticationSubject, string?> Locales { get; } = [];
+        private int _calls;
+
+        public ConcurrentDictionary<AuthenticationSubject, string?> Locales { get; } =
+            [];
+
+        public ConcurrentDictionary<AuthenticationSubject, string> Addresses { get; } =
+            [];
+
+        public ConcurrentDictionary<AuthenticationSubject, string> Zones { get; } =
+            [];
+
+        public int Calls => _calls;
 
         public ValueTask<IReadOnlyList<InboxRecipient>> ResolveAsync(
             string scope,
             IReadOnlyList<AuthenticationSubject> subjects,
             CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult<IReadOnlyList<InboxRecipient>>([
+        )
+        {
+            Interlocked.Increment(ref _calls);
+            return ValueTask.FromResult<IReadOnlyList<InboxRecipient>>([
                 .. subjects
-                    .Where(Locales.ContainsKey)
+                    .Where(subject =>
+                        Locales.ContainsKey(subject)
+                        || Addresses.ContainsKey(subject)
+                    )
                     .Select(subject => new InboxRecipient(
                         subject,
-                        null,
-                        Locales[subject],
-                        "UTC"
+                        Addresses.GetValueOrDefault(subject),
+                        Locales.GetValueOrDefault(subject),
+                        Zones.GetValueOrDefault(subject, "UTC")
                     )),
             ]);
+        }
+    }
+
+    // Records every enqueue; a deduplication key seen before answers
+    // Duplicate, as the outbox marker does.
+    internal sealed class FakeOutbox : IMailOutbox
+    {
+        public ConcurrentQueue<MailOutboxItem> Items { get; } = [];
+
+        public ConcurrentDictionary<string, int> Keys { get; } = [];
+
+        public Func<MailOutboxItem, Task>? OnEnqueue { get; set; }
+
+        public async Task<MailEnqueueResult> EnqueueAndSaveAsync(
+            MailOutboxItem item,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Items.Enqueue(item);
+            if (OnEnqueue is { } hook)
+            {
+                await hook(item);
+            }
+            int seen = Keys.AddOrUpdate(
+                item.DeduplicationKey ?? "",
+                1,
+                (_, count) => count + 1
+            );
+            return new(seen == 1 ? Guid.NewGuid() : Guid.Empty, "m", seen > 1);
+        }
+
+        public Task<bool> CancelAsync(
+            Guid id,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<MailRequeueResult> RequeueUnknownAsync(
+            Guid id,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<bool> AbandonUnknownAsync(
+            Guid id,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<OffsetPage<MailOutboxEntry>> QueryAsync(
+            MailOutboxFilter filter,
+            OffsetPaginationRequest page,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<MailKeyRingProbe> ProbeKeyRingAsync(
+            int sampleSize,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+    }
+
+    internal sealed class FakeChannel : IInboxRealtimeChannel
+    {
+        public ConcurrentQueue<InboxNotice> Notices { get; } = [];
+
+        public bool Failing { get; set; }
+
+        public Task SendAsync(
+            InboxNotice notice,
+            CancellationToken cancellationToken
+        )
+        {
+            Notices.Enqueue(notice);
+            return Failing
+                ? throw new InvalidOperationException("Hub down.")
+                : Task.CompletedTask;
+        }
     }
 
     internal sealed class FakeAccess : IInboxAccess
@@ -500,6 +618,14 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         public bool ReaderHangs { get; set; }
 
         public int ReaderCalls { get; private set; }
+
+        public ConcurrentDictionary<string, AuthenticationSubject[]> Members { get; } =
+            [];
+
+        public ConcurrentDictionary<AuthenticationSubject, bool> Hidden { get; } =
+            [];
+
+        public int PageSize { get; set; } = 200;
 
         public async ValueTask<InboxReader?> ResolveReaderAsync(
             ClaimsPrincipal principal,
@@ -530,7 +656,20 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             string? cursor,
             int limit,
             CancellationToken cancellationToken
-        ) => ValueTask.FromResult(new InboxGroupPage([], null));
+        )
+        {
+            AuthenticationSubject[] members = Members.GetValueOrDefault(group, []);
+            int start = cursor is null ? 0 : int.Parse(cursor, CultureInfo.InvariantCulture);
+            int end = Math.Min(members.Length, start + Math.Min(limit, PageSize));
+            return ValueTask.FromResult(
+                new InboxGroupPage(
+                    [.. members[start..end]],
+                    end < members.Length
+                        ? end.ToString(CultureInfo.InvariantCulture)
+                        : null
+                )
+            );
+        }
 
         public ValueTask<IReadOnlySet<AuthenticationSubject>> VisibleToAsync(
             string scope,
@@ -540,7 +679,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             CancellationToken cancellationToken
         ) =>
             ValueTask.FromResult<IReadOnlySet<AuthenticationSubject>>(
-                subjects.ToHashSet()
+                subjects.Where(subject => !Hidden.ContainsKey(subject)).ToHashSet()
             );
 
         public ValueTask<IReadOnlySet<int>> VisibleItemsAsync(
