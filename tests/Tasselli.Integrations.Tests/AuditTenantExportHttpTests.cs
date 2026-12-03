@@ -50,6 +50,43 @@ public sealed partial class SessionHttpTests
         Assert.Contains("ITenantDatabaseRouter", error.Message);
     }
 
+    [Fact]
+    public async Task AuditRoutesWithoutThePrefixOptInNeverServeAnotherDatabase()
+    {
+        await using AccessChainFixture<AccessChainContext> chain =
+            await SealedChainAsync();
+        await using TestTenantRouter router =
+            await AuditTenantExportTests.TenantDatabasesAsync(
+                false,
+                chain.Signer
+            );
+        await using var host = new HttpFixture();
+        // A multi-database router that forgot the opt-in, with a factory for
+        // the one registered Records source.
+        await StartTenantAuditAsync(host, chain, router, optIn: false);
+        Caller caller = await OldSessionAsync(host, SessionProfile.Native);
+        foreach (string partition in new[] { "s5.c-acme", "s1.c-acme" })
+        {
+            foreach (
+                (string operation, object? body) in new (string, object?)[]
+                {
+                    ("export", null),
+                    ("verify", new { }),
+                }
+            )
+            {
+                using HttpResponseMessage refused = await caller.SendAsync(
+                    $"/audit/records/{operation}?partition={partition}",
+                    body,
+                    (StepUpHeader, await StepUpAsync(caller))
+                );
+                Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+            }
+        }
+        Assert.Equal(0, await chain.CountAsync(AuditInspection.Exported));
+        Assert.Equal(0, await chain.CountAsync(AuditInspection.Verified));
+    }
+
     private static async Task TenantAuditRoutesAsync(bool postgres)
     {
         await using AccessChainFixture<AccessChainContext> chain =
@@ -70,7 +107,7 @@ public sealed partial class SessionHttpTests
         );
         Caller caller = await OldSessionAsync(host, SessionProfile.Native);
 
-        // The prefix names database 1; database 2 holds no such chain.
+        // The prefix names database 1, never the copy in database 2.
         using (
             HttpResponseMessage exported = await caller.SendAsync(
                 "/audit/records/export?partition=s1.c-acme",
@@ -278,7 +315,8 @@ public sealed partial class SessionHttpTests
     private static Task StartTenantAuditAsync(
         HttpFixture host,
         AccessChainFixture<AccessChainContext> chain,
-        TestTenantRouter router
+        TestTenantRouter router,
+        bool optIn = true
     ) =>
         host.StartAsync(
             services: services =>
@@ -286,7 +324,7 @@ public sealed partial class SessionHttpTests
                 services.AddTasselliAssurance();
                 services.AddSingleton<ITenantDatabaseRouter>(router);
                 services.Configure<AuditPartitionOptions>(options =>
-                    options.PrefixedPartitionsOnly = true
+                    options.PrefixedPartitionsOnly = optIn
                 );
                 services.AddTasselliAuditTrail<AuditTestContext>();
                 services.AddSingleton<IDbContextFactory<AccessChainContext>>(

@@ -32,14 +32,24 @@ public sealed class AuditTenantExportTests
     public async Task OneDatabaseHostsKeepTheirRegisteredSources()
     {
         await using var tenant = new AuditFixture();
-        var sources = new AuditChainSources([tenant.Source]);
+        await using var access = AccessChainFixture.WithContext();
+        var sources = new AuditChainSources([tenant.Source, access.Source]);
         Assert.Same(
             tenant.Source,
             await sources.ForChainAsync("Records:default", default)
         );
         Assert.Same(
             tenant.Source,
-            await sources.ForChainAsync("Records:s1.c-acme", default)
+            await sources.ForChainAsync("Records:s0.c-acme", default)
+        );
+        // Another index is another database: never this one's source.
+        Assert.Null(await sources.ForChainAsync("Records:s1.c-acme", default));
+        Assert.Same(
+            tenant.Source,
+            await sources.ForChainAsync("Records:s1.legacy", default)
+        );
+        Assert.NotNull(
+            await sources.ForChainAsync("Access:s1.c-acme", default)
         );
         Assert.Same(
             tenant.Source,
@@ -48,7 +58,10 @@ public sealed class AuditTenantExportTests
         Assert.Null(
             await sources.ForDatabaseAsync("Records:default", 1, default)
         );
-        Assert.Null(await sources.ForChainAsync("Access:default", default));
+        Assert.Same(
+            access.Source,
+            await sources.ForChainAsync("Access:default", default)
+        );
         Assert.Equal(
             AuditErrorCodes.InvalidPartition,
             (
@@ -78,8 +91,7 @@ public sealed class AuditTenantExportTests
             );
             IAuditChainSources sources =
                 plain.GetRequiredService<IAuditChainSources>();
-            Assert.Same(
-                registered,
+            Assert.Null(
                 await sources.ForChainAsync("Records:s1.c-acme", default)
             );
             Assert.Same(
@@ -198,8 +210,9 @@ public sealed class AuditTenantExportTests
     /// Database 1 holds s1.c-acme (3 entries), written through a router that
     /// places its contexts on index 1, as the partition guard requires;
     /// database 2 holds the legacy default chain (3 entries), written as a
-    /// pre-upgrade single database host would. Every chain is sealed with
-    /// signer.
+    /// pre-upgrade single database host would, and a one-entry copy of
+    /// s1.c-acme planted row by row, as someone with database access could,
+    /// which a correct router never serves. Every chain is sealed with signer.
     /// </summary>
     internal static async Task<TestTenantRouter> TenantDatabasesAsync(
         bool postgres,
@@ -228,7 +241,44 @@ public sealed class AuditTenantExportTests
                 tenant.Clock
             ).SealAsync(tenant.Source, chainId, "sealer-a", default);
         }
+        await PlantCopyAsync(first, second, "Records:s1.c-acme");
         return router;
+    }
+
+    /// <summary>
+    /// Copies the first sealed entry of chainId and a head at it into
+    /// target. Audit rows are not audited records, so the partition guard
+    /// never sees them.
+    /// </summary>
+    internal static async Task PlantCopyAsync(
+        AuditFixture source,
+        AuditFixture target,
+        string chainId
+    )
+    {
+        await using AuditTestContext from = source.CreateDbContext();
+        AuditSealRecord seal = await from.Set<AuditSealRecord>()
+            .AsNoTracking()
+            .SingleAsync(row => row.ChainId == chainId && row.Sequence == 1);
+        AuditEntryRecord entry = await from.Set<AuditEntryRecord>()
+            .AsNoTracking()
+            .SingleAsync(row => row.Id == seal.EntryId);
+        await using AuditTestContext to = target.CreateDbContext();
+        to.AddRange(entry, seal);
+        to.Add(
+            new AuditChainHeadRecord
+            {
+                ChainId = chainId,
+                Sequence = 1,
+                ChainHash = seal.ChainHash,
+            }
+        );
+        await to.SaveChangesAsync();
+        Assert.Equal(
+            1,
+            await to.Set<AuditSealRecord>()
+                .CountAsync(row => row.ChainId == chainId)
+        );
     }
 
     /// <summary>The entries line count and the manifest of a JSON Lines bundle.</summary>
@@ -293,7 +343,7 @@ public sealed class AuditTenantExportTests
         AuditChainVerifier verifier =
             provider.GetRequiredService<AuditChainVerifier>();
 
-        // The prefix names database 1; database 2 holds no such chain.
+        // The prefix names database 1, never the copy in database 2.
         using (var output = new MemoryStream())
         {
             AuditExportResult result = await exporter.ExportAsync(
