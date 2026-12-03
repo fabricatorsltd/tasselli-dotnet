@@ -1,0 +1,679 @@
+using System.Diagnostics.Metrics;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.Secrets;
+using Tasselli.Auditing;
+using Tasselli.Auditing.EntityFrameworkCore;
+using Tasselli.Security.DataProtection;
+using Tasselli.Tenancy;
+
+namespace Tasselli.Integrations.Tests;
+
+public sealed class AuditPartitionScopeTests
+{
+    private static readonly AuditReason Switched = new("capture.switched");
+
+    [Fact]
+    public void NestedPartitionScopesKeepTheirPartitionAndRefuseAnother()
+    {
+        IAuditScope scope = new AuditScope();
+        Assert.Null(scope.Current?.Partition);
+        using (scope.BeginPartition("t1", "company-member"))
+        {
+            using (scope.Begin(new AuditReason("r"), correlationId: "c-1"))
+            using (scope.RunAs(AuditFixture.Staff))
+            {
+                Assert.Equal("t1", scope.Current!.Partition);
+                Assert.Equal("company-member", scope.Current.PartitionAuthority);
+                Assert.Equal("c-1", scope.Current.CorrelationId);
+            }
+            using (scope.BeginPartition("t1", "company-admin"))
+            {
+                Assert.Equal("company-admin", scope.Current!.PartitionAuthority);
+            }
+            Assert.Equal("company-member", scope.Current!.PartitionAuthority);
+            Assert.Equal(
+                AuditErrorCodes.InvalidPartition,
+                Assert.Throws<AuditException>(() =>
+                    scope.BeginPartition("t2", "company-member")
+                ).Code
+            );
+            using (scope.Begin(authority: "tenants.support", crossPartition: true))
+            using (scope.BeginPartition("t2", "tenants.support"))
+            {
+                Assert.Equal("t2", scope.Current!.Partition);
+            }
+            Assert.Equal("t1", scope.Current!.Partition);
+        }
+        Assert.Null(scope.Current);
+        Assert.Equal(
+            AuditErrorCodes.InvalidPartition,
+            Assert.Throws<AuditException>(() =>
+                scope.BeginPartition("T1", "company-member")
+            ).Code
+        );
+        Assert.Throws<ArgumentException>(() => scope.BeginPartition("t1", " "));
+    }
+
+    [Fact]
+    public void ThePartitionGrammarIsExact()
+    {
+        Assert.Equal("s12.c-acme", AuditPartitions.Company(12, "acme"));
+        Assert.Equal("s0.c-acme_1.r2", AuditPartitions.Company(0, "acme_1", "r2"));
+        Assert.True(AuditPartitions.TryParse("s12.c-acme.r2", out AuditCompanyPartition parsed));
+        Assert.Equal(new AuditCompanyPartition(12, "acme", "r2"), parsed);
+        Assert.True(AuditPartitions.TryParse("s32767.c-a", out parsed));
+        Assert.Equal((short)32767, parsed.Index);
+        foreach (
+            string partition in new[]
+            {
+                "s12.c-acme.r2.x",
+                "s012.c-acme",
+                "s32768.c-acme",
+                "s-1.c-acme",
+                "s12.acme",
+                "s12.c-",
+                "s12.c-acme.2r",
+                "s12.c-acme.r23456789012345678",
+                "s.c-acme",
+                "default",
+            }
+        )
+        {
+            Assert.False(AuditPartitions.TryParse(partition, out _), partition);
+        }
+        foreach (
+            Action invalid in new Action[]
+            {
+                () => AuditPartitions.Company(12, "ac.me"),
+                () => AuditPartitions.Company(12, "Acme"),
+                () => AuditPartitions.Company(-1, "acme"),
+                () => AuditPartitions.Company(12, "acme", "R2"),
+                () => AuditPartitions.Company(12, new string('a', 65)),
+            }
+        )
+        {
+            Assert.Equal(
+                AuditErrorCodes.InvalidPartition,
+                Assert.Throws<AuditException>(invalid).Code
+            );
+        }
+        Assert.True(AuditPartitions.IsPrefixed("s12.anything"));
+        Assert.False(AuditPartitions.IsPrefixed("sales.x"));
+    }
+
+    [Fact]
+    public async Task AModifiedRecordInsideBeginPartitionWithTheDefaultResolverIsWritten()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        using (f.Scope.BeginPartition("s0.c-acme", "company-member"))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            var batch = new AuditBatch { Name = "B-1" };
+            db.Add(batch);
+            await db.SaveChangesAsync();
+            batch.Name = "B-2";
+            await db.SaveChangesAsync();
+            await f.Trail.AppendAsync(db, Draft("[\"d-1\"]"), default);
+            await db.SaveChangesAsync();
+        }
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+        Assert.Equal(3, entries.Count);
+        Assert.All(entries, entry =>
+        {
+            Assert.Equal("Records:s0.c-acme", entry.ChainId);
+            Assert.Equal("company-member", entry.Authority);
+        });
+        Assert.Equal(AuditAction.Modified, entries[1].Action);
+        Assert.Equal(3, await f.SealAsync("Records:s0.c-acme"));
+        AuditFixture.Consistent(await f.VerifyAsync("Records:s0.c-acme"));
+    }
+
+    [Fact]
+    public async Task ChangingTheCompanyColumnInsideBeginPartitionFailsWithPartitionChanged()
+    {
+        await using var f = new AuditFixture(tenants: true);
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        using (f.Scope.BeginPartition("t1", "company-member"))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            var batch = new AuditBatch { Name = "B-1", Tenant = "t1" };
+            db.Add(batch);
+            await db.SaveChangesAsync();
+            batch.Name = "B-2";
+            await db.SaveChangesAsync();
+            batch.Tenant = "t2";
+            Assert.Equal(
+                AuditErrorCodes.PartitionChanged,
+                (await Assert.ThrowsAsync<AuditException>(() => db.SaveChangesAsync())).Code
+            );
+            db.Entry(batch).State = EntityState.Unchanged;
+            db.Add(new AuditBatch { Name = "B-3", Tenant = "t2" });
+            Assert.Equal(
+                AuditErrorCodes.InvalidPartition,
+                (await Assert.ThrowsAsync<AuditException>(() => db.SaveChangesAsync())).Code
+            );
+        }
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+        Assert.Equal(2, entries.Count);
+        Assert.All(entries, entry => Assert.Equal("Records:t1", entry.ChainId));
+    }
+
+    [Fact]
+    public async Task UserActorsMustBelongToThePartitionWhenTheyHaveAContext()
+    {
+        await using var f = new AuditFixture(tenants: true);
+        await f.InitializeAsync();
+        async Task<string?> SaveAsync(AuditActor actor, bool cross = false)
+        {
+            using (f.Scope.RunAs(actor))
+            using (f.Scope.BeginPartition("t2", "company-member"))
+            using (cross ? f.Scope.Begin(authority: "tenants.support", crossPartition: true) : null)
+            {
+                await using AuditTestContext db = f.CreateDbContext();
+                db.Add(new AuditBatch { Name = "B", Tenant = "t2" });
+                try
+                {
+                    await db.SaveChangesAsync();
+                    return null;
+                }
+                catch (AuditException error)
+                {
+                    return error.Code;
+                }
+            }
+        }
+
+        // Staff selected t1: the scope's t2 is someone else's company.
+        Assert.Equal(AuditErrorCodes.InvalidPartition, await SaveAsync(AuditFixture.Staff));
+        Assert.Null(await SaveAsync(AuditFixture.Staff with { ContextKey = "t2" }));
+        Assert.Null(await SaveAsync(AuditFixture.Staff with { ContextKey = null }));
+        Assert.Null(
+            await SaveAsync(
+                new AuditActor("job:nightly", AuditActorKind.Service) { ContextKey = "t1" }
+            )
+        );
+        Assert.Null(await SaveAsync(AuditFixture.Staff, cross: true));
+        Assert.Equal(4, (await f.EntriesAsync()).Count);
+    }
+
+    [Fact]
+    public async Task AWriteFromDatabaseAIntoAPartitionOfBIsRefusedAndNothingIsAdded()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(false);
+        await GuardAsync(host);
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresAWriteFromDatabaseAIntoAPartitionOfBIsRefusedAndNothingIsAdded()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(true);
+        await GuardAsync(host);
+    }
+
+    [Fact]
+    public async Task AnUnprefixedWriteFailsOnTheFirstDeployOfAMultiDatabaseHost()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(false);
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        {
+            Assert.Equal(AuditErrorCodes.InvalidPartition, await host.SaveBatchAsync(1, null));
+            Assert.Equal(AuditErrorCodes.InvalidPartition, await host.SaveBatchAsync(1, "default"));
+            Assert.Equal(AuditErrorCodes.InvalidPartition, await host.SaveBatchAsync(1, "c-acme"));
+            await using AuditTestContext db = host.Create(1);
+            Assert.Equal(
+                AuditErrorCodes.InvalidPartition,
+                (
+                    await Assert.ThrowsAsync<AuditException>(async () =>
+                        await host.Trail.AppendAsync(db, Draft("[\"d-1\"]"), default)
+                    )
+                ).Code
+            );
+        }
+        Assert.Equal(0, await host.CountAsync(1));
+    }
+
+    [Fact]
+    public async Task ASingleDatabaseHostKeepsUnprefixedPartitionsAndRefusesAnotherIndex()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(false, single: true);
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        {
+            Assert.Null(await host.SaveBatchAsync(0, null));
+            Assert.Null(await host.SaveBatchAsync(0, "s0.c-acme"));
+            Assert.Equal(AuditErrorCodes.InvalidPartition, await host.SaveBatchAsync(0, "s1.c-acme"));
+            Assert.Equal(AuditErrorCodes.InvalidPartition, await host.SaveBatchAsync(0, "s0.anything"));
+        }
+        Assert.Equal(
+            ["Records:default", "Records:s0.c-acme"],
+            (await host.EntriesAsync(0)).Select(entry => entry.ChainId)
+        );
+    }
+
+    [Fact]
+    public async Task ADisabledCompanyWritesNothingAndTheSwitchLandsInItsChain()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(false, policy: true);
+        await CapturePolicyAsync(host);
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresADisabledCompanyWritesNothingAndTheSwitchLandsInItsChain()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(true, policy: true);
+        await CapturePolicyAsync(host);
+    }
+
+    [Fact]
+    public async Task TheChainPolicyFollowsPatternPrecedenceAndCachesPerPartition()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(false, policy: true);
+        IAuditCapturePolicy policy = host.Services.GetRequiredService<IAuditCapturePolicy>();
+        string acme = AuditPartitions.Company(1, "acme");
+        await SwitchAsync(host, acme, "*", false);
+        await SwitchAsync(host, acme, "sales.", true);
+        await SwitchAsync(host, acme, "sales.invoice.", false);
+        await SwitchAsync(host, acme, "sales.invoice.line", true);
+        Assert.False(await policy.IsEnabledAsync(acme, "batch", default));
+        Assert.True(await policy.IsEnabledAsync(acme, "sales.order", default));
+        Assert.False(await policy.IsEnabledAsync(acme, "sales.invoice.head", default));
+        Assert.True(await policy.IsEnabledAsync(acme, "sales.invoice.line", default));
+        Assert.True(await policy.IsEnabledAsync(AuditPartitions.Company(1, "other"), "batch", default));
+
+        // A switch written on another node is seen here after CacheDuration.
+        await using (ServiceProvider node = host.NewNode())
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        {
+            await using AuditTestContext db = host.CreateOn(node, 1);
+            await node.GetRequiredService<IAuditCaptureSwitch>()
+                .RecordAsync(db, acme, "batch", true, Switched, default);
+            await db.SaveChangesAsync();
+        }
+        Assert.False(await policy.IsEnabledAsync(acme, "batch", default));
+        host.Clock.Advance(TimeSpan.FromSeconds(31));
+        Assert.True(await policy.IsEnabledAsync(acme, "batch", default));
+
+        // A switch saved on this node clears the cache at its commit.
+        Assert.True(await policy.IsEnabledAsync(acme, "sales.order", default));
+        await using (AuditTestContext db = host.Create(1))
+        {
+            await using IDbContextTransaction transaction = await db.Database.BeginTransactionAsync();
+            using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+            {
+                await host.Services.GetRequiredService<IAuditCaptureSwitch>()
+                    .RecordAsync(db, acme, "sales.order", false, Switched, default);
+                await db.SaveChangesAsync();
+            }
+            // Read before the commit: the old state is cached again.
+            Assert.True(await policy.IsEnabledAsync(acme, "sales.order", default));
+            await transaction.CommitAsync();
+        }
+        Assert.False(await policy.IsEnabledAsync(acme, "sales.order", default));
+    }
+
+    private static AuditEntryDraft Draft(string key) =>
+        new(AuditAction.Annotated, "document", key)
+        {
+            TargetEntryId = Guid.NewGuid(),
+            Reason = new AuditReason("note"),
+        };
+
+    private static async Task GuardAsync(PartitionHost host)
+    {
+        string own = AuditPartitions.Company(1, "acme");
+        string foreign = AuditPartitions.Company(2, "acme");
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        {
+            Assert.Equal(AuditErrorCodes.InvalidPartition, await host.SaveBatchAsync(1, foreign));
+            Assert.Equal(
+                AuditErrorCodes.InvalidPartition,
+                await host.SaveBatchAsync(1, AuditPartitions.Company(7, "acme"))
+            );
+            host.UnknownContexts = true;
+            Assert.Equal(AuditErrorCodes.InvalidPartition, await host.SaveBatchAsync(1, own));
+            host.UnknownContexts = false;
+            await using (AuditTestContext db = host.Create(1))
+            using (host.Scope.BeginPartition(foreign, "company-member"))
+            {
+                Assert.Equal(
+                    AuditErrorCodes.InvalidPartition,
+                    (
+                        await Assert.ThrowsAsync<AuditException>(async () =>
+                            await host.Trail.AppendAsync(db, Draft("[\"d-1\"]"), default)
+                        )
+                    ).Code
+                );
+                Assert.Equal(
+                    AuditErrorCodes.InvalidPartition,
+                    (
+                        await Assert.ThrowsAsync<AuditException>(async () =>
+                            await host.Services.GetRequiredService<IAuditCaptureSwitch>()
+                                .RecordAsync(db, foreign, "*", false, Switched, default)
+                        )
+                    ).Code
+                );
+                Assert.Empty(db.ChangeTracker.Entries());
+            }
+            Assert.Equal(0, await host.CountAsync(1));
+            Assert.Equal(0, await host.CountAsync(2));
+            Assert.Null(await host.SaveBatchAsync(1, own));
+            Assert.Null(await host.SaveBatchAsync(2, foreign));
+        }
+        Assert.Equal(["Records:" + own], (await host.EntriesAsync(1)).Select(entry => entry.ChainId));
+        Assert.Equal(["Records:" + foreign], (await host.EntriesAsync(2)).Select(entry => entry.ChainId));
+    }
+
+    private static async Task CapturePolicyAsync(PartitionHost host)
+    {
+        long skipped = 0;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (instrument.Name == "tasselli.audit.capture_skipped")
+            {
+                meter.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, value, _, _) => Interlocked.Add(ref skipped, value)
+        );
+        listener.Start();
+        string acme = AuditPartitions.Company(1, "acme");
+        string other = AuditPartitions.Company(1, "other");
+        await SwitchAsync(host, acme, "batch", false);
+
+        // A disabled entry resolves no actor: the save has none and succeeds.
+        Assert.Null(await host.SaveBatchAsync(1, acme));
+        await using (AuditTestContext db = host.Create(1))
+        using (host.Scope.BeginPartition(acme, "company-member"))
+        {
+            await host.Trail.AppendAsync(
+                db,
+                new AuditEntryDraft(AuditAction.Modified, "batch", "[\"b-1\"]"),
+                default
+            );
+            Assert.Empty(db.ChangeTracker.Entries());
+        }
+        Assert.Equal(2, Interlocked.Read(ref skipped));
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        {
+            Assert.Null(await host.SaveBatchAsync(1, other));
+        }
+        await SwitchAsync(host, acme, "batch", true);
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        {
+            Assert.Null(await host.SaveBatchAsync(1, acme));
+        }
+        Assert.Equal(2, Interlocked.Read(ref skipped));
+        await using (AuditTestContext db = host.Create(1))
+        {
+            Assert.Equal(3, await db.Set<AuditBatch>().CountAsync());
+        }
+        List<AuditEntryRecord> entries = await host.EntriesAsync(1);
+        Assert.Equal(
+            [
+                ("Records:" + acme, "tasselli.audit-capture", AuditAction.Created),
+                ("Records:" + other, "batch", AuditAction.Created),
+                ("Records:" + acme, "tasselli.audit-capture", AuditAction.Modified),
+                ("Records:" + acme, "batch", AuditAction.Created),
+            ],
+            entries.Select(entry => (entry.ChainId, entry.EntityType, entry.Action))
+        );
+        Assert.Equal("[\"batch\"]", entries[0].EntityKey);
+        Assert.Equal("capture.switched", entries[0].ReasonCode);
+        JsonElement field = AuditCaptureTests.Fields(entries[2])["enabled"];
+        Assert.False(field.GetProperty("old").GetBoolean());
+        Assert.True(field.GetProperty("new").GetBoolean());
+        Assert.False(
+            AuditCaptureTests.Fields(entries[0])["enabled"].TryGetProperty("old", out JsonElement none)
+            && none.ValueKind != JsonValueKind.Null
+        );
+    }
+
+    private static async Task SwitchAsync(
+        PartitionHost host,
+        string partition,
+        string pattern,
+        bool enabled
+    )
+    {
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        {
+            await using AuditTestContext db = host.Create(1);
+            await host.Services.GetRequiredService<IAuditCaptureSwitch>()
+                .RecordAsync(db, partition, pattern, enabled, Switched, default);
+            await db.SaveChangesAsync();
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+        }
+    }
+
+    // Two tenant databases (1 and 2) behind a router that answers a context's
+    // index from its connection string; or the built-in single router.
+    private sealed class PartitionHost
+        : ITenantDatabaseRouter,
+            IDbContextFactory<AuditTestContext>,
+            IAsyncDisposable
+    {
+        private readonly Dictionary<short, DbContextOptions<AuditTestContext>> _watched = [];
+        private readonly Dictionary<short, DbContextOptions<AuditTestContext>> _unwatched = [];
+        private readonly Dictionary<short, string> _connections = [];
+        private readonly List<string> _files = [];
+        private readonly bool _postgres;
+
+        private PartitionHost(bool postgres, bool single, bool policy)
+        {
+            _postgres = postgres;
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton<TimeProvider>(Clock);
+            services.AddSingleton<ISecretProtector>(
+                new DataProtectionSecretProtector(new EphemeralDataProtectionProvider())
+            );
+            if (single)
+            {
+                services.AddSingleton<IDbContextFactory<AuditTestContext>>(this);
+                services.AddTasselliSingleTenantDatabase<AuditTestContext>();
+            }
+            else
+            {
+                services.AddSingleton<ITenantDatabaseRouter>(this);
+            }
+            services.AddTasselliAuditTrail<AuditTestContext>();
+            if (policy)
+            {
+                services.AddTasselliChainCapturePolicy();
+            }
+            Services = services.BuildServiceProvider(validateScopes: true);
+            foreach (short index in single ? new short[] { 0 } : [1, 2])
+            {
+                string connection;
+                var watched = new DbContextOptionsBuilder<AuditTestContext>();
+                var unwatched = new DbContextOptionsBuilder<AuditTestContext>();
+                if (postgres)
+                {
+                    connection = TestServer.Use(watched, "auditscope");
+                    TestServer.UseConnection(unwatched, connection);
+                }
+                else
+                {
+                    string path = Path.Combine(
+                        Path.GetTempPath(),
+                        "tasselli-audit-scope-" + Guid.NewGuid().ToString("N") + ".db"
+                    );
+                    _files.Add(path);
+                    connection = "Data Source=" + path + ";Pooling=False;Default Timeout=30";
+                    watched.UseSqlite(connection);
+                    unwatched.UseSqlite(connection);
+                }
+                _connections[index] = connection;
+                _watched[index] = watched.UseTasselliAuditTrail(Services).Options;
+                _unwatched[index] = unwatched.Options;
+            }
+        }
+
+        public TestClock Clock { get; } = new(AuditFixture.Start);
+
+        public ServiceProvider Services { get; }
+
+        public IAuditScope Scope => Services.GetRequiredService<IAuditScope>();
+
+        public IAuditTrail Trail => Services.GetRequiredService<IAuditTrail>();
+
+        public bool UnknownContexts { get; set; }
+
+        public TenantDatabase AccountDatabase => new(1);
+
+        public static async Task<PartitionHost> CreateAsync(
+            bool postgres,
+            bool single = false,
+            bool policy = false
+        )
+        {
+            var host = new PartitionHost(postgres, single, policy);
+            foreach (short index in host._watched.Keys)
+            {
+                await using AuditTestContext context = host.CreateUnwatched(index);
+                await context.Database.EnsureCreatedAsync();
+            }
+            return host;
+        }
+
+        public AuditTestContext Create(short index) => new(_watched[index]);
+
+        public AuditTestContext CreateUnwatched(short index) => new(_unwatched[index]);
+
+        public AuditTestContext CreateDbContext() => Create(0);
+
+        /// <summary>Another node over the same databases, with its own capture cache.</summary>
+        public ServiceProvider NewNode()
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton<TimeProvider>(Clock);
+            services.AddSingleton<ITenantDatabaseRouter>(this);
+            services.AddTasselliAuditTrail<AuditTestContext>();
+            return services.BuildServiceProvider();
+        }
+
+        public AuditTestContext CreateOn(ServiceProvider node, short index)
+        {
+            var options = new DbContextOptionsBuilder<AuditTestContext>();
+            if (_postgres)
+            {
+                TestServer.UseConnection(options, _connections[index]);
+            }
+            else
+            {
+                options.UseSqlite(_connections[index]);
+            }
+            return new AuditTestContext(options.UseTasselliAuditTrail(node).Options);
+        }
+
+        /// <summary>Saves a batch on database index, under BeginPartition when partition is set; the refusal code or null.</summary>
+        public async Task<string?> SaveBatchAsync(short index, string? partition)
+        {
+            using IDisposable? scope = partition is null
+                ? null
+                : Scope.BeginPartition(partition, "company-member");
+            await using AuditTestContext db = Create(index);
+            db.Add(new AuditBatch { Name = "B" });
+            try
+            {
+                await db.SaveChangesAsync();
+                return null;
+            }
+            catch (AuditException error)
+            {
+                return error.Code;
+            }
+        }
+
+        public async Task<int> CountAsync(short index)
+        {
+            await using AuditTestContext db = CreateUnwatched(index);
+            return await db.Set<AuditBatch>().CountAsync()
+                + await db.Set<AuditEntryRecord>().CountAsync()
+                + await db.Set<AuditPendingRecord>().CountAsync();
+        }
+
+        public async Task<List<AuditEntryRecord>> EntriesAsync(short index)
+        {
+            await using AuditTestContext db = CreateUnwatched(index);
+            return await db.Set<AuditEntryRecord>()
+                .OrderBy(row => row.RecordedUtcTicks)
+                .ThenBy(row => row.Id)
+                .ToListAsync();
+        }
+
+        public ValueTask<TenantDatabase?> ForScopeAsync(
+            string scope,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult<TenantDatabase?>(null);
+
+        public ValueTask<TenantDatabase?> ForIndexAsync(
+            short index,
+            CancellationToken cancellationToken
+        ) =>
+            ValueTask.FromResult(
+                _watched.ContainsKey(index) ? new TenantDatabase(index) : null
+            );
+
+        public async IAsyncEnumerable<TenantDatabase> AllAsync(
+            [EnumeratorCancellation] CancellationToken cancellationToken
+        )
+        {
+            await Task.CompletedTask;
+            foreach (short index in _watched.Keys)
+            {
+                yield return new TenantDatabase(index);
+            }
+        }
+
+        public ValueTask<short?> IndexOfAsync(
+            DbContext context,
+            CancellationToken cancellationToken
+        )
+        {
+            string? connection = context.Database.GetConnectionString();
+            short? index = UnknownContexts
+                ? null
+                : _connections.Where(item => item.Value == connection)
+                    .Select(item => (short?)item.Key)
+                    .FirstOrDefault();
+            return ValueTask.FromResult(index);
+        }
+
+#pragma warning disable CA2000 // the caller owns the opened context
+        public ValueTask<DbContext> OpenAsync(
+            TenantDatabase database,
+            TenantDatabaseAccess access,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult<DbContext>(CreateUnwatched(database.Index));
+#pragma warning restore CA2000
+
+        public async ValueTask DisposeAsync()
+        {
+            if (_postgres)
+            {
+                foreach (short index in _watched.Keys)
+                {
+                    await using AuditTestContext db = CreateUnwatched(index);
+                    await db.Database.EnsureDeletedAsync();
+                }
+            }
+            await Services.DisposeAsync();
+            foreach (string file in _files.Where(File.Exists))
+            {
+                File.Delete(file);
+            }
+        }
+    }
+}
