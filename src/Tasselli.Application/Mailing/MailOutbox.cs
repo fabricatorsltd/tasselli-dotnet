@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Kernel.Common.Pagination;
 
 namespace Tasselli.Application.Mailing;
@@ -43,6 +44,14 @@ public sealed record MailOutboxItem(
     public string? CorrelationKey { get; init; }
     public string? Context { get; init; }
     public DateTimeOffset? NotBefore { get; init; }
+
+    /// <summary>
+    /// The account the mail is for, when known. The outbox stores only its
+    /// account key, and the subject erasure then finds the mail by that key
+    /// even when the product no longer knows the recipient spelling, and never
+    /// redacts it by spelling for another subject.
+    /// </summary>
+    public AuthenticationSubject? Subject { get; init; }
 
     public override string ToString() => "[mail outbox item]";
 }

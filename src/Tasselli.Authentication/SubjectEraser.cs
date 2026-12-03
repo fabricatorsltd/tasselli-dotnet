@@ -866,6 +866,10 @@ internal sealed class SubjectErasureRun(
                 Kept = Math.Max(first.Kept, report.Kept),
                 Pending = Math.Max(first.Pending, report.Pending),
                 Unreadable = Math.Max(first.Unreadable, report.Unreadable),
+                MatchedBySubjectKey =
+                    first.MatchedBySubjectKey + report.MatchedBySubjectKey,
+                MatchedByText = first.MatchedByText + report.MatchedByText,
+                Protected = Math.Max(first.Protected, report.Protected),
                 RerunAfter =
                     first.RerunAfter > report.RerunAfter
                         ? first.RerunAfter

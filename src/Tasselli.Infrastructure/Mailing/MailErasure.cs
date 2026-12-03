@@ -4,6 +4,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -18,12 +19,13 @@ namespace Tasselli.Infrastructure.Mailing;
 public static class MailErasureRegistration
 {
     /// <summary>
-    /// Erases the subject's mail over TContext, found by the request's exact
-    /// recipient spellings: unsent rows are deleted, sent and possibly sent
-    /// rows keep their retention with the recipient and error texts redacted,
-    /// their previews anonymized, and the subject is removed from the copy
-    /// lists of other recipients' queued mail. Requires AddTasselliMailOutbox
-    /// over TContext.
+    /// Erases the subject's mail over TContext, found by the subject's account
+    /// key and, for rows without a key, by the request's exact recipient
+    /// spellings; a row keyed to another subject is never touched. Unsent rows
+    /// are deleted, sent and possibly sent rows keep their retention with the
+    /// recipient and error texts redacted, their previews anonymized, and the
+    /// subject is removed from the copy lists of other recipients' queued
+    /// mail. Requires AddTasselliMailOutbox over TContext.
     /// </summary>
     public static IServiceCollection AddTasselliMailErasure<TContext>(
         this IServiceCollection services
@@ -43,7 +45,9 @@ public static class MailErasureRegistration
 }
 
 // The mail stage of a subject erasure (design 3.4, 10.2, 10.3, 10.4). Rows
-// are found by Recipient among the request's exact spellings. Per batch of
+// are found by the subject's account key and, when they carry no key, by
+// Recipient among the request's exact spellings; a spelling never reaches a
+// row keyed to another subject. Per batch of
 // PurgeBatchSize rows, in one short transaction: the previews of the batch
 // are anonymized first (the redaction removes the only lookup by recipient),
 // then each row is deleted or redacted by its state with a guarded
@@ -88,6 +92,8 @@ internal sealed partial class EfMailErasure<TContext>(
         bool markers;
         bool log;
         bool previews;
+        bool keyed;
+        bool linked;
         await using (
             TContext context = await factory.CreateDbContextAsync(
                 cancellationToken
@@ -98,6 +104,16 @@ internal sealed partial class EfMailErasure<TContext>(
             markers = Maps<MailOutboxMarkerRecord>(context);
             log = Maps<MailDeliveryLogRecord>(context);
             previews = Maps<MailPreviewRecord>(context);
+            keyed = MailStoreParts.Maps<MailOutboxRecord>(
+                context,
+                nameof(MailOutboxRecord.SubjectKey)
+            );
+            linked =
+                keyed
+                && MailStoreParts.Maps<MailDeliveryLogRecord>(
+                    context,
+                    nameof(MailDeliveryLogRecord.OutboxItemId)
+                );
         }
         string token = "erased:" + scope.ErasureId.ToString("D");
         // The placeholder is never a subject's address: a request naming it
@@ -112,20 +128,40 @@ internal sealed partial class EfMailErasure<TContext>(
                 )
             ),
         ];
-        if (outbox && addresses.Length > 0)
+        // A decoy owns nothing: rows keyed to it count as another subject's,
+        // as they would for a subject with nothing to erase.
+        var match = new Match(
+            addresses,
+            keyed,
+            linked && log,
+            keyed && !scope.Probe ? scope.AccountKey : null
+        );
+        if (outbox && match.Own is { } own)
         {
+            if (match.Protected is { } others)
+            {
+                await using TContext context =
+                    await factory.CreateDbContextAsync(cancellationToken);
+                counts.Protected = await context
+                    .Set<MailOutboxRecord>()
+                    .CountAsync(others, cancellationToken);
+            }
             await OwnRowsAsync(
                 scope,
-                addresses,
+                own,
+                match,
                 token,
                 previews,
                 settings,
                 counts,
                 cancellationToken
             );
+        }
+        if (outbox && addresses.Length > 0)
+        {
             await CopiesAsync(
                 scope,
-                addresses,
+                match.Own!,
                 settings,
                 counts,
                 cancellationToken
@@ -151,6 +187,7 @@ internal sealed partial class EfMailErasure<TContext>(
             await LogAsync(
                 scope,
                 addresses,
+                match,
                 token,
                 settings,
                 counts,
@@ -165,6 +202,9 @@ internal sealed partial class EfMailErasure<TContext>(
                 Redacted = counts.Redacted,
                 Pending = counts.Pending,
                 Unreadable = counts.UnreadableCopies,
+                MatchedBySubjectKey = counts.ByKey,
+                MatchedByText = counts.ByText,
+                Protected = counts.Protected,
             },
             Report("mail_outbox_markers", markers) with
             {
@@ -172,7 +212,10 @@ internal sealed partial class EfMailErasure<TContext>(
             },
             Report("mail_delivery_log", log) with
             {
-                Redacted = counts.Logged,
+                Redacted = counts.LoggedByKey + counts.LoggedByText,
+                MatchedBySubjectKey = counts.LoggedByKey,
+                MatchedByText = counts.LoggedByText,
+                Protected = counts.LogProtected,
             },
             Report("mail_previews", previews) with
             {
@@ -201,7 +244,8 @@ internal sealed partial class EfMailErasure<TContext>(
     // are not read again.
     private async Task OwnRowsAsync(
         SubjectErasureScope scope,
-        string[] addresses,
+        Expression<Func<MailOutboxRecord, bool>> mine,
+        Match match,
         string token,
         bool previews,
         MailOutboxOptions settings,
@@ -209,10 +253,7 @@ internal sealed partial class EfMailErasure<TContext>(
         CancellationToken cancellationToken
     )
     {
-        Expression<Func<MailOutboxRecord, bool>> mine = MailStoreParts.In<
-            MailOutboxRecord,
-            string
-        >(row => row.Recipient, addresses);
+        string? key = match.Key;
         Guid after = Guid.Empty;
         bool started = false;
         while (true)
@@ -232,19 +273,32 @@ internal sealed partial class EfMailErasure<TContext>(
                         await context.Database.BeginTransactionAsync(
                             cancellationToken
                         );
-                    OwnRow[] rows = await context
+                    IQueryable<MailOutboxRecord> found = context
                         .Set<MailOutboxRecord>()
                         .AsNoTracking()
                         .Where(mine)
                         .Where(row => !paged || row.Id.CompareTo(from) > 0)
                         .OrderBy(row => row.Id)
-                        .Select(row => new OwnRow(
-                            row.Id,
-                            row.State,
-                            row.UnknownAttempts
-                        ))
-                        .Take(settings.PurgeBatchSize)
-                        .ToArrayAsync(cancellationToken);
+                        .Take(settings.PurgeBatchSize);
+                    OwnRow[] rows = key is null
+                        ? await found
+                            .Select(row => new OwnRow(
+                                row.Id,
+                                row.State,
+                                row.UnknownAttempts,
+                                row.Recipient,
+                                false
+                            ))
+                            .ToArrayAsync(cancellationToken)
+                        : await found
+                            .Select(row => new OwnRow(
+                                row.Id,
+                                row.State,
+                                row.UnknownAttempts,
+                                row.Recipient,
+                                row.SubjectKey == key
+                            ))
+                            .ToArrayAsync(cancellationToken);
                     Counts batch = new();
                     // A row whose preview cannot be read keeps its recipient,
                     // so a retry finds the preview again.
@@ -252,12 +306,33 @@ internal sealed partial class EfMailErasure<TContext>(
                         ? await PreviewsAsync(
                             context,
                             scope,
-                            [.. rows.Select(row => row.Id)],
+                            rows,
                             settings,
                             batch,
                             cancellationToken
                         )
                         : [];
+                    Guid?[] byKey =
+                    [
+                        .. rows.Where(row => row.ByKey)
+                            .Select(row => (Guid?)row.Id),
+                    ];
+                    if (match.Linked && byKey.Length > 0 && !scope.Probe)
+                    {
+                        // The log of a row found by key may hold a spelling
+                        // the request does not name; it goes with the row.
+                        batch.LoggedByKey += await RedactLogAsync(
+                            context,
+                            context
+                                .Set<MailDeliveryLogRecord>()
+                                .Where(row =>
+                                    byKey.Contains(row.OutboxItemId)
+                                    && row.Recipient != Placeholder
+                                ),
+                            token,
+                            cancellationToken
+                        );
+                    }
                     OwnRow[] own =
                     [
                         .. rows.Where(row => !unreadable.Contains(row.Id)),
@@ -519,14 +594,41 @@ internal sealed partial class EfMailErasure<TContext>(
         {
             // Moved since the read: a retry handles it.
             counts.Pending++;
+            return;
         }
-        else if (deleted)
+        if (deleted)
         {
             counts.Deleted += changed;
         }
         else
         {
             counts.Redacted += changed;
+            if (row.ByKey)
+            {
+                // The key links the kept row to the account: it goes with
+                // the recipient, so a rerun does not find the row again.
+                await context
+                    .Set<MailOutboxRecord>()
+                    .Where(value =>
+                        value.Id == id && value.Recipient == Placeholder
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update.SetProperty(
+                                value => value.SubjectKey,
+                                (string?)null
+                            ),
+                        cancellationToken
+                    );
+            }
+        }
+        if (row.ByKey)
+        {
+            counts.ByKey += changed;
+        }
+        else
+        {
+            counts.ByText += changed;
         }
     }
 
@@ -537,17 +639,27 @@ internal sealed partial class EfMailErasure<TContext>(
     private async Task<HashSet<Guid>> PreviewsAsync(
         TContext context,
         SubjectErasureScope scope,
-        Guid[] items,
+        OwnRow[] own,
         MailOutboxOptions settings,
         Counts counts,
         CancellationToken cancellationToken
     )
     {
         HashSet<Guid> unreadable = [];
-        if (items.Length == 0)
+        if (own.Length == 0)
         {
             return unreadable;
         }
+        Guid[] items = [.. own.Select(row => row.Id)];
+        // A row found by key may carry a spelling the request does not name.
+        var spellings = own.Where(row =>
+                row.ByKey
+                && !scope.MailAddresses.Contains(
+                    row.Recipient,
+                    StringComparer.OrdinalIgnoreCase
+                )
+            )
+            .ToDictionary(row => row.Id, row => row.Recipient);
         var rows = await context
             .Set<MailPreviewRecord>()
             .AsNoTracking()
@@ -577,13 +689,19 @@ internal sealed partial class EfMailErasure<TContext>(
                 unreadable.Add(row.ItemId);
                 continue;
             }
+            ImmutableArray<string> addresses = spellings.TryGetValue(
+                row.ItemId,
+                out string? spelling
+            )
+                ? scope.MailAddresses.Add(spelling)
+                : scope.MailAddresses;
             LocalizedMail anonymized = mail with
             {
-                Subject = Anonymize(mail.Subject, scope, html: false),
-                TextBody = Anonymize(mail.TextBody, scope, html: false),
+                Subject = Anonymize(mail.Subject, scope, addresses, false),
+                TextBody = Anonymize(mail.TextBody, scope, addresses, false),
                 HtmlBody = mail.HtmlBody is null
                     ? null
-                    : Anonymize(mail.HtmlBody, scope, html: true),
+                    : Anonymize(mail.HtmlBody, scope, addresses, true),
             };
             if (anonymized == mail || scope.Probe)
             {
@@ -613,11 +731,12 @@ internal sealed partial class EfMailErasure<TContext>(
     private static string Anonymize(
         string value,
         SubjectErasureScope scope,
+        ImmutableArray<string> addresses,
         bool html
     )
     {
         string result = value;
-        foreach (string address in scope.MailAddresses)
+        foreach (string address in addresses)
         {
             result = result.Replace(
                 address,
@@ -660,16 +779,12 @@ internal sealed partial class EfMailErasure<TContext>(
     // purge changes, so a payload the purge nulled is never written back.
     private async Task CopiesAsync(
         SubjectErasureScope scope,
-        string[] addresses,
+        Expression<Func<MailOutboxRecord, bool>> mine,
         MailOutboxOptions settings,
         Counts counts,
         CancellationToken cancellationToken
     )
     {
-        Expression<Func<MailOutboxRecord, bool>> mine = MailStoreParts.In<
-            MailOutboxRecord,
-            string
-        >(row => row.Recipient, addresses);
         ParameterExpression parameter = mine.Parameters[0];
         var others = Expression.Lambda<Func<MailOutboxRecord, bool>>(
             Expression.Not(mine.Body),
@@ -859,10 +974,12 @@ internal sealed partial class EfMailErasure<TContext>(
     }
 
     // The delivery log keeps its retention: the recipient and the non-null
-    // error texts are replaced, in batches by Id.
+    // error texts are replaced, in batches by Id. A row whose outbox item is
+    // keyed to another subject is not the subject's, whatever its spelling.
     private async Task LogAsync(
         SubjectErasureScope scope,
         string[] addresses,
+        Match match,
         string token,
         MailOutboxOptions settings,
         Counts counts,
@@ -872,25 +989,39 @@ internal sealed partial class EfMailErasure<TContext>(
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        bool error = MailStoreParts.Maps<MailDeliveryLogRecord>(
-            context,
-            nameof(MailDeliveryLogRecord.Error)
-        );
-        bool provider = MailStoreParts.Maps<MailDeliveryLogRecord>(
-            context,
-            nameof(MailDeliveryLogRecord.ProviderErrorCode)
-        );
-        Expression<Func<MailDeliveryLogRecord, bool>> mine = MailStoreParts.In<
-            MailDeliveryLogRecord,
-            string
-        >(row => row.Recipient, addresses);
+        IQueryable<MailDeliveryLogRecord> found = context
+            .Set<MailDeliveryLogRecord>()
+            .Where(
+                MailStoreParts.In<MailDeliveryLogRecord, string>(
+                    row => row.Recipient,
+                    addresses
+                )
+            );
+        if (match.Linked)
+        {
+            string? key = match.Key;
+            IQueryable<MailOutboxRecord> others = key is null
+                ? context
+                    .Set<MailOutboxRecord>()
+                    .Where(item => item.SubjectKey != null)
+                : context
+                    .Set<MailOutboxRecord>()
+                    .Where(item =>
+                        item.SubjectKey != null && item.SubjectKey != key
+                    );
+            counts.LogProtected = await found.CountAsync(
+                row => others.Any(item => item.Id == row.OutboxItemId),
+                cancellationToken
+            );
+            found = found.Where(row =>
+                !others.Any(item => item.Id == row.OutboxItemId)
+            );
+        }
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Guid[] ids = await context
-                .Set<MailDeliveryLogRecord>()
+            Guid[] ids = await found
                 .AsNoTracking()
-                .Where(mine)
                 .OrderBy(row => row.Id)
                 .Select(row => row.Id)
                 .Take(settings.PurgeBatchSize)
@@ -899,61 +1030,81 @@ internal sealed partial class EfMailErasure<TContext>(
             {
                 return;
             }
-            IQueryable<MailDeliveryLogRecord> batch = context
-                .Set<MailDeliveryLogRecord>()
-                .Where(row => ids.Contains(row.Id));
-            int changed = (error, provider) switch
-            {
-                (true, true) => await batch.ExecuteUpdateAsync(
-                    update =>
-                        update
-                            .SetProperty(row => row.Recipient, Placeholder)
-                            .SetProperty(
-                                row => row.Error,
-                                row => row.Error == null ? null : token
-                            )
-                            .SetProperty(
-                                row => row.ProviderErrorCode,
-                                row =>
-                                    row.ProviderErrorCode == null ? null : token
-                            ),
-                    cancellationToken
-                ),
-                (true, false) => await batch.ExecuteUpdateAsync(
-                    update =>
-                        update
-                            .SetProperty(row => row.Recipient, Placeholder)
-                            .SetProperty(
-                                row => row.Error,
-                                row => row.Error == null ? null : token
-                            ),
-                    cancellationToken
-                ),
-                (false, true) => await batch.ExecuteUpdateAsync(
-                    update =>
-                        update
-                            .SetProperty(row => row.Recipient, Placeholder)
-                            .SetProperty(
-                                row => row.ProviderErrorCode,
-                                row =>
-                                    row.ProviderErrorCode == null ? null : token
-                            ),
-                    cancellationToken
-                ),
-                _ => await batch.ExecuteUpdateAsync(
-                    update =>
-                        update.SetProperty(row => row.Recipient, Placeholder),
-                    cancellationToken
-                ),
-            };
-            counts.Logged += changed;
+            counts.LoggedByText += await RedactLogAsync(
+                context,
+                context
+                    .Set<MailDeliveryLogRecord>()
+                    .Where(row => ids.Contains(row.Id)),
+                token,
+                cancellationToken
+            );
         }
+    }
+
+    private static Task<int> RedactLogAsync(
+        DbContext context,
+        IQueryable<MailDeliveryLogRecord> rows,
+        string token,
+        CancellationToken cancellationToken
+    )
+    {
+        bool error = MailStoreParts.Maps<MailDeliveryLogRecord>(
+            context,
+            nameof(MailDeliveryLogRecord.Error)
+        );
+        bool provider = MailStoreParts.Maps<MailDeliveryLogRecord>(
+            context,
+            nameof(MailDeliveryLogRecord.ProviderErrorCode)
+        );
+        return (error, provider) switch
+        {
+            (true, true) => rows.ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(row => row.Recipient, Placeholder)
+                        .SetProperty(
+                            row => row.Error,
+                            row => row.Error == null ? null : token
+                        )
+                        .SetProperty(
+                            row => row.ProviderErrorCode,
+                            row => row.ProviderErrorCode == null ? null : token
+                        ),
+                cancellationToken
+            ),
+            (true, false) => rows.ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(row => row.Recipient, Placeholder)
+                        .SetProperty(
+                            row => row.Error,
+                            row => row.Error == null ? null : token
+                        ),
+                cancellationToken
+            ),
+            (false, true) => rows.ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(row => row.Recipient, Placeholder)
+                        .SetProperty(
+                            row => row.ProviderErrorCode,
+                            row => row.ProviderErrorCode == null ? null : token
+                        ),
+                cancellationToken
+            ),
+            _ => rows.ExecuteUpdateAsync(
+                update => update.SetProperty(row => row.Recipient, Placeholder),
+                cancellationToken
+            ),
+        };
     }
 
     private readonly record struct OwnRow(
         Guid Id,
         MailOutboxState State,
-        int UnknownAttempts
+        int UnknownAttempts,
+        string Recipient,
+        bool ByKey
     )
     {
         public override string ToString() => "[mail erasure row]";
@@ -969,6 +1120,12 @@ internal sealed partial class EfMailErasure<TContext>(
         public int Previews { get; set; }
         public int UnreadablePreviews { get; set; }
         public int UnreadableCopies { get; set; }
+        public int ByKey { get; set; }
+        public int ByText { get; set; }
+        public int Protected { get; set; }
+        public int LoggedByKey { get; set; }
+        public int LoggedByText { get; set; }
+        public int LogProtected { get; set; }
 
         public void Add(Counts other)
         {
@@ -978,8 +1135,94 @@ internal sealed partial class EfMailErasure<TContext>(
             Previews += other.Previews;
             Markers += other.Markers;
             UnreadablePreviews += other.UnreadablePreviews;
+            ByKey += other.ByKey;
+            ByText += other.ByText;
+            LoggedByKey += other.LoggedByKey;
         }
 
         public override string ToString() => "[mail erasure counts]";
+    }
+
+    // Which outbox rows are the subject's. A row that carries an account key
+    // belongs to that account: the key finds the subject's rows whatever
+    // their spelling, and a spelling never reaches a row keyed to another
+    // subject (Protected). Rows without a key, written before the column or
+    // without a subject, keep the spelling match. Key is null when the host
+    // does not map the column, and on a decoy run. Own is null when nothing
+    // can match.
+    private sealed class Match
+    {
+        public string? Key { get; }
+
+        // The delivery log maps OutboxItemId and the outbox SubjectKey.
+        public bool Linked { get; }
+
+        public Expression<Func<MailOutboxRecord, bool>>? Own { get; }
+
+        public Expression<Func<MailOutboxRecord, bool>>? Protected { get; }
+
+        public Match(string[] addresses, bool keyed, bool linked, string? key)
+        {
+            Key = key;
+            Linked = linked;
+            Expression<Func<MailOutboxRecord, bool>>? spelling =
+                addresses.Length == 0
+                    ? null
+                    : MailStoreParts.In<MailOutboxRecord, string>(
+                        row => row.Recipient,
+                        addresses
+                    );
+            Expression<Func<MailOutboxRecord, bool>> byKey = row =>
+                row.SubjectKey == key && row.Recipient != Placeholder;
+            if (!keyed || spelling is null)
+            {
+                Own =
+                    !keyed ? spelling
+                    : key is null ? null
+                    : byKey;
+                return;
+            }
+            Expression<Func<MailOutboxRecord, bool>> unkeyed = And(
+                row => row.SubjectKey == null,
+                spelling
+            );
+            Own = key is null ? unkeyed : Or(byKey, unkeyed);
+            Protected = And(
+                key is null
+                    ? row => row.SubjectKey != null
+                    : row => row.SubjectKey != null && row.SubjectKey != key,
+                spelling
+            );
+        }
+
+        public override string ToString() => "[mail erasure match]";
+
+        private static Expression<Func<MailOutboxRecord, bool>> And(
+            Expression<Func<MailOutboxRecord, bool>> left,
+            Expression<Func<MailOutboxRecord, bool>> right
+        ) =>
+            Expression.Lambda<Func<MailOutboxRecord, bool>>(
+                Expression.AndAlso(left.Body, Body(right, left)),
+                left.Parameters
+            );
+
+        private static Expression<Func<MailOutboxRecord, bool>> Or(
+            Expression<Func<MailOutboxRecord, bool>> left,
+            Expression<Func<MailOutboxRecord, bool>> right
+        ) =>
+            Expression.Lambda<Func<MailOutboxRecord, bool>>(
+                Expression.OrElse(left.Body, Body(right, left)),
+                left.Parameters
+            );
+
+        private static Expression Body(
+            Expression<Func<MailOutboxRecord, bool>> expression,
+            Expression<Func<MailOutboxRecord, bool>> target
+        ) =>
+            ReplacingExpressionVisitor.Replace(
+                expression.Parameters[0],
+                target.Parameters[0],
+                expression.Body
+            );
     }
 }

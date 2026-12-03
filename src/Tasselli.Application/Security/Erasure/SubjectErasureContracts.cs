@@ -220,6 +220,15 @@ public sealed record SubjectErasureStoreReport(
     /// <summary>Rows that failed to decrypt and were left.</summary>
     public int Unreadable { get; init; }
 
+    /// <summary>Rows of Deleted and Redacted that the subject's account key found, whatever their spelling.</summary>
+    public int MatchedBySubjectKey { get; init; }
+
+    /// <summary>Rows of Deleted and Redacted that a request text found and that carry no account key.</summary>
+    public int MatchedByText { get; init; }
+
+    /// <summary>Rows a request text matched that carry another subject's account key; left untouched and not the subject's to erase.</summary>
+    public int Protected { get; init; }
+
     /// <summary>Run the erasure again with the same ErasureId after this delay.</summary>
     public TimeSpan? RerunAfter { get; init; }
 

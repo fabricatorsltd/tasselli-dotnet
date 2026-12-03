@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
+using Tasselli.Application.Notifications;
 using Tasselli.Application.Security.Secrets;
 
 namespace Tasselli.Infrastructure.Mailing;
@@ -195,6 +196,9 @@ internal sealed class EfMailOutboxWriter(
             Context = item.Context,
             Payload = payload,
             CreatedUtcTicks = ticks,
+            SubjectKey = item.Subject is { } subject
+                ? InboxRealtimeGroups.SubjectKey(subject)
+                : null,
         };
         context.Set<MailOutboxRecord>().Add(record);
         if (item.DeduplicationKey is not null)
@@ -302,6 +306,9 @@ internal sealed class EfMailOutboxWriter(
                 image is not null && !image.Content.IsDefault
             )
             && item.Model.ValueKind == JsonValueKind.Object
+            && (
+                item.Subject is null || NotificationKeys.IsSubject(item.Subject)
+            )
             && (
                 item.NotBefore is null
                 || item.NotBefore.Value <= now + options.MaximumNotBefore

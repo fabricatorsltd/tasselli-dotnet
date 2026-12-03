@@ -48,13 +48,20 @@ public sealed class MailOutboxRecord
     public long CreatedUtcTicks { get; set; }
     public long? CompletedUtcTicks { get; set; }
 
+    /// <summary>
+    /// The account key of MailOutboxItem.Subject, or null. The subject
+    /// erasure finds the row by it and clears it when it redacts the row.
+    /// </summary>
+    public string? SubjectKey { get; set; }
+
     public override string ToString() => "[mail outbox record]";
 }
 
 /// <summary>
 /// Maps the outbox. customize runs last. DueUtcTicks and LeaseExpiresUtcTicks
 /// must stay ticks on SQLite; any tick column may use TicksAsDateTimeOffset on
-/// SQL Server and PostgreSQL. No index is filtered.
+/// SQL Server and PostgreSQL. No index is filtered. A host that Ignore()s
+/// SubjectKey stores no subject and the erasure matches mail by spelling only.
 /// </summary>
 public sealed class MailOutboxConfiguration(
     string? schema = null,
@@ -98,12 +105,14 @@ public sealed class MailOutboxConfiguration(
         builder.Property(row => row.TemplateRevision).HasMaxLength(64);
         builder.Property(row => row.LayoutRevision).HasMaxLength(64);
         builder.Property(row => row.LastError).HasMaxLength(512);
+        builder.Property(row => row.SubjectKey).HasMaxLength(64);
         builder.HasIndex(row => new { row.State, row.DueUtcTicks });
         builder.HasIndex(row => new { row.State, row.LeaseExpiresUtcTicks });
         builder.HasIndex(row => new { row.SupersedeKey, row.CreatedUtcTicks });
         builder.HasIndex(row => row.CompletedUtcTicks);
         builder.HasIndex(row => row.CorrelationKey);
         builder.HasIndex(row => row.NotifyPending);
+        builder.HasIndex(row => row.SubjectKey);
         customize?.Invoke(builder);
     }
 }

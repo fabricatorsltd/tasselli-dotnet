@@ -1326,6 +1326,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         {
             Locale = text.Locale,
             DeduplicationKey = "tn:" + recipientId.ToString("N"),
+            Subject = plan.Subject,
         };
     }
 
