@@ -1,17 +1,84 @@
-# Contratti delle notifiche
+# Notifiche
 
-Prevista per la **0.32.0**. Questa pagina elenca i contratti di
-`Tasselli.Application.Notifications`: le porte che il prodotto implementa, il
-registro dei tipi, la grammatica delle chiavi, le opzioni e i codici di errore,
-e lo store di `Tasselli.Infrastructure.Notifications`: le tabelle, il writer,
-le letture dell'inbox e la memorizzazione delle preferenze, le route HTTP,
-l'hub realtime e il dispatcher che consegna le notifiche, mail di digest
-compresa, e la route di disiscrizione con un clic. La pagina diventa la guida
-completa prima del rilascio.
+Disponibili dalla **0.32.0**. Le notifiche danno a ogni persona un'inbox per
+scope del prodotto con un conteggio dei non letti, posta immediata o raccolta in
+un digest, un avviso in tempo reale quando arriva qualcosa di nuovo,
+preferenze per tipo e canale e una disiscrizione con un clic in ogni mail da
+cui una persona può uscire. Tasselli le memorizza e le consegna; il tuo
+prodotto decide chi viene notificato, cosa dice il testo e che aspetto ha
+l'inbox.
+
+Questa guida segue l'ordine in cui la costruisci, a partire da
+[come si compongono le parti](doc:notifications#how-it-fits-together) e dalla
+[configurazione](doc:notifications#set-up): tipi, porte e store, pubblicazione,
+lettura, consegna, disiscrizione, avvisi di sicurezza, database per tenant e
+cancellazione. Finisce con una [lista di controllo prima della produzione](doc:notifications#go-live)
+e il [riferimento](doc:notifications#reference).
 
 Gli esistenti `IRealtimePublisher`, `NotificationAudience` e `RealtimeNotice`
 sono tipi di instradamento realtime e non cambiano; i nuovi tipi si chiamano
 `Inbox...` e `Notification...`.
+
+## Come si compongono le parti
+
+Cinque termini reggono il resto di questa guida.
+
+| Termine | Significato |
+| --- | --- |
+| Scope | Un confine che il tuo prodotto possiede, come un'azienda o uno spazio di lavoro, scritto come stringa opaca. `tasselli:account` è lo scope di Tasselli per gli avvisi di sicurezza e viene unito a ogni scope che un'inbox legge |
+| Tipo | Una chiave registrata come `helpdesk.ticket.assigned`, con una categoria, i valori predefiniti dei canali e le chiavi di catalogo di titolo e testo |
+| App publisher | Il chiamante che pubblica, a cui sono concessi i prefissi di tipo che può usare |
+| Pubblico | Un soggetto, oppure un gruppo che il tuo prodotto espande in soggetti |
+| Canale | In-app (l'inbox e l'avviso in tempo reale) o posta (immediata o digest) |
+
+Una pubblicazione viene scritta nella transazione del chiamante: la notifica, i
+suoi testi nei locale dei destinatari e una consegna in attesa per ogni canale
+che il tipo abilita. Un dispatcher in hosting prende poi in carico le
+consegne. Invia l'avviso in tempo reale, espande un gruppo, applica le
+preferenze di ciascuna persona e accoda la posta tramite `IMailOutbox`. Le
+letture dell'inbox (`INotificationInbox`, le route HTTP) e l'hub servono la
+persona connessa; la route di disiscrizione serve un provider di posta.
+
+| Pacchetto | Contiene |
+| --- | --- |
+| `Tasselli.Application` | I contratti e le porte in `Tasselli.Application.Notifications`, le opzioni, i codici di errore, il formattatore dei messaggi e le regole del plurale CLDR; nessuna persistenza |
+| `Tasselli.Infrastructure` | La registrazione dei tipi, lo store, il writer, le letture dell'inbox, il dispatcher, la cancellazione delle notifiche e gli avvisi di sicurezza |
+| `Tasselli.Notifications.AspNetCore` | Le route dell'inbox, l'hub in tempo reale e la route di disiscrizione con un clic |
+| `Tasselli.Tenancy.EntityFrameworkCore` | Il router dei database per tenant che notifiche e audit trail condividono (vedi [database dei tenant](doc:tenant-databases)) |
+
+Il tuo prodotto conserva quattro cose: le tre porte (chi può leggere, quale
+tenant di catalogo vale, dove inviare la posta), i cataloghi di traduzione, le
+route con le loro policy di autorizzazione e di rate limiting, e le schermate.
+Il Kit SvelteKit serve le route dell'inbox al browser tramite
+`@tasselli/sveltekit-bff/notifications` e risponde al prefisso di disiscrizione
+con `@tasselli/sveltekit-bff/node-server` o
+`@tasselli/sveltekit-bff/unsubscribe-worker` (vedi
+[Disiscrizione con un clic](doc:notifications#one-click-unsubscribe)).
+
+## Configurazione
+
+1. Registra i tipi e le concessioni
+   ([Registrare tipi e concessioni](doc:notifications#register-types-and-grants)).
+2. Implementa `IInboxAccess`, `IInboxCatalogScope` e
+   `IInboxRecipientDirectory` ([Porte](doc:notifications#ports)).
+3. Mappa le undici tabelle in ogni database che contiene notifiche, genera la
+   tua migrazione e chiama `AddTasselliNotifications<TContext>()`
+   ([Store](doc:notifications#store)).
+4. Aggiungi il dispatcher con `AddTasselliNotificationDispatcher<TContext>()`
+   ([Consegna](doc:notifications#dispatch)). Senza di esso non parte nessun
+   avviso in tempo reale né nessuna mail; l'inbox si legge comunque.
+5. Mappa le route dell'inbox ([Route HTTP](doc:notifications#http-routes)) e,
+   per una campanella in tempo reale, l'hub ([Hub in tempo reale](doc:notifications#realtime-hub)).
+6. Quando un tipo non obbligatorio consente la posta, imposta le chiavi di
+   disiscrizione e un'origine pubblica, mappa la route di disiscrizione e fai
+   rispondere al suo prefisso fuori dalla tua applicazione web
+   ([Disiscrizione con un clic](doc:notifications#one-click-unsubscribe)), e
+   servi i template di posta ([Template di posta](doc:notifications#mail-templates)).
+7. Facoltativo: [Notifiche di sicurezza](doc:notifications#security-notifications),
+   [Database per tenant](doc:notifications#per-tenant-databases) e
+   [Cancellazione](doc:notifications#erasure).
+
+Poi percorri la [lista di controllo prima della produzione](doc:notifications#go-live).
 
 ## Registrare tipi e concessioni
 
@@ -74,51 +141,6 @@ loro risposte.
 Un membro di un gruppo vede le notifiche create a partire dall'istante in cui
 è entrato nel gruppo.
 
-## Pubblicazione
-
-`InboxPublication(Scope, PublisherApp, Type, Audience, SourceKey)` porta un
-tono, i parametri, un link, un attore (escluso dal pubblico), al massimo 8
-menzioni e una durata facoltativa. `InboxAudience.ForSubject` e
-`InboxAudience.ForGroup` costruiscono il pubblico. `IInboxPublisher` pubblica
-e salva nel proprio contesto e risponde `Duplicate = true` per una chiave di
-origine già pubblicata dalla stessa app nello stesso scope.
-
-## Opzioni
-
-| Opzione | Predefinito | Intervallo |
-| --- | --- | --- |
-| `NotificationOptions.DefaultLifetime` | 90 giorni | Da 1 a 365 giorni |
-| `NotificationOptions.AllowedLinkOrigins` | vuota: solo link relativi | Origini `https` senza percorso né informazioni utente |
-| `NotificationOptions.Locales`, `DefaultLocale` | `en`, `en` | Al massimo 16 locale, tra cui il predefinito, ciascuno con una regola del plurale |
-| `NotificationOptions.PluralRules` | `InboxPluralRules.Cldr` | Regole per ogni locale configurato |
-| `NotificationOptions.CatalogAuthority` | `app` | Da 1 a 128 caratteri, l'autorità passata a `ITranslationCatalogSource` |
-| `NotificationOptions.CatalogCacheDuration` | 30 secondi | Da 0 (nessuna cache) a 1 ora |
-| `NotificationOptions.CatalogTimeout` | 2 secondi | Da 100 ms a 30 secondi |
-| `NotificationOptions.MaxGroupRecipients` | 10 000 | Da 1 a 1 000 000 soggetti raggiunti da una pubblicazione di gruppo |
-| `NotificationOptions.PublishBudget` | null: disattivato | `Max` da 1 a 1000 per `Window` da 1 secondo a 366 giorni, per app publisher |
-| `NotificationOptions.UnsubscribeKeys` | vuoto | al massimo 8 `NotificationUnsubscribeKey(Id, Secret)`, id da 1 a 255 e distinti, segreti di almeno 32 byte; obbligatorio quando un tipo non obbligatorio consente la posta |
-| `NotificationOptions.UnsubscribeTokenLifetime` | 180 giorni | da 7 a 365 giorni |
-| `NotificationOptions.PreferencesUrl` | null: la GET della route di disiscrizione risponde 404 | un percorso locale con un solo `/` iniziale o un URL `https` senza credenziali, ASCII stampabile, al massimo 2048 caratteri |
-
-L'host si ferma all'avvio quando un'opzione è fuori intervallo.
-
-## Codici di errore
-
-| Codice | Significato |
-| --- | --- |
-| `Notifications.WrongStore` | Il contesto che pubblica non è il database a cui lo scope instrada |
-| `Notifications.NotFound` | Nessun lettore, nessun database o nessuna notifica visibile |
-| `Notifications.Mandatory` | Una scrittura di preferenza su un tipo obbligatorio |
-| `Notifications.InvalidSetting` | Un'impostazione che il canale non accetta, o un valore del digest fuori intervallo |
-| `Notifications.Denied` | L'hub ha rifiutato lo scope; il client si ferma |
-| `Notifications.Unavailable` | Una porta del prodotto ha fallito o è scaduta; il client riprova |
-
-`NotificationException` porta uno di questi codici (o `ActionLimit.Exceeded`).
-`UseTasselliExceptionHandler` risponde a `Notifications.NotFound` con 404, a
-`Notifications.Mandatory` con 409, a `Notifications.InvalidSetting` con 400 e
-ad `ActionLimit.Exceeded` con 429 e `Retry-After`; `Notifications.WrongStore`
-è un errore di programmazione e resta un 500.
-
 ## Store
 
 `AddTasselliNotifications<TContext>()` registra il writer, `IInboxPublisher`,
@@ -164,7 +186,22 @@ Le colonne dei soggetti contengono la chiave dell'account di
 su SQLite e PostgreSQL nei test e su SQL Server 2022 tramite la suite
 `Category=Postgres`; il DDL di SQL Server è verificato senza indici filtrati.
 
-### Pubblicare
+## Pubblicare
+
+Una pubblicazione è un evento per un pubblico in uno scope. Il writer la
+aggiunge alla tua transazione, il publisher la salva per conto proprio e il
+dispatcher la consegna dopo.
+
+### Pubblicazione
+
+`InboxPublication(Scope, PublisherApp, Type, Audience, SourceKey)` porta un
+tono, i parametri, un link, un attore (escluso dal pubblico), al massimo 8
+menzioni e una durata facoltativa. `InboxAudience.ForSubject` e
+`InboxAudience.ForGroup` costruiscono il pubblico. `IInboxPublisher` pubblica
+e salva nel proprio contesto e risponde `Duplicate = true` per una chiave di
+origine già pubblicata dalla stessa app nello stesso scope.
+
+### Scrivere una pubblicazione
 
 `INotificationWriter` aggiunge una pubblicazione al contesto del chiamante;
 nulla viene salvato finché il chiamante non salva, così la notifica viene
@@ -241,15 +278,53 @@ ferma l'avvio; uno in un altro locale registra un avviso e incrementa
 ripiegano. Il controllo segnala anche un parametro dichiarato nel campione che
 nessun pattern usa, segno di un apostrofo che ha inghiottito un segnaposto. Una
 sorgente di cataloghi che carica in modo pigro può rispondere diversamente in
-seguito; il controllo non copre quel caso.
+seguito; il controllo non copre quel caso. Le regole che i traduttori seguono
+sono in [Scrivere pattern per i traduttori](doc:notifications#write-patterns-for-translators).
 
 I pattern usano il formattatore dei messaggi (segnaposto con nome e selezione
-del plurale, vedi [presentazione e localizzazione](doc:presentation-localization#formatter-dei-messaggi-di-notifica))
+del plurale, vedi [presentazione e localizzazione](doc:presentation-localization#notification-message-formatter))
 con `NotificationOptions.PluralRules`, per impostazione predefinita la tabella
 CLDR generata; l'host si ferma all'avvio quando un locale configurato non ha
 una regola del plurale.
 
-### Leggere
+### Scrivere pattern per i traduttori
+
+I traduttori scrivono i pattern nel tuo catalogo, quindi le regole del
+[formattatore dei messaggi di notifica](doc:presentation-localization#notification-message-formatter)
+arrivano fino a loro. Dai loro queste indicazioni:
+
+- Usa i segnaposto che il tipo dichiara e nessun altro. Il `Sample` di un tipo
+  ne nomina i parametri; un pattern che richiede un parametro che il publisher
+  non ha passato fa fallire la pubblicazione nel locale predefinito e ripiega
+  su un altro negli altri locale.
+- Scrivi i plurali con `plural` e sempre con un ramo `other`, come in
+  `{n, plural, one {# file} other {# file}}`. Un ramo esatto `=0` vince su una
+  categoria. Le lingue con più di due categorie hanno bisogno di rami propri:
+  non riusare la coppia dell'inglese.
+- Un apostrofo davanti a un segnaposto lo inghiotte: in `l'{name}` apre un
+  tratto tra apici. Scrivi `l''{name}` oppure usa l'apostrofo tipografico
+  U+2019, che è testo semplice. Un apostrofo altrove, come in `dell'ordine`,
+  non richiede escape. Il controllo all'avvio segnala un parametro dichiarato
+  che nessun pattern usa.
+- Esistono solo segnaposto con nome e `plural`: niente date, numeri, `select`
+  o ordinali. Formatta una data o un numero nel tuo prodotto e passalo come
+  stringa.
+- Passa il numero di un plurale come numero JSON, non come stringa.
+- I pattern sono testo semplice per l'interfaccia, e il template di posta lo
+  codifica per l'HTML. Un titolo è una riga di al massimo 160 caratteri e un
+  testo mantiene gli a capo fino a 1000; un valore di parametro è tagliato a
+  120 caratteri. Tieni markup e link fuori dal pattern: il link è un campo a
+  parte.
+- Fornisci le chiavi per ogni locale di `NotificationOptions.Locales`. Una
+  chiave mancante ripiega sul locale padre, poi sul locale predefinito, e conta
+  su `tasselli.notifications.text_fallbacks`.
+
+Gli sviluppatori verificano il catalogo con il controllo all'avvio (vedi
+[Testi](doc:notifications#texts)): formatta il `Sample` di ogni tipo in ogni
+locale configurato, ferma l'avvio per il locale predefinito e avvisa per gli
+altri.
+
+## Leggere l'inbox
 
 `INotificationInbox` serve uno scope del prodotto unito allo scope
 dell'account. Ogni chiamata risolve prima il lettore tramite `IInboxAccess`;
@@ -283,104 +358,6 @@ venga aperto.
   non accetta, un'ora fuori da 0 a 23 o un giorno fuori da 1 a 7 lanciano
   `Notifications.InvalidSetting`.
 
-
-### Database per tenant
-
-Un host con un database per tenant registra il proprio `ITenantDatabaseRouter`
-prima di `AddTasselliNotifications`, una sola volta per notifiche e audit.
-Ogni database elencato dal router mappa le undici tabelle, compreso il
-database dell'account; il database dell'account può usare un tipo di
-`DbContext` diverso da quello dei database dei tenant, perché il router
-restituisce semplici istanze di `DbContext`.
-
-- `ForScopeAsync` associa uno scope del prodotto a un solo database, quindi le
-  stringhe di scope devono essere uniche tra i tenant. Una risposta null è
-  `Notifications.NotFound` nelle letture.
-- `IndexOfAsync` indica su quale database si trova il contesto del chiamante,
-  in base alla risoluzione del tenant del prodotto (per esempio un tag che
-  imposta sui contesti che apre). Lo scrittore rifiuta con
-  `Notifications.WrongStore`, prima di aggiungere qualsiasi cosa, un contesto
-  che il router non sa collocare (null), un contesto su un database diverso da
-  quello dello scope e una pubblicazione `tasselli:account` su un database
-  diverso da `AccountDatabase`.
-- Le letture aprono il database dello scope e quello dell'account con
-  `TenantDatabaseAccess.Application`, solo dopo aver risolto il lettore.
-  L'elenco li unisce dalla più recente; a parità di istante di creazione viene
-  prima la riga dello scope, e il cursore tiene una posizione per indice di
-  database, così un database che esaurisce le righe lascia scorrere l'altro.
-  Segna come letta scrive nel database che contiene la notifica; leggi tutto
-  scrive un watermark in ciascuno.
-- Gli indici sono non negativi, unici e stabili tra i riavvii: il cursore e il
-  dispatcher identificano un database con il suo indice.
-
-Un database dell'account con un altro tipo di contesto riceve il segnale di
-lavoro del dispatcher tramite `AddTasselliNotificationWorkHint<TOtherContext>()`
-(vedi [Consegna](doc:notifications#dispatch)).
-Anche i contesti del router hanno bisogno del segnale: un contesto che il
-router costruisce in `OpenAsync` aggiunge alle sue opzioni il
-`NotificationWorkHintForwarder` registrato, altrimenti le pubblicazioni tramite
-`IInboxPublisher.PublishAndSaveAsync` e il publisher di sicurezza di Tasselli,
-che aprono il loro contesto tramite il router, attendono il prossimo polling
-del database (fino a 30 secondi).
-
-Un database il cui passaggio fallisce viene saltato per 30 secondi, un ritardo
-fisso e non un'opzione; un segnale di lavoro non lo accorcia, e gli altri
-database mantengono intanto il proprio ritmo.
-
-### Cancellazione
-
-`AddTasselliNotificationErasure()` aggiunge la fase delle notifiche alla
-cancellazione del soggetto (vedi
-[Cancellare un interessato](doc:access-context#erase-a-data-subject)).
-Chiamalo dopo `AddTasselliNotifications` e `AddTasselliSubjectErasure`:
-
-```csharp
-builder.Services.AddTasselliNotificationErasure();
-```
-
-La fase (`SubjectErasureStage.Notifications`, 150) viene eseguita dopo il primo
-passaggio della posta e prima della detection, e di nuovo dopo la fase di
-identità, prima dell'ultimo passaggio della posta, così una notifica scritta
-nel frattempo da un partecipante del prodotto o da un avviso di sicurezza viene
-rimossa nella stessa esecuzione. Ogni passaggio apre ogni database elencato da
-`AllAsync`, compreso il database dell'account, con
-`TenantDatabaseAccess.Application`, e trova il soggetto dalla sua chiave
-dell'account:
-
-| Righe | Azione |
-| --- | --- |
-| Notifiche indirizzate al soggetto | Eliminate con testi, menzioni, letture, consegne (compreso lo snapshot dell'indirizzo) e righe dei destinatari |
-| Notifiche scritte dal soggetto (`Actor`, o un valore di `ActorKeys`) o che lo menzionano | Conservate: autore rimosso, ogni valore di `MailAddresses` sostituito con `erased@erased.invalid` e ogni valore di `PreviewTexts` con `[redacted]` in titoli e testi (tagliati a 160 e 1000 caratteri), parametri impostati a `{}`, la riga di menzione del soggetto eliminata; il link resta, perché lo controlla il tuo prodotto |
-| Notifiche `tasselli:account` la cui chiave sorgente nomina il soggetto come membro dello staff di un'impersonificazione (la sua chiave dell'account, o lo SHA-256 di uno degli `ActorKeys`) | Conservate e oscurate come sopra; quella chiave nella chiave sorgente sostituita con un token casuale `erased-` |
-| Snapshot dell'indirizzo delle consegne uguali a uno dei `MailAddresses` | Rimossi |
-| Letture, watermark di lettura, preferenze, impostazioni del digest, digest, righe dei destinatari e target di disiscrizione del soggetto | Eliminati |
-
-Le chiavi attore vengono confrontate senza distinguere maiuscole e minuscole.
-Le notifiche di gruppo che non menzionano il soggetto non vengono toccate. La
-posta che il dispatcher ha già messo in coda viene cancellata dalla fase della
-posta, per indirizzo.
-
-Il report contiene una voce per database, `notifications:<index>`: `Deleted`
-conta le righe eliminate, `Redacted` le notifiche oscurate più gli snapshot
-dell'indirizzo rimossi, sommati sui due passaggi. Un blocco di oscuramento che
-non cambierebbe nulla ferma quel database come `Partial`, e l'esecuzione è
-`Incomplete`. Un database che fallisce (non si apre,
-o un'istruzione lancia un'eccezione) risulta `Failed` con
-`Erasure.ParticipantFailed` e viene registrato nel log con il suo indice; gli
-altri database vengono comunque cancellati e l'esecuzione è `Incomplete`. Ogni
-passo può essere ripetuto, quindi una nuova esecuzione con lo stesso
-`ErasureId` completa il database fallito. Una notifica viene oscurata nello
-stesso salvataggio che rimuove l'autore ed elimina la menzione, così un errore
-non lascia mai una riga che la nuova esecuzione non sa ritrovare.
-Un'esecuzione su un decoy apre ogni database in entrambi i passaggi ed esegue
-le stesse ricerche, non
-scrive nulla e riporta zero. Una cancellazione legacy cerca solo la chiave
-dell'account legacy.
-
-Il tuo prodotto rende il soggetto sconosciuto a `IInboxAccess` e alla
-directory dei destinatari prima di chiamare l'eraser. Una notifica pubblicata
-dopo il secondo passaggio viene rimossa da una nuova esecuzione.
-
 ## Route HTTP
 
 `Tasselli.Notifications.AspNetCore` mappa la inbox per il chiamante
@@ -388,7 +365,7 @@ autenticato:
 
 ```csharp
 builder.Services.AddRateLimiter(options =>
-    options.AddPolicy("inbox", http => /* una partizione per soggetto */));
+    options.AddPolicy("inbox", http => /* a partition per subject */));
 app.MapTasselliNotifications("/notifications", "notifications", "inbox");
 ```
 
@@ -423,144 +400,6 @@ per `mail`. Altre grafie e i numeri rispondono 400. Un corpo 200 è il `value`
 dell'envelope dei risultati di Tasselli (`{ "isSuccess": true, "value": ... }`);
 un errore è l'envelope con `error.code` e `traceId`. Le risposte portano
 `Cache-Control: no-store`.
-
-## Disiscrizione con un clic
-
-La posta di un tipo non obbligatorio, immediata o di digest, porta l'header
-`List-Unsubscribe` della RFC 2369 con un URL https e l'header
-`List-Unsubscribe-Post: List-Unsubscribe=One-Click` della RFC 8058. La posta
-obbligatoria, avvisi di sicurezza di Tasselli compresi, non porta nessuno dei
-due. L'URL è `PublicUnsubscribeOrigin` (o `PublicOrigin`) + `UnsubscribePath`
-+ un token, e lo serve:
-
-```csharp
-builder.Services.AddTasselliNotifications<AppDbContext>(options =>
-    options.UnsubscribeKeys =
-    [
-        new(1, [.. Convert.FromBase64String(secrets["notifications:unsubscribe:1"])]),
-    ]);
-builder.Services.AddRateLimiter(options =>
-{
-    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddPolicy("unsubscribe", http => /* una partizione per indirizzo del client */);
-});
-app.UseRateLimiter();
-app.MapTasselliNotificationUnsubscribe(
-    NotificationUnsubscribeEndpoints.DefaultPattern, // "/notifications/unsubscribe/{token}"
-    "unsubscribe");
-```
-
-La route è anonima, non ha il controllo antiforgery e richiede la policy di
-rate limiting indicata. La mappatura lancia `ArgumentException` per una policy
-vuota o un pattern che non finisce con `/{token}`, e
-`InvalidOperationException` senza `AddTasselliNotifications` o senza una
-chiave.
-
-| Metodo | Richiesta | Risposta |
-| --- | --- | --- |
-| `POST` | `application/x-www-form-urlencoded` o `multipart/form-data`, al massimo 8 KiB (boundary e header delle parti compresi), con esattamente un campo `List-Unsubscribe` uguale a `One-Click` | 200 con corpo vuoto, qualunque sia l'esito |
-| `GET` | | 303 verso `PreferencesUrl` se impostato, altrimenti 404; non cambia nulla e non legge il token |
-
-Ogni risposta, rifiuti compresi, porta `Cache-Control: no-store`,
-`Referrer-Policy: no-referrer` e `X-Robots-Tag: noindex`. Un content type
-sbagliato, un corpo più grande, un campo mancante, ripetuto o diverso, un token
-non valido e un errore dello store rispondono tutti lo stesso 200 vuoto, così
-la risposta non dice nulla del token. Il tempo di risposta non è reso
-uniforme. Con il rate limiter, imposta `RejectionStatusCode` a 429 e un
-`Retry-After`: i forwarder del kit inoltrano un 429 e trasformano gli altri
-stati nel 200 vuoto, quindi un rifiuto lasciato al 503 predefinito arriva al
-provider di posta come un successo e quella disiscrizione va persa. Le POST
-con un clic arrivano dai server dei provider di posta, pochi indirizzi che
-portano i clic di tutti i destinatari: dimensiona il limite per quel volume
-per indirizzo, o partiziona per qualcosa di diverso dall'indirizzo, mai per
-un valore del corpo della richiesta.
-
-**Dove deve puntare l'URL.** I provider di posta inviano il form senza
-l'`Origin` dell'app e senza cookie, cosa che SvelteKit rifiuta prima di ogni
-hook. Fai puntare l'URL a un percorso che non passa da SvelteKit: il
-pre-handler del server Node del kit (`startNodeServer({ unsubscribe })`), il
-suo Worker di disiscrizione, o una regola del proxy che manda al backend solo
-il prefisso. Il prefisso predefinito del kit è `/notifications/unsubscribe/`,
-lo `UnsubscribePath` predefinito. I forwarder impostano `X-Bff-Secret` e
-`X-Bff-Client-IP`; con il middleware dell'IP client del BFF il rate limiter
-vede l'indirizzo di ogni client. Un proxy che non può impostare gli header ha
-bisogno di un proprio limite per client sul prefisso.
-
-**Token.** `u1.` + base64url(payload) + `.` + base64url(HMAC-SHA256), 82
-caratteri. Il payload di 26 byte contiene l'id della chiave, l'indice dello
-store del database (`TenantDatabase.Index`), l'id di una riga di
-`notification_unsubscribe_targets` e l'istante di emissione in secondi Unix;
-nessun soggetto, indirizzo, scope o tipo. Un token è accettato solo nella sua
-grafia canonica, firmato da una chiave configurata con il suo id, emesso al
-massimo 5 minuti avanti rispetto all'orologio e da meno di
-`UnsubscribeTokenLifetime`, se nomina uno store che il router conosce e una
-riga target non scaduta.
-
-**Chiavi e rotazione.** Tieni ogni segreto (almeno 32 byte casuali) nel secret
-store. La prima chiave firma e tutte verificano. Per ruotare, metti la nuova
-chiave per prima, tieni la vecchia dopo di lei per `UnsubscribeTokenLifetime`,
-poi toglila; la posta firmata con una chiave tolta smette di funzionare.
-L'avvio fallisce senza una chiave quando un tipo non obbligatorio consente la
-posta, e in quel caso l'avvio del dispatcher fallisce senza
-`PublicUnsubscribeOrigin` o `PublicOrigin`.
-
-**Effetto.** Un target di tipo imposta a Off l'impostazione di posta del
-soggetto per quel tipo nello scope; un target di digest spegne l'interruttore
-del digest dello scope e mantiene ora, giorno della settimana e ogni
-impostazione per tipo. Nient'altro cambia: nessuna impostazione in-app, nessun
-altro scope, nessun tipo obbligatorio, nessuna lettura, nessun accesso. Un tipo
-rimosso, obbligatorio o che non invia più posta resta com'è. L'effetto è
-idempotente e ogni scrittura è condizionata sul database, quindi non
-sovrascrive mai una scelta più recente:
-
-- un token di tipo emesso prima dell'ultimo aggiornamento della riga di
-  preferenza viene ignorato;
-- un token di digest emesso prima dell'ultimo cambio dell'interruttore viene
-  ignorato, mentre una modifica dell'ora o del giorno non lo annulla.
-
-Un digest il cui interruttore è spento quando arriva il suo istante è
-Skipped, così una disiscrizione ferma anche il digest già in attesa. Una
-preferenza o un'impostazione del digest viene inserita solo finché la riga
-target esiste, nella stessa transazione, e la cancellazione del soggetto
-elimina prima i target, così una disiscrizione in corsa con una cancellazione
-non scrive nulla per il soggetto cancellato.
-
-Così una mail vecchia non può annullare una scelta successiva di riattivare la
-posta. L'istante di emissione ha la precisione di un secondo, e un token
-emesso nello stesso secondo di una scrittura successiva conta come emesso
-prima.
-
-**Target.** Una riga per (soggetto, scope, tipo) e una per il digest di
-(soggetto, scope), riusata da ogni mail verso di essa, scritta prima che la
-mail venga accodata: una lettura per lotto di 50 destinatari immediati (o per
-digest), un inserimento delle righe mancanti e un aggiornamento condizionato
-delle righe la cui scadenza cade meno di 30 giorni oltre la scadenza del nuovo
-token, che la sposta 60 giorni oltre. Così un target molto usato viene scritto
-circa una volta al mese e la sua scadenza non scende mai. Una riga che la
-conservazione ha eliminato durante un lotto viene inserita di nuovo, così
-nessuna mail nomina un target eliminato. Aumentare `UnsubscribeTokenLifetime`
-in seguito non estende le righe esistenti: la loro scadenza si sposta solo
-quando una nuova mail raggiunge la soglia, quindi il link di una mail
-precedente può smettere di funzionare prima della fine della durata più
-lunga. Le righe
-sopravvivono a notifiche, destinatari e digest che la conservazione elimina,
-così un link funziona per tutta la sua durata, e vengono eliminate alla loro
-scadenza.
-
-**Log.** Il percorso contiene il token. Tasselli non lo scrive mai nei log: le
-sue tracce usano il template della route e la route registra solo tipi di
-errore. Il log di hosting di ASP.NET Core
-(`Microsoft.AspNetCore.Hosting.Diagnostics`) e i proxy scrivono il percorso
-grezzo: oscura lì il percorso sotto il prefisso, o abbassa quella categoria.
-
-**DKIM.** La firma deve coprire `List-Unsubscribe` e `List-Unsubscribe-Post`
-(RFC 8058 sezione 3.1); dipende dal mittente. Exchange Online scarta
-`List-Unsubscribe-Post` (vedi la guida alla posta transazionale), quindi il
-clic singolo funziona solo con mittenti che lo mantengono.
-
-Metriche: `tasselli.notifications.unsubscribes` con il tag dell'esito
-(`Applied`, `Unchanged`, `Superseded`, `Refused`) e
-`tasselli.notifications.unsubscribe.refused_bodies`, mai un identificativo.
 
 ## Hub in tempo reale
 
@@ -605,6 +444,14 @@ lancia un'eccezione o scade viene registrata come avviso con il solo tipo
 dell'eccezione. Un lettore con un soggetto o un gruppo non validi interrompe la
 connessione. Confronta il codice alla fine del messaggio.
 
+Un browser raggiunge l'hub tramite il relay realtime del BFF (vedi
+[Servire hub realtime tramite il BFF](doc:bff-authentication#serve-realtime-hubs-through-the-bff)),
+e il Kit chiama `Watch(scope)` dopo ogni connessione. Un avviso inviato mentre
+una connessione era interrotta va perso, quindi il client rilegge l'inbox dopo
+ogni riconnessione. Un prodotto che non può usare il relay può leggere gli
+stessi avvisi come server-sent events: `notifications.stream` del Kit apre una
+connessione all'hub per ogni stream e ripubblica ogni avviso `inbox`.
+
 ## Consegna
 
 `AddTasselliNotificationDispatcher<TContext>()` registra il dispatcher in
@@ -616,7 +463,7 @@ database sul nodo che pubblica. Gli altri nodi trovano il lavoro con il
 polling, al massimo `IdleInterval` dopo.
 
 Un database i cui contesti sono di un altro tipo di `DbContext`, come un
-database dell'account (NT 5), riceve lo stesso segnale con
+database dell'account, riceve lo stesso segnale con
 `AddTasselliNotificationWorkHint<TOtherContext>()`, chiamato dopo la
 registrazione del dispatcher. Per opzioni di contesto costruite a mano,
 aggiungi come interceptor il `NotificationWorkHintForwarder` registrato:
@@ -685,7 +532,7 @@ database viene ripassato subito finché l'espansione ha pagine. Una pagina:
    destinatari del digest della pagina e che non trova, poi in un'altra (B)
    rinnova il lease (controllato dal token), aggancia i destinatari del
    digest e inserisce le righe dei destinatari della pagina che non ha
-   ancora (vedi Digest più sotto). Un nuovo tentativo trova le righe di
+   ancora (vedi [Digest](doc:notifications#digest)). Un nuovo tentativo trova le righe di
    quello precedente e ne riusa gli id.
 4. Accoda i destinatari Immediate con `IMailOutbox.EnqueueAndSaveAsync` a
    gruppi di 50, rinnovando il lease prima di ogni gruppo, con
@@ -697,7 +544,7 @@ database viene ripassato subito finché l'espansione ha pagine. Una pagina:
    relativo diventa assoluto con `PublicOrigin` e senza viene omesso. Per un
    tipo non obbligatorio vengono prima scritti i target di disiscrizione del
    lotto e ogni mail porta i suoi header di disiscrizione con un clic (vedi
-   Disiscrizione con un clic). Un destinatario senza indirizzo, o con uno che l'outbox rifiuta, è Skipped;
+   [Disiscrizione con un clic](doc:notifications#one-click-unsubscribe)). Un destinatario senza indirizzo, o con uno che l'outbox rifiuta, è Skipped;
    una chiave di deduplicazione già vista conta come inviata.
 5. Memorizza il cursore successivo. Il cursore avanza solo dopo che la posta
    della pagina è stata accodata, così un'espansione che perde il lease o il
@@ -784,7 +631,7 @@ una mail per notifica. I tipi obbligatori non vanno mai in un digest.
   soggetto può vedere ora e una a `IInboxRecipientDirectory` fornisce
   indirizzo e lingua. Senza elementi rimasti, o senza indirizzo, il digest è
   Skipped. Altrimenti viene scritto il target di disiscrizione dal digest
-  dello scope (vedi Disiscrizione con un clic), il lease viene rinnovato con
+  dello scope (vedi [Disiscrizione con un clic](doc:notifications#one-click-unsubscribe)), il lease viene rinnovato con
   il suo token (un digest
   che un altro nodo ha ripreso nel frattempo resta a quel nodo), poi una
   `IMailOutbox.EnqueueAndSaveAsync` con
@@ -864,36 +711,298 @@ pulisce mai; tienilo almeno pari alla durata della notifica più la finestra
 dei tentativi (per esempio 120 giorni), così un tentativo tardivo non può
 inviare due volte la stessa mail.
 
-### Opzioni del dispatcher
+## Disiscrizione con un clic
 
-| Opzione | Predefinito | Intervallo |
+La posta di un tipo non obbligatorio, immediata o di digest, porta l'header
+`List-Unsubscribe` della RFC 2369 con un URL https e l'header
+`List-Unsubscribe-Post: List-Unsubscribe=One-Click` della RFC 8058. La posta
+obbligatoria, avvisi di sicurezza di Tasselli compresi, non porta nessuno dei
+due. L'URL è `PublicUnsubscribeOrigin` (o `PublicOrigin`) + `UnsubscribePath`
++ un token. Funziona grazie a tre parti: la route nel backend, un percorso
+pubblico che raggiunge quella route senza passare dalla gestione dei form della
+tua applicazione web, e un mittente che mantiene entrambi gli header in uscita.
+
+### Mappare la route
+
+```csharp
+builder.Services.AddTasselliNotifications<AppDbContext>(options =>
+    options.UnsubscribeKeys =
+    [
+        new(1, [.. Convert.FromBase64String(secrets["notifications:unsubscribe:1"])]),
+    ]);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("unsubscribe", http => /* a partition per client address */);
+});
+app.UseRateLimiter();
+app.MapTasselliNotificationUnsubscribe(
+    NotificationUnsubscribeEndpoints.DefaultPattern, // "/notifications/unsubscribe/{token}"
+    "unsubscribe");
+```
+
+La route è anonima, non ha il controllo antiforgery e richiede la policy di
+rate limiting indicata. La mappatura lancia `ArgumentException` per una policy
+vuota o un pattern che non finisce con `/{token}`, e
+`InvalidOperationException` senza `AddTasselliNotifications` o senza una
+chiave.
+
+| Metodo | Richiesta | Risposta |
 | --- | --- | --- |
-| `BatchSize` | 50 | da 1 a 500 consegne realtime per passaggio |
-| `Lease` | 2 minuti | da 30 secondi a 1 ora |
-| `RealtimeBacklog` | 5 minuti | da 1 secondo a 1 giorno |
-| `PublishTimeout` | 2 secondi | da 100 ms a 30 secondi per invio realtime |
-| `Parallelism` | 4 | da 1 a 256 database alla volta |
-| `PollInterval` | 1 secondo | almeno 10 ms; l'intervallo dopo lavoro o un segnale |
-| `IdleInterval` | 30 secondi | da `PollInterval` a 1 giorno, il tetto del raddoppio a vuoto |
-| `MaintenanceInterval` | 5 minuti | da 1 minuto a 1 giorno |
-| `PurgeBatchSize` | 500 | da 1 a 10 000 |
-| `PublicOrigin` | null: link relativi omessi dalla posta | un'origine `https` senza percorso né credenziali |
-| `ProductName` | vuoto | al massimo 100 caratteri |
-| `PublicUnsubscribeOrigin` | null: `PublicOrigin` | un'origine `https` senza percorso né credenziali; una delle due è obbligatoria quando un tipo non obbligatorio consente la posta |
-| `UnsubscribePath` | `/notifications/unsubscribe/` | inizia e finisce con `/`, lettere, cifre, `-`, `.`, `_` e `~`, al massimo 128 caratteri; origine e percorso al massimo 430 caratteri |
+| `POST` | `application/x-www-form-urlencoded` o `multipart/form-data`, al massimo 8 KiB (boundary e header delle parti compresi), con esattamente un campo `List-Unsubscribe` uguale a `One-Click` | 200 con corpo vuoto, qualunque sia l'esito |
+| `GET` | | 303 verso `PreferencesUrl` se impostato, altrimenti 404; non cambia nulla e non legge il token |
 
-Dimensionamento: un passaggio di un database inattivo esegue tre query di
-presa in carico (realtime, posta e, quando un tipo non obbligatorio consente
-la posta, digest), quindi 1 000 database inattivi con intervallo di 30
-secondi sono circa 100 piccole query indicizzate al secondo per nodo.
+Ogni risposta, rifiuti compresi, porta `Cache-Control: no-store`,
+`Referrer-Policy: no-referrer` e `X-Robots-Tag: noindex`. Un content type
+sbagliato, un corpo più grande, un campo mancante, ripetuto o diverso, un token
+non valido e un errore dello store rispondono tutti lo stesso 200 vuoto, così
+la risposta non dice nulla del token. Il tempo di risposta non è reso
+uniforme. Con il rate limiter, imposta `RejectionStatusCode` a 429 e un
+`Retry-After`: i forwarder del kit inoltrano un 429 e trasformano gli altri
+stati nel 200 vuoto, quindi un rifiuto lasciato al 503 predefinito arriva al
+provider di posta come un successo e quella disiscrizione va persa. Le POST
+con un clic arrivano dai server dei provider di posta, pochi indirizzi che
+portano i clic di tutti i destinatari: dimensiona il limite per quel volume
+per indirizzo, o partiziona per qualcosa di diverso dall'indirizzo, mai per
+un valore del corpo della richiesta.
 
-Metriche sul meter `Tasselli.Notifications`:
-`tasselli.notifications.realtime.sent`, `.realtime.failed`,
-`.realtime.dropped`, `.realtime.unsent`, `.mail.enqueued`, `.mail.skipped`,
-`.mail.leases_lost`, `.mail.errors`, `.mail.failed`, `.mail.recipient_caps`,
-`.digest.sent`, `.digest.skipped`, `.digest.failed`, `.digest.errors`,
-`.digest.roll_overs` (con il tag `result=immediate` quando un elemento
-rinuncia al digest) e `.purged`. I log riportano solo tipi e codici di errore.
+### Dove deve puntare l'URL
+
+I provider di posta inviano il form dai propri server, senza l'`Origin`
+dell'app e senza cookie. SvelteKit rifiuta una POST così prima di ogni hook, e
+disattivare il suo controllo dell'origine non è accettabile. Quindi l'URL nomina
+un percorso a cui risponde qualcos'altro prima di SvelteKit, e quel qualcosa
+inoltra alla route qui sopra. Ci sono tre configurazioni:
+
+| Configurazione | Cosa risponde al prefisso pubblico | Quando usarla |
+| --- | --- | --- |
+| Node | `startNodeServer({ unsubscribe })` di `@tasselli/sveltekit-bff/node-server`, un pre-handler davanti ad adapter-node | L'app gira come server Node |
+| Cloudflare Workers | `createUnsubscribeWorker` di `@tasselli/sveltekit-bff/unsubscribe-worker`, un Worker a sé su una route per il prefisso | L'app gira su Workers, il cui adapter non ha un entry personalizzato |
+| Proxy | Un reverse proxy o una regola di edge che manda al backend solo il prefisso | Non usi nessun forwarder del Kit, o un proxy sta già davanti al backend |
+
+Tre valori nominano lo stesso percorso e devono coincidere: `UnsubscribePath`
+(ciò che l'URL della mail nomina), le opzioni `prefix` e `upstream` dei
+forwarder e il pattern che dai a `MapTasselliNotificationUnsubscribe`. I valori
+predefiniti sono `/notifications/unsubscribe/` e, per il pattern,
+`/notifications/unsubscribe/{token}`. Cambiali insieme. Un proxy che non
+riscrive i percorsi richiede che il prefisso pubblico e il pattern del backend
+siano uguali.
+
+I forwarder passano il metodo, il segmento del token (con il formato
+controllato: `u1.`, poi 35 e 43 caratteri base64url), un `Content-Type` di
+`application/x-www-form-urlencoded` o `multipart/form-data` e al massimo 8 KiB
+di corpo. Aggiungono `X-Bff-Secret` e `X-Bff-Client-IP` e nient'altro: nessun
+cookie, nessuna query string, nessun altro header. Ogni POST risponde con un
+200 vuoto, tranne un 429 con `Retry-After` quando il backend limita il client.
+Una GET non cambia nulla: il 303 del backend verso `PreferencesUrl` passa solo
+quando il suo `Location` è un percorso locale o un URL `https` che non nomina
+il backend, e qualsiasi altra cosa risponde 404. Imposta `PreferencesUrl` su
+una pagina pubblica della tua app, mai su un host del backend.
+
+La route resta anonima: il token è la sua unica credenziale. `X-Bff-Secret`
+dimostra a `UseBffClientIp` l'indirizzo del client inoltrato; non protegge la
+route, e una richiesta che arriva direttamente al backend con un token valido
+ha lo stesso effetto.
+
+Il rate limiter vede l'indirizzo del client che `UseBffClientIp` ricava.
+Eseguilo prima di `UseRateLimiter` e imposta `Network:TrustBffClientIpHeader` e
+`Network:BffClientIpSecret` sul segreto che i forwarder inviano come
+`X-Bff-Secret` (vedi
+[l'indirizzo client attendibile](doc:request-security#trusted-client-address)).
+Senza, il limiter vede l'indirizzo del forwarder stesso, e un solo mittente può
+esaurire il limite per tutti i destinatari.
+
+### Pubblicare su Node
+
+Avvia l'app con il wrapper del Kit al posto di `build/index.js`, passando
+`unsubscribe` con la configurazione del BFF. Il wrapper risponde al prefisso
+prima dell'handler di adapter-node e inoltra al backend nominato in quella
+configurazione.
+
+- `prefix`, `upstream`, `tls` e `headers` sono opzioni di `unsubscribe`; i
+  valori predefiniti coincidono con quelli del backend qui sopra.
+- Dietro un reverse proxy, imposta `ADDRESS_HEADER` e `XFF_DEPTH` di
+  adapter-node. Senza, ogni clic porta l'indirizzo del proxy e il limite del
+  backend conta tutti i destinatari come un solo client. Una richiesta il cui
+  header manca, o contiene meno indirizzi di `XFF_DEPTH`, non viene inoltrata:
+  riceve lo stesso 200 vuoto e quella disiscrizione va persa.
+- Il wrapper raggiunge il backend tramite la sua origine; un service binding
+  non si può usare su Node. Quando `createBff` ha ricevuto una propria porta
+  `send`, passa `tls` (o `realtime.tls`) e imposta `customSend`, altrimenti il
+  wrapper esce con codice 1 all'avvio.
+- Una build senza hub realtime passa `realtime: false`.
+
+### Pubblicare su Cloudflare Workers
+
+adapter-cloudflare genera il Worker dell'app senza un entry personalizzato,
+quindi pubblica il forwarder come Worker a sé, su una route per il prefisso del
+tuo dominio personalizzato, per esempio
+`app.example.com/notifications/unsubscribe/*`.
+
+- Raggiunge il backend tramite il service binding che `BACKEND_BINDING` nomina,
+  o all'origine del backend, e richiede le stesse variabili dell'app
+  (`PUBLIC_ORIGIN`, l'origine del backend o il binding, `BFF_SECRET`, i locale).
+- L'indirizzo del client è `CF-Connecting-IP`; una richiesta senza non viene
+  inoltrata.
+- Un host `*.workers.dev` non ha route. Un'app servita solo lì dà al Worker di
+  disiscrizione un host proprio, e `PublicUnsubscribeOrigin` lo nomina.
+- Non verificato: una route su un dominio personalizzato. Il forwarder è stato
+  provato su un host `workers.dev` e in esecuzioni locali.
+
+### Pubblicare dietro un proxy
+
+Un reverse proxy o una regola di edge può mandare al backend solo il prefisso.
+L'URL della mail nomina l'origine pubblica, mai l'host del backend.
+
+- Imposta `X-Bff-Secret` e `X-Bff-Client-IP` sulla richiesta inoltrata, a
+  partire dall'indirizzo che si connette, e sostituisci qualsiasi valore inviato
+  dal client. Il proxy tiene lo stesso segreto di `Network:BffClientIpSecret`,
+  nel proprio secret store.
+- Un proxy che non può aggiungere header ha bisogno di un proprio limite per
+  client sul prefisso. Il limite del backend vede allora il proxy come un solo
+  client, quindi allenta quella policy: una raffica di clic risposta con 429
+  arriva al provider di posta come un fallimento e quelle disiscrizioni vanno
+  perse.
+- Non mettere il prefisso in cache. Le risposte portano `Cache-Control: no-store`.
+
+### Verificare la pubblicazione
+
+Invia un token ben formato che nessuna chiave ha firmato (i forwarder rifiutano
+un token malformato prima del backend) e leggi la risposta da fuori dalla tua
+rete:
+
+```bash
+base=https://app.example.com/notifications/unsubscribe
+token="u1.$(printf 'A%.0s' $(seq 35)).$(printf 'A%.0s' $(seq 43))"
+curl -i -X POST --data 'List-Unsubscribe=One-Click' "$base/$token"
+curl -i "$base/$token"
+```
+
+La POST risponde 200 con corpo vuoto e i tre header qui sopra; la GET risponde
+303 verso `PreferencesUrl`, oppure 404 quando non è impostato. Non cambia nulla,
+perché nessuna chiave ha firmato il token. Per provare che la richiesta ha
+raggiunto la route, guarda `tasselli.notifications.unsubscribes` con esito
+`Refused` salire di uno sul backend: se non si muove, ha risposto un forwarder
+o l'applicazione web. Per provare un effetto, invia una mail di notifica a una
+casella di prova, invia il form all'URL del suo header `List-Unsubscribe` e
+leggi le preferenze: l'impostazione di posta del tipo è Off.
+
+### Token
+
+`u1.` + base64url(payload) + `.` + base64url(HMAC-SHA256), 82
+caratteri. Il payload di 26 byte contiene l'id della chiave, l'indice dello
+store del database (`TenantDatabase.Index`), l'id di una riga di
+`notification_unsubscribe_targets` e l'istante di emissione in secondi Unix;
+nessun soggetto, indirizzo, scope o tipo. Un token è accettato solo nella sua
+grafia canonica, firmato da una chiave configurata con il suo id, emesso al
+massimo 5 minuti avanti rispetto all'orologio e da meno di
+`UnsubscribeTokenLifetime`, se nomina uno store che il router conosce e una
+riga target non scaduta.
+
+### Chiavi e rotazione
+
+Tieni ogni segreto (almeno 32 byte casuali) nel secret
+store. La prima chiave firma e tutte verificano. Per ruotare, metti la nuova
+chiave per prima, tieni la vecchia dopo di lei per `UnsubscribeTokenLifetime`,
+poi toglila; la posta firmata con una chiave tolta smette di funzionare.
+L'avvio fallisce senza una chiave quando un tipo non obbligatorio consente la
+posta, e in quel caso l'avvio del dispatcher fallisce senza
+`PublicUnsubscribeOrigin` o `PublicOrigin`.
+
+### Effetto
+
+Un target di tipo imposta a Off l'impostazione di posta del
+soggetto per quel tipo nello scope; un target di digest spegne l'interruttore
+del digest dello scope e mantiene ora, giorno della settimana e ogni
+impostazione per tipo. Nient'altro cambia: nessuna impostazione in-app, nessun
+altro scope, nessun tipo obbligatorio, nessuna lettura, nessun accesso. Un tipo
+rimosso, obbligatorio o che non invia più posta resta com'è. L'effetto è
+idempotente e ogni scrittura è condizionata sul database, quindi non
+sovrascrive mai una scelta più recente:
+
+- un token di tipo emesso prima dell'ultimo aggiornamento della riga di
+  preferenza viene ignorato;
+- un token di digest emesso prima dell'ultimo cambio dell'interruttore viene
+  ignorato, mentre una modifica dell'ora o del giorno non lo annulla.
+
+Un digest il cui interruttore è spento quando arriva il suo istante è
+Skipped, così una disiscrizione ferma anche il digest già in attesa. Una
+preferenza o un'impostazione del digest viene inserita solo finché la riga
+target esiste, nella stessa transazione, e la cancellazione del soggetto
+elimina prima i target, così una disiscrizione in corsa con una cancellazione
+non scrive nulla per il soggetto cancellato.
+
+Così una mail vecchia non può annullare una scelta successiva di riattivare la
+posta. L'istante di emissione ha la precisione di un secondo, e un token
+emesso nello stesso secondo di una scrittura successiva conta come emesso
+prima.
+
+### Target
+
+Una riga per (soggetto, scope, tipo) e una per il digest di
+(soggetto, scope), riusata da ogni mail verso di essa, scritta prima che la
+mail venga accodata: una lettura per lotto di 50 destinatari immediati (o per
+digest), un inserimento delle righe mancanti e un aggiornamento condizionato
+delle righe la cui scadenza cade meno di 30 giorni oltre la scadenza del nuovo
+token, che la sposta 60 giorni oltre. Così un target molto usato viene scritto
+circa una volta al mese e la sua scadenza non scende mai. Una riga che la
+conservazione ha eliminato durante un lotto viene inserita di nuovo, così
+nessuna mail nomina un target eliminato. Aumentare `UnsubscribeTokenLifetime`
+in seguito non estende le righe esistenti: la loro scadenza si sposta solo
+quando una nuova mail raggiunge la soglia, quindi il link di una mail
+precedente può smettere di funzionare prima della fine della durata più
+lunga. Le righe
+sopravvivono a notifiche, destinatari e digest che la conservazione elimina,
+così un link funziona per tutta la sua durata, e vengono eliminate alla loro
+scadenza.
+
+### Log
+
+Il percorso contiene il token, quindi ogni posto che registra il percorso di una
+richiesta contiene una credenziale finché il suo target non scade. Un token
+trapelato può solo spegnere un tipo di posta o un digest per un soggetto in uno
+scope (vedi Effetto qui sopra). Tasselli non lo scrive mai nei log: i suoi log
+di richiesta e le sue tracce usano il template della route
+(`/notifications/unsubscribe/{token}`), la route registra solo tipi di errore e
+i log grezzi delle richieste del framework restano spenti a meno che tu imposti
+`ObservabilityOptions.IncludeFrameworkRequestLogs` (vedi
+[le regole di divulgazione](doc:observability#disclosure-is-intentional)). Ciò
+che aggiungi tu sta a te oscurarlo:
+
+- Il log di hosting di ASP.NET Core (`Microsoft.AspNetCore.Hosting.Diagnostics`)
+  scrive il percorso grezzo a livello Information. Tienilo spento, oppure alza
+  quella categoria a Warning, oppure oscura il percorso sotto il prefisso.
+- L'HTTP logging e il W3C logging registrano il percorso quando i loro campi del
+  percorso della richiesta sono attivi (`HttpLoggingFields.RequestPath`,
+  `W3CLoggingFields.UriStem`): lasciali fuori per il prefisso.
+- Reverse proxy, load balancer, CDN e firewall scrivono l'URL nei loro log di
+  accesso: maschera il segmento dopo il prefisso, oppure togli il prefisso dal
+  log.
+- Su Workers, Workers Logs e Logpush registrano l'URL della richiesta del Worker
+  di disiscrizione: oscuralo o escludilo. I forwarder non scrivono mai il
+  percorso.
+- Un agente di tracing o di APM che aggiungi può registrare l'URL completo o
+  `url.path`.
+
+### DKIM ed Exchange
+
+La disiscrizione con un clic richiede che arrivino entrambi gli header, e Gmail
+e Yahoo la contano solo quando una firma DKIM li copre entrambi. Il provider di
+invio firma il messaggio, non Tasselli, quindi Tasselli non può garantirlo.
+
+- Controlla il tag `h=` di un header `DKIM-Signature` consegnato: deve elencare
+  `List-Unsubscribe` e `List-Unsubscribe-Post` (RFC 8058 sezione 3.1). Dipende
+  dal mittente.
+- Exchange Online (Microsoft 365 tramite Graph, e atteso anche con l'invio
+  SMTP) scarta `List-Unsubscribe-Post` e firma un elenco fisso di header che non
+  copre nessuno dei due, quindi il clic singolo funziona solo con mittenti che
+  lo mantengono (vedi
+  [List-Unsubscribe tramite Microsoft 365](doc:transactional-mail#list-unsubscribe-through-microsoft-365)).
+- La posta di notifica porta un link https e nessun `mailto`. Dove l'header
+  `List-Unsubscribe-Post` viene scartato, una casella che offre il link lo apre
+  in un browser con una GET, che risponde 303 verso `PreferencesUrl` o 404 e non
+  cambia nulla. Con Microsoft 365 come mittente, imposta `PreferencesUrl` in modo
+  che il link porti a una pagina dove la persona può spegnere il tipo.
 
 ## Notifiche di sicurezza
 
@@ -1002,3 +1111,276 @@ restano due avvisi.
 
 La posta obbligatoria non ha l'intestazione `List-Unsubscribe` e i tipi opt-in
 non inviano posta.
+
+## Database per tenant
+
+Un host con un database per tenant registra il proprio `ITenantDatabaseRouter`
+prima di `AddTasselliNotifications`, una sola volta per notifiche e audit.
+Ogni database elencato dal router mappa le undici tabelle, compreso il
+database dell'account; il database dell'account può usare un tipo di
+`DbContext` diverso da quello dei database dei tenant, perché il router
+restituisce semplici istanze di `DbContext`.
+
+- `ForScopeAsync` associa uno scope del prodotto a un solo database, quindi le
+  stringhe di scope devono essere uniche tra i tenant. Una risposta null è
+  `Notifications.NotFound` nelle letture.
+- `IndexOfAsync` indica su quale database si trova il contesto del chiamante,
+  in base alla risoluzione del tenant del prodotto (per esempio un tag che
+  imposta sui contesti che apre). Lo scrittore rifiuta con
+  `Notifications.WrongStore`, prima di aggiungere qualsiasi cosa, un contesto
+  che il router non sa collocare (null), un contesto su un database diverso da
+  quello dello scope e una pubblicazione `tasselli:account` su un database
+  diverso da `AccountDatabase`.
+- Le letture aprono il database dello scope e quello dell'account con
+  `TenantDatabaseAccess.Application`, solo dopo aver risolto il lettore.
+  L'elenco li unisce dalla più recente; a parità di istante di creazione viene
+  prima la riga dello scope, e il cursore tiene una posizione per indice di
+  database, così un database che esaurisce le righe lascia scorrere l'altro.
+  Segna come letta scrive nel database che contiene la notifica; leggi tutto
+  scrive un watermark in ciascuno.
+- Gli indici sono non negativi, unici e stabili tra i riavvii: il cursore e il
+  dispatcher identificano un database con il suo indice.
+
+Un database dell'account con un altro tipo di contesto riceve il segnale di
+lavoro del dispatcher tramite `AddTasselliNotificationWorkHint<TOtherContext>()`
+(vedi [Consegna](doc:notifications#dispatch)).
+Anche i contesti del router hanno bisogno del segnale: un contesto che il
+router costruisce in `OpenAsync` aggiunge alle sue opzioni il
+`NotificationWorkHintForwarder` registrato, altrimenti le pubblicazioni tramite
+`IInboxPublisher.PublishAndSaveAsync` e il publisher di sicurezza di Tasselli,
+che aprono il loro contesto tramite il router, attendono il prossimo polling
+del database (fino a 30 secondi).
+
+Un database il cui passaggio fallisce viene saltato per 30 secondi, un ritardo
+fisso e non un'opzione; un segnale di lavoro non lo accorcia, e gli altri
+database mantengono intanto il proprio ritmo.
+
+## Cancellazione
+
+`AddTasselliNotificationErasure()` aggiunge la fase delle notifiche alla
+cancellazione del soggetto (vedi
+[Cancellare un interessato](doc:access-context#erase-a-data-subject)).
+Chiamalo dopo `AddTasselliNotifications` e `AddTasselliSubjectErasure`:
+
+```csharp
+builder.Services.AddTasselliNotificationErasure();
+```
+
+La fase (`SubjectErasureStage.Notifications`, 150) viene eseguita dopo il primo
+passaggio della posta e prima della detection, e di nuovo dopo la fase di
+identità, prima dell'ultimo passaggio della posta, così una notifica scritta
+nel frattempo da un partecipante del prodotto o da un avviso di sicurezza viene
+rimossa nella stessa esecuzione. Ogni passaggio apre ogni database elencato da
+`AllAsync`, compreso il database dell'account, con
+`TenantDatabaseAccess.Application`, e trova il soggetto dalla sua chiave
+dell'account:
+
+| Righe | Azione |
+| --- | --- |
+| Notifiche indirizzate al soggetto | Eliminate con testi, menzioni, letture, consegne (compreso lo snapshot dell'indirizzo) e righe dei destinatari |
+| Notifiche scritte dal soggetto (`Actor`, o un valore di `ActorKeys`) o che lo menzionano | Conservate: autore rimosso, ogni valore di `MailAddresses` sostituito con `erased@erased.invalid` e ogni valore di `PreviewTexts` con `[redacted]` in titoli e testi (tagliati a 160 e 1000 caratteri), parametri impostati a `{}`, la riga di menzione del soggetto eliminata; il link resta, perché lo controlla il tuo prodotto |
+| Notifiche `tasselli:account` la cui chiave sorgente nomina il soggetto come membro dello staff di un'impersonificazione (la sua chiave dell'account, o lo SHA-256 di uno degli `ActorKeys`) | Conservate e oscurate come sopra; quella chiave nella chiave sorgente sostituita con un token casuale `erased-` |
+| Snapshot dell'indirizzo delle consegne uguali a uno dei `MailAddresses` | Rimossi |
+| Letture, watermark di lettura, preferenze, impostazioni del digest, digest, righe dei destinatari e target di disiscrizione del soggetto | Eliminati |
+
+Le chiavi attore vengono confrontate senza distinguere maiuscole e minuscole.
+Le notifiche di gruppo che non menzionano il soggetto non vengono toccate. La
+posta che il dispatcher ha già messo in coda viene cancellata dalla fase della
+posta, per indirizzo.
+
+Il report contiene una voce per database, `notifications:<index>`: `Deleted`
+conta le righe eliminate, `Redacted` le notifiche oscurate più gli snapshot
+dell'indirizzo rimossi, sommati sui due passaggi. Un blocco di oscuramento che
+non cambierebbe nulla ferma quel database come `Partial`, e l'esecuzione è
+`Incomplete`. Un database che fallisce (non si apre,
+o un'istruzione lancia un'eccezione) risulta `Failed` con
+`Erasure.ParticipantFailed` e viene registrato nel log con il suo indice; gli
+altri database vengono comunque cancellati e l'esecuzione è `Incomplete`. Ogni
+passo può essere ripetuto, quindi una nuova esecuzione con lo stesso
+`ErasureId` completa il database fallito. Una notifica viene oscurata nello
+stesso salvataggio che rimuove l'autore ed elimina la menzione, così un errore
+non lascia mai una riga che la nuova esecuzione non sa ritrovare.
+Un'esecuzione su un decoy apre ogni database in entrambi i passaggi ed esegue
+le stesse ricerche, non
+scrive nulla e riporta zero. Una cancellazione legacy cerca solo la chiave
+dell'account legacy.
+
+Il tuo prodotto rende il soggetto sconosciuto a `IInboxAccess` e alla
+directory dei destinatari prima di chiamare l'eraser. Una notifica pubblicata
+dopo il secondo passaggio viene rimossa da una nuova esecuzione.
+
+## Prima di andare in produzione
+
+Controlla ogni punto prima che la prima notifica raggiunga una persona.
+
+**Store e consegna**
+
+- Le undici tabelle sono mappate in ogni database che contiene notifiche,
+  database dell'account compreso, e la tua migrazione è stata eseguita prima che
+  qualsiasi nodo pubblichi.
+- Il dispatcher gira su ogni nodo che deve consegnare. Un contesto di un altro
+  tipo, e un contesto che un router costruisce, hanno il segnale di lavoro
+  ([Database per tenant](doc:notifications#per-tenant-databases)).
+- Con più nodi, l'hub ha il backplane SignalR del prodotto ed è registrato un
+  `ISessionEndChannel` distribuito
+  ([Hub in tempo reale](doc:notifications#realtime-hub)).
+- La tabella `mail_outbox_markers` è mappata nel contesto dell'outbox, e
+  `MailOutboxOptions.MarkerRetention` copre la durata delle notifiche più la
+  finestra di nuovi tentativi ([Conservazione](doc:notifications#retention)).
+
+**Posta e disiscrizione**
+
+- `PublicOrigin` nomina la tua origine https e i template di posta sono serviti
+  in ogni locale configurato ([Template di posta](doc:notifications#mail-templates)).
+- Il tuo dominio di invio supera SPF, DKIM e DMARC
+  ([Posta transazionale](doc:transactional-mail)).
+- Almeno una chiave di disiscrizione di 32 byte casuali è nel secret store, e
+  sai come ruotarla ([Chiavi e rotazione](doc:notifications#keys-and-rotation)).
+- La route è mappata con stato di rifiuto 429, un rate limit dimensionato per i
+  provider di posta e `UseBffClientIp` prima di `UseRateLimiter`.
+- Un forwarder o un proxy risponde al prefisso, `PreferencesUrl` è una pagina
+  pubblica, e la prova in [Verificare la pubblicazione](doc:notifications#check-the-deployment)
+  riesce da fuori dalla tua rete.
+- Una mail consegnata mostra entrambi gli header nella sua `DKIM-Signature`,
+  oppure accetti che il tuo mittente (Microsoft 365, per esempio) non offra il
+  clic singolo.
+- Il percorso del token è oscurato in ogni log ([Log](doc:notifications#logs)).
+
+**Testi**
+
+- Il catalogo contiene ogni chiave in ogni locale configurato, il controllo
+  all'avvio non segnala avvisi e i traduttori conoscono la regola
+  dell'apostrofo
+  ([Scrivere pattern per i traduttori](doc:notifications#write-patterns-for-translators)).
+
+**Persone e privacy**
+
+- Lo stadio di cancellazione è registrato dopo `AddTasselliSubjectErasure`, e il
+  tuo prodotto rende un soggetto sconosciuto alle porte prima di chiamare
+  l'eraser ([Cancellazione](doc:notifications#erasure)).
+- `DefaultLifetime` e la rimozione periodica corrispondono alla tua politica di
+  conservazione.
+- Quando una persona cambia email, il tuo prodotto avvisa il vecchio indirizzo
+  ([Istantanea dell'indirizzo](doc:notifications#security-notifications)).
+
+**Operatività**
+
+- Imposti avvisi sui contatori di errore in [Metriche](doc:notifications#metrics)
+  e hai dimensionato il database sul tuo volume ([Cifre di carico](doc:notifications#load-figures)).
+
+## Riferimento
+
+Opzioni, codici di errore, metriche e cifre di carico in un solo posto.
+
+### Opzioni delle notifiche
+
+| Opzione | Predefinito | Intervallo |
+| --- | --- | --- |
+| `NotificationOptions.DefaultLifetime` | 90 giorni | Da 1 a 365 giorni |
+| `NotificationOptions.AllowedLinkOrigins` | vuota: solo link relativi | Origini `https` senza percorso né informazioni utente |
+| `NotificationOptions.Locales`, `DefaultLocale` | `en`, `en` | Al massimo 16 locale, tra cui il predefinito, ciascuno con una regola del plurale |
+| `NotificationOptions.PluralRules` | `InboxPluralRules.Cldr` | Regole per ogni locale configurato |
+| `NotificationOptions.CatalogAuthority` | `app` | Da 1 a 128 caratteri, l'autorità passata a `ITranslationCatalogSource` |
+| `NotificationOptions.CatalogCacheDuration` | 30 secondi | Da 0 (nessuna cache) a 1 ora |
+| `NotificationOptions.CatalogTimeout` | 2 secondi | Da 100 ms a 30 secondi |
+| `NotificationOptions.MaxGroupRecipients` | 10 000 | Da 1 a 1 000 000 soggetti raggiunti da una pubblicazione di gruppo |
+| `NotificationOptions.PublishBudget` | null: disattivato | `Max` da 1 a 1000 per `Window` da 1 secondo a 366 giorni, per app publisher |
+| `NotificationOptions.UnsubscribeKeys` | vuoto | al massimo 8 `NotificationUnsubscribeKey(Id, Secret)`, id da 1 a 255 e distinti, segreti di almeno 32 byte; obbligatorio quando un tipo non obbligatorio consente la posta |
+| `NotificationOptions.UnsubscribeTokenLifetime` | 180 giorni | da 7 a 365 giorni |
+| `NotificationOptions.PreferencesUrl` | null: la GET della route di disiscrizione risponde 404 | un percorso locale con un solo `/` iniziale o un URL `https` senza credenziali, ASCII stampabile, al massimo 2048 caratteri |
+
+L'host si ferma all'avvio quando un'opzione è fuori intervallo.
+
+### Opzioni del dispatcher
+
+| Opzione | Predefinito | Intervallo |
+| --- | --- | --- |
+| `BatchSize` | 50 | da 1 a 500 consegne realtime per passaggio |
+| `Lease` | 2 minuti | da 30 secondi a 1 ora |
+| `RealtimeBacklog` | 5 minuti | da 1 secondo a 1 giorno |
+| `PublishTimeout` | 2 secondi | da 100 ms a 30 secondi per invio realtime |
+| `Parallelism` | 4 | da 1 a 256 database alla volta |
+| `PollInterval` | 1 secondo | almeno 10 ms; l'intervallo dopo lavoro o un segnale |
+| `IdleInterval` | 30 secondi | da `PollInterval` a 1 giorno, il tetto del raddoppio a vuoto |
+| `MaintenanceInterval` | 5 minuti | da 1 minuto a 1 giorno |
+| `PurgeBatchSize` | 500 | da 1 a 10 000 |
+| `PublicOrigin` | null: link relativi omessi dalla posta | un'origine `https` senza percorso né credenziali |
+| `ProductName` | vuoto | al massimo 100 caratteri |
+| `PublicUnsubscribeOrigin` | null: `PublicOrigin` | un'origine `https` senza percorso né credenziali; una delle due è obbligatoria quando un tipo non obbligatorio consente la posta |
+| `UnsubscribePath` | `/notifications/unsubscribe/` | inizia e finisce con `/`, lettere, cifre, `-`, `.`, `_` e `~`, al massimo 128 caratteri; origine e percorso al massimo 430 caratteri |
+
+### Codici di errore
+
+| Codice | Significato |
+| --- | --- |
+| `Notifications.WrongStore` | Il contesto che pubblica non è il database a cui lo scope instrada |
+| `Notifications.NotFound` | Nessun lettore, nessun database o nessuna notifica visibile |
+| `Notifications.Mandatory` | Una scrittura di preferenza su un tipo obbligatorio |
+| `Notifications.InvalidSetting` | Un'impostazione che il canale non accetta, o un valore del digest fuori intervallo |
+| `Notifications.Denied` | L'hub ha rifiutato lo scope; il client si ferma |
+| `Notifications.Unavailable` | Una porta del prodotto ha fallito o è scaduta; il client riprova |
+
+`NotificationException` porta uno di questi codici (o `ActionLimit.Exceeded`).
+`UseTasselliExceptionHandler` risponde a `Notifications.NotFound` con 404, a
+`Notifications.Mandatory` con 409, a `Notifications.InvalidSetting` con 400 e
+ad `ActionLimit.Exceeded` con 429 e `Retry-After`; `Notifications.WrongStore`
+è un errore di programmazione e resta un 500.
+
+### Metriche
+
+Ogni contatore è sul meter `Tasselli.Notifications`. I tag non portano mai un
+identificativo né un valore; i log portano solo tipi di errore e codici.
+
+| Metrica | Conta | Tag |
+| --- | --- | --- |
+| `tasselli.notifications.text_fallbacks` | Un testo candidato è fallito e la risoluzione è andata avanti | tipo, locale, motivo |
+| `tasselli.notifications.stale_catalogs` | Un'ultima istantanea valida del catalogo servita perché la sorgente ha fallito o è scaduta | |
+| `tasselli.notifications.start_check_warnings` | Un errore del controllo all'avvio in un locale diverso da quello predefinito | |
+| `tasselli.notifications.realtime.sent` | Avvisi inviati | |
+| `tasselli.notifications.realtime.failed` | Invii falliti o scaduti, mai ritentati | tipo di errore |
+| `tasselli.notifications.realtime.dropped` | Avvisi più vecchi di `RealtimeBacklog`, non inviati | |
+| `tasselli.notifications.realtime.unsent` | Avvisi presi in carico senza un canale registrato | |
+| `tasselli.notifications.mail.enqueued` | Mail accodate all'outbox | |
+| `tasselli.notifications.mail.skipped` | Destinatari senza indirizzo o con uno che l'outbox rifiuta | |
+| `tasselli.notifications.mail.leases_lost` | Espansioni che hanno perso il lease | |
+| `tasselli.notifications.mail.errors` | Passaggi di espansione che hanno lanciato e verranno ritentati | |
+| `tasselli.notifications.mail.failed` | Consegne finite in Failed | |
+| `tasselli.notifications.mail.recipient_caps` | Espansioni che hanno raggiunto `MaxGroupRecipients` | |
+| `tasselli.notifications.digest.sent` | Mail di digest accodate | |
+| `tasselli.notifications.digest.skipped` | Digest senza più nulla da inviare, o senza indirizzo | |
+| `tasselli.notifications.digest.errors` | Invii di digest che hanno lanciato e verranno ritentati | |
+| `tasselli.notifications.digest.failed` | Digest finiti in Failed | |
+| `tasselli.notifications.digest.roll_overs` | Agganci spostati al periodo successivo | `result=immediate` quando un elemento ha rinunciato al digest |
+| `tasselli.notifications.purged` | Righe eliminate dalla rimozione periodica | table |
+| `tasselli.notifications.security.failed` | Avvisi di sicurezza falliti o che hanno esaurito il loro budget | tipo, tipo di errore |
+| `tasselli.notifications.unsubscribes` | Richieste con un clic | esito: `Applied`, `Unchanged`, `Superseded`, `Refused` |
+| `tasselli.notifications.unsubscribe.refused_bodies` | POST rifiutate prima che il token venisse letto | |
+
+Imposta un avviso su ogni aumento di `mail.failed`, `digest.failed`,
+`mail.errors`, `digest.errors` e `security.failed`, e su `mail.leases_lost` se
+continua a salire. Poche disiscrizioni `Refused` sono normali, perché gli
+scanner inviano richieste all'URL; un salto dopo una rotazione delle chiavi
+significa che una chiave tolta firma ancora la posta nell'inbox.
+
+### Cifre di carico
+
+Le cifre qui sotto sono stime del progetto, marcate INFERRED, finché una prova
+di carico su PostgreSQL 16 non le misura. Un passaggio esegue tre query di
+presa in carico (realtime, posta e, quando un tipo non obbligatorio consente la
+posta, digest), quindi 1 000 database inattivi con un intervallo di 30 secondi
+sono circa 100 piccole query indicizzate al secondo per nodo. Ogni avviso
+costa una risoluzione del lettore e una query di conteggio per osservatore; il
+Kit attende da 0 a `spreadMs` (2 secondi per impostazione predefinita),
+raggruppa le letture e legge solo il conteggio a meno che la campanella sia
+aperta.
+
+| Misura | Stima | Soglia di superamento | Misurato |
+| --- | --- | --- | --- |
+| Conteggio dei non letti per un lettore tra 10 000 lettori | nessuna | p95 al massimo 50 ms | PLACEHOLDER: da compilare dalla prova di carico P22 |
+| 1 000 database inattivi con `IdleInterval` di 30 secondi | circa 100 query al secondo per nodo (INFERRED) | al massimo 200 query al secondo per nodo | PLACEHOLDER: da compilare dalla prova di carico P22 |
+| Un avviso a 10 000 osservatori | circa 5 000 letture al secondo (INFERRED) | le letture raggruppate del conteggio finiscono entro `spreadMs` più 3 secondi | PLACEHOLDER: da compilare dalla prova di carico P22 |
+
+Una cifra misurata sopra la sua soglia non è di per sé un difetto. Dimensiona il
+tuo database sul tuo volume: `Parallelism`, `IdleInterval` e `BatchSize` del
+dispatcher sono le leve, e il prodotto può mettere in cache brevemente la
+risposta del suo lettore.
