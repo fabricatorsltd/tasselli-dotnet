@@ -5,7 +5,6 @@ using System.Security.Claims;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Query;
-using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
 using Tasselli.Tenancy;
 

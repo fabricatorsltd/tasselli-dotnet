@@ -604,9 +604,9 @@ public sealed class NotificationWriterTests
         builder.Services.AddDbContextFactory<TenantStoreContext>(options =>
             options.UseSqlite("Data Source=:memory:")
         );
-        builder.Services.AddSingleton<
-            Tasselli.Application.Localization.ITranslationCatalogSource
-        >(new FakeCatalog());
+        builder.Services.AddSingleton<Tasselli.Application.Localization.ITranslationCatalogSource>(
+            new FakeCatalog()
+        );
         builder.Services.AddTasselliNotifications<TenantStoreContext>();
         using IHost host = builder.Build();
 
@@ -656,7 +656,9 @@ public sealed class NotificationWriterTests
         );
 
         Assert.Single(results, result => !result.Duplicate);
-        Assert.Single(results.Select(result => result.NotificationId).Distinct());
+        Assert.Single(
+            results.Select(result => result.NotificationId).Distinct()
+        );
         Assert.Equal(1, await fixture.CountAsync<NotificationRecord>());
     }
 

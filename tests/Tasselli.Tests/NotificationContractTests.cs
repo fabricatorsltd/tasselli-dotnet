@@ -545,18 +545,32 @@ public sealed class NotificationContractTests
             }.IsValid()
         );
         Assert.False(
-            new NotificationOptions { Locales = ["en"], DefaultLocale = "it" }.IsValid()
+            new NotificationOptions
+            {
+                Locales = ["en"],
+                DefaultLocale = "it",
+            }.IsValid()
         );
         Assert.False(
             new NotificationOptions
             {
-                Locales = [.. Enumerable.Range(0, 17).Select(index => "x" + (char)('a' + index))],
+                Locales =
+                [
+                    .. Enumerable
+                        .Range(0, 17)
+                        .Select(index => "x" + (char)('a' + index)),
+                ],
                 DefaultLocale = "xa",
             }.IsValid()
         );
-        Assert.False(new NotificationOptions { CatalogAuthority = " " }.IsValid());
+        Assert.False(
+            new NotificationOptions { CatalogAuthority = " " }.IsValid()
+        );
         Assert.True(
-            new NotificationOptions { CatalogCacheDuration = TimeSpan.Zero }.IsValid()
+            new NotificationOptions
+            {
+                CatalogCacheDuration = TimeSpan.Zero,
+            }.IsValid()
         );
         Assert.False(
             new NotificationOptions
@@ -574,11 +588,15 @@ public sealed class NotificationContractTests
     {
         Assert.Equal(
             Tasselli.Kernel.Common.ErrorType.NotFound,
-            new NotificationException(NotificationErrors.NotFound).ClientError!.Type
+            new NotificationException(NotificationErrors.NotFound)
+                .ClientError!
+                .Type
         );
         Assert.Equal(
             Tasselli.Kernel.Common.ErrorType.Conflict,
-            new NotificationException(NotificationErrors.Mandatory).ClientError!.Type
+            new NotificationException(NotificationErrors.Mandatory)
+                .ClientError!
+                .Type
         );
         Assert.Equal(
             Tasselli.Kernel.Common.ErrorType.Failure,
@@ -590,7 +608,9 @@ public sealed class NotificationContractTests
         Assert.Equal(
             7,
             Assert
-                .IsType<Tasselli.Kernel.Common.RetryAfterError>(limit.ClientError)
+                .IsType<Tasselli.Kernel.Common.RetryAfterError>(
+                    limit.ClientError
+                )
                 .RetryAfterSeconds
         );
         Assert.Null(

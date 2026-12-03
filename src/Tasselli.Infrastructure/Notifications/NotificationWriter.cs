@@ -5,7 +5,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Notifications;
 using Tasselli.Application.Security.ActionLimits;
-using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Kernel.Common;
 using Tasselli.Tenancy;
 
