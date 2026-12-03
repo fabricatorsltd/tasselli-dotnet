@@ -114,7 +114,17 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(
             new HostApplicationBuilderSettings()
         );
-        IServiceCollection services = builder.Services;
+        AddServices(builder.Services, configure, limiter);
+        return builder.Build();
+    }
+
+    // The fixture's store, ports and types, for hosts the tests build.
+    public void AddServices(
+        IServiceCollection services,
+        Action<NotificationOptions>? configure = null,
+        bool limiter = false
+    )
+    {
         services.AddLogging();
         services.AddSingleton(Router);
         services.AddSingleton<TimeProvider>(Clock);
@@ -162,7 +172,6 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             options.DefaultLocale = "en";
             configure?.Invoke(options);
         });
-        return builder.Build();
     }
 
     public DbContext Open(short index) => _openers[index]();
@@ -482,6 +491,8 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
         public HashSet<string>? VisibleTypes { get; set; }
 
+        public List<InboxScopeChoice> Scopes { get; } = [];
+
         public int ReaderCalls { get; private set; }
 
         public ValueTask<InboxReader?> ResolveReaderAsync(
@@ -554,7 +565,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         public ValueTask<IReadOnlyList<InboxScopeChoice>> ScopesAsync(
             ClaimsPrincipal principal,
             CancellationToken cancellationToken
-        ) => ValueTask.FromResult<IReadOnlyList<InboxScopeChoice>>([]);
+        ) => ValueTask.FromResult<IReadOnlyList<InboxScopeChoice>>(Scopes);
 
         public ClaimsPrincipal Reader(
             string name,

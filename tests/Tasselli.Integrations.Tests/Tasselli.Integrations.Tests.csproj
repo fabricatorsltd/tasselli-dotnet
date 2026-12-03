@@ -26,6 +26,7 @@
     <ProjectReference Include="../../src/Tasselli.OpenApi/Tasselli.OpenApi.csproj" />
     <ProjectReference Include="../../src/Tasselli.Realtime.SignalR/Tasselli.Realtime.SignalR.csproj" />
     <ProjectReference Include="../../src/Tasselli.Tenancy.EntityFrameworkCore/Tasselli.Tenancy.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Notifications.AspNetCore/Tasselli.Notifications.AspNetCore.csproj" />
 
     <ProjectReference
       Include="../../samples/Tasselli.DeveloperMcp/Tasselli.DeveloperMcp.csproj"

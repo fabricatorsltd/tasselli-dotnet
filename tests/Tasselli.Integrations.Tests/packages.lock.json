@@ -664,6 +664,13 @@
       "tasselli.mcp.contracts": {
         "type": "Project"
       },
+      "tasselli.notifications.aspnetcore": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Application": "[0.31.0, )",
+          "Tasselli.Kernel.AspNetCore": "[0.31.0, )"
+        }
+      },
       "tasselli.observability": {
         "type": "Project",
         "dependencies": {
