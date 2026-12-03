@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Notifications;
 using Tasselli.Tenancy;
@@ -162,10 +163,12 @@ internal sealed class EfNotificationUnsubscriber(
                     ? NotificationUnsubscribeOutcome.Unchanged
                     : NotificationUnsubscribeOutcome.Superseded;
             }
-            context
-                .Set<NotificationPreferenceRecord>()
-                .Add(
-                    new()
+            try
+            {
+                return await InsertHeldAsync(
+                    context,
+                    target.Id,
+                    new NotificationPreferenceRecord
                     {
                         SubjectKey = key,
                         Scope = scope,
@@ -173,12 +176,9 @@ internal sealed class EfNotificationUnsubscriber(
                         Channel = InboxChannel.Mail,
                         Setting = InboxSetting.Off,
                         UpdatedUtcTicks = now,
-                    }
+                    },
+                    cancellationToken
                 );
-            try
-            {
-                await context.SaveChangesAsync(cancellationToken);
-                return NotificationUnsubscribeOutcome.Applied;
             }
             catch (DbUpdateException) when (attempt == 0)
             {
@@ -233,10 +233,12 @@ internal sealed class EfNotificationUnsubscriber(
                     ? NotificationUnsubscribeOutcome.Superseded
                     : NotificationUnsubscribeOutcome.Unchanged;
             }
-            context
-                .Set<NotificationDigestSettingRecord>()
-                .Add(
-                    new()
+            try
+            {
+                return await InsertHeldAsync(
+                    context,
+                    target.Id,
+                    new NotificationDigestSettingRecord
                     {
                         SubjectKey = key,
                         Scope = scope,
@@ -245,12 +247,9 @@ internal sealed class EfNotificationUnsubscriber(
                         Weekday = InboxDigestSettings.Default.Weekday,
                         EnabledChangedUtcTicks = now,
                         UpdatedUtcTicks = now,
-                    }
+                    },
+                    cancellationToken
                 );
-            try
-            {
-                await context.SaveChangesAsync(cancellationToken);
-                return NotificationUnsubscribeOutcome.Applied;
             }
             catch (DbUpdateException) when (attempt == 0)
             {
@@ -258,4 +257,46 @@ internal sealed class EfNotificationUnsubscriber(
             }
         }
     }
+
+    // Inserts the row in a transaction that first holds the target row with
+    // a guarded update, and only while it exists. Subject erasure deletes the
+    // targets before the preferences and digest settings, so a row inserted
+    // here is either seen by those deletes or never written. Refused when
+    // the target is gone (purged or erased).
+    private static async Task<NotificationUnsubscribeOutcome> InsertHeldAsync(
+        DbContext context,
+        Guid target,
+        object row,
+        CancellationToken cancellationToken
+    ) =>
+        await context
+            .Database.CreateExecutionStrategy()
+            .ExecuteAsync(async () =>
+            {
+                context.ChangeTracker.Clear();
+                await using IDbContextTransaction transaction =
+                    await context.Database.BeginTransactionAsync(
+                        cancellationToken
+                    );
+                int held = await context
+                    .Set<NotificationUnsubscribeTargetRecord>()
+                    .Where(item => item.Id == target)
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update.SetProperty(
+                                item => item.ExpiresUtcTicks,
+                                item => item.ExpiresUtcTicks
+                            ),
+                        cancellationToken
+                    );
+                if (held == 0)
+                {
+                    await transaction.RollbackAsync(cancellationToken);
+                    return NotificationUnsubscribeOutcome.Refused;
+                }
+                context.Add(row);
+                await context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return NotificationUnsubscribeOutcome.Applied;
+            });
 }

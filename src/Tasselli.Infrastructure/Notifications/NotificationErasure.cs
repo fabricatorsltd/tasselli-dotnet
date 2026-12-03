@@ -511,6 +511,17 @@ internal sealed class EfNotificationErasure(
         CancellationToken cancellationToken
     )
     {
+        // Unsubscribe targets first: a one-click unsubscribe inserts a
+        // preference or digest setting only while it holds its target row,
+        // so once the targets are gone none can be written after the
+        // deletes below.
+        counts.Deleted += await DeleteAsync(
+            context
+                .Set<NotificationUnsubscribeTargetRecord>()
+                .Where(row => row.SubjectKey == key),
+            probe,
+            cancellationToken
+        );
         counts.Deleted += await DeleteAsync(
             context
                 .Set<NotificationRecipientRecord>()
@@ -556,13 +567,6 @@ internal sealed class EfNotificationErasure(
         counts.Deleted += await DeleteAsync(
             context
                 .Set<NotificationDigestSettingRecord>()
-                .Where(row => row.SubjectKey == key),
-            probe,
-            cancellationToken
-        );
-        counts.Deleted += await DeleteAsync(
-            context
-                .Set<NotificationUnsubscribeTargetRecord>()
                 .Where(row => row.SubjectKey == key),
             probe,
             cancellationToken
