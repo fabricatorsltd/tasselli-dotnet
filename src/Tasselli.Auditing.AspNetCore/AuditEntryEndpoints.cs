@@ -41,9 +41,10 @@ public sealed class AuditEntryRouteOptions
     /// <summary>
     /// Required: applies the fresh step-up of the reveal routes, for example
     /// routes => routes.RequireTasselliAssurance(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(5), allowElevation: true).
-    /// Every assurance requirement it leaves on a reveal endpoint must be at
-    /// least MultiFactor within RevealMaximumAge, checked at mapping and on
-    /// every request.
+    /// Every assurance requirement it declares on a reveal endpoint must be at
+    /// least MultiFactor within RevealMaximumAge, checked at mapping, and each
+    /// request checks that the assurance wrapper enforced such a requirement
+    /// (IAssuranceVerifiedFeature).
     /// </summary>
     public Action<IEndpointConventionBuilder>? RequireStepUp { get; set; }
 
@@ -168,17 +169,17 @@ public static class AuditEntryEndpoints
         reveals.RequireTasselliPermission(options.RevealPermission);
         reveals.RequireRateLimiting(options.RevealRateLimitPolicy);
         options.RequireStepUp(reveals);
-        // Repeated per request: a convention added after mapping cannot
-        // lower the floor.
+        // Per request, on what the assurance wrapper enforced rather than on
+        // what the endpoint declares: a convention added after mapping, or a
+        // requirement type nothing enforces, cannot lower the floor.
         reveals.AddEndpointFilter(
             (context, next) =>
-                MeetsFloor(
-                    context.HttpContext.GetEndpoint()?.Metadata ?? [],
-                    options.RevealMaximumAge
-                )
+                context.HttpContext.Features.Get<IAssuranceVerifiedFeature>()
+                    is { } verified
+                && MeetsFloor([verified.Requirement], options.RevealMaximumAge)
                     ? next(context)
                     : throw new InvalidOperationException(
-                        "The reveal routes require a MultiFactor step-up within RevealMaximumAge."
+                        "The reveal routes require an enforced MultiFactor step-up within RevealMaximumAge."
                     )
         );
         reveals.MapGet("/reveal", (HttpContext http, string partition) =>
@@ -506,7 +507,7 @@ public static class AuditEntryEndpoints
         WriteValue(writer, "new", field.New);
         if (field.Format is { } format)
         {
-            writer.WriteString("format", AuditPayload.FormatName(format));
+            writer.WriteString("format", FormatName(format));
         }
         if (field.ReferenceType is { } reference)
         {
@@ -728,22 +729,41 @@ public static class AuditEntryEndpoints
     private static bool MeetsFloor(
         IEnumerable<object> metadata,
         TimeSpan maximumAge
-    )
-    {
-        AssuranceRequirement[] requirements =
-        [
-            .. metadata
-                .OfType<IAssuranceRequirementMetadata>()
-                .Select(item => item.Requirement)
-                .OfType<AssuranceRequirement>(),
-        ];
-        return requirements.Length > 0
-            && requirements.All(requirement =>
-                Rank(requirement.Level)
-                    >= Rank(AuthenticationAssurance.MultiFactor)
-                && requirement.MaximumAge <= maximumAge
-            );
-    }
+    ) =>
+        MeetsFloor(
+            [
+                .. metadata
+                    .OfType<IAssuranceRequirementMetadata>()
+                    .Select(item => item.Requirement)
+                    .OfType<AssuranceRequirement>(),
+            ],
+            maximumAge
+        );
+
+    private static bool MeetsFloor(
+        AssuranceRequirement[] requirements,
+        TimeSpan maximumAge
+    ) =>
+        requirements.Length > 0
+        && requirements.All(requirement =>
+            Rank(requirement.Level) >= Rank(AuthenticationAssurance.MultiFactor)
+            && requirement.MaximumAge <= maximumAge
+        );
+
+    // The payload's frozen wire names (AuditPayload); never the member names.
+    private static string FormatName(AuditValueFormat format) =>
+        format switch
+        {
+            AuditValueFormat.Text => "text",
+            AuditValueFormat.Number => "number",
+            AuditValueFormat.Decimal => "decimal",
+            AuditValueFormat.Boolean => "boolean",
+            AuditValueFormat.Date => "date",
+            AuditValueFormat.DateTime => "datetime",
+            AuditValueFormat.Enum => "enum",
+            AuditValueFormat.Reference => "reference",
+            _ => throw new AuditException(AuditErrorCodes.InvalidValue),
+        };
 
     // The order of TasselliAssurance's fold.
     private static int Rank(AuthenticationAssurance level) =>
