@@ -343,7 +343,10 @@ public sealed class AuditRetention : IDisposable
             );
             if (!resumed.IsValid)
             {
-                return Refused(chainId, "the retirement to resume does not verify");
+                return Refused(
+                    chainId,
+                    "the retirement to resume does not verify"
+                );
             }
             // A run that stopped before anchoring left no receipt.
             if (origin.ExternalReceipt is null)

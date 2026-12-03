@@ -22,22 +22,37 @@ public sealed class AuditTool031Tests : IDisposable
     [Tool031Fact]
     public async Task A031ToolIgnoresTheOriginOfARetiredBundle()
     {
-        await using AuditRetentionFixture f = await AuditRetentionTests.RetiredAsync(
-            start: DateTimeOffset.UtcNow - TimeSpan.FromDays(400)
-        );
+        await using AuditRetentionFixture f =
+            await AuditRetentionTests.RetiredAsync(
+                start: DateTimeOffset.UtcNow - TimeSpan.FromDays(400)
+            );
         Assert.NotNull(await f.SignHeadAsync());
-        string keys = Write("keys.json", JsonSerializer.Serialize(f.Signer.PublicKeys, Web));
+        string keys = Write(
+            "keys.json",
+            JsonSerializer.Serialize(f.Signer.PublicKeys, Web)
+        );
         string bundle = Write("retired.jsonl", await f.ExportAsync());
 
-        (int code, string output) = await RunAsync("verify", bundle, "--keys", keys, "--json");
+        (int code, string output) = await RunAsync(
+            "verify",
+            bundle,
+            "--keys",
+            keys,
+            "--json"
+        );
 
         // The 0.31 tool reads fromSequence 8 and trusts the checkpoint at 7
         // as the start of a partial export: it says valid without checking
         // the retirement, its signature or its time.
         Assert.Equal(0, code);
         using var report = JsonDocument.Parse(output);
-        Assert.Equal("valid", report.RootElement.GetProperty("status").GetString());
-        Assert.False(report.RootElement.TryGetProperty("retiredThrough", out _));
+        Assert.Equal(
+            "valid",
+            report.RootElement.GetProperty("status").GetString()
+        );
+        Assert.False(
+            report.RootElement.TryGetProperty("retiredThrough", out _)
+        );
     }
 
     [Tool031Fact]
@@ -49,17 +64,30 @@ public sealed class AuditTool031Tests : IDisposable
         await f.InitializeAsync();
         await f.WriteAndSealAsync(7);
         f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
-        (Tasselli.Application.Auditing.AuditRetirement? retired, _) = await f.RetireAsync();
+        (Tasselli.Application.Auditing.AuditRetirement? retired, _) =
+            await f.RetireAsync();
         Assert.Equal(7, retired!.ThroughSequence);
-        string keys = Write("keys.json", JsonSerializer.Serialize(f.Signer.PublicKeys, Web));
+        string keys = Write(
+            "keys.json",
+            JsonSerializer.Serialize(f.Signer.PublicKeys, Web)
+        );
         string bundle = Write("fully-retired.jsonl", await f.ExportAsync());
 
-        (int code, string output) = await RunAsync("verify", bundle, "--keys", keys, "--json");
+        (int code, string output) = await RunAsync(
+            "verify",
+            bundle,
+            "--keys",
+            keys,
+            "--json"
+        );
 
         // No entries: a 0.31 tool never calls it valid.
         Assert.Equal(1, code);
         using var report = JsonDocument.Parse(output);
-        Assert.NotEqual("valid", report.RootElement.GetProperty("status").GetString());
+        Assert.NotEqual(
+            "valid",
+            report.RootElement.GetProperty("status").GetString()
+        );
     }
 
     private string Write(string name, string content)
@@ -69,7 +97,9 @@ public sealed class AuditTool031Tests : IDisposable
         return path;
     }
 
-    private static async Task<(int Code, string Output)> RunAsync(params string[] args)
+    private static async Task<(int Code, string Output)> RunAsync(
+        params string[] args
+    )
     {
         var start = new ProcessStartInfo(
             Environment.GetEnvironmentVariable(Tool031FactAttribute.Variable)!
@@ -82,10 +112,16 @@ public sealed class AuditTool031Tests : IDisposable
         {
             start.ArgumentList.Add(arg);
         }
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var timeout = new CancellationTokenSource(
+            TimeSpan.FromSeconds(60)
+        );
         using Process process = Process.Start(start)!;
-        Task<string> output = process.StandardOutput.ReadToEndAsync(timeout.Token);
-        Task<string> error = process.StandardError.ReadToEndAsync(timeout.Token);
+        Task<string> output = process.StandardOutput.ReadToEndAsync(
+            timeout.Token
+        );
+        Task<string> error = process.StandardError.ReadToEndAsync(
+            timeout.Token
+        );
         await process.WaitForExitAsync(timeout.Token);
         return (process.ExitCode, await output + await error);
     }
@@ -101,9 +137,14 @@ internal sealed class Tool031FactAttribute : FactAttribute
 
     public Tool031FactAttribute()
     {
-        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(Variable)))
+        if (
+            string.IsNullOrWhiteSpace(
+                Environment.GetEnvironmentVariable(Variable)
+            )
+        )
         {
-            Skip = "Set " + Variable + " to a tasselli-audit 0.31.0 executable.";
+            Skip =
+                "Set " + Variable + " to a tasselli-audit 0.31.0 executable.";
         }
     }
 }

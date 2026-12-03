@@ -248,7 +248,8 @@ public sealed class AuditRetentionTests
 
         await using RetentionContext db = f.CreateDbContext();
         Assert.True(
-            await db.Set<AuditPendingRecord>().AnyAsync(row => row.EntryId == unsealed)
+            await db.Set<AuditPendingRecord>()
+                .AnyAsync(row => row.EntryId == unsealed)
         );
         Assert.True(
             await db.Set<AuditEntryRecord>().AnyAsync(row => row.Id == unsealed)
@@ -262,10 +263,12 @@ public sealed class AuditRetentionTests
         await using var f = new AuditRetentionFixture();
         await f.InitializeAsync();
         await f.WriteAndSealAsync(4);
-        AuditCheckpoint checkpoint = (await f.Source.LastCheckpointAsync(
-            AuditRetentionFixture.Chain,
-            default
-        ))!;
+        AuditCheckpoint checkpoint = (
+            await f.Source.LastCheckpointAsync(
+                AuditRetentionFixture.Chain,
+                default
+            )
+        )!;
         await using (RetentionContext db = f.CreateDbContext())
         {
             db.Add(
@@ -292,9 +295,8 @@ public sealed class AuditRetentionTests
         Assert.Null(retired);
         Assert.True(refused);
         Assert.Equal(4, await f.CountAsync<AuditEntryRecord>());
-        Assert.Contains(
-            (await f.VerifyAsync()).Issues,
-            issue => issue.Kind == AuditVerificationIssueKind.RetirementInvalid
+        Assert.Contains((await f.VerifyAsync()).Issues, issue =>
+            issue.Kind == AuditVerificationIssueKind.RetirementInvalid
         );
     }
 

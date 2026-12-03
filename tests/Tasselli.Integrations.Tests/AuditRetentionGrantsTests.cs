@@ -41,7 +41,9 @@ public sealed class AuditRetentionGrantsTests
             "audit_sealer_" + suffix,
             "audit_retention_" + suffix,
         ];
-        await using (GrantsContext context = new RoleFactory(owner).CreateDbContext())
+        await using (
+            GrantsContext context = new RoleFactory(owner).CreateDbContext()
+        )
         {
             await context.Database.EnsureCreatedAsync();
         }
@@ -68,13 +70,21 @@ public sealed class AuditRetentionGrantsTests
             await cleanup.OpenAsync();
             await using NpgsqlCommand drop = cleanup.CreateCommand();
             drop.CommandText =
-                "DROP DATABASE IF EXISTS \"" + database + "\" WITH (FORCE); "
-                + string.Join(" ", roles.Select(role => "DROP ROLE IF EXISTS " + role + ";"));
+                "DROP DATABASE IF EXISTS \""
+                + database
+                + "\" WITH (FORCE); "
+                + string.Join(
+                    " ",
+                    roles.Select(role => "DROP ROLE IF EXISTS " + role + ";")
+                );
             await drop.ExecuteNonQueryAsync();
         }
     }
 
-    private static async Task RetireUnderRolesAsync(string owner, string[] roles)
+    private static async Task RetireUnderRolesAsync(
+        string owner,
+        string[] roles
+    )
     {
         RoleFactory As(string role) =>
             new(
@@ -97,7 +107,9 @@ public sealed class AuditRetentionGrantsTests
         {
             Keys = [new("r1", AuditFixture.Pem())],
         };
-        using var retentionKeys = new PemAuditCheckpointSigner(retentionSigning);
+        using var retentionKeys = new PemAuditCheckpointSigner(
+            retentionSigning
+        );
         const string chain = "Records:default";
         var records = new AuditChainSealer(
             new AuditSealerSettings
@@ -122,7 +134,10 @@ public sealed class AuditRetentionGrantsTests
                     Stream = AuditStream.Records,
                     Action = AuditAction.Created,
                     EntityType = "batch",
-                    EntityKey = "[\"b-" + index.ToString(CultureInfo.InvariantCulture) + "\"]",
+                    EntityKey =
+                        "[\"b-"
+                        + index.ToString(CultureInfo.InvariantCulture)
+                        + "\"]",
                     PerformedByKey = "staff-1",
                     ActorKind = AuditActorKind.User,
                     TransactionId = Guid.NewGuid(),
@@ -200,7 +215,9 @@ public sealed class AuditRetentionGrantsTests
         Assert.Equal(1, result.ChainsRetired);
         Assert.Equal(0, result.ChainsRefused);
         var appSource = new EfRecordsChainSource<GrantsContext>(app);
-        AuditRetirement origin = (await appSource.ReadOriginAsync(chain, default))!;
+        AuditRetirement origin = (
+            await appSource.ReadOriginAsync(chain, default)
+        )!;
         Assert.Equal(4, origin.ThroughSequence);
         AuditVerificationReport report = await new AuditChainVerifier(
             [],
@@ -212,10 +229,11 @@ public sealed class AuditRetentionGrantsTests
             new AuditVerificationOptions
             {
                 RetentionKeys = retentionKeys.PublicKeys,
-                MinimumRetention = System.Collections.Immutable.ImmutableDictionary<string, TimeSpan>.Empty.Add(
-                    "",
-                    AuditRetentionFixture.Year
-                ),
+                MinimumRetention =
+                    System.Collections.Immutable.ImmutableDictionary<
+                        string,
+                        TimeSpan
+                    >.Empty.Add("", AuditRetentionFixture.Year),
                 AccessSource = new EfAccessChainSource<GrantsContext>(app),
             }
         );
@@ -307,7 +325,10 @@ public sealed class AuditRetentionGrantsTests
             "PostgreSQL. Quote the column names",
             StringComparison.Ordinal
         );
-        Assert.True(section >= 0, "The PostgreSQL grants paragraph is missing.");
+        Assert.True(
+            section >= 0,
+            "The PostgreSQL grants paragraph is missing."
+        );
         int start = text.IndexOf("```sql\n", section, StringComparison.Ordinal);
         int end = text.IndexOf("\n```", start + 7, StringComparison.Ordinal);
         return text[(start + 7)..end];
@@ -337,7 +358,9 @@ internal sealed class GrantsContext(DbContextOptions<GrantsContext> options)
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.ApplyConfiguration(new AuthenticationAuditConfiguration("security"));
+        modelBuilder.ApplyConfiguration(
+            new AuthenticationAuditConfiguration("security")
+        );
         modelBuilder.ApplyTasselliAccessChainTables("security");
         modelBuilder.ApplyConfiguration(
             new AuthenticationAuditInspectionConfiguration("security")
