@@ -1037,6 +1037,45 @@ public static class AccessChainRegistration
     }
 
     /// <summary>
+    /// For an audit retention host: registers only the access stream's
+    /// source (reads, including the seal of an Audit.Retired event) and the
+    /// inspection recorder, with no sealing target, maintenance or checkpoint
+    /// signer. The access chain is sealed by the sealer host
+    /// (AddTasselliAccessChain there). Contexts come from the registered
+    /// IDbContextFactory of TContext, which connects as the identity
+    /// database's application principal, never the sealer principal.
+    /// </summary>
+    public static IServiceCollection AddTasselliAccessChainRecorder<TContext>(
+        this IServiceCollection services,
+        Action<AccessChainOptions>? configure = null
+    )
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services
+            .AddOptions<AccessChainOptions>()
+            .Configure(configure ?? (_ => { }))
+            .Validate(
+                options => options.IsValid(),
+                "Invalid access chain configuration."
+            )
+            .Validate<IDbContextFactory<TContext>>(
+                (_, factory) => ChainTablesMapped(factory),
+                "Apply ApplyTasselliAccessChainTables (with AuthenticationAuditConfiguration) to the context."
+            )
+            .ValidateOnStart();
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IAuditChainSource,
+                EfAccessChainSource<TContext>
+            >()
+        );
+        services.AddTasselliAuditInspectionRecorder<TContext>();
+        return services;
+    }
+
+    /// <summary>
     /// Records every audit export and verification as an authentication_audit
     /// event (Audit.Exported, Audit.Verified) through TContext, with the
     /// inspected chain, range and format when TContext applies

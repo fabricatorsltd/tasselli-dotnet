@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage;
 using Tasselli.Application.Auditing;
 
@@ -11,7 +12,9 @@ namespace Tasselli.Auditing.EntityFrameworkCore;
 /// nodes can share the tables; contexts come from the given factory, which
 /// for the sealer should connect as the sealer database principal.
 /// </summary>
-public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
+public sealed class EfRecordsChainSource<TContext>
+    : IAuditChainSource,
+        IAuditRetirementMapping
     where TContext : DbContext
 {
     private const int PageSize = 500;
@@ -521,7 +524,7 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
     )
     {
         await using DbContext context = await _open(cancellationToken);
-        if (!MapsRetirements(context))
+        if (MapsRetirements(context.Model) != true)
         {
             return null;
         }
@@ -547,6 +550,15 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
                 seal => seal.ChainId == chainId && seal.Sequence <= toSequence,
                 cancellationToken
             );
+    }
+
+    // Null when the context maps no audit tables.
+    async Task<bool?> IAuditRetirementMapping.MapsRetirementsAsync(
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        return MapsRetirements(context.Model);
     }
 
     // Pending chains oldest first, without the excluded ones: foreign and
@@ -684,13 +696,10 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
                 ) == 1;
     }
 
-    internal async Task<bool> MapsRetirementsAsync(
-        CancellationToken cancellationToken
-    )
-    {
-        await using DbContext context = await _open(cancellationToken);
-        return MapsRetirements(context);
-    }
+    internal static bool? MapsRetirements(IModel model) =>
+        model.FindEntityType(typeof(AuditPendingRecord)) is null
+            ? null
+            : model.FindEntityType(typeof(AuditRetirementRecord)) is not null;
 
     // Chains with at least one seal, by chain id after the given one.
     internal async Task<IReadOnlyList<string>> ListSealedChainsAsync(
@@ -894,9 +903,6 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
         }
     }
 
-    private static bool MapsRetirements(DbContext context) =>
-        context.Model.FindEntityType(typeof(AuditRetirementRecord)) is not null;
-
     private static async Task<AuditChainHead?> ReadHeadAsync(
         DbContext context,
         string chainId,
@@ -919,4 +925,11 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
                 head.Version
             );
     }
+}
+
+// Whether a source's contexts map audit_retirements; null when they map no
+// audit tables.
+internal interface IAuditRetirementMapping
+{
+    Task<bool?> MapsRetirementsAsync(CancellationToken cancellationToken);
 }

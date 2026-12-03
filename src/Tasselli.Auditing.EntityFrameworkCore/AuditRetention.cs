@@ -62,6 +62,27 @@ public sealed class AuditRetentionOptions
             StringComparer.Ordinal
         );
 
+    /// <summary>
+    /// True when no retention key shares a key id or a public key with the
+    /// given checkpoint keys: a key never signs both.
+    /// </summary>
+    public bool IsSeparateFrom(IEnumerable<AuditPublicKey> checkpointKeys)
+    {
+        ArgumentNullException.ThrowIfNull(checkpointKeys);
+        if (!PemAuditCheckpointSigner.IsValid(Signing))
+        {
+            return false;
+        }
+        AuditPublicKey[] known = [.. checkpointKeys];
+        using var keys = new PemAuditCheckpointSigner(Signing);
+        return !keys.PublicKeys.Any(retention =>
+            known.Any(checkpoint =>
+                checkpoint.KeyId == retention.KeyId
+                || checkpoint.PublicKey == retention.PublicKey
+            )
+        );
+    }
+
     public bool IsValid() =>
         PemAuditCheckpointSigner.IsValid(Signing)
         && Classes is { Count: > 0 }
@@ -79,6 +100,7 @@ public sealed class AuditRetentionOptions
             && item.Value <= retention
         )
         && !CheckpointKeys.IsDefault
+        && IsSeparateFrom(CheckpointKeys)
         && AttestationTimeout >= TimeSpan.FromSeconds(1)
         && AttestationPollInterval >= TimeSpan.FromMilliseconds(10)
         && AttestationPollInterval <= AttestationTimeout
@@ -179,6 +201,13 @@ public sealed class AuditRetention : IDisposable
                 .CheckpointKeys.Concat(keys?.Keys ?? [])
                 .DistinctBy(key => key.KeyId, StringComparer.Ordinal),
         ];
+        if (!_options.IsSeparateFrom(_checkpointKeys))
+        {
+            throw new ArgumentException(
+                "A retention key shares its key id or public key with a checkpoint key.",
+                nameof(options)
+            );
+        }
         _retentionKeys =
         [
             .. _signer
@@ -305,7 +334,12 @@ public sealed class AuditRetention : IDisposable
     )
         where TContext : DbContext
     {
-        if (!await source.MapsRetirementsAsync(cancellationToken))
+        if (
+            await ((IAuditRetirementMapping)source).MapsRetirementsAsync(
+                cancellationToken
+            )
+            != true
+        )
         {
             throw new InvalidOperationException(
                 "Retention needs audit_retirements: apply ApplyTasselliAuditRetirements to the context."
@@ -721,28 +755,42 @@ internal sealed class AuditRetentionService(
     }
 }
 
-// Retention records Audit.Retired and waits for the access sealer to seal
-// it: without the access chain (its source, recorder and sealing target)
-// every run would time out, so the host does not start.
+// The retention host holds neither the checkpoint signing key nor a sealer
+// (AT 8.2): with both it could sign checkpoints that make a shortened chain
+// look whole. It needs only the access chain's source and recorder, to record
+// Audit.Retired and read the seal another host writes.
 internal sealed class AuditRetentionStartCheck(IServiceProvider services)
     : IHostedLifecycleService
 {
     public Task StartingAsync(CancellationToken cancellationToken)
     {
+        IServiceProviderIsService registered =
+            services.GetRequiredService<IServiceProviderIsService>();
+        if (
+            registered.IsService(typeof(IAuditCheckpointSigner))
+            || registered.IsService(typeof(AuditSealingTarget))
+            || registered.IsService(typeof(AuditSealer))
+            || registered.IsService(typeof(AuditTenantSealer))
+        )
+        {
+            throw new InvalidOperationException(
+                "AddTasselliAuditRetention runs on a host without a checkpoint signer or sealer: remove AddTasselliAuditSealer, AddTasselliAuditTenantSealer and AddTasselliAccessChain, and call AddTasselliAccessChainRecorder."
+            );
+        }
         if (
             !services
                 .GetServices<IAuditChainSource>()
                 .Any(source => source.Stream == AuditStream.Access)
             || !services.GetServices<IAuditInspectionRecorder>().Any()
-            || !services
-                .GetServices<AuditSealingTarget>()
-                .Any(target => target.Source.Stream == AuditStream.Access)
         )
         {
             throw new InvalidOperationException(
-                "AddTasselliAuditRetention needs the access chain and its sealer: call AddTasselliAccessChain."
+                "AddTasselliAuditRetention needs the access chain source and recorder: call AddTasselliAccessChainRecorder."
             );
         }
+        // Builds the service now, so a retention key shared with a
+        // checkpoint key stops the host.
+        services.GetRequiredService<AuditRetention>();
         return Task.CompletedTask;
     }
 
@@ -760,4 +808,82 @@ internal sealed class AuditRetentionStartCheck(IServiceProvider services)
 
     public Task StoppedAsync(CancellationToken cancellationToken) =>
         Task.CompletedTask;
+}
+
+// Warns at start when retention keys are configured but the audit context
+// does not map audit_retirements: retired chains would not verify there.
+internal sealed class AuditRetirementMappingCheck(
+    IServiceProvider services,
+    ILogger<AuditRetirementMappingCheck> logger
+) : IHostedLifecycleService
+{
+    public async Task StartingAsync(CancellationToken cancellationToken)
+    {
+        bool retention =
+            services
+                .GetRequiredService<IServiceProviderIsService>()
+                .IsService(typeof(AuditRetention))
+            || services.GetService<AuditVerificationKeys>()
+                is { RetentionKeys.IsEmpty: false };
+        if (retention && await MapsAsync(cancellationToken) == false)
+        {
+            logger.LogWarning(
+                "Audit retention keys are configured but the audit context does not map audit_retirements; apply ApplyTasselliAuditRetirements or retired chains will not verify."
+            );
+        }
+    }
+
+    public Task StartAsync(CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+
+    public Task StartedAsync(CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+
+    public Task StopAsync(CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+
+    public Task StoppingAsync(CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+
+    public Task StoppedAsync(CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+
+    // Null when no context that maps the audit tables is reachable.
+    private async Task<bool?> MapsAsync(CancellationToken cancellationToken)
+    {
+        foreach (
+            IAuditRetirementMapping source in services
+                .GetServices<IAuditChainSource>()
+                .OfType<IAuditRetirementMapping>()
+        )
+        {
+            try
+            {
+                if (await source.MapsRetirementsAsync(cancellationToken) is { } maps)
+                {
+                    return maps;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // No context factory: contexts come from the router.
+            }
+        }
+        if (services.GetService<ITenantDatabaseRouter>() is not { } router)
+        {
+            return null;
+        }
+        await foreach (
+            TenantDatabase database in router.AllAsync(cancellationToken)
+        )
+        {
+            await using DbContext context = await router.OpenAsync(
+                database,
+                TenantDatabaseAccess.Application,
+                cancellationToken
+            );
+            return EfRecordsChainSource<DbContext>.MapsRetirements(context.Model);
+        }
+        return null;
+    }
 }

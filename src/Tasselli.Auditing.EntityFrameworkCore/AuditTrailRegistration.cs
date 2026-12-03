@@ -391,6 +391,12 @@ public static class AuditTrailRegistration
             provider.GetRequiredService<IAuditChainSources>()
         ));
         services.TryAddSingleton<AuditChainVerifier>();
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IHostedService,
+                AuditRetirementMappingCheck
+            >()
+        );
         return services;
     }
 
@@ -477,9 +483,11 @@ public static class AuditRetentionRegistration
     /// checkpoints with the Retention role of the tenant database router,
     /// and the optional hosted pass (PassInterval). The host refuses to
     /// start without a retention database principal, without a valid
-    /// retention key, or without the access chain (AddTasselliAccessChain),
-    /// whose Audit.Retired seal attests the retirement time. The retention
-    /// keys verify retirements only and are never a checkpoint signer.
+    /// retention key, without the access chain source and recorder
+    /// (AddTasselliAccessChainRecorder), or with a checkpoint signer or any
+    /// sealer in the same container: the retention host never holds the
+    /// checkpoint key. A retention key that shares a key id or public key
+    /// with a known checkpoint key is refused.
     /// </summary>
     public static IServiceCollection AddTasselliAuditRetention(
         this IServiceCollection services,
@@ -517,6 +525,12 @@ public static class AuditRetentionRegistration
             ServiceDescriptor.Singleton<
                 IHostedService,
                 AuditRetentionStartCheck
+            >()
+        );
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IHostedService,
+                AuditRetirementMappingCheck
             >()
         );
         services.TryAddEnumerable(
