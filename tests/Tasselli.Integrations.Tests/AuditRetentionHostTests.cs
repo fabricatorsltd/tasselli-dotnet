@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Tasselli.Application.Auditing;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
@@ -106,6 +107,77 @@ public sealed class AuditRetentionHostTests
             Keys = [new("r1", pem)],
         };
         Assert.False(options.IsValid());
+    }
+
+    [Theory]
+    [InlineData("s12.c-acme")]
+    [InlineData("s12.c-acme.r2")]
+    [InlineData("s0.c-x_1.a-b_c")]
+    [InlineData("s12.c-acme.r2.x")]
+    [InlineData("s12.c-acme.2r")]
+    [InlineData("s12.c-")]
+    [InlineData("s12.t1")]
+    [InlineData("s012.c-acme.r2")]
+    [InlineData("s99999.c-acme")]
+    [InlineData("default")]
+    [InlineData("t1")]
+    [InlineData("c-acme.r2")]
+    public void TheRetentionClassAgreesWithAuditPartitions(string partition)
+    {
+        string? expected =
+            !AuditPartitions.IsPrefixed(partition) ? ""
+            : AuditPartitions.TryParse(
+                partition,
+                out AuditCompanyPartition company
+            )
+                ? company.RetentionClass ?? ""
+            : null;
+
+        Assert.Equal(
+            expected,
+            AuditRetirements.RetentionClass("Records:" + partition)
+        );
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("r2")]
+    public void ACompanyPartitionKeepsItsClass(string? retentionClass) =>
+        Assert.Equal(
+            retentionClass ?? "",
+            AuditRetirements.RetentionClass(
+                "Records:" + AuditPartitions.Company(7, "acme", retentionClass)
+            )
+        );
+
+    [Fact]
+    public async Task RetentionKeysWithoutTheRetirementsTableLogAWarning()
+    {
+        await using var unmapped = new AuditFixture();
+        await unmapped.InitializeAsync();
+        await using var mapped = new AuditRetentionFixture();
+        await mapped.InitializeAsync();
+
+        Assert.Equal(1, await WarningsAsync(unmapped.Source, mapped));
+        Assert.Equal(0, await WarningsAsync(mapped.Source, mapped));
+    }
+
+    private static async Task<int> WarningsAsync(
+        IAuditChainSource source,
+        AuditRetentionFixture keys
+    )
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(source);
+        services.AddSingleton(
+            new AuditVerificationKeys([]) { RetentionKeys = keys.RetentionKeys }
+        );
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        var logger = new CountingLogger<AuditRetirementMappingCheck>();
+        await new AuditRetirementMappingCheck(provider, logger).StartingAsync(
+            default
+        );
+        return logger.Warnings;
     }
 
     private static IHost Build(
