@@ -127,12 +127,15 @@ internal sealed class TenantAuditChainSources(IServiceProvider services)
             )
             : null;
 
-    // The start check guarantees the router when the opt-in is set.
+    // The writer's rule (AuditEntryWriter.IsMultiDatabase): where it refuses
+    // unprefixed writes, an unprefixed chain is legacy and the prefix routes.
     private ITenantDatabaseRouter? Router() =>
-        services
-            .GetRequiredService<IOptions<AuditPartitionOptions>>()
-            .Value.PrefixedPartitionsOnly
-            ? services.GetRequiredService<ITenantDatabaseRouter>()
+        services.GetService<ITenantDatabaseRouter>() is { } router
+        && AuditEntryWriter.IsMultiDatabase(
+            router,
+            services.GetRequiredService<IOptions<AuditPartitionOptions>>()
+        )
+            ? router
             : null;
 }
 

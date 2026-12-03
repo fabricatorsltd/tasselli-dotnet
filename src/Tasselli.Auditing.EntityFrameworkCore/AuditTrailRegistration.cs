@@ -51,6 +51,7 @@ public static class AuditTrailRegistration
             )
         );
         services.TryAddSingleton<IAuditTrail, EfAuditTrail>();
+        AddPartitionOptions(services);
         services.TryAddSingleton<AuditCaptureCache>();
         services.TryAddSingleton<IAuditCaptureSwitch, EfAuditCaptureSwitch>();
         services.TryAddEnumerable(
@@ -136,7 +137,8 @@ public static class AuditTrailRegistration
                 provider.GetRequiredService<TimeProvider>(),
                 provider.GetRequiredService<
                     IOptions<AuditCapturePolicyOptions>
-                >()
+                >(),
+                provider.GetRequiredService<IOptions<AuditPartitionOptions>>()
             )
         );
         services.RequireTenantDatabaseAccess(TenantDatabaseAccess.Application);
@@ -439,12 +441,14 @@ public sealed class AuditPartitionOptions
     /// <summary>
     /// The host states that every partition carries the s{Index}. prefix of
     /// its tenant database and no node writes unprefixed partitions any
-    /// more. Export and verify then read a Records chain from the database
-    /// its prefix names through the ITenantDatabaseRouter, which must be
-    /// registered or the host refuses to start, and reach an unprefixed
-    /// legacy chain only by naming the database. False by default: the
-    /// registered chain sources, as in a host with one database.
-    /// AuditTenantSealerOptions.PrefixedPartitionsOnly sets it as well.
+    /// more; an ITenantDatabaseRouter must be registered or the host refuses
+    /// to start. A router of the host's own already implies it for the
+    /// writer, the capture policy and export; setting it also makes a host
+    /// on the built-in single database router prefixed-only, and the tenant
+    /// sealer requires it (AuditTenantSealerOptions.PrefixedPartitionsOnly
+    /// sets it as well). Export and verify then read a Records chain from the
+    /// database its prefix names and reach an unprefixed legacy chain only by
+    /// naming the database.
     /// </summary>
     public bool PrefixedPartitionsOnly { get; set; }
 }

@@ -192,11 +192,12 @@ internal sealed class AuditEntryWriter(
 
     /// <summary>
     /// The database guard, before any row is added. In a multi-database host
-    /// (a router other than the built-in single one) the partition must
+    /// (a router other than the built-in single one, or any router with
+    /// AuditPartitionOptions.PrefixedPartitionsOnly) the partition must
     /// follow the company grammar, name a database the router knows, and be
     /// the database the context is connected to. A single-database host (no
-    /// router, or the built-in single one) only refuses a company partition
-    /// of another index.
+    /// router, or the built-in single one without the opt-in) only refuses a
+    /// company partition of another index.
     /// </summary>
     public async ValueTask GuardAsync(
         DbContext context,
@@ -206,7 +207,12 @@ internal sealed class AuditEntryWriter(
     {
         ITenantDatabaseRouter? router =
             services.GetService<ITenantDatabaseRouter>();
-        if (!IsMultiDatabase(router))
+        if (
+            !IsMultiDatabase(
+                router,
+                services.GetRequiredService<IOptions<AuditPartitionOptions>>()
+            )
+        )
         {
             // A company partition of another database in a host without a
             // router is a host that forgot to register it: refuse loudly.
@@ -287,8 +293,18 @@ internal sealed class AuditEntryWriter(
         return own ?? current?.Authority ?? current?.PartitionAuthority;
     }
 
-    public static bool IsMultiDatabase(ITenantDatabaseRouter? router) =>
-        router is not null and not ISingleTenantDatabaseRouter;
+    // The one rule the writer, the capture policy and the export sources
+    // follow: partitions name databases (prefixed only) under a host router,
+    // or under any router once the host opts in.
+    public static bool IsMultiDatabase(
+        ITenantDatabaseRouter? router,
+        IOptions<AuditPartitionOptions> partitions
+    ) =>
+        router is not null
+        && (
+            partitions.Value.PrefixedPartitionsOnly
+            || router is not ISingleTenantDatabaseRouter
+        );
 
     public (AuditEntryRecord Entry, AuditPendingRecord Pending) Create(
         Guid transactionId,

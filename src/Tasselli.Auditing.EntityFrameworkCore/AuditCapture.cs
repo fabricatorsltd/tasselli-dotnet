@@ -65,18 +65,21 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
     private readonly AuditCaptureCache _cache;
     private readonly TimeProvider _clock;
     private readonly AuditCapturePolicyOptions _options;
+    private readonly IOptions<AuditPartitionOptions> _partitions;
 
     internal ChainAuditCapturePolicy(
         ITenantDatabaseRouter router,
         AuditCaptureCache cache,
         TimeProvider clock,
-        IOptions<AuditCapturePolicyOptions> options
+        IOptions<AuditCapturePolicyOptions> options,
+        IOptions<AuditPartitionOptions> partitions
     )
     {
         _router = router;
         _cache = cache;
         _clock = clock;
         _options = options.Value;
+        _partitions = partitions;
     }
 
     public async ValueTask<bool> IsEnabledAsync(
@@ -363,7 +366,7 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
             return await _router.ForIndexAsync(company.Index, cancellationToken)
                 ?? throw new AuditException(AuditErrorCodes.InvalidPartition);
         }
-        return !AuditEntryWriter.IsMultiDatabase(_router)
+        return !AuditEntryWriter.IsMultiDatabase(_router, _partitions)
             ? _router.AccountDatabase
             : throw new AuditException(AuditErrorCodes.InvalidPartition);
     }
