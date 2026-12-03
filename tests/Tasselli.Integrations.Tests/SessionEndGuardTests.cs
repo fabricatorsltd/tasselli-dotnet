@@ -18,6 +18,8 @@ public sealed class SessionEndGuardTests
     private const string Revocation = "RevokedUtcTicks";
     private const string SessionDelete = "SessionDelete";
     private const string TokenExpiry = "TokenExpiry";
+    private const string SessionVersion = "SessionVersion";
+    private const string TokenDelete = "TokenDelete";
 
     private static readonly string[] SourceFolders =
     [
@@ -106,6 +108,31 @@ public sealed class SessionEndGuardTests
             [
                 "EfInteractiveSessionStore.cs:RaiseSessionAssuranceAsync:TokenExpiry"
             ] = (1, "Session elevation at factor enrollment"),
+            // Revoke all and invalidation also move the account's session
+            // version.
+            ["EfInteractiveSessionStore.cs:InvalidateAsync:SessionVersion"] = (
+                1,
+                "Subject invalidation"
+            ),
+            [
+                "EfInteractiveSessionStore.cs:RevokeSessionsAsync:SessionVersion"
+            ] = (1, "Revoke one or all"),
+            // The factor commit writes the versions the service built; only
+            // the security version ever moves there (TryCommitAsync).
+            [
+                "EfStrongAuthenticationStore.cs:TryCommitCoreAsync:SecurityVersionWrite"
+            ] = (1, "Factor write"),
+            [
+                "EfStrongAuthenticationStore.cs:TryCommitCoreAsync:SessionVersionWrite"
+            ] = (1, "Factor write"),
+            ["EfSubjectErasure.cs:EraseIdentityRowsAsync:TokenDelete"] = (
+                1,
+                "Subject erasure"
+            ),
+            ["EfInteractiveSessionStore.cs:PruneSessionsAsync:TokenDelete"] = (
+                1,
+                "None: expired tokens"
+            ),
             // LegacySubjectEraser runs the same delete for an old key; no
             // live session carries such a key (SubjectKey only hashes the
             // canonical user id text), so that eraser publishes nothing.
@@ -163,6 +190,19 @@ public sealed class SessionEndGuardTests
         );
         Assert.Contains(found.Keys, key =>
             key.EndsWith(":" + SessionDelete, StringComparison.Ordinal)
+        );
+        // The other kinds, on sites known to exist.
+        Assert.Contains(
+            "EfInteractiveSessionStore.cs:InvalidateAsync:SessionVersion",
+            found.Keys
+        );
+        Assert.Contains(
+            "EfStrongAuthenticationStore.cs:TryCommitCoreAsync:SecurityVersionWrite",
+            found.Keys
+        );
+        Assert.Contains(
+            "EfSubjectErasure.cs:EraseIdentityRowsAsync:TokenDelete",
+            found.Keys
         );
         Assert.Contains(found.Keys, key =>
             key.EndsWith(":" + SecurityVersion, StringComparison.Ordinal)
@@ -253,39 +293,20 @@ public sealed class SessionEndGuardTests
             case BinaryExpressionSyntax
             {
                 RawKind: (int)SyntaxKind.AddExpression,
-            } add
-                when Reads(add.Left, model, "SecurityVersion", Accounts)
-                    || Reads(add.Right, model, "SecurityVersion", Accounts):
-                return SecurityVersion;
-            case PostfixUnaryExpressionSyntax increment
-                when Reads(
-                    increment.Operand,
-                    model,
-                    "SecurityVersion",
-                    Accounts
-                ):
-                return SecurityVersion;
-            case PrefixUnaryExpressionSyntax increment
-                when Reads(
-                    increment.Operand,
-                    model,
-                    "SecurityVersion",
-                    Accounts
-                ):
-                return SecurityVersion;
+            } add:
+                return Version(add.Left, model) ?? Version(add.Right, model);
+            case PostfixUnaryExpressionSyntax increment:
+                return Version(increment.Operand, model);
+            case PrefixUnaryExpressionSyntax increment:
+                return Version(increment.Operand, model);
             case AssignmentExpressionSyntax assignment
                 when assignment.Parent is not InitializerExpressionSyntax:
                 if (
                     assignment.IsKind(SyntaxKind.AddAssignmentExpression)
-                    && Reads(
-                        assignment.Left,
-                        model,
-                        "SecurityVersion",
-                        Accounts
-                    )
+                    && Version(assignment.Left, model) is { } version
                 )
                 {
-                    return SecurityVersion;
+                    return version;
                 }
                 if (Reads(assignment.Left, model, "RevokedUtcTicks", Sessions))
                 {
@@ -303,6 +324,16 @@ public sealed class SessionEndGuardTests
         }
     }
 
+    // A read of an account's security or session version; either one moved
+    // ends every session of the account.
+    private static string? Version(
+        SyntaxNode expression,
+        SemanticModel model
+    ) =>
+        Reads(expression, model, "SecurityVersion", Accounts) ? SecurityVersion
+        : Reads(expression, model, "SessionVersion", Accounts) ? SessionVersion
+        : null;
+
     private static string? Invocation(
         InvocationExpressionSyntax invocation,
         SemanticModel model
@@ -319,6 +350,12 @@ public sealed class SessionEndGuardTests
                     .ArgumentList.Arguments.FirstOrDefault()
                     ?.Expression
                     is LambdaExpressionSyntax selector:
+                // Any bulk write of an account version, not only an
+                // increment.
+                if (Version(selector.Body, model) is { } version)
+                {
+                    return version + "Write";
+                }
                 if (Reads(selector.Body, model, "RevokedUtcTicks", Sessions))
                 {
                     return Revocation;
@@ -340,6 +377,21 @@ public sealed class SessionEndGuardTests
                         .ContainingType.TypeArguments.FirstOrDefault()
                         ?.Name == "InteractiveSessionRecord":
                 return SessionDelete;
+            case "ExecuteDelete"
+            or "ExecuteDeleteAsync"
+                when Entity(method) == "InteractiveSessionTokenRecord":
+                return TokenDelete;
+            case "Remove"
+            or "RemoveRange"
+                when method.Parameters.FirstOrDefault()?.Type
+                    is INamedTypeSymbol
+                    {
+                        Name: "InteractiveSessionTokenRecord"
+                    }
+                    || method
+                        .ContainingType.TypeArguments.FirstOrDefault()
+                        ?.Name == "InteractiveSessionTokenRecord":
+                return TokenDelete;
             default:
                 return null;
         }
