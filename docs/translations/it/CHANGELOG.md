@@ -174,6 +174,12 @@
   su `tasselli.audit.capture_switches_ignored`; in cache vanno solo le
   risposte "on"). `Tasselli.Auditing.EntityFrameworkCore` ora referenzia
   `Tasselli.Tenancy.EntityFrameworkCore`.
+- Aggiunto il pacchetto `Tasselli.Notifications.AspNetCore`:
+  `MapTasselliNotifications(prefix, authorizationPolicy, rateLimitPolicy)`
+  mappa le route della inbox (elenco, conteggio dei non letti, segna come
+  letta, segna tutte come lette, scope, preferenze e impostazioni del digest).
+  Entrambi i nomi delle policy sono obbligatori; il mapping lancia
+  un'eccezione senza di essi o senza `AddTasselliNotifications`.
 
 ## 0.31.0 (2026-12-02)
 

@@ -265,3 +265,40 @@ Every call resolves the reader through `IInboxAccess` first; a malformed or
   outside 0 to 23 or a weekday outside 1 to 7 throws
   `Notifications.InvalidSetting`.
 
+
+## HTTP routes
+
+`Tasselli.Notifications.AspNetCore` maps the inbox for the signed-in caller:
+
+```csharp
+builder.Services.AddRateLimiter(options =>
+    options.AddPolicy("inbox", http => /* a partition per subject */));
+app.MapTasselliNotifications("/notifications", "notifications", "inbox");
+```
+
+The authorization and rate limiting policy names are required: a blank name
+throws `ArgumentException`, and a host without `AddTasselliNotifications` or an
+`IInboxAccess` throws `InvalidOperationException` at mapping. Use a
+per-subject partition for the inbox policy. Every write but GET, HEAD and
+OPTIONS passes the session handler's browser write check (`X-Session-CSRF`)
+before the route runs, and a write body must be a JSON object of at most
+8 KiB. `scope` is a query value; a missing, repeated, malformed or `tasselli:`
+scope answers 404.
+
+| Method and path | Body | Answer |
+| --- | --- | --- |
+| `GET /notifications?scope=&after=&limit=` | | 200 `{ items: [{ id, type, tone, title, text, link, locale, createdAt, read }], unread, unreadCapped, nextAfter }`; `limit` 1 to 50, default 20; `after` is the previous `nextAfter` |
+| `GET /notifications/unread?scope=` | | 200 `{ unread, capped }`, up to 999 |
+| `POST /notifications/{id}/read?scope=` | `{}` | 204, idempotent; 404 when not visible or not an id |
+| `POST /notifications/read-all?scope=` | `{}` | 204 |
+| `GET /notifications/scopes` | | 200 `{ scopes: [{ scope, label }] }` from `IInboxAccess.ScopesAsync` |
+| `GET /notifications/preferences?scope=` | | 200 `{ digest: { enabled, hour, weekday }, types: [{ type, category, mandatory, channels: { inApp, mail } }] }` |
+| `PUT /notifications/preferences/{type}?scope=` | `{ channel, setting }` | 204; 400 `Notifications.InvalidSetting`; 409 `Notifications.Mandatory`; 404 for an invisible type |
+| `PUT /notifications/preferences/digest?scope=` | `{ enabled, hour, weekday }` | 204; 400 out of range |
+
+`tone` is `info`, `success`, `warning` or `error`; `channel` is `inApp` or
+`mail`; `setting` is `on` or `off` for `inApp` and `immediate`, `daily`,
+`weekly` or `off` for `mail`. Other spellings and numbers answer 400. A 200
+body is the `value` of the Tasselli result envelope
+(`{ "isSuccess": true, "value": ... }`); a failure is the envelope with
+`error.code` and `traceId`. Answers carry `Cache-Control: no-store`.

@@ -279,3 +279,43 @@ venga aperto.
   non accetta, un'ora fuori da 0 a 23 o un giorno fuori da 1 a 7 lanciano
   `Notifications.InvalidSetting`.
 
+
+## Route HTTP
+
+`Tasselli.Notifications.AspNetCore` mappa la inbox per il chiamante
+autenticato:
+
+```csharp
+builder.Services.AddRateLimiter(options =>
+    options.AddPolicy("inbox", http => /* una partizione per soggetto */));
+app.MapTasselliNotifications("/notifications", "notifications", "inbox");
+```
+
+I nomi delle policy di autorizzazione e di limitazione delle richieste sono
+obbligatori: un nome vuoto lancia `ArgumentException`, e un host senza
+`AddTasselliNotifications` o un `IInboxAccess` lancia
+`InvalidOperationException` durante il mapping. Usa una partizione per soggetto
+per la policy della inbox. Ogni scrittura diversa da GET, HEAD e OPTIONS passa
+il controllo di scrittura del browser del gestore di sessione
+(`X-Session-CSRF`) prima che la route venga eseguita, e il corpo di una
+scrittura deve essere un oggetto JSON di al massimo 8 KiB. `scope` è un valore
+della query; uno scope mancante, ripetuto, malformato o `tasselli:` risponde
+404.
+
+| Metodo e percorso | Corpo | Risposta |
+| --- | --- | --- |
+| `GET /notifications?scope=&after=&limit=` | | 200 `{ items: [{ id, type, tone, title, text, link, locale, createdAt, read }], unread, unreadCapped, nextAfter }`; `limit` da 1 a 50, predefinito 20; `after` è il `nextAfter` precedente |
+| `GET /notifications/unread?scope=` | | 200 `{ unread, capped }`, fino a 999 |
+| `POST /notifications/{id}/read?scope=` | `{}` | 204, idempotente; 404 se non visibile o non è un id |
+| `POST /notifications/read-all?scope=` | `{}` | 204 |
+| `GET /notifications/scopes` | | 200 `{ scopes: [{ scope, label }] }` da `IInboxAccess.ScopesAsync` |
+| `GET /notifications/preferences?scope=` | | 200 `{ digest: { enabled, hour, weekday }, types: [{ type, category, mandatory, channels: { inApp, mail } }] }` |
+| `PUT /notifications/preferences/{type}?scope=` | `{ channel, setting }` | 204; 400 `Notifications.InvalidSetting`; 409 `Notifications.Mandatory`; 404 per un tipo non visibile |
+| `PUT /notifications/preferences/digest?scope=` | `{ enabled, hour, weekday }` | 204; 400 fuori intervallo |
+
+`tone` è `info`, `success`, `warning` o `error`; `channel` è `inApp` o `mail`;
+`setting` è `on` o `off` per `inApp` e `immediate`, `daily`, `weekly` o `off`
+per `mail`. Altre grafie e i numeri rispondono 400. Un corpo 200 è il `value`
+dell'envelope dei risultati di Tasselli (`{ "isSuccess": true, "value": ... }`);
+un errore è l'envelope con `error.code` e `traceId`. Le risposte portano
+`Cache-Control: no-store`.
