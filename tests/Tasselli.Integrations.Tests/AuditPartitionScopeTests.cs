@@ -139,8 +139,11 @@ public sealed class AuditPartitionScopeTests
             var batch = new AuditBatch { Name = "B-1" };
             db.Add(batch);
             await db.SaveChangesAsync();
+            // Distinct times: ties order by Id, which providers sort apart.
+            f.Clock.Advance(TimeSpan.FromSeconds(1));
             batch.Name = "B-2";
             await db.SaveChangesAsync();
+            f.Clock.Advance(TimeSpan.FromSeconds(1));
             await f.Trail.AppendAsync(db, Draft("[\"d-1\"]"), default);
             await db.SaveChangesAsync();
         }
@@ -309,6 +312,7 @@ public sealed class AuditPartitionScopeTests
         using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
         {
             Assert.Null(await host.SaveBatchAsync(0, null));
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
             Assert.Null(await host.SaveBatchAsync(0, "s0.c-acme"));
             Assert.Equal(
                 AuditErrorCodes.InvalidPartition,
@@ -442,6 +446,7 @@ public sealed class AuditPartitionScopeTests
             await SaveAsync("s1.c-acme")
         );
         Assert.Null(await SaveAsync("s0.c-acme"));
+        f.Clock.Advance(TimeSpan.FromSeconds(1));
         // Not the company grammar: a partition a 0.31 host may already use.
         Assert.Null(await SaveAsync("s1.archive"));
         Assert.Equal(
@@ -755,6 +760,9 @@ public sealed class AuditPartitionScopeTests
         {
             Assert.Null(await host.SaveBatchAsync(1, other));
         }
+        // The next switch would share this save's time; ties order by Id,
+        // which SQL Server sorts differently from PostgreSQL and SQLite.
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
         await SwitchAsync(host, acme, "batch", true);
         using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
         {
