@@ -233,7 +233,9 @@
   digest dell'ispezione e nel JSON dell'evento solo quando valorizzati, salvati
   come `{chainId}@{indice}` nella colonna della chain esistente, senza
   migrazione), e un'etichetta `database` nel manifest dell'export. Ispezioni e
-  bundle senza database restano identici byte per byte a prima.
+  bundle senza database restano identici byte per byte a prima. Il recorder
+  delle ispezioni ora rifiuta con `Audit.InvalidPartition` un id di chain che
+  non si interpreta.
 
 ## 0.31.0 (2026-12-02)
 

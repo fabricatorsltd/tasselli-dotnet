@@ -206,7 +206,8 @@
   and the event JSON only when set, stored as `{chainId}@{index}` in the
   existing chain column, no migration), and a `database` label in the export
   manifest. Inspections and bundles without a database are byte-identical to
-  before.
+  before. The inspection recorder now refuses a chain id that does not parse
+  with `Audit.InvalidPartition`.
 
 ## 0.31.0 (2026-12-02)
 

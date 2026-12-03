@@ -1028,7 +1028,11 @@ inspection details (`AuditInspection.Database`, stored as `{chainId}@{index}`
 in the chain column of `authentication_audit_inspection`, no migration), and
 the bundle manifest carries a `database` member. The manifest member is a label
 for whoever reads the bundle, not signed; the access event is the record.
-Inspections without a database hash and export exactly as before.
+Inspections without a database hash and export exactly as before. The
+recorder refuses a chain id that does not parse, so no new row can end in
+`@<digits>` without a database; an inspection row written by hand before 0.32
+whose chain column ends in `@<digits>` now reads as naming a database,
+re-hashes differently and reports as tampered.
 
 ## Verify an export
 

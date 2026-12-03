@@ -1099,7 +1099,11 @@ come `{chainId}@{indice}` nella colonna della chain di
 `authentication_audit_inspection`, senza migrazione), e il manifest del bundle
 porta un membro `database`. Il membro del manifest è un'etichetta per chi legge
 il bundle, non firmata; il record è l'evento di accesso. Le ispezioni senza
-database producono hash ed export esattamente come prima.
+database producono hash ed export esattamente come prima. Il recorder rifiuta
+un id di chain che non si interpreta, quindi nessuna nuova riga può terminare
+con `@<cifre>` senza un database; una riga di ispezione scritta a mano prima
+della 0.32 la cui colonna della chain termina con `@<cifre>` ora si legge come
+riferita a un database, produce un hash diverso e risulta manomessa.
 
 ## Verificare un'esportazione
 
