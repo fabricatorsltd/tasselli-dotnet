@@ -36,6 +36,13 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     public const string DigestType = "helpdesk.ticket.summarized";
     public const string App = "helpdesk";
     public const string SecurityType = "tasselli.security.test";
+    public const string UnsubscribeOrigin = "https://app.example.com";
+
+    // The test key of the unsubscribe tokens, id 1.
+    public static readonly NotificationUnsubscribeKey UnsubscribeKey = new(
+        1,
+        [.. Enumerable.Range(0, 32).Select(value => (byte)value)]
+    );
 
     private readonly bool _server;
     private readonly List<string> _files = [];
@@ -223,6 +230,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         {
             options.Locales = ["en", "it", "it-CH", "de"];
             options.DefaultLocale = "en";
+            options.UnsubscribeKeys = [UnsubscribeKey];
             configure?.Invoke(options);
         });
         // Only hosts the dispatcher tests build run it, so a started web
@@ -230,7 +238,11 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         if (dispatcher)
         {
             services.AddTasselliNotificationDispatcher<TenantStoreContext>(
-                options => dispatch?.Invoke(options)
+                options =>
+                {
+                    options.PublicUnsubscribeOrigin = UnsubscribeOrigin;
+                    dispatch?.Invoke(options);
+                }
             );
         }
     }
