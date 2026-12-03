@@ -245,7 +245,10 @@ public sealed record AuditInspection(
     /// </summary>
     public Guid? EventId { get; init; }
 
-    /// <summary>"JsonLines" or "Csv" for exports, "retire" for retirements.</summary>
+    /// <summary>
+    /// "JsonLines" or "Csv" for exports, "retire" for retirements, "reveal:"
+    /// or "view:" plus the AuditEntryQuery hash for reveals and views.
+    /// </summary>
     public string? Format { get; init; }
 
     public bool IncludesProtectedValues { get; init; }

@@ -25,8 +25,9 @@ public sealed class AuthenticationAuditChainRecord
 }
 
 /// <summary>
-/// What an Audit.Exported or Audit.Verified event inspected; written with
-/// its authentication_audit row when mapped. Insert-only.
+/// What an inspection event (Audit.Exported, Audit.Verified,
+/// Audit.Revealed, Audit.Viewed, Audit.Retired) inspected; written with its
+/// authentication_audit row when mapped. Insert-only.
 /// </summary>
 public sealed class AuthenticationAuditInspectionRecord
 {
@@ -35,7 +36,11 @@ public sealed class AuthenticationAuditInspectionRecord
     public long FromSequence { get; set; }
     public long ToSequence { get; set; }
 
-    /// <summary>"JsonLines" or "Csv" for exports; null for verifications.</summary>
+    /// <summary>
+    /// "JsonLines" or "Csv" for exports, "reveal:" or "view:" plus the query
+    /// hash for reveals and views (at most 80 characters); null for
+    /// verifications.
+    /// </summary>
     public string? Format { get; set; }
     public bool IncludesProtectedValues { get; set; }
 
@@ -256,7 +261,7 @@ public sealed class AuthenticationAuditInspectionConfiguration(
             .Property(row => row.ChainId)
             .IsRequired()
             .HasMaxLength(AuditChains.MaximumChainIdLength);
-        builder.Property(row => row.Format).HasMaxLength(16);
+        builder.Property(row => row.Format).HasMaxLength(80);
         builder.Property(row => row.PerformedByKey).HasMaxLength(128);
         builder.Property(row => row.OnBehalfOfKey).HasMaxLength(128);
     }
