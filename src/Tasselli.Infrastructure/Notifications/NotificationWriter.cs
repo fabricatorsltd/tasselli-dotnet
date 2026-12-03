@@ -20,12 +20,14 @@ public sealed class PreparedInboxPublication
     internal PreparedInboxPublication(
         InboxPublication publication,
         IReadOnlyList<NotificationText> texts,
-        DateTimeOffset preparedAt
+        DateTimeOffset preparedAt,
+        string? snapshotAddress = null
     )
     {
         Publication = publication;
         Texts = texts;
         PreparedAt = preparedAt;
+        SnapshotAddress = snapshotAddress;
     }
 
     public InboxPublication Publication { get; }
@@ -33,6 +35,9 @@ public sealed class PreparedInboxPublication
     internal IReadOnlyList<NotificationText> Texts { get; }
 
     internal DateTimeOffset PreparedAt { get; }
+
+    // Security types: the directory address read with the texts.
+    internal string? SnapshotAddress { get; }
 
     public override string ToString() => "[prepared inbox publication]";
 }
@@ -117,11 +122,9 @@ internal sealed class EfNotificationWriter(
     )
     {
         NotificationType type = Validate(publication, trusted);
-        return new(
-            publication,
-            await ResolveTextsAsync(publication, type, cancellationToken),
-            clock.GetUtcNow()
-        );
+        (IReadOnlyList<NotificationText> resolved, string? address) =
+            await ResolveTextsAsync(publication, type, cancellationToken);
+        return new(publication, resolved, clock.GetUtcNow(), address);
     }
 
     internal async Task<InboxPublishResult> PublishCoreAsync(
@@ -147,10 +150,10 @@ internal sealed class EfNotificationWriter(
             return new(duplicate, true);
         }
         DateTimeOffset now = clock.GetUtcNow();
-        IReadOnlyList<NotificationText> resolved =
+        (IReadOnlyList<NotificationText> resolved, string? address) =
             prepared is not null
             && now - prepared.PreparedAt <= PreparedLifetime
-                ? prepared.Texts
+                ? (prepared.Texts, prepared.SnapshotAddress)
                 : await ResolveTextsAsync(publication, type, cancellationToken);
         // Texts first, so a failing default pattern spends no budget; Tasselli's
         // own notices never spend the product's budget.
@@ -162,7 +165,10 @@ internal sealed class EfNotificationWriter(
                 cancellationToken
             );
         }
-        return new(Add(context, publication, type, resolved, now), false);
+        return new(
+            Add(context, publication, type, resolved, address, now),
+            false
+        );
     }
 
     // The stored or added notification with this source key.
@@ -379,7 +385,12 @@ internal sealed class EfNotificationWriter(
         }
     }
 
-    private async Task<IReadOnlyList<NotificationText>> ResolveTextsAsync(
+    // The texts, and for a security type the subject's directory address,
+    // which its mail is sent to even if the address changes before sending.
+    private async Task<(
+        IReadOnlyList<NotificationText> Texts,
+        string? Address
+    )> ResolveTextsAsync(
         InboxPublication publication,
         NotificationType type,
         CancellationToken cancellationToken
@@ -402,6 +413,7 @@ internal sealed class EfNotificationWriter(
             );
         }
         IEnumerable<string?> locales = [];
+        string? address = null;
         if (publication.Audience.Subject is { } subject)
         {
             if (
@@ -415,6 +427,11 @@ internal sealed class EfNotificationWriter(
                         cancellationToken
                     );
                 locales = found.Select(recipient => recipient.Locale);
+                address = NotificationKeys.IsReservedType(type.Key)
+                    ? found
+                        .FirstOrDefault(recipient => recipient.Subject == subject)
+                        ?.Address
+                    : null;
             }
         }
         else if (services.GetService<IInboxAccess>() is { } access)
@@ -425,12 +442,17 @@ internal sealed class EfNotificationWriter(
                 cancellationToken
             );
         }
-        return await texts.ResolveAsync(
-            type,
-            tenant,
-            publication.Params,
-            locales,
-            cancellationToken
+        return (
+            await texts.ResolveAsync(
+                type,
+                tenant,
+                publication.Params,
+                locales,
+                cancellationToken
+            ),
+            // Longer than the column: the fan-out reads the directory instead.
+            address is { Length: > 0 and <= NotificationModel.AddressLength } ? address
+                : null
         );
     }
 
@@ -439,6 +461,7 @@ internal sealed class EfNotificationWriter(
         InboxPublication publication,
         NotificationType type,
         IReadOnlyList<NotificationText> resolved,
+        string? snapshotAddress,
         DateTimeOffset now
     )
     {
@@ -528,6 +551,10 @@ internal sealed class EfNotificationWriter(
                                 delivery == NotificationDeliveryChannel.Mail
                                 && publication.Audience.Subject is { } target
                                     ? FanOutCursor.ForSubject(target)
+                                    : null,
+                            SnapshotAddress =
+                                delivery == NotificationDeliveryChannel.Mail
+                                    ? snapshotAddress
                                     : null,
                         }
                     );
