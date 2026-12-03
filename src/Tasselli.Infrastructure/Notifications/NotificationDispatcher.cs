@@ -80,7 +80,11 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         );
     }
 
-    /// <summary>Fails start when a type allows mail and the mail ports are missing.</summary>
+    /// <summary>
+    /// Fails start when a type allows mail and the mail ports are missing, or
+    /// when a type that is not mandatory allows mail and no unsubscribe origin
+    /// is set.
+    /// </summary>
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
         if (_registry.Types.Any(type => type.Allows(InboxChannel.Mail)))
@@ -97,6 +101,17 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                     "A notification type allows mail: the dispatcher needs IMailOutbox, IInboxAccess and IInboxRecipientDirectory."
                 );
             }
+        }
+        if (
+            _options.UnsubscribeBase() is null
+            && _registry.Types.Any(type =>
+                !type.Mandatory && type.Allows(InboxChannel.Mail)
+            )
+        )
+        {
+            throw new InvalidOperationException(
+                "A notification type that is not mandatory allows mail: the dispatcher needs PublicUnsubscribeOrigin or PublicOrigin for the unsubscribe URL."
+            );
         }
         await base.StartAsync(cancellationToken);
     }
@@ -317,6 +332,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             (bool found, bool keep) = await PageAsync(
                 scope.ServiceProvider,
                 context,
+                database.Index,
                 lease,
                 cancellationToken
             );
@@ -788,6 +804,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     private async Task<(bool Found, bool Keep)> PageAsync(
         IServiceProvider services,
         DbContext context,
+        short index,
         Lease lease,
         CancellationToken cancellationToken
     )
@@ -995,8 +1012,10 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         (int enqueued, bool held) = await EnqueueAsync(
             services,
             context,
+            index,
             lease,
             notification,
+            type,
             plans,
             rows,
             cancellationToken
@@ -1151,13 +1170,16 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     }
 
     // Step 3: the page's Pending Immediate recipients in batches, each batch
-    // after a guarded renewal. A mail the outbox already holds (same
-    // deduplication key) counts as sent.
+    // after a guarded renewal and, for a type that is not mandatory, after
+    // its unsubscribe targets are written. A mail the outbox already holds
+    // (same deduplication key) counts as sent.
     private async Task<(int Enqueued, bool Held)> EnqueueAsync(
         IServiceProvider services,
         DbContext context,
+        short index,
         Lease lease,
         NotificationRecord notification,
+        NotificationType type,
         IReadOnlyList<RecipientPlan> plans,
         Dictionary<string, NotificationRecipientRecord> rows,
         CancellationToken cancellationToken
@@ -1192,6 +1214,20 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             {
                 return (enqueued, false);
             }
+            Dictionary<string, Guid>? targets = type.Mandatory
+                ? null
+                : await EnsureTargetsAsync(
+                    context,
+                    notification.Scope,
+                    NotificationUnsubscribeKind.Type,
+                    notification.Type,
+                    [
+                        .. batch
+                            .Where(plan => plan.Address is not null)
+                            .Select(plan => plan.Key),
+                    ],
+                    cancellationToken
+                );
             foreach (RecipientPlan plan in batch)
             {
                 NotificationRecipientRecord row = rows[plan.Key];
@@ -1210,6 +1246,16 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                     );
                     NotificationTelemetry.MailSkipped.Add(1);
                     continue;
+                }
+                if (targets is not null)
+                {
+                    item = item with
+                    {
+                        ListUnsubscribe = ListUnsubscribe(
+                            index,
+                            targets[plan.Key]
+                        ),
+                    };
                 }
                 MailEnqueueResult result;
                 try

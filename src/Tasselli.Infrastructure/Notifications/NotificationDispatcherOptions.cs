@@ -6,6 +6,12 @@ namespace Tasselli.Infrastructure.Notifications;
 /// </summary>
 public sealed class NotificationDispatcherOptions
 {
+    /// <summary>The path the kit's unsubscribe forwarders and MapTasselliNotificationUnsubscribe use by default.</summary>
+    public const string DefaultUnsubscribePath = "/notifications/unsubscribe/";
+
+    // MailListUnsubscribe.MaximumUrlLength less the 82 characters of a token.
+    private const int MaximumUnsubscribeBaseLength = 430;
+
     /// <summary>Realtime deliveries claimed per pass; 1 to 500, default 50.</summary>
     public int BatchSize { get; set; } = 50;
 
@@ -43,6 +49,22 @@ public sealed class NotificationDispatcherOptions
     /// <summary>The product name the mail templates show; at most 100 characters, default empty.</summary>
     public string ProductName { get; set; } = "";
 
+    /// <summary>
+    /// The https origin of the one-click unsubscribe URL in mail, such as
+    /// "https://app.example.com"; null, the default, uses PublicOrigin. The
+    /// URL must reach MapTasselliNotificationUnsubscribe through the kit's
+    /// forwarder or a proxy, never SvelteKit. Start fails without either
+    /// origin when a type that is not mandatory allows mail.
+    /// </summary>
+    public string? PublicUnsubscribeOrigin { get; set; }
+
+    /// <summary>
+    /// The path of the unsubscribe URL before the token: it starts and ends
+    /// with '/' and holds letters, digits, '-', '.', '_' and '~'; default
+    /// "/notifications/unsubscribe/".
+    /// </summary>
+    public string UnsubscribePath { get; set; } = DefaultUnsubscribePath;
+
     public bool IsValid() =>
         BatchSize is >= 1 and <= 500
         && Lease >= TimeSpan.FromSeconds(30)
@@ -60,7 +82,28 @@ public sealed class NotificationDispatcherOptions
         && PurgeBatchSize is >= 1 and <= 10_000
         && (PublicOrigin is null || IsOrigin(PublicOrigin))
         && ProductName is { Length: <= 100 }
-        && !ProductName.Any(char.IsControl);
+        && !ProductName.Any(char.IsControl)
+        && (PublicUnsubscribeOrigin is null || IsOrigin(PublicUnsubscribeOrigin))
+        && IsUnsubscribePath(UnsubscribePath)
+        && (UnsubscribeBase() is not { } unsubscribe
+            || unsubscribe.Length <= MaximumUnsubscribeBaseLength);
+
+    /// <summary>The unsubscribe URL before the token, or null without an origin.</summary>
+    public string? UnsubscribeBase() =>
+        (PublicUnsubscribeOrigin ?? PublicOrigin) is { } origin
+            ? origin + UnsubscribePath
+            : null;
+
+    private static bool IsUnsubscribePath(string? value) =>
+        value is { Length: > 1 and <= 128 }
+        && value[0] == '/'
+        && value[^1] == '/'
+        && !value.Contains("//", StringComparison.Ordinal)
+        && value.All(character =>
+            char.IsAsciiLetterOrDigit(character)
+            || character is '/' or '-' or '.' or '_' or '~'
+        )
+        && !value.Split('/').Any(segment => segment is "." or "..");
 
     private static bool IsOrigin(string value) =>
         Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)

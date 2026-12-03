@@ -10,6 +10,8 @@ public sealed class NotificationOptions
 {
     public const int DefaultMaxGroupRecipients = 10_000;
     public const int MaximumGroupRecipients = 1_000_000;
+    public const int MaximumUnsubscribeKeys = 8;
+    public const int MaximumPreferencesUrlLength = 2048;
 
     /// <summary>Lifetime of a publication without its own; 1 to 365 days.</summary>
     public TimeSpan DefaultLifetime { get; set; } = TimeSpan.FromDays(90);
@@ -63,6 +65,25 @@ public sealed class NotificationOptions
     /// </summary>
     public NotificationPublishBudget? PublishBudget { get; set; }
 
+    /// <summary>
+    /// The keys of the one-click unsubscribe tokens, at most 8 with distinct
+    /// ids: the first signs, all verify. To rotate, put a new key first and
+    /// remove the old one once UnsubscribeTokenLifetime has passed. Start
+    /// fails without a key when a type that is not mandatory allows mail.
+    /// </summary>
+    public IList<NotificationUnsubscribeKey> UnsubscribeKeys { get; set; } = [];
+
+    /// <summary>How long an unsubscribe token works after it is issued; 7 to 365 days, default 180.</summary>
+    public TimeSpan UnsubscribeTokenLifetime { get; set; } =
+        TimeSpan.FromDays(180);
+
+    /// <summary>
+    /// Where a GET of the unsubscribe route redirects with 303: a local path
+    /// such as "/settings/notifications" or an absolute https URL of at most
+    /// 2048 printable ASCII characters; null, the default, answers 404.
+    /// </summary>
+    public string? PreferencesUrl { get; set; }
+
     public bool IsValid() =>
         IsLifetime(DefaultLifetime)
         && AllowedLinkOrigins is not null
@@ -78,7 +99,11 @@ public sealed class NotificationOptions
         && CatalogTimeout >= TimeSpan.FromMilliseconds(100)
         && CatalogTimeout <= TimeSpan.FromSeconds(30)
         && MaxGroupRecipients is >= 1 and <= MaximumGroupRecipients
-        && (PublishBudget is null || PublishBudget.IsValid());
+        && (PublishBudget is null || PublishBudget.IsValid())
+        && AreUnsubscribeKeys(UnsubscribeKeys)
+        && UnsubscribeTokenLifetime >= TimeSpan.FromDays(7)
+        && UnsubscribeTokenLifetime <= TimeSpan.FromDays(365)
+        && (PreferencesUrl is null || IsPreferencesUrl(PreferencesUrl));
 
     /// <summary>The locales as a fallback chain, or null when Locales or DefaultLocale is invalid.</summary>
     public MailTemplateLocales? TryLocales()
@@ -103,6 +128,32 @@ public sealed class NotificationOptions
     /// <summary>True for 1 to 365 days, the range of a publication's lifetime.</summary>
     public static bool IsLifetime(TimeSpan value) =>
         value >= TimeSpan.FromDays(1) && value <= TimeSpan.FromDays(365);
+
+    private static bool AreUnsubscribeKeys(
+        IList<NotificationUnsubscribeKey>? keys
+    ) =>
+        keys is not null
+        && keys.Count <= MaximumUnsubscribeKeys
+        && keys.All(key =>
+            key is not null
+            && key.Id >= 1
+            && !key.Secret.IsDefault
+            && key.Secret.Length >= NotificationUnsubscribeKey.MinimumSecretBytes
+        )
+        && keys.Select(key => key.Id).Distinct().Count() == keys.Count;
+
+    // A local path with a single leading slash, or https without user info;
+    // printable ASCII only, so it goes into a Location header as it is.
+    private static bool IsPreferencesUrl(string value) =>
+        value.Length is > 0 and <= MaximumPreferencesUrlLength
+        && value.All(character => character is > ' ' and < '\x7F' and not '\\')
+        && (
+            value[0] == '/'
+                ? value.Length == 1 || value[1] != '/'
+                : Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
+                    && uri.Scheme == Uri.UriSchemeHttps
+                    && uri.UserInfo.Length == 0
+        );
 
     // An origin compares with GetLeftPart(UriPartial.Authority), so it has no
     // path, query, fragment, trailing slash or user info.

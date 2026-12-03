@@ -87,6 +87,10 @@ internal static class NotificationTelemetry
     // one; tagged "immediate" when it gave up and mailed at once.
     public static readonly Counter<long> DigestRollOvers =
         Meter.CreateCounter<long>("tasselli.notifications.digest.roll_overs");
+
+    // One-click unsubscribe requests, tagged with the outcome only.
+    public static readonly Counter<long> Unsubscribes =
+        Meter.CreateCounter<long>("tasselli.notifications.unsubscribes");
 }
 
 internal static class NotificationSubjects

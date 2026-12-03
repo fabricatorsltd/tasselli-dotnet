@@ -22,7 +22,9 @@ public static class NotificationRegistration
     /// host checks the options, requires an IActionLimiter when
     /// PublishBudget is set, and formats every type's base patterns in every
     /// locale with the type's sample: a failure in the default locale stops
-    /// the start, one in another locale logs a warning.
+    /// the start, one in another locale logs a warning. It also registers
+    /// INotificationUnsubscriber, and start fails without
+    /// UnsubscribeKeys when a type that is not mandatory allows mail.
     /// </summary>
     public static IServiceCollection AddTasselliNotifications<TContext>(
         this IServiceCollection services,
@@ -57,6 +59,10 @@ public static class NotificationRegistration
         services.TryAddScoped<ITasselliInboxPublisher>(provider =>
             provider.GetRequiredService<NotificationPublisher>()
         );
+        services.TryAddScoped<
+            INotificationUnsubscriber,
+            EfNotificationUnsubscriber
+        >();
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<
                 IHostedService,
@@ -97,6 +103,17 @@ internal sealed class NotificationStartCheck(
         }
         NotificationTypeRegistry registry =
             services.GetRequiredService<NotificationTypeRegistry>();
+        if (
+            options.UnsubscribeKeys.Count == 0
+            && registry.Types.Any(type =>
+                !type.Mandatory && type.Allows(InboxChannel.Mail)
+            )
+        )
+        {
+            throw new InvalidOperationException(
+                "A notification type that is not mandatory allows mail: NotificationOptions.UnsubscribeKeys needs a key."
+            );
+        }
         NotificationTextResolver texts =
             services.GetRequiredService<NotificationTextResolver>();
         foreach (NotificationType type in registry.Types)

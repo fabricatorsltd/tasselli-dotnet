@@ -74,7 +74,8 @@ internal sealed partial class NotificationDispatcher
                         scope.ServiceProvider,
                         context,
                         lease,
-                        cancellationToken
+                        cancellationToken,
+                        database.Index
                     );
                 }
                 catch (Exception error)
@@ -163,7 +164,8 @@ internal sealed partial class NotificationDispatcher
         IServiceProvider services,
         DbContext context,
         DigestLease lease,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        short index = 0
     )
     {
         long now = Now();
@@ -272,6 +274,22 @@ internal sealed partial class NotificationDispatcher
             items,
             cancellationToken
         );
+        // The one-click unsubscribe of the scope's digest (NT 9.6).
+        Dictionary<string, Guid> target = await EnsureTargetsAsync(
+            context,
+            digest.Scope,
+            NotificationUnsubscribeKind.Digest,
+            "",
+            [digest.SubjectKey],
+            cancellationToken
+        );
+        mail = mail with
+        {
+            ListUnsubscribe = ListUnsubscribe(
+                index,
+                target[digest.SubjectKey]
+            ),
+        };
         // The ports may have outlasted the lease: renew it under its token,
         // so a digest another node took over is not mailed from here too.
         if (!await RenewDigestAsync(context, lease, cancellationToken))
