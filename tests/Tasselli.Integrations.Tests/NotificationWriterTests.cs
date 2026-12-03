@@ -641,6 +641,78 @@ public sealed class NotificationWriterTests
     }
 
     [Fact]
+    public async Task TheStartCheckReportsAnApostropheThatSwallowsThePlaceholder()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        Dictionary<string, string> swallowed = new()
+        {
+            ["assigned.title"] = "Ticket",
+            ["assigned.text"] = "Assegnato all'{name}' oggi.",
+            ["closed.title"] = "Chiuso",
+            ["closed.text"] = "Chiuso.",
+            ["security.title"] = "Sicurezza",
+            ["security.text"] = "Cambiato.",
+        };
+        // In a non-default locale it is only a warning.
+        fixture.Catalog.Set(null, "it", swallowed);
+        using (IHost warned = fixture.Build())
+        {
+            await warned.StartAsync();
+            await warned.StopAsync();
+        }
+
+        // In the default locale it stops the start.
+        fixture.Catalog.Set(null, "en", swallowed);
+        using IHost failed = fixture.Build();
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                failed.StartAsync()
+            );
+        Assert.Contains("never used", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACatalogThatLoadsLaterIsUsedByLaterPublications()
+    {
+        // The start check sees no Italian catalog yet: a warning only.
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            configure: options => options.CatalogCacheDuration = TimeSpan.Zero
+        );
+        fixture.Directory.Locales[Subject(1)] = "it";
+        Dictionary<string, string> italian = new()
+        {
+            ["assigned.title"] = "Ticket per {name}",
+            ["assigned.text"] = "{name} ha un ticket.",
+            ["closed.title"] = "Chiuso",
+            ["closed.text"] = "Chiuso.",
+            ["security.title"] = "Sicurezza",
+            ["security.text"] = "Cambiato.",
+        };
+        fixture.Catalog.Remove(null, "it");
+        using (IHost started = fixture.Build())
+        {
+            await started.StartAsync();
+            await started.StopAsync();
+        }
+        await fixture.PublishAsync(Publication("a/1", "s-1"));
+
+        fixture.Catalog.Set(null, "it", italian);
+        await fixture.PublishAsync(Publication("a/1", "s-2"));
+
+        await using DbContext context = fixture.Open(0);
+        Assert.Equal(
+            3,
+            await context.Set<NotificationTextRecord>().CountAsync()
+        );
+        Assert.Equal(
+            1,
+            await context
+                .Set<NotificationTextRecord>()
+                .CountAsync(text => text.Locale == "it")
+        );
+    }
+
+    [Fact]
     public async Task AddTasselliNotificationsRegistersTheRegistryWithoutTypes()
     {
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(
