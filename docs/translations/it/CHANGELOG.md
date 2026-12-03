@@ -383,6 +383,26 @@
   report contiene una voce `notifications:<index>` per database, e un database
   che fallisce lascia l'esecuzione `Incomplete` per una nuova esecuzione con lo
   stesso `ErasureId`.
+- Aggiunto il digest delle notifiche al dispatcher: i destinatari Daily e
+  Weekly ricevono una mail per periodo all'ora del loro digest (e nel giorno
+  ISO della settimana) nel fuso orario restituito dalla directory; un'ora che
+  cade nel salto dell'ora legale passa al primo minuto valido e un'ora
+  ripetuta prende la prima. Una pagina dell'espansione inserisce le righe di
+  digest mancanti in una transazione breve, ognuna sotto un savepoint, poi
+  aggancia i suoi destinatari del digest in ordine crescente di chiave del
+  soggetto con un aggiornamento controllato di `item_count` che riesce solo
+  finché il digest è Pending; un periodo preso in carico o concluso passa al
+  successivo, e dopo tre periodi l'elemento viene inviato subito. Un digest
+  arrivato al suo istante viene preso in carico prima di leggerne gli
+  elementi, scarta quelli letti e scaduti, tiene quelli che
+  `VisibleItemsAsync` consente e viene inviato una sola volta con il nuovo
+  template `NotificationMailTemplates.DigestKey`
+  (`tasselli.notification-digest`, en e it, al massimo 50 elementi e il
+  conteggio dei restanti) e una chiave di deduplicazione `td:`; il digest e
+  le sue righe di destinatario si chiudono in una transazione.
+  `notification_digests` acquista le colonne nullable `SubjectAuthority` e
+  `SubjectUserId`, che l'invio passa alle porte e la fine del digest
+  cancella.
 
 ## 0.31.0 (2026-12-02)
 

@@ -5,9 +5,9 @@ Prevista per la **0.32.0**. Questa pagina elenca i contratti di
 registro dei tipi, la grammatica delle chiavi, le opzioni e i codici di errore,
 e lo store di `Tasselli.Infrastructure.Notifications`: le tabelle, il writer,
 le letture dell'inbox e la memorizzazione delle preferenze, le route HTTP,
-l'hub realtime e il dispatcher che consegna le notifiche. La mail di digest e
-la disiscrizione con un clic non sono ancora in questa build; la pagina
-diventa la guida completa quando arrivano.
+l'hub realtime e il dispatcher che consegna le notifiche, mail di digest
+compresa. La disiscrizione con un clic non è ancora in questa build; la
+pagina diventa la guida completa quando arriva.
 
 Gli esistenti `IRealtimePublisher`, `NotificationAudience` e `RealtimeNotice`
 sono tipi di instradamento realtime e non cambiano; i nuovi tipi si chiamano
@@ -151,7 +151,7 @@ aggiungere colonne shadow.
 | `notification_read_marks` | I watermark di "segna tutto come letto" per soggetto e scope |
 | `notification_deliveries` | Una riga per canale, presa in carico dal dispatcher |
 | `notification_recipients` | I destinatari mail di una consegna |
-| `notification_digests` | Le mail di digest per soggetto, scope e periodo |
+| `notification_digests` | Le mail di digest per soggetto, scope e periodo; l'autorità e l'id utente del soggetto finché il digest non finisce |
 | `notification_preferences` | Le impostazioni memorizzate per soggetto, scope, tipo e canale |
 | `notification_digest_settings` | Interruttore, ora e giorno della settimana del digest per soggetto e scope |
 | `notification_unsubscribe_targets` | I bersagli dei token di disiscrizione; un bersaglio digest memorizza un tipo vuoto, così il suo indice univoco vale su ogni provider |
@@ -540,9 +540,12 @@ database viene ripassato subito finché l'espansione ha pagine. Una pagina:
    Weekly con il digest acceso è un destinatario del digest, il cui periodo si
    calcola dal fuso orario che la directory ha restituito in questa pagina (UTC
    se sconosciuto).
-3. In una transazione breve rinnova il lease (controllato dal token) e
-   inserisce le righe dei destinatari della pagina che non ha ancora. Un nuovo
-   tentativo trova le righe di quello precedente e ne riusa gli id.
+3. In una transazione breve (A) inserisce le righe di digest che servono ai
+   destinatari del digest della pagina e che non trova, poi in un'altra (B)
+   rinnova il lease (controllato dal token), aggancia i destinatari del
+   digest e inserisce le righe dei destinatari della pagina che non ha
+   ancora (vedi Digest più sotto). Un nuovo tentativo trova le righe di
+   quello precedente e ne riusa gli id.
 4. Accoda i destinatari Immediate con `IMailOutbox.EnqueueAndSaveAsync` a
    gruppi di 50, rinnovando il lease prima di ogni gruppo, con
    `DeduplicationKey = "tn:" + recipientId`, il template
@@ -567,9 +570,8 @@ cursore del prodotto che non finisce mai; ogni pagina deve contenere almeno
 un membro). Ogni fine di una consegna cancella anche il cursore, che nomina
 il soggetto di un destinatario singolo. Da lì i nuovi tentativi di posta
 spettano all'outbox e arrivano a `IMailOutboxObserver`. I destinatari del
-digest restano Pending per la mail di digest, che arriva nella stessa
-release; una build senza di essa non invia nulla agli iscritti Daily e
-Weekly.
+digest appartengono al loro digest, non alla consegna: restano Pending finché
+la mail di digest non è inviata.
 
 I cursori di `ExpandAsync` devono essere stabili per chiave: lo stesso cursore
 indica la stessa posizione anche quando i membri entrano o escono, come un
@@ -588,10 +590,77 @@ non invia mai senza il controllo.
 Quando un tipo registrato consente la posta, l'avvio fallisce senza
 `IMailOutbox`, `IInboxAccess` e `IInboxRecipientDirectory`.
 
+### Digest
+
+Un soggetto la cui impostazione di posta per il tipo è Daily o Weekly, con il
+digest dello scope acceso, riceve una mail di digest per periodo invece di
+una mail per notifica. I tipi obbligatori non vanno mai in un digest.
+
+- **Periodo.** La prossima occorrenza, dopo l'esecuzione della pagina,
+  dell'ora del digest del soggetto (Daily) o di quell'ora nel giorno ISO
+  della settimana (Weekly, 1 è lunedì e 7 è domenica), nel fuso orario
+  restituito dalla directory (UTC se sconosciuto). Un'ora locale che cade nel
+  salto dell'ora legale passa al primo minuto valido; una che capita due
+  volte prende la prima. La chiave del periodo è la data locale
+  (`d:2026-12-03`) o la settimana ISO (`w:2026-W49`, quindi venerdì
+  2027-01-01 è in `w:2026-W53`).
+- **Transazione A.** Inserisce le righe di digest `(soggetto, scope,
+  periodo)` mancanti, in ordine crescente di chiave del soggetto, ognuna
+  sotto un savepoint: quando un'altra espansione inserisce prima la stessa
+  riga, viene annullato solo quell'inserimento (su PostgreSQL un errore
+  altrimenti interrompe l'intera transazione) e si legge la riga confermata.
+  Le porte non vengono mai chiamate dentro A o B.
+- **Transazione B (aggancio).** In ordine crescente di chiave del soggetto,
+  così due espansioni bloccano le righe di digest nello stesso ordine e non
+  possono andare in deadlock, un'istruzione controllata per soggetto
+  aggiunge un elemento al suo digest finché quel digest è ancora Pending,
+  poi la riga del destinatario viene scritta con l'id del digest. Su
+  PostgreSQL e SQL Server la riga di digest aggiornata resta bloccata fino
+  al commit di B, quindi una presa in carico di quella riga aspetta
+  l'aggancio.
+- **Passaggio al periodo successivo.** Un digest preso in carico o concluso
+  dopo A non accetta agganci: il soggetto passa al periodo successivo, la cui
+  riga viene creata come in A, e viene agganciato in una transazione
+  successiva. Dopo tre periodi l'elemento viene inviato subito, come
+  destinatario Immediate.
+- **Prima la presa in carico, poi la lettura.** Un digest arrivato al suo
+  istante viene preso in carico con un'istruzione controllata (da Pending, o Leased con il lease
+  scaduto, a Leased, aggiungendo un tentativo); solo dopo si leggono le sue
+  righe di destinatario, così ogni elemento agganciato prima della presa in
+  carico è nella mail e nessuno può agganciarsi dopo.
+- **Invio.** Gli elementi che il soggetto ha letto (singolarmente o con un
+  watermark di lettura totale) o che sono scaduti vengono scartati, poi una
+  chiamata a `IInboxAccess.VisibleItemsAsync` tiene gli elementi che il
+  soggetto può vedere ora e una a `IInboxRecipientDirectory` fornisce
+  indirizzo e lingua. Senza elementi rimasti, o senza indirizzo, il digest è
+  Skipped. Altrimenti una `IMailOutbox.EnqueueAndSaveAsync` con
+  `DeduplicationKey = "td:" + digestId`, il template
+  `NotificationMailTemplates.DigestKey` e un modello con `ProductName`,
+  `Count`, `More` e al massimo 50 `Items` (dal più recente, ognuno con
+  `Title`, `Text`, `Link` e `Tone`), mai i parametri. Il digest diventa poi
+  Done, con l'id della mail, e nella stessa transazione le sue righe di
+  destinatario inviate diventano Done e tutte le altre Skipped, così nessun
+  destinatario resta Pending sotto un digest concluso.
+- **Nuovi tentativi.** Un digest che fallisce viene ritentato dopo il suo
+  lease; preso in carico più di 6 volte è Failed (`Notifications.Attempts`)
+  e le sue righe di destinatario Skipped; una riga senza un soggetto valido
+  è subito Failed (`Notifications.Subject`). Una riga di digest conserva
+  l'autorità e l'id utente del soggetto, che servono alle porte (la chiave
+  del soggetto è un hash), e la fine del digest li cancella.
+- **Impostazioni.** Un cambio di ora, giorno della settimana o interruttore
+  vale dal prossimo aggancio; un digest Pending mantiene il suo istante di
+  invio. Cambiare l'ora o il giorno lascia `enabled_changed_utc_ticks` com'è,
+  così i link di disiscrizione dal digest delle mail precedenti
+  (disiscrizione con un clic, in una build successiva) restano validi.
+
+Un digest arriva al suo istante senza un segnale di lavoro, quindi viene
+inviato al massimo `IdleInterval` dopo quell'istante.
+
 ### Template di posta
 
-`NotificationMailTemplates.Packaged` contiene il template
-`tasselli.notification` dell'app `tasselli` in `en` e `it`. Servilo con lo
+`NotificationMailTemplates.Packaged` contiene i template
+`tasselli.notification` e `tasselli.notification-digest` dell'app `tasselli`
+in `en` e `it`. Servilo con lo
 store dei template dell'host come ogni template incluso: uniscilo al pacchetto
 del prodotto per `AddTasselliPackagedMailTemplateStore`, oppure sincronizzalo
 nello store EF:
@@ -641,15 +710,18 @@ inviare due volte la stessa mail.
 | `PublicOrigin` | null: link relativi omessi dalla posta | un'origine `https` senza percorso né credenziali |
 | `ProductName` | vuoto | al massimo 100 caratteri |
 
-Dimensionamento: un passaggio di un database inattivo esegue due query di
-presa in carico, quindi 1 000 database inattivi con intervallo di 30 secondi
-sono circa 70 piccole query indicizzate al secondo per nodo.
+Dimensionamento: un passaggio di un database inattivo esegue tre query di
+presa in carico (realtime, posta e, quando un tipo non obbligatorio consente
+la posta, digest), quindi 1 000 database inattivi con intervallo di 30
+secondi sono circa 100 piccole query indicizzate al secondo per nodo.
 
 Metriche sul meter `Tasselli.Notifications`:
 `tasselli.notifications.realtime.sent`, `.realtime.failed`,
 `.realtime.dropped`, `.realtime.unsent`, `.mail.enqueued`, `.mail.skipped`,
-`.mail.leases_lost`, `.mail.errors`, `.mail.failed`, `.mail.recipient_caps`
-e `.purged`. I log riportano solo tipi e codici di errore.
+`.mail.leases_lost`, `.mail.errors`, `.mail.failed`, `.mail.recipient_caps`,
+`.digest.sent`, `.digest.skipped`, `.digest.failed`, `.digest.roll_overs`
+(con il tag `result=immediate` quando un elemento rinuncia al digest) e
+`.purged`. I log riportano solo tipi e codici di errore.
 
 ## Notifiche di sicurezza
 

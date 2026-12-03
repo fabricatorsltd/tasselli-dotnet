@@ -343,6 +343,23 @@
   unsubscribe targets are deleted. The report holds one
   `notifications:<index>` entry per database, and a failing database leaves
   the run `Incomplete` for a rerun with the same `ErasureId`.
+- Add the notification digest to the dispatcher: Daily and Weekly recipients
+  get one mail per period at their digest hour (and ISO weekday) in the time
+  zone the directory returns, with daylight saving gaps moved to the next
+  valid minute and repeated times taking the first. A fan-out page inserts
+  missing digest rows in a short transaction, each under a savepoint, then
+  attaches its digest recipients in ascending subject key order with a
+  guarded `item_count` update that succeeds only while the digest is Pending;
+  a claimed or finished period rolls over to the next one, and after three
+  periods the item is mailed at once. A due digest is claimed before its
+  items are read, drops read and expired items, keeps those
+  `VisibleItemsAsync` allows and is sent once with the new
+  `NotificationMailTemplates.DigestKey` template
+  (`tasselli.notification-digest`, en and it, at most 50 items and the count
+  of the rest) and a `td:` deduplication key; the digest and its recipient
+  rows end in one transaction. `notification_digests` gains the nullable
+  `SubjectAuthority` and `SubjectUserId` columns, which the send passes to
+  the ports and the end of the digest clears.
 
 ## 0.31.0 (2026-12-02)
 

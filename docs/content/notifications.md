@@ -5,9 +5,9 @@ Planned for **0.32.0**. This page lists the contracts in
 registry, the key grammar, the options and the error codes, and the store in
 `Tasselli.Infrastructure.Notifications`: the tables, the writer, the inbox
 reads and the preference storage, the HTTP routes, the realtime hub and the
-dispatcher that delivers notifications. The digest mail and one-click
-unsubscribe are not in this build yet, and this page grows into the full
-guide when they land.
+dispatcher that delivers notifications, digest mail included. One-click
+unsubscribe is not in this build yet, and this page grows into the full guide
+when it lands.
 
 The existing `IRealtimePublisher`, `NotificationAudience` and `RealtimeNotice`
 are realtime routing types and do not change; the new types are named
@@ -148,7 +148,7 @@ for example `new NotificationConfiguration("notify", "notifications", row =>
 | `notification_read_marks` | Read-all watermarks per subject and scope |
 | `notification_deliveries` | One row per channel, claimed by the dispatcher |
 | `notification_recipients` | Mail recipients of a delivery |
-| `notification_digests` | Digest mails per subject, scope and period |
+| `notification_digests` | Digest mails per subject, scope and period; the subject's authority and user id until the digest ends |
 | `notification_preferences` | Stored settings per subject, scope, type and channel |
 | `notification_digest_settings` | Digest switch, hour and weekday per subject and scope |
 | `notification_unsubscribe_targets` | Targets of unsubscribe tokens; a digest target stores an empty type, so its unique index holds on every provider |
@@ -507,9 +507,11 @@ again at once while the fan-out has pages left. A page:
    the scope's digest switched off skips; Daily or Weekly with it on is a
    digest recipient, whose period is computed from the time zone the
    directory returned on this page (UTC when unknown).
-3. In one short transaction, renews the lease (guarded by its token) and
-   inserts the page's recipient rows it does not hold yet. A retry finds the
-   rows of an earlier attempt and reuses their ids.
+3. In one short transaction (A), inserts the digest rows the page's digest
+   recipients need and does not find, then in another (B) renews the lease
+   (guarded by its token), attaches the digest recipients and inserts the
+   page's recipient rows it does not hold yet (see Digest below). A
+   retry finds the rows of an earlier attempt and reuses their ids.
 4. Enqueues the Immediate recipients through `IMailOutbox.EnqueueAndSaveAsync`
    in batches of 50, renewing the lease before each batch, with
    `DeduplicationKey = "tn:" + recipientId`, template
@@ -533,9 +535,8 @@ cannot store (a product cursor over 198 characters) is Failed
 ends; every page must carry at least one member). Every end of a delivery
 also clears its cursor, which names the subject of a single-subject
 audience. Mail retries after that belong to the outbox and reach
-`IMailOutboxObserver`. Digest recipients stay Pending for the digest mail,
-which ships in the same release; a build without it sends Daily and Weekly
-subscribers nothing.
+`IMailOutboxObserver`. Digest recipients belong to their digest, not to the
+delivery: they stay Pending until the digest mail is sent.
 
 `ExpandAsync` cursors must be keyset-stable: the same cursor answers the same
 position even when members join or leave, as a cursor on the member key
@@ -552,10 +553,69 @@ the check.
 When a registered type allows mail, start fails without `IMailOutbox`,
 `IInboxAccess` and `IInboxRecipientDirectory`.
 
+### Digest
+
+A subject whose mail setting for the type is Daily or Weekly, with the
+scope's digest switched on, gets one digest mail per period instead of one
+mail per notification. Mandatory types never go to a digest.
+
+- **Period.** The next occurrence, after the page runs, of the subject's
+  digest hour (Daily) or of that hour on the ISO weekday (Weekly, 1 is Monday
+  and 7 is Sunday), in the time zone the directory returned (UTC when
+  unknown). A local time in a daylight saving gap moves to the next valid
+  minute; one that happens twice takes the first. The period key is the
+  local date (`d:2026-12-03`) or the ISO week (`w:2026-W49`, so Friday
+  2027-01-01 is in `w:2026-W53`).
+- **Transaction A.** Inserts the missing `(subject, scope, period)` digest
+  rows, in ascending subject key order, each under a savepoint: when another
+  fan-out inserts the same row first, only that insert is rolled back (on
+  PostgreSQL an error otherwise aborts the whole transaction) and the
+  committed row is read. Ports are never called inside A or B.
+- **Transaction B (attach).** In ascending subject key order, so two
+  fan-outs lock digest rows in the same order and cannot deadlock, one
+  guarded statement per subject adds one item to its digest while that
+  digest is still Pending, then the recipient row is written with the digest
+  id. On PostgreSQL and SQL Server the updated digest row stays locked until
+  B commits, so a claim of it waits for the attach.
+- **Roll-over.** A digest claimed or finished since A takes no attach: the
+  subject moves to the next period, whose row is created as in A, and is
+  attached in a follow-up transaction. After three periods the item is
+  mailed at once, as an Immediate recipient.
+- **Claim, then load.** A due digest is claimed with one guarded statement
+  (Pending, or Leased with an expired lease, to Leased, adding one attempt);
+  only then are its recipient rows read, so every item attached before the
+  claim is in the mail and none can attach after it.
+- **Send.** Items the subject read (singly or by a read-all watermark) or
+  that expired are dropped, then one `IInboxAccess.VisibleItemsAsync` call
+  keeps the items the subject may see now and one `IInboxRecipientDirectory`
+  call gives the address and locale. With nothing left, or no address, the
+  digest is Skipped. Otherwise one `IMailOutbox.EnqueueAndSaveAsync` with
+  `DeduplicationKey = "td:" + digestId`, template
+  `NotificationMailTemplates.DigestKey` and a model of `ProductName`,
+  `Count`, `More` and at most 50 `Items` (newest first, each with `Title`,
+  `Text`, `Link` and `Tone`), never the parameters. The digest is then Done,
+  with the mail item id, and in the same transaction its sent recipient rows
+  are Done and every other one Skipped, so no recipient stays Pending under a
+  finished digest.
+- **Retries.** A digest that fails is retried after its lease; claimed more
+  than 6 times it is Failed (`Notifications.Attempts`) and its recipient rows
+  Skipped; a row without a valid subject is Failed at once
+  (`Notifications.Subject`). A digest row keeps the subject's authority and user id, which the
+  ports need (the subject key is a hash), and the end of the digest clears
+  them.
+- **Settings.** A changed hour, weekday or switch applies from the next
+  attach; a Pending digest keeps its due instant. Changing the hour or
+  weekday leaves `enabled_changed_utc_ticks` as it was, so the digest
+  unsubscribe links of earlier mails (one-click unsubscribe, a later build)
+  stay valid.
+
+A digest becomes due without a work hint, so it is sent at most
+`IdleInterval` after its instant.
+
 ### Mail templates
 
-`NotificationMailTemplates.Packaged` holds the `tasselli.notification`
-template of app `tasselli` in `en` and `it`. Serve it through the host's
+`NotificationMailTemplates.Packaged` holds the `tasselli.notification` and
+`tasselli.notification-digest` templates of app `tasselli` in `en` and `it`. Serve it through the host's
 template store like any packaged template: combine it with the product's own
 package for `AddTasselliPackagedMailTemplateStore`, or sync it into the EF
 store:
@@ -603,15 +663,18 @@ so a late retry cannot send a mail twice.
 | `PublicOrigin` | null: relative links left out of mail | an `https` origin without path or user info |
 | `ProductName` | empty | at most 100 characters |
 
-Sizing: a pass of an idle database runs two claim queries, so 1 000 idle
-databases at a 30-second interval are about 70 small indexed queries per
-second per node.
+Sizing: a pass of an idle database runs three claim queries (realtime, mail
+and, when a non-mandatory type allows mail, digest), so 1 000 idle databases
+at a 30-second interval are about 100 small indexed queries per second per
+node.
 
 Metrics on the `Tasselli.Notifications` meter:
 `tasselli.notifications.realtime.sent`, `.realtime.failed`,
 `.realtime.dropped`, `.realtime.unsent`, `.mail.enqueued`, `.mail.skipped`,
-`.mail.leases_lost`, `.mail.errors`, `.mail.failed`, `.mail.recipient_caps`
-and `.purged`. Logs carry error types and codes only.
+`.mail.leases_lost`, `.mail.errors`, `.mail.failed`, `.mail.recipient_caps`,
+`.digest.sent`, `.digest.skipped`, `.digest.failed`, `.digest.roll_overs`
+(tagged `result=immediate` when an item gave up on the digest) and
+`.purged`. Logs carry error types and codes only.
 
 ## Security notifications
 
