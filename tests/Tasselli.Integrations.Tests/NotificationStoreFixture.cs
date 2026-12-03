@@ -705,6 +705,8 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
     internal sealed class FakeAccess : IInboxAccess
     {
+        private int _expanded;
+
         public Dictionary<string, InboxReader?> Readers { get; } = [];
 
         public HashSet<string> GroupLocales { get; } = [];
@@ -739,6 +741,10 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         // Every page answers the first members again with a next cursor.
         public bool Cycling { get; set; }
 
+        // Awaited before each page with the page's number, from 1, outside
+        // any transaction of the dispatcher.
+        public Func<int, Task>? BeforeExpand { get; set; }
+
         public async ValueTask<InboxReader?> ResolveReaderAsync(
             ClaimsPrincipal principal,
             string scope,
@@ -762,7 +768,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
                 : null;
         }
 
-        public ValueTask<InboxGroupPage> ExpandAsync(
+        public async ValueTask<InboxGroupPage> ExpandAsync(
             string scope,
             string group,
             string? cursor,
@@ -770,6 +776,10 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             CancellationToken cancellationToken
         )
         {
+            if (BeforeExpand is { } hook)
+            {
+                await hook(Interlocked.Increment(ref _expanded));
+            }
             AuthenticationSubject[] members = Members.GetValueOrDefault(
                 group,
                 []
@@ -781,14 +791,12 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
                 members.Length,
                 start + Math.Min(limit, PageSize)
             );
-            return ValueTask.FromResult(
-                new InboxGroupPage(
-                    [.. members[start..end]],
-                    Cycling ? "0"
-                        : end < members.Length
-                            ? end.ToString(CultureInfo.InvariantCulture)
-                        : null
-                )
+            return new InboxGroupPage(
+                [.. members[start..end]],
+                Cycling ? "0"
+                    : end < members.Length
+                        ? end.ToString(CultureInfo.InvariantCulture)
+                    : null
             );
         }
 

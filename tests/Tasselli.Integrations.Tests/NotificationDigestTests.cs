@@ -856,7 +856,12 @@ public sealed class NotificationDigestTests
     }
 
     // The digests are due already (they kept an earlier hour's instant), so
-    // two dispatchers claim and send them while two fan-outs attach.
+    // two dispatchers claim and send them while two fan-outs attach. The
+    // order is pinned so both outcomes happen under any load: the claims
+    // start once an attach has committed, and the fan-outs, after their
+    // first pages, wait until every due digest has been claimed, so their
+    // later pages attach after a claim. Pages before that still race the
+    // claims.
     private static async Task AttachesWhileTwoDispatchersClaimAsync(bool server)
     {
         await using NotificationStoreFixture fixture = await CreateAsync(
@@ -903,6 +908,13 @@ public sealed class NotificationDigestTests
             Dispatcher(fixture),
             other.Services.GetRequiredService<NotificationDispatcher>(),
         ];
+        var claimed = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        fixture.Access.BeforeExpand = page =>
+            page > 4
+                ? claimed.Task.WaitAsync(TimeSpan.FromSeconds(60))
+                : Task.CompletedTask;
         var attaching = Task.WhenAll(
             dispatchers.Select(dispatcher =>
                 Task.Run(() => FanOutAsync(dispatcher))
@@ -921,7 +933,14 @@ public sealed class NotificationDigestTests
                     }
                     while (!attaching.IsCompleted)
                     {
-                        await dispatcher.SendDigestsAsync(Database, default);
+                        if (
+                            await dispatcher.SendDigestsAsync(Database, default)
+                                == 0
+                            && !await DueAsync(fixture)
+                        )
+                        {
+                            claimed.TrySetResult();
+                        }
                         await Task.Delay(1);
                     }
                 })
@@ -1063,6 +1082,19 @@ public sealed class NotificationDigestTests
             SubjectAuthority = subject.Authority,
             SubjectUserId = subject.UserId,
         };
+
+    // Whether a Pending digest is still due, so a claim could still take it.
+    private static async Task<bool> DueAsync(NotificationStoreFixture fixture)
+    {
+        long now = fixture.Clock.Now.UtcTicks;
+        await using DbContext context = fixture.Open(0);
+        return await context
+            .Set<NotificationDigestRecord>()
+            .AnyAsync(row =>
+                row.State == NotificationDigestState.Pending
+                && row.DueUtcTicks <= now
+            );
+    }
 
     private static async Task<bool> AttachedAsync(
         NotificationStoreFixture fixture
