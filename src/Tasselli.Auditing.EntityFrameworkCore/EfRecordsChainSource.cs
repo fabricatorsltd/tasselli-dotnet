@@ -18,6 +18,8 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
 
     private readonly Func<CancellationToken, ValueTask<DbContext>> _open;
 
+    public AuditStream Stream => AuditStream.Records;
+
     public EfRecordsChainSource(IDbContextFactory<TContext> factory)
     {
         ArgumentNullException.ThrowIfNull(factory);
@@ -37,8 +39,6 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
         ArgumentNullException.ThrowIfNull(open);
         _open = open;
     }
-
-    public AuditStream Stream => AuditStream.Records;
 
     public Task<IReadOnlyList<string>> ListPendingChainsAsync(
         int limit,

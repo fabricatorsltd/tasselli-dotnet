@@ -94,6 +94,14 @@ public sealed class AuditTenantSealer : BackgroundService
     private readonly AuditChainSealer _sealer;
     private readonly long _started;
 
+    /// <summary>Unique per sealer instance; the lease owner.</summary>
+    public string Owner { get; } =
+        Environment.MachineName[..Math.Min(64, Environment.MachineName.Length)]
+        + ":"
+        + Guid.NewGuid().ToString("N");
+
+    internal TenantDatabasePasses Passes { get; }
+
     public AuditTenantSealer(
         ITenantDatabaseRouter router,
         IEnumerable<AuditSealingTarget> targets,
@@ -139,14 +147,6 @@ public sealed class AuditTenantSealer : BackgroundService
             clock
         );
     }
-
-    /// <summary>Unique per sealer instance; the lease owner.</summary>
-    public string Owner { get; } =
-        Environment.MachineName[..Math.Min(64, Environment.MachineName.Length)]
-        + ":"
-        + Guid.NewGuid().ToString("N");
-
-    internal TenantDatabasePasses Passes { get; }
 
     /// <summary>
     /// One pass over a database, for hosts with their own scheduler: seals

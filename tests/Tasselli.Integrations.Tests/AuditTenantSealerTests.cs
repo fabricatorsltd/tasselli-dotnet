@@ -581,6 +581,18 @@ internal sealed class TenantDatabases : IAsyncDisposable
     private readonly bool _postgres;
     private readonly string _accountPath;
 
+    public TestClock Clock { get; }
+
+    // A delegate, so the router hands each context to its caller to dispose.
+    public Func<short, DbContext> Open =>
+        index => index == 0 ? OpenAccount() : _tenants[index].CreateDbContext();
+
+    public PemAuditCheckpointSigner Signer { get; }
+
+    public IReadOnlyList<TenantDatabase> Databases { get; }
+
+    public ITenantDatabaseRouter Router { get; }
+
     private TenantDatabases(bool postgres, int count, bool plainAccount)
     {
         _postgres = postgres;
@@ -620,18 +632,6 @@ internal sealed class TenantDatabases : IAsyncDisposable
         ];
         Router = new TestRouter(this);
     }
-
-    public TestClock Clock { get; }
-
-    // A delegate, so the router hands each context to its caller to dispose.
-    public Func<short, DbContext> Open =>
-        index => index == 0 ? OpenAccount() : _tenants[index].CreateDbContext();
-
-    public PemAuditCheckpointSigner Signer { get; }
-
-    public IReadOnlyList<TenantDatabase> Databases { get; }
-
-    public ITenantDatabaseRouter Router { get; }
 
     public static async Task<TenantDatabases> CreateAsync(
         bool postgres,
