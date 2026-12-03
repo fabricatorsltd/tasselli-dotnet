@@ -158,16 +158,19 @@
     },
     {
       "id": "notifications",
-      "title": "Notification contracts",
-      "summary": "Register notification types and grants, implement the inbox ports and check keys, scopes and parameters.",
+      "title": "Send notifications by inbox, realtime and mail",
+      "summary": "Register types, publish, read the inbox, deliver by realtime and mail, serve one-click unsubscribe and go live.",
       "group": "Application contracts",
-      "kind": "reference",
+      "kind": "guide",
       "status": "preview",
       "source": "docs/content/notifications.md",
       "keywords": [
         "notifications",
         "inbox",
-        "ports"
+        "ports",
+        "digest",
+        "unsubscribe",
+        "realtime"
       ]
     },
     {
