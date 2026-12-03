@@ -96,7 +96,7 @@ public sealed partial class SessionHttpTests
                 csrf: false,
                 method: method
             );
-            Assert.False(refused.IsSuccessStatusCode, path);
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
         }
         Assert.Equal(1, inbox.Calls);
         foreach ((string path, object body, HttpMethod method) in writes)
