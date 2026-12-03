@@ -480,9 +480,8 @@ public sealed class AuditRetentionTests
             early,
             new TicksReceiptTime()
         );
-        Assert.Contains(
-            contradicted.Issues,
-            issue => issue.Kind == AuditVerificationIssueKind.RetirementInvalid
+        Assert.Contains(contradicted.Issues, issue =>
+            issue.Kind == AuditVerificationIssueKind.RetirementInvalid
         );
         Assert.Equal(1, Interlocked.Read(ref failures));
     }
