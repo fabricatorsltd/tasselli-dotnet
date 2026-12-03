@@ -298,14 +298,16 @@ obbligatori: un nome vuoto lancia `ArgumentException`, e un host senza
 `InvalidOperationException` durante il mapping. Usa una partizione per soggetto
 per la policy della inbox. Ogni scrittura diversa da GET, HEAD e OPTIONS passa
 il controllo di scrittura del browser del gestore di sessione
-(`X-Session-CSRF`) prima che la route venga eseguita, e il corpo di una
-scrittura deve essere un oggetto JSON di al massimo 8 KiB. `scope` è un valore
-della query; uno scope mancante, ripetuto, malformato o `tasselli:` risponde
-404.
+(`X-Session-CSRF`) prima che la route venga eseguita; una scrittura del
+browser senza di esso risponde 401. Il corpo di una scrittura deve essere un
+oggetto JSON di al massimo 8 KiB; un corpo più grande, un altro tipo di
+contenuto o un JSON malformato rispondono 400 `Notifications.InvalidSetting`.
+`scope` è un valore della query; uno scope mancante, vuoto, malformato o
+`tasselli:` risponde 404.
 
 | Metodo e percorso | Corpo | Risposta |
 | --- | --- | --- |
-| `GET /notifications?scope=&after=&limit=` | | 200 `{ items: [{ id, type, tone, title, text, link, locale, createdAt, read }], unread, unreadCapped, nextAfter }`; `limit` da 1 a 50, predefinito 20; `after` è il `nextAfter` precedente |
+| `GET /notifications?scope=&after=&limit=` | | 200 `{ items: [{ id, type, tone, title, text, link, locale, createdAt, read }], unread, unreadCapped, nextAfter }`; `limit` da 1 a 50, predefinito 20; `after` è il `nextAfter` precedente; 400 `Notifications.InvalidSetting` per un `limit` fuori intervallo o non numerico, un `after` malformato o un valore della query ripetuto |
 | `GET /notifications/unread?scope=` | | 200 `{ unread, capped }`, fino a 999 |
 | `POST /notifications/{id}/read?scope=` | `{}` | 204, idempotente; 404 se non visibile o non è un id |
 | `POST /notifications/read-all?scope=` | `{}` | 204 |
@@ -350,7 +352,9 @@ memorizzata, mai inviato al client. Gli avvisi arrivano come evento `inbox` con
 | Scope malformato o `tasselli:`, lettore null | `An unexpected error occurred invoking 'Watch' on the server. HubException: Notifications.Denied` | Fermarsi |
 | Un secondo `Watch` entro 2 secondi, una porta del lettore che lancia un'eccezione o impiega più di 5 secondi | `An unexpected error occurred invoking 'Watch' on the server. HubException: Notifications.Unavailable` | Riprovare con jitter |
 
-Entrambi i rifiuti lasciano i gruppi precedenti. Un lettore con un soggetto o un
+Entrambi i rifiuti lasciano i gruppi precedenti. Una porta del lettore che
+lancia un'eccezione o scade viene registrata come avviso con il solo tipo
+dell'eccezione. Un lettore con un soggetto o un
 gruppo non validi interrompe la connessione. Confronta il codice alla fine del
 messaggio.
 

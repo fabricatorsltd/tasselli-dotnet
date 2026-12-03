@@ -282,13 +282,14 @@ throws `ArgumentException`, and a host without `AddTasselliNotifications` or an
 `IInboxAccess` throws `InvalidOperationException` at mapping. Use a
 per-subject partition for the inbox policy. Every write but GET, HEAD and
 OPTIONS passes the session handler's browser write check (`X-Session-CSRF`)
-before the route runs, and a write body must be a JSON object of at most
-8 KiB. `scope` is a query value; a missing, repeated, malformed or `tasselli:`
-scope answers 404.
+before the route runs; a browser write without it answers 401. A write body
+must be a JSON object of at most 8 KiB; a larger body, another content type or
+malformed JSON answers 400 `Notifications.InvalidSetting`. `scope` is a query
+value; a missing, empty, malformed or `tasselli:` scope answers 404.
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
-| `GET /notifications?scope=&after=&limit=` | | 200 `{ items: [{ id, type, tone, title, text, link, locale, createdAt, read }], unread, unreadCapped, nextAfter }`; `limit` 1 to 50, default 20; `after` is the previous `nextAfter` |
+| `GET /notifications?scope=&after=&limit=` | | 200 `{ items: [{ id, type, tone, title, text, link, locale, createdAt, read }], unread, unreadCapped, nextAfter }`; `limit` 1 to 50, default 20; `after` is the previous `nextAfter`; 400 `Notifications.InvalidSetting` for a `limit` out of range or not a number, a malformed `after` or a repeated query value |
 | `GET /notifications/unread?scope=` | | 200 `{ unread, capped }`, up to 999 |
 | `POST /notifications/{id}/read?scope=` | `{}` | 204, idempotent; 404 when not visible or not an id |
 | `POST /notifications/read-all?scope=` | `{}` | 204 |
@@ -332,7 +333,8 @@ event with `{ v }`, a random value the client ignores.
 | Malformed or `tasselli:` scope, null reader | `An unexpected error occurred invoking 'Watch' on the server. HubException: Notifications.Denied` | Stop |
 | A second `Watch` within 2 seconds, a reader port that throws or takes more than 5 seconds | `An unexpected error occurred invoking 'Watch' on the server. HubException: Notifications.Unavailable` | Retry with jitter |
 
-Both refusals leave the previous groups. A reader with an invalid subject or
+Both refusals leave the previous groups. A reader port that throws or times
+out is logged as a warning with the exception type only. A reader with an invalid subject or
 group aborts the connection. Match the code at the end of the message.
 
 ## Dispatch
