@@ -618,6 +618,18 @@ public sealed class AuditPartitionScopeTests
         private readonly List<string> _files = [];
         private readonly bool _postgres;
 
+        public TestClock Clock { get; } = new(AuditFixture.Start);
+
+        public ServiceProvider Services { get; }
+
+        public bool UnknownContexts { get; set; }
+
+        public IAuditScope Scope => Services.GetRequiredService<IAuditScope>();
+
+        public IAuditTrail Trail => Services.GetRequiredService<IAuditTrail>();
+
+        public TenantDatabase AccountDatabase => new(1);
+
         private PartitionHost(bool postgres, bool single, bool policy)
         {
             _postgres = postgres;
@@ -679,18 +691,6 @@ public sealed class AuditPartitionScopeTests
                 _unwatched[index] = unwatched.Options;
             }
         }
-
-        public TestClock Clock { get; } = new(AuditFixture.Start);
-
-        public ServiceProvider Services { get; }
-
-        public IAuditScope Scope => Services.GetRequiredService<IAuditScope>();
-
-        public IAuditTrail Trail => Services.GetRequiredService<IAuditTrail>();
-
-        public bool UnknownContexts { get; set; }
-
-        public TenantDatabase AccountDatabase => new(1);
 
         public static async Task<PartitionHost> CreateAsync(
             bool postgres,
