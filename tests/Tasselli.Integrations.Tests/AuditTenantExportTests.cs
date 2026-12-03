@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
 using Tasselli.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
@@ -59,6 +60,73 @@ public sealed class AuditTenantExportTests
                     )
                 )
             ).Code
+        );
+    }
+
+    [Fact]
+    public async Task OnlyThePrefixedPartitionOptInRoutesByThePrefix()
+    {
+        await using var router = new TestTenantRouter(false);
+
+        // A router alone does not route: unprefixed chains may still be live.
+        await using (
+            ServiceProvider plain = ExportServices(router, optIn: false)
+        )
+        {
+            IAuditChainSource registered = Assert.Single(
+                plain.GetServices<IAuditChainSource>()
+            );
+            IAuditChainSources sources =
+                plain.GetRequiredService<IAuditChainSources>();
+            Assert.Same(
+                registered,
+                await sources.ForChainAsync("Records:s1.c-acme", default)
+            );
+            Assert.Same(
+                registered,
+                await sources.ForChainAsync("Records:default", default)
+            );
+        }
+
+        // The tenant sealer's own opt-in sets the shared one.
+        await using (
+            ServiceProvider sealing = ExportServices(
+                router,
+                optIn: false,
+                more: services =>
+                    services.AddTasselliAuditTenantSealer<AuditTestContext>(
+                        options => options.PrefixedPartitionsOnly = true
+                    )
+            )
+        )
+        {
+            Assert.True(
+                sealing
+                    .GetRequiredService<IOptions<AuditPartitionOptions>>()
+                    .Value.PrefixedPartitionsOnly
+            );
+            IAuditChainSources sources =
+                sealing.GetRequiredService<IAuditChainSources>();
+            Assert.Null(
+                await sources.ForChainAsync("Records:default", default)
+            );
+            Assert.NotSame(
+                Assert.Single(sealing.GetServices<IAuditChainSource>()),
+                await sources.ForChainAsync("Records:s1.c-acme", default)
+            );
+        }
+
+        // The opt-in without a router stops the host.
+        await using ServiceProvider missing = ExportServices(null, optIn: true);
+        Assert.Contains(
+            "ITenantDatabaseRouter",
+            Assert
+                .Throws<OptionsValidationException>(() =>
+                    missing
+                        .GetRequiredService<IOptions<AuditPartitionOptions>>()
+                        .Value
+                )
+                .Message
         );
     }
 
@@ -192,6 +260,9 @@ public sealed class AuditTenantExportTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<ITenantDatabaseRouter>(router);
+        services.Configure<AuditPartitionOptions>(options =>
+            options.PrefixedPartitionsOnly = true
+        );
         services.AddSingleton<IAuditInspectionRecorder>(recorder);
         services.AddTasselliAuditExport(options =>
             options.PublicKeys = [.. signer.PublicKeys]
@@ -514,6 +585,30 @@ public sealed class AuditTenantExportTests
                     .ToListAsync()
             ).Order(StringComparer.Ordinal)
         );
+    }
+
+    private static ServiceProvider ExportServices(
+        TestTenantRouter? router,
+        bool optIn,
+        Action<IServiceCollection>? more = null
+    )
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        if (router is not null)
+        {
+            services.AddSingleton<ITenantDatabaseRouter>(router);
+        }
+        if (optIn)
+        {
+            services.Configure<AuditPartitionOptions>(options =>
+                options.PrefixedPartitionsOnly = true
+            );
+        }
+        services.AddTasselliAuditTrail<AuditTestContext>();
+        services.AddTasselliAuditExport();
+        more?.Invoke(services);
+        return services.BuildServiceProvider(validateScopes: true);
     }
 
     private static AccessAuditContent InspectionContent(short? database) =>

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Auditing;
@@ -30,6 +31,24 @@ public sealed partial class SessionHttpTests
     [PostgresFact, Trait("Category", "Postgres")]
     public Task PostgresAuditRoutesReachALegacyChainOnlyWithTheLegacyPermission() =>
         LegacyAuditRoutesAsync(true);
+
+    [Fact]
+    public async Task AuditRoutesRefuseToStartWithThePrefixOptInAndNoRouter()
+    {
+        await using var host = new HttpFixture();
+        OptionsValidationException error =
+            await Assert.ThrowsAsync<OptionsValidationException>(() =>
+                host.StartAsync(services: services =>
+                {
+                    services.Configure<AuditPartitionOptions>(options =>
+                        options.PrefixedPartitionsOnly = true
+                    );
+                    services.AddTasselliAuditTrail<AuditTestContext>();
+                    services.AddTasselliAuditExport();
+                })
+            );
+        Assert.Contains("ITenantDatabaseRouter", error.Message);
+    }
 
     private static async Task TenantAuditRoutesAsync(bool postgres)
     {
@@ -266,6 +285,9 @@ public sealed partial class SessionHttpTests
             {
                 services.AddTasselliAssurance();
                 services.AddSingleton<ITenantDatabaseRouter>(router);
+                services.Configure<AuditPartitionOptions>(options =>
+                    options.PrefixedPartitionsOnly = true
+                );
                 services.AddTasselliAuditTrail<AuditTestContext>();
                 services.AddSingleton<IDbContextFactory<AccessChainContext>>(
                     chain
