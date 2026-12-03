@@ -54,8 +54,9 @@ public sealed class AuditChainSources(IEnumerable<IAuditChainSource> sources)
         {
             return ValueTask.FromResult<IAuditChainSource?>(null);
         }
-        // A multi-database host that forgot the prefix opt-in must not read
-        // another database's chain from the one registered source.
+        // Reached only with no router or the built-in one without the opt-in:
+        // a company partition of another index must not be read from the one
+        // registered source.
         return ValueTask.FromResult(
             stream == AuditStream.Records
             && AuditPartitions.TryParse(

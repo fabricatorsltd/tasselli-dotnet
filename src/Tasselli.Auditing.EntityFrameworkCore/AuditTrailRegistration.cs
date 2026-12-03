@@ -316,8 +316,9 @@ public static class AuditTrailRegistration
 
     /// <summary>
     /// Registers IAuditExporter, AuditChainVerifier and IAuditChainSources
-    /// over every registered IAuditChainSource. With
-    /// AuditPartitionOptions.PrefixedPartitionsOnly, Records chains are read
+    /// over every registered IAuditChainSource. Where partitions name
+    /// databases (a router of the host's own, or any router with
+    /// AuditPartitionOptions.PrefixedPartitionsOnly), Records chains are read
     /// from the database their s{Index}. prefix names through the registered
     /// ITenantDatabaseRouter, opened as the application principal, so no
     /// IDbContextFactory is needed. Export records Audit.Exported through

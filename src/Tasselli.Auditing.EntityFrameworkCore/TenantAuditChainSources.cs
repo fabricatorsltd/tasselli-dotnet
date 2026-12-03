@@ -49,10 +49,11 @@ public static class AuditTenantDatabaseExtensions
     }
 }
 
-// With AuditPartitionOptions.PrefixedPartitionsOnly, Records chains come from
+// Where partitions name databases (AuditEntryWriter.IsMultiDatabase: a router
+// of the host's own, or any router with the opt-in), Records chains come from
 // the database the partition prefix names, opened as the application
-// principal. Without the opt-in (one database, where every partition is index
-// 0 and unprefixed chains are live) the registered sources answer, as before.
+// principal. Otherwise (no router, or the built-in one without the opt-in: one
+// database, unprefixed chains live) the registered sources answer, as before.
 // Access chains always live in the identity database: registered source.
 internal sealed class TenantAuditChainSources(IServiceProvider services)
     : IAuditChainSources
