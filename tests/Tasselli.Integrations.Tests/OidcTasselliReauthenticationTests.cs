@@ -636,6 +636,125 @@ public sealed class OidcTasselliReauthenticationTests
         );
     }
 
+    [Fact]
+    public async Task NativeCompletionTakesTheExternalReauthenticationLimit()
+    {
+        await using Harness h = await Harness.StartAsync(
+            native: true,
+            identity: options =>
+                options.Password.ReauthSubjectLimits = [
+                    new(TimeSpan.FromMinutes(1), 2),
+                ]
+        );
+        NativeClient app = await h.NativeSignedInAsync();
+        OidcNativeChallenge challenge = await h.NativeBeginAsync(app);
+        // A token that fails validation leaves the challenge usable.
+        await ErrorAsync(
+            await h.NativeCompleteAsync(
+                app,
+                challenge,
+                h.Oidc.NativeToken(challenge, "signature")
+            ),
+            HttpStatusCode.Forbidden,
+            "Authentication.ReauthenticationRejected"
+        );
+        using HttpResponseMessage limited = await h.NativeCompleteAsync(
+            app,
+            challenge,
+            h.Oidc.NativeToken(challenge)
+        );
+        Assert.True(limited.Headers.Contains("Retry-After"));
+        await ErrorAsync(
+            limited,
+            HttpStatusCode.TooManyRequests,
+            "Authentication.AttemptsExceeded"
+        );
+    }
+
+    [Fact]
+    public async Task AnAuthTimeBeforeTheChallengeIsRefused()
+    {
+        await using Harness h = await Harness.StartAsync(native: true);
+        NativeClient app = await h.NativeSignedInAsync();
+        OidcNativeChallenge challenge = await h.NativeBeginAsync(app);
+        // Two minutes before the challenge: within StepUpMaximumAge (10
+        // minutes) but not a sign-in for this reauthentication.
+        DateTimeOffset now = h.Oidc.Clock.Now;
+        h.Oidc.Clock.Now = now - TimeSpan.FromMinutes(2);
+        string token = h.Oidc.NativeToken(challenge);
+        h.Oidc.Clock.Now = now;
+        await ErrorAsync(
+            await h.NativeCompleteAsync(app, challenge, token),
+            HttpStatusCode.Forbidden,
+            "Authentication.ReauthenticationRejected"
+        );
+    }
+
+    [Fact]
+    public async Task ALinkPortFailureAtTheNativeCompletionIsNotARejectedToken()
+    {
+        await using Harness h = await Harness.StartAsync(native: true);
+        NativeClient app = await h.NativeSignedInAsync();
+        OidcNativeChallenge challenge = await h.NativeBeginAsync(app);
+        h.Links.Failure = new NotSupportedException();
+        await ErrorAsync(
+            await h.NativeCompleteAsync(
+                app,
+                challenge,
+                h.Oidc.NativeToken(challenge)
+            ),
+            HttpStatusCode.Forbidden,
+            "Authentication.ReauthenticationUnavailable"
+        );
+
+        OidcNativeChallenge second = await RetryBeginAsync(h, app);
+        h.Links.Failure = new InvalidOperationException("links store down");
+        using HttpResponseMessage failed = await h.NativeCompleteAsync(
+            app,
+            second,
+            h.Oidc.NativeToken(second)
+        );
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+    }
+
+    [Fact]
+    public async Task StateOffersProvidersToNativeSessionsOnlyWithTheNativeDelegates()
+    {
+        await using (Harness browserOnly = await Harness.StartAsync())
+        {
+            NativeClient app = await browserOnly.NativeSignedInAsync();
+            Assert.Empty(await ProvidersAsync(app));
+        }
+        await using Harness h = await Harness.StartAsync(native: true);
+        Assert.Equal(
+            ["test-provider"],
+            await ProvidersAsync(await h.NativeSignedInAsync())
+        );
+
+        static async Task<string[]> ProvidersAsync(NativeClient app) =>
+            [
+                .. (
+                    await LoginHost.ValueAsync(
+                        await app.PostAsync(Identity + "/state", null)
+                    )
+                )
+                    .GetProperty("reauthentication")
+                    .GetProperty("providers")
+                    .EnumerateArray()
+                    .Select(item => item.GetString()!),
+            ];
+    }
+
+    // A begin after the link port recovered.
+    private static async Task<OidcNativeChallenge> RetryBeginAsync(
+        Harness h,
+        NativeClient app
+    )
+    {
+        h.Links.Failure = null;
+        return await h.NativeBeginAsync(app);
+    }
+
     private static async Task<JsonElement> ErrorAsync(
         HttpResponseMessage response,
         HttpStatusCode status,
@@ -1027,6 +1146,7 @@ public sealed class OidcTasselliReauthenticationTests
         public bool Linked { get; set; } = true;
         public Func<string> Issuer { get; set; } = () => "";
         public string ExternalSubject { get; set; } = "external-subject";
+        public Exception? Failure { get; set; }
 
         public Task<ImmutableArray<string>> ListLinkedProvidersAsync(
             AuthenticationSubject subject,
@@ -1049,11 +1169,13 @@ public sealed class OidcTasselliReauthenticationTests
             string providerId,
             CancellationToken cancellationToken
         ) =>
-            Task.FromResult<LoginProviderLink?>(
-                Linked && linked == subject && providerId == "test-provider"
-                    ? new(Issuer(), ExternalSubject)
-                    : null
-            );
+            Failure is { } failure
+                ? throw failure
+                : Task.FromResult<LoginProviderLink?>(
+                    Linked && linked == subject && providerId == "test-provider"
+                        ? new(Issuer(), ExternalSubject)
+                        : null
+                );
     }
 
     // A links port from before FindLinkAsync.
