@@ -11,6 +11,9 @@ namespace Tasselli.Integrations.Tests;
 // for signals).
 public sealed class DetectionErasureTests
 {
+    // G-1: the first run owes a rerun, so it is Incomplete and says when; a
+    // rerun before the delay asks for the time left, and a rerun after it
+    // asks for nothing more and completes.
     [Fact]
     public async Task TheSubjectsSignalsAreDeletedAndARerunIsAsked()
     {
@@ -29,16 +32,21 @@ public sealed class DetectionErasureTests
                 subject: "x"
             )
         );
+        TimeSpan flush = signals.Options.FlushInterval;
+        var id = Guid.NewGuid();
 
         SubjectErasureReport report = await h.Eraser(stores: [Store(signals)])
-            .EraseAsync(new(h.A, "staff-1"), default);
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
 
-        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+        Assert.Equal(flush, report.RerunAfter);
+        Assert.True(report.EventWritten);
         SubjectErasureStoreReport stored = report.Stores.Single(store =>
             store.Store == "security_signals"
         );
+        Assert.Equal(SubjectErasureOutcome.Done, stored.Outcome);
         Assert.Equal(1, stored.Deleted);
-        Assert.Equal(signals.Options.FlushInterval, stored.RerunAfter);
+        Assert.Equal(flush, stored.RerunAfter);
         Assert.Equal(
             1,
             report
@@ -51,6 +59,23 @@ public sealed class DetectionErasureTests
             "test.other",
             Assert.Single(await signals.SignalsAsync()).Rule
         );
+
+        h.F.Clock.Advance(flush / 2);
+        SubjectErasureReport early = await h.Eraser(stores: [Store(signals)])
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+
+        Assert.Equal(SubjectErasureStatus.Incomplete, early.Status);
+        Assert.Equal(flush - flush / 2, early.RerunAfter);
+        Assert.False(early.EventWritten);
+
+        h.F.Clock.Advance(flush);
+        SubjectErasureReport rerun = await h.Eraser(stores: [Store(signals)])
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, rerun.Status);
+        Assert.Null(rerun.RerunAfter);
+        Assert.All(rerun.Stores, store => Assert.Null(store.RerunAfter));
+        Assert.False(rerun.EventWritten);
     }
 
     [Fact]
@@ -77,7 +102,8 @@ public sealed class DetectionErasureTests
             )
             .EraseAsync(new(h.A, "staff-1"), default);
 
-        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+        Assert.Equal(signals.Options.FlushInterval, report.RerunAfter);
         Assert.All(report.Stores, store =>
             Assert.Equal(0, store.Deleted + store.Redacted)
         );
@@ -134,7 +160,8 @@ public sealed class DetectionErasureTests
                 )
                 .EraseAsync(new(subject, "staff-1"), default);
 
-            Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+            Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+            Assert.NotNull(report.RerunAfter);
             Assert.Equal(2, catalog.Refreshes - before);
         }
     }

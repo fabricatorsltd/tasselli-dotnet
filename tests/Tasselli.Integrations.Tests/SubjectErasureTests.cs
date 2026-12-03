@@ -310,6 +310,10 @@ public sealed class SubjectErasureTests
 
         Assert.True(recreate.Recreated);
         Assert.True(report.AccountRecreated);
+        Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+        Assert.All(report.Stores, store =>
+            Assert.NotEqual(SubjectErasureOutcome.Failed, store.Outcome)
+        );
     }
 
     [Fact]
