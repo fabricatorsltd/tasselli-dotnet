@@ -183,6 +183,8 @@ public sealed class NotificationHubTests
             new InboxGroup("team", fixture.Clock.Now.AddMinutes(-1))
         );
         fixture.Access.Reader("bob", "b/2", Subject(2));
+        // Same scope, another subject, not in the team.
+        fixture.Access.Reader("cy", "a/1", Subject(3));
         await using WebApplication app = await StartAsync(
             fixture,
             dispatcher: true
@@ -194,18 +196,25 @@ public sealed class NotificationHubTests
             app.Services.GetRequiredService<NotificationDispatcher>();
         await using HubConnection ada = Connect(app, "ada");
         await using HubConnection bob = Connect(app, "bob");
+        await using HubConnection cy = Connect(app, "cy");
         var adaNotices = Channel.CreateUnbounded<long>();
         var bobNotices = Channel.CreateUnbounded<long>();
+        var cyNotices = Channel.CreateUnbounded<long>();
         ada.On<JsonElement>("inbox", notice =>
             adaNotices.Writer.TryWrite(notice.GetProperty("v").GetInt64())
         );
         bob.On<JsonElement>("inbox", notice =>
             bobNotices.Writer.TryWrite(notice.GetProperty("v").GetInt64())
         );
+        cy.On<JsonElement>("inbox", notice =>
+            cyNotices.Writer.TryWrite(notice.GetProperty("v").GetInt64())
+        );
         await ada.StartAsync();
         await bob.StartAsync();
+        await cy.StartAsync();
         await ada.InvokeAsync("Watch", "a/1");
         await bob.InvokeAsync("Watch", "b/2");
+        await cy.InvokeAsync("Watch", "a/1");
         await fixture.PublishAsync(
             Publication("a/1", "group", InboxAudience.ForGroup("team"))
         );
@@ -216,12 +225,15 @@ public sealed class NotificationHubTests
         long first = await NextAsync(adaNotices);
         long second = await NextAsync(adaNotices);
         Assert.NotEqual(first, second);
-        // The other scope's watcher got nothing: the first notice it reads
-        // is a marker sent after the dispatch.
-        await SendAsync(
+        // The other scope's watcher and the same scope's watcher outside
+        // the team got nothing: the first notice each reads is a marker sent
+        // after the dispatch.
+        IHubContext<TasselliNotificationHub> hub =
             app.Services.GetRequiredService<
                 IHubContext<TasselliNotificationHub>
-            >(),
+            >();
+        await SendAsync(
+            hub,
             InboxRealtimeGroups.Name(
                 "app",
                 "b/2",
@@ -230,16 +242,26 @@ public sealed class NotificationHubTests
             ),
             42
         );
+        await SendAsync(
+            hub,
+            InboxRealtimeGroups.Name(
+                "app",
+                "a/1",
+                InboxAudienceKind.Subject,
+                InboxRealtimeGroups.SubjectKey(Subject(3))
+            ),
+            43
+        );
         Assert.Equal(42, await NextAsync(bobNotices));
+        Assert.Equal(43, await NextAsync(cyNotices));
         await using DbContext context = fixture.Open(0);
-        Assert.All(
-            await context
-                .Set<NotificationDeliveryRecord>()
-                .Where(row =>
-                    row.Channel == NotificationDeliveryChannel.Realtime
-                )
-                .ToArrayAsync(),
-            row => Assert.Equal(NotificationDeliveryState.Done, row.State)
+        NotificationDeliveryRecord[] realtime = await context
+            .Set<NotificationDeliveryRecord>()
+            .Where(row => row.Channel == NotificationDeliveryChannel.Realtime)
+            .ToArrayAsync();
+        Assert.Equal(2, realtime.Length);
+        Assert.All(realtime, row =>
+            Assert.Equal(NotificationDeliveryState.Done, row.State)
         );
     }
 
@@ -249,6 +271,11 @@ public sealed class NotificationHubTests
         await using NotificationStoreFixture fixture = await CreateAsync();
         fixture.Access.Reader("ada", "a/1", Subject(1));
         await using WebApplication app = await StartAsync(fixture);
+        // A channel the host registered first wins over the hub's.
+        Assert.Same(
+            fixture.Channel,
+            app.Services.GetRequiredService<IInboxRealtimeChannel>()
+        );
         await using HubConnection connection = Connect(app, "ada");
         await connection.StartAsync();
 
