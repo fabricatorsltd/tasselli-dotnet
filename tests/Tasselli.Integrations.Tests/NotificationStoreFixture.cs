@@ -9,10 +9,13 @@ using Tasselli.Application.Localization;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
 using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.Secrets;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Infrastructure.Mailing;
 using Tasselli.Infrastructure.Notifications;
 using Tasselli.Kernel.Common;
 using Tasselli.Kernel.Common.Pagination;
+using Tasselli.Security.DataProtection;
 using Tasselli.Tenancy;
 
 namespace Tasselli.Integrations.Tests;
@@ -63,6 +66,9 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
     public bool Tenants { get; private set; }
 
+    // The EF mail outbox on database 0 instead of FakeOutbox.
+    public bool RealOutbox { get; private set; }
+
     public INotificationInbox Inbox =>
         Services.GetRequiredService<INotificationInbox>();
 
@@ -76,7 +82,8 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         bool tenants = false,
         Action<NotificationOptions>? configure = null,
         bool limiter = false,
-        Action<NotificationDispatcherOptions>? dispatch = null
+        Action<NotificationDispatcherOptions>? dispatch = null,
+        bool realOutbox = false
     )
     {
         var fixture = new NotificationStoreFixture(server)
@@ -110,6 +117,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         fixture.Router = tenants
             ? new TestRouter(fixture)
             : new TestRouter(fixture, single: true);
+        fixture.RealOutbox = realOutbox;
         fixture._host = fixture.Build(configure, limiter, dispatch);
         fixture._scope = fixture._host.Services.CreateScope();
         fixture.Services = fixture._scope.ServiceProvider;
@@ -119,13 +127,15 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     public IHost Build(
         Action<NotificationOptions>? configure = null,
         bool limiter = false,
-        Action<NotificationDispatcherOptions>? dispatch = null
+        Action<NotificationDispatcherOptions>? dispatch = null,
+        Action<IServiceCollection>? extra = null
     )
     {
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(
             new HostApplicationBuilderSettings()
         );
         AddServices(builder.Services, configure, limiter, dispatch, true);
+        extra?.Invoke(builder.Services);
         return builder.Build();
     }
 
@@ -144,7 +154,24 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         services.AddSingleton<ITranslationCatalogSource>(Catalog);
         services.AddSingleton<IInboxAccess>(Access);
         services.AddSingleton<IInboxRecipientDirectory>(Directory);
-        services.AddSingleton<IMailOutbox>(Outbox);
+        if (RealOutbox)
+        {
+            services.AddSingleton<IDbContextFactory<TenantStoreContext>>(
+                new Factory(() => (TenantStoreContext)Open(0))
+            );
+            services.AddSingleton<IBinarySecretProtector>(
+                new DataProtectionSecretProtector(MailOutboxFixture.Keys)
+            );
+            services.AddTasselliMailOutbox<TenantStoreContext>(options =>
+            {
+                options.MessageIdDomain = "mail.test";
+                options.DefaultFrom = "noreply@app.test";
+            });
+        }
+        else
+        {
+            services.AddSingleton<IMailOutbox>(Outbox);
+        }
         services.AddSingleton<IInboxRealtimeChannel>(Channel);
         services.AddSingleton<IInboxCatalogScope>(
             new FakeCatalogScope(CatalogTenants)
@@ -301,8 +328,20 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         DbContextOptions<TenantStoreContext> options
     ) : DbContext(options)
     {
-        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
             modelBuilder.ApplyTasselliNotifications();
+            modelBuilder.ApplyConfiguration(new MailOutboxConfiguration());
+            modelBuilder.ApplyConfiguration(
+                new MailOutboxMarkerConfiguration()
+            );
+        }
+    }
+
+    internal sealed class Factory(Func<TenantStoreContext> open)
+        : IDbContextFactory<TenantStoreContext>
+    {
+        public TenantStoreContext CreateDbContext() => open();
     }
 
     internal sealed class AccountStoreContext(
@@ -595,12 +634,19 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
         public bool Failing { get; set; }
 
+        // Never completes and ignores its token.
+        public bool Hanging { get; set; }
+
         public Task SendAsync(
             InboxNotice notice,
             CancellationToken cancellationToken
         )
         {
             Notices.Enqueue(notice);
+            if (Hanging)
+            {
+                return new TaskCompletionSource().Task;
+            }
             return Failing
                 ? throw new InvalidOperationException("Hub down.")
                 : Task.CompletedTask;
@@ -636,6 +682,9 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         > Hidden { get; } = [];
 
         public int PageSize { get; set; } = 200;
+
+        // Every page answers the first members again with a next cursor.
+        public bool Cycling { get; set; }
 
         public async ValueTask<InboxReader?> ResolveReaderAsync(
             ClaimsPrincipal principal,
@@ -682,8 +731,9 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             return ValueTask.FromResult(
                 new InboxGroupPage(
                     [.. members[start..end]],
-                    end < members.Length
-                        ? end.ToString(CultureInfo.InvariantCulture)
+                    Cycling ? "0"
+                        : end < members.Length
+                            ? end.ToString(CultureInfo.InvariantCulture)
                         : null
                 )
             );

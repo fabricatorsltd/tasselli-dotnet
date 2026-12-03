@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Infrastructure.Mailing;
 using Tasselli.Infrastructure.Notifications;
 using Tasselli.Tenancy;
 using static Tasselli.Integrations.Tests.NotificationStoreFixture;
@@ -23,6 +24,133 @@ public sealed class NotificationDispatcherTests
         RealtimeIsSentAtMostOnceAsync(server: true);
 
     [Fact]
+    public async Task AStaleRealtimeBacklogDrainsWithoutBackingOff()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        for (int number = 1; number <= 70; number++)
+        {
+            await fixture.PublishAsync(Publication("a/1", "old-" + number));
+        }
+        fixture.Clock.Advance(TimeSpan.FromMinutes(6));
+        await fixture.PublishAsync(Publication("a/1", "fresh-1"));
+        await fixture.PublishAsync(Publication("a/1", "fresh-2"));
+        NotificationDispatcher dispatcher = Dispatcher(fixture);
+
+        // The first batch only drops stale rows, yet it reports work, so
+        // the passes run the database again at once.
+        Assert.True(await dispatcher.PassAsync(Database, default));
+        Assert.Empty(fixture.Channel.Notices);
+        await DrainAsync(dispatcher);
+
+        Assert.Equal(2, fixture.Channel.Notices.Count);
+        Assert.Equal(
+            70,
+            (
+                await Deliveries(fixture, NotificationDeliveryChannel.Realtime)
+            ).Count(row => row.State == NotificationDeliveryState.Dropped)
+        );
+    }
+
+    [Fact]
+    public async Task AChannelThatIgnoresItsTokenCannotHoldThePass()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            dispatch: options =>
+                options.PublishTimeout = TimeSpan.FromMilliseconds(100)
+        );
+        for (int number = 1; number <= 3; number++)
+        {
+            await fixture.PublishAsync(Publication("a/1", "s-" + number));
+        }
+        fixture.Channel.Hanging = true;
+
+        Task<int> pass = Dispatcher(fixture)
+            .SendRealtimeAsync(Database, default);
+
+        Assert.Same(
+            pass,
+            await Task.WhenAny(pass, Task.Delay(TimeSpan.FromSeconds(20)))
+        );
+        Assert.Equal(3, await pass);
+        // The first send timed out; the rest of the batch was not tried.
+        Assert.Single(fixture.Channel.Notices);
+    }
+
+    [Fact]
+    public async Task ACursorThatNeverEndsFailsTheExpansion()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            configure: options => options.MaxGroupRecipients = 5
+        );
+        AuthenticationSubject[] members =
+        [
+            .. Enumerable.Range(1, 2).Select(Subject),
+        ];
+        fixture.Access.Members["team"] = members;
+        fixture.Access.Cycling = true;
+        foreach (AuthenticationSubject member in members)
+        {
+            fixture.Directory.Addresses[member] =
+                "a" + member.UserId.ToString("N")[..8] + "@example.com";
+        }
+        await fixture.PublishAsync(
+            Publication("a/1", "s-1", InboxAudience.ForGroup("team"))
+        );
+
+        await DrainAsync(Dispatcher(fixture));
+
+        NotificationDeliveryRecord delivery = (
+            await Deliveries(fixture, NotificationDeliveryChannel.Mail)
+        ).Single();
+        Assert.Equal(NotificationDeliveryState.Failed, delivery.State);
+        Assert.Equal("Notifications.Expansion", delivery.LastError);
+        Assert.Null(delivery.Cursor);
+        Assert.Equal(2, fixture.Outbox.Keys.Count);
+    }
+
+    [Fact]
+    public async Task AnotherContextTypeHintsItsDatabase()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            tenants: true
+        );
+        string account = fixture.Open(0).Database.GetConnectionString()!;
+        using IHost host = fixture.Build(extra: services =>
+        {
+            services.AddDbContext<AccountStoreContext>(options =>
+                options.UseSqlite(account)
+            );
+            services.AddTasselliNotificationWorkHint<AccountStoreContext>();
+        });
+        NotificationDispatcher dispatcher =
+            host.Services.GetRequiredService<NotificationDispatcher>();
+        await Task.WhenAll(await dispatcher.Passes.StartDueAsync(default));
+        Assert.Empty(await dispatcher.Passes.StartDueAsync(default));
+
+        using (IServiceScope scope = host.Services.CreateScope())
+        {
+            AccountStoreContext context =
+                scope.ServiceProvider.GetRequiredService<AccountStoreContext>();
+            context.Add(
+                new NotificationDeliveryRecord
+                {
+                    Id = Guid.NewGuid(),
+                    NotificationId = Guid.NewGuid(),
+                    Channel = NotificationDeliveryChannel.Realtime,
+                    DueUtcTicks = fixture.Clock.Now.UtcTicks,
+                }
+            );
+            await context.SaveChangesAsync();
+        }
+
+        IReadOnlyList<Task> started = await dispatcher.Passes.StartDueAsync(
+            default
+        );
+        Task only = Assert.Single(started);
+        await only;
+    }
+
+    [Fact]
     public async Task AFailedRealtimeSendIsNotRetried()
     {
         await using NotificationStoreFixture fixture = await CreateAsync();
@@ -34,7 +162,8 @@ public sealed class NotificationDispatcherTests
         fixture.Channel.Failing = false;
         int second = await dispatcher.SendRealtimeAsync(Database, default);
 
-        Assert.Equal(0, first);
+        // The row moved to Done although the send failed; nothing is left.
+        Assert.Equal(1, first);
         Assert.Equal(0, second);
         Assert.Single(fixture.Channel.Notices);
         Assert.Equal(
@@ -52,10 +181,10 @@ public sealed class NotificationDispatcherTests
         await fixture.PublishAsync(Publication("a/1", "s-1"));
         fixture.Clock.Advance(TimeSpan.FromMinutes(6));
 
-        int sent = await Dispatcher(fixture)
+        int moved = await Dispatcher(fixture)
             .SendRealtimeAsync(Database, default);
 
-        Assert.Equal(0, sent);
+        Assert.Equal(1, moved);
         Assert.Empty(fixture.Channel.Notices);
         Assert.Equal(
             NotificationDeliveryState.Dropped,
@@ -502,13 +631,16 @@ public sealed class NotificationDispatcherTests
                 );
         }
 
-        Assert.False(await Dispatcher(fixture).FanOutAsync(Database, default));
+        // A guarded finish is work: the database is passed again at once.
+        Assert.True(await Dispatcher(fixture).FanOutAsync(Database, default));
 
         NotificationDeliveryRecord delivery = (
             await Deliveries(fixture, NotificationDeliveryChannel.Mail)
         ).Single();
         Assert.Equal(NotificationDeliveryState.Failed, delivery.State);
         Assert.Null(delivery.SnapshotAddress);
+        // The cursor named the subject; it goes with the snapshot.
+        Assert.Null(delivery.Cursor);
         Assert.Equal("Notifications.Attempts", delivery.LastError);
         Assert.Empty(fixture.Outbox.Items);
     }
@@ -649,6 +781,71 @@ public sealed class NotificationDispatcherTests
         Assert.Equal(31, fixture.Channel.Notices.Count);
         Assert.Equal(280, fixture.Outbox.Keys.Count);
         Assert.All(fixture.Outbox.Keys.Values, count => Assert.Equal(1, count));
+        Assert.All(
+            await Deliveries(fixture, NotificationDeliveryChannel.Mail),
+            row => Assert.Equal(NotificationDeliveryState.Done, row.State)
+        );
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task NoDoubleSendThroughTheEfOutboxAcrossTwoDispatchersOnTheTestServer()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            server: true,
+            realOutbox: true
+        );
+        AuthenticationSubject[] members =
+        [
+            .. Enumerable.Range(1, 120).Select(Subject),
+        ];
+        fixture.Access.Members["team"] = members;
+        fixture.Access.PageSize = 25;
+        foreach (AuthenticationSubject member in members)
+        {
+            fixture.Directory.Addresses[member] =
+                "a" + member.UserId.ToString("N")[..8] + "@example.com";
+        }
+        for (int number = 1; number <= 20; number++)
+        {
+            await fixture.PublishAsync(
+                Publication(
+                    "a/1",
+                    "s-" + number,
+                    InboxAudience.ForSubject(Subject(number))
+                )
+            );
+        }
+        await fixture.PublishAsync(
+            Publication("a/1", "group", InboxAudience.ForGroup("team"))
+        );
+        using IHost other = fixture.Build();
+        NotificationDispatcher[] dispatchers =
+        [
+            Dispatcher(fixture),
+            other.Services.GetRequiredService<NotificationDispatcher>(),
+        ];
+
+        for (int round = 0; round < 2; round++)
+        {
+            await Task.WhenAll(
+                dispatchers.Select(dispatcher =>
+                    Task.Run(() => DrainAsync(dispatcher))
+                )
+            );
+        }
+
+        await using DbContext context = fixture.Open(0);
+        string?[] keys = await context
+            .Set<MailOutboxRecord>()
+            .Select(row => row.DeduplicationKey)
+            .ToArrayAsync();
+        Assert.Equal(140, keys.Length);
+        Assert.Equal(140, keys.Distinct().Count());
+        Assert.Equal(
+            140,
+            await context.Set<MailOutboxMarkerRecord>().CountAsync()
+        );
+        Assert.Empty(fixture.Outbox.Items);
         Assert.All(
             await Deliveries(fixture, NotificationDeliveryChannel.Mail),
             row => Assert.Equal(NotificationDeliveryState.Done, row.State)
