@@ -1670,6 +1670,29 @@ PostgreSQL needs no further setting.
 Optional database features such as SQL Server ledger tables, PostgreSQL
 row-level security and write-once backups are your choice and are not required.
 
+#### Grants with a database per tenant
+
+Run the `audit` rows of the table, and the scripts above for those tables, in
+every tenant database, for the same three principals: each database holds its
+own `audit_entries`, `audit_pending`, `audit_seals`, `audit_chain_heads`,
+`audit_checkpoints` and `audit_retirements`. Run the `security` rows once, in
+the database your identity context connects to: the access chain, the
+inspection events and `Audit.Retired` live there, whichever tenant a chain
+belongs to. PostgreSQL roles belong to the server, so the `CREATE ROLE`
+statements run once per server and the `GRANT` statements once per database.
+SQL Server users and roles belong to a database, so create them in each one.
+Add a new tenant database to the same procedure before the router lists it,
+because the tenant sealer opens every listed database as the sealer
+principal, and a database without the grants fails its pass.
+
+The router chooses which principal each access role connects as. Tasselli
+cannot see it for a router of your own: a router that opens `Sealer` or
+`Retention` as the application principal removes the separation these tables
+describe, and Tasselli does not detect it (see
+[tenant databases](doc:tenant-databases)). Only the built-in router refuses a
+missing retention principal at start. Test the roles yourself: open each one
+and try an `UPDATE` of `audit_entries`, which every principal must be refused.
+
 ## Errors and metrics
 
 `AuditException` carries one of these codes. A save or append that fails writes
