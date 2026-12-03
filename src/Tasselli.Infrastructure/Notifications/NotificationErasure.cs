@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Linq.Expressions;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -21,13 +20,17 @@ public static class NotificationErasureRegistration
 {
     /// <summary>
     /// Erases the subject's notification rows in every database the tenant
-    /// database router lists, the account database included: notifications
-    /// addressed to the subject are deleted with everything that hangs from
-    /// them; notifications it wrote or that mention it are kept with the
-    /// author cleared, the PreviewTexts replaced in their titles and texts and
-    /// their parameters emptied; its reads, read marks, preferences, digest
-    /// settings, digests, recipient rows and unsubscribe targets are deleted.
-    /// Runs after the first mail pass. Requires AddTasselliNotifications.
+    /// database router lists, the account database included, after the first
+    /// mail pass and again after the identity stage: notifications addressed
+    /// to the subject are deleted with everything that hangs from them;
+    /// notifications it wrote, that mention it or that name it as impersonating
+    /// staff in their source key are kept with the author cleared, the staff
+    /// key in the source key replaced, the MailAddresses and PreviewTexts
+    /// replaced in their titles and texts and their parameters emptied;
+    /// delivery address snapshots equal to one of the MailAddresses are
+    /// cleared; its reads, read marks, preferences, digest settings, digests,
+    /// recipient rows and unsubscribe targets are deleted. Requires
+    /// AddTasselliNotifications.
     /// </summary>
     public static IServiceCollection AddTasselliNotificationErasure(
         this IServiceCollection services
@@ -44,20 +47,23 @@ public static class NotificationErasureRegistration
     }
 }
 
-// The notification stage of a subject erasure (NT 4.3). Each database the
-// router lists reports one entry named by its index, so the report has the
-// same shape for every subject. A database that fails is reported Failed
-// and the next one still runs; every step is idempotent, so a rerun with
-// the same ErasureId finishes it. Notifications the subject wrote or is
-// mentioned in are redacted in the same save that clears the author and
-// deletes the mention: that is how a rerun finds them, so no redacted row
-// loses its handle first. A Tasselli impersonation notice that names the
-// subject as staff in its source key (its account key, or the SHA-256 of
-// one of its ActorKeys) is redacted the same way, and an
-// address snapshot of the subject on a delivery it does not own is
-// cleared. A legacy scope (no request) looks up only the
-// old account key, as the detection stage does. Probe runs every lookup,
-// writes nothing and reports zeros.
+// The notification stage of a subject erasure (NT 4.3). It runs after the
+// first mail pass and again after the identity stage, so rows a later stage
+// wrote are removed in the same run. Each database the router lists reports
+// one entry named by its index, so the report has the same shape for every
+// subject; Redacted counts the notifications redacted and the address
+// snapshots cleared. A database that fails is reported Failed and the next
+// one still runs; every step is idempotent, so a rerun with the same
+// ErasureId finishes it. Notifications the subject wrote or is mentioned in
+// are redacted in the same save that clears the author and deletes the
+// mention: that is how a rerun finds them, so no redacted row loses its
+// handle first. A Tasselli impersonation notice that names the subject as
+// staff in its source key (its account key, or the SHA-256 of one of its
+// ActorKeys) is redacted the same way, and an address snapshot of the
+// subject on a delivery it does not own is cleared. The link is kept: the
+// product controls it. A legacy scope (no request) looks up only the old
+// account key, as the detection stage does. Probe runs every lookup, writes
+// nothing and reports zeros.
 internal sealed class EfNotificationErasure(
     ITenantDatabaseRouter router,
     ILogger<EfNotificationErasure> logger
@@ -65,6 +71,9 @@ internal sealed class EfNotificationErasure(
 {
     internal const string Name = "tasselli.notifications";
     private const string Emptied = "{}";
+
+    // The mail stage's placeholder; never a subject's address.
+    private const string Placeholder = "erased@erased.invalid";
     private const int Batch = 100;
 
     string ISubjectErasureStore.Name => Name;
@@ -101,11 +110,25 @@ internal sealed class EfNotificationErasure(
                     key,
                     actors,
                     texts,
-                    [.. scope.MailAddresses],
+                    [
+                        .. scope.MailAddresses.Where(address =>
+                            !string.Equals(
+                                address.Trim(),
+                                Placeholder,
+                                StringComparison.OrdinalIgnoreCase
+                            )
+                        ),
+                    ],
                     cancellationToken
                 );
                 reports.Add(
-                    new(Name, store, SubjectErasureOutcome.Done)
+                    new(
+                        Name,
+                        store,
+                        counts.Stuck
+                            ? SubjectErasureOutcome.Partial
+                            : SubjectErasureOutcome.Done
+                    )
                     {
                         Deleted = scope.Probe ? 0 : counts.Deleted,
                         Redacted = scope.Probe ? 0 : counts.Redacted,
@@ -135,11 +158,25 @@ internal sealed class EfNotificationErasure(
 
     public override string ToString() => "[notification erasure]";
 
-    // The replacement keeps a text within its column: a 3-character name
+    // Addresses first, as the mail stage does, then the free texts. The
+    // replacement keeps a text within its column: a 3-character name
     // replaced with the mask makes it longer.
-    internal static string Redact(string value, Regex[] texts, int maximum)
+    internal static string Redact(
+        string value,
+        Regex[] texts,
+        string[] addresses,
+        int maximum
+    )
     {
         string result = value;
+        foreach (string address in addresses)
+        {
+            result = result.Replace(
+                address,
+                Placeholder,
+                StringComparison.OrdinalIgnoreCase
+            );
+        }
         foreach (Regex text in texts)
         {
             result = text.Replace(result, MailPreviewOptions.DefaultMaskedText);
@@ -153,6 +190,12 @@ internal sealed class EfNotificationErasure(
             : maximum;
         return result[..end];
     }
+
+    // Actor keys compare without case, as a case-insensitive collation
+    // matches them in the query.
+    internal static bool Named(string? actorKey, string[] actors) =>
+        actorKey is not null
+        && actors.Contains(actorKey, StringComparer.OrdinalIgnoreCase);
 
     // The staff key a security notice derives from an actor key.
     internal static string Hash(string actorKey) =>
@@ -190,6 +233,7 @@ internal sealed class EfNotificationErasure(
             key,
             actors,
             texts,
+            addresses,
             counts,
             cancellationToken
         );
@@ -265,8 +309,11 @@ internal sealed class EfNotificationErasure(
                     )
                 )
                 .ExecuteDeleteAsync(cancellationToken);
+            // Only the subject reads its own notifications; the key keeps
+            // the delete on the primary key.
             counts.Deleted += await context
                 .Set<NotificationReadRecord>()
+                .Where(row => row.SubjectKey == key)
                 .Where(
                     MailStoreParts.In<NotificationReadRecord, Guid>(
                         row => row.NotificationId,
@@ -293,29 +340,21 @@ internal sealed class EfNotificationErasure(
     // Notifications the subject wrote, is mentioned in or is named by as
     // staff, by batch: texts redacted, parameters emptied, the author
     // cleared, the source key rewritten and the mention deleted in one save.
+    // Each handle is found by its own indexed query and the ids are joined
+    // here. A batch that would change none of them stops the loop and
+    // leaves the database Partial, so a provider that matches what this
+    // code does not clear can never spin.
     private static async Task RedactAsync(
         DbContext context,
         bool probe,
         string key,
         string[] actors,
         Regex[] texts,
+        string[] addresses,
         Counts counts,
         CancellationToken cancellationToken
     )
     {
-        IQueryable<NotificationMentionRecord> mentions = context
-            .Set<NotificationMentionRecord>()
-            .Where(row => row.SubjectKey == key);
-        Expression<Func<NotificationRecord, bool>> authored = MailStoreParts.In<
-            NotificationRecord,
-            string?
-        >(row => row.ActorKey, actors);
-        Expression<Func<NotificationRecord, bool>> mentioned = row =>
-            mentions.Any(item => item.NotificationId == row.Id);
-        Expression body = Expression.OrElse(
-            authored.Body,
-            Expression.Invoke(mentioned, authored.Parameters[0])
-        );
         // A Tasselli impersonation notice names the staff member at the end
         // of its source key: the account key of a staff subject, or the
         // SHA-256 of a staff actor key. Each is 64 hex characters, so it
@@ -325,35 +364,63 @@ internal sealed class EfNotificationErasure(
         [
             .. actors.Select(actor => actor == key ? key : Hash(actor)),
         ];
-        foreach (string named in staff)
-        {
-            Expression<Func<NotificationRecord, bool>> source = row =>
-                row.Scope == NotificationKeys.AccountScope
-                && row.SourceKey.Contains(named);
-            body = Expression.OrElse(
-                body,
-                Expression.Invoke(source, authored.Parameters[0])
-            );
-        }
-        var either = Expression.Lambda<Func<NotificationRecord, bool>>(
-            body,
-            authored.Parameters
-        );
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
             context.ChangeTracker.Clear();
-            NotificationRecord[] rows = await context
-                .Set<NotificationRecord>()
-                .Where(either)
-                .OrderBy(row => row.Id)
-                .Take(Batch)
-                .ToArrayAsync(cancellationToken);
-            if (rows.Length == 0 || probe)
+            var found = new List<Guid>();
+            found.AddRange(
+                await context
+                    .Set<NotificationRecord>()
+                    .Where(
+                        MailStoreParts.In<NotificationRecord, string?>(
+                            row => row.ActorKey,
+                            actors
+                        )
+                    )
+                    .OrderBy(row => row.Id)
+                    .Select(row => row.Id)
+                    .Take(Batch)
+                    .ToArrayAsync(cancellationToken)
+            );
+            found.AddRange(
+                await context
+                    .Set<NotificationMentionRecord>()
+                    .Where(row => row.SubjectKey == key)
+                    .OrderBy(row => row.NotificationId)
+                    .Select(row => row.NotificationId)
+                    .Take(Batch)
+                    .ToArrayAsync(cancellationToken)
+            );
+            foreach (string named in staff)
+            {
+                found.AddRange(
+                    await context
+                        .Set<NotificationRecord>()
+                        .Where(row =>
+                            row.Scope == NotificationKeys.AccountScope
+                            && row.SourceKey.Contains(named)
+                        )
+                        .OrderBy(row => row.Id)
+                        .Select(row => row.Id)
+                        .Take(Batch)
+                        .ToArrayAsync(cancellationToken)
+                );
+            }
+            Guid[] ids = [.. found.Distinct().Order().Take(Batch)];
+            if (ids.Length == 0 || probe)
             {
                 return;
             }
-            Guid[] ids = [.. rows.Select(row => row.Id)];
+            NotificationRecord[] rows = await context
+                .Set<NotificationRecord>()
+                .Where(
+                    MailStoreParts.In<NotificationRecord, Guid>(
+                        row => row.Id,
+                        ids
+                    )
+                )
+                .ToArrayAsync(cancellationToken);
             NotificationTextRecord[] localized = await context
                 .Set<NotificationTextRecord>()
                 .Where(
@@ -363,39 +430,9 @@ internal sealed class EfNotificationErasure(
                     )
                 )
                 .ToArrayAsync(cancellationToken);
-            foreach (NotificationTextRecord text in localized)
-            {
-                text.Title = Redact(
-                    text.Title,
-                    texts,
-                    NotificationKeys.MaximumTitleLength
-                );
-                text.Text = Redact(
-                    text.Text,
-                    texts,
-                    NotificationKeys.MaximumTextLength
-                );
-            }
-            foreach (NotificationRecord row in rows)
-            {
-                row.Params = Emptied;
-                if (row.Scope == NotificationKeys.AccountScope)
-                {
-                    foreach (string named in staff)
-                    {
-                        row.SourceKey = row.SourceKey.Replace(
-                            named,
-                            "erased-" + Guid.NewGuid().ToString("N"),
-                            StringComparison.Ordinal
-                        );
-                    }
-                }
-                if (actors.Contains(row.ActorKey, StringComparer.Ordinal))
-                {
-                    row.ActorKey = null;
-                }
-            }
-            NotificationMentionRecord[] own = await mentions
+            NotificationMentionRecord[] own = await context
+                .Set<NotificationMentionRecord>()
+                .Where(row => row.SubjectKey == key)
                 .Where(
                     MailStoreParts.In<NotificationMentionRecord, Guid>(
                         row => row.NotificationId,
@@ -403,14 +440,64 @@ internal sealed class EfNotificationErasure(
                     )
                 )
                 .ToArrayAsync(cancellationToken);
+            bool changed = own.Length > 0;
+            foreach (NotificationRecord row in rows)
+            {
+                if (Named(row.ActorKey, actors))
+                {
+                    row.ActorKey = null;
+                    changed = true;
+                }
+                if (row.Scope != NotificationKeys.AccountScope)
+                {
+                    continue;
+                }
+                foreach (string named in staff)
+                {
+                    if (
+                        row.SourceKey.Contains(
+                            named,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    )
+                    {
+                        row.SourceKey = row.SourceKey.Replace(
+                            named,
+                            "erased-" + Guid.NewGuid().ToString("N"),
+                            StringComparison.OrdinalIgnoreCase
+                        );
+                        changed = true;
+                    }
+                }
+            }
+            if (!changed)
+            {
+                counts.Stuck = true;
+                return;
+            }
+            foreach (NotificationRecord row in rows)
+            {
+                row.Params = Emptied;
+            }
+            foreach (NotificationTextRecord text in localized)
+            {
+                text.Title = Redact(
+                    text.Title,
+                    texts,
+                    addresses,
+                    NotificationKeys.MaximumTitleLength
+                );
+                text.Text = Redact(
+                    text.Text,
+                    texts,
+                    addresses,
+                    NotificationKeys.MaximumTextLength
+                );
+            }
             context.Set<NotificationMentionRecord>().RemoveRange(own);
             await context.SaveChangesAsync(cancellationToken);
             counts.Redacted += rows.Length;
             counts.Deleted += own.Length;
-            if (rows.Length < Batch)
-            {
-                return;
-            }
         }
     }
 
@@ -538,5 +625,8 @@ internal sealed class EfNotificationErasure(
         public int Deleted { get; set; }
 
         public int Redacted { get; set; }
+
+        // A redaction batch that would change nothing.
+        public bool Stuck { get; set; }
     }
 }

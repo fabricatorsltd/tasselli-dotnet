@@ -65,7 +65,7 @@ public sealed record SubjectErasureRequest(
     /// <summary>User id in the legacy RefreshSessions and UserSessionCounters tables, when the host maps them. Must equal Subject.UserId, else the request is refused.</summary>
     public Guid? LegacyTokenUserId { get; init; }
 
-    /// <summary>Display names or other free texts of the subject to replace in existing mail previews. At most 8, 3 to 200 characters.</summary>
+    /// <summary>Display names or other free texts of the subject to replace in existing mail previews and in the texts of notifications the subject wrote or is named in. At most 8, 3 to 200 characters.</summary>
     public ImmutableArray<string> PreviewTexts { get; init; } = [];
 
     /// <summary>Redacted.</summary>
@@ -78,7 +78,7 @@ public enum SubjectErasureStage
     /// <summary>Mail rows; runs first and again after the identity stage.</summary>
     Mail = 100,
 
-    /// <summary>Notification rows in every database the tenant database router lists.</summary>
+    /// <summary>Notification rows in every database the tenant database router lists; runs again after the identity stage.</summary>
     Notifications = 150,
 
     /// <summary>Detection signals.</summary>
