@@ -1533,6 +1533,24 @@ An application node can also run the sealer. The retention host stays a
 container of its own: it refuses to start next to any sealer or checkpoint
 signer.
 
+### The one rule: when partitions name databases
+
+The writer's database guard, the capture policy and the export and verify
+sources follow one rule. Partitions name databases when an
+`ITenantDatabaseRouter` is registered and either it is a router of your own, or
+`AuditPartitionOptions.PrefixedPartitionsOnly` is true on the built-in
+single-database router. Under that rule an unprefixed partition is refused on
+write and is a legacy chain on export. Otherwise every partition belongs to the
+one database and nothing is guarded, except that a company partition naming an
+index other than 0 is refused.
+
+The change-log reader (`AddTasselliAuditEntryReader`) is the exception: it
+reads through the router only when `PrefixedPartitionsOnly` is true, and
+otherwise answers 404 for a company partition of another index. A tenant sealer
+sets the option on its own node. Set it yourself, as below, on every node that
+reads or exports and does not run the sealer, and keep the value the same on
+all nodes.
+
 ### Step 1: Implement the router
 
 Implement `ITenantDatabaseRouter` once for audit and notifications (see
@@ -1665,24 +1683,6 @@ The registrations refuse to start in these cases, each naming the fix:
 | `AddTasselliAuditSealer` | The host registers its own `ITenantDatabaseRouter`; it seals one database, and partitions name databases there |
 | `AuditPartitionOptions.PrefixedPartitionsOnly` | No `ITenantDatabaseRouter` is registered |
 | `AddTasselliAuditRetention` | A sealer or a checkpoint signer is in the same container, a retention key shares a key id or public key with a checkpoint key, or the access chain source and recorder are missing |
-
-### The one rule: when partitions name databases
-
-The writer's database guard, the capture policy and the export and verify
-sources follow one rule. Partitions name databases when an
-`ITenantDatabaseRouter` is registered and either it is a router of your own, or
-`AuditPartitionOptions.PrefixedPartitionsOnly` is true on the built-in
-single-database router. Under that rule an unprefixed partition is refused on
-write and is a legacy chain on export. Otherwise every partition belongs to the
-one database and nothing is guarded, except that a company partition naming an
-index other than 0 is refused.
-
-The change-log reader (`AddTasselliAuditEntryReader`) is the exception: it
-reads through the router only when `PrefixedPartitionsOnly` is true, and
-otherwise answers 404 for a company partition of another index. A tenant sealer
-sets the option on its own node. Set it yourself, as below, on every node that
-reads or exports and does not run the sealer, and keep the value the same on
-all nodes.
 
 ### Step 5: Export, read and verify
 
