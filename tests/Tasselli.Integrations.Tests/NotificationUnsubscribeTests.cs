@@ -434,6 +434,21 @@ public sealed partial class NotificationUnsubscribeTests
             );
             await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync());
         }
+        // The origin goes into a header as it is: ASCII only.
+        foreach (
+            string origin in new[]
+            {
+                "https://b\u00fccher.example",
+                "http://app.example.com",
+                "https://app.example.com/",
+            }
+        )
+        {
+            using IHost host = fixture.Build(dispatch: options =>
+                options.PublicUnsubscribeOrigin = origin
+            );
+            await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync());
+        }
         using IHost fine = fixture.Build(
             options =>
                 options.PreferencesUrl = "https://app.example.com/settings",
@@ -719,6 +734,137 @@ public sealed partial class NotificationUnsubscribeTests
                 NotificationUnsubscribeEndpoints.DefaultPattern,
                 "unsubscribe"
             )
+        );
+    }
+
+    [Fact]
+    public async Task AnUnsubscribedDigestIsSkippedAtItsSend()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        string token = await DigestTokenAsync(fixture);
+        // The next item waits in the next day's digest.
+        await fixture.PublishAsync(Publication("a/1", "s-2", type: DigestType));
+        NotificationDispatcher dispatcher = Dispatcher(fixture);
+        await DrainAsync(dispatcher);
+        Assert.Contains(await DigestRows(fixture), row =>
+            row.State == NotificationDigestState.Pending
+        );
+
+        Assert.Equal(
+            NotificationUnsubscribeOutcome.Applied,
+            await Unsubscriber(fixture).UnsubscribeAsync(token)
+        );
+        fixture.Clock.Now = new(2026, 12, 5, 8, 0, 0, TimeSpan.Zero);
+        await DrainAsync(dispatcher);
+
+        Assert.Single(fixture.Outbox.Items);
+        Assert.DoesNotContain(await DigestRows(fixture), row =>
+            row.State == NotificationDigestState.Pending
+        );
+        Assert.Contains(await DigestRows(fixture), row =>
+            row.State == NotificationDigestState.Skipped
+        );
+    }
+
+    [Fact]
+    public async Task AMailNeverNamesATargetPurgedDuringItsBatch()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        await MailTokenAsync(fixture);
+        NotificationUnsubscribeTargetRecord old = Assert.Single(
+            await Targets(fixture)
+        );
+        await using (DbContext context = fixture.Open(0))
+        {
+            // Expired, not purged yet.
+            long now = fixture.Clock.Now.UtcTicks;
+            await context
+                .Set<NotificationUnsubscribeTargetRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.ExpiresUtcTicks, now)
+                );
+        }
+        int fired = 0;
+        // The purge deletes the row right after the batch read it.
+        fixture.Commands.AfterReader = async command =>
+        {
+            if (
+                command.CommandText.Contains(
+                    "notification_unsubscribe_targets",
+                    StringComparison.Ordinal
+                )
+                && command.CommandText.StartsWith(
+                    "SELECT",
+                    StringComparison.OrdinalIgnoreCase
+                )
+                && Interlocked.Exchange(ref fired, 1) == 0
+            )
+            {
+                await using DbContext other = fixture.Open(0);
+                await other
+                    .Set<NotificationUnsubscribeTargetRecord>()
+                    .ExecuteDeleteAsync();
+            }
+        };
+        await fixture.PublishAsync(Publication("a/1", "s-2"));
+
+        await DrainAsync(Dispatcher(fixture));
+        fixture.Commands.AfterReader = null;
+
+        Assert.Equal(1, fired);
+        string token = Token(fixture.Outbox.Items.Last());
+        NotificationUnsubscribeTargetRecord fresh = Assert.Single(
+            await Targets(fixture)
+        );
+        Assert.NotEqual(old.Id, fresh.Id);
+        Assert.True(
+            NotificationUnsubscribeTokens.TryRead(
+                token,
+                [UnsubscribeKey],
+                out NotificationUnsubscribeTokens.Claims claims
+            )
+        );
+        Assert.Equal(fresh.Id, claims.Target);
+        Assert.Equal(
+            NotificationUnsubscribeOutcome.Applied,
+            await Unsubscriber(fixture).UnsubscribeAsync(token)
+        );
+    }
+
+    [Fact]
+    public async Task AnErasedSubjectGetsNoPreferenceFromARacingUnsubscribe()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        string token = await MailTokenAsync(fixture);
+        int fired = 0;
+        // Erasure removes the targets after the unsubscribe found no
+        // preference row and before it inserts one.
+        fixture.Commands.AfterReader = async command =>
+        {
+            if (
+                command.CommandText.Contains(
+                    "notification_preferences",
+                    StringComparison.Ordinal
+                )
+                && Interlocked.Exchange(ref fired, 1) == 0
+            )
+            {
+                await using DbContext other = fixture.Open(0);
+                await other
+                    .Set<NotificationUnsubscribeTargetRecord>()
+                    .ExecuteDeleteAsync();
+            }
+        };
+
+        NotificationUnsubscribeOutcome outcome = await Unsubscriber(fixture)
+            .UnsubscribeAsync(token);
+        fixture.Commands.AfterReader = null;
+
+        Assert.Equal(1, fired);
+        Assert.Equal(NotificationUnsubscribeOutcome.Refused, outcome);
+        Assert.Equal(
+            0,
+            await fixture.CountAsync<NotificationPreferenceRecord>()
         );
     }
 
@@ -1253,6 +1399,17 @@ public sealed partial class NotificationUnsubscribeTests
             InboxChannel.Mail,
             setting
         );
+    }
+
+    private static async Task<NotificationDigestRecord[]> DigestRows(
+        NotificationStoreFixture fixture
+    )
+    {
+        await using DbContext context = fixture.Open(0);
+        return await context
+            .Set<NotificationDigestRecord>()
+            .AsNoTracking()
+            .ToArrayAsync();
     }
 
     private static async Task<(bool, int, int)> DigestSettings(
