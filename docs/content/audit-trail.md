@@ -729,7 +729,8 @@ Protect the credentials, and keep database and application hosts on NTP.
 `CheckpointInterval` is 1 hour and `CheckpointEvery` is 10,000 entries by
 default, on both `AuditSealerOptions` and `AuditTenantSealerOptions`. A chain
 is due a checkpoint when it has entries after its last one and either limit is
-reached, so a chain with no new entries writes none.
+reached, so a chain with no new entries writes none. A chain that never had a
+checkpoint is due as soon as it has an entry.
 
 For the change-log chains of a host with a database per tenant, set
 `CheckpointInterval` to 24 hours. Such a host has one Records chain per
