@@ -296,6 +296,15 @@ tenant databases, since the router hands out plain `DbContext` instances.
 An account database of another context type gets the dispatcher's work hint
 through `AddTasselliNotificationWorkHint<TOtherContext>()` (see
 [Dispatch](doc:notifications#dispatch)).
+The router's own contexts need the hint too: a context the router builds in
+`OpenAsync` adds the registered `NotificationWorkHintForwarder` to its
+options, or publications through `IInboxPublisher.PublishAndSaveAsync` and the
+Tasselli security publisher, which open their context through the router,
+wait for the database's next poll (up to 30 seconds).
+
+A database whose pass fails is skipped for 30 seconds, a fixed delay and not
+an option; a work hint does not shorten it, and the other databases keep their
+own schedule meanwhile.
 
 ## HTTP routes
 

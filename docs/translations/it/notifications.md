@@ -313,6 +313,16 @@ restituisce semplici istanze di `DbContext`.
 Un database dell'account con un altro tipo di contesto riceve il segnale di
 lavoro del dispatcher tramite `AddTasselliNotificationWorkHint<TOtherContext>()`
 (vedi [Consegna](doc:notifications#dispatch)).
+Anche i contesti del router hanno bisogno del segnale: un contesto che il
+router costruisce in `OpenAsync` aggiunge alle sue opzioni il
+`NotificationWorkHintForwarder` registrato, altrimenti le pubblicazioni tramite
+`IInboxPublisher.PublishAndSaveAsync` e il publisher di sicurezza di Tasselli,
+che aprono il loro contesto tramite il router, attendono il prossimo polling
+del database (fino a 30 secondi).
+
+Un database il cui passaggio fallisce viene saltato per 30 secondi, un ritardo
+fisso e non un'opzione; un segnale di lavoro non lo accorcia, e gli altri
+database mantengono intanto il proprio ritmo.
 
 ## Route HTTP
 
