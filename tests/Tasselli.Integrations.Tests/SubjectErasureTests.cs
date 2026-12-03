@@ -10,6 +10,7 @@ using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.OneTimeIntents;
 using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.EntityFrameworkCore;
@@ -214,6 +215,112 @@ public sealed class SubjectErasureTests
             Assert.Equal(0, await h.LoginLimitRowsAsync(login));
         }
         Assert.Equal(1, await h.ErasureEventsAsync());
+    }
+
+    // G-6: a login another account resolves to now keeps that account's
+    // attempt limits; logins nobody resolves and the subject's own go.
+    [Fact]
+    public async Task ALoginOfAnotherAccountKeepsItsAttemptLimits()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        string[] logins =
+        [
+            "own@example.invalid",
+            "recycled@example.invalid",
+            "gone@example.invalid",
+        ];
+        foreach (string login in logins)
+        {
+            await h.AddLoginLimitsAsync(login);
+        }
+        var resolver = new LoginOwners(
+            new()
+            {
+                ["own@example.invalid"] = h.A,
+                ["recycled@example.invalid"] = h.B,
+            }
+        );
+        await using ServiceProvider services = new ServiceCollection()
+            .AddSingleton<IAuthenticationAccountResolver>(resolver)
+            .BuildServiceProvider();
+
+        SubjectErasureReport report = await h.Eraser(services: services)
+            .EraseAsync(
+                new(h.A, "staff-1")
+                {
+                    Logins = [.. logins, " Own@example.invalid "],
+                },
+                default
+            );
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        Assert.Equal(1, report.LoginsSkipped);
+        Assert.Equal(0, await h.LoginLimitRowsAsync("own@example.invalid"));
+        Assert.Equal(0, await h.LoginLimitRowsAsync("gone@example.invalid"));
+        Assert.NotEqual(
+            0,
+            await h.LoginLimitRowsAsync("recycled@example.invalid")
+        );
+        Assert.Equal(
+            SubjectErasureOutcome.Done,
+            report
+                .Stores.Single(store => store.Store == "action_limits")
+                .Outcome
+        );
+        Assert.Contains("recycled@example.invalid", resolver.Asked);
+        Assert.Contains("Own@example.invalid", resolver.Asked);
+    }
+
+    // G-6: a resolver that cannot answer keeps the login's rows (fail
+    // closed) and leaves the run Incomplete, so a retry finishes it.
+    [Fact]
+    public async Task AResolverFailureKeepsTheLoginsLimitsAndTheRunIncomplete()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        await h.AddLoginLimitsAsync("own@example.invalid");
+        var resolver = new LoginOwners([]) { Throw = true };
+        await using ServiceProvider services = new ServiceCollection()
+            .AddSingleton<IAuthenticationAccountResolver>(resolver)
+            .BuildServiceProvider();
+        var id = Guid.NewGuid();
+
+        SubjectErasureReport failed = await h.Eraser(services: services)
+            .EraseAsync(
+                new(h.A, "staff-1")
+                {
+                    ErasureId = id,
+                    Logins = ["own@example.invalid"],
+                },
+                default
+            );
+
+        Assert.Equal(SubjectErasureStatus.Incomplete, failed.Status);
+        Assert.Equal(1, failed.LoginsSkipped);
+        Assert.Equal(
+            SubjectErasureOutcome.Partial,
+            failed
+                .Stores.Single(store => store.Store == "action_limits")
+                .Outcome
+        );
+        Assert.NotEqual(0, await h.LoginLimitRowsAsync("own@example.invalid"));
+        Assert.Equal(0, await h.AccountRowsAsync(h.KeyA));
+
+        resolver.Throw = false;
+        SubjectErasureReport retry = await h.Eraser(services: services)
+            .EraseAsync(
+                new(h.A, "staff-1")
+                {
+                    ErasureId = id,
+                    Logins = ["own@example.invalid"],
+                },
+                default
+            );
+
+        Assert.Equal(SubjectErasureStatus.Completed, retry.Status);
+        Assert.Equal(0, retry.LoginsSkipped);
+        Assert.Equal(0, await h.LoginLimitRowsAsync("own@example.invalid"));
     }
 
     [Fact]
@@ -1280,6 +1387,41 @@ public sealed class SubjectErasureTests
             }
             cancellationToken.ThrowIfCancellationRequested();
             return [new(Name, "users", SubjectErasureOutcome.Done)];
+        }
+    }
+
+    // The product's login resolution: a login maps to the account that
+    // uses it now, or to nothing.
+    private sealed class LoginOwners(
+        Dictionary<string, AuthenticationSubject> owners
+    ) : IAuthenticationAccountResolver
+    {
+        public bool Throw { get; set; }
+
+        public List<string> Asked { get; } = [];
+
+        public Task<AuthenticationSubject?> FindByLoginAsync(
+            string login,
+            CancellationToken cancellationToken
+        )
+        {
+            Asked.Add(login);
+            if (Throw)
+            {
+                throw new InvalidOperationException("resolver down");
+            }
+            return Task.FromResult(
+                owners
+                    .Where(owner =>
+                        string.Equals(
+                            owner.Key,
+                            login,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    )
+                    .Select(owner => (AuthenticationSubject?)owner.Value)
+                    .FirstOrDefault()
+            );
         }
     }
 
