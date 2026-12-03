@@ -46,12 +46,13 @@ public sealed class AuditCapturePolicyOptions
 }
 
 /// <summary>
-/// The built-in capture policy: the latest switch entry decides. For an
-/// entity type the most specific pattern with an entry wins (the exact key,
-/// then the longest prefix ending in '.', then "*"); no entry means enabled.
-/// A switch row whose content hash does not match, that is dated more than two
-/// minutes ahead, that cannot be read, or that turns capture off without a
-/// pending or seal row, is ignored and counted. An "off" written up to two
+/// The built-in capture policy: the latest switch entry decides. For an entity
+/// type the most specific pattern with an entry wins (the exact key, then the
+/// longest prefix ending in '.', then "*"); no entry means enabled. A switch
+/// row that is not payload format 1, whose content hash does not match, that is
+/// dated more than two minutes ahead, that cannot be read, or that turns
+/// capture off without a pending or seal row (or whose seal is older than the
+/// row less the skew), is ignored and counted. An "off" written up to two
 /// minutes before an "on" of the same pattern loses to it. Only "on" answers
 /// are cached (CacheDuration); an "off" is read again before an entry is
 /// skipped, and a switch saved on this node clears the cache after its commit.
@@ -191,6 +192,8 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
         {
             if (
                 row.RecordedUtcTicks <= latest
+                && row.PayloadVersion
+                    == AuditRecordContent.CurrentPayloadVersion
                 && AuditCaptureSwitches.TryPatternOf(row.EntityKey)
                     is { } pattern
                 && AuditCaptureSwitches.EnabledOf(row.Payload) is { } enabled
@@ -214,7 +217,12 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
                 : await BookkeptAsync(
                     context,
                     chainId,
-                    offs,
+                    usable
+                        .Where(item => !item.Enabled)
+                        .ToDictionary(
+                            item => item.Row.Id,
+                            item => item.Row.RecordedUtcTicks
+                        ),
                     sync,
                     cancellationToken
                 );
@@ -254,35 +262,44 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
     }
 
     // An "off" is honoured only for a row the writer wrote: one with a pending
-    // or seal row in the same chain.
+    // row, or a seal no earlier than the row's own time less the skew.
     private static async Task<HashSet<Guid>> BookkeptAsync(
         DbContext context,
         string chainId,
-        Guid[] ids,
+        Dictionary<Guid, long> recorded,
         bool sync,
         CancellationToken cancellationToken
     )
     {
+        Guid[] ids = [.. recorded.Keys];
         IQueryable<Guid> pending = context
             .Set<AuditPendingRecord>()
             .AsNoTracking()
             .Where(row => row.ChainId == chainId && ids.Contains(row.EntryId))
             .Select(row => row.EntryId);
-        IQueryable<Guid> seals = context
+        IQueryable<SealTime> seals = context
             .Set<AuditSealRecord>()
             .AsNoTracking()
             .Where(row => row.ChainId == chainId && ids.Contains(row.EntryId))
-            .Select(row => row.EntryId);
+            .Select(row => new SealTime(row.EntryId, row.SealedUtcTicks));
 #pragma warning disable CA1849 // The synchronous save must stay synchronous.
-        List<Guid> found = sync
-            ? [.. pending, .. seals]
-            :
-            [
-                .. await pending.ToListAsync(cancellationToken),
-                .. await seals.ToListAsync(cancellationToken),
-            ];
+        List<Guid> waiting = sync
+            ? [.. pending]
+            : await pending.ToListAsync(cancellationToken);
+        List<SealTime> sealedRows = sync
+            ? [.. seals]
+            : await seals.ToListAsync(cancellationToken);
 #pragma warning restore CA1849
-        return [.. found];
+        HashSet<Guid> kept = [.. waiting];
+        foreach (SealTime seal in sealedRows)
+        {
+            // A row dated after its own seal was not written at that time.
+            if (recorded[seal.EntryId] <= seal.SealedUtcTicks + ClockSkew.Ticks)
+            {
+                kept.Add(seal.EntryId);
+            }
+        }
+        return kept;
     }
 
     private static bool Hashes(AuditEntryRecord row)
@@ -295,8 +312,10 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
                 StringComparison.Ordinal
             );
         }
-        catch (ArgumentException)
+        catch (Exception error) when (error is not OutOfMemoryException)
         {
+            // An unknown payload version or a corrupt column: not a switch
+            // the writer wrote.
             return false;
         }
     }
@@ -348,6 +367,8 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
             ? _router.AccountDatabase
             : throw new AuditException(AuditErrorCodes.InvalidPartition);
     }
+
+    private sealed record SealTime(Guid EntryId, long SealedUtcTicks);
 }
 
 internal static class AuditCaptureSwitches

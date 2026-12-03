@@ -300,7 +300,7 @@ public sealed class AuditPartitionScopeTests
     }
 
     [Fact]
-    public async Task ASingleDatabaseHostKeepsItsPartitionsWithoutAGuard()
+    public async Task ASingleDatabaseHostKeepsItsPartitionsAndRefusesAnotherIndex()
     {
         await using PartitionHost host = await PartitionHost.CreateAsync(
             false,
@@ -310,10 +310,13 @@ public sealed class AuditPartitionScopeTests
         {
             Assert.Null(await host.SaveBatchAsync(0, null));
             Assert.Null(await host.SaveBatchAsync(0, "s0.c-acme"));
-            Assert.Null(await host.SaveBatchAsync(0, "s1.c-acme"));
+            Assert.Equal(
+                AuditErrorCodes.InvalidPartition,
+                await host.SaveBatchAsync(0, "s1.c-acme")
+            );
         }
         Assert.Equal(
-            ["Records:default", "Records:s0.c-acme", "Records:s1.c-acme"],
+            ["Records:default", "Records:s0.c-acme"],
             (await host.EntriesAsync(0)).Select(entry => entry.ChainId)
         );
     }
@@ -408,6 +411,76 @@ public sealed class AuditPartitionScopeTests
                 )
                 .EntityType
         );
+    }
+
+    [Fact]
+    public async Task AHostWithoutARouterRefusesACompanyPartitionOfAnotherIndex()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        async Task<string?> SaveAsync(string partition)
+        {
+            using (f.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+            using (f.Scope.BeginPartition(partition, "company-member"))
+            {
+                await using AuditTestContext db = f.CreateDbContext();
+                db.Add(new AuditBatch { Name = "B" });
+                try
+                {
+                    await db.SaveChangesAsync();
+                    return null;
+                }
+                catch (AuditException error)
+                {
+                    return error.Code;
+                }
+            }
+        }
+
+        Assert.Equal(
+            AuditErrorCodes.InvalidPartition,
+            await SaveAsync("s1.c-acme")
+        );
+        Assert.Null(await SaveAsync("s0.c-acme"));
+        // Not the company grammar: a partition a 0.31 host may already use.
+        Assert.Null(await SaveAsync("s1.archive"));
+        Assert.Equal(
+            ["Records:s0.c-acme", "Records:s1.archive"],
+            (await f.EntriesAsync()).Select(entry => entry.ChainId)
+        );
+    }
+
+    [Fact]
+    public async Task UnhashableAndLateSealedOffSwitchesAreIgnored()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(
+            false,
+            policy: true
+        );
+        IAuditCapturePolicy policy =
+            host.Services.GetRequiredService<IAuditCapturePolicy>();
+        string acme = AuditPartitions.Company(1, "acme");
+        const string Off = "[{\"name\":\"enabled\",\"new\":false}]";
+        await ForgeAsync(
+            host,
+            acme,
+            "batch",
+            Off,
+            TimeSpan.Zero,
+            true,
+            version: 99
+        );
+        await ForgeAsync(
+            host,
+            acme,
+            "*",
+            Off,
+            TimeSpan.Zero,
+            false,
+            sealedEarlier: TimeSpan.FromMinutes(10)
+        );
+        Assert.True(await policy.IsEnabledAsync(acme, "batch", default));
+        Assert.True(await policy.IsEnabledAsync(acme, "sales.order", default));
     }
 
     [Fact]
@@ -806,7 +879,9 @@ public sealed class AuditPartitionScopeTests
         string pattern,
         string payload,
         TimeSpan offset,
-        bool bookkeeping
+        bool bookkeeping,
+        int version = 1,
+        TimeSpan? sealedEarlier = null
     )
     {
         var row = new AuditEntryRecord
@@ -821,12 +896,35 @@ public sealed class AuditPartitionScopeTests
             PerformedByKey = "forger",
             ActorKind = AuditActorKind.User,
             TransactionId = Guid.NewGuid(),
-            PayloadVersion = 1,
+            PayloadVersion = version,
             Payload = payload,
         };
-        row.ContentHash = row.ToContent().ComputeHash();
+        try
+        {
+            row.ContentHash = row.ToContent().ComputeHash();
+        }
+        catch (ArgumentException)
+        {
+            row.ContentHash = new string('0', 64);
+        }
         await using AuditTestContext db = host.CreateUnwatched(1);
         db.Add(row);
+        if (sealedEarlier is { } earlier)
+        {
+            db.Add(
+                new AuditSealRecord
+                {
+                    EntryId = row.Id,
+                    ChainId = row.ChainId,
+                    Sequence = 1,
+                    PreviousHash = new string('0', 64),
+                    ContentHash = row.ContentHash,
+                    ChainHash = new string('0', 64),
+                    Status = AuditSealStatus.Sealed,
+                    SealedUtcTicks = row.RecordedUtcTicks - earlier.Ticks,
+                }
+            );
+        }
         if (bookkeeping)
         {
             db.Add(
