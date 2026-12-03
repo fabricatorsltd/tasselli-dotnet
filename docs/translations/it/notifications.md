@@ -1364,8 +1364,9 @@ significa che una chiave tolta firma ancora la posta nell'inbox.
 
 ### Cifre di carico
 
-Le cifre qui sotto sono stime del progetto, marcate INFERRED, finché una prova
-di carico su PostgreSQL 16 non le misura. Un passaggio esegue tre query di
+Le stime vengono dal progetto; le cifre misurate vengono da tre prove su
+PostgreSQL 16.16 su una macchina da 10 core con 24 GB, con le prove di carico
+opzionali (`TASSELLI_TEST_LOAD=1`). Un passaggio esegue tre query di
 presa in carico (realtime, posta e, quando un tipo non obbligatorio consente la
 posta, digest), quindi 1 000 database inattivi con un intervallo di 30 secondi
 sono circa 100 piccole query indicizzate al secondo per nodo. Ogni avviso
@@ -1376,11 +1377,14 @@ aperta.
 
 | Misura | Stima | Soglia di accettazione | Misurato |
 | --- | --- | --- | --- |
-| Conteggio dei non letti per un lettore tra 10 000 lettori | nessuna | p95 al massimo 50 ms | PLACEHOLDER: da compilare dalla prova di carico P22 |
-| 1 000 database inattivi con `IdleInterval` di 30 secondi | circa 100 query al secondo per nodo (INFERRED) | al massimo 200 query al secondo per nodo | PLACEHOLDER: da compilare dalla prova di carico P22 |
-| Un avviso a 10 000 osservatori | circa 5 000 letture al secondo (INFERRED) | le letture raggruppate del conteggio finiscono entro `spreadMs` più 3 secondi | PLACEHOLDER: da compilare dalla prova di carico P22 |
+| Conteggio dei non letti per un lettore tra 10 000 lettori | nessuna | p95 al massimo 50 ms | p95 di 0,60 ms in ogni prova (262 100 righe) |
+| 1 000 database inattivi con `IdleInterval` di 30 secondi | circa 100 query al secondo per nodo (INFERRED) | al massimo 200 query al secondo per nodo | 150 istruzioni al secondo per nodo: 100 per le query di presa in carico, 50 per la pulizia di retention (15 istruzioni per database ogni 5 minuti) |
+| Un avviso a 10 000 osservatori | circa 5 000 letture al secondo (INFERRED) | le letture raggruppate del conteggio finiscono entro `spreadMs` più 3 secondi | da 2,3 a 3,8 s, nel processo, 40 connessioni nel pool |
 
-Una cifra misurata sopra la sua soglia non è di per sé un difetto. Dimensiona il
+La prova a riposo ha usato 1 000 indici del router su un solo database fisico,
+quindi il costo di un pool di connessioni per database non è misurato; la prova
+dell'hub non aveva il passaggio dal BFF e aveva un solo nodo. Una cifra misurata
+sopra la sua soglia non è di per sé un difetto. Dimensiona il
 tuo database sul tuo volume: `Parallelism`, `IdleInterval` e `BatchSize` del
 dispatcher sono le leve, e il prodotto può mettere in cache brevemente la
 risposta del suo lettore.

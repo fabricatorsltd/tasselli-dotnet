@@ -1276,8 +1276,9 @@ inbox.
 
 ### Load figures
 
-The figures below are estimates from the design, marked INFERRED, until a load
-run on PostgreSQL 16 measures them. A pass runs three claim queries (realtime,
+The estimates come from the design; the measured figures come from three runs on
+PostgreSQL 16.16 on one 10-core machine with 24 GB, with the opt-in load tests
+(`TASSELLI_TEST_LOAD=1`). A pass runs three claim queries (realtime,
 mail and, when a non-mandatory type allows mail, digest), so 1 000 idle
 databases at a 30-second interval are about 100 small indexed queries per
 second per node. Each notice costs one reader resolution and one count query
@@ -1286,10 +1287,12 @@ the reads and reads only the count unless the bell is open.
 
 | Measurement | Estimate | Pass threshold | Measured |
 | --- | --- | --- | --- |
-| Unread count for one reader among 10 000 readers | none | p95 at most 50 ms | PLACEHOLDER: fill from the P22 load run |
-| 1 000 idle databases at the 30-second `IdleInterval` | about 100 queries per second per node (INFERRED) | at most 200 queries per second per node | PLACEHOLDER: fill from the P22 load run |
-| One notice to 10 000 watchers | about 5 000 reads per second (INFERRED) | the coalesced count reads finish within `spreadMs` plus 3 seconds | PLACEHOLDER: fill from the P22 load run |
+| Unread count for one reader among 10 000 readers | none | p95 at most 50 ms | 0.60 ms p95 in each run (262 100 rows) |
+| 1 000 idle databases at the 30-second `IdleInterval` | about 100 queries per second per node (INFERRED) | at most 200 queries per second per node | 150 statements per second per node: 100 for the claim queries, 50 for the retention purge (15 statements per database every 5 minutes) |
+| One notice to 10 000 watchers | about 5 000 reads per second (INFERRED) | the coalesced count reads finish within `spreadMs` plus 3 seconds | 2.3 to 3.8 s, in process, 40 pooled connections |
 
-A measured figure above its threshold is not a defect by itself. Size your own
+The idle run used 1 000 router indexes on one physical database, so the cost of
+a connection pool per database is not measured; the hub run had no BFF hop and
+one node. A measured figure above its threshold is not a defect by itself. Size your own
 database for your volume: the dispatcher's `Parallelism`, `IdleInterval` and
 `BatchSize` are the knobs, and the product may cache its reader answer briefly.
