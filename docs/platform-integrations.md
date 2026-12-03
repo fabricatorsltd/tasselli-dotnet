@@ -291,8 +291,11 @@ sessions every connection reconnects at least once per access lifetime (default
 5 minutes). Each reconnect has a new connection id, so rejoin groups in
 `OnConnectedAsync`; pushes sent during the gap are lost, so clients refresh state
 after reconnecting. Use SignalR automatic reconnect and refresh credentials
-inside `accessTokenFactory`, which is awaited before negotiate. See
-[strong authentication](content/strong-authentication.md) for Tasselli sessions.
+inside `accessTokenFactory`, which is awaited before negotiate. Since 0.32.0 a
+registry also closes a revoked session's connections as soon as the revocation
+commits (see
+[Immediate close on revocation](content/strong-authentication.md#immediate-close-on-revocation)).
+See [strong authentication](content/strong-authentication.md) for Tasselli sessions.
 
 OpenAPI composes Swashbuckle with Scalar at `/openapi/v1.json` and `/scalar/v1`.
 In production the mappings require an explicit named authorization policy;
