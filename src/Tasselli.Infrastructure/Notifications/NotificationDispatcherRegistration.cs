@@ -73,8 +73,25 @@ public static class NotificationDispatcherRegistration
                 provider.GetRequiredService<NotificationDispatcher>().Passes
             )
         );
+        return services.AddTasselliNotificationWorkHint<TContext>();
+    }
+
+    /// <summary>
+    /// Attaches the notification work hint to another context type, such as
+    /// an account database whose DbContext differs from the tenant one: a
+    /// save that commits delivery rows on it passes its database at once.
+    /// Call it after AddTasselliNotificationDispatcher. For options built by
+    /// hand, add the registered NotificationWorkHintForwarder as an
+    /// interceptor instead.
+    /// </summary>
+    public static IServiceCollection AddTasselliNotificationWorkHint<TOtherContext>(
+        this IServiceCollection services
+    )
+        where TOtherContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton<NotificationWorkHintForwarder>();
-        services.ConfigureDbContext<TContext>(
+        services.ConfigureDbContext<TOtherContext>(
             (provider, options) =>
                 options.AddInterceptors(
                     provider.GetRequiredService<NotificationWorkHintForwarder>()
@@ -84,10 +101,13 @@ public static class NotificationDispatcherRegistration
     }
 }
 
-// Attached to TContext's options, it resolves the work hint interceptor at
-// the first save: a host router that needs IDbContextFactory of TContext
-// would otherwise be resolved while its own context options are built.
-internal sealed class NotificationWorkHintForwarder(IServiceProvider services)
+/// <summary>
+/// The notification work hint as an EF Core interceptor, registered by
+/// AddTasselliNotificationDispatcher; add it to context options built by
+/// hand. It resolves the hint at the first save, so a router that needs the
+/// context's own factory is not resolved while the options are built.
+/// </summary>
+public sealed class NotificationWorkHintForwarder(IServiceProvider services)
     : SaveChangesInterceptor,
         IDbTransactionInterceptor
 {
