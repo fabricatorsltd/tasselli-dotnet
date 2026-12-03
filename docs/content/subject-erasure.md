@@ -83,9 +83,10 @@ spelling: you do not need to remember the addresses the subject used.
 Notification and digest mail carry the key; set `Subject` on the mail you
 enqueue yourself, such as password reset and email login links (see
 [enqueue inside your transaction](doc:background-work#enqueue-inside-your-transaction)).
-A row keyed to another subject is never deleted or redacted by spelling, even
-when its recipient equals one of `MailAddresses`; the report counts it in
-`Protected`.
+An outbox row keyed to another subject is never deleted or redacted by
+spelling, even when its recipient equals one of `MailAddresses`; the report
+counts it in `Protected`. Its delivery log rows are protected only while
+Tasselli can prove the link, see the table below.
 
 **Mail without a key is matched by recipient spelling, not by owner.** Rows
 queued before 0.33.0, enqueued without `Subject` or in a host that ignores the
@@ -228,7 +229,8 @@ of every slice: the erasure is complete when each part of it was.
 | Unsent mail (`Pending`, `Failed`, `Superseded`, `Cancelled`) keyed to the subject, or without a key at a named spelling | Deleted |
 | Sent or possibly sent mail (`Accepted`, `UnknownOutcome`, retried `Pending`) found the same way | Kept until its retention; recipient replaced with `erased@erased.invalid`, payloads and account key removed |
 | Error texts of those mail rows and delivery log rows | Replaced with `erased:<ErasureId>`; the delivery log of a row found by key is found through `OutboxItemId`, whatever its spelling |
-| Mail and delivery log rows at a named spelling whose outbox row is keyed to another subject (since 0.33.0) | Untouched; counted in `Protected` |
+| Outbox rows at a named spelling keyed to another subject (since 0.33.0) | Untouched; counted in `Protected` |
+| Delivery log rows at a named spelling whose outbox row is still stored and keyed to another subject (since 0.33.0) | Untouched; counted in `Protected`. When ownership cannot be proven (the log does not map `OutboxItemId`, the row has none, or its outbox row was already purged) the row is redacted by spelling, as for mail without a key |
 | Mail previews of those rows | Anonymized: addresses and `PreviewTexts` replaced, expiry unchanged |
 | The subject in Cc, Bcc or Reply-To of other people's queued mail | Removed, display name included; the mail is still sent. Entries are compared as text (case, inner whitespace, quotes, comments, angle brackets and trailing dots ignored), so a spelling the mail parsers read differently goes too; an entry no parser reads that still carries the subject's local part stays and is counted `Unreadable`. An entry whose display name holds the subject's address (`"ada@example.com" <bob@example.com>`) is removed too, so that recipient loses the copy |
 | Notifications addressed to the subject, with everything that hangs from them, in every database the router lists (since 0.32.0) | Deleted |
@@ -336,7 +338,7 @@ answer `Completed`.
 | `Unreadable` above zero | Rows failed to decrypt | See below; these need your action |
 | `LoginsSkipped` above zero | Logins whose attempt limits were kept: your resolver maps them to another account now, or threw | Nothing when another account owns them; when it threw, the run is `Incomplete` and a rerun checks again |
 | `PreviewTextsSkipped` above zero | Preview texts of 1 or 2 characters were not replaced | Mask them yourself or accept them |
-| `Protected` above zero on `mail_outbox` or `mail_delivery_log` | Rows at a spelling you named that belong to another subject's mail; left untouched | Nothing: they are not the subject's |
+| `Protected` above zero on `mail_outbox` or `mail_delivery_log` | Rows at a spelling you named that are keyed to another subject's mail; left untouched | Check that they are not the subject's: a wrong `Subject` at enqueue, or a shared mailbox keyed to someone else, keeps them out of this erasure. Erase or redact those yourself |
 | `MatchedBySubjectKey` and `MatchedByText` | How the deleted and redacted rows of `mail_outbox` and `mail_delivery_log` were found: by the subject's key, or by a spelling on a row without a key | Nothing; `MatchedByText` falls to zero once every mail you queue carries `Subject` |
 
 A new `ErasureId` is a new erasure with its own event; reuse the id until the

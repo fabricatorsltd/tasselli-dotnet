@@ -115,7 +115,10 @@ product mail to a user. The row stores only its account key, in the
 then finds the mail by that key even when you no longer know the address, and
 never redacts it by spelling for another subject. Notification and digest
 mail set it already. An invalid subject (blank authority, empty user id) is
-refused with `ArgumentException`.
+refused with `ArgumentException`. Take `Subject` only from your own records of
+who the mail is for: a wrong `Subject` makes that other subject's erasure
+delete or redact the mail, while the real recipient's erasure leaves it alone
+and counts it `Protected`.
 
 Upgrading to 0.33.0 maps the new nullable `SubjectKey` column (64 characters)
 and its index: generate the migration, which holds one `AddColumn` and one

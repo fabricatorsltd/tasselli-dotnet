@@ -49,8 +49,10 @@
   only its account key. The mail stage of the subject erasure finds every row
   keyed to the subject whatever its recipient spelling, with its delivery log
   rows (through `OutboxItemId`) and its preview, and clears the key when it
-  redacts the row. A row keyed to another subject is never deleted or redacted
-  by spelling. Rows without a key keep the spelling match. Notification and
+  redacts the row. An outbox row keyed to another subject is never deleted or
+  redacted by spelling; its delivery log rows are kept only while their outbox
+  row exists and the log maps `OutboxItemId`, otherwise they are redacted by
+  spelling as before. Rows without a key keep the spelling match. Notification and
   digest mail carry the subject; set it on the mail you enqueue yourself.
   `SubjectErasureStoreReport` gains `MatchedBySubjectKey`, `MatchedByText` and
   `Protected`, which counts rows at a named spelling that belong to another
@@ -63,6 +65,10 @@
   second notification and mail pass always run.
 - `SubjectErasureContext.EarlierStores` holds the store reports of the run
   before a participant's call, in report order.
+- A decoy run of the mail stage no longer counts the decoy's own mail: rows in
+  flight or with an unreadable preview used to report `Pending` or
+  `Unreadable`, which told the decoy apart from a subject with nothing to
+  erase.
 - Provider-only users can reauthenticate at their OIDC provider and get a
   Primary step-up proof, so a TOTP or passkey enrollment raises their session
   to MultiFactor instead of answering `signInAgainForMfa`.
