@@ -271,16 +271,106 @@ A client-supplied nonce with no server-bound intent is not the same protection.
 
 ## Serve realtime hubs through the BFF
 
-Map hubs with `MapTasselliRealtime<THub>(route, policy)`, not plain `MapHub`:
-the connection closes at access expiry and gets the immediate-close registry of
-[strong authentication](doc:strong-authentication#immediate-close-on-revocation),
-which closes it as soon as its session is revoked and authenticates it again
-every 60 seconds. Keep `EnableDetailedErrors` off and keep internal detail out
-of `HubException` messages: hub frames reach the browser unchanged. Run
-`UseBffClientIp` before authentication, list the public origin in
-`SessionHttpOptions.BrowserOrigins`, and never add a query-string token reader
-to a hub served through a BFF. With more than one hub process, or revocations
-in another process, register a distributed `ISessionEndChannel`.
+Available since Tasselli **0.32.0** and Kit 0.4.0. A product's SignalR hub,
+mapped with `MapTasselliRealtime<THub>(route, policy)`, reaches the browser
+through a same-origin path of the BFF, and the browser keeps the official
+`@microsoft/signalr` client. This section is the backend's view; the Kit guide
+"Use a realtime hub through the BFF" covers the SvelteKit side (the gate, the
+Node wrapper, the Workers relay and the client helper).
+
+### Topology
+
+```text
+browser --wss /realtime/<hub>--> BFF (Node or Workers) --WebSocket, sealed session cookies--> backend hub
+```
+
+- The browser never learns the backend origin and holds no backend credential:
+  no access token, no refresh token, no backend cookie, no query-string token.
+- Only WebSockets without negotiate (`skipNegotiation`), so one request opens
+  one connection and the connection itself needs no sticky routing. Server-sent
+  events, long polling and the Azure SignalR Service are not served. The
+  exception is the notification hub, whose notices a product may also read as
+  server-sent events that the Kit republishes when it cannot use the relay (see
+  [Realtime hub](doc:notifications#realtime-hub)).
+- A prepare request, an ordinary BFF route, refreshes the session when its
+  access credential runs low. The BFF then checks the upgrade, opens the hub
+  handshake itself with the sealed session cookies, as it does for every other
+  backend call, and relays the connection until either side closes, the session
+  expires or the person signs out.
+
+### What the hub receives
+
+The BFF builds the upstream handshake from scratch: the session cookies for the
+hub path, `Origin` set to the public origin, `X-Bff-Client-IP`, `X-Bff-Secret`,
+a child `traceparent`, the trace secret when one is set and the browser's
+`User-Agent`. It never forwards the browser's cookies, `Authorization`,
+`Sec-WebSocket-Extensions`, forwarding headers or a query string. So:
+
+- Map hubs with `MapTasselliRealtime<THub>(route, policy)`, not plain `MapHub`:
+  the connection closes at access expiry and gets the immediate-close registry
+  of [strong authentication](doc:strong-authentication#immediate-close-on-revocation),
+  which closes it as soon as its session is revoked and authenticates it again
+  every 60 seconds.
+- Keep `EnableDetailedErrors` off and keep internal detail out of `HubException`
+  messages: hub frames reach the browser unchanged.
+- Run `UseBffClientIp` before authentication, list the public origin in
+  `SessionHttpOptions.BrowserOrigins` and serve the backend over HTTPS.
+- Never add a query-string token reader (for example a JwtBearer
+  `OnMessageReceived` that reads `access_token`) to a hub served through a BFF.
+- With more than one hub process, or revocations in another process, register a
+  distributed `ISessionEndChannel`, and add the product's SignalR backplane for
+  sends.
+
+### Reconnect cadence
+
+A Tasselli session's connection closes at its access expiry (5 minutes by
+default, 15 at most), so every connection reconnects at least once per access
+lifetime, each time with a new connection id. The hub rejoins its groups in
+`OnConnectedAsync`, and pushes sent during the gap are lost: the client reads
+its state again after every reconnect.
+
+The Kit's client helper runs the prepare request before every connect and
+reconnect, one tab at a time, and restarts the connection shortly before the
+access credential expires, with a random jitter so tabs do not restart together.
+Give `withAutomaticReconnect` a policy without SignalR's default first retry at
+0 ms, for example `[2000, 10000, 30000]`: every reconnect runs a prepare, so
+after a deploy every open tab would otherwise hit the BFF and the backend at the
+same moment.
+
+### Refresh conflicts
+
+Prepare is the only place that refreshes: the gate that opens the socket never
+does, because its answer cannot carry the cookies of a refresh. Two backend
+answers matter, both 409 from the refresh route:
+
+| Code | Meaning | What the Kit does |
+| --- | --- | --- |
+| `Authentication.RefreshConflict` | The refresh token was already used by a different request inside its retry window | A retryable conflict: the client helper waits a short random time and retries at most twice; the session stays |
+| `Authentication.RefreshSuperseded` | The token's successor was already used, so a newer refresh exists | The session ends: the person signs in again |
+
+A 400 or 401 refresh answer ends the session too. A version race between two
+tabs on the BFF's own context is a retryable 409 as well and never ends it.
+
+### Closing connections
+
+- **Revocation.** A sign-out elsewhere, a password or factor change or a staff
+  action closes the person's hub connections at once, on every hub process that
+  receives the session end through your `ISessionEndChannel`. The periodic
+  re-authentication bounds a missed delivery to one interval. See
+  [Immediate close on revocation](doc:strong-authentication#immediate-close-on-revocation).
+- **The BFF's own sign-outs.** A sign-out, a revoke-all, an expiry or a finished
+  security reset through this BFF ends that browser's connections in the same
+  process or isolate, without waiting for the backend. A sign-in on the same
+  browser ends them too and the helper reconnects under the new session. Other
+  BFF processes rely on the backend's close and on the access lifetime.
+- **Expiry.** The hub closes a connection when its authentication expires; the
+  BFF ends it a few seconds later if it is still open (5 seconds by default).
+  The access lifetime stays the outer bound for anything both miss.
+
+What the client reads for each close is in
+[Immediate close on revocation](doc:strong-authentication#immediate-close-on-revocation).
+Correctness never depends on the close reason: a client that reconnects
+authenticates again, and a revoked session gets 401.
 
 ## Test before switching traffic
 
