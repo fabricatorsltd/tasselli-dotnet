@@ -213,6 +213,10 @@
   manifest. Inspections and bundles without a database are byte-identical to
   before. The inspection recorder now refuses a chain id that does not parse
   with `Audit.InvalidPartition`.
+- `AddTasselliNotificationHub` registers the `IInboxRealtimeChannel` the
+  notification dispatcher sends through, unless the host has its own: `inbox`
+  with `{ v }` to the hub group `Watch` joins for the notification's scope and
+  audience, so dispatched notices reach the watchers of that scope only.
 
 ## 0.31.0 (2026-12-02)
 

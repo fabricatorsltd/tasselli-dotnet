@@ -242,6 +242,11 @@
   bundle senza database restano identici byte per byte a prima. Il recorder
   delle ispezioni ora rifiuta con `Audit.InvalidPartition` un id di chain che
   non si interpreta.
+- `AddTasselliNotificationHub` registra l'`IInboxRealtimeChannel` con cui il
+  dispatcher delle notifiche invia, a meno che l'host non ne abbia uno
+  proprio: `inbox` con `{ v }` al gruppo dell'hub che `Watch` apre per lo scope
+  e i destinatari della notifica, così gli avvisi inviati raggiungono solo chi
+  osserva quello scope.
 
 ## 0.31.0 (2026-12-02)
 

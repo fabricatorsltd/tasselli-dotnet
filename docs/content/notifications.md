@@ -329,6 +329,14 @@ per reader group. Group names are `InboxRealtimeGroups.Name`: a SHA-256 of
 stored audience key, never sent to the client. Notices arrive as the `inbox`
 event with `{ v }`, a random value the client ignores.
 
+`AddTasselliNotificationHub` also registers the `IInboxRealtimeChannel` the
+dispatcher sends through, unless the host registered its own: it sends
+`inbox` with `{ v }` to the group `Watch` joined for the notification's
+scope, audience kind and audience key, so a watcher of another scope or
+group receives nothing. A send reaches the connections of the node that
+runs the pass; with several nodes, the hub needs the product's SignalR
+backplane.
+
 | Outcome | The invocation error the client reads | Client action |
 | --- | --- | --- |
 | Malformed or `tasselli:` scope, null reader | `An unexpected error occurred invoking 'Watch' on the server. HubException: Notifications.Denied` | Stop |
@@ -361,7 +369,7 @@ services.AddTasselliNotificationWorkHint<AccountDbContext>();
 ```
 
 ```csharp
-services.AddSingleton<IInboxRealtimeChannel, ProductInboxChannel>();
+builder.Services.AddTasselliNotificationHub(); // the realtime channel
 services.AddTasselliNotificationDispatcher<AppDbContext>(options =>
 {
     options.PublicOrigin = "https://app.example.com";
@@ -386,9 +394,9 @@ is at most once, and the client reads the inbox again. After a send that
 times out (or a channel that ignores its token outlives `PublishTimeout`),
 the rest of the batch is counted as failed without a send, so a
 hanging channel cannot hold the pass. A notice older than
-`RealtimeBacklog` is marked Dropped without a send. Without a registered
-channel, notices are claimed and counted
-(`tasselli.notifications.realtime.unsent`), not sent.
+`RealtimeBacklog` is marked Dropped without a send. A host that runs the
+dispatcher without the hub (and without a channel of its own) claims notices
+and counts them (`tasselli.notifications.realtime.unsent`) without a send.
 
 ### Mail
 

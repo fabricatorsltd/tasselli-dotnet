@@ -348,6 +348,14 @@ dello scope, del tipo di destinatario e della chiave del destinatario
 memorizzata, mai inviato al client. Gli avvisi arrivano come evento `inbox` con
 `{ v }`, un valore casuale che il client ignora.
 
+`AddTasselliNotificationHub` registra anche l'`IInboxRealtimeChannel` con cui
+il dispatcher invia, a meno che l'host non ne abbia registrato uno proprio:
+invia `inbox` con `{ v }` al gruppo che `Watch` ha aperto per lo scope, il
+tipo di destinatario e la chiave del destinatario della notifica, così chi
+osserva un altro scope o gruppo non riceve nulla. Un invio raggiunge le
+connessioni del nodo che esegue il passaggio; con più nodi l'hub richiede il
+backplane SignalR del prodotto.
+
 | Esito | L'errore di invocazione che il client legge | Azione del client |
 | --- | --- | --- |
 | Scope malformato o `tasselli:`, lettore null | `An unexpected error occurred invoking 'Watch' on the server. HubException: Notifications.Denied` | Fermarsi |
@@ -381,7 +389,7 @@ services.AddTasselliNotificationWorkHint<AccountDbContext>();
 ```
 
 ```csharp
-services.AddSingleton<IInboxRealtimeChannel, ProductInboxChannel>();
+builder.Services.AddTasselliNotificationHub(); // il canale realtime
 services.AddTasselliNotificationDispatcher<AppDbContext>(options =>
 {
     options.PublicOrigin = "https://app.example.com";
@@ -407,9 +415,9 @@ contatore, un id o un tipo. Un invio fallito viene contato
 al massimo una volta e il client rilegge l'inbox. Dopo un invio che va in
 timeout (o un canale che ignora il token e supera `PublishTimeout`), il resto del gruppo viene contato come fallito senza invio, così un
 canale bloccato non trattiene il passaggio. Un avviso più vecchio di
-`RealtimeBacklog` diventa Dropped senza invio. Senza un canale registrato gli
-avvisi vengono presi e contati (`tasselli.notifications.realtime.unsent`), non
-inviati.
+`RealtimeBacklog` diventa Dropped senza invio. Un host che esegue il
+dispatcher senza l'hub (e senza un proprio canale) prende gli avvisi e li
+conta (`tasselli.notifications.realtime.unsent`) senza inviarli.
 
 ### Posta
 
