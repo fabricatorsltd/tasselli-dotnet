@@ -25,7 +25,7 @@ public sealed record OidcProvider(
             ? ["openid", "email", "profile"]
             : ["openid", "email"];
 
-    /// <summary>Opt in only after verifying this provider returns fresh signed auth_time.</summary>
+    /// <summary>Opt in only after verifying this provider returns a signed auth_time that passes ReauthenticationFreshness.</summary>
     public bool SupportsReauthentication { get; init; }
 
     /// <summary>
@@ -37,7 +37,7 @@ public sealed record OidcProvider(
     /// </summary>
     public OidcReauthenticationFreshness ReauthenticationFreshness { get; init; }
 
-    /// <summary>Since 0.33.2: required with RecentSession and only then, 1 minute to StepUpMaximumAge (checked at start).</summary>
+    /// <summary>Since 0.33.2: required with RecentSession and only then, 1 minute to 1 day. AddTasselliIdentityOidcReauthentication with the default catalog also fails start above StepUpMaximumAge; the callback always applies the lower of the two.</summary>
     public TimeSpan? ReauthenticationMaximumSessionAge { get; init; }
 
     /// <summary>Explicit native client/audience/nonce profiles; disabled by default.</summary>

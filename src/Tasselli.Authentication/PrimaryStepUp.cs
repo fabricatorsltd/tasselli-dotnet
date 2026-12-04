@@ -9,6 +9,10 @@ public sealed partial class StrongAuthenticationService
     /// by the trusted host, for example by the OIDC reauthentication bridge.
     /// Epochs must be captured before the ceremony. Never bind the actor or
     /// these arguments from client JSON. This does not assert local MFA.
+    /// Records a fresh-login proof (Authentication.Verified); a host
+    /// authority completing a provider reauthentication passes
+    /// verification.Freshness == RecentSession to the overload with
+    /// recentProviderSession instead.
     /// </summary>
     public Task<AuthenticationTicket> CompletePrimaryStepUpAsync(
         long expectedCredentialVersion,

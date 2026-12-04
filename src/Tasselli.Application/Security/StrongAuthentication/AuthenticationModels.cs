@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Kernel.Common;
 
@@ -161,6 +162,7 @@ public sealed record AuthenticationCompletion(
     public Guid? SessionId { get; init; }
 
     /// <summary>Since 0.33.2: a Primary proof from a provider reauthentication that accepted a recent provider session (RecentSession) instead of a fresh login.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool RecentProviderSession { get; init; }
 
     public override string ToString() => "[authentication completion]";

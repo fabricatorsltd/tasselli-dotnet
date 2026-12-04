@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -671,6 +672,7 @@ public sealed class SessionHttpTransport(
     )
     {
         // Since 0.33.2; a handoff sealed by 0.33.1 reads as a fresh login.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public bool RecentProviderSession { get; init; }
 
         public override string ToString() => "[reauthentication handoff]";
