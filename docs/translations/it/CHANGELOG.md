@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.33.1 (2026-12-04)
 
 - Correzione del `returnPath` della riautenticazione con provider: può avere
   una query, così una verifica rafforzata torna alla pagina che l'ha chiesta.
@@ -22,8 +22,9 @@
 - Correzione di `UseBffClientIp` registrato due volte: la seconda esecuzione
   trovava l'header del segreto già rimosso e sostituiva `BffClientIpFeature`
   con una senza `AuthenticatedAddress`, mentre `RemoteIpAddress` teneva
-  l'indirizzo inoltrato. Una richiesta che ha già la feature ora passa senza
-  modifiche.
+  l'indirizzo inoltrato. Una richiesta che ha già la feature la mantiene;
+  l'header del segreto viene comunque rimosso, anche con una feature impostata
+  dal codice dell'host prima del middleware.
 
 ## 0.33.0 (2026-12-03)
 

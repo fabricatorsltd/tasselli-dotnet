@@ -1,6 +1,6 @@
 # Tasselli capability status
 
-Release candidate: **0.33.0**. Consumer upgrades and product deployment remain
+Release candidate: **0.33.1**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
 ## SQL Server verification
@@ -44,6 +44,14 @@ Other editions, case-sensitive collations and Azure SQL are not verified.
 CI status: the `sqlserver` job is configured but has not run. It runs on
 pushes to `main`, pull requests and manual dispatch, so a branch push alone
 does not start it; confirmation is the first successful run of that job.
+
+Version **0.33.1** fixes provider reauthentication: `returnPath` may carry a
+query, checked as a local path of at most 512 characters with no `//`, `\`,
+`#`, control character or encoding of them; the Google profile takes the bare
+issuer `accounts.google.com` as `https://accounts.google.com`, in tokens and in
+stored links; and a callback refused for a missing `auth_time` logs a warning.
+`UseBffClientIp` registered twice no longer drops the authenticated address. No
+schema change. See [the changelog](../CHANGELOG.md).
 
 Version **0.33.0** adds provider reauthentication for provider-only users
 (`AddTasselliIdentityOidcReauthentication`, browser and native routes, a Primary

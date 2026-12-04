@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.33.1 (2026-12-04)
 
 - Fix provider reauthentication's `returnPath`: it may carry a query, so a
   step-up returns to the page that asked for it. The path stays local: at most
@@ -21,7 +21,8 @@
 - Fix `UseBffClientIp` registered twice: the second run found the secret
   header already removed and replaced `BffClientIpFeature` with one without
   `AuthenticatedAddress`, while `RemoteIpAddress` kept the forwarded address.
-  A request that already carries the feature now passes through unchanged.
+  A request that already carries the feature keeps it; the secret header is
+  still removed, even under a feature set by host code before the middleware.
 
 ## 0.33.0 (2026-12-03)
 

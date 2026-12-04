@@ -141,13 +141,13 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.33.0, )"
+          "Tasselli.Kernel": "[0.33.1, )"
         }
       },
       "tasselli.auditing": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.33.0, )"
+          "Tasselli.Application": "[0.33.1, )"
         }
       },
       "tasselli.authentication": {
@@ -155,23 +155,23 @@
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.15, )",
-          "Tasselli.Application": "[0.33.0, )"
+          "Tasselli.Application": "[0.33.1, )"
         }
       },
       "tasselli.authentication.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )",
-          "Tasselli.Auditing": "[0.33.0, )",
-          "Tasselli.Authentication": "[0.33.0, )"
+          "Tasselli.Auditing": "[0.33.1, )",
+          "Tasselli.Authentication": "[0.33.1, )"
         }
       },
       "tasselli.detection": {
         "type": "Project",
         "dependencies": {
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.15, )",
-          "Tasselli.Application": "[0.33.0, )",
-          "Tasselli.Authentication": "[0.33.0, )"
+          "Tasselli.Application": "[0.33.1, )",
+          "Tasselli.Authentication": "[0.33.1, )"
         }
       },
       "tasselli.kernel": {

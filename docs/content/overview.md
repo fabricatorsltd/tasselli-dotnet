@@ -22,7 +22,12 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.33.0**. Provider-only users can
+This bundle describes **0.33.1**. A
+[provider reauthentication](doc:identity-http#reauthenticate-through-an-external-provider)
+may return to a page with a query and takes Google's bare issuer, a missing
+`auth_time` is logged with its cause, and `UseBffClientIp` registered twice
+keeps the authenticated address.
+Version 0.33.0 lets provider-only users
 [reauthenticate at their OIDC provider](doc:identity-http#reauthenticate-through-an-external-provider)
 and get a Primary step-up proof, so a TOTP or passkey enrollment raises their
 session to MultiFactor. The [subject erasure](doc:subject-erasure) has its own

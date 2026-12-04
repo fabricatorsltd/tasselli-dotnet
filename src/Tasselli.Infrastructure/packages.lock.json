@@ -164,13 +164,13 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.33.0, )"
+          "Tasselli.Kernel": "[0.33.1, )"
         }
       },
       "tasselli.caching.fusioncache": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.33.0, )",
+          "Tasselli.Application": "[0.33.1, )",
           "ZiggyCreatures.FusionCache": "[2.9.0, )"
         }
       },

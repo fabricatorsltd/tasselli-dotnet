@@ -1,7 +1,7 @@
 # Choose packages by responsibility
 
 Use the smallest dependency surface needed by each layer. The current family is
-0.33.0; pin an explicit release and keep its packages aligned. Installing an
+0.33.1; pin an explicit release and keep its packages aligned. Installing an
 adapter does not configure middleware, credentials, data, jobs or access policy.
 
 Stable releases are available from nuget.org. Use the fabricators GitHub

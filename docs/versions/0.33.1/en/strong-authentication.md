@@ -1,0 +1,1134 @@
+# Integrate strong authentication and sessions
+
+Status: backend integration supplied in **0.7.0**. Version **0.7.1** adds
+the policy/metadata corrections below; they are not in 0.7.0.
+Products own their directory, trusted actor resolution, policy, deployment and
+client integration; Tasselli supplies the reusable backend lifecycle.
+
+## Methods and assurance
+
+Passkeys use WebAuthn/FIDO2 and the native ASP.NET Core 10 verifier. Platform
+biometrics or a device PIN can unlock the authenticator. The server receives
+cryptographic proof and user-verification evidence, never biometric data.
+Compatible roaming FIDO2 security keys use the same protocol. TOTP supports
+standards-based Authenticator applications. Recovery codes are one-use emergency
+credentials; they do not automatically establish MFA or phishing resistance.
+Proprietary push approvals and YubiOTP remain separate integrations.
+
+No method is enabled by default. Mandatory MFA must complete before ordinary
+session issuance. CompletePrimaryLoginAsync accepts only a trusted, fresh host
+actor and current policy; OIDC and magic-link verification remain with the
+host unless it opts in to the 0.26.0 routes. Since 0.25.0 Tasselli can
+[verify passwords](/tasselli-dotnet/0.33.1/en/passwords), and since 0.26.0 it can run password, email-link
+and OIDC browser login through [opt-in routes](/tasselli-dotnet/0.33.1/en/identity-http#map-the-login-routes). Never trust a client biometric-success flag or arbitrary OIDC amr/acr.
+
+## Register and protect the lifecycle
+
+Compose AddStrongAuthentication, AddNativePasskeys,
+AddStrongAuthenticationStore<TContext>, AddInteractiveSessions and
+AddTasselliSessionHttp. Supply IStrongAuthenticationAuthority and
+ISessionPrincipalSource with current enabled status, roles and policy. Apply the
+four authentication mappings and both interactive-session mappings. Own the EF
+migration and persist/protect shared Data Protection keys across replicas.
+
+UseRouting, UseCors, UseAuthentication and UseAuthorization precede
+MapTasselliSessions. Select the TasselliSession authentication scheme for
+product endpoints. Browser/PWA uses Secure/HttpOnly host-only access/refresh
+cookies and a binding-specific X-Session-CSRF token. Capacitor uses opaque bearer
+access, rotating refresh and X-Session-Binding in native secure storage. Native
+requests reject cookies; profile mixing and unrelated origins are rejected.
+The adapter provides no frontend or Capacitor secure-storage plugin.
+
+A one-use completion proof becomes a session in the same transaction as proof
+consumption, credentials and audit. Rotation atomically consumes and replaces the
+refresh token. Same-operation retries return the encrypted short-lived original
+result; conflicting or superseded requests receive 409. Late replay revokes only
+the affected family. Every protected request checks authoritative state, both
+epochs and current roles/policy. Refresh preserves original assurance, method,
+authentication time and the absolute expiry. In 0.7.1, ordinary factor
+maintenance preserves sessions while a separate credential revision fences
+pending challenges/proofs. Global revocation is explicit host policy. In published
+0.7.0 every factor mutation still invalidates all sessions.
+
+Version 0.7.1 adds revoke-others, retaining the authenticated caller's family
+and credentials, plus explicit management assurance/freshness/permission policy.
+Optional login metadata is disabled by default and encrypted when enabled. IP and
+user agent are server-observed descriptions; consent-declared GPS/device labels
+remain unverified client information. See [session policy and metadata](/tasselli-dotnet/0.33.1/en/mobile-authentication).
+
+The legacy IUserSessionStore/IAccessTokenIssuer stack is separate and has no
+automatic migration to this opaque-token adapter. Trusted directory/security
+events use idempotent InvalidateSubjectAsync; products schedule bounded pruning
+without deleting unexpired replay evidence or security-event audit IDs too soon.
+
+## User ids
+
+Since **0.29.0** a user is `AuthenticationSubject(Authority, Guid UserId)`: an
+immutable Guid under one authority. Every reference to a user goes through that
+id; a name, a username or an email address is a lookup or presentation attribute
+of your directory, never the reference. A rename never moves a stored reference.
+
+- `Guid.Empty` is refused everywhere (`Authentication.InvalidInput`).
+- Wherever Tasselli hashes, stores or sends the id it writes the lowercase `"D"`
+  text: the account key `K = SHA-256(authority 0x00 id)`, the `sub` and `act.sub`
+  of a session assertion, the `tasselli:user_id` claim, the authentication state
+  and the `one_time_intents.UserId` column.
+- Request bodies that name a user (`userId` of a session login or an
+  impersonation start) accept the `"D"`, `"N"`, `"B"`, `"P"` and `"X"` text of a
+  Guid in any letter case, without surrounding whitespace, and use the canonical
+  form from there on. Anything else answers `Authentication.InvalidInput`.
+- Tasselli checks no Guid version: an id issued before you used the generator, or
+  by a database function, is accepted.
+
+### Issue user ids
+
+Your product owns the user record, its lifecycle and the id. Tasselli supplies
+the generator, keeps no user record and never issues ids on its own:
+
+```csharp
+// Default: random version 4. Register TasselliUserIds.TimeOrdered for version 7.
+builder.Services.AddSingleton(TasselliUserIds.TimeOrdered);
+
+public sealed class AppUsers(AppDbContext db, IUserIdGenerator ids, TimeProvider clock)
+{
+    public async Task<AppUser> CreateAsync(string email, CancellationToken ct)
+    {
+        var user = new AppUser { Id = ids.New(clock.GetUtcNow()), Email = email };
+        db.Users.Add(user);
+        await db.SaveChangesAsync(ct);
+        return user;
+    }
+}
+```
+
+- Assign the id once, server side, at insert; never take it from client input, an
+  import file or an identity provider claim, and never change it.
+- `TasselliUserIds.Random` (the default) issues random version 4 ids, which say
+  nothing about the account. `TasselliUserIds.TimeOrdered` issues version 7 ids,
+  which keep B-tree inserts in order but carry the creation time to the
+  millisecond in every copy of the id: URLs, exports, the `sub` of a session
+  assertion, the authentication state.
+- Decoy accounts draw their ids from the same registered generator, with the
+  planned creation time, so a decoy id has the version and form of yours. Use one
+  generator for every account you create: `TasselliUserIds.New()` always returns
+  version 4, so with another generator registered create users through
+  `IUserIdGenerator`, not through `New()`.
+- `TasselliUserIds.Format` and `TryParse` give the canonical text and the parse
+  rule above.
+
+### Non-reuse is your product's duty
+
+Tasselli does not detect a reused id and keeps no tombstone. Your product:
+
+- never inserts an erased or deleted id again (a random id makes an accidental
+  collision negligible, so a reuse is a defect);
+- re-applies erasures from its own log after restoring a backup, and does not copy
+  user rows between environments with their ids.
+
+### Authority, identity providers and what to store
+
+Tasselli's identity is the pair (authority, id): the account key includes the
+authority, each service accepts only its configured authority, and impersonation
+stays inside one authority. The id is unique within its issuer, your user table.
+
+- An application that keeps references to users (owners, assignees, mentions, ACL
+  entries) stores the id. It stores the authority beside it only when it accepts
+  users of more than one issuer, for example two products with separate user
+  tables sharing one application.
+- Resolve a handle or an email address to the id when the reference is created,
+  and render the current name from the id when it is read.
+- An external identity provider subject (OIDC `sub`, an Entra `oid`) is never the
+  user id. Keep it as a link `(provider, issuer, subject) -> id` that
+  `ILoginProviderLinks.ResolveAsync` reads; on registration create the user with a
+  fresh id from the generator. Several links may point to one id, and unlinking
+  never changes it.
+
+### Upgrade from 0.28
+
+The account key of a user whose 0.28 `UserId` text was already the lowercase
+`"D"` form of a Guid is unchanged: sessions, factors, passkeys, audit chains and
+detection rows keep working with no data change. To check, compute
+`AuthenticationRules.SubjectKey(new(authority, id))` for each user and look it up
+in `authentication_accounts.Key`.
+
+Any other text (an email, a username, a number, an uppercase or braced Guid) gives
+a new key. There is no remap tool: such a user signs in again and enrolls their
+factors again (passkeys hold the old key as their user handle and cannot be
+moved). The rows under the old key stay until they are erased; the audit chains
+under it still verify. `ProbeKeyRingAsync` counts such an account row as failed,
+and `BackfillFactorSummariesAsync` and `ClearFactorSummariesAsync` throw on a
+batch that holds one, on every run, until the old rows are erased. Erase them
+from your migration job with `ILegacySubjectEraser`, which checks that the old
+key belongs to exactly that text before it deletes anything; see
+[erase rows left under a pre-0.29 user id](/tasselli-dotnet/0.33.1/en/subject-erasure#erase-rows-left-under-a-pre-029-user-id).
+
+A row stored before 0.29 whose `UserId` is not exactly the lowercase `"D"` text of
+a Guid is refused rather than trusted, because revocation looks only for that
+text: an interactive session sealed for it answers `Authentication.InvalidSession`
+(401), a legacy `RefreshSessions` row is rejected at redemption, and an open
+`one_time_intents` row reads as gone. Delete such legacy session and intent rows
+before upgrading, so nothing is left that revocation cannot reach.
+
+The authentication state is now version 2 (`GET /state`): `userId` and
+`actor.userId` are lowercase `"D"` Guid text. The legacy `UserIdentity`,
+`IUserSessionStore`, `RefreshSessionRecord` and `UserSessionCounter` take a Guid,
+stored as the same text in the existing columns, so no migration is needed for
+them. `IDecoyAccountWriter.FormatUserId` is gone: register your `IUserIdGenerator`
+instead.
+
+## Native identity and acceptance
+
+Configure exact HTTPS browser origins, Apple team/bundle IDs, Android package
+IDs and release signing-certificate fingerprints. Association endpoints serve
+approved metadata on the RP host. Android native origins must match the bound
+client's approved signing hash; iOS uses the approved HTTPS origin. WebView
+origins are transport configuration, not implicitly trusted WebAuthn origins.
+
+HTTP software passkey fixtures, real SQLite/PostgreSQL concurrency, rollback,
+revocation and populated-schema upgrade tests establish backend behavior. Physical
+Touch ID, Face ID, Windows Hello, YubiKey and actual Capacitor builds still need
+product acceptance. A local biometric unlock of a stored refresh credential does
+not renew authentication freshness or raise server assurance.
+
+See [browser and Capacitor sessions](/tasselli-dotnet/0.33.1/en/mobile-authentication) for exact routes, configuration,
+retry semantics, migration and deployment requirements. Next: [request security](/tasselli-dotnet/0.33.1/en/request-security)
+and [documentation contract](/tasselli-dotnet/0.33.1/en/documentation).
+
+## New-session admission in 0.11.0
+
+SessionPolicy.LoginRequiredAssurance adds a requirement at fresh proof exchange,
+while RequiredAssurance continues to govern existing sessions and refresh. Raising
+the login requirement alone preserves established sessions; changing ongoing policy
+or explicit revocation remains a separate product action. Factor changes still fence
+pending proofs atomically. AllowRecoverySessions explicitly admits degraded recovery
+proofs; products must deny credential issuance/linking and other sensitive actions
+until appropriate reauthentication. Recovery is never silently promoted to MFA.
+
+## Replace a lost factor from a recovery session (0.29.0)
+
+By default a Recovery session (signed in with a recovery code) cannot manage
+factors: enrollment and removal need MultiFactor and answer 401
+`Authentication.StepUpRequired`. A user who lost a factor but kept a recovery
+code can replace it when the host opts in with
+`TasselliIdentityOptions.AllowRecoveryFactorReplacement`, or per subject with
+`MfaPolicy.AllowRecoveryFactorReplacement` from an `IIdentityPolicyProvider`.
+It applies only while `AllowRecoverySessions` is also true.
+
+`TasselliAuthenticationPolicy` then gives an actor at Recovery assurance
+`EnrollFactor` and `RemoveFactor` with a required assurance of Recovery. The
+service treats every factor change by a Recovery actor under a Recovery
+requirement as a replacement, also when a host authority answers Recovery
+itself. The rules:
+
+- Regenerating recovery codes still needs MultiFactor.
+- New factor first: a removal from the Recovery session must leave a factor
+  enrolled since that session's authentication, otherwise 409
+  `Authentication.FactorRequired`. The session cannot remove the factor it just
+  enrolled, nor remove the lost one before enrolling a replacement.
+- TOTP swap: TOTP is one per account, so the Recovery session enrolls a new
+  TOTP over the existing one. The challenge records the TOTP it replaces and
+  the account's credential version; the completion verifies the new code and
+  replaces the old TOTP in the same commit. A wrong code, an expired or
+  replayed challenge, or a factor change after the begin (another completion
+  included) leaves the old TOTP in place. At MultiFactor an existing TOTP
+  still answers 409 `Authentication.FactorAlreadyExists`.
+- A completed replacement (a Recovery removal or a TOTP swap) ends every other
+  session of the subject in the same commit, whatever `FactorChangeEffect`
+  says; the Recovery session stays. It needs the session id on the actor
+  (`AuthenticationActor.SessionId`, set by Tasselli's session authority) and a
+  store with `SupportsRevokeOthers` (the EF store when it maps the sessions);
+  otherwise the security version moves and every session ends, this one too.
+  A Recovery enrollment alone revokes nothing. Access tokens and refresh are
+  checked against the store on every request, so the other sessions stop at
+  once; a realtime connection closes at once (see Immediate close on
+  revocation below) and a signed session assertion in a BFF stays valid until
+  its own expiry, at most one access lifetime (`InteractiveSessionOptions.AccessLifetime`). A client
+  that retries a completion after a lost response gets an error, not a second
+  success: the change is already committed.
+- The proof age is `StepUpMaximumAge` from the recovery sign-in, as for any
+  factor change: after it the session signs in again with another code.
+- With `FactorChangeEffect` RevokeAll the enrollment ends every session of the
+  subject, this one included, so the lost factor is removed after a new login
+  with the new factor.
+- The audit rows mark the Recovery level: `Authentication.RecoveryTotpEnrolled`,
+  `Authentication.RecoveryPasskeyEnrolled` and `Authentication.RecoveryFactorRemoved`
+  replace `Authentication.TotpEnrolled`, `Authentication.PasskeyEnrolled` and
+  `Authentication.FactorRemoved`, a TOTP swap writes one
+  `Authentication.RecoveryTotpReplaced`, and the `SecurityEvent` of each
+  enrollment and removal (a swap emits both) has `RecoveryReplacement` set. Tasselli forces
+  no password change and sends no mail; observe the event to notify the user.
+
+With the option on, the password plus one leaked recovery code is a full MFA
+takeover: the holder enrolls a factor from the Recovery session, signs in again
+at MultiFactor with it, then removes every other factor and regenerates the
+recovery codes through the ordinary routes. The new-factor rule does not stop
+that; it is not a security boundary. It keeps the audit trail in order (a
+Recovery enrollment row always precedes a Recovery removal) and stops pure
+sabotage, removing a factor from the Recovery session without adding one.
+Turn the option on only when a recovery code is guarded like a full second
+factor. Since 0.29.0 a host authority that answers Recovery for
+factor management gets the same new-factor rule and audit codes.
+
+## Realtime connections in 0.21.3
+
+The TasselliSession ticket carries the presented access token's expiry, and
+hubs mapped with MapTasselliRealtime close when it passes. A revoked
+session's socket therefore survives at most one access lifetime (default 5
+minutes, maximum 15). Since 0.32.0 the immediate-close registry below closes
+it as soon as the revocation commits.
+
+Every connection reconnects at least once per access lifetime. Each
+reconnect gets a new connection id, so the hub rejoins its groups in
+OnConnectedAsync. Pushes sent during the gap are lost; clients refresh current
+state after reconnecting. Use SignalR automatic reconnect with an
+accessTokenFactory, which is awaited before negotiate: browser clients refresh
+the cookie session inside it (not in onreconnecting), native clients return a
+refreshed access token from it. Refresh before connecting when the token is
+close to expiry.
+
+A custom IInteractiveSessionStore must set SessionState.TokenExpiresAt in
+ReadSessionAsync to get this behavior; without it the connection stays open as
+before.
+
+## Immediate close on revocation
+
+Available since **0.32.0**.
+
+`AddTasselliRealtime<THub>` adds a hub filter to THub, and
+`AddTasselliNotificationHub` adds it to the notification hub. The filter
+registers every connection of the TasselliSession scheme under its session id
+and subject key before the hub's OnConnectedAsync runs. Connections of other
+schemes are not registered and keep the expiry close only, and so does every
+connection of a hub without the filter: `MapTasselliRealtime<THub>` adds the
+expiry close, not the filter. To get the immediate close on a hub mapped with
+it, register that hub with `AddTasselliRealtime<THub>`. Every Tasselli service write that ends sessions
+publishes a `SessionEnd` after it commits: logout, revoke one, all or the
+others, subject invalidation, impersonation start and end (and the
+impersonations a cascade ended, each by its session id), a refresh-token
+replay, a password write with RevokeAll or RevokeOthers, a factor write that
+moves the security version or revokes the other sessions, an admin factor
+reset, a subject erasure, and the enrollment raise (`Raised`: the session lives
+on, only the credentials issued before it ended). `SessionEnd.Reason` is one of
+the `SessionEndReasons` values. An impersonation connection is also registered
+under its staff account (the `tasselli:actor_key` claim), so every
+subject-wide end of the staff member closes the impersonations it started,
+including those a factor write, a factor reset or an erasure ended in the
+store without reporting them. A product that ends sessions outside these
+services publishes its own `SessionEnd`.
+
+- `ISessionEndChannel` receives each end. Publishing is awaited with a 2 second
+  limit; a channel that throws or hangs is counted
+  (`tasselli.session_end.channel_failures`, `channel_timeouts` on the
+  `Tasselli.Authentication` meter) and never fails the revocation. The
+  package logs nothing: alert on those counters, since a failing distributed
+  channel leaves other processes to the periodic re-authentication. Ended
+  impersonations are published concurrently under the same limit.
+- `LocalSessionEndChannel` (added by AddTasselliRealtime) calls
+  `RealtimeConnectionRegistry.Apply` in the same process. A product whose
+  revocations run in another process, or that runs more than one hub instance,
+  registers a channel that delivers each end to every hub process (pub/sub, a
+  message bus) and calls `Apply` there, the sender included. The start logs a
+  warning when only the local channel is registered;
+  `TasselliRealtimeOptions.RequireDistributedChannel` makes it a start failure.
+  The check only sees that some other channel is registered; it cannot tell
+  whether that channel reaches every hub process.
+- `Apply` aborts the matching connections: one session (of that subject only)
+  or every session of the subject except `KeepSessionId`. A tombstone covers
+  the gap between a handshake's authentication and its registration (hub
+  `HandshakeTimeout` plus 15 seconds, at most `TombstoneCapacity`, default 10
+  000; when full the oldest is dropped and the next window checks every
+  registering connection).
+- The periodic re-authentication (`ReauthenticationInterval`, default 60
+  seconds, null turns it off) authenticates every registered connection again
+  with the credentials copied from its handshake, spread across the interval,
+  and aborts it when the session no longer authenticates. It bounds a missed
+  delivery to one interval. `ReauthenticationMode.Full` runs the principal
+  source too; `StoreOnly` reads only the session row and its token, for a
+  principal source that is expensive to call. A connection within 5 seconds of
+  its access expiry is left to the expiry close.
+- Metrics on the `Tasselli.Realtime` meter: `tasselli.realtime.session_ends`,
+  `connections_aborted`, `tombstone_hits`, `tombstones_dropped`,
+  `reauthentication_failures`, `reauthentication_errors`. No identifiers in
+  tags.
+
+What the client sees: an established connection gets a hub close without an
+error and without `allowReconnect`, so neither the JS nor the .NET client
+reconnects on its own; SignalR has no public call that names the close of a
+running connection. A connection that meets a tombstone while it registers is
+refused with a close whose error contains `Authentication.SessionRevoked`
+(the text is prefixed, so match a substring). After an enrollment raise the
+session lives on, so a registration that fails its check because it still
+carries the old credentials gets a close without that name: the client renews
+and reconnects. Correctness never depends on the
+close reason: a client that reconnects authenticates again and a revoked
+session gets 401.
+
+## Trusted factor operations
+
+Available since **0.22.0**.
+
+### Audit actor
+
+AuthenticationCommit.ActorKey and the nullable ActorKey column on
+authentication_audit record which trusted operator or service triggered a
+change. Pass an opaque key of 1 to 128 ASCII letters, digits, `.`, `_`, `:` or
+`-`, such as a directory ID or a service name. Text with spaces or `@`, such as
+an email address or a full display name, is rejected. The charset cannot detect
+every personal name, so keep keys opaque by convention. Tasselli still has no
+public audit sink: products keep their own audit trail and correlate it with
+Tasselli rows through the event ID or the account key.
+
+Besides a host commit that sets AuthenticationCommit.ActorKey, three trusted
+operations write the key on their audit rows:
+
+- StrongAuthenticationService.ResetFactorsAsync requires it.
+- InteractiveSessionService.LiftRestrictionAsync takes an optional actorKey.
+- IInteractiveSessionStore.InvalidateSubjectAsync has an overload with an
+  actorKey; the overload without one keeps writing null. For a custom store the
+  new overload is a default interface method that throws
+  NotSupportedException until the store implements it.
+
+Every other operation, including all self-service commits, leaves the column
+null.
+
+### Reset a subject's factors
+
+StrongAuthenticationService.ResetFactorsAsync(subject, eventId, scope, actorKey)
+is the trusted operator path, for example a manager-triggered MFA reset or a
+support CLI. It does not read an actor session or call
+IStrongAuthenticationAuthority, so the host needs no faked Recovery actor. The
+host authorizes the operator itself and never binds this call to anonymous or
+self-service input.
+
+FactorResetScope selects Totp, Passkeys, Recovery or All. In one account commit
+the store removes the selected factors, clears recovery codes when no TOTP or
+passkey is left, drops pending completions, removes the passkey index rows and
+increments CredentialVersion and SecurityVersion exactly once. The new
+SecurityVersion invalidates every existing session and refresh token of the
+subject on both profiles; the CredentialVersion fences enrollment or
+verification challenges started before the reset. The commit writes one
+Authentication.FactorsReset audit row carrying the actor key, not one row per
+factor.
+
+The account row lock serializes the reset with concurrent enrollment, removal
+or verification: whichever commits second fails with Authentication.Conflict or
+Authentication.InvalidProof and must restart. Pass a stable security-event ID.
+Redelivering the same ID returns false without another version bump, so a
+replay does not kill sessions created after the reset. The same ID can also
+drive InvalidateSubjectAsync for that event; reusing it for another subject
+throws. Retain the audit rows for the redelivery window.
+
+A subject without stored state has no factors to reset, so the call returns
+false and writes nothing: no account row and no audit row. A mistyped user ID
+therefore cannot create account state. Check the return value when the operator
+expects a reset to happen.
+
+A custom IStrongAuthenticationStore keeps compiling: the new member is a
+default interface method that throws NotSupportedException until the store
+implements it.
+
+### Read factor summaries in bulk
+
+IStrongAuthenticationStore.ReadFactorSummariesAsync(authority, userIds) returns
+HasTotp, PasskeyCount, HasRecovery and CredentialVersion for each distinct user
+ID, in input order, for directory views such as per-member MFA status. It
+accepts at most AuthenticationFactorSummary.MaximumBatchSize (500) distinct IDs
+and rejects invalid ones. Users without stored state report no factors and
+version 0. The EF store answers with one query over non-secret summary columns
+of authentication_accounts and does not decrypt account payloads. Every account
+write keeps those columns in step with the payload. A 0.21.x node still running
+during a rollout rewrites the payload without them, so summaries can be stale
+until an upgraded node writes that account again; finish the rollout before
+relying on them. The summary is a status view: authorization
+decisions still read the account through the service.
+
+Rows not written since 0.21.x have empty summary columns. The store decrypts
+only those rows, in a second bounded query, until they are rewritten. To remove
+that fallback, finish the rollout first: a 0.21.x node that is still writing
+inserts new accounts with empty columns even after the backfill returned 0, and
+rewrites payloads while leaving filled columns stale. Once no 0.21.x node is
+running, first check that this host's data-protection key ring decrypts the
+stored accounts with EfStrongAuthenticationStore.ProbeKeyRingAsync(sampleSize),
+available since **0.23.0**. sampleSize is 1 to 1000; any other value throws
+ArgumentOutOfRangeException. It decrypts the first sampleSize payloads in key
+order, as the backfill does, and returns the number sampled and the number that
+failed; a payload that is not valid base64url counts as failed. Sampled is 0
+when the table has no account. Stop if Failed is not 0: a host pointed at the
+wrong key directory gets a fresh key ring, and a summary cleared there could
+never be recomputed. Then empty every summary once with
+EfStrongAuthenticationStore.ClearFactorSummariesAsync(afterKey, batchSize),
+which works in key order and returns the key to continue from, or null when no
+row remains. Since **0.23.0**, each batch decrypts its own rows first and throws
+InvalidOperationException without clearing anything when one fails or is not
+valid base64url; the message carries counts only. A run resumed from a saved key
+is checked too. The probe and the clear stream account rows, so only one
+protected payload is in memory at a time:
+
+```csharp
+FactorKeyRingProbe probe = await store.ProbeKeyRingAsync(100, cancellationToken);
+if (!probe.Succeeded)
+{
+    throw new InvalidOperationException("The key ring cannot decrypt accounts.");
+}
+string? key = null;
+do
+{
+    key = await store.ClearFactorSummariesAsync(key, 500, cancellationToken);
+} while (key is not null);
+```
+
+Then run EfStrongAuthenticationStore.BackfillFactorSummariesAsync(batchSize)
+until it returns 0. The backfill still loads whole rows for each batch, up to
+1000 rows with payloads of up to 1 MiB, so use a batch size of 100. Confirm with
+EfStrongAuthenticationStore.CountPendingFactorSummariesAsync(), which must return
+0. A count of 0 means no row lacks a summary; only the clear and backfill after
+the rollout make every value correct. Reads stay correct meanwhile through the
+decrypting fallback, and concurrent writes from this version are safe. A custom
+store keeps compiling: the new member is a default interface method that throws
+NotSupportedException.
+
+## Restricted sessions
+
+Use a restricted session when a user may sign in but must finish a setup step
+first, for example enrolling a new factor after a reset. Set
+SessionPrincipal.Restriction to a SessionRestrictionPolicy with the kind
+(SetupRequired, EnrollmentOnly or, since 0.26.0, PasswordChangeRequired) and a
+maximum lifetime of 1 minute to 1 day.
+At login the store caps the session's absolute expiry at that lifetime and
+persists the restriction inside the protected session record.
+SessionState.Restriction carries the kind and the capped expiry.
+
+The TasselliSession handler rejects a restricted session on every endpoint
+that does not opt in, before any authorization policy runs: plain
+RequireAuthorization, custom policies, RequireTasselliPermission and realtime
+hubs all see an unauthenticated request and answer 403
+Authentication.SessionRestricted. The check uses the routed endpoint, so
+UseRouting must precede UseAuthentication; without an endpoint a restricted
+session is always rejected. Opt endpoints in with
+AllowRestrictedSession(kinds), or with no kinds for any restriction. Of
+Tasselli's own routes, GET /me opts in and returns the restriction, and
+refresh and logout work because they use the refresh credential. Revocation
+routes do not opt in. Before 0.25.0 Tasselli had no factor-enrollment HTTP
+routes, so the host maps its enrollment endpoints and opts them in; since
+0.25.0 [MapTasselliIdentity](/tasselli-dotnet/0.33.1/en/identity-http) maps them already opted in. On allowed endpoints the
+principal carries the tasselli:session_restriction claim and
+SessionHttpIdentityFeature exposes the restriction.
+RequireUnrestrictedSession() on an endpoint, or on an AuthorizationPolicyBuilder,
+denies restricted sessions even inside an allowed group.
+
+Refresh keeps the persisted restriction and never extends the capped expiry,
+on both the browser cookie and the native bearer profile, and the client
+binding expires with it. The principal source can add a restriction to an
+existing session on any request but cannot remove a persisted one. The only way
+to remove it is InteractiveSessionService.LiftRestrictionAsync, a trusted
+server-side transition the host calls once its own condition is cleared: it
+fails with Authentication.SessionRestricted while the principal still reports a
+restriction, writes an Authentication.SessionRestrictionLifted audit and keeps
+the capped lifetime. Sign in again for a session with the normal lifetime.
+Hosts that call InteractiveSessionService.AuthenticateAsync directly instead of
+the handler must call SessionIdentity.RequireUnrestricted themselves; the
+service's own revocation methods already reject restricted sessions. Behind
+UseTasselliExceptionHandler, the exception it throws answers 403
+Authentication.SessionRestricted with the request traceId instead of a 500. If a
+custom store returns a login grant without the requested restriction or with a
+longer lifetime, the service revokes it and rejects the login.
+
+The restriction lives in the existing protected session column, so no schema
+change is needed, and sessions created by 0.21.x read as unrestricted. Do not
+issue restricted sessions until every node runs this version: an older node
+ignores the restriction.
+
+Since 0.26.0 `PasswordChangeRequired` marks a session whose password no longer
+meets the policy under `RequireChangeAtLogin` (see
+[tighten the policy](/tasselli-dotnet/0.33.1/en/passwords#tighten-the-policy-without-locking-anyone-out)).
+The identity routes admit it on the credential-repair routes: `/state`,
+`/password`, password reauthentication, the factor routes and recovery codes.
+Tasselli lifts a stored `SetupRequired` or `PasswordChangeRequired` restriction
+after a password change or an enrollment only once the principal source returns
+no restriction, so a subject who owes both repairs does both. A 0.25 node
+rejects the new kind as an invalid session; enable it only once every node runs
+0.26.0.
+
+### Carry a session policy with the restriction
+
+Since 0.29.0 a product restriction can state the session policy of the
+restricted principal, so the product no longer wraps
+`TasselliSessionPrincipalSource` to adjust it. Set
+`SessionRestrictionPolicy.Policy` on the restriction that
+`IAuthenticationFactsSource.GetPrincipalAsync` returns:
+
+```csharp
+return new AuthenticationPrincipalFacts(subject, roles)
+{
+    Restriction = new(SessionRestrictionKind.EnrollmentOnly, TimeSpan.FromHours(1))
+    {
+        Policy = new(
+            AuthenticationAssurance.Primary,
+            StrongAuthenticationMethods.Primary | StrongAuthenticationMethods.Passkey,
+            TimeSpan.FromMinutes(30)
+        ),
+    },
+};
+```
+
+`TasselliSessionPrincipalSource` then uses that policy for the principal in
+place of the one it builds from the options. The carried policy may only
+tighten that policy, field by field: `RequiredAssurance` and
+`LoginRequiredAssurance` must meet the options values, `Methods` must be a
+subset, `MaximumAuthenticationAge` and `ElevationLifetime` no longer,
+`AllowRecoverySessions` and elevation only where the options allow them, and
+the effective `Revocation` (null means `SessionRevocationPolicy.Default`) no
+weaker in assurance, age or allowed scopes. A looser or invalid policy denies
+admission, as invalid facts do. A subject with a factor gets
+`LoginRequiredAssurance` MultiFactor from the options, so a carried policy
+that leaves it null denies that subject. The policy is resolved again on every
+request, refresh included, and is never stored with the session. It also
+applies to an impersonation session of the restricted subject, judged on the
+copied staff authentication like the options policy. Derived restrictions
+(`SetupRequired`, `PasswordChangeRequired`) keep the options policy, and a
+principal source of your own decides for itself.
+
+## Session elevation
+
+Available since **0.24.0**. A session elevation lets one fresh step-up cover
+the sensitive calls that follow it for a few minutes, instead of a proof per
+call. The client completes a step-up as today and then posts its proof to
+`POST /auth/session/browser/elevate` or `POST /auth/session/native/elevate`
+with the body `{ "proof": "..." }`. The route belongs to the TasselliSession
+scheme, so the browser profile needs its X-Session-CSRF token and the native
+profile its X-Session-Binding header. The response is `{ "session": ... }`
+with `elevatedUntil` and `elevatedAssurance` (the numeric assurance value, as
+for `assurance`), which GET /me also returns; both are null without an open
+window. A missing or rejected proof answers 400 (Authentication.InvalidProof or
+Authentication.InvalidInput) and leaves the session as it was; a missing CSRF
+token, a wrong binding or an expired session answers 401 as on the other
+session routes.
+
+Elevation is off twice. SessionPolicy.ElevationLifetime is null by default;
+set it to 1 to 15 minutes (SessionPolicy.MaximumElevationLifetime), 5 minutes
+is a good start. A value outside that range fails with
+Authentication.InvalidPolicy, and while it is null the route answers 403
+Authentication.ElevationUnavailable. The host must also copy the window into
+the actor it builds from the validated session. Keep the session's own login
+time and assurance; never fold the elevation into them:
+
+```csharp
+SessionHttpIdentityFeature session = http.Features.Get<SessionHttpIdentityFeature>()!;
+SessionAuthentication login = session.Identity.Session.Authentication;
+var actor = new AuthenticationActor(
+    login.Subject,
+    session.Client.Binding,
+    login.AuthenticatedAt,
+    login.Assurance,
+    login.SecurityVersion
+)
+{
+    Elevation = session.Identity.Session.Elevation,
+};
+```
+
+Only StepUp proofs elevate: TOTP (MultiFactor), a user-verified passkey
+(PhishingResistant, Primary without user verification) and
+CompletePrimaryStepUpAsync (Primary). Recovery codes never elevate. The proof
+must be bound to the session's binding, its authentication time must be within
+ElevationLifetime, and its method must be in SessionPolicy.Methods. The store
+consumes it in the session transaction under the account row lock and writes
+one Authentication.SessionElevated audit. Repeating the request with the same
+proof after a lost response returns the current window without another write.
+A weaker proof does not replace a stronger open window and is not consumed, so
+it can still be redeemed.
+
+The window starts at the proof's authentication time, not at the request, and
+ends after ElevationLifetime or at the session's absolute expiry, whichever
+comes first. Every request applies the current policy: a shorter lifetime
+shortens the window, and a null lifetime or a method removed from the policy
+drops it. Refresh keeps the window and never extends it. SessionState.Elevation
+carries it, and the TasselliSession principal gets the
+tasselli:elevated_until claim (Unix seconds). The claim is advisory, for
+display only: authorize sensitive operations with RequireCurrentAssuranceAsync,
+never with the claim.
+
+StrongAuthenticationService.RequireCurrentAssuranceAsync() first runs the
+existing session check. Only when that fails does it try the actor's elevation
+against the same operation policy: the required assurance, the method enabled
+in both the options and the policy, an authentication time within
+MaximumAuthenticationAge and current security, session and credential
+versions. When neither passes it throws the session check's error, so the
+codes are those of earlier versions. RequireCurrentAssuranceAsync(false)
+ignores the elevation. RedeemAsync is unchanged and still consumes one proof
+per request. Factor enrollment, removal and recovery regeneration, login and
+session revocation never accept an elevation.
+
+Logout, revocation of the session or of all sessions,
+InvalidateSubjectAsync, a factor reset and a factor change with
+FactorChangeSessionEffect.RevokeAll end the session and its window. A factor
+change that preserves sessions drops the window and keeps the session. A
+restricted session cannot elevate (403 Authentication.SessionRestricted), and
+a restriction added by the principal source hides an open window. Version
+0.24.0 has no route to end a window early; it expires.
+
+Once ElevationLifetime is set and the host copies Elevation into the actor,
+every parameterless RequireCurrentAssuranceAsync call is sudo-eligible: it
+passes on an open window. Host-owned owner-style actions, such as changing the
+email address, adding an administrator, changing payout details or transferring
+ownership, must call RequireCurrentAssuranceAsync(false) or redeem a proof of
+their own with RedeemAsync.
+
+The window lives in the protected session column, so there is no schema
+change. Sessions written by 0.23.x read without a window. A 0.23.x node
+ignores the window, so a request it serves is not elevated, and lifting a
+restriction there drops the window. Set ElevationLifetime only once every node
+runs 0.24.0, or users may be asked to step up again in the middle of a
+rollout. A custom IInteractiveSessionStore keeps compiling: the new
+ElevateSessionAsync member is a default interface method that throws
+NotSupportedException until the store implements it, and ElevateAsync reports
+that as Authentication.ElevationUnavailable (403 on the route).
+
+### Raise after a factor enrollment
+
+Since **0.32.0** a factor enrollment completed on the identity routes under a
+fresh step-up proof of method Primary (password reauthentication, provider
+reauthentication since 0.33.0, or CompletePrimaryStepUpAsync) raises a Primary session to MultiFactor, unlike an
+elevation, which never changes the session's assurance. The raise keeps the
+session id, its first-factor method and its authentication time, so freshness
+checks still measure from the original sign-in, and opens no elevation window.
+It replaces every access and refresh token of the session in the same
+transaction and writes one Authentication.SessionAssuranceRaised audit; an old
+refresh token is then refused as an invalid session, without the replay revoke.
+Restricted, Recovery and impersonation sessions are never raised, nor a session
+that proves only a second factor or nothing. Since 0.32.0
+VerifiedAuthentication and ChallengeStepUp carry the proof's Method and
+SessionId, and the proof must be minted for the session it raises, so a host
+can tell a primary proof apart. See [factor
+enrollment](/tasselli-dotnet/0.33.1/en/identity-http#set-the-mfa-and-reauthentication-policy) for the
+conditions and the response. A custom IInteractiveSessionStore keeps compiling:
+the new RaiseSessionAssuranceAsync member is a default interface method that
+throws NotSupportedException until the store implements it, and the route then
+keeps the session as it was and answers `signInAgainForMfa`. The raised
+assurance is stored in the protected session column, so there is no schema
+change.
+
+### Handle /elevate responses
+
+Branch on `code`, not on the status alone: 403 also covers
+Authentication.ClientRejected, which a client gets by posting to the other
+profile's route.
+
+| Response | Proof consumed | Client action |
+| --- | --- | --- |
+| 200 | Yes, or kept when a stronger window is already open | Retry the sensitive request |
+| 400 Authentication.InvalidInput | No | Malformed request: not JSON, an unknown or missing member, a body over 8 KB, or a proof that is blank, longer than 128 characters or has control characters. Fix the client; do not prompt the user |
+| 400 Authentication.InvalidProof | No | The proof cannot be redeemed: unknown, already consumed, expired, bound to another session, older than ElevationLifetime, a recovery code, or a method outside the policy. Ask for a new step-up |
+| 403 Authentication.SessionRestricted | No | Send the user to the flow that lifts the restriction, then elevate |
+| 403 Authentication.ElevationUnavailable | No | Elevation is off or the store does not support it; send a step-up proof with each sensitive request instead |
+| 401 Authentication.InvalidSession | No | Expired or revoked session, a CSRF, origin or binding failure, or a change of the account's security or session version; handle it as on the other session routes |
+
+The store consumes the proof and writes the window in one transaction, so
+after a 5xx or a timeout either both happened or neither did. Post the same
+proof again: 200 means the window that proof opened is still open, and
+Authentication.InvalidProof means no open window came from it, so ask for a
+new step-up. The client does not need GET /me to find out.
+
+Tasselli maps no rate limiter on /elevate. A 429 can only come from a host or
+proxy limiter, which rejects the request before the endpoint runs, so the proof
+is not consumed and can be posted again while it is still valid.
+
+A proof obtained before a session refresh still elevates after it, because
+refresh keeps the session binding. Logout, revocation of all sessions and any
+event that changes the account's security or session version invalidate it.
+
+The numeric `elevatedAssurance` values are 0 None, 1 Primary,
+2 Recovery, 3 MultiFactor, 4 PhishingResistant. It is a string only when the
+host registers JsonStringEnumConverter in its HTTP JSON options.
+
+## Endpoint assurance and the actor seam
+
+Available since **0.25.0**. An `AssuranceRequirement(level, maximumAge)` is an
+endpoint's floor on top of the host's step-up policy. Level is Primary,
+MultiFactor or PhishingResistant and the age 10 seconds to 1 day; the
+constructor throws `ArgumentOutOfRangeException` for anything else. Two
+overloads take it:
+
+```csharp
+await authentication.RequireCurrentAssuranceAsync(
+    new AssuranceRequirement(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(10)),
+    acceptElevation: false,
+    cancellationToken);
+
+VerifiedAuthentication verified = await authentication.RedeemAsync(
+    proof,
+    subject,
+    AuthenticationPurpose.StepUp,
+    new AssuranceRequirement(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(10)),
+    cancellationToken);
+```
+
+The stricter of the endpoint and the policy applies: both levels must be met
+and the shorter age wins, so a requirement can tighten the policy and never
+relax it. `RedeemAsync` with a minimum answers `Authentication.InvalidProof`
+for a proof below the level or older than the age and leaves it unconsumed.
+The existing overloads keep their behavior. `RequireTasselliAssurance` on an
+endpoint uses these overloads; see
+[endpoint requirements](/tasselli-dotnet/0.33.1/en/authorization#combine-permission-and-assurance).
+
+`AuthenticationActorScope` is a scoped service, one per request and not for
+concurrent use inside it. `RunAsAsync(actor, body)` is a trusted host seam:
+while `body` runs, a `StrongAuthenticationService` built with the scope uses
+that actor instead of calling `IStrongAuthenticationAuthority.GetActorAsync`.
+Calls nest, and the previous actor comes back when `body` ends, also on an
+exception. Tasselli's own flows (password login and reauthentication,
+passkey login, the identity routes and the assurance wrapper) always act
+through it, so they work under any host authority, including one that keeps
+per-request state. Build the actor only from server-verified state, never from
+request input; Tasselli's anonymous flows use a null subject.
+
+When the assurance wrapper redeemed a step-up proof for the request,
+`AuthenticationActorScope.StepUp` holds it, and every actor the service reads
+for the same subject carries the proof's assurance and authentication time.
+The overlay applies only when the actor's security version matches the
+proof's and the proof does not lower the actor's or the session's assurance;
+it keeps the actor's elevation. The actor must use the session binding of the
+request, `SessionClient.Binding`, as in the elevation example above. An actor
+with a different binding for the same subject is a host bug: the service
+throws `InvalidOperationException` instead of applying or ignoring the proof.
+
+Inside an [impersonation session](/tasselli-dotnet/0.33.1/en/strong-authentication#impersonate-a-user-as-staff)
+every assurance gate answers 409 `Impersonation.ActorRefused`, both
+`RequireTasselliAssurance` and the service-level `RequireCurrentAssuranceAsync`
+(all three public overloads), because the staff member's fresh MultiFactor
+authentication would otherwise satisfy a product step-up gate such as a payout
+account change as the target. An endpoint that must work inside impersonation
+declares `.AllowImpersonation()`; that lets the assurance comparison run against
+the copied staff authentication, and never accepts a step-up proof, which stays
+forbidden inside impersonation. `AuthenticationActor` gains `Impersonator`, the
+staff `SessionActor`, and `ImpersonationAllowed`. A host authority that builds
+`AuthenticationActor` itself must copy both from the session; Tasselli's
+routes also refuse at route level, so an authority that forgets only loses the
+service-level gate.
+
+`StrongAuthenticationService` has a constructor that takes the scope before
+the optional passkey verifier. `AddStrongAuthentication` registers the service
+by type as before and the container selects that constructor, so the actor
+scope applies whether or not a passkey verifier is registered, and a missing
+store or authority still fails `ValidateOnBuild`. The 5-argument constructor is
+kept for code built against 0.24.0.
+
+## Start a transient session
+
+Available since **0.26.0**. A login that must not outlive the browser, such as
+a "do not remember me" login on a shared computer, passes
+`new SessionLoginOptions { Persistent = false }` to the new
+`InteractiveSessionService.LoginWithInformationAsync` overload; the 0.25
+overloads mean `Persistent = true`. `/auth/session/{profile}/login` and the
+Tasselli login routes accept an optional `persistent` member, and omitting it
+changes nothing.
+
+A transient session is capped at `InteractiveSessionOptions.TransientAbsoluteLifetime`
+(12 hours, at least 1 minute; the effective value is at most `AbsoluteLifetime`),
+which the service passes as `SessionStart.AbsoluteLifetime`, so the cap holds
+even when a store ignores the flag. Its browser access, refresh and binding
+cookies carry no `Expires`, on login and on every refresh, read from
+`SessionState.Persistent`; native clients get the lifetime cap only. The flag
+lives in the nullable column `interactive_sessions.Persistent`, and null reads as
+persistent. Use transient logins only once every node runs 0.26.0: a 0.25 refresh
+writes persistent cookies.
+
+## Name the account in authenticators
+
+Available since **0.27.0**. At passkey registration the native verifier sends a
+WebAuthn user entity whose name is the subject's `UserId` and whose display name
+is `Account`, and the TOTP enrollment URI labels the account with the same
+`UserId`, so authenticators list an opaque value. Register an
+`IAccountDisplayNameSource` to supply the names they show, such as the sign-in
+email and the person's name:
+
+```csharp
+public sealed class DirectoryAccountNames(IUserDirectory directory)
+    : IAccountDisplayNameSource
+{
+    public async ValueTask<AccountDisplayNames?> DescribeAsync(
+        AuthenticationAccount account,
+        CancellationToken cancellationToken
+    )
+    {
+        UserProfile? user = await directory.FindAsync(
+            account.Subject.UserId,
+            cancellationToken
+        );
+        return user is null ? null : new(user.Email, user.FullName);
+    }
+}
+
+services.AddScoped<IAccountDisplayNameSource, DirectoryAccountNames>();
+services.AddNativePasskeys(options =>
+{
+    options.RelyingPartyId = "example.com";
+    options.Origins = ["https://app.example.com"];
+    options.RelyingPartyName = "Example";
+});
+```
+
+Passkey registration uses `Name` and `DisplayName` for the user entity. TOTP
+enrollment uses `Name` as the account part of the `otpauth://` label, after
+`StrongAuthenticationOptions.Issuer` and a colon, percent-encoded as the Key URI
+format requires: with the source above and `Issuer = "Example"`, the app lists
+`Example:ada@example.com`. `RelyingPartyName` names passkeys only. A `Name`
+holding `:` would move the issuer split, so TOTP falls back to `UserId` for it.
+
+Tasselli resolves the source from the request scope at each passkey
+registration and TOTP enrollment, including on the identity routes. A
+`StrongAuthenticationService` built by hand takes it through the constructor
+overload with an `IAccountDisplayNameSource?` parameter. Without a registration,
+or with a null result, nothing changes. The passkey user handle stays the
+Tasselli subject key and never carries product data. Tasselli treats both
+names as untrusted: it trims each one, normalizes it to NFC and replaces it with
+its default when it is empty, longer than 64 UTF-8 bytes (the length every
+passkey authenticator must store), or holds control, format (bidi overrides,
+zero-width characters), private-use, unassigned or lone surrogate characters.
+Unlike `IIdentityPolicyProvider`, an invalid name does not throw; an exception
+from the source propagates, before a TOTP enrollment challenge is created.
+Names apply to new registrations and enrollments only: authenticators keep what
+they stored for existing passkeys and TOTP entries.
+
+`NativePasskeyOptions.RelyingPartyName` sets the relying-party name shown at
+registration. Null, the default, keeps the RP ID as today; a value that breaks
+the same rules fails options validation at startup.
+
+## React to logins and security events
+
+Available since **0.26.0**. Two ports let a product react without joining
+Tasselli's transactions.
+
+`IPostLoginHook` runs after a new session is committed and before the response,
+for every method, in registration order:
+
+```csharp
+public sealed class InviteHook(ProductInvites invites) : IPostLoginHook
+{
+    public async Task OnLoginAsync(PostLoginContext context, CancellationToken cancellationToken)
+    {
+        if (context.Method == LoginMethods.EmailLink && context.EmailLinkLogin is { } email)
+        {
+            await invites.MarkEmailVerifiedAsync(context.Session.Authentication.Subject, email, cancellationToken);
+        }
+    }
+}
+
+services.AddScoped<IPostLoginHook, InviteHook>();
+```
+
+`PostLoginContext` carries the new `SessionState`, the `Method`, whether a second
+factor completed the login (`SecondFactor`), the `ExternalIdentity` for an OIDC
+login, `EmailLinkLogin`, the `Actor` for an impersonation start and
+`ProductContext`. `ProductContext` is the `context` member of the login request:
+client input, so verify anything in it, such as an invite code against the
+subject's verified email, before you act on it. A product-owned OIDC completion
+reports `Method = None` in the hook context.
+
+The hook cannot veto a login; blocking belongs to the account resolver and the
+facts source. It is best effort and at most once per session: an exception,
+including a cancellation after the session committed, is counted on
+`tasselli.post_login.failures` and the login succeeds. It never runs on a
+replayed request (`SessionGrant.Replayed`), so write it idempotent by
+`Session.Id` and put work that must happen into an outbox write. The login
+response reflects the principal from before the hook; roles it grants apply from
+the next request, and a hook that removes the reason for a product restriction
+calls `LiftRestrictionAsync` itself. Tasselli login flows fill the scoped
+`LoginFlowScope` before they start the session; a host that calls
+`LoginWithInformationAsync` itself may call `LoginFlowScope.Set` first, and
+without it `Method` is `LoginMethods.None`. A host that registered
+`InteractiveSessionService` with its own factory keeps its constructor and gets
+no hooks. Third-party session stores must set `SessionGrant.Replayed` in their
+replay branch, as the EF store does.
+
+`ISecurityEventObserver` reports a committed write, awaited in the request, in
+registration order, at most once:
+
+| `SecurityEventKind` | Emitted after |
+| --- | --- |
+| `PasswordSet`, `PasswordChanged`, `PasswordImportedReplace` | `SetPasswordAsync`, the change route, a `Replace` import |
+| `PasswordReset` | A completed reset |
+| `PasswordResetIssued` | A staff issue only, never a self-service request |
+| `FactorEnrolled`, `FactorRemoved`, `RecoveryCodesRegenerated`, `FactorsReset` | The factor write |
+| `LoginProviderUnlinked` | `ILoginProviderLinks.UnlinkAsync` returned true |
+| `ImpersonationStarted` | The start commit |
+| `ImpersonationEnded` | The impersonation's own logout or revoke, an end at refresh or authentication (staff deactivated, authorizer refusal), and each impersonation a store cascade ended (since 0.27.0) |
+| `SessionAssuranceRaised` | A factor enrollment raised its session to MultiFactor (since 0.32.0); `Method` is the enrolled factor |
+
+`SecurityEvent` carries the kind, the subject, the time, the `ActorKey` or
+`Actor` and, for factor events, the `Method`. It never carries a token,
+password or code. Logins (use the hook), a rehash, an `IfAbsent` import,
+self-service reset requests, failed writes and an impersonation that merely
+expires emit nothing.
+
+Since 0.27.0 the impersonations that a store ends in a cascade are reported
+too, one `ImpersonationEnded` per ended session after the commit, with the
+target as `Subject` and the staff member as `Actor`: staff revoke-all and
+revoke-others, the target revoking it, all or other sessions, a password set,
+change, reset or replacing import of the staff member (any session effect), a
+self-service password change of the target that signs out other sessions, a
+staff reset issued with `revokeSessions`, and
+`InteractiveSessionService.InvalidateSubjectAsync`. The store reports them
+through `IInteractiveSessionStore.RevokeSessionReportingAsync`,
+`RevokeOtherSessionsReportingAsync`, `InvalidateSubjectReportingAsync` and
+`IPasswordCredentialStore.WriteReportingAsync`, each returning
+`EndedImpersonation` (staff, target, session id, start reason code) values for
+the rows it revoked in its transaction. The EF store implements them; a
+repeated revoke or a replayed event id ends and reports nothing. Their default
+implementations call the 0.26 member and return none, so a third-party store
+keeps the 0.26 behaviour: audit rows, no event. A host that calls the store's
+`InvalidateSubjectAsync` directly gets no event; it calls the service method
+for one. An impersonation that ends because the target's credentials were
+reset with `RevokeAll` (its security version changed, no row is revoked) still
+emits nothing. An observer exception is swallowed and counted on
+`tasselli.security_events.failures`; the `authentication_audit` row written in
+the same transaction stays the durable record. `SecondFactorLimitReached` is not
+in 0.26.0.
+
+`StrongAuthenticationService` has a public constructor that takes
+`IEnumerable<ISecurityEventObserver>` after the `AuthenticationActorScope`, and
+both 0.25 constructors stay. A host that registers a factory for
+`StrongAuthenticationService` gets no events.
+
+## Impersonate a user as staff
+
+Available since **0.26.0**, off by default. A support member signs in as a target
+user for a bounded time, every action stays attributable to the staff member, and
+Tasselli refuses the operations that would let the staff member change the
+target's credentials. Enable it only once every node runs 0.26.0: a 0.25 node
+ignores the actor columns and would treat the session as the target's own.
+
+```csharp
+public sealed class SupportImpersonation : IImpersonationAuthorizer
+{
+    public Task<ImpersonationGrant?> AuthorizeAsync(
+        ImpersonationRequest request, CancellationToken cancellationToken) =>
+        Task.FromResult(
+            request.ActorRoles.Contains("support") && !request.TargetRoles.Contains("support")
+                ? new ImpersonationGrant(TimeSpan.FromMinutes(30))
+                : null);
+}
+
+services.AddScoped<IImpersonationAuthorizer, SupportImpersonation>();
+services.AddTasselliIdentity(options =>
+{
+    options.Impersonation.Enabled = true;
+    options.Impersonation.MaximumLifetime = TimeSpan.FromHours(1);
+});
+
+app.MapTasselliImpersonation();
+```
+
+| Option (`TasselliIdentityOptions.Impersonation`) | Default | Rule |
+| --- | --- | --- |
+| `Enabled` | false | `MapTasselliImpersonation` throws at map time while false, or without an `IImpersonationAuthorizer` |
+| `MaximumLifetime` | 1 hour | 5 minutes to 8 hours; a smaller grant wins, at least 1 minute |
+| `StartFreshness` | 5 minutes | 1 to 15 minutes; the staff MultiFactor authentication must be this recent |
+
+`POST /auth/identity/impersonation/{browser|native}` takes `{ "userId": "...",
+"reasonCode": "...", "requestId": "..." }` from a staff session with CSRF. The
+target is a user of the staff member's own authority, and `reasonCode` is a
+product code of 1 to 64 characters from `A-Z a-z 0-9 . _ -`; record the reason in
+your own audit. The route answers:
+
+| Condition | Answer |
+| --- | --- |
+| Staff authentication older than `StartFreshness` | 401 `Authentication.StepUpRequired` (Primary) or `ReauthenticationRequired` (MultiFactor); a step-up proof or elevation also counts |
+| Staff member owes MFA setup | 403 `Authentication.MfaSetupRequired` |
+| Authorizer returns null, or the target does not resolve | 403 `Authentication.AccessDenied` |
+| The caller is already impersonating | 409 `Impersonation.ActorRefused` |
+| The target is the staff member, or `reasonCode` is invalid | 400 `Authentication.InvalidInput` |
+
+The authorizer receives the actor and target subjects and roles. Deny
+staff-to-staff and more privileged targets there: Tasselli decides nothing
+about roles. It runs again at every refresh; null ends the session, and a
+shorter `MaximumLifetime` returned then caps the absolute expiry from the start
+of the session, never extending it.
+
+A successful start returns the normal grant. The grant replaces the staff
+cookies, and the staff session is revoked in the same transaction (the store
+method `IInteractiveSessionStore.StartImpersonationAsync`), so neither an explicit
+end nor expiry leaves a cookie-less staff session counting toward the staff
+member's cap, and the browser is signed out when the impersonation ends. A start
+retried with the same `requestId` replays the grant in the store, but over HTTP
+the retry carries the revoked staff cookies and answers 401, so a client that lost
+the response signs in again. The impersonation session:
+
+- is never persistent, lives at most the clamped grant, and never counts toward
+  the target's `MaximumSessions`;
+- copies assurance, method and authentication time from the staff side, taking
+  the step-up proof redeemed for the request, else a stronger current elevation,
+  else the login;
+- applies the staff member's MFA policy for admission, never the target's:
+  Tasselli-derived `SetupRequired` and `PasswordChangeRequired` restrictions
+  are ignored (`SessionPrincipal.RestrictionIsCredentialSetup`), a product
+  restriction stays in force, `principal.Policy` still applies, and tenant MFA is
+  judged on the staff member's factors;
+- shows `actor` in `/auth/session/me`, the grants and `/state`, `act` in the
+  session assertion and `PostLoginContext.Actor` and
+  `IdentityPolicyContext.Actor`; the product reads `SessionIdentity.Session.Actor`
+  for its own rules, such as hiding billing pages;
+- writes `Authentication.ImpersonationStarted` on both accounts, and every
+  audit row written inside it carries the staff `ActorKey`;
+- appears in the target's [session list](/tasselli-dotnet/0.33.1/en/mobile-authentication) of the
+  same application with `impersonation: true` and without the staff member, so
+  the target can revoke it by id.
+
+The session stays valid only while all of these hold, checked on every request:
+the staff account keeps its security and session versions, the staff principal
+still resolves in `ISessionPrincipalSource`, and the target session is not
+revoked. So an impersonation ends on the staff member's logout of it, expiry, a
+staff revoke-all or revoke-others from any device, any staff password change
+(sessions preserved or not), a staff factor reset, the product deactivating the
+staff principal, the authorizer refusing at refresh, the target revoking it or
+a reset of the target's credentials with `RevokeAll`. The staff member signing
+out one other device does not end it. A logout, a refresh refusal, a store
+cascade or an `InvalidateSubjectAsync` writes `Authentication.ImpersonationEnded`
+on both accounts and, from 0.27.0, emits the `ImpersonationEnded` event (see the
+security events above); expiry, a staff factor reset and a target reset with
+`RevokeAll` end it through the account versions, with neither row nor event.
+
+Inside the session these operations answer 409 `Impersonation.ActorRefused`,
+and the error names the action from `ImpersonationActions`:
+
+| Action | Operations |
+| --- | --- |
+| `tasselli.step-up` | Step-up begin and completion, `/auth/session/{profile}/elevate`, and any assurance gate without `AllowImpersonation()` |
+| `tasselli.factor-management` | Factor enrollment and removal, recovery codes |
+| `tasselli.password` | Password reauthentication and change |
+| `tasselli.session-revocation` | Revoke-all, revoke-others and revoking another session |
+| `tasselli.session-listing` | `/auth/session/{profile}/sessions` |
+| `tasselli.login-provider-unlink` | Unlink |
+| `tasselli.login-provider-link` | An OIDC link begin |
+| `tasselli.impersonation.nested` | Starting another impersonation |
+
+Logout and revoking the impersonation session itself are allowed. The 409 body
+is the `ResultEnvelope` on the identity routes and the flat `{code, traceId}` on
+`/auth/session/*`.
+
+## Upgrade from 0.21.x
+
+Apply the updated configurations and generate a migration in the consuming
+context. Every change is an additive nullable column with no default, so
+existing rows, keys and encrypted payloads stay as they are:
+
+- authentication_audit.ActorKey, string of at most 128 characters.
+- authentication_accounts.HasTotp, PasskeyCount, HasRecovery and
+  CredentialVersion, the non-secret factor summary. Once no 0.21.x node is
+  writing, check the key ring with ProbeKeyRingAsync and stop unless Failed
+  is 0, clear them once by looping ClearFactorSummariesAsync until it
+  returns null, backfill with
+  BackfillFactorSummariesAsync(100) until it returns 0, then confirm that
+  CountPendingFactorSummariesAsync returns 0; until then summary reads decrypt
+  the rows that are still empty.
+
+Apply the migration before deploying the new packages. The acceptance suite
+generates the difference from the 0.21.4 model through EF's model differ and
+SQL generator, rolls the DDL back, applies it and then authenticates and
+refreshes a session created against the 0.21.4 model, on SQLite and PostgreSQL.
+
+## Related integration guides
+
+Start with [choose an authentication path](/tasselli-dotnet/0.33.1/en/authentication-paths) for the client/identity decision, then [the BFF guide](/tasselli-dotnet/0.33.1/en/bff-authentication) for provider login.
+For Tasselli-owned MFA policy and routes see [the identity routes](/tasselli-dotnet/0.33.1/en/identity-http), and for password storage and verification [passwords](/tasselli-dotnet/0.33.1/en/passwords).
+Before you move to 0.26.0 read [upgrade from 0.25.0](/tasselli-dotnet/0.33.1/en/identity-http#upgrade-from-0250): the migration comes first.
