@@ -587,6 +587,79 @@ public sealed class OidcTasselliReauthenticationTests
         );
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AProofRecordsWhetherItCameFromARecentProviderSession(
+        bool recent
+    )
+    {
+        await using Harness h = await Harness.StartAsync(
+            provider: recent ? RecentSession(TimeSpan.FromMinutes(10)) : null
+        );
+        Browser browser = await h.SignedInAsync();
+        int verified = await h.Host.F.AuditCountAsync(
+            "Authentication.Verified"
+        );
+        // A provider session authenticated before the begin counts only
+        // with RecentSession.
+        h.Oidc.AuthTimeOffset = recent ? TimeSpan.FromMinutes(-5) : null;
+        using (
+            HttpResponseMessage callback = await h.ReauthenticateAsync(browser)
+        )
+        {
+            Assert.True(
+                callback.StatusCode == HttpStatusCode.Redirect,
+                h.Oidc.Failure
+            );
+        }
+        JsonElement proof = await LoginHost.ValueAsync(
+            await browser.PostAsync(
+                Identity + "/reauthentication/external/complete",
+                new { }
+            )
+        );
+        Assert.Equal("primary", proof.GetProperty("assurance").GetString());
+        AuthenticationCompletion completion = Assert.Single(
+            (await h.Host.F.AccountAsync()).Completions
+        );
+        Assert.Equal(recent, completion.RecentProviderSession);
+        Assert.Equal(StrongAuthenticationMethods.Primary, completion.Method);
+        Assert.Equal(
+            recent ? 1 : 0,
+            await h.Host.F.AuditCountAsync(
+                "Authentication.VerifiedRecentSession"
+            )
+        );
+        Assert.Equal(
+            verified + (recent ? 0 : 1),
+            await h.Host.F.AuditCountAsync("Authentication.Verified")
+        );
+        // The proof is still a Primary step-up proof: it raises the session.
+        JsonElement enrolled = await h.EnrollTotpAsync(
+            browser,
+            proof.GetProperty("proof").GetString()
+        );
+        Assert.False(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ARecentSessionAgeAboveStepUpMaximumAgeFailsStart()
+    {
+        Exception error = await Assert.ThrowsAnyAsync<Exception>(async () =>
+        {
+            await using Harness h = await Harness.StartAsync(
+                stepUpMaximumAge: TimeSpan.FromMinutes(10),
+                provider: RecentSession(TimeSpan.FromMinutes(11))
+            );
+        });
+        Assert.Contains(
+            "ReauthenticationMaximumSessionAge must not exceed StepUpMaximumAge",
+            error.ToString(),
+            StringComparison.Ordinal
+        );
+    }
+
     [Fact]
     public async Task APortWithoutFindLinkAsyncFailsStart()
     {
@@ -903,6 +976,17 @@ public sealed class OidcTasselliReauthenticationTests
     }
 
     // A begin after the link port recovered.
+    private static Func<OidcProvider, OidcProvider> RecentSession(
+        TimeSpan age
+    ) =>
+        provider =>
+            provider with
+            {
+                ReauthenticationFreshness =
+                    OidcReauthenticationFreshness.RecentSession,
+                ReauthenticationMaximumSessionAge = age,
+            };
+
     private static async Task<OidcNativeChallenge> RetryBeginAsync(
         Harness h,
         NativeClient app
@@ -940,7 +1024,8 @@ public sealed class OidcTasselliReauthenticationTests
             TimeSpan? stepUpMaximumAge = null,
             bool native = false,
             Action<TasselliIdentityOptions>? identity = null,
-            ILoginProviderLinks? port = null
+            ILoginProviderLinks? port = null,
+            Func<OidcProvider, OidcProvider>? provider = null
         )
         {
             Harness harness = new();
@@ -962,7 +1047,8 @@ public sealed class OidcTasselliReauthenticationTests
                     reauthentication,
                     productAuthority,
                     native,
-                    port
+                    port,
+                    provider
                 );
                 return harness;
             }
@@ -1221,7 +1307,8 @@ public sealed class OidcTasselliReauthenticationTests
             bool reauthentication,
             bool productAuthority,
             bool native,
-            ILoginProviderLinks? port
+            ILoginProviderLinks? port,
+            Func<OidcProvider, OidcProvider>? provider
         )
         {
             LoginHost host = Host;
@@ -1229,6 +1316,7 @@ public sealed class OidcTasselliReauthenticationTests
             Oidc = await OidcFixture.StartAsync(
                 reauthentication: reauthentication,
                 registerAuthority: productAuthority,
+                provider: provider,
                 services: (fixture, services) =>
                 {
                     host.AddServices(services);

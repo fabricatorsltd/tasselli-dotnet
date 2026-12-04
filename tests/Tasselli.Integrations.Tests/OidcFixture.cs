@@ -52,6 +52,13 @@ internal sealed partial class OidcFixture : IAsyncDisposable
     public OidcClock Clock { get; } = new();
     public string TokenFailure { get; set; } = "";
 
+    /// <summary>The auth_time of the next tokens, relative to Clock.Now; null keeps the real time.</summary>
+    public TimeSpan? AuthTimeOffset { get; set; }
+
+    /// <summary>The iat of the next tokens; null keeps five minutes ago.</summary>
+    public DateTime? IssuedAt { get; set; }
+    public RuntimeLogProvider Logs { get; } = new();
+
     /// <summary>The iss of the next tokens instead of TokenIssuer, signed with the same key.</summary>
     public string? IssuerOverride { get; set; }
     public bool RedirectToken { get; set; }
@@ -81,7 +88,8 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         ImmutableArray<Uri>? additionalOrigins,
         string? microsoftTenantId,
         Action<OidcFixture, IServiceCollection>? services,
-        Action<OidcFixture, WebApplication>? map
+        Action<OidcFixture, WebApplication>? map,
+        Func<OidcProvider, OidcProvider>? provider
     )
     {
         Provider = new(
@@ -114,6 +122,10 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         if (scopes is { } scopeList)
         {
             Provider = Provider with { Scopes = scopeList };
+        }
+        if (provider is not null)
+        {
+            Provider = provider(Provider);
         }
         _certificate = CreateTlsCertificate(_signing);
         _tls = new HttpClientHandler
@@ -166,6 +178,7 @@ internal sealed partial class OidcFixture : IAsyncDisposable
             new WebApplicationOptions { EnvironmentName = "Development" }
         );
         productBuilder.Logging.ClearProviders();
+        productBuilder.Logging.AddProvider(Logs);
         productBuilder.WebHost.UseTestServer();
         productBuilder.Services.AddSingleton(
             intentStore ?? (IOidcLoginIntentStore)Store
@@ -271,7 +284,8 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         ImmutableArray<Uri>? additionalOrigins = null,
         string? microsoftTenantId = null,
         Action<OidcFixture, IServiceCollection>? services = null,
-        Action<OidcFixture, WebApplication>? map = null
+        Action<OidcFixture, WebApplication>? map = null,
+        Func<OidcProvider, OidcProvider>? provider = null
     )
     {
         var fixture = new OidcFixture(
@@ -285,7 +299,8 @@ internal sealed partial class OidcFixture : IAsyncDisposable
             additionalOrigins,
             microsoftTenantId,
             services,
-            map
+            map,
+            provider
         );
         try
         {
@@ -525,6 +540,10 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         {
             claims["sub"] = "different-user-with-same-email";
         }
+        if (AuthTimeOffset is { } offset)
+        {
+            claims["auth_time"] = (Clock.Now + offset).ToUnixTimeSeconds();
+        }
         if (TokenFailure == "missing-auth-time")
         {
             claims.Remove("auth_time");
@@ -553,7 +572,7 @@ internal sealed partial class OidcFixture : IAsyncDisposable
                         ? "other-client"
                         : Provider.ClientId,
                 Claims = claims,
-                IssuedAt = now.AddMinutes(-5),
+                IssuedAt = IssuedAt ?? now.AddMinutes(-5),
                 NotBefore = now.AddMinutes(-5),
                 Expires =
                     TokenFailure == "expired"
