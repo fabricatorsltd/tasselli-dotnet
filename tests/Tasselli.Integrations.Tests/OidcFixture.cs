@@ -51,6 +51,9 @@ internal sealed partial class OidcFixture : IAsyncDisposable
     public OidcReauthenticationAuthority Reauthentication { get; } = new();
     public OidcClock Clock { get; } = new();
     public string TokenFailure { get; set; } = "";
+
+    /// <summary>The iss of the next tokens instead of TokenIssuer, signed with the same key.</summary>
+    public string? IssuerOverride { get; set; }
     public bool RedirectToken { get; set; }
     public int TokenRequests { get; private set; }
     public string? LastVerifier { get; private set; }
@@ -544,7 +547,7 @@ internal sealed partial class OidcFixture : IAsyncDisposable
                 Issuer =
                     TokenFailure == "issuer"
                         ? "https://wrong.example.test"
-                        : TokenIssuer,
+                        : IssuerOverride ?? TokenIssuer,
                 Audience =
                     TokenFailure == "audience"
                         ? "other-client"

@@ -358,9 +358,53 @@ public sealed class OidcTasselliReauthenticationTests
     }
 
     [Theory]
+    [InlineData("/settings?next=x")]
+    [InlineData("/orders/42/edit?tab=billing&step=2")]
+    [InlineData("/search?q=caf%C3%A9+bar&from=%2Bhome")]
+    public async Task TheCallbackReturnsToTheRequestedPageWithItsQuery(
+        string returnPath
+    )
+    {
+        await using Harness h = await Harness.StartAsync();
+        Browser browser = await h.SignedInAsync();
+        using HttpResponseMessage callback = await h.ReauthenticateAsync(
+            browser,
+            returnPath
+        );
+        Assert.True(
+            callback.StatusCode == HttpStatusCode.Redirect,
+            h.Oidc.Failure
+        );
+        Assert.Equal(returnPath, callback.Headers.Location!.OriginalString);
+        JsonElement proof = await LoginHost.ValueAsync(
+            await browser.PostAsync(
+                Identity + "/reauthentication/external/complete",
+                new { }
+            )
+        );
+        Assert.Equal("primary", proof.GetProperty("assurance").GetString());
+    }
+
+    [Theory]
     [InlineData("https://attacker.example.test/")]
     [InlineData("//attacker.example.test/")]
-    [InlineData("/settings?next=x")]
+    [InlineData("/\\attacker.example.test/")]
+    [InlineData("/settings\\x")]
+    [InlineData("/settings?next=//attacker.example.test/")]
+    [InlineData("/settings?next=%2F%2Fattacker.example.test")]
+    [InlineData("/settings?next=%2f%2fattacker.example.test")]
+    [InlineData("/settings?next=%5Cattacker.example.test")]
+    [InlineData("/settings?next=%252F%252F")]
+    [InlineData("/settings?next=%0d%0aSet-Cookie:x")]
+    [InlineData("/settings?next=%7F")]
+    [InlineData("/settings?next=%zz")]
+    [InlineData("/settings?next=%2")]
+    [InlineData("/%2F/attacker.example.test")]
+    [InlineData("/settings?next=x#fragment")]
+    [InlineData("/settings?next=<script>")]
+    [InlineData("/settings?next=caf\u00e9")]
+    [InlineData("/settings?next=a\tb")]
+    [InlineData("javascript:alert(1)")]
     [InlineData("")]
     public async Task AReturnPathThatIsNotLocalIsRefused(string returnPath)
     {
@@ -373,6 +417,119 @@ public sealed class OidcTasselliReauthenticationTests
             ),
             HttpStatusCode.BadRequest,
             "Authentication.InvalidInput"
+        );
+    }
+
+    [Fact]
+    public async Task AReturnPathOverTheLengthCapIsRefused()
+    {
+        await using Harness h = await Harness.StartAsync();
+        Browser browser = await h.SignedInAsync();
+        await ErrorAsync(
+            await h.BeginResponseAsync(
+                browser,
+                "/settings?next=" + new string('a', 512 - 15 + 1)
+            ),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidInput"
+        );
+        using HttpResponseMessage longest = await h.BeginResponseAsync(
+            browser,
+            "/settings?next=" + new string('a', 512 - 15)
+        );
+        Assert.Equal(HttpStatusCode.OK, longest.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("accounts.google.com", "accounts.google.com")]
+    [InlineData("accounts.google.com", "https://accounts.google.com")]
+    [InlineData("https://accounts.google.com", "accounts.google.com")]
+    [InlineData("https://accounts.google.com", "https://accounts.google.com")]
+    public async Task GoogleIssuerSpellingsMatchTheLink(
+        string tokenIssuer,
+        string linkIssuer
+    )
+    {
+        await using Harness h = await Harness.StartAsync();
+        Browser browser = await h.SignedInAsync();
+        h.Oidc.IssuerOverride = tokenIssuer;
+        h.Links.Issuer = () => linkIssuer;
+        using (
+            HttpResponseMessage callback = await h.ReauthenticateAsync(browser)
+        )
+        {
+            Assert.True(
+                callback.StatusCode == HttpStatusCode.Redirect,
+                h.Oidc.Failure
+            );
+        }
+        JsonElement proof = await LoginHost.ValueAsync(
+            await browser.PostAsync(
+                Identity + "/reauthentication/external/complete",
+                new { }
+            )
+        );
+        Assert.Equal("primary", proof.GetProperty("assurance").GetString());
+    }
+
+    [Theory]
+    [InlineData("accounts.google.com", "https://accounts.google.com/")]
+    [InlineData("https://accounts.google.com", "http://accounts.google.com")]
+    [InlineData("accounts.google.com", "accounts.google.com.attacker.example")]
+    [InlineData(
+        "accounts.google.com",
+        "https://accounts.google.com.attacker.example"
+    )]
+    [InlineData("accounts.google.com", "https://ACCOUNTS.GOOGLE.COM")]
+    [InlineData(
+        "accounts.google.com.attacker.example",
+        "accounts.google.com.attacker.example"
+    )]
+    [InlineData(
+        "https://accounts.google.com.attacker.example",
+        "https://accounts.google.com.attacker.example"
+    )]
+    [InlineData("ACCOUNTS.GOOGLE.COM", "https://accounts.google.com")]
+    [InlineData("http://accounts.google.com", "https://accounts.google.com")]
+    [InlineData("https://accounts.google.com/", "https://accounts.google.com")]
+    public async Task OtherIssuerSpellingsMintNothing(
+        string tokenIssuer,
+        string linkIssuer
+    )
+    {
+        await using Harness h = await Harness.StartAsync();
+        Browser browser = await h.SignedInAsync();
+        h.Oidc.IssuerOverride = tokenIssuer;
+        h.Links.Issuer = () => linkIssuer;
+        using HttpResponseMessage begin = await h.BeginResponseAsync(browser);
+        if (begin.StatusCode == HttpStatusCode.OK)
+        {
+            OidcBrowserStart start = Harness.ProviderStart(
+                begin,
+                new Uri(
+                    (await LoginHost.ValueAsync(begin))
+                        .GetProperty("authorizationUrl")
+                        .GetString()!
+                )
+            );
+            using HttpResponseMessage callback = await h.Oidc.CallbackAsync(
+                start,
+                await h.Oidc.AuthorizeAsync(start)
+            );
+            browser.Record(callback);
+            Assert.NotEqual(HttpStatusCode.Redirect, callback.StatusCode);
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, begin.StatusCode);
+        }
+        await ErrorAsync(
+            await browser.PostAsync(
+                Identity + "/reauthentication/external/complete",
+                new { }
+            ),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
         );
     }
 
@@ -936,16 +1093,25 @@ public sealed class OidcTasselliReauthenticationTests
             return browser;
         }
 
-        public Task<HttpResponseMessage> BeginResponseAsync(Browser browser) =>
+        public Task<HttpResponseMessage> BeginResponseAsync(
+            Browser browser,
+            string returnPath = "/settings"
+        ) =>
             browser.PostAsync(
                 Identity + "/reauthentication/external/test-provider/begin",
-                new { returnPath = "/settings" },
+                new { returnPath },
                 record: false
             );
 
-        public async Task<OidcBrowserStart> BeginAsync(Browser browser)
+        public async Task<OidcBrowserStart> BeginAsync(
+            Browser browser,
+            string returnPath = "/settings"
+        )
         {
-            using HttpResponseMessage begin = await BeginResponseAsync(browser);
+            using HttpResponseMessage begin = await BeginResponseAsync(
+                browser,
+                returnPath
+            );
             JsonElement value = await LoginHost.ValueAsync(begin);
             return ProviderStart(
                 begin,
@@ -956,10 +1122,11 @@ public sealed class OidcTasselliReauthenticationTests
         // Begin, the provider and the callback with only the provider's
         // cookies; the handoff cookie the callback sets goes to the browser.
         public async Task<HttpResponseMessage> ReauthenticateAsync(
-            Browser browser
+            Browser browser,
+            string returnPath = "/settings"
         )
         {
-            OidcBrowserStart start = await BeginAsync(browser);
+            OidcBrowserStart start = await BeginAsync(browser, returnPath);
             HttpResponseMessage callback = await Oidc.CallbackAsync(
                 start,
                 await Oidc.AuthorizeAsync(start)
@@ -1030,7 +1197,7 @@ public sealed class OidcTasselliReauthenticationTests
             }
         }
 
-        private static OidcBrowserStart ProviderStart(
+        internal static OidcBrowserStart ProviderStart(
             HttpResponseMessage begin,
             Uri location
         ) =>
