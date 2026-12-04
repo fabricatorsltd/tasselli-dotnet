@@ -782,7 +782,11 @@ a meno che l'host non abbia registrato la propria, e richiede
 se ne manca uno, o se la porta mantiene il `FindLinkAsync` predefinito, l'avvio
 fallisce con `OptionsValidationException`. Un host che tiene la propria authority deve
 completare da sé i contesti della route di avvio: solo l'authority di Tasselli
-scrive il passaggio che la route di completamento legge.
+scrive il passaggio che la route di completamento legge. Quando emette la prova
+con `CompletePrimaryStepUpAsync`, deve passare
+`verification.Freshness == OidcReauthenticationFreshness.RecentSession`
+all'overload con `recentProviderSession`: l'overload senza registra una prova
+da nuovo accesso (`Authentication.Verified`).
 
 Il flusso ha tre passi:
 
@@ -955,9 +959,12 @@ var google = new OidcProvider("google", OidcProviderProfile.Google, clientId, or
 ```
 
 - `ReauthenticationMaximumSessionAge` è obbligatoria con `RecentSession` e
-  rifiutata senza, da 1 minuto a 1 giorno alla registrazione; l'avvio fallisce
-  con `OptionsValidationException` quando supera `StepUpMaximumAge`. Il
-  callback usa il minore dei due valori.
+  rifiutata senza, da 1 minuto a 1 giorno alla registrazione. Con
+  `AddTasselliIdentityOidcReauthentication` e il catalogo che registra
+  `AddTasselliOidc`, l'avvio fallisce con `OptionsValidationException` quando
+  supera `StepUpMaximumAge`, quindi uno `StepUpMaximumAge` sotto 1 minuto fa
+  fallire l'avvio per ogni provider `RecentSession`. Qualunque cosa registri
+  l'host, il callback applica il minore dei due valori.
 - `RecentSession` richiede `SupportsReauthentication`; altrimenti
   `AddTasselliOidc` lancia `ArgumentException`.
 - `auth_time` resta obbligatorio. Un token senza viene rifiutato, e l'avviso
@@ -980,7 +987,10 @@ condiviso la supera. Usala solo dove un utente che accede solo tramite provider
 non ha altro modo di fare una verifica rafforzata, tieni breve la durata e leggi
 `RecentProviderSession` o il codice di audit
 `Authentication.VerifiedRecentSession` dove una policy deve distinguere i due
-casi.
+casi. Una sessione [innalzata](doc:strong-authentication#session-elevation) con
+una prova di questo tipo non porta il marcatore: la sua elevazione appare come
+quella di qualunque prova Primary, e la riga
+`Authentication.VerifiedRecentSession` della prova è la traccia.
 
 Un utente la cui sessione presso il provider è più vecchia della durata viene
 rifiutato con `Authentication.ReauthenticationRejected`, come per ogni altro
