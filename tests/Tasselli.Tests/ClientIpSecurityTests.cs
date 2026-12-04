@@ -46,6 +46,57 @@ public sealed class ClientIpSecurityTests
         Assert.Equal(expected, downstream);
     }
 
+    [Fact]
+    public async Task A_second_registration_keeps_the_authenticated_address()
+    {
+        DefaultHttpContext context = Context();
+        context.Request.Headers["X-Bff-Client-IP"] = "198.51.100.2";
+        context.Request.Headers["X-Bff-Secret"] = TestSecret;
+        BffClientIpFeature? seen = null;
+        var inner = new BffClientIpMiddleware(
+            ctx =>
+            {
+                seen = ctx.Features.Get<BffClientIpFeature>();
+                return Task.CompletedTask;
+            },
+            Options()
+        );
+        var outer = new BffClientIpMiddleware(inner.InvokeAsync, Options());
+
+        await outer.InvokeAsync(context);
+
+        Assert.NotNull(seen);
+        Assert.True(seen.ForwardingEnabled);
+        Assert.Equal(IPAddress.Parse("198.51.100.2"), seen.AuthenticatedAddress);
+        Assert.Equal("198.51.100.2", context.GetClientIp());
+        Assert.False(context.Request.Headers.ContainsKey("X-Bff-Secret"));
+    }
+
+    [Fact]
+    public async Task A_feature_set_before_the_middleware_stands_and_the_secret_is_still_removed()
+    {
+        DefaultHttpContext context = Context();
+        context.Request.Headers["X-Bff-Client-IP"] = "198.51.100.2";
+        context.Request.Headers["X-Bff-Secret"] = TestSecret;
+        var preset = new BffClientIpFeature(false, null);
+        context.Features.Set(preset);
+        bool reached = false;
+        await new BffClientIpMiddleware(
+            ctx =>
+            {
+                reached = true;
+                Assert.False(ctx.Request.Headers.ContainsKey("X-Bff-Secret"));
+                return Task.CompletedTask;
+            },
+            Options()
+        ).InvokeAsync(context);
+
+        Assert.True(reached);
+        Assert.Same(preset, context.Features.Get<BffClientIpFeature>());
+        Assert.Equal("192.0.2.1", context.GetClientIp());
+        Assert.False(context.Request.Headers.ContainsKey("X-Bff-Secret"));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

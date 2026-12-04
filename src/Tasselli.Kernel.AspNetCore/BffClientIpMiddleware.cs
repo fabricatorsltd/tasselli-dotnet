@@ -50,9 +50,18 @@ public sealed class BffClientIpMiddleware
     /// <summary>Removes the secret header and replaces the socket peer only for authenticated valid forwarding.</summary>
     public Task InvokeAsync(HttpContext context)
     {
-        IPAddress? authenticated = null;
         StringValues proof = context.Request.Headers[_secretHeader];
         context.Request.Headers.Remove(_secretHeader);
+        // Registered twice, the later run would find the proof already removed
+        // and record no authenticated address: the first run's result stands.
+        // The secret never stays on the request, even under a feature set by
+        // host code before this middleware.
+        if (context.Features.Get<BffClientIpFeature>() is not null)
+        {
+            return _next(context);
+        }
+
+        IPAddress? authenticated = null;
         if (_enabled && proof.Count == 1 && proof[0] is { Length: <= 4096 } presented
             && CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(presented)), _secretHash)
             && Parse(context.Request.Headers[_ipHeader]) is { } address)

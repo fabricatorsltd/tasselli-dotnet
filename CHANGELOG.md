@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fix `UseBffClientIp` registered twice: the second run found the secret
+  header already removed and replaced `BffClientIpFeature` with one without
+  `AuthenticatedAddress`, while `RemoteIpAddress` kept the forwarded address.
+  A request that already carries the feature now passes through unchanged.
+
 ## 0.33.0 (2026-12-03)
 
 - Breaking: a subject erasure run is `Incomplete` while a detection rerun is

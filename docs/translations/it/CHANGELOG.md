@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Correzione di `UseBffClientIp` registrato due volte: la seconda esecuzione
+  trovava l'header del segreto già rimosso e sostituiva `BffClientIpFeature`
+  con una senza `AuthenticatedAddress`, mentre `RemoteIpAddress` teneva
+  l'indirizzo inoltrato. Una richiesta che ha già la feature ora passa senza
+  modifiche.
+
 ## 0.33.0 (2026-12-03)
 
 - Breaking: un'esecuzione di cancellazione del soggetto è `Incomplete` finché è
