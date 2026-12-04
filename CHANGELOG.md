@@ -13,8 +13,11 @@
   for each such provider. `auth_time` stays mandatory and `iat` never replaces
   it. The proof is marked: `RecentProviderSession` on the completion and on
   `VerifiedAuthentication`, `ValidatedOidcReauthentication.Freshness`, and the
-  audit code `Authentication.VerifiedRecentSession`. The default `FreshLogin`
-  keeps the 0.33.1 behaviour. No schema change.
+  audit code `Authentication.VerifiedRecentSession`. A host with its own
+  `IOidcReauthenticationAuthority` passes the freshness to the new
+  `CompletePrimaryStepUpAsync` overload with `recentProviderSession`. The
+  default `FreshLogin` keeps the 0.33.1 behaviour, and its proofs keep the
+  0.33.1 stored shape. No schema change.
 - Fix the identity HTTP page, which said Google honors `max_age`: Google sends
   `auth_time` only with the Session age claims setting of a verified app in
   production and cannot be asked for a fresh login, so the default

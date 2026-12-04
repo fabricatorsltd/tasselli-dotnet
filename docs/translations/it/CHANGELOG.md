@@ -15,8 +15,11 @@
   obbligatorio e `iat` non lo sostituisce mai. La prova è marcata:
   `RecentProviderSession` sul completamento e su `VerifiedAuthentication`,
   `ValidatedOidcReauthentication.Freshness` e il codice di audit
-  `Authentication.VerifiedRecentSession`. La `FreshLogin` predefinita mantiene
-  il comportamento della 0.33.1. Nessuna modifica allo schema.
+  `Authentication.VerifiedRecentSession`. Un host con una propria
+  `IOidcReauthenticationAuthority` passa la freschezza al nuovo overload di
+  `CompletePrimaryStepUpAsync` con `recentProviderSession`. La `FreshLogin`
+  predefinita mantiene il comportamento della 0.33.1, e le sue prove mantengono
+  la forma salvata della 0.33.1. Nessuna modifica allo schema.
 - Correzione della pagina dell'HTTP di identità, che diceva che Google rispetta
   `max_age`: Google invia `auth_time` solo con l'impostazione Session age
   claims di un'app verificata in produzione e non gli si può chiedere un nuovo
