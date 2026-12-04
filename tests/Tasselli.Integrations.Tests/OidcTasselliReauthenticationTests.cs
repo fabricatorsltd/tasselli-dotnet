@@ -644,6 +644,18 @@ public sealed class OidcTasselliReauthenticationTests
     }
 
     [Fact]
+    public async Task ARecentSessionAgeEqualToStepUpMaximumAgeStarts()
+    {
+        await using Harness h = await Harness.StartAsync(
+            stepUpMaximumAge: TimeSpan.FromMinutes(10),
+            provider: RecentSession(TimeSpan.FromMinutes(10))
+        );
+        Assert.Contains(h.Oidc.Logs.Messages, message =>
+            message.Contains("uses RecentSession", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact]
     public async Task ARecentSessionAgeAboveStepUpMaximumAgeFailsStart()
     {
         Exception error = await Assert.ThrowsAnyAsync<Exception>(async () =>

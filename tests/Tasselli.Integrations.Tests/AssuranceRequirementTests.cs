@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
@@ -373,6 +374,84 @@ public sealed class AssuranceRequirementTests
         await service2.RequireCurrentAssuranceAsync(
             new(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(5)),
             false
+        );
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARedeemedPrimaryProofSaysWhetherItCameFromARecentProviderSession(
+        bool? recent
+    )
+    {
+        await using var f = new PasswordFixture();
+        await f.InitializeAsync();
+        await f.SeedAsync();
+        (StrongAuthenticationService service, AuthenticationActorScope scope) =
+            Service(f);
+        AuthenticationAccount account = await f.AccountAsync();
+        AuthenticationActor actor = await ActorAsync(
+            f,
+            f.Clock.GetUtcNow(),
+            AuthenticationAssurance.Primary
+        );
+        // null: the overload without the flag, a fresh-login proof.
+        AuthenticationTicket ticket = await scope.RunAsAsync(actor, () =>
+            recent is { } flag
+                ? service.CompletePrimaryStepUpAsync(
+                    account.CredentialVersion,
+                    account.SessionVersion,
+                    flag
+                )
+                : service.CompletePrimaryStepUpAsync(
+                    account.CredentialVersion,
+                    account.SessionVersion
+                )
+        );
+        bool expected = recent == true;
+        Assert.Equal(
+            expected ? 1 : 0,
+            await f.AuditCountAsync("Authentication.VerifiedRecentSession")
+        );
+        f.Authority.Actor = actor;
+        VerifiedAuthentication verified = await service.RedeemAsync(
+            ticket.Token,
+            f.Subject,
+            AuthenticationPurpose.StepUp
+        );
+        Assert.Equal(StrongAuthenticationMethods.Primary, verified.Method);
+        Assert.Equal(expected, verified.RecentProviderSession);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OnlyARecentProviderSessionCompletionWritesTheMarker(bool recent)
+    {
+        AuthenticationCompletion completion = new(
+            new('a', 64),
+            StrongAuthenticationMethods.Primary,
+            "app",
+            Binding,
+            AuthenticationPurpose.StepUp,
+            AuthenticationAssurance.Primary,
+            DateTimeOffset.UnixEpoch,
+            DateTimeOffset.UnixEpoch.AddMinutes(1),
+            1
+        )
+        {
+            RecentProviderSession = recent,
+        };
+        string json = JsonSerializer.Serialize(completion);
+        // A fresh-login, password, passkey or TOTP proof keeps the 0.33.1 shape.
+        Assert.Equal(
+            recent,
+            json.Contains("RecentProviderSession", StringComparison.Ordinal)
+        );
+        Assert.Equal(
+            completion,
+            JsonSerializer.Deserialize<AuthenticationCompletion>(json)
         );
     }
 
