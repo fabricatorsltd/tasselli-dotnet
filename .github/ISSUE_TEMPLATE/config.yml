@@ -6,3 +6,9 @@ contact_links:
   - name: Documentation
     url: https://docs.fabricators.dev/
     about: Guides and API reference.
+  - name: Questions
+    url: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/categories/q-a
+    about: Ask how to use Tasselli.
+  - name: Ideas and design proposals
+    url: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/categories/ideas
+    about: Propose a direction before an RFC.

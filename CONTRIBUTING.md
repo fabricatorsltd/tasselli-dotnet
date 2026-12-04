@@ -105,6 +105,10 @@ Guides live in [docs/content](docs/content/overview.md), with Italian translatio
 [docs/translations/it](docs/translations/it). Record package changes and upgrade notes in
 [CHANGELOG.md](CHANGELOG.md). If a translation still needs updating, say so in the pull request.
 
+New public API, wire or protocol changes, security model changes and breaking changes start as a
+discussion in [Ideas](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/categories/ideas),
+followed by an [RFC](docs/rfcs/README.md).
+
 ### License
 
 This repository is licensed under the [Mozilla Public License 2.0](LICENSE), and every package declares

@@ -2,6 +2,12 @@ name: Feature request
 description: Propose a new capability or a change to an existing one.
 labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: >-
+        New public API, wire or protocol changes, security model changes and breaking changes start
+        as a discussion in [Ideas](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/categories/ideas),
+        followed by an [RFC](https://github.com/fabricatorsltd/tasselli-dotnet/blob/main/docs/rfcs/README.md).
   - type: textarea
     id: problem
     attributes:

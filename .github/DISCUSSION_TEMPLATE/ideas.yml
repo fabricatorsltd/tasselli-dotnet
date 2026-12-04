@@ -1,0 +1,51 @@
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Propose a direction before anyone writes an RFC. If the maintainers accept it, the next step
+        is an RFC pull request; see the [RFC process](https://github.com/fabricatorsltd/tasselli-dotnet/blob/main/docs/rfcs/README.md).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what makes it hard today?
+    validations:
+      required: true
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Who is affected / use case
+      description: Who runs into this, in what kind of application, and how often.
+    validations:
+      required: true
+  - type: textarea
+    id: direction
+    attributes:
+      label: Proposed direction
+      description: The rough idea. API sketches are welcome; a full design belongs in the RFC.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds or other approaches you have tried or ruled out.
+  - type: textarea
+    id: security
+    attributes:
+      label: Security impact
+      description: >-
+        What an attacker could gain or lose: new input, trust boundaries, authentication, sessions,
+        tenancy, secrets or audit. Write "None" and why if nothing changes.
+    validations:
+      required: true
+  - type: dropdown
+    id: breaking
+    attributes:
+      label: Breaking change?
+      options:
+        - "No"
+        - "Yes"
+        - Not sure
+    validations:
+      required: true

@@ -1,0 +1,88 @@
+# Tasselli RFCs
+
+An RFC (request for comments) is a design document for a change that affects
+people who build on Tasselli. It is written and reviewed before the code, so
+the design can change while that is still cheap.
+
+## When you need an RFC
+
+Write an RFC before you implement any of these:
+
+- new public API surface: types, members, options, endpoints or packages;
+- wire or protocol changes: HTTP routes, headers, cookies, status codes,
+  error codes, `/state` members or anything the Kit reads;
+- security model changes: authentication, assurance, sessions, tenancy,
+  secrets, audit or detection;
+- breaking changes of any kind.
+
+Bug fixes, documentation, tests, internal refactors and new guides for
+existing behavior do not need one. If you are unsure, ask in
+[Q&A](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/categories/q-a).
+
+## How a change goes through
+
+1. **Idea.** Open a discussion in the
+   [Ideas](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/categories/ideas)
+   category. Describe the problem, the use case, the rough idea and its
+   security impact. The direction is decided there, before anyone writes an
+   RFC.
+2. **RFC.** If the maintainers accept the direction, open a pull request that
+   adds `docs/rfcs/NNNN-short-slug.md`, copied from the
+   [template](0000-template.md), and a row in the index below. Link the
+   discussion in the header. Line-by-line review happens on the pull request;
+   change the file as the design changes, instead of answering only in the
+   thread. The pull request title follows the commit format, for example
+   `docs: propose rfc 0003 session binding`.
+3. **Acceptance.** A maintainer who accepts the RFC sets `Status: Accepted` in
+   the file and in the index below, either in the RFC pull request before it
+   merges or in a later acceptance pull request. An RFC merged without that
+   change stays Proposed.
+4. **Implementation.** A tracking issue is opened for the work and linked from
+   the RFC header.
+
+Ideas the maintainers decline stay as closed discussions, with no RFC file.
+Maintainers may open an RFC pull request directly, but still link a discussion
+or an issue that records why. The header's Discussion field holds that link,
+or "None (moved from docs/engineering)" for an RFC that predates this
+process.
+
+Sections may be incomplete while an RFC is Proposed; every one must be filled
+in before it is accepted. Security considerations is mandatory: describe the
+threats the change introduces or removes and how each one is handled. If
+another section does not apply, write "None" and say why.
+
+## Statuses
+
+| Status | Meaning |
+| --- | --- |
+| Proposed | Under review, not yet accepted: the RFC pull request is open, or the RFC merged without being accepted. The design may still change. |
+| Accepted | A maintainer accepted the design. Implementation can start. |
+| Implemented | The change shipped. The header names the release. |
+| Withdrawn | The author or the maintainers dropped the RFC. The file stays. |
+| Superseded | A newer RFC replaces this one; the header links it. The file stays. |
+
+An RFC file is never deleted. A newer RFC that replaces one names it under
+"Supersedes", and the older one names the newer under "Superseded by".
+
+## Numbering
+
+RFCs are numbered with four digits in the order they are proposed, starting
+at 0001. The file name is the number and a short slug, for example
+`0003-session-binding.md`. Number 0000 is the [template](0000-template.md).
+
+## From accepted to implemented
+
+Implementation pull requests link the RFC and its tracking issue. Each
+`CHANGELOG.md` entry for the change names the RFC, for example "(RFC 0002)".
+When the last part ships, the same pull request sets the status to
+Implemented and the target version to the release that shipped it. If the
+implementation had to differ from the RFC, update the RFC in that pull request
+and say what changed.
+
+## Index
+
+RFCs 0001 and 0002 moved here from `docs/engineering`. They stay Proposed
+until an acceptance pull request.
+
+| RFC | Title | Status | Target version |
+| --- | --- | --- | --- |
