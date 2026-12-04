@@ -12,7 +12,7 @@ archives. The 0.19.0 snapshots also include the reviewed integration tutorials
 published after the package release. Editorial updates correct stale baseline
 labels, CLI language fences and mixed proposal/implementation statuses. Released
 reauthentication and sending are documented as released. Generic typed-action
-enforcement remains a proposal in `../engineering/action-confirmation-proposal.md`;
+enforcement remains a proposal in `../rfcs/0001-action-confirmation.md`;
 incoming Graph/IMAP adapters remain explicitly outside the supplied reading ports.
 
 | GitHub release archive (reissued 2026-11-23) | SHA-256 |

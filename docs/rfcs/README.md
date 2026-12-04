@@ -86,3 +86,4 @@ until an acceptance pull request.
 
 | RFC | Title | Status | Target version |
 | --- | --- | --- | --- |
+| [0001](0001-action-confirmation.md) | Confirm an action and reauthenticate its user | Proposed | Not scheduled |
