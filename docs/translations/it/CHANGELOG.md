@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Correzione del `returnPath` della riautenticazione con provider: può avere
+  una query, così una verifica rafforzata torna alla pagina che l'ha chiesta.
+  Il percorso resta locale: al massimo 512 caratteri, nessuno schema, nessun
+  `//` o `\`, nessun `#`, nessun carattere di controllo, nessun `%` prima della
+  query, solo caratteri della query di RFC 3986 dopo, e nessuna codifica di
+  `/`, `\`, `%` o di un carattere di controllo. Lo controllano la route di
+  avvio e il bridge OIDC, e il bridge di nuovo sul contesto salvato al
+  callback. Ogni altro flusso OIDC rifiuta ancora una query.
+- Correzione della riautenticazione con provider per collegamenti e token
+  Google con l'issuer senza schema `accounts.google.com`, che Google documenta
+  accanto a `https://accounts.google.com`: il profilo Google accetta entrambi
+  negli ID token, e il bridge e l'authority di riautenticazione li confrontano
+  come quello https. Solo queste due stringhe esatte sono equivalenti.
+- Una riautenticazione con provider rifiutata perché l'ID token non ha
+  `auth_time` ora registra un avviso che nomina il provider e il claim. Il
+  requisito non cambia. La pagina dell'HTTP di identità descrive come
+  aggiungere `auth_time` come claim facoltativo in Microsoft Entra ID.
 - Correzione di `UseBffClientIp` registrato due volte: la seconda esecuzione
   trovava l'header del segreto già rimosso e sostituiva `BffClientIpFeature`
   con una senza `AuthenticatedAddress`, mentre `RemoteIpAddress` teneva

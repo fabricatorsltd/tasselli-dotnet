@@ -729,9 +729,8 @@ handoff that the completion route reads.
 
 The flow has three steps:
 
-1. **Begin, as an XHR.** The SPA posts `{returnPath}`, a local path (a path
-   with a scheme, `//`, `\`, `%`, `?` or `#` answers 400
-   `Authentication.InvalidInput`), to
+1. **Begin, as an XHR.** The SPA posts `{returnPath}`, the local page to
+   come back to, such as the page that asked for the step-up, to
    `/reauthentication/external/{providerId}/begin` from the provider's
    `PublicOrigin` (or one of its `AdditionalPublicOrigins`), with the
    `X-Session-CSRF` header. The provider is offered under the same rules as the
@@ -745,7 +744,16 @@ The flow has three steps:
    the client binding, that link and the account versions read at begin, and the
    provider is asked for `prompt=login`, `max_age=0` and a signed `auth_time`.
    The 302 challenge becomes a 200 `{authorizationUrl}` that keeps the
-   Set-Cookie headers; the SPA sets `window.location` to it.
+   Set-Cookie headers; the SPA sets `window.location` to it. From 0.33.1
+   `returnPath` may carry a query (`/orders/42?tab=billing`); the path is kept
+   in the server-side context and is never read from the callback. Anything
+   else answers 400 `Authentication.InvalidInput`: more than 512 characters,
+   no leading `/`, a scheme, `//` anywhere, `\`, `#`, a control character, `%`
+   before the query, and in the query any character outside the RFC 3986 query
+   set (ASCII letters and digits, `-._~!$&'()*+,;=:@/?`) or a percent-encoding
+   other than `%` and two hex digits, and the encodings of `/`, `\`, `%` and
+   control characters (`%2F`, `%5C`, `%25`, `%00` to `%1F`, `%7F`, either
+   case). Before 0.33.1 a query was refused too.
 2. **Callback.** The bridge validates the code flow, the expected issuer and
    subject, and an `auth_time` no earlier than the begin minus 30 seconds and
    within `StepUpMaximumAge`. The authority then checks that the account
@@ -756,6 +764,11 @@ The flow has three steps:
    `SameSite=Lax`) that names it. Nothing goes in the redirect URL. The bridge
    redirects to `returnPath`; a refused callback answers 403
    `Authentication.ReauthenticationRejected` and leaves the session as it was.
+   An ID token without `auth_time` is refused the same way and logs a warning
+   that names the provider and the missing claim (from 0.33.1). For the
+   Google profile, the bare issuer `accounts.google.com` that Google also signs
+   with counts as `https://accounts.google.com`, in the token and in the stored
+   link (from 0.33.1); no other spelling of any issuer is folded.
 3. **Complete.** The SPA posts `{}` to `/reauthentication/external/complete`.
    Tasselli reads and deletes the cookie, checks that it was made for this
    session, client and account versions, consumes the intent once, and mints a
@@ -849,6 +862,21 @@ app registration adds it as an optional claim. Both need live verification for
 your client registration before you turn the flag on; without a fresh
 `auth_time` every callback is refused. Tasselli's tests use a controlled issuer
 and do not certify any provider.
+
+Tasselli never treats a missing `auth_time` as fresh. To add it in Microsoft
+Entra ID: in the Microsoft Entra admin center open Entra ID, App
+registrations, your application, Token configuration, then Add optional claim,
+token type ID, claim `auth_time`, Add. In the app manifest the same setting is:
+
+```json
+"optionalClaims": {
+  "idToken": [{ "name": "auth_time", "essential": false }]
+}
+```
+
+Keep the optional claims already in the manifest when you edit it. A callback
+refused for a missing `auth_time` logs the warning "the ID token has no
+auth_time claim" with the provider id.
 
 ## Map the password routes
 

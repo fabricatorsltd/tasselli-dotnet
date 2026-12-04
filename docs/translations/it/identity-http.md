@@ -785,9 +785,8 @@ scrive il passaggio che la route di completamento legge.
 
 Il flusso ha tre passi:
 
-1. **Avvio, come XHR.** La SPA invia `{returnPath}`, un percorso locale (un
-   percorso con uno schema, `//`, `\`, `%`, `?` o `#` risponde 400
-   `Authentication.InvalidInput`), a
+1. **Avvio, come XHR.** La SPA invia `{returnPath}`, la pagina locale a cui
+   tornare, per esempio quella che ha chiesto la verifica rafforzata, a
    `/reauthentication/external/{providerId}/begin` dalla `PublicOrigin` del
    provider (o da una delle sue `AdditionalPublicOrigins`), con l'header
    `X-Session-CSRF`. Il provider è offerto con le stesse regole dell'elenco
@@ -802,7 +801,17 @@ Il flusso ha tre passi:
    dell'account lette all'avvio, e al provider vengono chiesti `prompt=login`,
    `max_age=0` e un `auth_time` firmato. Il 302 della challenge diventa un 200
    `{authorizationUrl}` che mantiene gli header Set-Cookie; la SPA imposta
-   `window.location` su quell'URL.
+   `window.location` su quell'URL. Dalla 0.33.1 `returnPath` può avere una
+   query (`/orders/42?tab=billing`); il percorso resta nel contesto lato server
+   e non viene mai letto dal callback. Tutto il resto risponde 400
+   `Authentication.InvalidInput`: più di 512 caratteri, nessuna `/` iniziale,
+   uno schema, `//` in qualunque punto, `\`, `#`, un carattere di controllo, `%`
+   prima della query, e nella query un carattere fuori dall'insieme della query
+   di RFC 3986 (lettere e cifre ASCII, `-._~!$&'()*+,;=:@/?`) o una codifica
+   percentuale diversa da `%` seguito da due cifre esadecimali, e le codifiche
+   di `/`, `\`, `%` e dei caratteri di controllo (`%2F`, `%5C`, `%25`, da `%00`
+   a `%1F`, `%7F`, in maiuscolo o minuscolo). Prima della 0.33.1 anche una
+   query veniva rifiutata.
 2. **Callback.** Il bridge valida il flusso con codice, l'issuer e il subject
    attesi e un `auth_time` non precedente all'avvio meno 30 secondi ed entro
    `StepUpMaximumAge`. L'authority controlla poi che le versioni dell'account
@@ -812,7 +821,13 @@ Il flusso ha tre passi:
    `__Host-tasselli-reauthentication` (`HttpOnly`, `Secure`, `SameSite=Lax`)
    che lo indica. Nell'URL di redirect non va nulla. Il bridge reindirizza a
    `returnPath`; un callback rifiutato risponde 403
-   `Authentication.ReauthenticationRejected` e lascia la sessione com'era.
+   `Authentication.ReauthenticationRejected` e lascia la sessione com'era. Un
+   ID token senza `auth_time` viene rifiutato allo stesso modo e registra un
+   avviso che nomina il provider e il claim mancante (dalla 0.33.1). Per il
+   profilo Google, l'issuer senza schema `accounts.google.com`, con cui Google
+   firma anche, vale come `https://accounts.google.com`, nel token e nel
+   collegamento salvato (dalla 0.33.1); nessun'altra grafia di alcun issuer
+   viene equiparata.
 3. **Completamento.** La SPA invia `{}` a `/reauthentication/external/complete`.
    Tasselli legge e cancella il cookie, controlla che sia stato creato per
    questa sessione, questo client e queste versioni dell'account, consuma
@@ -910,6 +925,22 @@ claim facoltativo. Entrambi richiedono una verifica dal vivo per la tua
 registrazione del client prima di attivare il flag; senza un `auth_time` recente
 ogni callback viene rifiutato. I test di Tasselli usano un issuer controllato e
 non certificano alcun provider.
+
+Tasselli non considera mai recente un `auth_time` mancante. Per aggiungerlo in
+Microsoft Entra ID: nell'interfaccia di amministrazione di Microsoft Entra apri
+Entra ID, App registrations, la tua applicazione, Token configuration, poi Add
+optional claim, token type ID, claim `auth_time`, Add. Nel manifest dell'app la
+stessa impostazione è:
+
+```json
+"optionalClaims": {
+  "idToken": [{ "name": "auth_time", "essential": false }]
+}
+```
+
+Mantieni i claim facoltativi già presenti nel manifest quando lo modifichi. Un
+callback rifiutato per un `auth_time` mancante registra l'avviso "the ID token
+has no auth_time claim" con l'id del provider.
 
 ## Mappa le route delle password
 

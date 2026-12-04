@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Fix provider reauthentication's `returnPath`: it may carry a query, so a
+  step-up returns to the page that asked for it. The path stays local: at most
+  512 characters, no scheme, no `//` or `\`, no `#`, no control character, no
+  `%` before the query, only RFC 3986 query characters after it, and no
+  encoding of `/`, `\`, `%` or a control character. The begin route and the
+  OIDC bridge check it, and the bridge again on the stored context at the
+  callback. Every other OIDC flow still refuses a query.
+- Fix provider reauthentication for Google links and tokens that use the bare
+  issuer `accounts.google.com`, which Google documents next to
+  `https://accounts.google.com`: the Google profile accepts both in ID tokens,
+  and the bridge and the reauthentication authority compare them as the https
+  one. Only these two exact strings are equivalent.
+- A provider reauthentication refused because the ID token has no `auth_time`
+  now logs a warning that names the provider and the claim. The requirement is
+  unchanged. The identity HTTP page describes how to add `auth_time` as an
+  optional claim in Microsoft Entra ID.
 - Fix `UseBffClientIp` registered twice: the second run found the secret
   header already removed and replaced `BffClientIpFeature` with one without
   `AuthenticatedAddress`, while `RemoteIpAddress` kept the forwarded address.
