@@ -43,6 +43,11 @@ future skew and clamps that timestamp to the current instant. Comparisons use
 DateTimeOffset instants; persisted/transmitted proof times normalize to UTC.
 New callback/token issuance or account selection alone is insufficient. Provider
 `amr`/`acr` does not automatically establish local MFA or phishing resistance.
+From 0.33.2 a provider with `ReauthenticationFreshness = RecentSession` is asked
+only for the essential `auth_time` and accepts a provider session that signed in
+within its `ReauthenticationMaximumSessionAge`, possibly before the intent: a
+weaker guarantee for providers that cannot force a fresh login, such as Google.
+See [choose the freshness](doc:identity-http#choose-the-freshness).
 
 After validated primary identity, a trusted host can call
 `CompletePrimaryStepUpAsync` with credential/session epochs captured before the

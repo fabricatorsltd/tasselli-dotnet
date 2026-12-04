@@ -703,7 +703,8 @@ same `{proof, assurance, expiresAt}` as the password route:
 
 ```csharp
 // google is the OidcProvider registered with AddTasselliOidc, with
-// SupportsReauthentication = true.
+// SupportsReauthentication = true and, for Google, the RecentSession
+// freshness and its Google project setting (see "Choose the freshness").
 services.AddTasselliOidc(google);
 services.AddScoped<ILoginProviderLinks, ProductLoginProviderLinks>(); // with FindLinkAsync
 services.AddTasselliIdentityOidcReauthentication((http, providerId, context) =>
@@ -742,7 +743,9 @@ The flow has three steps:
    subject the provider must answer come from that stored link, never from the
    request and never from an email address. The context binds the session id,
    the client binding, that link and the account versions read at begin, and the
-   provider is asked for `prompt=login`, `max_age=0` and a signed `auth_time`.
+   provider is asked for `prompt=login`, `max_age=0` and a signed `auth_time`
+   (with the `RecentSession` freshness, only the signed `auth_time`; see
+   [choose the freshness](doc:identity-http#choose-the-freshness)).
    The 302 challenge becomes a 200 `{authorizationUrl}` that keeps the
    Set-Cookie headers; the SPA sets `window.location` to it. From 0.33.1
    `returnPath` may carry a query (`/orders/42?tab=billing`); the path is kept
@@ -756,7 +759,8 @@ The flow has three steps:
    case). Before 0.33.1 a query was refused too.
 2. **Callback.** The bridge validates the code flow, the expected issuer and
    subject, and an `auth_time` no earlier than the begin minus 30 seconds and
-   within `StepUpMaximumAge`. The authority then checks that the account
+   within `StepUpMaximumAge` (with `RecentSession`, within the provider's
+   `ReauthenticationMaximumSessionAge` instead of after the begin). The authority then checks that the account
    versions are those of the begin and that the link still names the same issuer
    and subject, and records a single-use handoff: a one-time intent (purpose
    `oidc.reauthentication`, 5 minutes) and the sealed
@@ -776,7 +780,11 @@ The flow has three steps:
    the versions captured at begin and the provider's `auth_time` as its
    authentication time, not the time of the original sign-in, so it is fresh
    only within `StepUpMaximumAge` of the provider authentication. Send it in
-   the step-up header with the enrollment, as the password proof.
+   the step-up header with the enrollment, as the password proof. From 0.33.2
+   a proof from a `RecentSession` provider is marked: its completion and the
+   redeemed `VerifiedAuthentication` have `RecentProviderSession` true, and its
+   audit row is `Authentication.VerifiedRecentSession` instead of
+   `Authentication.Verified`.
 
 | Code | Status | When |
 | --- | --- | --- |
@@ -829,7 +837,7 @@ services.AddTasselliIdentityOidcReauthentication(
    the bridge challenge is bound to a secret Tasselli derives from the native
    session's client binding. The answer is `{challengeId, nonce, expiresAt}`.
 2. The app runs the provider SDK with that nonce (`prompt=login` or its SDK
-   equivalent) and posts `{clientId, challengeId, nonce, idToken}` to
+   equivalent; the SDK, not Tasselli, decides what it sends) and posts `{clientId, challengeId, nonce, idToken}` to
    `/reauthentication/external/{providerId}/native/complete` on the same
    session. The bridge validates the token, the expected issuer and subject
    and a fresh `auth_time`, and consumes the challenge once; another session's
@@ -855,18 +863,88 @@ authentication, and their tokens then carry an old `auth_time` that is always
 refused.
 
 `SupportsReauthentication` stays false by default. Turn it on per provider only
-after checking live that the provider returns a fresh signed `auth_time` for
-this request. Google is reported to ignore `prompt=login` while honoring
-`max_age`; Microsoft Entra ID (v2 endpoint) may send `auth_time` only when the
-app registration adds it as an optional claim. Both need live verification for
-your client registration before you turn the flag on; without a fresh
-`auth_time` every callback is refused. Tasselli's tests use a controlled issuer
-and do not certify any provider.
+after checking live that the provider returns a signed `auth_time` for this
+request that passes the provider's freshness rule below. Without it every
+callback is refused. Tasselli's tests use a controlled issuer and do not
+certify any provider.
 
-Tasselli never treats a missing `auth_time` as fresh. To add it in Microsoft
-Entra ID: in the Microsoft Entra admin center open Entra ID, App
-registrations, your application, Token configuration, then Add optional claim,
-token type ID, claim `auth_time`, Add. In the app manifest the same setting is:
+### Choose the freshness
+
+Available since **0.33.2**. `OidcProvider.ReauthenticationFreshness` says what
+the provider's `auth_time` must prove:
+
+| Freshness | Asks the provider for | Accepts an `auth_time` | Guarantee |
+| --- | --- | --- | --- |
+| `FreshLogin` (default) | `prompt=login`, `max_age=0`, essential `auth_time` | no earlier than the begin minus 30 seconds, within `StepUpMaximumAge` | The user signed in at the provider during this reauthentication |
+| `RecentSession` | essential `auth_time` only | within `ReauthenticationMaximumSessionAge`, possibly before the begin | The user's provider session signed in at most that long ago |
+
+`FreshLogin` is the 0.33.1 behaviour and needs no change. `RecentSession` is
+for a provider that does not support forced reauthentication, such as Google:
+
+```csharp
+var google = new OidcProvider("google", OidcProviderProfile.Google, clientId, origin)
+{
+    SupportsReauthentication = true,
+    ReauthenticationFreshness = OidcReauthenticationFreshness.RecentSession,
+    ReauthenticationMaximumSessionAge = TimeSpan.FromMinutes(10),
+};
+```
+
+- `ReauthenticationMaximumSessionAge` is required with `RecentSession` and
+  refused without it, from 1 minute to 1 day at registration; start fails with
+  `OptionsValidationException` when it is above `StepUpMaximumAge`. The
+  callback uses the lower of the two.
+- `RecentSession` needs `SupportsReauthentication`; `AddTasselliOidc` throws
+  `ArgumentException` otherwise.
+- `auth_time` stays mandatory. A token without it is refused, and the warning
+  names `RecentSession`. Tasselli never uses `iat` in its place, and an
+  `auth_time` more than 30 seconds in the future is refused as with
+  `FreshLogin`.
+- The rest does not change: the same linked issuer and subject, the admission
+  and account version checks at begin and at the callback, the single-use
+  handoff, and the proof's authentication time is the provider's `auth_time`,
+  so an older provider session leaves less of `StepUpMaximumAge` to use the
+  proof.
+- Start logs a warning once for each `RecentSession` provider.
+
+`RecentSession` is weaker than a password, passkey or TOTP step-up and weaker
+than `FreshLogin`: it proves that someone signed in to the provider account
+recently, not that the person at this session did so now. A provider session
+left open on a shared device passes it. Use it only where a provider-only user
+has no other way to step up, keep the age short, and read
+`RecentProviderSession` or the `Authentication.VerifiedRecentSession` audit
+code where a policy must tell the two apart.
+
+A user whose provider session is older than the age is refused with
+`Authentication.ReauthenticationRejected`, like any other refusal. With Google
+nothing in the request makes Google ask for the password again, so that user
+must sign out of Google and sign in again, then retry.
+
+#### Google
+
+Google sends `auth_time` only when both hold:
+
+- the request asks for it with the `claims` parameter, which Tasselli always
+  sends for a reauthentication;
+- the Google Auth Platform project has **Session age claims** turned on, in
+  Settings, then Advanced Settings. It is off by default, and Google offers it
+  only for an app that is in production and verified.
+
+Google documents only `none`, `consent` and `select_account` for `prompt` and
+does not support reauthentication requests, so its `auth_time` is the time the
+user's existing Google session signed in. With the default `FreshLogin`,
+Google reauthentication is always refused: without the setting there is no
+`auth_time`, and with it the time is usually before the begin. Use
+`RecentSession` for Google.
+
+#### Microsoft Entra ID
+
+Microsoft Entra ID (v2 endpoint) honors `prompt=login`, so it can use
+`FreshLogin` once the ID token carries `auth_time`, which it sends only as an
+optional claim. To add it: in the Microsoft Entra admin center open Entra ID,
+App registrations, your application, Token configuration, then Add optional
+claim, token type ID, claim `auth_time`, Add. In the app manifest the same
+setting is:
 
 ```json
 "optionalClaims": {
@@ -876,7 +954,8 @@ token type ID, claim `auth_time`, Add. In the app manifest the same setting is:
 
 Keep the optional claims already in the manifest when you edit it. A callback
 refused for a missing `auth_time` logs the warning "the ID token has no
-auth_time claim" with the provider id.
+auth_time claim" with the provider id. Check it live for your app registration
+before you turn `SupportsReauthentication` on.
 
 ## Map the password routes
 

@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- Provider reauthentication can accept a recent provider session, per
+  provider and only on opt-in: `OidcProvider.ReauthenticationFreshness =
+  RecentSession` with `ReauthenticationMaximumSessionAge` (1 minute to
+  `StepUpMaximumAge`, checked at start) accepts an `auth_time` within that age,
+  possibly before the begin, and asks the provider only for the essential
+  `auth_time`, without `prompt=login` or `max_age=0`. It is for providers that
+  do not support forced reauthentication, such as Google, and it is weaker than
+  a fresh login or a password, passkey or TOTP step-up; start logs a warning
+  for each such provider. `auth_time` stays mandatory and `iat` never replaces
+  it. The proof is marked: `RecentProviderSession` on the completion and on
+  `VerifiedAuthentication`, `ValidatedOidcReauthentication.Freshness`, and the
+  audit code `Authentication.VerifiedRecentSession`. The default `FreshLogin`
+  keeps the 0.33.1 behaviour. No schema change.
+- Fix the identity HTTP page, which said Google honors `max_age`: Google sends
+  `auth_time` only with the Session age claims setting of a verified app in
+  production and cannot be asked for a fresh login, so the default
+  `FreshLogin` always refuses it. The page now describes both freshness modes, the Google setup and
+  the Microsoft Entra ID `auth_time` claim for `FreshLogin`.
+
 ## 0.33.1 (2026-12-04)
 
 - Fix provider reauthentication's `returnPath`: it may carry a query, so a
