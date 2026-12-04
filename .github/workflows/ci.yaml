@@ -4,11 +4,33 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Prose that no build, test or documentation export reads. A change that also
+# touches anything else still runs the whole workflow.
 on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'docs/rfcs/**'
+      - 'docs/engineering/**'
+      - 'docs/feature-status.md'
+      - 'README.md'
+      - 'README.it.md'
+      - 'CONTRIBUTING.md'
+      - 'SECURITY.md'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/DISCUSSION_TEMPLATE/**'
   pull_request:
+    paths-ignore:
+      - 'docs/rfcs/**'
+      - 'docs/engineering/**'
+      - 'docs/feature-status.md'
+      - 'README.md'
+      - 'README.it.md'
+      - 'CONTRIBUTING.md'
+      - 'SECURITY.md'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/DISCUSSION_TEMPLATE/**'
   workflow_dispatch:
 
 permissions:
