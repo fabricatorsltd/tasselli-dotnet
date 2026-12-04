@@ -113,6 +113,16 @@ public static class OidcRegistration
             ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
             NameClaimType = "sub",
         };
+        if (provider.Profile == OidcProviderProfile.Google)
+        {
+            // Google documents both issuer spellings; ReadIdentity keeps the
+            // https one.
+            options.TokenValidationParameters.ValidIssuers =
+            [
+                OidcIssuers.Google,
+                OidcIssuers.GoogleBare,
+            ];
+        }
         MicrosoftOidcValidation.Configure(
             options.TokenValidationParameters,
             provider

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Tasselli.Application.Security.OpenIdConnect;
 
 namespace Tasselli.Authentication.OpenIdConnect;
@@ -55,6 +56,18 @@ public sealed partial class OidcLoginBridge
             intent.Context
         );
         DateTimeOffset now = clock.GetUtcNow().ToUniversalTime();
+        // Required, never assumed: without the provider's own sign-in time a
+        // proof could not say how fresh it is. Entra ID sends it only as an
+        // optional claim, so name the cause for the operator.
+        if (identity.ProviderAuthenticatedAt is null)
+        {
+            LogAuthTimeMissing(
+                http.RequestServices.GetRequiredService<ILoggerFactory>()
+                    .CreateLogger<OidcLoginBridge>(),
+                provider.Id
+            );
+            throw Rejected();
+        }
         if (
             !string.Equals(
                 binding.Issuer,
@@ -114,6 +127,15 @@ public sealed partial class OidcLoginBridge
         }
         return binding;
     }
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Provider reauthentication with {ProviderId} refused: the ID token has no auth_time claim. Configure the provider to send it; for Microsoft Entra ID, add the optional claim auth_time to the ID token of the app registration."
+    )]
+    private static partial void LogAuthTimeMissing(
+        ILogger logger,
+        string providerId
+    );
 
     private static bool HashValue(string? value) =>
         value is { Length: 64 } && value.All(char.IsAsciiHexDigit);

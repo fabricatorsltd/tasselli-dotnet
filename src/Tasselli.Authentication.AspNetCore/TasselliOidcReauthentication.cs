@@ -530,18 +530,11 @@ internal static partial class TasselliOidcReauthentication
                 != typeof(ILoginProviderLinks);
         });
 
-    // A local path, as OidcLoginBridge requires of a return path; checked
-    // here too so a host challenge cannot redirect elsewhere.
+    // A local path, query included, as OidcLoginBridge requires of a
+    // reauthentication's return path; checked here too so a host challenge
+    // cannot redirect elsewhere.
     internal static bool LocalPath(string? path) =>
-        !string.IsNullOrWhiteSpace(path)
-        && path.Length <= 512
-        && !path.Any(char.IsControl)
-        && path[0] == '/'
-        && !path.StartsWith("//", StringComparison.Ordinal)
-        && !path.Contains('\\')
-        && !path.Contains('%')
-        && !path.Contains('?')
-        && !path.Contains('#');
+        OidcReturnPaths.IsLocal(path, allowQuery: true);
 
     // The context comes only from the live session and the subject's stored
     // link, never from the request body.
@@ -843,8 +836,13 @@ internal static partial class TasselliOidcReauthentication
             );
             throw Refused(Unavailable);
         }
+        // A link stored with Google's bare issuer compares as the https one
+        // the token validation keeps.
         return link is { Issuer.Length: > 0, ExternalSubject.Length: > 0 }
-            ? link
+            ? link with
+            {
+                Issuer = OidcIssuers.Canonical(link.Issuer),
+            }
             : null;
     }
 

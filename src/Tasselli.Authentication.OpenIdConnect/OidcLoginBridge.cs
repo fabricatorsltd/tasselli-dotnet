@@ -169,7 +169,7 @@ public sealed partial class OidcLoginBridge(
             || intent.ExpiresAt - intent.CreatedAt > Lifetime
             || !Enum.IsDefined(intent.Context.Purpose)
             || !Text(intent.Context.ContextId, 256)
-            || !LocalPath(intent.Context.ReturnPath)
+            || !LocalPath(intent.Context)
         )
         {
             throw Rejected();
@@ -254,6 +254,10 @@ public sealed partial class OidcLoginBridge(
         OidcProvider provider
     )
     {
+        if (provider.Profile == OidcProviderProfile.Google)
+        {
+            issuer = OidcIssuers.Canonical(issuer);
+        }
         string subject = Claim(principal, "sub") ?? throw Rejected();
         string? email = Claim(principal, "email");
         string? name = ProfileClaim(principal, "name");
@@ -322,7 +326,7 @@ public sealed partial class OidcLoginBridge(
         if (
             !Enum.IsDefined(context.Purpose)
             || !Text(context.ContextId, 256)
-            || !LocalPath(context.ReturnPath)
+            || !LocalPath(context)
             || context.Purpose != OidcLoginPurpose.Reauthenticate
                 && context.Reauthentication is not null
         )
@@ -387,14 +391,13 @@ public sealed partial class OidcLoginBridge(
         && value.Length <= maximum
         && !value.Any(char.IsControl);
 
-    private static bool LocalPath(string? path) =>
-        Text(path, 512)
-        && path![0] == '/'
-        && !path.StartsWith("//", StringComparison.Ordinal)
-        && !path.Contains('\\')
-        && !path.Contains('%')
-        && !path.Contains('?')
-        && !path.Contains('#');
+    // A provider reauthentication may return to a page with a query: the
+    // step-up goes back to the page that asked for it.
+    private static bool LocalPath(OidcLoginContext context) =>
+        OidcReturnPaths.IsLocal(
+            context.ReturnPath,
+            context.Purpose == OidcLoginPurpose.Reauthenticate
+        );
 
     private static string RandomSecret() =>
         Convert
