@@ -1,6 +1,6 @@
 # RFC 0001: Confirm an action and reauthenticate its user
 
-- Status: Proposed
+- Status: Accepted
 - Target version: 0.34.0
 - Created: 2026-11-17
 - Discussion: None (moved from docs/engineering)

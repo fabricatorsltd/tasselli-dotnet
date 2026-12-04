@@ -81,10 +81,10 @@ and say what changed.
 
 ## Index
 
-RFCs 0001 and 0002 moved here from `docs/engineering`. They stay Proposed
-until an acceptance pull request.
+RFCs 0001 and 0002 moved here from `docs/engineering`. A moved RFC stays
+Proposed until a change accepts it.
 
 | RFC | Title | Status | Target version |
 | --- | --- | --- | --- |
-| [0001](0001-action-confirmation.md) | Confirm an action and reauthenticate its user | Proposed | 0.34.0 |
+| [0001](0001-action-confirmation.md) | Confirm an action and reauthenticate its user | Accepted | 0.34.0 |
 | [0002](0002-conditional-access.md) | Conditional access with network zones | Proposed | 0.34.0 |
