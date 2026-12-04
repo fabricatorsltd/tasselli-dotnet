@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+- La riautenticazione con provider può accettare una sessione recente del
+  provider, per provider e solo su scelta esplicita:
+  `OidcProvider.ReauthenticationFreshness = RecentSession` con
+  `ReauthenticationMaximumSessionAge` (da 1 minuto a `StepUpMaximumAge`,
+  verificato all'avvio) accetta un `auth_time` entro quella durata, anche
+  precedente all'avvio, e chiede al provider solo l'`auth_time` essenziale,
+  senza `prompt=login` né `max_age=0`. È per i provider che non supportano la
+  riautenticazione forzata, come Google, ed è più debole di un nuovo accesso o
+  di una verifica rafforzata con password, passkey o TOTP; all'avvio viene
+  registrato un avviso per ogni provider di questo tipo. `auth_time` resta
+  obbligatorio e `iat` non lo sostituisce mai. La prova è marcata:
+  `RecentProviderSession` sul completamento e su `VerifiedAuthentication`,
+  `ValidatedOidcReauthentication.Freshness` e il codice di audit
+  `Authentication.VerifiedRecentSession`. La `FreshLogin` predefinita mantiene
+  il comportamento della 0.33.1. Nessuna modifica allo schema.
+- Correzione della pagina dell'HTTP di identità, che diceva che Google rispetta
+  `max_age`: Google invia `auth_time` solo con l'impostazione Session age
+  claims di un'app verificata in produzione e non gli si può chiedere un nuovo
+  accesso, quindi la `FreshLogin` predefinita lo rifiuta sempre. La pagina ora descrive le due
+  modalità di freschezza, la configurazione di Google e il claim `auth_time` di
+  Microsoft Entra ID per `FreshLogin`.
+
 ## 0.33.1 (2026-12-04)
 
 - Correzione del `returnPath` della riautenticazione con provider: può avere
