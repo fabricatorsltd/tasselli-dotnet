@@ -52,7 +52,11 @@ See [choose the freshness](doc:identity-http#choose-the-freshness).
 After validated primary identity, a trusted host can call
 `CompletePrimaryStepUpAsync` with credential/session epochs captured before the
 ceremony. The host supplies the validated primary actor, exact current session
-binding and provider authentication time. This mints an audited one-use StepUp
+binding and provider authentication time. A host authority completing a provider
+reauthentication passes `verification.Freshness ==
+OidcReauthenticationFreshness.RecentSession` to the overload with
+`recentProviderSession` (0.33.2); the overload without it records a fresh-login
+proof. This mints an audited one-use StepUp
 proof, not a login proof, and cannot satisfy a stronger MFA policy. Redemption
 rechecks current freshness, assurance, methods and epochs. The host's atomic
 completion must still bind the operation hash and fence concurrent revocation;

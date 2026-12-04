@@ -726,7 +726,11 @@ needs `AddTasselliIdentity`, an `ILoginProviderLinks` that implements
 `IAuthenticationAttemptLimiter`; a missing one, or a port that keeps the default
 `FindLinkAsync`, fails start with `OptionsValidationException`. A host that keeps its own authority must complete
 the contexts of the begin route itself: only the Tasselli authority writes the
-handoff that the completion route reads.
+handoff that the completion route reads. When it mints the proof with
+`CompletePrimaryStepUpAsync`, it must pass
+`verification.Freshness == OidcReauthenticationFreshness.RecentSession` to the
+overload with `recentProviderSession`: the overload without it records a
+fresh-login proof (`Authentication.Verified`).
 
 The flow has three steps:
 
@@ -891,9 +895,12 @@ var google = new OidcProvider("google", OidcProviderProfile.Google, clientId, or
 ```
 
 - `ReauthenticationMaximumSessionAge` is required with `RecentSession` and
-  refused without it, from 1 minute to 1 day at registration; start fails with
-  `OptionsValidationException` when it is above `StepUpMaximumAge`. The
-  callback uses the lower of the two.
+  refused without it, from 1 minute to 1 day at registration. With
+  `AddTasselliIdentityOidcReauthentication` and the catalog `AddTasselliOidc`
+  registers, start fails with `OptionsValidationException` when it is above
+  `StepUpMaximumAge`, so a `StepUpMaximumAge` under 1 minute fails start for
+  every `RecentSession` provider. Whatever the host registers, the callback
+  applies the lower of the two.
 - `RecentSession` needs `SupportsReauthentication`; `AddTasselliOidc` throws
   `ArgumentException` otherwise.
 - `auth_time` stays mandatory. A token without it is refused, and the warning
@@ -913,7 +920,10 @@ recently, not that the person at this session did so now. A provider session
 left open on a shared device passes it. Use it only where a provider-only user
 has no other way to step up, keep the age short, and read
 `RecentProviderSession` or the `Authentication.VerifiedRecentSession` audit
-code where a policy must tell the two apart.
+code where a policy must tell the two apart. A session
+[elevated](doc:strong-authentication#session-elevation) with such
+a proof does not carry the marker: its elevation reads as any Primary proof's,
+and the `Authentication.VerifiedRecentSession` row of the proof is the record.
 
 A user whose provider session is older than the age is refused with
 `Authentication.ReauthenticationRejected`, like any other refusal. With Google
