@@ -28,6 +28,18 @@ public sealed record OidcProvider(
     /// <summary>Opt in only after verifying this provider returns fresh signed auth_time.</summary>
     public bool SupportsReauthentication { get; init; }
 
+    /// <summary>
+    /// Since 0.33.2. FreshLogin (default) requires a provider authentication
+    /// after the reauthentication began and asks for prompt=login and
+    /// max_age=0. RecentSession accepts a provider session that authenticated
+    /// within ReauthenticationMaximumSessionAge, for providers that cannot
+    /// force a fresh login: a weaker guarantee. Requires SupportsReauthentication.
+    /// </summary>
+    public OidcReauthenticationFreshness ReauthenticationFreshness { get; init; }
+
+    /// <summary>Since 0.33.2: required with RecentSession and only then, 1 minute to StepUpMaximumAge (checked at start).</summary>
+    public TimeSpan? ReauthenticationMaximumSessionAge { get; init; }
+
     /// <summary>Explicit native client/audience/nonce profiles; disabled by default.</summary>
     public ImmutableArray<OidcNativeClient> NativeClients { get; init; } = [];
 
@@ -99,6 +111,16 @@ public sealed record OidcProvider(
                 && !IsTenantId(MicrosoftTenantId)
             || Profile != OidcProviderProfile.Microsoft
                 && MicrosoftTenantId is not null
+            || !Enum.IsDefined(ReauthenticationFreshness)
+            || (
+                ReauthenticationFreshness
+                == OidcReauthenticationFreshness.RecentSession
+                    ? !SupportsReauthentication
+                        || ReauthenticationMaximumSessionAge is not { } age
+                        || age < TimeSpan.FromMinutes(1)
+                        || age > TimeSpan.FromDays(1)
+                    : ReauthenticationMaximumSessionAge is not null
+            )
         )
         {
             throw new ArgumentException("Invalid OIDC provider configuration.");

@@ -198,6 +198,15 @@ public static partial class IdentityEndpoints
                     TasselliOidcReauthentication.LinksSupported(provider),
                 "Tasselli provider reauthentication needs an ILoginProviderLinks that implements FindLinkAsync."
             )
+            .Validate<IServiceProvider>(
+                (options, provider) =>
+                    provider.GetService<IReauthenticationProviderCatalog>()
+                        is not { } catalog
+                    || catalog.RecentSessionMaximumAges.Values.All(age =>
+                        age <= options.StepUpMaximumAge
+                    ),
+                "ReauthenticationMaximumSessionAge must not exceed StepUpMaximumAge."
+            )
             .ValidateOnStart();
         return services;
     }
@@ -457,7 +466,12 @@ internal static partial class TasselliOidcReauthentication
             account.CredentialVersion,
             now,
             now + HandoffLifetime
-        );
+        )
+        {
+            RecentProviderSession =
+                verification.Freshness
+                == OidcReauthenticationFreshness.RecentSession,
+        };
         await services
             .GetRequiredService<IOneTimeIntentStore>()
             .AddAsync(
@@ -694,6 +708,7 @@ internal static partial class TasselliOidcReauthentication
                     proofs.CompletePrimaryStepUpAsync(
                         handoff.CredentialVersion,
                         handoff.SessionVersion,
+                        handoff.RecentProviderSession,
                         http.RequestAborted
                     )
             );

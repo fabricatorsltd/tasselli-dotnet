@@ -10,9 +10,29 @@ public sealed partial class StrongAuthenticationService
     /// Epochs must be captured before the ceremony. Never bind the actor or
     /// these arguments from client JSON. This does not assert local MFA.
     /// </summary>
+    public Task<AuthenticationTicket> CompletePrimaryStepUpAsync(
+        long expectedCredentialVersion,
+        long expectedSessionVersion,
+        CancellationToken cancellationToken = default
+    ) =>
+        CompletePrimaryStepUpAsync(
+            expectedCredentialVersion,
+            expectedSessionVersion,
+            recentProviderSession: false,
+            cancellationToken
+        );
+
+    /// <summary>
+    /// Since 0.33.2: CompletePrimaryStepUpAsync for a provider reauthentication.
+    /// recentProviderSession marks a proof that accepted a recent provider
+    /// session instead of a fresh login: the completion and the redeemed
+    /// VerifiedAuthentication carry RecentProviderSession, and the audit row is
+    /// Authentication.VerifiedRecentSession instead of Authentication.Verified.
+    /// </summary>
     public async Task<AuthenticationTicket> CompletePrimaryStepUpAsync(
         long expectedCredentialVersion,
         long expectedSessionVersion,
+        bool recentProviderSession,
         CancellationToken cancellationToken = default
     )
     {
@@ -64,7 +84,8 @@ public sealed partial class StrongAuthenticationService
             static fresh => fresh,
             cancellationToken,
             consumeChallenge: false,
-            authenticatedAt: actor.AuthenticatedAt
+            authenticatedAt: actor.AuthenticatedAt,
+            recentProviderSession: recentProviderSession
         );
     }
 

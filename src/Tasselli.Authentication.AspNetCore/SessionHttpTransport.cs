@@ -670,6 +670,9 @@ public sealed class SessionHttpTransport(
         DateTimeOffset ExpiresAt
     )
     {
+        // Since 0.33.2; a handoff sealed by 0.33.1 reads as a fresh login.
+        public bool RecentProviderSession { get; init; }
+
         public override string ToString() => "[reauthentication handoff]";
     }
 

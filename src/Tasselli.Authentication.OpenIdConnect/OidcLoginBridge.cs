@@ -72,13 +72,16 @@ public sealed partial class OidcLoginBridge(
             binding,
             Cookie(now + Lifetime)
         );
-        AuthenticationProperties properties = reauth
-            ? new OpenIdConnectChallengeProperties
-            {
-                Prompt = "login",
-                MaxAge = TimeSpan.Zero,
-            }
-            : new AuthenticationProperties();
+        AuthenticationProperties properties =
+            reauth
+            && provider.ReauthenticationFreshness
+                == OidcReauthenticationFreshness.FreshLogin
+                ? new OpenIdConnectChallengeProperties
+                {
+                    Prompt = "login",
+                    MaxAge = TimeSpan.Zero,
+                }
+                : new AuthenticationProperties();
         properties.Items[IntentProperty] = id;
         properties.Items[OriginProperty] = origin.AbsoluteUri;
         if (reauth)

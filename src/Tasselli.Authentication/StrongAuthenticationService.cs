@@ -1210,6 +1210,7 @@ public sealed partial class StrongAuthenticationService(
         {
             Method = completion.Method,
             SessionId = completion.SessionId,
+            RecentProviderSession = completion.RecentProviderSession,
         };
     }
 
@@ -1423,7 +1424,8 @@ public sealed partial class StrongAuthenticationService(
         Func<AuthenticationAccount, AuthenticationAccount> rebuild,
         CancellationToken cancellationToken,
         bool consumeChallenge = true,
-        DateTimeOffset? authenticatedAt = null
+        DateTimeOffset? authenticatedAt = null,
+        bool recentProviderSession = false
     )
     {
         AuthenticationAccount read = account;
@@ -1448,6 +1450,7 @@ public sealed partial class StrongAuthenticationService(
             )
             {
                 SessionId = actor.SessionId,
+                RecentProviderSession = recentProviderSession,
             };
             ImmutableArray<AuthenticationCompletion> current =
             [
@@ -1471,7 +1474,9 @@ public sealed partial class StrongAuthenticationService(
                     expectedVersion,
                     account.SecurityVersion,
                     consumed,
-                    "Authentication.Verified",
+                    recentProviderSession
+                        ? "Authentication.VerifiedRecentSession"
+                        : "Authentication.Verified",
                     cancellationToken
                 )
             )

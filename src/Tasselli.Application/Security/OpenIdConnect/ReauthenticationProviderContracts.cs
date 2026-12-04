@@ -8,6 +8,9 @@ namespace Tasselli.Application.Security.OpenIdConnect;
 public interface IReauthenticationProviderCatalog
 {
     ImmutableArray<string> ProviderIds { get; }
+
+    /// <summary>Since 0.33.2: the ReauthenticationMaximumSessionAge of each provider with the RecentSession freshness, checked at start against StepUpMaximumAge.</summary>
+    ImmutableDictionary<string, TimeSpan> RecentSessionMaximumAges => [];
 }
 
 /// <summary>Product port: the external providers a subject has linked.</summary>

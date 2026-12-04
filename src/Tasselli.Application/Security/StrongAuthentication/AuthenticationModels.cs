@@ -160,6 +160,9 @@ public sealed record AuthenticationCompletion(
     /// <summary>The session of the actor the proof was minted for, when the actor named one; null on completions written before 0.32.0.</summary>
     public Guid? SessionId { get; init; }
 
+    /// <summary>Since 0.33.2: a Primary proof from a provider reauthentication that accepted a recent provider session (RecentSession) instead of a fresh login.</summary>
+    public bool RecentProviderSession { get; init; }
+
     public override string ToString() => "[authentication completion]";
 }
 
@@ -274,6 +277,9 @@ public sealed record VerifiedAuthentication(
 
     /// <summary>The session the redeemed proof was minted for; null when its actor named none or before 0.32.0.</summary>
     public Guid? SessionId { get; init; }
+
+    /// <summary>Since 0.33.2: the redeemed proof came from a provider reauthentication that accepted a recent provider session instead of a fresh login.</summary>
+    public bool RecentProviderSession { get; init; }
 }
 
 /// <summary>

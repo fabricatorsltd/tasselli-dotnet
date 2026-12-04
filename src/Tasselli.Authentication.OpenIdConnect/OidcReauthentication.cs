@@ -56,18 +56,36 @@ public sealed partial class OidcLoginBridge
             intent.Context
         );
         DateTimeOffset now = clock.GetUtcNow().ToUniversalTime();
+        bool recent =
+            provider.ReauthenticationFreshness
+            == OidcReauthenticationFreshness.RecentSession;
         // Required, never assumed: without the provider's own sign-in time a
         // proof could not say how fresh it is. Entra ID sends it only as an
-        // optional claim, so name the cause for the operator.
+        // optional claim and Google only with a project setting, so name the
+        // cause for the operator.
         if (identity.ProviderAuthenticatedAt is null)
         {
-            LogAuthTimeMissing(
-                http.RequestServices.GetRequiredService<ILoggerFactory>()
-                    .CreateLogger<OidcLoginBridge>(),
-                provider.Id
-            );
+            ILogger logger = http
+                .RequestServices.GetRequiredService<ILoggerFactory>()
+                .CreateLogger<OidcLoginBridge>();
+            if (recent)
+            {
+                LogRecentSessionAuthTimeMissing(logger, provider.Id);
+            }
+            else
+            {
+                LogAuthTimeMissing(logger, provider.Id);
+            }
             throw Rejected();
         }
+        // FreshLogin: the provider authenticated after the begin. RecentSession:
+        // the provider session authenticated within the provider's maximum
+        // session age, never more than the binding allows. Never iat. A
+        // RecentSession provider without an age (one built after
+        // registration) accepts nothing.
+        TimeSpan? maximumAge = recent
+            ? provider.ReauthenticationMaximumSessionAge
+            : binding.MaximumAuthenticationAge;
         if (
             !string.Equals(
                 binding.Issuer,
@@ -80,8 +98,10 @@ public sealed partial class OidcLoginBridge
                 StringComparison.Ordinal
             )
             || identity.ProviderAuthenticatedAt is not { } at
-            || at < intent.CreatedAt - ReauthenticationSkew
+            || !recent && at < intent.CreatedAt - ReauthenticationSkew
             || at > now + ReauthenticationSkew
+            || maximumAge is not { } age
+            || now - at > age
             || now - at > binding.MaximumAuthenticationAge
         )
         {
@@ -95,7 +115,10 @@ public sealed partial class OidcLoginBridge
                 identity,
                 binding,
                 (at > now ? now : at).ToUniversalTime()
-            ),
+            )
+            {
+                Freshness = provider.ReauthenticationFreshness,
+            },
             http.RequestAborted
         );
     }
@@ -133,6 +156,15 @@ public sealed partial class OidcLoginBridge
         Message = "Provider reauthentication with {ProviderId} refused: the ID token has no auth_time claim. Configure the provider to send it; for Microsoft Entra ID, add the optional claim auth_time to the ID token of the app registration."
     )]
     private static partial void LogAuthTimeMissing(
+        ILogger logger,
+        string providerId
+    );
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Provider reauthentication with {ProviderId} (RecentSession) refused: the ID token has no auth_time claim. RecentSession still requires it; for Google, turn on Session age claims in the Google Auth Platform advanced settings, which needs a verified app in production."
+    )]
+    private static partial void LogRecentSessionAuthTimeMissing(
         ILogger logger,
         string providerId
     );

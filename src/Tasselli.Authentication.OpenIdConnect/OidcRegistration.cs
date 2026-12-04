@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -56,14 +57,41 @@ public static class OidcRegistration
         }
         // Read only by the Tasselli authentication state.
         services.TryAddSingleton<IReauthenticationProviderCatalog>(
-            new ReauthenticationProviderCatalog([
-                .. providers
-                    .Where(provider => provider.SupportsReauthentication)
-                    .Select(provider => provider.Id),
-            ])
+            new ReauthenticationProviderCatalog(
+                [
+                    .. providers
+                        .Where(provider => provider.SupportsReauthentication)
+                        .Select(provider => provider.Id),
+                ],
+                RecentSessions(providers)
+                    .ToImmutableDictionary(
+                        provider => provider.Id,
+                        provider =>
+                            provider.ReauthenticationMaximumSessionAge!.Value,
+                        StringComparer.Ordinal
+                    )
+            )
         );
+        if (RecentSessions(providers).Any())
+        {
+            services.AddSingleton<IHostedService>(
+                serviceProvider => new RecentSessionWarning(
+                    [.. RecentSessions(providers)],
+                    serviceProvider.GetRequiredService<ILoggerFactory>()
+                )
+            );
+        }
         return authentication;
     }
+
+    private static IEnumerable<OidcProvider> RecentSessions(
+        OidcProvider[] providers
+    ) =>
+        providers.Where(provider =>
+            provider.SupportsReauthentication
+            && provider.ReauthenticationFreshness
+                == OidcReauthenticationFreshness.RecentSession
+        );
 
     private static void Configure(
         OpenIdConnectOptions options,
@@ -153,8 +181,13 @@ public static class OidcRegistration
                 ).AbsoluteUri;
                 if (OidcLoginBridge.IsReauthentication(context.Properties))
                 {
-                    context.ProtocolMessage.Prompt = "login";
-                    context.ProtocolMessage.MaxAge = "0";
+                    // A recent session needs no fresh login: a provider
+                    // that cannot force one gets only the auth_time request.
+                    bool fresh =
+                        provider.ReauthenticationFreshness
+                        == OidcReauthenticationFreshness.FreshLogin;
+                    context.ProtocolMessage.Prompt = fresh ? "login" : null;
+                    context.ProtocolMessage.MaxAge = fresh ? "0" : null;
                     context.ProtocolMessage.SetParameter(
                         "claims",
                         "{\"id_token\":{\"auth_time\":{\"essential\":true}}}"
@@ -284,8 +317,48 @@ internal sealed class NoSessionHandler(
 }
 
 internal sealed class ReauthenticationProviderCatalog(
-    ImmutableArray<string> providerIds
+    ImmutableArray<string> providerIds,
+    ImmutableDictionary<string, TimeSpan> recentSessionMaximumAges
 ) : IReauthenticationProviderCatalog
 {
     public ImmutableArray<string> ProviderIds { get; } = providerIds;
+
+    public ImmutableDictionary<
+        string,
+        TimeSpan
+    > RecentSessionMaximumAges { get; } = recentSessionMaximumAges;
+}
+
+// Once at start for each provider that accepts a recent provider session.
+internal sealed partial class RecentSessionWarning(
+    ImmutableArray<OidcProvider> providers,
+    ILoggerFactory loggers
+) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        ILogger logger = loggers.CreateLogger<OidcLoginBridge>();
+        foreach (OidcProvider provider in providers)
+        {
+            LogRecentSession(
+                logger,
+                provider.Id,
+                provider.ReauthenticationMaximumSessionAge!.Value
+            );
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Provider reauthentication with {ProviderId} uses RecentSession: it accepts a provider session authenticated within {MaximumSessionAge} instead of a fresh login. This is a weaker guarantee than a fresh provider login or a password, passkey or TOTP step-up."
+    )]
+    private static partial void LogRecentSession(
+        ILogger logger,
+        string providerId,
+        TimeSpan maximumSessionAge
+    );
 }
