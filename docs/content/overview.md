@@ -22,7 +22,13 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.33.1**. A
+This bundle describes **0.33.2**. A provider that cannot force a fresh login,
+such as Google, may opt in to
+[reauthentication from a recent provider session](doc:identity-http#choose-the-freshness),
+a weaker guarantee whose proof and audit code say so. The padding of reset,
+email link and email confirmation requests ends at its minimum rather than on
+a timer tick, which had kept the request's own work time modulo the tick.
+In version 0.33.1 a
 [provider reauthentication](doc:identity-http#reauthenticate-through-an-external-provider)
 may return to a page with a query and takes Google's bare issuer, a missing
 `auth_time` is logged with its cause, and `UseBffClientIp` registered twice

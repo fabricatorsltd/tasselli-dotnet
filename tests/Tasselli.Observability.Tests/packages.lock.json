@@ -280,7 +280,7 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.33.1, )"
+          "Tasselli.Kernel": "[0.33.2, )"
         }
       },
       "tasselli.kernel": {
@@ -289,21 +289,21 @@
       "tasselli.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.33.1, )"
+          "Tasselli.Kernel": "[0.33.2, )"
         }
       },
       "tasselli.mcp": {
         "type": "Project",
         "dependencies": {
           "ModelContextProtocol": "[2.4.0, )",
-          "Tasselli.Mcp.Contracts": "[0.33.1, )"
+          "Tasselli.Mcp.Contracts": "[0.33.2, )"
         }
       },
       "tasselli.mcp.aspnetcore": {
         "type": "Project",
         "dependencies": {
           "ModelContextProtocol.AspNetCore": "[2.4.0, )",
-          "Tasselli.Mcp": "[0.33.1, )"
+          "Tasselli.Mcp": "[0.33.2, )"
         }
       },
       "tasselli.mcp.contracts": {
@@ -324,15 +324,15 @@
         "type": "Project",
         "dependencies": {
           "OpenTelemetry.Instrumentation.AspNetCore": "[1.21.0, )",
-          "Tasselli.Kernel.AspNetCore": "[0.33.1, )",
-          "Tasselli.Observability": "[0.33.1, )"
+          "Tasselli.Kernel.AspNetCore": "[0.33.2, )",
+          "Tasselli.Observability": "[0.33.2, )"
         }
       },
       "tasselli.observability.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )",
-          "Tasselli.Observability": "[0.33.1, )"
+          "Tasselli.Observability": "[0.33.2, )"
         }
       },
       "tasselli.openapi": {
@@ -345,7 +345,7 @@
       "tasselli.realtime.signalr": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.33.1, )"
+          "Tasselli.Application": "[0.33.2, )"
         }
       },
       "Microsoft.EntityFrameworkCore": {

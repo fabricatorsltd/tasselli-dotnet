@@ -123,13 +123,13 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.33.1, )"
+          "Tasselli.Kernel": "[0.33.2, )"
         }
       },
       "tasselli.auditing": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.33.1, )"
+          "Tasselli.Application": "[0.33.2, )"
         }
       },
       "tasselli.kernel": {

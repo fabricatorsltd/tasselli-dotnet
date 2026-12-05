@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "tasselli-dotnet",
   "title": "Tasselli",
-  "version": "0.33.1",
+  "version": "0.33.2",
   "channel": "stable",
   "locale": "en",
   "pages": [

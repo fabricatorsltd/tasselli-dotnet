@@ -303,13 +303,13 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.33.1, )"
+          "Tasselli.Kernel": "[0.33.2, )"
         }
       },
       "tasselli.caching.fusioncache": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.33.1, )",
+          "Tasselli.Application": "[0.33.2, )",
           "ZiggyCreatures.FusionCache": "[2.9.0, )"
         }
       },
@@ -321,10 +321,10 @@
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )",
-          "Tasselli.Application": "[0.33.1, )",
-          "Tasselli.Caching.FusionCache": "[0.33.1, )",
-          "Tasselli.Kernel": "[0.33.1, )",
-          "Tasselli.Tenancy.EntityFrameworkCore": "[0.33.1, )",
+          "Tasselli.Application": "[0.33.2, )",
+          "Tasselli.Caching.FusionCache": "[0.33.2, )",
+          "Tasselli.Kernel": "[0.33.2, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.33.2, )",
           "ZiggyCreatures.FusionCache": "[2.9.0, )"
         }
       },
@@ -334,7 +334,7 @@
       "tasselli.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.33.1, )"
+          "Tasselli.Kernel": "[0.33.2, )"
         }
       },
       "tasselli.tenancy.entityframeworkcore": {

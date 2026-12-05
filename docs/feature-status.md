@@ -1,6 +1,6 @@
 # Tasselli capability status
 
-Release candidate: **0.33.1**. Consumer upgrades and product deployment remain
+Release candidate: **0.33.2**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
 ## SQL Server verification
@@ -44,6 +44,18 @@ Other editions, case-sensitive collations and Azure SQL are not verified.
 CI status: the `sqlserver` job is configured but has not run. It runs on
 pushes to `main`, pull requests and manual dispatch, so a branch push alone
 does not start it; confirmation is the first successful run of that job.
+
+Version **0.33.2** adds an opt-in per provider, `ReauthenticationFreshness =
+RecentSession` with `ReauthenticationMaximumSessionAge`, that accepts a recent
+provider session instead of a fresh login for providers that cannot force one,
+such as Google. `auth_time` stays mandatory; the proof carries
+`RecentProviderSession` and the audit code is
+`Authentication.VerifiedRecentSession`. The default keeps 0.33.1 behaviour. It
+also fixes the response padding of reset, email link and email confirmation
+requests, which ended on a timer tick and so kept the request's own work time
+modulo the tick; it now ends at the minimum unless the work takes longer. The
+4 ms margin was measured on macOS; the 20 ms Windows margin has not been
+measured. No schema change. See [the changelog](../CHANGELOG.md).
 
 Version **0.33.1** fixes provider reauthentication: `returnPath` may carry a
 query, checked as a local path of at most 512 characters with no `//`, `\`,

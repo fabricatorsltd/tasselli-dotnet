@@ -1,0 +1,5 @@
+{
+  "title": "Verificare gli avvisi con un'esercitazione di sicurezza",
+  "summary": "Attiva ogni regola di rilevamento esercitabile in un ambiente di test e controlla che ogni avviso raggiunga i tuoi sink, nel processo o con fab-drill.",
+  "group": "Sicurezza"
+}

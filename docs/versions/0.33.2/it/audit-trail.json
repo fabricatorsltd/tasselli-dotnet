@@ -1,0 +1,5 @@
+{
+  "title": "Tenere un audit trail a prova di manomissione",
+  "summary": "Registra chi ha modificato quale record e perché nel tuo SaveChanges, concatena e firma le voci ed esportale per le ispezioni.",
+  "group": "Sicurezza"
+}
