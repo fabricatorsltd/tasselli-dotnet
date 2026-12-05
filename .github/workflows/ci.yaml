@@ -77,30 +77,63 @@ jobs:
       - name: Verify release admission without polling
         if: runner.os == 'macOS'
         run: bash scripts/test-release-gate.sh
-  integration:
+  # The integration shards, planned from one list: the named shards below,
+  # and "remaining" for every other tests/*.Tests project, so the shards
+  # always cover every test project once. Tasselli.Tests runs in the build
+  # job.
+  shards:
     if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - id: plan
+        run: |
+          named='authentication: Tasselli.Authentication.Tests
+          detection-and-auditing: Tasselli.Detection.Tests Tasselli.Auditing.Tests
+          openidconnect-mail-and-notifications: Tasselli.Authentication.OpenIdConnect.Tests Tasselli.Mailing.Tests Tasselli.Notifications.Tests'
+          taken=' Tasselli.Tests '
+          shards='[]'
+          while IFS= read -r line; do
+            shard=${line%%:*}
+            projects=$(echo "${line#*:}" | xargs)
+            for project in $projects; do
+              if [ ! -d "tests/$project" ]; then
+                echo "::error::Shard $shard names $project, which is not a folder under tests."
+                exit 1
+              fi
+              case "$taken" in
+                *" $project "*)
+                  echo "::error::$project is in more than one shard."
+                  exit 1 ;;
+              esac
+              taken="$taken$project "
+            done
+            shards=$(jq -c --arg shard "$shard" --arg projects "$projects" \
+              '. + [{shard: $shard, projects: $projects}]' <<< "$shards")
+          done <<< "$(echo "$named" | sed 's/^ *//')"
+          remaining=''
+          for directory in tests/*.Tests; do
+            project=$(basename "$directory")
+            case "$taken" in
+              *" $project "*) ;;
+              *) remaining="$remaining $project" ;;
+            esac
+          done
+          remaining=$(echo "$remaining" | xargs)
+          if [ -n "$remaining" ]; then
+            shards=$(jq -c --arg projects "$remaining" \
+              '. + [{shard: "remaining", projects: $projects}]' <<< "$shards")
+          fi
+          echo "$shards" | jq .
+          echo "matrix=$(jq -c '{include: .}' <<< "$shards")" >> "$GITHUB_OUTPUT"
+  integration:
+    needs: shards
     name: integration (${{ matrix.shard }})
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - shard: authentication
-            projects: Tasselli.Authentication.Tests
-          - shard: detection-and-auditing
-            projects: Tasselli.Detection.Tests Tasselli.Auditing.Tests
-          - shard: openidconnect-mail-and-notifications
-            projects: >-
-              Tasselli.Authentication.OpenIdConnect.Tests
-              Tasselli.Mailing.Tests Tasselli.Notifications.Tests
-          # Every other test project, so a new one runs without an edit here.
-          # Tasselli.Tests runs in the build job.
-          - shard: remaining
-            projects: ''
-            except: >-
-              Tasselli.Tests Tasselli.Authentication.Tests
-              Tasselli.Detection.Tests Tasselli.Auditing.Tests
-              Tasselli.Authentication.OpenIdConnect.Tests
-              Tasselli.Mailing.Tests Tasselli.Notifications.Tests
+      matrix: ${{ fromJSON(needs.shards.outputs.matrix) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -110,23 +143,21 @@ jobs:
           cache: true
           cache-dependency-path: '**/packages.lock.json'
       - run: dotnet restore --locked-mode
+      # Every project runs; the step fails at the end if any of them did.
       - env:
           PROJECTS: ${{ matrix.projects }}
-          EXCEPT: ${{ matrix.except }}
         run: |
-          if [ -z "$PROJECTS" ]; then
-            for directory in tests/*.Tests; do
-              project=$(basename "$directory")
-              case " $EXCEPT " in
-                *" $project "*) ;;
-                *) PROJECTS="$PROJECTS $project" ;;
-              esac
-            done
-          fi
+          failed=''
           for project in $PROJECTS; do
-            dotnet test "tests/$project" -c Release --no-restore \
-              -- RunConfiguration.TreatNoTestsAsError=true
+            if ! dotnet test "tests/$project" -c Release --no-restore \
+              -- RunConfiguration.TreatNoTestsAsError=true; then
+              failed="$failed $project"
+            fi
           done
+          if [ -n "$failed" ]; then
+            echo "::error::Failed:$failed"
+            exit 1
+          fi
 
   postgres:
     runs-on: ubuntu-latest
