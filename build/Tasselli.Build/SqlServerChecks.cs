@@ -13,28 +13,33 @@ internal static class SqlServerChecks
                 "Set TASSELLI_TEST_SQLSERVER to the connection string of a disposable SQL Server."
             );
         }
-        await Program.RunAsync(
-            Program.Dotnet,
-            ["restore", "tests/Tasselli.Integrations.Tests", "--locked-mode"]
-        );
-        await Program.RunAsync(
-            Program.Dotnet,
-            [
-                "test",
-                "tests/Tasselli.Integrations.Tests",
-                "-c",
-                "Release",
-                "--no-restore",
-                "--filter",
-                "Category=Postgres",
-                "--",
-                "RunConfiguration.TreatNoTestsAsError=true",
-            ],
-            environment: new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["TASSELLI_TEST_SQLSERVER"] = configured,
-                ["TASSELLI_TEST_POSTGRES"] = "",
-            }
-        );
+        foreach (string project in TestProjects.With(TestProjects.Postgres))
+        {
+            await Program.RunAsync(
+                Program.Dotnet,
+                ["restore", project, "--locked-mode"]
+            );
+            await Program.RunAsync(
+                Program.Dotnet,
+                [
+                    "test",
+                    project,
+                    "-c",
+                    "Release",
+                    "--no-restore",
+                    "--filter",
+                    "Category=Postgres",
+                    "--",
+                    "RunConfiguration.TreatNoTestsAsError=true",
+                ],
+                environment: new Dictionary<string, string>(
+                    StringComparer.Ordinal
+                )
+                {
+                    ["TASSELLI_TEST_SQLSERVER"] = configured,
+                    ["TASSELLI_TEST_POSTGRES"] = "",
+                }
+            );
+        }
     }
 }

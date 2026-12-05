@@ -119,18 +119,21 @@ internal static partial class SourceChecks
         }
         if (platformTests)
         {
-            await RunAsync(
-                "test",
-                "tests/Tasselli.Integrations.Tests",
-                "-c",
-                "Release",
-                "--no-build",
-                "--no-restore",
-                "--filter",
-                "Platform=true",
-                "--",
-                "RunConfiguration.TreatNoTestsAsError=true"
-            );
+            foreach (string project in TestProjects.With(TestProjects.Platform))
+            {
+                await RunAsync(
+                    "test",
+                    project,
+                    "-c",
+                    "Release",
+                    "--no-build",
+                    "--no-restore",
+                    "--filter",
+                    "Platform=true",
+                    "--",
+                    "RunConfiguration.TreatNoTestsAsError=true"
+                );
+            }
         }
         else if (!unitTestsOnly)
         {

@@ -76,23 +76,30 @@ internal static class PostgresChecks
         }
     }
 
-    private static Task<string> RunTestsAsync(string connection) =>
-        Program.RunAsync(
-            Program.Dotnet,
-            [
-                "test",
-                "tests/Tasselli.Integrations.Tests",
-                "-c",
-                "Release",
-                "--no-restore",
-                "--filter",
-                "Category=Postgres",
-                "--",
-                "RunConfiguration.TreatNoTestsAsError=true",
-            ],
-            environment: new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["TASSELLI_TEST_POSTGRES"] = connection,
-            }
-        );
+    private static async Task RunTestsAsync(string connection)
+    {
+        foreach (string project in TestProjects.With(TestProjects.Postgres))
+        {
+            await Program.RunAsync(
+                Program.Dotnet,
+                [
+                    "test",
+                    project,
+                    "-c",
+                    "Release",
+                    "--no-restore",
+                    "--filter",
+                    "Category=Postgres",
+                    "--",
+                    "RunConfiguration.TreatNoTestsAsError=true",
+                ],
+                environment: new Dictionary<string, string>(
+                    StringComparer.Ordinal
+                )
+                {
+                    ["TASSELLI_TEST_POSTGRES"] = connection,
+                }
+            );
+        }
+    }
 }
