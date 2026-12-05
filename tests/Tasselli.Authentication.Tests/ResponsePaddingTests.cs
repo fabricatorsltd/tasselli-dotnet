@@ -62,7 +62,7 @@ public sealed class ResponsePaddingTests
         Assert.InRange(
             waited,
             Minimum - ResponsePadding.Margin - TimeSpan.FromMilliseconds(2),
-            TimeSpan.FromSeconds(5)
+            Minimum + ResponsePadding.FrozenAfter + TimeSpan.FromSeconds(2)
         );
     }
 
@@ -84,6 +84,26 @@ public sealed class ResponsePaddingTests
             Assert.True(
                 clock.GetElapsedTime(started) >= TimeSpan.FromMilliseconds(15)
             );
+        }
+    }
+
+    [Fact]
+    public async Task AClockThatTicksEvery15MsIsNeverLeftBeforeTheMinimum()
+    {
+        var clock = new CoarseClock(TimeSpan.FromMilliseconds(15));
+        foreach (int milliseconds in new[] { 5, 10, 40, 5, 10, 40 })
+        {
+            var minimum = TimeSpan.FromMilliseconds(milliseconds);
+            long started = clock.GetTimestamp();
+
+            await ResponsePadding.UntilAsync(
+                clock,
+                started,
+                minimum,
+                CancellationToken.None
+            );
+
+            Assert.True(clock.GetElapsedTime(started) >= minimum);
         }
     }
 
@@ -164,6 +184,17 @@ public sealed class ResponsePaddingTests
 
     private static double Median(List<double> values) =>
         values.Order().ElementAt(values.Count / 2);
+
+    // A timestamp that moves only in whole ticks.
+    private sealed class CoarseClock(TimeSpan tick) : TimeProvider
+    {
+        private readonly long _tick = (long)(
+            tick.TotalSeconds * Stopwatch.Frequency
+        );
+
+        public override long GetTimestamp() =>
+            Stopwatch.GetTimestamp() / _tick * _tick;
+    }
 
     // Half as fast as real time: the padding's spin gives up and waits on
     // the timer, more than once.

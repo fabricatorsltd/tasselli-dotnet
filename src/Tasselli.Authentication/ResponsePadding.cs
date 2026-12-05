@@ -6,40 +6,27 @@ namespace Tasselli.Authentication;
 // clock. A timer alone ends on a timer tick, so the total kept the request's
 // own work time modulo the tick (a skipped intent and mail showed); the
 // timer now stops Margin early and a short spin ends at the deadline itself.
-// Margin follows how late the timer has been observed to wake, so it covers
-// a coarser tick (about 15.6 ms on Windows by default) and a loaded machine,
-// within MaximumMargin. A clock that does not keep up with real time ends a
-// spin after twice the margin and waits on its timer, rechecking the
-// deadline after each wait; a frozen clock (a test clock) returns at that
-// point instead, having waited about minimum in real time.
+// When a loaded machine wakes the timer after the deadline, the request ends
+// then, as before. A clock that does not keep up with real time ends a spin
+// after twice the margin and waits on its timer, rechecking the deadline
+// after each wait; a clock that has not moved for FrozenAfter of real waits
+// (a frozen test clock) is left at that point.
 internal static class ResponsePadding
 {
-    // The least margin: timers on an idle machine woke up to about 2 ms
-    // late, and at 2 ms the overshoot still showed, at 4 ms it did not.
-    internal static readonly TimeSpan BaseMargin = TimeSpan.FromMilliseconds(4);
-
-    // Caps the spin a late timer can cause, in CPU time per request.
-    internal static readonly TimeSpan MaximumMargin = TimeSpan.FromMilliseconds(
-        40
+    // Timers on Linux and macOS tick every millisecond and woke up to about
+    // 2 ms late: at 2 ms the overshoot still showed, at 4 ms it did not.
+    // Windows ticks every 15.6 ms by default, so its margin adds one tick.
+    // Fixed on purpose: a margin that followed the observed lateness grew
+    // with load, and the spin with it.
+    internal static readonly TimeSpan Margin = TimeSpan.FromMilliseconds(
+        OperatingSystem.IsWindows() ? 20 : 4
     );
 
-    // How late the timer woke, at its highest, decaying by 1/64 per wait.
-    // Windows starts at its default tick, so the first requests do not end
-    // on one.
-    private static long _late = OperatingSystem.IsWindows()
-        ? TimeSpan.FromMilliseconds(16).Ticks
-        : 0;
-
-    /// <summary>How long before the deadline the timer stops: BaseMargin plus the observed lateness, at most MaximumMargin.</summary>
-    internal static TimeSpan Margin
-    {
-        get
-        {
-            TimeSpan margin =
-                BaseMargin + TimeSpan.FromTicks(Volatile.Read(ref _late));
-            return margin < MaximumMargin ? margin : MaximumMargin;
-        }
-    }
+    // Longer than any timestamp granularity a clock is expected to have,
+    // so a coarse clock is not taken for a frozen one.
+    internal static readonly TimeSpan FrozenAfter = TimeSpan.FromMilliseconds(
+        100
+    );
 
     /// <summary>Waits until minimum has passed since started (a clock timestamp); returns at once when it already has.</summary>
     public static async Task UntilAsync(
@@ -49,16 +36,14 @@ internal static class ResponsePadding
         CancellationToken cancellationToken
     )
     {
-        long entered = clock.GetTimestamp();
-        TimeSpan margin = Margin;
-        TimeSpan coarse = minimum - clock.GetElapsedTime(started) - margin;
+        TimeSpan coarse = minimum - clock.GetElapsedTime(started) - Margin;
         if (coarse > TimeSpan.Zero)
         {
-            TimeSpan target = clock.GetElapsedTime(started) + coarse;
             await Task.Delay(coarse, clock, cancellationToken);
-            Observe(clock.GetElapsedTime(started) - target);
         }
-        TimeSpan spinLimit = margin * 2;
+        TimeSpan spinLimit = Margin * 2;
+        long moved = clock.GetTimestamp();
+        long still = Stopwatch.GetTimestamp();
         while (true)
         {
             long spinning = Stopwatch.GetTimestamp();
@@ -72,8 +57,17 @@ internal static class ResponsePadding
                 Thread.SpinWait(20);
             }
             TimeSpan left = minimum - clock.GetElapsedTime(started);
-            long before = clock.GetTimestamp();
-            if (left <= TimeSpan.Zero || before == entered)
+            if (left <= TimeSpan.Zero)
+            {
+                return;
+            }
+            long now = clock.GetTimestamp();
+            if (now != moved)
+            {
+                moved = now;
+                still = Stopwatch.GetTimestamp();
+            }
+            else if (Stopwatch.GetElapsedTime(still) >= FrozenAfter)
             {
                 return;
             }
@@ -86,19 +80,6 @@ internal static class ResponsePadding
                 clock,
                 cancellationToken
             );
-            if (clock.GetTimestamp() == before)
-            {
-                return;
-            }
         }
-    }
-
-    private static void Observe(TimeSpan late)
-    {
-        long observed = late > TimeSpan.Zero ? late.Ticks : 0;
-        long current = Volatile.Read(ref _late);
-        long next = Math.Max(observed, current - current / 64);
-        // A lost race keeps a neighbour's value, which is as good.
-        Interlocked.CompareExchange(ref _late, next, current);
     }
 }
