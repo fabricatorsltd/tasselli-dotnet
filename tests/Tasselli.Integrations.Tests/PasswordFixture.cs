@@ -1,4 +1,7 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using Isopoh.Cryptography.Argon2;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -55,7 +58,7 @@ internal sealed class PasswordFixture : IAsyncDisposable
     public const string Network = "198.51.100.7";
 
     private static readonly Lazy<string> Dummy = new(() =>
-        new Argon2idPasswordHasher().Hash(AuthenticationRules.Token())
+        new FastPasswordHasher().Hash(AuthenticationRules.Token())
     );
 
     private readonly bool _postgres;
@@ -79,7 +82,7 @@ internal sealed class PasswordFixture : IAsyncDisposable
         );
     public PasswordContextFactory Factory { get; }
     public EfStrongAuthenticationStore<PasswordContext> Store { get; }
-    public SpyHasher Hasher { get; } = new(new Argon2idPasswordHasher());
+    public SpyHasher Hasher { get; } = new(new FastPasswordHasher());
     public PasswordAuthority Authority { get; }
     public TestResolver Resolver { get; } = new();
     public InteractiveSessionService Sessions { get; }
@@ -344,4 +347,47 @@ internal sealed class SpyHasher(IPasswordHasher inner) : IPasswordHasher
         Interlocked.Increment(ref _supportChecks);
         return inner.IsSupportedHash(storedHash);
     }
+}
+
+// Argon2id at the lowest cost the production hasher accepts (m=4096, t=1,
+// p=1), so a test host does not pay 19 MiB per hash. Verification and the
+// cost ceilings are the production hasher's; only its rehash request for a
+// value at exactly these parameters becomes Success.
+internal sealed class FastPasswordHasher : IPasswordHasher
+{
+    private const string Parameters = "$argon2id$v=19$m=4096,t=1,p=1$";
+
+    private readonly Argon2idPasswordHasher _production = new();
+
+    public string Hash(string password) =>
+        Argon2.Hash(
+            new Argon2Config
+            {
+                Type = Argon2Type.HybridAddressing,
+                Version = Argon2Version.Nineteen,
+                Password = Encoding.UTF8.GetBytes(password),
+                Salt = RandomNumberGenerator.GetBytes(16),
+                MemoryCost = 4096,
+                TimeCost = 1,
+                Lanes = 1,
+                Threads = 1,
+                HashLength = 32,
+            }
+        );
+
+    public PasswordVerification Verify(string password, string expectedHash)
+    {
+        PasswordVerification result = _production.Verify(
+            password,
+            expectedHash
+        );
+        return
+            result == PasswordVerification.SuccessRehashNeeded
+            && expectedHash.StartsWith(Parameters, StringComparison.Ordinal)
+            ? PasswordVerification.Success
+            : result;
+    }
+
+    public bool IsSupportedHash(string storedHash) =>
+        _production.IsSupportedHash(storedHash);
 }

@@ -289,7 +289,10 @@ public sealed class PasswordCredentialTests
     [Fact]
     public async Task SuccessfulLoginRehashesAWeakerHash()
     {
-        await using var f = new PasswordFixture();
+        // The rehash must reach the production parameters.
+        await using var f = new PasswordFixture(more: services =>
+            services.AddSingleton<IPasswordHasher>(new Argon2idPasswordHasher())
+        );
         await f.InitializeAsync();
         string weak = Hash(
             PasswordFixture.Password,
