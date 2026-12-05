@@ -674,9 +674,9 @@ un'eccezione.
 
 `RequestAsync(login, networkPartition)` risponde allo stesso modo, e impiega
 almeno `ResetMinimumDuration` (400 ms per impostazione predefinita, fino a
-2 secondi), sia che il login esista sia che non esista. Termina esattamente a
-quel minimo e non al tick successivo di un timer, così la durata totale non
-rivela quanto è durato il lavoro della richiesta. Viene segnalato solo il
+2 secondi), sia che il login esista sia che non esista. Termina a quel minimo
+e non su un tick di timer, a meno che il lavoro della richiesta duri di più.
+Viene segnalato solo il
 limite di rete, come `Authentication.AttemptsExceeded` con `RetryAfterSeconds`;
 un limite della coppia o del login pieno, un login sconosciuto e un errore di
 recapito terminano in silenzio. Poiché `password.reset.login` conta da qualsiasi

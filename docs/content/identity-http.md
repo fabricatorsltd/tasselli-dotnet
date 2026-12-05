@@ -591,9 +591,9 @@ services.AddScoped<IEmailLinkLoginMailer, LinkMailer>();
 | `NetworkLimit` | 20 per hour | Network, key `email-link.network`; the only one reported |
 | `MinimumDuration` | 400 ms | 0 to 2 seconds |
 
-The request answers 202 `{}` for every login, padded to exactly
-`MinimumDuration` so the total does not reveal how long its own work took, and
-429 only for the network limit; delivery errors end silently, as the password
+The request answers 202 `{}` for every login, padded to `MinimumDuration` (it
+ends at the minimum rather than on a timer tick, unless its own work takes
+longer), and 429 only for the network limit; delivery errors end silently, as the password
 reset request does. Put the token in the URL fragment, for example
 `https://app.example.test/login/link#token=...`: the SPA reads the fragment and
 posts it to `/email-link/complete`, so the token never reaches server logs or

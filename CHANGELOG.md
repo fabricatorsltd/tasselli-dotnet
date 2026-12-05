@@ -25,19 +25,24 @@
   the Microsoft Entra ID `auth_time` claim for `FreshLogin`.
 
 - Fix response padding of password reset, email link and email confirmation
-  requests: the total no longer reveals how long the request's own work took.
-  The padding ended on a timer tick of about a millisecond, so the total kept
-  the work time modulo a millisecond, and a request that skips the reset
-  intent and mail (an unknown login or a decoy account) answered measurably
-  sooner than one for an existing account, which allowed account enumeration
-  by timing. The padding now stops its timer 4 ms early and waits the rest
-  until the minimum itself, and it no longer ends before the minimum. No
-  option or schema change.
+  requests. The padding ended on a timer tick, so the total kept the
+  request's own work time modulo the tick (about 1 ms on Linux and macOS,
+  about 15.6 ms by default on Windows). On all three requests, one that skips
+  the intent and mail (an unknown login, a full limit, or a decoy account on
+  reset and email link) could be told apart by timing from one that sends it,
+  which allowed account enumeration. The padding now stops its timer early by a
+  margin that follows how late the timer has been seen to wake (4 to 40 ms,
+  starting at 20 ms on Windows) and waits the rest in a short spin, so it ends
+  at the minimum rather than on a timer tick, unless the work itself takes
+  longer or a loaded machine wakes it later than the margin. It no longer ends
+  before the minimum. Measured on macOS; on Windows the margin comes from the
+  default tick and has not been measured. No option or schema change.
 
 - Split the integration tests into one test project per area, so each
   package is covered by the suites that use it and the solution runs them in
   parallel; `verify --platform-tests`, `postgres` and `sqlserver` run every
-  project that holds such tests. No package change.
+  project that holds such tests. No API or behaviour change; the shipped
+  assemblies now grant `InternalsVisibleTo` to the new test projects.
 
 ## 0.33.1 (2026-12-04)
 
