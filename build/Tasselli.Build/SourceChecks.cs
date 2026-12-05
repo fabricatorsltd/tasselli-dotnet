@@ -13,20 +13,16 @@ internal static partial class SourceChecks
         "Tasselli.Application",
         "Tasselli.Infrastructure",
     ];
+
+    // Every folder under tests but UncheckedTests joins them
+    // (TestProjects.Folders), so a new test project cannot escape the
+    // checks.
+    // The unit suite predates these checks and has not been brought to
+    // them.
+    private const string UncheckedTests = "tests/Tasselli.Tests";
+
     private static readonly string[] ExtraFolders =
     [
-        "tests/Tasselli.Auditing.Tests",
-        "tests/Tasselli.Authentication.OpenIdConnect.Tests",
-        "tests/Tasselli.Authentication.Tests",
-        "tests/Tasselli.Detection.Tests",
-        "tests/Tasselli.Documentation.Tests",
-        "tests/Tasselli.Integrations.Tests",
-        "tests/Tasselli.Mailing.Tests",
-        "tests/Tasselli.Mcp.Tests",
-        "tests/Tasselli.Notifications.Tests",
-        "tests/Tasselli.Observability.Tests",
-        "tests/Tasselli.Realtime.Tests",
-        "tests/Tasselli.Testing",
         "samples",
         "tools",
         "build",
@@ -305,7 +301,13 @@ internal static partial class SourceChecks
             )
             .ToList();
         folders.AddRange(
-            ExtraFolders.Select(path => Path.Combine(Program.Root, path))
+            ExtraFolders
+                .Concat(
+                    TestProjects
+                        .Folders()
+                        .Where(folder => folder != UncheckedTests)
+                )
+                .Select(path => Path.Combine(Program.Root, path))
         );
         folders.Add(
             Path.Combine(
