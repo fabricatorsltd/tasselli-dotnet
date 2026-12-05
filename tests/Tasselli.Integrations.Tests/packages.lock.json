@@ -2,16 +2,6 @@
   "version": 2,
   "dependencies": {
     "net10.0": {
-      "Microsoft.AspNetCore.SignalR.Client": {
-        "type": "Direct",
-        "requested": "[10.0.15, )",
-        "resolved": "10.0.15",
-        "contentHash": "mmv6w8Gt10Nqd7kz29V0IqnzrcYUeokmt1nufabfOth50LXYB2KNCzqCAfP9GO+iDc3iRuReX418uAnJjuma/A==",
-        "dependencies": {
-          "Microsoft.AspNetCore.Http.Connections.Client": "10.0.15",
-          "Microsoft.AspNetCore.SignalR.Client.Core": "10.0.15"
-        }
-      },
       "Microsoft.AspNetCore.TestHost": {
         "type": "Direct",
         "requested": "[10.0.15, )",
@@ -123,25 +113,10 @@
         "resolved": "2.0.0",
         "contentHash": "oWbRv/BTztKJxKFr3FBurWBBCgE1+nUTm3pwtA3Yg7Xeo4wDpaLstAwqx8HeQG3/b9yOs2qykpqfbNPJ40McIw=="
       },
-      "Microsoft.AspNetCore.Http.Connections.Client": {
-        "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "TxR1UiKDHUrKzVmiPrlF5QWROgk1GqmIAxUioZi1QaLi5fAhAgcjbs1odpoKDSfv8RxJXTPmAoQLgObZwighlg=="
-      },
-      "Microsoft.AspNetCore.SignalR.Client.Core": {
-        "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "z19Lex/ADfsq2XiJoFV1RkVqgmk3P4HTEzDdQmWHxf0Tv5jhzMZXrIxUIure193M1b0mgsQoLbK3bivcQkqKvw=="
-      },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "Transitive",
         "resolved": "8.0.0",
         "contentHash": "3WA9q9yVqJp222P3x1wYIGDAkpjAku0TMUaaQV22g6L67AI0LdOIrVS7Ht2vJfLHGSPVuqN94vIr15qn+HEkHw=="
-      },
-      "Microsoft.Bcl.Cryptography": {
-        "type": "Transitive",
-        "resolved": "10.0.2",
-        "contentHash": "LG9Yll3B5aNpxv0+D47g6LiOiKBIlodhcHdQwcYzo8VeexFLGqx5ymetmA2aBRyo9cCcWsQWrFsdbsr8LvmWDw=="
       },
       "Microsoft.CodeCoverage": {
         "type": "Transitive",
@@ -200,16 +175,6 @@
           "SQLitePCLRaw.core": "2.1.13"
         }
       },
-      "Microsoft.Extensions.AI.Abstractions": {
-        "type": "Transitive",
-        "resolved": "10.11.0",
-        "contentHash": "h4DX/TdJU4fk1GGaf19n6Kujkj6VXbGeL4UEOsQ8+ZJC5fVApPauokCtvBP684BYbczUYZQNfo1mbmyHG4WVSg=="
-      },
-      "Microsoft.Extensions.ApiDescription.Server": {
-        "type": "Transitive",
-        "resolved": "10.0.0",
-        "contentHash": "NCWCGiwRwje8773yzPQhvucYnnfeR+ZoB1VRIrIMp4uaeUNw7jvEPHij3HIbwCDuNCrNcphA00KSAR9yD9qmbg=="
-      },
       "Microsoft.Extensions.DependencyModel": {
         "type": "Transitive",
         "resolved": "10.0.15",
@@ -248,55 +213,49 @@
       },
       "Microsoft.IdentityModel.Abstractions": {
         "type": "Transitive",
-        "resolved": "8.19.2",
-        "contentHash": "HJbo/lnSfNHUfphPRT910poQc4T2/9+8svFLvzuaYHGAOJ2Tu+oEDqpX0BVP3BJ4OuUM1kylEKyaiX2fCAK3Cw=="
+        "resolved": "8.14.0",
+        "contentHash": "iwbCpSjD3ehfTwBhtSNEtKPK0ICun6ov7Ibx6ISNA9bfwIyzI2Siwyi9eJFCJBwxowK9xcA1mj+jBWiigeqgcQ=="
       },
       "Microsoft.IdentityModel.JsonWebTokens": {
         "type": "Transitive",
-        "resolved": "8.19.2",
-        "contentHash": "ui3fuBT4fs8kdKfBthI4NzLYIBIneEVS8UrL1JVBzAn80UiKmngBBi0BEByE7n/9c+EElcfFlCMFFTqpkBSLNA==",
+        "resolved": "7.7.1",
+        "contentHash": "3Izi75UCUssvo8LPx3OVnEeZay58qaFicrtSnbtUt7q8qQi0gy46gh4V8VUTkMVMKXV6VMyjBVmeNNgeCUJuIw==",
         "dependencies": {
-          "Microsoft.IdentityModel.Tokens": "8.19.2"
+          "Microsoft.IdentityModel.Tokens": "7.7.1"
         }
       },
       "Microsoft.IdentityModel.Logging": {
         "type": "Transitive",
-        "resolved": "8.19.2",
-        "contentHash": "r5YLDIxGOnkVJHrqXv/iD1FM1CgGrQOdriXuvuWvTPmKbnGANhEysq9XKmN6IHjf2a+9bAGEpnoRBsAQlvJU5w==",
+        "resolved": "7.7.1",
+        "contentHash": "BZNgSq/o8gsKExdYoBKPR65fdsxW0cTF8PsdqB8y011AGUJJW300S/ZIsEUD0+sOmGc003Gwv3FYbjrVjvsLNQ==",
         "dependencies": {
-          "Microsoft.IdentityModel.Abstractions": "8.19.2"
+          "Microsoft.IdentityModel.Abstractions": "7.7.1"
         }
       },
       "Microsoft.IdentityModel.Protocols": {
         "type": "Transitive",
-        "resolved": "8.19.2",
-        "contentHash": "sGxSsSrZXNmca6D+jHH2rVRyo2nNRd/g4H9CFbPmLLq0xgoH1U0orLWE5minfijw7+zq49tBs7txenbfAErRoQ==",
+        "resolved": "7.7.1",
+        "contentHash": "h+fHHBGokepmCX+QZXJk4Ij8OApCb2n2ktoDkNX5CXteXsOxTHMNgjPGpAwdJMFvAL7TtGarUnk3o97NmBq2QQ==",
         "dependencies": {
-          "Microsoft.IdentityModel.Tokens": "8.19.2"
+          "Microsoft.IdentityModel.Tokens": "7.7.1"
         }
       },
       "Microsoft.IdentityModel.Protocols.OpenIdConnect": {
         "type": "Transitive",
-        "resolved": "8.19.2",
-        "contentHash": "1XOcyY36cVymzE3qKdzKaUEZ4Pzt7ZpSa14JZoPPK1NLFUkQDs85TCqpV6XDo0YjFXj6nVK00AfOHppjghjhtw==",
+        "resolved": "7.7.1",
+        "contentHash": "yT2Hdj8LpPbcT9C9KlLVxXl09C8zjFaVSaApdOwuecMuoV4s6Sof/mnTDz/+F/lILPIBvrWugR9CC7iRVZgbfQ==",
         "dependencies": {
-          "Microsoft.IdentityModel.Protocols": "8.19.2",
-          "System.IdentityModel.Tokens.Jwt": "8.19.2"
+          "Microsoft.IdentityModel.Protocols": "7.7.1",
+          "System.IdentityModel.Tokens.Jwt": "7.7.1"
         }
       },
       "Microsoft.IdentityModel.Tokens": {
         "type": "Transitive",
-        "resolved": "8.19.2",
-        "contentHash": "GtPC1S02uH1gOO4fQ+zRysIicKmEXaYFP8PIkdJYXqMyruYhopre4ozVHp0XiDSA0+GJvOZH9prxCPvgBMg4Ww==",
+        "resolved": "7.7.1",
+        "contentHash": "fQ0VVCba75lknUHGldi3iTKAYUQqbzp1Un8+d9cm9nON0Gs8NAkXddNg8iaUB0qi/ybtAmNWizTR4avdkCJ9pQ==",
         "dependencies": {
-          "Microsoft.Bcl.Cryptography": "10.0.2",
-          "Microsoft.IdentityModel.Logging": "8.19.2"
+          "Microsoft.IdentityModel.Logging": "7.7.1"
         }
-      },
-      "Microsoft.OpenApi": {
-        "type": "Transitive",
-        "resolved": "3.11.0",
-        "contentHash": "kvQz+mL/fnDw2VaE8zMyQhbMv7FmOYUydIhCVNKxQdrLu9XiMT/07DHwJ5YkRO2uzcxTFvMAKFKKywxoyLKHcA=="
       },
       "Microsoft.SqlServer.Server": {
         "type": "Transitive",
@@ -329,14 +288,6 @@
           "BouncyCastle.Cryptography": "2.7.0",
           "MimeKit.Core": "5.0.0",
           "System.Security.Cryptography.Pkcs": "10.0.13"
-        }
-      },
-      "ModelContextProtocol.Core": {
-        "type": "Transitive",
-        "resolved": "2.4.0",
-        "contentHash": "q98pZMlcxhsh0LpGXcT2ow7sGNveCPhDlJT3zJ7Cz5nNyPmPkm8P57dUIUpzv1w6qWbdSZcR/Z+RbZtNYjEmXQ==",
-        "dependencies": {
-          "Microsoft.Extensions.AI.Abstractions": "10.11.0"
         }
       },
       "Npgsql": {
@@ -407,27 +358,6 @@
           "SQLitePCLRaw.core": "3.0.5"
         }
       },
-      "Swashbuckle.AspNetCore.Swagger": {
-        "type": "Transitive",
-        "resolved": "11.0.1",
-        "contentHash": "tTcRgM4wIEYZEHMUi0f3miviaIBrsmLtyT6Hl+cp3VBsMHkGbXgDal3QEOaMg6wU36radS2iXZakN7xMFt5u1w==",
-        "dependencies": {
-          "Microsoft.OpenApi": "3.11.0"
-        }
-      },
-      "Swashbuckle.AspNetCore.SwaggerGen": {
-        "type": "Transitive",
-        "resolved": "11.0.1",
-        "contentHash": "QRnhVGmkzSiD+9WAlYWfCjwD1erUjQjP1Y73Q2yaw0a5RqCvXsOMqyY7gyaSAIx/Q4TWmGpcAPjWk7Z6dPipAQ==",
-        "dependencies": {
-          "Swashbuckle.AspNetCore.Swagger": "11.0.1"
-        }
-      },
-      "Swashbuckle.AspNetCore.SwaggerUI": {
-        "type": "Transitive",
-        "resolved": "11.0.1",
-        "contentHash": "Mu0j015xm7W/Axz6J6bXrh+/qEiyUGQUIGrWWvivv732yO1LtnmyV3zRwWB1dOFvlrU/CWUZqIYe1+hIcsCacg=="
-      },
       "System.ClientModel": {
         "type": "Transitive",
         "resolved": "1.8.0",
@@ -451,11 +381,11 @@
       },
       "System.IdentityModel.Tokens.Jwt": {
         "type": "Transitive",
-        "resolved": "8.19.2",
-        "contentHash": "gqhDC/icByKEutygpr+OFgAmjwTVowyzFjWB8K0q1ww8uFj5a1BQNL+QvijUl9uhq4p8OdDwcAIrjVC+eC9FVA==",
+        "resolved": "7.7.1",
+        "contentHash": "rQkO1YbAjLwnDJSMpRhRtrc6XwIcEOcUvoEcge+evurpzSZM3UNK+MZfD3sKyTlYsvknZ6eJjSBfnmXqwOsT9Q==",
         "dependencies": {
-          "Microsoft.IdentityModel.JsonWebTokens": "8.19.2",
-          "Microsoft.IdentityModel.Tokens": "8.19.2"
+          "Microsoft.IdentityModel.JsonWebTokens": "7.7.1",
+          "Microsoft.IdentityModel.Tokens": "7.7.1"
         }
       },
       "System.Memory.Data": {
@@ -520,16 +450,6 @@
           "Tasselli.Application": "[0.33.1, )"
         }
       },
-      "tasselli.auditing.analyzers": {
-        "type": "Project"
-      },
-      "tasselli.auditing.aspnetcore": {
-        "type": "Project",
-        "dependencies": {
-          "Tasselli.Auditing": "[0.33.1, )",
-          "Tasselli.Kernel.AspNetCore": "[0.33.1, )"
-        }
-      },
       "tasselli.auditing.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
@@ -559,14 +479,6 @@
           "Tasselli.Authentication": "[0.33.1, )"
         }
       },
-      "tasselli.authentication.openidconnect": {
-        "type": "Project",
-        "dependencies": {
-          "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[10.0.15, )",
-          "Microsoft.IdentityModel.Validators": "[8.19.2, )",
-          "Tasselli.Application": "[0.33.1, )"
-        }
-      },
       "tasselli.caching.fusioncache": {
         "type": "Project",
         "dependencies": {
@@ -581,13 +493,6 @@
           "Tasselli.Authentication": "[0.33.1, )"
         }
       },
-      "tasselli.detection.aspnetcore": {
-        "type": "Project",
-        "dependencies": {
-          "Tasselli.Detection": "[0.33.1, )",
-          "Tasselli.Kernel.AspNetCore": "[0.33.1, )"
-        }
-      },
       "tasselli.detection.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
@@ -595,9 +500,6 @@
           "Tasselli.Authentication.EntityFrameworkCore": "[0.33.1, )",
           "Tasselli.Detection": "[0.33.1, )"
         }
-      },
-      "tasselli.documentation": {
-        "type": "Project"
       },
       "tasselli.infrastructure": {
         "type": "Project",
@@ -627,49 +529,12 @@
           "Tasselli.Application": "[0.33.1, )"
         }
       },
-      "tasselli.mailing.google": {
-        "type": "Project",
-        "dependencies": {
-          "Tasselli.Mailing": "[0.33.1, )"
-        }
-      },
       "tasselli.mailing.mailkit": {
         "type": "Project",
         "dependencies": {
           "MailKit": "[5.0.0, )",
           "Tasselli.Application": "[0.33.1, )",
           "Tasselli.Mailing": "[0.33.1, )"
-        }
-      },
-      "tasselli.mailing.microsoftgraph": {
-        "type": "Project",
-        "dependencies": {
-          "Tasselli.Mailing": "[0.33.1, )"
-        }
-      },
-      "tasselli.mcp": {
-        "type": "Project",
-        "dependencies": {
-          "ModelContextProtocol": "[2.4.0, )",
-          "Tasselli.Mcp.Contracts": "[0.33.1, )"
-        }
-      },
-      "tasselli.mcp.aspnetcore": {
-        "type": "Project",
-        "dependencies": {
-          "ModelContextProtocol.AspNetCore": "[2.4.0, )",
-          "Tasselli.Mcp": "[0.33.1, )"
-        }
-      },
-      "tasselli.mcp.contracts": {
-        "type": "Project"
-      },
-      "tasselli.notifications.aspnetcore": {
-        "type": "Project",
-        "dependencies": {
-          "Tasselli.Application": "[0.33.1, )",
-          "Tasselli.Kernel.AspNetCore": "[0.33.1, )",
-          "Tasselli.Realtime.SignalR": "[0.33.1, )"
         }
       },
       "tasselli.observability": {
@@ -683,34 +548,6 @@
           "Serilog.Sinks.Console": "[6.1.1, )"
         }
       },
-      "tasselli.observability.aspnetcore": {
-        "type": "Project",
-        "dependencies": {
-          "OpenTelemetry.Instrumentation.AspNetCore": "[1.21.0, )",
-          "Tasselli.Kernel.AspNetCore": "[0.33.1, )",
-          "Tasselli.Observability": "[0.33.1, )"
-        }
-      },
-      "tasselli.observability.entityframeworkcore": {
-        "type": "Project",
-        "dependencies": {
-          "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )",
-          "Tasselli.Observability": "[0.33.1, )"
-        }
-      },
-      "tasselli.openapi": {
-        "type": "Project",
-        "dependencies": {
-          "Scalar.AspNetCore": "[2.21.0, )",
-          "Swashbuckle.AspNetCore": "[11.0.1, )"
-        }
-      },
-      "tasselli.realtime.signalr": {
-        "type": "Project",
-        "dependencies": {
-          "Tasselli.Application": "[0.33.1, )"
-        }
-      },
       "tasselli.scheduling.cronos": {
         "type": "Project",
         "dependencies": {
@@ -722,13 +559,6 @@
         "type": "Project",
         "dependencies": {
           "Tasselli.Application": "[0.33.1, )"
-        }
-      },
-      "tasselli.security.dataprotection.entityframeworkcore": {
-        "type": "Project",
-        "dependencies": {
-          "Microsoft.AspNetCore.DataProtection.EntityFrameworkCore": "[10.0.15, )",
-          "Tasselli.Security.DataProtection": "[0.33.1, )"
         }
       },
       "tasselli.templating.scriban": {
@@ -784,24 +614,6 @@
           "MimeKit.Core": "5.0.0"
         }
       },
-      "Microsoft.AspNetCore.Authentication.OpenIdConnect": {
-        "type": "CentralTransitive",
-        "requested": "[10.0.15, )",
-        "resolved": "10.0.15",
-        "contentHash": "e+YnssZ13Vs9wMi4Jvw+nA46oh+0I3bZKASmASHX4x2IQh4Ns9ilcNw30YC1lnyMLF6mIF4Fe7U0Mn0WJbr3Hg==",
-        "dependencies": {
-          "Microsoft.IdentityModel.Protocols.OpenIdConnect": "8.19.2"
-        }
-      },
-      "Microsoft.AspNetCore.DataProtection.EntityFrameworkCore": {
-        "type": "CentralTransitive",
-        "requested": "[10.0.15, )",
-        "resolved": "10.0.15",
-        "contentHash": "5MxWxwFz0ZahD60+YnYFQQtWvwmCMnXDDvWuAncRxy5Fmf7wbdTrwe2CHGcW1wqow023wfJpgItaXFt9g86huQ==",
-        "dependencies": {
-          "Microsoft.EntityFrameworkCore": "10.0.15"
-        }
-      },
       "Microsoft.EntityFrameworkCore": {
         "type": "CentralTransitive",
         "requested": "[10.0.15, )",
@@ -821,18 +633,6 @@
           "Microsoft.EntityFrameworkCore": "10.0.15"
         }
       },
-      "Microsoft.IdentityModel.Validators": {
-        "type": "CentralTransitive",
-        "requested": "[8.19.2, )",
-        "resolved": "8.19.2",
-        "contentHash": "QkQWzd4McF5QZKuHB1r6tzP+Fh3BOPPDvMDl2BfpmoVstMQZwwJi72xkj005nRfXgVrQj80SeHwI8yrIj4Rkpw==",
-        "dependencies": {
-          "Microsoft.IdentityModel.Protocols": "8.19.2",
-          "Microsoft.IdentityModel.Protocols.OpenIdConnect": "8.19.2",
-          "Microsoft.IdentityModel.Tokens": "8.19.2",
-          "System.IdentityModel.Tokens.Jwt": "8.19.2"
-        }
-      },
       "MimeKit": {
         "type": "CentralTransitive",
         "requested": "[5.0.0, )",
@@ -841,24 +641,6 @@
         "dependencies": {
           "MimeKit.Core": "5.0.0",
           "MimeKit.Cryptography": "5.0.0"
-        }
-      },
-      "ModelContextProtocol": {
-        "type": "CentralTransitive",
-        "requested": "[2.4.0, )",
-        "resolved": "2.4.0",
-        "contentHash": "3oMhK5W0G3H8+1SbMosV7meE6sKQfmzLKSNtjQ3dGZ+IJU5RomKTs/bKWHFyOJQNMWk//+iClQJfcMpHnwCFsg==",
-        "dependencies": {
-          "ModelContextProtocol.Core": "[2.4.0]"
-        }
-      },
-      "ModelContextProtocol.AspNetCore": {
-        "type": "CentralTransitive",
-        "requested": "[2.4.0, )",
-        "resolved": "2.4.0",
-        "contentHash": "qo04FrgNKc5obyjzqd8CTu1vofrxcbKnOFVzxQ1+b3G9SBluwRMT31NZTztegJ1QDri4Z/3jUe8UqaIc+2xmCw==",
-        "dependencies": {
-          "ModelContextProtocol": "[2.4.0]"
         }
       },
       "OpenTelemetry.Exporter.OpenTelemetryProtocol": {
@@ -879,15 +661,6 @@
           "OpenTelemetry": "1.21.0"
         }
       },
-      "OpenTelemetry.Instrumentation.AspNetCore": {
-        "type": "CentralTransitive",
-        "requested": "[1.21.0, )",
-        "resolved": "1.21.0",
-        "contentHash": "mHX+dOb0uGLGuVJxoKdYTsndz8pNg+Uxe7YqTp6IY3No9tmoLCiUjXf/fI82IrTRnF1PraVzU+VWymzLR1CmFw==",
-        "dependencies": {
-          "OpenTelemetry.Api.ProviderBuilderExtensions": "[1.21.0, 2.0.0)"
-        }
-      },
       "OpenTelemetry.Instrumentation.Http": {
         "type": "CentralTransitive",
         "requested": "[1.21.0, )",
@@ -896,12 +669,6 @@
         "dependencies": {
           "OpenTelemetry.Api.ProviderBuilderExtensions": "[1.21.0, 2.0.0)"
         }
-      },
-      "Scalar.AspNetCore": {
-        "type": "CentralTransitive",
-        "requested": "[2.21.0, )",
-        "resolved": "2.21.0",
-        "contentHash": "pDaxW7B1HqQIU5T64Jn1Txn2JKyVqoOvskCAqTb/lffZyUS8hBxhxmOkJum4wbzFmhc2LsKULVQ/4GDHLb7yjQ=="
       },
       "Scriban": {
         "type": "CentralTransitive",
@@ -954,18 +721,6 @@
         "dependencies": {
           "SQLite": "3.53.4",
           "SQLitePCLRaw.config.e_sqlite3": "3.0.5"
-        }
-      },
-      "Swashbuckle.AspNetCore": {
-        "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "udw95V+yj51HjaSs0+OiLYO9KrSylm2ebPH/7N41e8qQ+k/mCtXwiWaMbAW3kOPfE4yhe5sFOd1hNV+M8fXiqA==",
-        "dependencies": {
-          "Microsoft.Extensions.ApiDescription.Server": "10.0.0",
-          "Swashbuckle.AspNetCore.Swagger": "11.0.1",
-          "Swashbuckle.AspNetCore.SwaggerGen": "11.0.1",
-          "Swashbuckle.AspNetCore.SwaggerUI": "11.0.1"
         }
       },
       "System.Security.Cryptography.Pkcs": {

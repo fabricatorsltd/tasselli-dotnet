@@ -3,67 +3,43 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/Tasselli.Infrastructure/Tasselli.Infrastructure.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Security.DataProtection.EntityFrameworkCore/Tasselli.Security.DataProtection.EntityFrameworkCore.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Documentation/Tasselli.Documentation.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Authentication/Tasselli.Authentication.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Authentication.AspNetCore/Tasselli.Authentication.AspNetCore.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Authentication.EntityFrameworkCore/Tasselli.Authentication.EntityFrameworkCore.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Auditing.EntityFrameworkCore/Tasselli.Auditing.EntityFrameworkCore.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Auditing.AspNetCore/Tasselli.Auditing.AspNetCore.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Detection.EntityFrameworkCore/Tasselli.Detection.EntityFrameworkCore.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Detection.AspNetCore/Tasselli.Detection.AspNetCore.csproj" />
-    <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <Using Include="Xunit" />
-    <ProjectReference Include="../../src/Tasselli.Observability/Tasselli.Observability.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Observability.AspNetCore/Tasselli.Observability.AspNetCore.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Observability.EntityFrameworkCore/Tasselli.Observability.EntityFrameworkCore.csproj" />
-    <ProjectReference Include="../../src/Tasselli.OpenApi/Tasselli.OpenApi.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Realtime.SignalR/Tasselli.Realtime.SignalR.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Tenancy.EntityFrameworkCore/Tasselli.Tenancy.EntityFrameworkCore.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Notifications.AspNetCore/Tasselli.Notifications.AspNetCore.csproj" />
-
-    <ProjectReference
-      Include="../../samples/Tasselli.DeveloperMcp/Tasselli.DeveloperMcp.csproj"
-      ReferenceOutputAssembly="false"
-    />
-    <ProjectReference Include="../../src/Tasselli.Auditing.Analyzers/Tasselli.Auditing.Analyzers.csproj" />
-    <Reference Include="Microsoft.CodeAnalysis">
-      <HintPath>$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.dll</HintPath>
-      <Private>true</Private>
-    </Reference>
-    <Reference Include="Microsoft.CodeAnalysis.CSharp">
-      <HintPath>$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll</HintPath>
-      <Private>true</Private>
-    </Reference>
-    <ProjectReference
-      Include="../../tools/Tasselli.Auditing.Tool/Tasselli.Auditing.Tool.csproj"
-      ReferenceOutputAssembly="false"
-    />
-    <ProjectReference
-      Include="../../tools/Tasselli.Detection.Drill.Tool/Tasselli.Detection.Drill.Tool.csproj"
-      ReferenceOutputAssembly="false"
-    />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
-    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
-    <ProjectReference Include="../../src/Tasselli.Caching.FusionCache/Tasselli.Caching.FusionCache.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Scheduling.Cronos/Tasselli.Scheduling.Cronos.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Mailing.MailKit/Tasselli.Mailing.MailKit.csproj" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../../src/Tasselli.Infrastructure/Tasselli.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Security.DataProtection/Tasselli.Security.DataProtection.csproj" />
     <ProjectReference Include="../../src/Tasselli.Templating.Scriban/Tasselli.Templating.Scriban.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Mailing.MailKit/Tasselli.Mailing.MailKit.csproj" />
     <ProjectReference Include="../../src/Tasselli.Validation/Tasselli.Validation.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Mcp/Tasselli.Mcp.csproj" />
-    <ProjectReference Include="../../src/Tasselli.Mcp.AspNetCore/Tasselli.Mcp.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Scheduling.Cronos/Tasselli.Scheduling.Cronos.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Observability/Tasselli.Observability.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Authentication.AspNetCore/Tasselli.Authentication.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Authentication.EntityFrameworkCore/Tasselli.Authentication.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Auditing.EntityFrameworkCore/Tasselli.Auditing.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Detection.EntityFrameworkCore/Tasselli.Detection.EntityFrameworkCore.csproj" />
   </ItemGroup>
+  <!-- Helpers that need no Tasselli project, shared as source. -->
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Tasselli.Mailing.MicrosoftGraph\Tasselli.Mailing.MicrosoftGraph.csproj" />
-    <ProjectReference Include="..\..\src\Tasselli.Mailing.Google\Tasselli.Mailing.Google.csproj" />
-    <ProjectReference Include="..\..\src\Tasselli.Authentication.OpenIdConnect\Tasselli.Authentication.OpenIdConnect.csproj" />
+    <Compile Include="../Tasselli.Testing/PostgresFactAttribute.cs" Link="Shared/PostgresFactAttribute.cs" />
+    <Compile Include="../Tasselli.Testing/TestClock.cs" Link="Shared/TestClock.cs" />
+    <Compile Include="../Tasselli.Testing/TestServer.cs" Link="Shared/TestServer.cs" />
+    <Compile Include="../Tasselli.Testing/TestUserIds.cs" Link="Shared/TestUserIds.cs" />
+  </ItemGroup>
+  <!-- Fixtures of other areas, from files that hold no tests. -->
+  <ItemGroup>
+    <Compile Include="../Tasselli.Auditing.Tests/AccessChainFixture.cs" Link="Shared/AccessChainFixture.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/AuthenticationFixture.cs" Link="Shared/AuthenticationFixture.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/DecoySeamDoubles.cs" Link="Shared/DecoySeamDoubles.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/ErasureHarness.cs" Link="Shared/ErasureHarness.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/PrimitivesFixture.cs" Link="Shared/PrimitivesFixture.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/SessionFixture.cs" Link="Shared/SessionFixture.cs" />
+    <Compile Include="../Tasselli.Detection.Tests/DetectionTestDoubles.cs" Link="Shared/DetectionTestDoubles.cs" />
+    <Compile Include="../Tasselli.Detection.Tests/ScriptedSink.cs" Link="Shared/ScriptedSink.cs" />
   </ItemGroup>
 </Project>

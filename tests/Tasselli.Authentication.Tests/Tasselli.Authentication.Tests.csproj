@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <!-- The suites keep the namespace they had in one test project. -->
+    <RootNamespace>Tasselli.Integrations.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../../src/Tasselli.Authentication.AspNetCore/Tasselli.Authentication.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Authentication.EntityFrameworkCore/Tasselli.Authentication.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Authentication.OpenIdConnect/Tasselli.Authentication.OpenIdConnect.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Infrastructure/Tasselli.Infrastructure.csproj" />
+  </ItemGroup>
+  <!-- Helpers that need no Tasselli project, shared as source. -->
+  <ItemGroup>
+    <Compile Include="../Tasselli.Testing/DeadlockVictim.cs" Link="Shared/DeadlockVictim.cs" />
+    <Compile Include="../Tasselli.Testing/ManualClock.cs" Link="Shared/ManualClock.cs" />
+    <Compile Include="../Tasselli.Testing/PostgresFactAttribute.cs" Link="Shared/PostgresFactAttribute.cs" />
+    <Compile Include="../Tasselli.Testing/TestClock.cs" Link="Shared/TestClock.cs" />
+    <Compile Include="../Tasselli.Testing/TestServer.cs" Link="Shared/TestServer.cs" />
+    <Compile Include="../Tasselli.Testing/TestUserIds.cs" Link="Shared/TestUserIds.cs" />
+  </ItemGroup>
+  <!-- Fixtures of other areas, from files that hold no tests. -->
+  <ItemGroup>
+    <Compile Include="../Tasselli.Authentication.OpenIdConnect.Tests/OidcFixture.cs" Link="Shared/OidcFixture.cs" />
+    <Compile Include="../Tasselli.Authentication.OpenIdConnect.Tests/OidcNativeFixture.cs" Link="Shared/OidcNativeFixture.cs" />
+    <Compile Include="../Tasselli.Authentication.OpenIdConnect.Tests/SecurityAttackFixture.cs" Link="Shared/SecurityAttackFixture.cs" />
+    <Compile Include="../Tasselli.Authentication.OpenIdConnect.Tests/ExternalRuntimeFixture.cs" Link="Shared/ExternalRuntimeFixture.cs" />
+    <Compile Include="../Tasselli.Authentication.OpenIdConnect.Tests/OidcReauthenticationAuthority.cs" Link="Shared/OidcReauthenticationAuthority.cs" />
+    <Compile Include="../Tasselli.Auditing.Tests/AccessChainFixture.cs" Link="Shared/AccessChainFixture.cs" />
+    <Compile Include="../Tasselli.Auditing.Tests/SubjectPartitionResolver.cs" Link="Shared/SubjectPartitionResolver.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="Microsoft.CodeAnalysis">
+      <HintPath>$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="Microsoft.CodeAnalysis.CSharp">
+      <HintPath>$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

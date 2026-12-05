@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <!-- The suites keep the namespace they had in one test project. -->
+    <RootNamespace>Tasselli.Integrations.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../../src/Tasselli.Realtime.SignalR/Tasselli.Realtime.SignalR.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Authentication.AspNetCore/Tasselli.Authentication.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Authentication.EntityFrameworkCore/Tasselli.Authentication.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Infrastructure/Tasselli.Infrastructure.csproj" />
+  </ItemGroup>
+  <!-- Helpers that need no Tasselli project, shared as source. -->
+  <ItemGroup>
+    <Compile Include="../Tasselli.Testing/PostgresFactAttribute.cs" Link="Shared/PostgresFactAttribute.cs" />
+    <Compile Include="../Tasselli.Testing/TestClock.cs" Link="Shared/TestClock.cs" />
+    <Compile Include="../Tasselli.Testing/TestServer.cs" Link="Shared/TestServer.cs" />
+    <Compile Include="../Tasselli.Testing/TestUserIds.cs" Link="Shared/TestUserIds.cs" />
+  </ItemGroup>
+  <!-- Fixtures of other areas, from files that hold no tests. -->
+  <ItemGroup>
+    <Compile Include="../Tasselli.Auditing.Tests/AccessChainFixture.cs" Link="Shared/AccessChainFixture.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/AuthenticationFixture.cs" Link="Shared/AuthenticationFixture.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/ErasureHarness.cs" Link="Shared/ErasureHarness.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/IdentityFactsSource.cs" Link="Shared/IdentityFactsSource.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/LoginClientFault.cs" Link="Shared/LoginClientFault.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/LoginHost.cs" Link="Shared/LoginHost.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/PasswordFixture.cs" Link="Shared/PasswordFixture.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/PrimitivesFixture.cs" Link="Shared/PrimitivesFixture.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/ResetFixture.cs" Link="Shared/ResetFixture.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/SessionFixture.cs" Link="Shared/SessionFixture.cs" />
+  </ItemGroup>
+</Project>

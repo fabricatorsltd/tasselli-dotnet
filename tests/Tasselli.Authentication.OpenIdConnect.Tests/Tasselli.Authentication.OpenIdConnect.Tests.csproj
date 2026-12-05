@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <!-- The suites keep the namespace they had in one test project. -->
+    <RootNamespace>Tasselli.Integrations.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../../src/Tasselli.Application/Tasselli.Application.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Authentication.OpenIdConnect/Tasselli.Authentication.OpenIdConnect.csproj" />
+  </ItemGroup>
+  <!-- Helpers that need no Tasselli project, shared as source. -->
+  <ItemGroup>
+    <Compile Include="../Tasselli.Testing/PostgresFactAttribute.cs" Link="Shared/PostgresFactAttribute.cs" />
+    <Compile Include="../Tasselli.Testing/TestServer.cs" Link="Shared/TestServer.cs" />
+    <Compile Include="../Tasselli.Testing/TestUserIds.cs" Link="Shared/TestUserIds.cs" />
+  </ItemGroup>
+</Project>

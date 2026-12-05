@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <!-- The suites keep the namespace they had in one test project. -->
+    <RootNamespace>Tasselli.Integrations.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../../src/Tasselli.Mailing.MailKit/Tasselli.Mailing.MailKit.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Mailing.MicrosoftGraph/Tasselli.Mailing.MicrosoftGraph.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Mailing.Google/Tasselli.Mailing.Google.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Templating.Scriban/Tasselli.Templating.Scriban.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Security.DataProtection.EntityFrameworkCore/Tasselli.Security.DataProtection.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Observability/Tasselli.Observability.csproj" />
+  </ItemGroup>
+  <!-- Helpers that need no Tasselli project, shared as source. -->
+  <ItemGroup>
+    <Compile Include="../Tasselli.Testing/ManualClock.cs" Link="Shared/ManualClock.cs" />
+    <Compile Include="../Tasselli.Testing/PostgresFactAttribute.cs" Link="Shared/PostgresFactAttribute.cs" />
+    <Compile Include="../Tasselli.Testing/TestServer.cs" Link="Shared/TestServer.cs" />
+  </ItemGroup>
+</Project>

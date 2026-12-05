@@ -44,7 +44,17 @@
     <Project Path="samples/Tasselli.DeveloperMcp/Tasselli.DeveloperMcp.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Tasselli.Auditing.Tests/Tasselli.Auditing.Tests.csproj" />
+    <Project Path="tests/Tasselli.Authentication.OpenIdConnect.Tests/Tasselli.Authentication.OpenIdConnect.Tests.csproj" />
+    <Project Path="tests/Tasselli.Authentication.Tests/Tasselli.Authentication.Tests.csproj" />
+    <Project Path="tests/Tasselli.Detection.Tests/Tasselli.Detection.Tests.csproj" />
+    <Project Path="tests/Tasselli.Documentation.Tests/Tasselli.Documentation.Tests.csproj" />
     <Project Path="tests/Tasselli.Integrations.Tests/Tasselli.Integrations.Tests.csproj" />
+    <Project Path="tests/Tasselli.Mailing.Tests/Tasselli.Mailing.Tests.csproj" />
+    <Project Path="tests/Tasselli.Mcp.Tests/Tasselli.Mcp.Tests.csproj" />
+    <Project Path="tests/Tasselli.Notifications.Tests/Tasselli.Notifications.Tests.csproj" />
+    <Project Path="tests/Tasselli.Observability.Tests/Tasselli.Observability.Tests.csproj" />
+    <Project Path="tests/Tasselli.Realtime.Tests/Tasselli.Realtime.Tests.csproj" />
     <Project Path="tests/Tasselli.Tests/Tasselli.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">

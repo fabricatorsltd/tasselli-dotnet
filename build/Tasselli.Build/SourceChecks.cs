@@ -15,7 +15,18 @@ internal static partial class SourceChecks
     ];
     private static readonly string[] ExtraFolders =
     [
+        "tests/Tasselli.Auditing.Tests",
+        "tests/Tasselli.Authentication.OpenIdConnect.Tests",
+        "tests/Tasselli.Authentication.Tests",
+        "tests/Tasselli.Detection.Tests",
+        "tests/Tasselli.Documentation.Tests",
         "tests/Tasselli.Integrations.Tests",
+        "tests/Tasselli.Mailing.Tests",
+        "tests/Tasselli.Mcp.Tests",
+        "tests/Tasselli.Notifications.Tests",
+        "tests/Tasselli.Observability.Tests",
+        "tests/Tasselli.Realtime.Tests",
+        "tests/Tasselli.Testing",
         "samples",
         "tools",
         "build",

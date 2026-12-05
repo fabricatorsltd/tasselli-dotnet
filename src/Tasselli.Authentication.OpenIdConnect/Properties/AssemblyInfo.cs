@@ -1,3 +1,4 @@
 using System.Runtime.CompilerServices;
 
-[assembly: InternalsVisibleTo("Tasselli.Integrations.Tests")]
+[assembly: InternalsVisibleTo("Tasselli.Authentication.OpenIdConnect.Tests")]
+[assembly: InternalsVisibleTo("Tasselli.Authentication.Tests")]

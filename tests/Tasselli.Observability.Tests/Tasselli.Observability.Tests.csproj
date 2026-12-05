@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <!-- The suites keep the namespace they had in one test project. -->
+    <RootNamespace>Tasselli.Integrations.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../../src/Tasselli.Kernel.AspNetCore/Tasselli.Kernel.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Observability/Tasselli.Observability.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Observability.AspNetCore/Tasselli.Observability.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Observability.EntityFrameworkCore/Tasselli.Observability.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.OpenApi/Tasselli.OpenApi.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Mcp.AspNetCore/Tasselli.Mcp.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Realtime.SignalR/Tasselli.Realtime.SignalR.csproj" />
+  </ItemGroup>
+</Project>

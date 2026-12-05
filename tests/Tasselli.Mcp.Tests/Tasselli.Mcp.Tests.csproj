@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <!-- The suites keep the namespace they had in one test project. -->
+    <RootNamespace>Tasselli.Integrations.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../../src/Tasselli.Mcp.AspNetCore/Tasselli.Mcp.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Authentication.AspNetCore/Tasselli.Authentication.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Authentication.EntityFrameworkCore/Tasselli.Authentication.EntityFrameworkCore.csproj" />
+  </ItemGroup>
+  <!-- Helpers that need no Tasselli project, shared as source. -->
+  <ItemGroup>
+    <Compile Include="../Tasselli.Testing/TestClock.cs" Link="Shared/TestClock.cs" />
+    <Compile Include="../Tasselli.Testing/TestServer.cs" Link="Shared/TestServer.cs" />
+    <Compile Include="../Tasselli.Testing/TestUserIds.cs" Link="Shared/TestUserIds.cs" />
+  </ItemGroup>
+  <!-- Fixtures of other areas, from files that hold no tests. -->
+  <ItemGroup>
+    <Compile Include="../Tasselli.Authentication.Tests/AssuranceProbeController.cs" Link="Shared/AssuranceProbeController.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/AuthenticationFixture.cs" Link="Shared/AuthenticationFixture.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/IdentityFactsSource.cs" Link="Shared/IdentityFactsSource.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/SessionFixture.cs" Link="Shared/SessionFixture.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/SessionHttpHarness.cs" Link="Shared/SessionHttpHarness.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/SoftwareAuthenticator.cs" Link="Shared/SoftwareAuthenticator.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference
+      Include="../../samples/Tasselli.DeveloperMcp/Tasselli.DeveloperMcp.csproj"
+      ReferenceOutputAssembly="false"
+    />
+  </ItemGroup>
+</Project>
