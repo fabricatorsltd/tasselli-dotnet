@@ -1,11 +1,8 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
-using Tasselli.Authentication.AspNetCore;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -266,21 +263,6 @@ public sealed partial class SessionHttpTests
             ElevationLifetime = TimeSpan.FromMinutes(5),
         };
 
-    private static async Task<string> StepUpAsync(Caller caller) =>
-        await ProofAsync(await caller.SendAsync("/fixture/step-up", new { }));
-
-    private static async Task<string> ProofAsync(HttpResponseMessage response)
-    {
-        using (response)
-        {
-            response.EnsureSuccessStatusCode();
-            using var json = JsonDocument.Parse(
-                await response.Content.ReadAsStringAsync()
-            );
-            return json.RootElement.GetProperty("token").GetString()!;
-        }
-    }
-
     private static async Task<JsonValueKind> MeAsync(
         HttpResponseMessage response
     )
@@ -308,85 +290,5 @@ public sealed partial class SessionHttpTests
             );
             return json.RootElement.GetProperty("code").GetString()!;
         }
-    }
-
-    // Stands in for the host's step-up flow (OIDC reauthentication, TOTP or
-    // passkey) and for a sensitive endpoint that builds its actor from the
-    // validated session, copying the elevation.
-    private static void MapElevationFixtures(WebApplication app)
-    {
-        app.MapPost(
-                "/fixture/step-up",
-                async (
-                    HttpContext http,
-                    IStrongAuthenticationAuthority authority,
-                    IStrongAuthenticationStore store,
-                    StrongAuthenticationService authentication,
-                    TimeProvider clock
-                ) =>
-                {
-                    SessionHttpIdentityFeature feature =
-                        http.Features.Get<SessionHttpIdentityFeature>()!;
-                    AuthenticationSubject subject = feature
-                        .Identity
-                        .Session
-                        .Authentication
-                        .Subject;
-                    AuthenticationAccount account = (
-                        await store.ReadAsync(subject, http.RequestAborted)
-                    )!;
-                    ((StrongAuthenticationTests.TestAuthority)authority).Actor =
-                        new(
-                            subject,
-                            feature.Client.Binding,
-                            clock.GetUtcNow(),
-                            AuthenticationAssurance.Primary,
-                            account.SecurityVersion
-                        );
-                    return Results.Ok(
-                        await authentication.CompletePrimaryStepUpAsync(
-                            account.CredentialVersion,
-                            account.SessionVersion
-                        )
-                    );
-                }
-            )
-            .RequireAuthorization();
-        app.MapPost(
-                "/fixture/elevated-action",
-                async (
-                    HttpContext http,
-                    IStrongAuthenticationAuthority authority,
-                    StrongAuthenticationService authentication
-                ) =>
-                {
-                    SessionHttpIdentityFeature feature =
-                        http.Features.Get<SessionHttpIdentityFeature>()!;
-                    SessionAuthentication login = feature
-                        .Identity
-                        .Session
-                        .Authentication;
-                    ((StrongAuthenticationTests.TestAuthority)authority).Actor =
-                        new(
-                            login.Subject,
-                            feature.Client.Binding,
-                            login.AuthenticatedAt,
-                            login.Assurance,
-                            login.SecurityVersion
-                        )
-                        {
-                            Elevation = feature.Identity.Session.Elevation,
-                        };
-                    await authentication.RequireCurrentAssuranceAsync(
-                        http.RequestAborted
-                    );
-                    return Results.Text(
-                        http.User.FindFirst(
-                            InteractiveSessionDefaults.ElevatedUntilClaim
-                        )?.Value
-                    );
-                }
-            )
-            .RequireAuthorization();
     }
 }

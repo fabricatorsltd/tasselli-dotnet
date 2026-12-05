@@ -1,26 +1,15 @@
 using System.Net;
-using System.Security.Claims;
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
-using Tasselli.Authentication;
 using Tasselli.Authentication.AspNetCore;
-using Tasselli.Kernel.AspNetCore;
 
 namespace Tasselli.Integrations.Tests;
 
 public sealed partial class SessionHttpTests
 {
-    private const string StepUpHeader = "X-Tasselli-Step-Up";
     private const string LegacyHeader = "X-Identity-Step-Up";
 
     [Theory]
@@ -405,190 +394,6 @@ public sealed partial class SessionHttpTests
         );
     }
 
-    private static Task StartAssuranceAsync(
-        HttpFixture host,
-        Action<TasselliAssuranceOptions>? configure = null,
-        Action<IServiceCollection>? more = null
-    ) =>
-        host.StartAsync(
-            services: services =>
-            {
-                more?.Invoke(services);
-                services.AddTasselliAssurance(configure);
-                services
-                    .AddAuthentication()
-                    .AddScheme<AuthenticationSchemeOptions, OtherScheme>(
-                        OtherScheme.Name,
-                        _ => { }
-                    );
-                services
-                    .AddControllers()
-                    .AddApplicationPart(
-                        typeof(AssuranceProbeController).Assembly
-                    );
-            },
-            map: MapAssuranceFixtures
-        );
-
-    private static async Task<Caller> OldSessionAsync(
-        HttpFixture host,
-        SessionProfile profile
-    )
-    {
-        Caller caller = await Caller.LoginAsync(host, profile);
-        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(6));
-        await caller.RefreshAsync();
-        return caller;
-    }
-
-    private static void MapAssuranceFixtures(WebApplication app)
-    {
-        var five = TimeSpan.FromMinutes(5);
-        app.MapPost("/assurance/primary", StepUpSeen)
-            .RequireTasselliAssurance(AuthenticationAssurance.Primary, five);
-        app.MapPost("/assurance/ten-seconds", StepUpSeen)
-            .RequireTasselliAssurance(
-                AuthenticationAssurance.Primary,
-                TimeSpan.FromSeconds(10)
-            );
-        app.MapPost("/assurance/mfa", StepUpSeen)
-            .RequireTasselliAssurance(
-                AuthenticationAssurance.MultiFactor,
-                five
-            );
-        app.MapPost("/assurance/accept", StepUpSeen).AcceptTasselliStepUp();
-        app.MapPost("/assurance/plain", StepUpSeen).RequireAuthorization();
-        app.MapPost("/assurance/denied", StepUpSeen)
-            .RequireTasselliAssurance(AuthenticationAssurance.Primary, five)
-            .RequireTasselliPermission("test.secret.denied");
-        foreach (
-            (string path, string permission) in new[]
-            {
-                ("/assurance/chain", "test.secret.read"),
-                ("/assurance/chain-denied", "test.secret.denied"),
-            }
-        )
-        {
-            app.MapPost(path, StepUpSeen)
-                .RequireTasselliAssurance(
-                    AuthenticationAssurance.Primary,
-                    five,
-                    allowElevation: true
-                )
-                .RequireTasselliPermission(permission)
-                .AllowRestrictedSession(SessionRestrictionKind.EnrollmentOnly);
-        }
-        // A step-up through the seam that restricted sessions may also use.
-        app.MapPost(
-                "/assurance/step-up",
-                async (
-                    HttpContext http,
-                    IStrongAuthenticationStore store,
-                    AuthenticationActorScope scope,
-                    StrongAuthenticationService authentication,
-                    TimeProvider clock
-                ) =>
-                {
-                    SessionHttpIdentityFeature feature =
-                        http.Features.Get<SessionHttpIdentityFeature>()!;
-                    AuthenticationSubject subject = feature
-                        .Identity
-                        .Session
-                        .Authentication
-                        .Subject;
-                    AuthenticationAccount account = (
-                        await store.ReadAsync(subject, http.RequestAborted)
-                    )!;
-                    return Results.Ok(
-                        await scope.RunAsAsync(
-                            new AuthenticationActor(
-                                subject,
-                                feature.Client.Binding,
-                                clock.GetUtcNow(),
-                                AuthenticationAssurance.Primary,
-                                account.SecurityVersion
-                            ),
-                            () =>
-                                authentication.CompletePrimaryStepUpAsync(
-                                    account.CredentialVersion,
-                                    account.SessionVersion
-                                )
-                        )
-                    );
-                }
-            )
-            .RequireAuthorization()
-            .AllowRestrictedSession();
-        app.MapPost("/assurance/mixed", StepUpSeen)
-            .RequireAuthorization(
-                new AuthorizeAttribute
-                {
-                    AuthenticationSchemes = OtherScheme.Name,
-                }
-            )
-            .RequireTasselliAssurance(AuthenticationAssurance.Primary, five);
-        RouteGroupBuilder group = app.MapGroup("/assurance/group")
-            .RequireTasselliAssurance(
-                AuthenticationAssurance.Primary,
-                TimeSpan.FromMinutes(10),
-                allowElevation: true
-            );
-        group.MapPost("/open", StepUpSeen);
-        group
-            .MapPost("/folded", StepUpSeen)
-            .RequireTasselliAssurance(
-                AuthenticationAssurance.Primary,
-                TimeSpan.FromMinutes(1)
-            );
-        app.MapPost(
-                "/assurance/filter",
-                async (
-                    HttpContext http,
-                    StrongAuthenticationService authentication
-                ) =>
-                {
-                    await authentication.RequireCurrentAssuranceAsync(
-                        new AssuranceRequirement(
-                            AuthenticationAssurance.Primary,
-                            five
-                        ),
-                        false,
-                        http.RequestAborted
-                    );
-                    return Results.Ok();
-                }
-            )
-            .AddEndpointFilter(
-                async (context, next) =>
-                {
-                    HttpContext http = context.HttpContext;
-                    SessionHttpIdentityFeature feature =
-                        http.Features.Get<SessionHttpIdentityFeature>()!;
-                    SessionAuthentication login = feature
-                        .Identity
-                        .Session
-                        .Authentication;
-                    (
-                        (StrongAuthenticationTests.TestAuthority)
-                            http.RequestServices.GetRequiredService<IStrongAuthenticationAuthority>()
-                    ).Actor = new(
-                        login.Subject,
-                        feature.Client.Binding,
-                        login.AuthenticatedAt,
-                        login.Assurance,
-                        login.SecurityVersion
-                    );
-                    return await next(context);
-                }
-            )
-            .AcceptTasselliStepUp();
-        app.MapControllers()
-            .RequireTasselliAssurance(AuthenticationAssurance.Primary, five);
-    }
-
-    private static IResult StepUpSeen(AuthenticationActorScope scope) =>
-        Results.Json(new { stepUp = scope.StepUp?.Assurance.ToString() });
-
     private static async Task<string?> StepUpSeenAsync(
         HttpResponseMessage response
     )
@@ -603,78 +408,8 @@ public sealed partial class SessionHttpTests
         }
     }
 
-    // Reads the ResultEnvelope written by the wrapper, which the fixture's
-    // {code} catch-all never writes.
-    private static async Task<string> EnvelopeAsync(
-        HttpResponseMessage response,
-        HttpStatusCode status
-    )
-    {
-        using (response)
-        {
-            Assert.Equal(status, response.StatusCode);
-            using var json = JsonDocument.Parse(
-                await response.Content.ReadAsStringAsync()
-            );
-            Assert.False(
-                json.RootElement.GetProperty("isSuccess").GetBoolean()
-            );
-            return json
-                .RootElement.GetProperty("error")
-                .GetProperty("code")
-                .GetString()!;
-        }
-    }
-
     private sealed class RouteGroupProbe : IEndpointConventionBuilder
     {
         public void Add(Action<EndpointBuilder> convention) { }
     }
-
-    private sealed class OtherScheme(
-        IOptionsMonitor<AuthenticationSchemeOptions> options,
-        ILoggerFactory logger,
-        UrlEncoder encoder
-    )
-        : AuthenticationHandler<AuthenticationSchemeOptions>(
-            options,
-            logger,
-            encoder
-        )
-    {
-        public const string Name = "Other";
-        public const string Header = "X-Other-User";
-
-        protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>
-            Task.FromResult(
-                Request.Headers.TryGetValue(
-                    Header,
-                    out Microsoft.Extensions.Primitives.StringValues user
-                )
-                    ? AuthenticateResult.Success(
-                        new Microsoft.AspNetCore.Authentication.AuthenticationTicket(
-                            new ClaimsPrincipal(
-                                new ClaimsIdentity(
-                                    [
-                                        new Claim(
-                                            ClaimTypes.NameIdentifier,
-                                            user.ToString()
-                                        ),
-                                    ],
-                                    Name
-                                )
-                            ),
-                            Name
-                        )
-                    )
-                    : AuthenticateResult.NoResult()
-            );
-    }
-}
-
-public sealed class AssuranceProbeController : ControllerBase
-{
-    [HttpPost("/assurance/mvc")]
-    public IActionResult Post([FromServices] AuthenticationActorScope scope) =>
-        new JsonResult(new { stepUp = scope.StepUp?.Assurance.ToString() });
 }

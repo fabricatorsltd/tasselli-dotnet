@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -179,7 +180,9 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
                 new Factory(() => (TenantStoreContext)Open(0))
             );
             services.AddSingleton<IBinarySecretProtector>(
-                new DataProtectionSecretProtector(MailOutboxFixture.Keys)
+                new DataProtectionSecretProtector(
+                    new EphemeralDataProtectionProvider()
+                )
             );
             services.AddTasselliMailOutbox<TenantStoreContext>(options =>
             {

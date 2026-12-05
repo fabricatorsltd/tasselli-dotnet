@@ -234,16 +234,6 @@ internal sealed class MailOutboxFixture
     }
 }
 
-internal sealed class TestClock(DateTimeOffset start) : TimeProvider
-{
-    private long _ticks = start.UtcTicks;
-
-    public override DateTimeOffset GetUtcNow() =>
-        new(Interlocked.Read(ref _ticks), TimeSpan.Zero);
-
-    public void Advance(TimeSpan by) => Interlocked.Add(ref _ticks, by.Ticks);
-}
-
 internal sealed class RecordingTransport : IMailTransport
 {
     public ConcurrentQueue<OutgoingMail> Sent { get; } = new();

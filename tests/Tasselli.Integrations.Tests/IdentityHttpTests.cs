@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
@@ -12,7 +11,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security;
-using Tasselli.Application.Security.ActionLimits;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -20,7 +18,6 @@ using Tasselli.Authentication;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Kernel.AspNetCore;
-using Tasselli.Kernel.Common;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -29,9 +26,6 @@ namespace Tasselli.Integrations.Tests;
 // the HTTP fixture.
 public sealed partial class SessionHttpTests
 {
-    private const string Identity = "/auth/identity";
-    private const string StoredPassword = "correct horse battery";
-
     [Theory]
     [InlineData(SessionProfile.Browser)]
     [InlineData(SessionProfile.Native)]
@@ -2700,132 +2694,6 @@ public sealed partial class SessionHttpTests
         ];
     }
 
-    private static Task StartIdentityAsync(
-        HttpFixture host,
-        IAuthenticationFactsSource facts,
-        Action<TasselliIdentityOptions>? configure = null,
-        Action<IServiceCollection>? more = null,
-        bool passwords = true,
-        Action<WebApplication>? map = null,
-        Action<IServiceCollection>? after = null
-    )
-    {
-        host.PrimaryThroughSeam = true;
-        return host.StartAsync(
-            services: services =>
-            {
-                services.RemoveAll<IStrongAuthenticationAuthority>();
-                services.RemoveAll<ISessionPrincipalSource>();
-                services.AddSingleton(facts);
-                services.Configure<StrongAuthenticationOptions>(options =>
-                    options.Methods |=
-                        StrongAuthenticationMethods.Totp
-                        | StrongAuthenticationMethods.Recovery
-                );
-                services.AddSingleton<IPasswordHasher>(new PlainHasher());
-                services.AddSingleton<IAuthenticationAttemptLimiter>(
-                    new MemoryLimiter()
-                );
-                more?.Invoke(services);
-                services.TryAddSingleton<IPasswordCredentialStore>(
-                    new MemoryPasswords()
-                );
-                services.AddTasselliIdentity(
-                    configure ?? (_ => { }),
-                    passwords
-                );
-                after?.Invoke(services);
-            },
-            map: app =>
-            {
-                app.MapTasselliIdentity();
-                map?.Invoke(app);
-            }
-        );
-    }
-
-    private static IdentityFactsSource Admitted(HttpFixture host)
-    {
-        var facts = new IdentityFactsSource();
-        facts.Principals[host.State.Base.Subject] = new(
-            host.State.Base.Subject,
-            []
-        );
-        return facts;
-    }
-
-    private static async Task EnrollPasskeyAsync(
-        Caller caller,
-        PasskeyTests.SoftwareAuthenticator device
-    )
-    {
-        JsonElement registration = await ValueAsync(
-            await caller.SendAsync(
-                Identity + "/factors/passkeys/enrollment",
-                new { }
-            )
-        );
-        using var credential = JsonDocument.Parse(
-            device.Register(registration.GetProperty("publicKey").GetRawText())
-        );
-        caller.AdoptRaised(
-            await ValueAsync(
-                await caller.SendAsync(
-                    Identity + "/factors/passkeys/enrollment/complete",
-                    new
-                    {
-                        challengeId = registration
-                            .GetProperty("challengeId")
-                            .GetString(),
-                        credential = credential.RootElement.Clone(),
-                        name = "Laptop",
-                    }
-                )
-            )
-        );
-    }
-
-    private static object PasskeyLogin(
-        JsonElement options,
-        PasskeyTests.SoftwareAuthenticator device
-    )
-    {
-        using var credential = JsonDocument.Parse(
-            device.Assert(options.GetProperty("publicKey").GetRawText())
-        );
-        return new
-        {
-            challengeId = options.GetProperty("challengeId").GetString(),
-            credential = credential.RootElement.Clone(),
-            requestId = InteractiveSessionService.NewRequestId(),
-        };
-    }
-
-    private static async Task<string> TotpStepUpAsync(
-        Caller caller,
-        HttpFixture host,
-        string secret
-    )
-    {
-        JsonElement challenge = await ValueAsync(
-            await caller.SendAsync(Identity + "/step-up/totp", new { })
-        );
-        JsonElement proof = await ValueAsync(
-            await caller.SendAsync(
-                Identity + "/step-up/totp/complete",
-                new
-                {
-                    challengeId = challenge
-                        .GetProperty("challengeId")
-                        .GetString(),
-                    code = host.State.Base.Code(secret),
-                }
-            )
-        );
-        Assert.Equal("multiFactor", proof.GetProperty("assurance").GetString());
-        return proof.GetProperty("proof").GetString()!;
-    }
-
     private static async Task<string> PasswordProofAsync(Caller caller)
     {
         JsonElement proof = await ValueAsync(
@@ -2836,21 +2704,6 @@ public sealed partial class SessionHttpTests
         );
         Assert.Equal("primary", proof.GetProperty("assurance").GetString());
         return proof.GetProperty("proof").GetString()!;
-    }
-
-    private static async Task<JsonElement> ValueAsync(
-        HttpResponseMessage response
-    )
-    {
-        using (response)
-        {
-            string body = await response.Content.ReadAsStringAsync();
-            Assert.True(response.IsSuccessStatusCode, body);
-            Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
-            using var json = JsonDocument.Parse(body);
-            Assert.True(json.RootElement.GetProperty("isSuccess").GetBoolean());
-            return json.RootElement.GetProperty("value").Clone();
-        }
     }
 
     private static string[] Strings(JsonElement array) =>
@@ -2904,133 +2757,6 @@ public sealed partial class SessionHttpTests
             host.State.Base.Factory.CreateDbContext();
         return await read.Set<AuthenticationAuditRecord>()
             .CountAsync(row => row.EventCode == "Authentication.LoginBlocked");
-    }
-
-    private sealed class PlainHasher : IPasswordHasher
-    {
-        public string Hash(string password) => "plain$" + password;
-
-        public PasswordVerification Verify(
-            string password,
-            string expectedHash
-        ) =>
-            expectedHash == Hash(password)
-                ? PasswordVerification.Success
-                : PasswordVerification.Failed;
-
-        public bool IsSupportedHash(string storedHash) =>
-            storedHash.StartsWith("plain$", StringComparison.Ordinal);
-    }
-
-    private sealed class MemoryPasswords : IPasswordCredentialStore
-    {
-        private readonly ConcurrentDictionary<
-            AuthenticationSubject,
-            PasswordCredential
-        > _credentials = new();
-
-        public void Set(AuthenticationSubject subject, string password) =>
-            _credentials[subject] = new(
-                subject,
-                "plain$" + password,
-                1,
-                DateTimeOffset.UnixEpoch
-            );
-
-        public Task<PasswordCredential?> ReadAsync(
-            AuthenticationSubject subject,
-            CancellationToken cancellationToken
-        ) => Task.FromResult(_credentials.GetValueOrDefault(subject));
-
-        public Task<PasswordWriteStatus> WriteAsync(
-            PasswordWrite write,
-            CancellationToken cancellationToken
-        )
-        {
-            _credentials[write.Subject] = new(
-                write.Subject,
-                write.Hash,
-                (_credentials.GetValueOrDefault(write.Subject)?.Version ?? 0)
-                    + 1,
-                write.Now
-            );
-            return Task.FromResult(PasswordWriteStatus.Written);
-        }
-
-        public Task RecordRejectionAsync(
-            string authority,
-            AuthenticationSubject? subject,
-            DateTimeOffset now,
-            CancellationToken cancellationToken
-        ) => Task.CompletedTask;
-    }
-
-    private sealed class MemoryLimiter : IAuthenticationAttemptLimiter
-    {
-        private readonly Dictionary<
-            (string, string, TimeSpan),
-            List<DateTimeOffset>
-        > _attempts = [];
-
-        public Task<Result> TryAcquireAsync(
-            IReadOnlyList<ActionLimitKey> keys,
-            DateTimeOffset now,
-            CancellationToken cancellationToken
-        )
-        {
-            lock (_attempts)
-            {
-                (ActionLimitKey key, List<DateTimeOffset> list)[] windows =
-                [
-                    .. keys.Select(key =>
-                    {
-                        List<DateTimeOffset> list = _attempts.GetValueOrDefault(
-                            (key.Name, key.Partition, key.Window)
-                        ) ?? [];
-                        list.RemoveAll(at => at <= now - key.Window);
-                        _attempts[(key.Name, key.Partition, key.Window)] = list;
-                        return (key, list);
-                    }),
-                ];
-                if (windows.Any(item => item.list.Count >= item.key.Max))
-                {
-                    return Task.FromResult(
-                        Result.Failure(
-                            new RetryAfterError(
-                                "Authentication.AttemptsExceeded",
-                                "Too many attempts.",
-                                60
-                            )
-                        )
-                    );
-                }
-                foreach ((_, List<DateTimeOffset> list) in windows)
-                {
-                    list.Add(now);
-                }
-                return Task.FromResult(Result.Success());
-            }
-        }
-
-        public Task ReleaseAsync(
-            IReadOnlyList<ActionLimitKey> keys,
-            DateTimeOffset acquiredAt,
-            CancellationToken cancellationToken
-        )
-        {
-            lock (_attempts)
-            {
-                foreach (ActionLimitKey key in keys)
-                {
-                    _attempts
-                        .GetValueOrDefault(
-                            (key.Name, key.Partition, key.Window)
-                        )
-                        ?.Remove(acquiredAt);
-                }
-            }
-            return Task.CompletedTask;
-        }
     }
 
     private sealed class StateFacts(AuthenticationFacts facts)

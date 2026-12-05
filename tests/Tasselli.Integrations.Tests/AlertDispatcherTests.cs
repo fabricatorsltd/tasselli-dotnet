@@ -11,7 +11,7 @@ using Tasselli.Detection.EntityFrameworkCore;
 
 namespace Tasselli.Integrations.Tests;
 
-public sealed class AlertDispatcherTests
+public sealed partial class AlertDispatcherTests
 {
     [Fact]
     public async Task DeliveredRowsKeepNoExactTime()
@@ -606,33 +606,6 @@ public sealed class AlertDispatcherTests
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder) =>
             modelBuilder.AddTasselliSecurityAlertTables();
-    }
-
-    internal sealed class ScriptedSink(string name) : ISecurityAlertSink
-    {
-        public string Name { get; } = name;
-
-        public ConcurrentQueue<SecurityAlert> Attempts { get; } = new();
-
-        public ConcurrentQueue<SecurityAlert> Delivered { get; } = new();
-
-        public Action<SecurityAlert>? Behavior { get; set; }
-
-        public Func<SecurityAlert, Task>? BehaviorAsync { get; set; }
-
-        public async Task DeliverAsync(
-            SecurityAlert alert,
-            CancellationToken cancellationToken
-        )
-        {
-            Attempts.Enqueue(alert);
-            Behavior?.Invoke(alert);
-            if (BehaviorAsync is { } behavior)
-            {
-                await behavior(alert);
-            }
-            Delivered.Enqueue(alert);
-        }
     }
 
     // One dispatcher instance, standing for one node of a fleet.

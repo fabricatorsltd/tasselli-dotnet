@@ -574,14 +574,6 @@ public sealed class GraphApplicationTokenTests
         };
 }
 
-internal sealed class ManualClock : TimeProvider
-{
-    public DateTimeOffset Now { get; set; } =
-        new(2026, 11, 18, 12, 0, 0, TimeSpan.Zero);
-
-    public override DateTimeOffset GetUtcNow() => Now;
-}
-
 internal sealed class TokenServer : IAsyncDisposable
 {
     private readonly WebApplication _app;

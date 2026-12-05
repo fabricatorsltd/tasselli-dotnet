@@ -22,12 +22,6 @@ namespace Tasselli.Integrations.Tests;
 // the target.
 public sealed partial class SessionHttpTests
 {
-    private const string Impersonation = Identity + "/impersonation/";
-    private static readonly AuthenticationSubject Target = new(
-        "cloud",
-        TestUserIds.Of("user-2")
-    );
-
     private static readonly string[] Gates =
     [
         "wrapper",
@@ -1005,89 +999,6 @@ public sealed partial class SessionHttpTests
             .RequireAuthorization(GateScheme);
     }
 
-    private static object Start(string userId) =>
-        new
-        {
-            userId = TestUserIds.Text(userId),
-            reasonCode = "support",
-            requestId = InteractiveSessionService.NewRequestId(),
-        };
-
-    private static async Task<IdentityFactsSource> StartImpersonationAsync(
-        HttpFixture host,
-        Authorizer authorizer,
-        Action<TasselliIdentityOptions>? configure = null,
-        Action<IServiceCollection>? more = null,
-        Action<WebApplication>? map = null
-    )
-    {
-        var facts = new IdentityFactsSource();
-        facts.Principals[host.State.Base.Subject] = new(
-            host.State.Base.Subject,
-            ["staff"]
-        );
-        facts.Principals[Target] = new(Target, ["customer"]);
-        var passwords = new MemoryPasswords();
-        passwords.Set(host.State.Base.Subject, StoredPassword);
-        passwords.Set(Target, StoredPassword);
-        await StartIdentityAsync(
-            host,
-            facts,
-            configure: options =>
-            {
-                options.Impersonation.Enabled = true;
-                configure?.Invoke(options);
-            },
-            more: services =>
-            {
-                services.AddSingleton<IPasswordCredentialStore>(passwords);
-                services.AddSingleton<IImpersonationAuthorizer>(authorizer);
-                more?.Invoke(services);
-            },
-            map: app =>
-            {
-                app.MapTasselliImpersonation();
-                map?.Invoke(app);
-            }
-        );
-        return facts;
-    }
-
-    // A passkey enrolled by the staff member from a primary session.
-    private static async Task<PasskeyTests.SoftwareAuthenticator> StaffDeviceAsync(
-        HttpFixture host,
-        Caller? primary = null
-    )
-    {
-        var device = new PasskeyTests.SoftwareAuthenticator(
-            "https://example.test"
-        );
-        await EnrollPasskeyAsync(
-            primary ?? await Caller.LoginAsync(host, SessionProfile.Native),
-            device
-        );
-        return device;
-    }
-
-    // A fresh staff passkey login that starts impersonating user-2.
-    private static async Task<Caller> ImpersonatingAsync(
-        HttpFixture host,
-        SessionProfile profile,
-        PasskeyTests.SoftwareAuthenticator device
-    )
-    {
-        Caller caller = await Caller.PasskeyLoginAsync(host, profile, device);
-        caller.Adopt(
-            await ValueAsync(
-                await caller.SendAsync(
-                    Impersonation + caller.Path,
-                    Start("user-2")
-                )
-            )
-        );
-        return caller;
-    }
-
     private static Task OkAsync(Caller caller) =>
         OkAsync(caller, "/auth/session/me", get: true);
 
@@ -1123,37 +1034,6 @@ public sealed partial class SessionHttpTests
                 await response.Content.ReadAsStringAsync()
             );
             return json.RootElement.Clone();
-        }
-    }
-
-    // The status and, for a ResultEnvelope, the refused action; the flat
-    // /auth/session body carries only the code.
-    private static async Task<(HttpStatusCode, string?)> RefusalAsync(
-        HttpResponseMessage response
-    )
-    {
-        using (response)
-        {
-            using var json = JsonDocument.Parse(
-                await response.Content.ReadAsStringAsync()
-            );
-            JsonElement root = json.RootElement;
-            if (root.TryGetProperty("error", out JsonElement error))
-            {
-                Assert.Equal(
-                    ImpersonationRefusedError.DefaultCode,
-                    error.GetProperty("code").GetString()
-                );
-                return (
-                    response.StatusCode,
-                    error.GetProperty("action").GetString()
-                );
-            }
-            Assert.Equal(
-                ImpersonationRefusedError.DefaultCode,
-                root.GetProperty("code").GetString()
-            );
-            return (response.StatusCode, null);
         }
     }
 
@@ -1247,27 +1127,6 @@ public sealed partial class SessionHttpTests
         {
             Interlocked.Increment(ref _calls);
             throw new InvalidOperationException("Reached a confirmation port.");
-        }
-    }
-
-    private sealed class Authorizer : IImpersonationAuthorizer
-    {
-        // Null denies.
-        public TimeSpan? Lifetime { get; set; } = TimeSpan.FromHours(1);
-
-        public List<ImpersonationRequest> Requests { get; } = [];
-
-        public Task<ImpersonationGrant?> AuthorizeAsync(
-            ImpersonationRequest request,
-            CancellationToken cancellationToken
-        )
-        {
-            Requests.Add(request);
-            return Task.FromResult(
-                Lifetime is { } lifetime
-                    ? new ImpersonationGrant(lifetime)
-                    : null
-            );
         }
     }
 

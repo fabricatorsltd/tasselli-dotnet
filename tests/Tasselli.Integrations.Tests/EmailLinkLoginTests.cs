@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
@@ -19,7 +18,7 @@ namespace Tasselli.Integrations.Tests;
 
 // Section 6.5: email link login through MapTasselliLogin over the real
 // stores (SQLite), on both profiles.
-public sealed class EmailLinkLoginTests
+public sealed partial class EmailLinkLoginTests
 {
     public static TheoryData<SessionProfile> Profiles =>
         [SessionProfile.Browser, SessionProfile.Native];
@@ -1075,34 +1074,6 @@ public sealed class EmailLinkLoginTests
                     .GetProperty("code")
                     .GetString()
             );
-        }
-    }
-
-    internal sealed class LinkMailer : IEmailLinkLoginMailer
-    {
-        public ConcurrentQueue<EmailLoginLink> Links { get; } = new();
-
-        public Task SendAsync(
-            EmailLoginLink link,
-            CancellationToken cancellationToken
-        )
-        {
-            Links.Enqueue(link);
-            return Task.CompletedTask;
-        }
-    }
-
-    internal sealed class RecordingHook : IPostLoginHook
-    {
-        public ConcurrentQueue<PostLoginContext> Logins { get; } = new();
-
-        public Task OnLoginAsync(
-            PostLoginContext context,
-            CancellationToken cancellationToken
-        )
-        {
-            Logins.Enqueue(context);
-            return Task.CompletedTask;
         }
     }
 
