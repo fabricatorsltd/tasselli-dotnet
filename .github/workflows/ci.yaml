@@ -84,10 +84,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: p-and-s
-            filter: FullyQualifiedName~Tasselli.Integrations.Tests.P|FullyQualifiedName~Tasselli.Integrations.Tests.S
+          - shard: authentication
+            projects: Tasselli.Authentication.Tests
+          - shard: detection-and-auditing
+            projects: Tasselli.Detection.Tests Tasselli.Auditing.Tests
+          - shard: openidconnect-mail-and-notifications
+            projects: >-
+              Tasselli.Authentication.OpenIdConnect.Tests
+              Tasselli.Mailing.Tests Tasselli.Notifications.Tests
+          # Every other test project, so a new one runs without an edit here.
+          # Tasselli.Tests runs in the build job.
           - shard: remaining
-            filter: FullyQualifiedName!~Tasselli.Integrations.Tests.P&FullyQualifiedName!~Tasselli.Integrations.Tests.S
+            projects: ''
+            except: >-
+              Tasselli.Tests Tasselli.Authentication.Tests
+              Tasselli.Detection.Tests Tasselli.Auditing.Tests
+              Tasselli.Authentication.OpenIdConnect.Tests
+              Tasselli.Mailing.Tests Tasselli.Notifications.Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -96,12 +109,24 @@ jobs:
           global-json-file: global.json
           cache: true
           cache-dependency-path: '**/packages.lock.json'
-      - run: dotnet restore tests/Tasselli.Integrations.Tests --locked-mode
+      - run: dotnet restore --locked-mode
       - env:
-          TEST_FILTER: ${{ matrix.filter }}
-        run: >-
-          dotnet test tests/Tasselli.Integrations.Tests -c Release --no-restore
-          --filter "$TEST_FILTER" -- RunConfiguration.TreatNoTestsAsError=true
+          PROJECTS: ${{ matrix.projects }}
+          EXCEPT: ${{ matrix.except }}
+        run: |
+          if [ -z "$PROJECTS" ]; then
+            for directory in tests/*.Tests; do
+              project=$(basename "$directory")
+              case " $EXCEPT " in
+                *" $project "*) ;;
+                *) PROJECTS="$PROJECTS $project" ;;
+              esac
+            done
+          fi
+          for project in $PROJECTS; do
+            dotnet test "tests/$project" -c Release --no-restore \
+              -- RunConfiguration.TreatNoTestsAsError=true
+          done
 
   postgres:
     runs-on: ubuntu-latest
