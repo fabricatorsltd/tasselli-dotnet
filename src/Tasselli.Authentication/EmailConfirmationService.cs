@@ -460,9 +460,10 @@ public sealed class EmailConfirmationService
         TimeSpan elapsed = _clock.GetElapsedTime(started);
         if (elapsed < _options.MinimumDuration)
         {
-            await Task.Delay(
-                _options.MinimumDuration - elapsed,
+            await ResponsePadding.UntilAsync(
                 _clock,
+                started,
+                _options.MinimumDuration,
                 cancellationToken
             );
         }

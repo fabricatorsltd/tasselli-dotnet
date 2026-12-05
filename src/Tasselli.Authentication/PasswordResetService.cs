@@ -330,9 +330,10 @@ public sealed class PasswordResetService
         TimeSpan elapsed = _clock.GetElapsedTime(started);
         if (elapsed < _options.ResetMinimumDuration)
         {
-            await Task.Delay(
-                _options.ResetMinimumDuration - elapsed,
+            await ResponsePadding.UntilAsync(
                 _clock,
+                started,
+                _options.ResetMinimumDuration,
                 cancellationToken
             );
         }
