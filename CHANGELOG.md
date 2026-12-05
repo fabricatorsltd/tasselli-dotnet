@@ -34,6 +34,11 @@
   until the minimum itself, and it no longer ends before the minimum. No
   option or schema change.
 
+- Split the integration tests into one test project per area, so each
+  package is covered by the suites that use it and the solution runs them in
+  parallel; `verify --platform-tests`, `postgres` and `sqlserver` run every
+  project that holds such tests. No package change.
+
 ## 0.33.1 (2026-12-04)
 
 - Fix provider reauthentication's `returnPath`: it may carry a query, so a

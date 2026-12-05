@@ -38,6 +38,11 @@
   e attende il resto fino al minimo esatto, e non termina più prima del minimo.
   Nessuna modifica alle opzioni o allo schema.
 
+- I test di integrazione sono divisi in un progetto di test per area, così
+  ogni pacchetto è coperto dalle suite che lo usano e la soluzione le esegue
+  in parallelo; `verify --platform-tests`, `postgres` e `sqlserver` eseguono
+  ogni progetto che contiene questi test. Nessuna modifica ai pacchetti.
+
 ## 0.33.1 (2026-12-04)
 
 - Correzione del `returnPath` della riautenticazione con provider: può avere
