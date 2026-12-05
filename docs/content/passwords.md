@@ -624,7 +624,8 @@ missing; resolving the service while reset is disabled throws.
 
 `RequestAsync(login, networkPartition)` answers the same, and takes at least
 `ResetMinimumDuration` (400 ms by default, up to 2 seconds), whether the login
-exists or not. Only the network limit is reported, as
+exists or not. It ends at that minimum itself rather than on the next timer
+tick, so the total does not reveal how long the request's own work took. Only the network limit is reported, as
 `Authentication.AttemptsExceeded` with `RetryAfterSeconds`; a full pair or
 login limit, an unknown login and a delivery failure end silently. Because
 `password.reset.login` counts from any network, a third party who sends 30

@@ -364,7 +364,9 @@ grants trust, for example joining an organisation by its mail domain, use
 [action limit](doc:action-limits).
 
 Every request answers the same shape and takes at least `MinimumDuration`,
-whether the mail was sent, a key was full or the mailer failed. In Code mode a
+whether the mail was sent, a key was full or the mailer failed. It ends at that
+minimum itself rather than on the next timer tick, so the total does not reveal
+how long the request's own work took. In Code mode a
 request that sent nothing still returns a well-formed challenge id, which
 answers `Invalid`. An address that is empty, longer than 256 characters or
 holds control characters throws `Authentication.InvalidInput`.

@@ -27,6 +27,17 @@
   modalità di freschezza, la configurazione di Google e il claim `auth_time` di
   Microsoft Entra ID per `FreshLogin`.
 
+- Correzione del riempimento delle risposte alle richieste di reset della
+  password, di link per email e di conferma email: la durata totale non rivela
+  più quanto è durato il lavoro della richiesta. Il riempimento terminava su un
+  tick di timer di circa un millisecondo, quindi la durata totale conservava il
+  tempo di lavoro modulo un millisecondo, e una richiesta che salta l'intent e
+  la mail di reset (un login sconosciuto o un account decoy) rispondeva
+  sensibilmente prima di una per un account esistente, permettendo di
+  enumerare gli account dai tempi. Ora il riempimento ferma il timer 4 ms prima
+  e attende il resto fino al minimo esatto, e non termina più prima del minimo.
+  Nessuna modifica alle opzioni o allo schema.
+
 ## 0.33.1 (2026-12-04)
 
 - Correzione del `returnPath` della riautenticazione con provider: può avere

@@ -382,7 +382,9 @@ chiave del prodotto per rete o per dominio con un
 
 Ogni richiesta risponde con la stessa forma e dura almeno `MinimumDuration`,
 che la mail sia stata inviata, che una chiave fosse piena o che il mailer sia
-fallito. In modalità Code una richiesta che non ha inviato nulla restituisce
+fallito. Termina esattamente a quel minimo e non al tick successivo di un
+timer, così la durata totale non rivela quanto è durato il lavoro della
+richiesta. In modalità Code una richiesta che non ha inviato nulla restituisce
 comunque un id di sfida ben formato, che risponde `Invalid`. Un indirizzo vuoto,
 più lungo di 256 caratteri o con caratteri di controllo solleva
 `Authentication.InvalidInput`.

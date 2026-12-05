@@ -639,8 +639,9 @@ services.AddScoped<IEmailLinkLoginMailer, LinkMailer>();
 | `NetworkLimit` | 20 all'ora | Rete, chiave `email-link.network`; l'unica segnalata |
 | `MinimumDuration` | 400 ms | Da 0 a 2 secondi |
 
-La richiesta risponde 202 `{}` per ogni login, con durata minima
-`MinimumDuration`, e 429 solo per il limite di rete; gli errori di recapito
+La richiesta risponde 202 `{}` per ogni login, con durata minima esatta
+`MinimumDuration`, così la durata totale non rivela quanto è durato il suo
+lavoro, e 429 solo per il limite di rete; gli errori di recapito
 terminano in silenzio, come nella richiesta di reset della password. Metti il
 token nel frammento dell'URL, per esempio
 `https://app.example.test/login/link#token=...`: la SPA legge il frammento e lo

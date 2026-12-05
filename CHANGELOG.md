@@ -24,6 +24,16 @@
   `FreshLogin` always refuses it. The page now describes both freshness modes, the Google setup and
   the Microsoft Entra ID `auth_time` claim for `FreshLogin`.
 
+- Fix response padding of password reset, email link and email confirmation
+  requests: the total no longer reveals how long the request's own work took.
+  The padding ended on a timer tick of about a millisecond, so the total kept
+  the work time modulo a millisecond, and a request that skips the reset
+  intent and mail (an unknown login or a decoy account) answered measurably
+  sooner than one for an existing account, which allowed account enumeration
+  by timing. The padding now stops its timer 4 ms early and waits the rest
+  until the minimum itself, and it no longer ends before the minimum. No
+  option or schema change.
+
 ## 0.33.1 (2026-12-04)
 
 - Fix provider reauthentication's `returnPath`: it may carry a query, so a
