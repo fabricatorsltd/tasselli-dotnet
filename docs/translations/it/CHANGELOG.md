@@ -34,9 +34,9 @@
   impostazione predefinita su Windows). Su tutte e tre le richieste, una che
   salta l'intent e la mail (un login sconosciuto, un limite pieno, o un
   account decoy nel reset e nel link per email) si poteva distinguere dai
-  tempi da una che la invia, permettendo di enumerare gli account. Ora il riempimento ferma il
-  timer prima di un margine che segue il ritardo osservato del timer (da 4 a
-  40 ms, a partire da 20 ms su Windows) e attende il resto con una breve
+  tempi da una che la invia, permettendo di enumerare gli account. Ora il
+  riempimento ferma il timer con un margine di anticipo fisso (4 ms; 20 ms su
+  Windows, un tick predefinito in più) e attende il resto con una breve
   attesa attiva, così termina al minimo e non su un tick di timer, a meno che
   il lavoro duri di più o che una macchina carica lo risvegli oltre il
   margine. Non termina più prima del minimo. Misurato su macOS; su Windows il

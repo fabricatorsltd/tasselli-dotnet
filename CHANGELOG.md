@@ -30,12 +30,11 @@
   about 15.6 ms by default on Windows). On all three requests, one that skips
   the intent and mail (an unknown login, a full limit, or a decoy account on
   reset and email link) could be told apart by timing from one that sends it,
-  which allowed account enumeration. The padding now stops its timer early by a
-  margin that follows how late the timer has been seen to wake (4 to 40 ms,
-  starting at 20 ms on Windows) and waits the rest in a short spin, so it ends
-  at the minimum rather than on a timer tick, unless the work itself takes
-  longer or a loaded machine wakes it later than the margin. It no longer ends
-  before the minimum. Measured on macOS; on Windows the margin comes from the
+  which allowed account enumeration. The padding now stops its timer a fixed
+  margin early (4 ms; 20 ms on Windows, one default tick more) and waits the
+  rest in a short spin, so it ends at the minimum rather than on a timer tick,
+  unless the work itself takes longer or a loaded machine wakes it later than
+  the margin. It no longer ends before the minimum. Measured on macOS; on Windows the margin comes from the
   default tick and has not been measured. No option or schema change.
 
 - Split the integration tests into one test project per area, so each
