@@ -31,14 +31,22 @@ namespace Tasselli.Integrations.Tests;
 
 // Design section 15: a decoy answers in the time a real account takes. Each
 // test runs one path over Kestrel on loopback and one keep-alive connection
-// (the closest a remote attacker gets), decoy and real arms interleaved in
-// a random order per round, at least 500 warm-up rounds and 3 s discarded,
-// then a two-sample Kolmogorov-Smirnov test per decoy arm against its real
-// arm; p below 0.01 divided by the number of comparisons fails. The decoy
-// machinery is real (catalog snapshot, observer, signal writer); the writer
-// queue is drained between rounds, so the asynchronous flush is not in the
-// measured path. Opt-in through TASSELLI_TEST_TIMING=1;
-// TASSELLI_TEST_TIMING_RUNS overrides the 10,000 rounds per arm.
+// (the closest a remote attacker gets). A coin per round makes the probe
+// account (dana) a decoy or a real account, so both arms are the same
+// account and only the decoy status differs: two ordinary accounts can
+// differ by tens of microseconds for reasons that follow the account. Alice,
+// never a decoy, is sent in every round and split by the same coin: that
+// A/A control measures what the harness alone produces. The requests of a
+// round go in a random order, after at least 500 warm-up rounds and 3 s.
+// A decoy arm fails when the confidence interval of its median shift
+// against the real arm lies beyond the A/A control's shift and interval
+// plus Tolerance; a two-sample Kolmogorov-Smirnov test on the A/A control
+// voids the run when the halves of one account differ. The decoy machinery
+// is real (catalog snapshot, observer, signal writer); the writer queue is
+// drained between rounds, so the asynchronous flush is not in the measured
+// path. Opt-in through TASSELLI_TEST_TIMING=1; TASSELLI_TEST_TIMING_RUNS
+// overrides the 10,000 rounds. Each path also runs ungated as a smoke test:
+// one round per decoy state and the same status and attempt assertions.
 [Collection(DetectionTimingCollection.Name)]
 [Trait("Category", "Timing")]
 public sealed class DetectionTimingTests(ITestOutputHelper output)
@@ -48,6 +56,11 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
     private const string RealPassword = "correct horse battery";
     private const string DecoyPassword = "decoy horse battery 7";
     private const string WrongPassword = "wrong horse battery 99";
+
+    // Accepted beyond the A/A control: Argon2id verifications of one hash
+    // with two passwords differ by 2-7 us (the correct decoy password arm),
+    // and an observer that only queues costs about 1 us.
+    private const double Tolerance = 10;
 
     // Warm-up also lasts this long, so tiered compilation has promoted the
     // decoy branches before anything is measured.
@@ -79,40 +92,112 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             ? runs
             : 10_000;
 
-    // Two accounts can differ by tens of microseconds for reasons that
-    // follow the account, not its decoy status (a no-decoy control showed
-    // it between two ordinary accounts), so each subject takes two requests
-    // per round and the run is repeated with the roles swapped. Both runs
-    // form one family of four comparisons. A decoy tell shows in both
-    // orientations; a difference that follows the account flips with the
-    // swap, so the test fails only when both runs differ.
     [TimingFact]
-    public async Task AWrongOrCorrectDecoyPasswordTakesTheTimeOfAWrongRealOne()
-    {
-        (bool direct, string first) = await PasswordRolesAsync(false);
-        (bool swapped, string second) = await PasswordRolesAsync(true);
+    public Task AWrongOrCorrectDecoyPasswordTakesTheTimeOfAWrongRealOne() =>
+        PasswordAsync(false);
 
-        Assert.False(direct && swapped, first + second);
-    }
+    [Fact]
+    public Task EveryPasswordArmAnswersAlike() => PasswordAsync(true);
 
     [TimingFact]
-    public async Task ADecoyEmailLinkRequestTakesTheTimeOfARealOne()
+    public Task ADecoyEmailLinkRequestTakesTheTimeOfARealOne() =>
+        EmailLinkAsync(false);
+
+    [Fact]
+    public Task EveryEmailLinkArmAnswersAlike() => EmailLinkAsync(true);
+
+    [TimingFact]
+    public Task ADecoyResetRequestTakesTheTimeOfARealOne() => ResetAsync(false);
+
+    [Fact]
+    public Task EveryResetArmAnswersAlike() => ResetAsync(true);
+
+#pragma warning disable xUnit1004
+    [TimingFact(
+        Skip = "Accepted residual, documented in the intrusion-detection threat model. CredentialService does the same work for an unknown selector, a wrong secret and a planted decoy; the decoy arm also runs DecoyAttemptObserver, which now only maps the rule, looks up the entry and queues a RawSignal (signal id, subject key hash, clipping and the signals counter run at drain). Over one keep-alive loopback connection, 10,000 rounds per arm, load 3-5 on 10 cores: medians 51.3-61.5 us against 50.6-60.8 us (0.5-0.9 us slower), KS D 0.036-0.062, p 4e-6 to 2e-17; before the move 1.3-1.6 us, D 0.085-0.117, p 1e-31 to 1e-59. With the observer returning at once the arms match (D 0.013-0.018, p 0.07-0.34); dropping only the queue write or only the entry lookup leaves D 0.03-0.04, so no single step carries the rest."
+    )]
+#pragma warning restore xUnit1004
+    public Task APlantedCredentialIsDeniedInTheTimeOfAnyDeniedOne() =>
+        CredentialAsync(false);
+
+    [Fact]
+    public Task EveryCredentialArmAnswersAlike() => CredentialAsync(true);
+
+    [TimingFact]
+    public Task AGarbageProofForADecoyTakesTheTimeOfOneForARealUser() =>
+        ProofAsync(false);
+
+    [Fact]
+    public Task EveryProofArmAnswersAlike() => ProofAsync(true);
+
+    // While dana is a decoy, a wrong and a correct decoy password; while
+    // she is real, two wrong ones, so she takes two requests per round in
+    // both states, as alice does.
+    private async Task PasswordAsync(bool smoke)
     {
         await using TimingHost host = await TimingHost.StartAsync();
-        Arm real = host.Post(
-            "real",
-            "/auth/identity/login/browser/email-link",
-            () => new { login = LoginHostDefaults.Login }
+        const string path = "/auth/identity/login/browser/password";
+        Arm wrong = host.Post("decoy wrong", path, () =>
+            Password(DecoyLogin, WrongPassword)
         );
-        Arm decoy = host.Post(
-            "decoy",
-            "/auth/identity/login/browser/email-link",
-            () => new { login = DecoyLogin }
+        Arm right = host.Post("decoy correct", path, () =>
+            Password(DecoyLogin, DecoyPassword)
+        );
+        Arm real = host.Post("real wrong", path, () =>
+            Password(DecoyLogin, WrongPassword)
+        );
+        (Arm on, Arm off) = host.Control(path, () =>
+            Password(LoginHostDefaults.Login, WrongPassword)
         );
 
-        await RunAsync(host, [real, decoy], [(decoy, real)]);
+        await RunAsync(
+            host,
+            new(
+                [wrong, right, on, on],
+                [real, real, off, off],
+                [(wrong, real), (right, real)],
+                (on, off)
+            ),
+            smoke
+        );
 
-        Assert.Equal(real.Sent, host.EmailLinks.Links.Count);
+        Assert.Equal(
+            wrong.Sent,
+            host.Attempts(
+                AuthenticationAttemptMethod.Password,
+                AuthenticationAttemptOutcome.Rejected
+            )
+        );
+        Assert.Equal(
+            right.Sent,
+            host.Attempts(
+                AuthenticationAttemptMethod.Password,
+                AuthenticationAttemptOutcome.ProofVerified
+            )
+        );
+        Assert.Equal(wrong.Sent + right.Sent, host.AllAttempts);
+    }
+
+    private async Task EmailLinkAsync(bool smoke)
+    {
+        await using TimingHost host = await TimingHost.StartAsync();
+        const string path = "/auth/identity/login/browser/email-link";
+        Arm decoy = host.Post("decoy", path, () => new { login = DecoyLogin });
+        Arm real = host.Post("real", path, () => new { login = DecoyLogin });
+        (Arm on, Arm off) = host.Control(path, () =>
+            new { login = LoginHostDefaults.Login }
+        );
+
+        await RunAsync(
+            host,
+            new([decoy, on], [real, off], [(decoy, real)], (on, off)),
+            smoke
+        );
+
+        Assert.Equal(
+            real.Sent + on.Sent + off.Sent,
+            host.EmailLinks.Links.Count
+        );
         Assert.Equal(
             decoy.Sent,
             host.Attempts(
@@ -124,28 +209,30 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         Assert.InRange(
             host.Overruns("tasselli.email_link.overruns"),
             0,
-            (real.Sent + decoy.Sent) / 100
+            host.Sent / 100
         );
     }
 
-    [TimingFact]
-    public async Task ADecoyResetRequestTakesTheTimeOfARealOne()
+    private async Task ResetAsync(bool smoke)
     {
         await using TimingHost host = await TimingHost.StartAsync();
-        Arm real = host.Post(
-            "real",
-            "/auth/identity/password-reset/browser/request",
-            () => new { login = LoginHostDefaults.Login }
-        );
-        Arm decoy = host.Post(
-            "decoy",
-            "/auth/identity/password-reset/browser/request",
-            () => new { login = DecoyLogin }
+        const string path = "/auth/identity/password-reset/browser/request";
+        Arm decoy = host.Post("decoy", path, () => new { login = DecoyLogin });
+        Arm real = host.Post("real", path, () => new { login = DecoyLogin });
+        (Arm on, Arm off) = host.Control(path, () =>
+            new { login = LoginHostDefaults.Login }
         );
 
-        await RunAsync(host, [real, decoy], [(decoy, real)]);
+        await RunAsync(
+            host,
+            new([decoy, on], [real, off], [(decoy, real)], (on, off)),
+            smoke
+        );
 
-        Assert.Equal(real.Sent, host.Login.R.Mailer.Links.Count);
+        Assert.Equal(
+            real.Sent + on.Sent + off.Sent,
+            host.Login.R.Mailer.Links.Count
+        );
         Assert.Equal(
             decoy.Sent,
             host.Attempts(
@@ -157,35 +244,38 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         Assert.InRange(
             host.Overruns("tasselli.password_reset.overruns"),
             0,
-            (real.Sent + decoy.Sent) / 100
+            host.Sent / 100
         );
     }
 
-#pragma warning disable xUnit1004
-    [TimingFact(
-        Skip = "Accepted residual, documented in the intrusion-detection threat model. CredentialService does the same work for an unknown selector, a wrong secret and a planted decoy; the decoy arm also runs DecoyAttemptObserver, which now only maps the rule, looks up the entry and queues a RawSignal (signal id, subject key hash, clipping and the signals counter run at drain). Over one keep-alive loopback connection, 10,000 rounds per arm, load 3-5 on 10 cores: medians 51.3-61.5 us against 50.6-60.8 us (0.5-0.9 us slower), KS D 0.036-0.062, p 4e-6 to 2e-17; before the move 1.3-1.6 us, D 0.085-0.117, p 1e-31 to 1e-59. With the observer returning at once the arms match (D 0.013-0.018, p 0.07-0.34); dropping only the queue write or only the entry lookup leaves D 0.03-0.04, so no single step carries the rest."
-    )]
-#pragma warning restore xUnit1004
-    public async Task APlantedCredentialIsDeniedInTheTimeOfAnyDeniedOne()
+    // The planted secret while its entry is in the catalog, the same secret
+    // (then an unknown selector) while it is not; the control is a real
+    // selector with a wrong secret.
+    private async Task CredentialAsync(bool smoke)
     {
         await using TimingHost host = await TimingHost.StartAsync();
-        Arm unknown = host.Bearer("unknown selector", () =>
-            "fpat_"
-            + Guid.NewGuid().ToString("N")
-            + "."
-            + AuthenticationRules.Token()
-        );
-        Arm wrong = host.Bearer("real selector, wrong secret", () =>
-            host.WrongRealSecret
-        );
         Arm planted = host.Bearer("decoy planted secret", () =>
             host.PlantedSecret
+        );
+        Arm unplanted = host.Bearer("same secret, not planted", () =>
+            host.PlantedSecret
+        );
+        Arm on = host.Bearer("control (decoy round)", () =>
+            host.WrongRealSecret
+        );
+        Arm off = host.Bearer("control (real round)", () =>
+            host.WrongRealSecret
         );
 
         await RunAsync(
             host,
-            [unknown, wrong, planted],
-            [(planted, unknown), (planted, wrong)]
+            new(
+                [planted, on],
+                [unplanted, off],
+                [(planted, unplanted)],
+                (on, off)
+            ),
+            smoke
         );
 
         Assert.Equal(
@@ -198,22 +288,19 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         Assert.Equal(planted.Sent, host.AllAttempts);
     }
 
-    [TimingFact]
-    public async Task AGarbageProofForADecoyTakesTheTimeOfOneForARealUser()
+    private async Task ProofAsync(bool smoke)
     {
         await using TimingHost host = await TimingHost.StartAsync();
-        Arm real = host.Post(
-            "real user id",
-            "/auth/session/browser/login",
-            () => Proof(Real)
-        );
-        Arm decoy = host.Post(
-            "decoy user id",
-            "/auth/session/browser/login",
-            () => Proof(Decoy)
-        );
+        const string path = "/auth/session/browser/login";
+        Arm decoy = host.Post("decoy user id", path, () => Proof(Decoy));
+        Arm real = host.Post("real user id", path, () => Proof(Decoy));
+        (Arm on, Arm off) = host.Control(path, () => Proof(Real));
 
-        await RunAsync(host, [real, decoy], [(decoy, real)]);
+        await RunAsync(
+            host,
+            new([decoy, on], [real, off], [(decoy, real)], (on, off)),
+            smoke
+        );
 
         Assert.Equal(
             decoy.Sent,
@@ -241,85 +328,14 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             requestId = InteractiveSessionService.NewRequestId(),
         };
 
-    // One password run: swapped makes alice the decoy and dana the real
-    // account. The real arm is sent twice per round, so both subjects take
-    // the same number of requests.
-    private async Task<(bool Failed, string Report)> PasswordRolesAsync(
-        bool swapped
-    )
+    // Interleaved rounds, a coin per round for the decoy state, then the
+    // control check and one effect-size check per comparison. A smoke run
+    // sends one round in each state and measures nothing. Every arm of a
+    // path must get one and the same status, or the arms differ in more
+    // than time.
+    private async Task RunAsync(TimingHost host, Plan plan, bool smoke)
     {
-        await using TimingHost host = await TimingHost.StartAsync(swapped);
-        string decoyLogin = swapped ? LoginHostDefaults.Login : DecoyLogin;
-        string decoyPassword = swapped ? RealPassword : DecoyPassword;
-        string realLogin = swapped ? DecoyLogin : LoginHostDefaults.Login;
-        Arm real = host.Post(
-            "real wrong (" + realLogin + ")",
-            "/auth/identity/login/browser/password",
-            () => Password(realLogin, WrongPassword)
-        );
-        real.PerRound = 2;
-        Arm wrong = host.Post(
-            "decoy wrong (" + decoyLogin + ")",
-            "/auth/identity/login/browser/password",
-            () => Password(decoyLogin, WrongPassword)
-        );
-        Arm right = host.Post(
-            "decoy correct (" + decoyLogin + ")",
-            "/auth/identity/login/browser/password",
-            () => Password(decoyLogin, decoyPassword)
-        );
-
-        (bool failed, string report) = await MeasureAsync(
-            host,
-            [real, wrong, right],
-            [(wrong, real), (right, real)],
-            4
-        );
-
-        Assert.Equal(
-            wrong.Sent,
-            host.Attempts(
-                AuthenticationAttemptMethod.Password,
-                AuthenticationAttemptOutcome.Rejected
-            )
-        );
-        Assert.Equal(
-            right.Sent,
-            host.Attempts(
-                AuthenticationAttemptMethod.Password,
-                AuthenticationAttemptOutcome.ProofVerified
-            )
-        );
-        Assert.Equal(wrong.Sent + right.Sent, host.AllAttempts);
-        return (failed, report);
-    }
-
-    private async Task RunAsync(
-        TimingHost host,
-        Arm[] arms,
-        (Arm Decoy, Arm Real)[] comparisons
-    )
-    {
-        (bool failed, string report) = await MeasureAsync(
-            host,
-            arms,
-            comparisons,
-            comparisons.Length
-        );
-        Assert.False(failed, report);
-    }
-
-    // Interleaved rounds, then one KS test per comparison, at 0.01 divided
-    // by the comparisons of the whole family. Every arm of a path must get
-    // one and the same status, or the arms differ in more than time.
-    private async Task<(bool Failed, string Report)> MeasureAsync(
-        TimingHost host,
-        Arm[] arms,
-        (Arm Decoy, Arm Real)[] comparisons,
-        int family
-    )
-    {
-        int runs = Runs;
+        int runs = smoke ? 2 : Runs;
         long started = Stopwatch.GetTimestamp();
         int warmUp = 0;
         int measured = 0;
@@ -330,12 +346,14 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
                 await host.BeginAsync();
             }
             bool record =
-                warmUp >= WarmUp
-                && Stopwatch.GetElapsedTime(started) >= MinimumWarmUp;
-            Arm[] order =
-            [
-                .. arms.SelectMany(arm => Enumerable.Repeat(arm, arm.PerRound)),
-            ];
+                smoke
+                || warmUp >= WarmUp
+                    && Stopwatch.GetElapsedTime(started) >= MinimumWarmUp;
+            bool on = smoke
+                ? round == 0
+                : RandomNumberGenerator.GetInt32(2) == 0;
+            host.DecoyOn = on;
+            Arm[] order = [.. on ? plan.On : plan.Off];
             for (int i = order.Length - 1; i > 0; i--)
             {
                 int j = RandomNumberGenerator.GetInt32(i + 1);
@@ -343,7 +361,7 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             }
             foreach (Arm arm in order)
             {
-                await host.SendAsync(arm, record);
+                await host.SendAsync(arm, record && !smoke);
             }
             host.EndRound();
             if (record)
@@ -356,6 +374,20 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             }
         }
 
+        Arm[] arms = [.. plan.On.Concat(plan.Off).Distinct()];
+        foreach (Arm arm in arms)
+        {
+            Assert.True(
+                arm.Statuses.Count == 1,
+                arm.Name + ": " + string.Join(",", arm.Statuses)
+            );
+        }
+        Assert.Single(arms.SelectMany(arm => arm.Statuses).Distinct());
+        if (smoke)
+        {
+            return;
+        }
+
         var report = new StringBuilder();
         report.AppendLine(
             CultureInfo.InvariantCulture,
@@ -363,33 +395,34 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         );
         foreach (Arm arm in arms)
         {
-            Assert.True(
-                arm.Statuses.Count == 1,
-                arm.Name + ": " + string.Join(",", arm.Statuses)
-            );
             report.AppendLine(arm.Summary());
         }
-        Assert.Single(arms.SelectMany(arm => arm.Statuses).Distinct());
-        // Bonferroni: the test fails at 0.01 overall, not per comparison.
-        double alpha = 0.01 / family;
+        // One family: the control and every comparison share 0.01.
+        double alpha = 0.01 / (plan.Comparisons.Length + 1);
+        (Arm controlOn, Arm controlOff) = plan.Control;
+        (double d, double p) = KolmogorovSmirnov.Test(
+            [.. controlOn.Samples],
+            [.. controlOff.Samples]
+        );
+        var control = Shift.Of(controlOn, controlOff, alpha);
+        double bound = Math.Abs(control.Median) + control.HalfWidth + Tolerance;
+        report.AppendLine(
+            CultureInfo.InvariantCulture,
+            $"control {controlOn.Name} vs {controlOff.Name}: {control}, KS D={d:F4} p={p:G4} (alpha {alpha:G2}); bound +/-{bound:F1}us"
+        );
         bool failed = false;
-        foreach ((Arm decoy, Arm real) in comparisons)
+        foreach ((Arm decoy, Arm real) in plan.Comparisons)
         {
-            (double d, double p) = KolmogorovSmirnov.Test(
+            var shift = Shift.Of(decoy, real, alpha);
+            bool beyond = shift.Low > bound || shift.High < -bound;
+            failed |= beyond;
+            (double cd, double cp) = KolmogorovSmirnov.Test(
                 [.. decoy.Samples],
                 [.. real.Samples]
             );
-            double critical =
-                Math.Sqrt(-Math.Log(alpha / 2) / 2)
-                * Math.Sqrt(
-                    (decoy.Samples.Count + real.Samples.Count)
-                        / (double)decoy.Samples.Count
-                        / real.Samples.Count
-                );
-            failed |= p < alpha;
             report.AppendLine(
                 CultureInfo.InvariantCulture,
-                $"KS {decoy.Name} vs {real.Name}: D={d:F4} (critical {critical:F4}) p={p:G4} (alpha {alpha:G2}){(p < alpha ? " DIFFERENT" : "")}"
+                $"{decoy.Name} vs {real.Name}: {shift}, KS D={cd:F4} p={cp:G4}{(beyond ? " DIFFERENT" : "")}"
             );
         }
         foreach (string instrument in host.OverrunNames())
@@ -400,7 +433,10 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             );
         }
         output.WriteLine(report.ToString());
-        return (failed, report.ToString());
+        // The control halves are one account under one coin: a difference
+        // there is the harness or the machine, and the run says nothing.
+        Assert.False(p < alpha, "Void run, the control differs.\n" + report);
+        Assert.False(failed, report.ToString());
     }
 
     private static string Load()
@@ -437,6 +473,111 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         return text;
     }
 
+    // The requests of a round while dana is a decoy (On) and while she is
+    // not (Off), each decoy arm with the real arm it must match, and the
+    // control arm split by the same coin.
+    private sealed record Plan(
+        Arm[] On,
+        Arm[] Off,
+        (Arm Decoy, Arm Real)[] Comparisons,
+        (Arm On, Arm Off) Control
+    );
+
+    // The median shift of first against second, in microseconds, with a
+    // distribution-free confidence interval: each median's order-statistic
+    // interval at 1 - alpha / 2, so the difference covers at least 1 - alpha.
+    private readonly record struct Shift(double Median, double Low, double High)
+    {
+        public double HalfWidth => (High - Low) / 2;
+
+        public static Shift Of(Arm first, Arm second, double alpha)
+        {
+            double[] a = [.. first.Samples.Order()];
+            double[] b = [.. second.Samples.Order()];
+            double z = NormalQuantile(1 - alpha / 4);
+            (double aLow, double aHigh) = Interval(a, z);
+            (double bLow, double bHigh) = Interval(b, z);
+            return new(Middle(a) - Middle(b), aLow - bHigh, aHigh - bLow);
+        }
+
+        public override string ToString() =>
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"median shift {Median:F1}us [{Low:F1}, {High:F1}]"
+            );
+
+        private static double Middle(double[] sorted) =>
+            sorted[sorted.Length / 2];
+
+        private static (double, double) Interval(double[] sorted, double z)
+        {
+            int n = sorted.Length;
+            int spread = (int)Math.Ceiling(z * Math.Sqrt(n) / 2);
+            return (
+                sorted[Math.Max(0, n / 2 - spread)],
+                sorted[Math.Min(n - 1, n / 2 + spread)]
+            );
+        }
+
+        // Acklam's rational approximation, relative error below 1.2e-9.
+        private static double NormalQuantile(double p)
+        {
+            double[] a =
+            [
+                -3.969683028665376e+01,
+                2.209460984245205e+02,
+                -2.759285104469687e+02,
+                1.383577518672690e+02,
+                -3.066479806614716e+01,
+                2.506628277459239e+00,
+            ];
+            double[] b =
+            [
+                -5.447609879822406e+01,
+                1.615858368580409e+02,
+                -1.556989798598866e+02,
+                6.680131188771972e+01,
+                -1.328068155288572e+01,
+            ];
+            double[] c =
+            [
+                -7.784894002430293e-03,
+                -3.223964580411365e-01,
+                -2.400758277161838e+00,
+                -2.549732539343734e+00,
+                4.374664141464968e+00,
+                2.938163982698783e+00,
+            ];
+            double[] d =
+            [
+                7.784695709041462e-03,
+                3.224671290700398e-01,
+                2.445134137142996e+00,
+                3.754408661907416e+00,
+            ];
+            if (p > 0.97575)
+            {
+                double q = Math.Sqrt(-2 * Math.Log(1 - p));
+                return -(
+                        ((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4])
+                            * q
+                        + c[5]
+                    ) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+            }
+            double r = p - 0.5;
+            double s = r * r;
+            return (
+                    ((((a[0] * s + a[1]) * s + a[2]) * s + a[3]) * s + a[4]) * s
+                    + a[5]
+                )
+                * r
+                / (
+                    ((((b[0] * s + b[1]) * s + b[2]) * s + b[3]) * s + b[4]) * s
+                    + 1
+                );
+        }
+    }
+
     // One kind of request of a path, and what it measured.
     internal sealed class Arm(string name, Func<HttpRequestMessage> build)
     {
@@ -465,9 +606,10 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
     }
 
     // LoginHost's services on Kestrel (loopback, one keep-alive connection),
-    // with a catalog snapshot holding one decoy account and one planted
-    // credential, the real observer and writer, a cheap Argon2id and limits
-    // that never throttle (the clock moves one second per round).
+    // with a catalog that holds one decoy account (dana) and one planted
+    // credential in decoy rounds and neither in real rounds, the real
+    // observer and writer, a cheap Argon2id and limits that never throttle
+    // (the clock moves one second per round).
     private sealed class TimingHost : IAsyncDisposable
     {
         private readonly CookieJar _cookies = new();
@@ -486,20 +628,32 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         public string PlantedSecret { get; private set; } = "";
         public string WrongRealSecret { get; private set; } = "";
         public int AllAttempts => Counting.Total;
+
+        // Whether the catalog holds dana and the planted secret this round.
+        public bool DecoyOn
+        {
+            get => Catalog.On;
+            set => Catalog.On = value;
+        }
+
+        // Requests of every arm, warm-up included.
+        public int Sent { get; private set; }
         private CountingObserver Counting { get; }
         private SecuritySignalWriter Writer { get; }
+        private ToggleCatalog Catalog { get; }
 
         private TimingHost(
             CountingObserver attempts,
-            SecuritySignalWriter writer
+            SecuritySignalWriter writer,
+            ToggleCatalog catalog
         )
         {
             Counting = attempts;
             Writer = writer;
+            Catalog = catalog;
         }
 
-        // swapped: the decoy account is alice (user-1) instead of dana.
-        public static async Task<TimingHost> StartAsync(bool swapped = false)
+        public static async Task<TimingHost> StartAsync()
         {
             var writer = new SecuritySignalWriter(
                 Microsoft.Extensions.Options.Options.Create(
@@ -522,8 +676,8 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
                         DateTimeOffset.UnixEpoch
                     )
                     {
-                        UserId = swapped ? Real.UserId : Decoy.UserId,
-                        Login = swapped ? LoginHostDefaults.Login : DecoyLogin,
+                        UserId = Decoy.UserId,
+                        Login = DecoyLogin,
                     },
                     new DecoyEntry(
                         Guid.NewGuid(),
@@ -553,9 +707,26 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             var attempts = new CountingObserver(
                 new DecoyAttemptObserver(writer, snapshot.Find, () => "cloud")
             );
-            var catalog = new SnapshotCatalog(snapshot);
+            // The same shards without the decoy entries: dana is a real
+            // account and the planted secret an unknown selector.
+            var none = DecoySnapshot.Build(
+                [
+                    new DecoySnapshot.Shard(0, "key-1", 1, []),
+                    .. Enumerable
+                        .Range(1, 63)
+                        .Select(DecoySnapshot.Shard.Unread),
+                ],
+                ["cloud"],
+                16,
+                1000,
+                1
+            );
+            var catalog = new ToggleCatalog(
+                new SnapshotCatalog(snapshot),
+                new SnapshotCatalog(none)
+            );
             var limit = new AttemptLimit(TimeSpan.FromSeconds(1), 1000);
-            var host = new TimingHost(attempts, writer);
+            var host = new TimingHost(attempts, writer, catalog);
             try
             {
                 host.Login = await LoginHost.PrepareAsync(
@@ -632,6 +803,14 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
                 return request;
             });
 
+        // Alice's arm in decoy rounds and in real rounds: one account under
+        // the same coin as dana.
+        public (Arm On, Arm Off) Control(string path, Func<object> body) =>
+            (
+                Post("control (decoy round)", path, body),
+                Post("control (real round)", path, body)
+            );
+
         public Arm Bearer(string name, Func<string> token) => new(name, () =>
             {
                 var request = new HttpRequestMessage(
@@ -670,6 +849,7 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             using HttpResponseMessage response = await _http.SendAsync(request);
             long elapsed = Stopwatch.GetTimestamp() - started;
             arm.Sent++;
+            Sent++;
             arm.Statuses.Add(response.StatusCode);
             _cookies.Take(response);
             if (record)
@@ -707,7 +887,7 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         }
 
         private async Task BuildAsync(
-            SnapshotCatalog catalog,
+            ToggleCatalog catalog,
             CountingObserver attempts,
             string planted
         )
@@ -869,6 +1049,64 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
                 }
             }
         }
+    }
+
+    // One of two catalogs, chosen per round: the lookups of a request see
+    // dana as a decoy or as a real account.
+    private sealed class ToggleCatalog(IDecoyCatalog on, IDecoyCatalog off)
+        : IDecoyCatalog
+    {
+        private volatile bool _on = true;
+
+        public bool On
+        {
+            get => _on;
+            set => _on = value;
+        }
+
+        private IDecoyCatalog Current => _on ? on : off;
+
+        public bool IsDecoySubject(AuthenticationSubject subject) =>
+            Current.IsDecoySubject(subject);
+
+        public bool TryFindAccount(
+            AuthenticationSubject subject,
+            out Guid entryId
+        ) => Current.TryFindAccount(subject, out entryId);
+
+        public bool IsDecoyLogin(string login) => Current.IsDecoyLogin(login);
+
+        public bool TryFindLogin(string login, out Guid entryId) =>
+            Current.TryFindLogin(login, out entryId);
+
+        public bool IsDecoyAccountKey(string accountKey) =>
+            Current.IsDecoyAccountKey(accountKey);
+
+        public DecoyEntry? FindCredential(string selector) =>
+            Current.FindCredential(selector);
+
+        public DecoyExclusions GetExclusions(string placementKey) =>
+            Current.GetExclusions(placementKey);
+
+        public DecoyExclusions GetAllExclusions() => Current.GetAllExclusions();
+
+        public int Count(
+            DecoyKind kind,
+            Func<string, bool>? placementFilter = null
+        ) => Current.Count(kind, placementFilter);
+
+        public Task RefreshAsync(CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public Task<DecoyLookup> FindAccountFreshAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) => Current.FindAccountFreshAsync(subject, cancellationToken);
+
+        public Task<DecoyLookup> FindAccountKeyFreshAsync(
+            string accountKey,
+            CancellationToken cancellationToken
+        ) => Current.FindAccountKeyFreshAsync(accountKey, cancellationToken);
     }
 
     // The catalog's lookups are its snapshot's; this is that delegation
