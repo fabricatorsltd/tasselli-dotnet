@@ -209,7 +209,8 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         Assert.InRange(
             host.Overruns("tasselli.email_link.overruns"),
             0,
-            host.Sent / 100
+            // One cold first request (JIT, query compilation) may overrun.
+            Math.Max(1, host.Sent / 100)
         );
     }
 
@@ -244,7 +245,8 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         Assert.InRange(
             host.Overruns("tasselli.password_reset.overruns"),
             0,
-            host.Sent / 100
+            // One cold first request (JIT, query compilation) may overrun.
+            Math.Max(1, host.Sent / 100)
         );
     }
 
