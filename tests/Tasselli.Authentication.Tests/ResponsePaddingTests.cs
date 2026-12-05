@@ -5,17 +5,24 @@ namespace Tasselli.Integrations.Tests;
 
 // The padding of reset, email link and email confirmation requests: the
 // total must not keep the request's own work time. A timer alone ended on a
-// millisecond tick, so 0.2 ms and 2.7 ms of work came out about 0.5 ms apart
-// in every attempt. A saturated machine can wake the padding late by more
-// than its margin, so the shift check takes the best of three attempts; no
-// attempt may end before the minimum. Alone in its collection, so the rest
-// of the suite does not starve the thread pool while it measures.
+// timer tick, so 0.2 ms and 2.7 ms of work came out about 0.5 ms apart (on a
+// 1 ms tick), and neither ended near the minimum. An attempt passes when the
+// medians of the two work times are within 200 us and at least half of each
+// work time's totals end within 250 us of the minimum; a loaded machine can
+// wake the padding later than its margin, so one of three attempts must
+// pass. No attempt may end before the minimum. Its collection keeps the
+// other tests of this process off the thread pool while it measures; other
+// test processes may still load the machine, which the attempts absorb. It
+// runs on every platform leg (Platform=true), where timer ticks differ.
 [Collection(ResponsePaddingCollection.Name)]
 public sealed class ResponsePaddingTests
 {
-    private static readonly TimeSpan Minimum = TimeSpan.FromMilliseconds(20);
+    // Above a Windows timer tick plus the margin, so the timer takes part
+    // there too.
+    private static readonly TimeSpan Minimum = TimeSpan.FromMilliseconds(40);
 
     [Fact]
+    [Trait("Platform", "true")]
     public async Task TwoWorkTimesEndAtTheSameTimeAndNeverBeforeTheMinimum()
     {
         var shifts = new List<string>();
@@ -26,12 +33,13 @@ public sealed class ResponsePaddingTests
                 Assert.True(total >= Minimum.TotalMicroseconds, $"{total}us")
             );
             double shift = Median(longer) - Median(shorter);
-            if (Math.Abs(shift) < 200)
+            double near = Math.Min(Near(shorter), Near(longer));
+            if (Math.Abs(shift) < 200 && near >= 0.5)
             {
                 return;
             }
             shifts.Add(
-                $"median shift {shift:F1}us, {Median(shorter):F1}us against {Median(longer):F1}us"
+                $"median shift {shift:F1}us, {Median(shorter):F1}us against {Median(longer):F1}us, {near:P0} near the minimum"
             );
         }
         Assert.Fail(string.Join("; ", shifts));
@@ -56,6 +64,27 @@ public sealed class ResponsePaddingTests
             Minimum - ResponsePadding.Margin - TimeSpan.FromMilliseconds(2),
             TimeSpan.FromSeconds(5)
         );
+    }
+
+    [Fact]
+    public async Task AClockSlowerThanRealTimeIsNeverLeftBeforeTheMinimum()
+    {
+        var clock = new HalfSpeedClock();
+        for (int round = 0; round < 5; round++)
+        {
+            long started = clock.GetTimestamp();
+
+            await ResponsePadding.UntilAsync(
+                clock,
+                started,
+                TimeSpan.FromMilliseconds(15),
+                CancellationToken.None
+            );
+
+            Assert.True(
+                clock.GetElapsedTime(started) >= TimeSpan.FromMilliseconds(15)
+            );
+        }
     }
 
     [Fact]
@@ -128,8 +157,20 @@ public sealed class ResponsePaddingTests
         return (totals[0], totals[1]);
     }
 
+    // The share of totals that end within 250 us of the minimum.
+    private static double Near(List<double> totals) =>
+        totals.Count(total => total < Minimum.TotalMicroseconds + 250)
+        / (double)totals.Count;
+
     private static double Median(List<double> values) =>
         values.Order().ElementAt(values.Count / 2);
+
+    // Half as fast as real time: the padding's spin gives up and waits on
+    // the timer, more than once.
+    private sealed class HalfSpeedClock : TimeProvider
+    {
+        public override long GetTimestamp() => Stopwatch.GetTimestamp() / 2;
+    }
 }
 
 [CollectionDefinition(Name, DisableParallelization = true)]
