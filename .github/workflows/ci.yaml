@@ -143,13 +143,15 @@ jobs:
           cache: true
           cache-dependency-path: '**/packages.lock.json'
       - run: dotnet restore --locked-mode
-      # Every project runs; the step fails at the end if any of them did.
+      # Every project runs; the step fails at the end if any of them did. The
+      # analyzers run in lint and build, and are most of the compile time here.
       - env:
           PROJECTS: ${{ matrix.projects }}
         run: |
           failed=''
           for project in $PROJECTS; do
             if ! dotnet test "tests/$project" -c Release --no-restore \
+              -p:RunAnalyzers=false \
               -- RunConfiguration.TreatNoTestsAsError=true; then
               failed="$failed $project"
             fi

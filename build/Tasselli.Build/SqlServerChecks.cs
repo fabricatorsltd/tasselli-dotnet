@@ -27,6 +27,8 @@ internal static class SqlServerChecks
                     "-c",
                     "Release",
                     "--no-restore",
+                    // Lint and the build job run the analyzers.
+                    "-p:RunAnalyzers=false",
                     "--filter",
                     "Category=Postgres",
                     "--",
