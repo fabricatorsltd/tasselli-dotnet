@@ -11,4 +11,8 @@
     <EditorConfigFiles Include="$(MSBuildThisFileDirectory)src/Tasselli.Authoring/buildTransitive/tasselli.globalconfig" />
     <AdditionalFiles Include="$(MSBuildThisFileDirectory)src/Tasselli.Authoring/buildTransitive/stylecop.json" />
   </ItemGroup>
+  <!-- Every test project, so a new one gets it without a link of its own. -->
+  <ItemGroup Condition="'$(IsTestProject)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)tests/Tasselli.Testing/TestHostDefaults.cs" Link="Shared/TestHostDefaults.cs" />
+  </ItemGroup>
 </Project>
