@@ -23,18 +23,27 @@ public sealed class SignalErasureTests
 
     private static readonly ImmutableArray<string> NoActors = [];
 
+    // Erasure computes tags for every bucket in the retention: five-minute
+    // buckets over the default 180 days took 22 seconds.
     [Theory]
-    [InlineData(60)]
-    [InlineData(5)]
+    [InlineData(60, 180)]
+    [InlineData(5, 10)]
     public async Task ErasingASubjectDeletesItsSignalsAndRedactsTheirDeliveries(
-        int bucketMinutes
+        int bucketMinutes,
+        int retentionDays
     )
     {
         await using var fixture = new SignalFixture(o =>
-            o.BucketSize = TimeSpan.FromMinutes(bucketMinutes)
-        );
+        {
+            o.BucketSize = TimeSpan.FromMinutes(bucketMinutes);
+            o.SignalRetention = TimeSpan.FromDays(retentionDays);
+        });
         DateTimeOffset start = fixture.Clock.GetUtcNow();
-        DateTimeOffset old = start - TimeSpan.FromDays(170);
+        // Not on the hour, so hourly steps would miss a five-minute bucket.
+        DateTimeOffset old =
+            start
+            - TimeSpan.FromDays(retentionDays - 1)
+            + TimeSpan.FromMinutes(35);
         await fixture.WriteAsync(
             fixture.Signal(
                 "decoy.login.attempt",
