@@ -88,6 +88,9 @@ the `postgres` job of [CI](.github/workflows/ci.yaml), and against SQL Server in
 (`TASSELLI_TEST_SQLSERVER=<connection string> ./scripts/verify.sh sqlserver`); say in the pull request
 whether you ran them locally.
 
+CI runs lint on pull requests, not on pushes to `main`. Maintainers who push to `main` enable the hook that
+runs it first: `git config core.hooksPath "$(git rev-parse --show-toplevel)/.githooks"`.
+
 Code under `src/` follows the [persistence rules](docs/engineering/persistence-rules.md): no hand-written
 SQL, and consumers generate their own migrations.
 

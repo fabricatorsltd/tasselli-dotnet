@@ -88,7 +88,7 @@ internal static class PostgresChecks
                     "-c",
                     "Release",
                     "--no-restore",
-                    // Lint and the build job run the analyzers.
+                    // The build job runs the analyzers.
                     "-p:RunAnalyzers=false",
                     "--filter",
                     "Category=Postgres",

@@ -1,0 +1,19 @@
+#!/bin/sh
+# CI runs lint on pull requests only, so a direct push to main runs it here.
+# Enable with: git config core.hooksPath "$(git rev-parse --show-toplevel)/.githooks"
+set -eu
+lint=false
+while read -r local_ref local_sha remote_ref _; do
+    if [ "$remote_ref" != refs/heads/main ] || [ "$local_ref" = "(delete)" ]; then
+        continue
+    fi
+    # Lint reads the working tree, so it must hold exactly what is pushed.
+    if [ "$local_sha" != "$(git rev-parse HEAD)" ] || ! git diff --quiet HEAD --; then
+        echo "pre-push: check out the commit you push to main, without uncommitted changes, so lint reads it." >&2
+        exit 1
+    fi
+    lint=true
+done
+if [ "$lint" = true ]; then
+    ./scripts/verify.sh lint < /dev/null
+fi

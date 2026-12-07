@@ -37,7 +37,9 @@ permissions:
   contents: read
 
 jobs:
+  # A direct push to main is linted before it leaves, by .githooks/pre-push.
   lint:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -144,7 +146,7 @@ jobs:
           cache-dependency-path: '**/packages.lock.json'
       - run: dotnet restore --locked-mode
       # Every project runs; the step fails at the end if any of them did. The
-      # analyzers run in lint and build, and are most of the compile time here.
+      # analyzers run in the build job, and are most of the compile time here.
       - env:
           PROJECTS: ${{ matrix.projects }}
         run: |
