@@ -9,6 +9,29 @@ namespace Tasselli.Integrations.Tests;
 
 public sealed class OidcReauthenticationTests
 {
+    [Fact]
+    public async Task AnAuthTimeAheadWithinTheSkewIsRecordedAsNow()
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            OidcProviderProfile.Google,
+            reauthentication: true
+        );
+        Configure(f);
+        f.AuthTimeOffset = TimeSpan.FromSeconds(20);
+        OidcBrowserStart start = await f.BeginAsync();
+        OidcCallback callback = await f.AuthorizeAsync(start);
+        using HttpResponseMessage response = await f.CallbackAsync(
+            start,
+            callback
+        );
+        Assert.True(response.StatusCode == HttpStatusCode.Redirect, f.Failure);
+        ValidatedOidcReauthentication proof = Assert.Single(
+            f.Reauthentication.Verifications
+        );
+        Assert.True(proof.Identity.ProviderAuthenticatedAt > f.Clock.Now);
+        Assert.Equal(f.Clock.Now, proof.AuthenticatedAt);
+    }
+
     [Theory]
     [InlineData(OidcProviderProfile.Google)]
     [InlineData(OidcProviderProfile.Apple)]
@@ -58,10 +81,7 @@ public sealed class OidcReauthenticationTests
             .Identity
             .ProviderAuthenticatedAt!
             .Value;
-        Assert.Equal(
-            providerTime > f.Clock.Now ? f.Clock.Now : providerTime,
-            proof.AuthenticatedAt
-        );
+        Assert.Equal(providerTime, proof.AuthenticatedAt);
         Assert.Empty(f.Completion.Logins);
         Assert.Equal(1, f.Store.Consumed);
         using HttpResponseMessage replay = await f.CallbackAsync(

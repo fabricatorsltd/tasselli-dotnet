@@ -50,7 +50,7 @@ internal sealed partial class OidcFixture : IAsyncDisposable
     public OidcClock Clock { get; } = new();
     public string TokenFailure { get; set; } = "";
 
-    /// <summary>The auth_time of the next tokens, relative to Clock.Now; null keeps the real time.</summary>
+    /// <summary>The auth_time of the next tokens, relative to Clock.Now; null is Clock.Now.</summary>
     public TimeSpan? AuthTimeOffset { get; set; }
 
     /// <summary>The iat of the next tokens; null keeps five minutes ago.</summary>
@@ -487,7 +487,7 @@ internal sealed partial class OidcFixture : IAsyncDisposable
             ["email"] = "owner@example.test",
             ["email_verified"] = true,
             ["amr"] = new[] { "mfa" },
-            ["auth_time"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            ["auth_time"] = Clock.Now.ToUnixTimeSeconds(),
         };
         if (IsMicrosoftMultiTenant && !ProfileClaims.ContainsKey("tid"))
         {

@@ -43,7 +43,7 @@ internal sealed partial class OidcFixture
         bool multiAudience = false
     )
     {
-        DateTime now = DateTime.UtcNow;
+        DateTime now = Clock.Now.UtcDateTime;
         string nonce =
             Provider.NativeClients[0].NonceMode == OidcNonceMode.Raw
                 ? challenge.Nonce
