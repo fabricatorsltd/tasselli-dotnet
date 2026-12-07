@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Net;
 using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -28,7 +27,6 @@ internal sealed partial class OidcFixture : IAsyncDisposable
     private readonly WebApplication _product;
     private readonly RSA _signing = RSA.Create(2048);
     private readonly RSA _wrongSigning = RSA.Create(2048);
-    private readonly X509Certificate2 _certificate;
     private readonly ConcurrentDictionary<string, IssuerCode> _codes = new();
     private readonly CookieContainer _cookies = new();
     private readonly HttpClientHandler _tls;
@@ -127,19 +125,18 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         {
             Provider = provider(Provider);
         }
-        _certificate = CreateTlsCertificate(_signing);
         _tls = new HttpClientHandler
         {
             AllowAutoRedirect = false,
             ServerCertificateCustomValidationCallback = (_, cert, _, _) =>
-                cert?.Thumbprint == _certificate.Thumbprint,
+                cert?.Thumbprint == OidcTestCertificate.Shared.Thumbprint,
         };
         IssuerClient = new(_tls, disposeHandler: false);
         WebApplicationBuilder issuerBuilder = WebApplication.CreateBuilder();
         issuerBuilder.Logging.ClearProviders();
         issuerBuilder.WebHost.ConfigureKestrel(options =>
             options.Listen(IPAddress.Loopback, 0, listen =>
-                listen.UseHttps(_certificate)
+                listen.UseHttps(OidcTestCertificate.Shared)
             )
         );
         _issuer = issuerBuilder.Build();
@@ -422,7 +419,6 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         IssuerClient.Dispose();
         _tls.Dispose();
         await _issuer.DisposeAsync();
-        _certificate.Dispose();
         _signing.Dispose();
         _wrongSigning.Dispose();
     }
@@ -456,37 +452,6 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         using (request)
         {
             return await Browser.SendAsync(request);
-        }
-    }
-
-    private static X509Certificate2 CreateTlsCertificate(RSA signingKey)
-    {
-        var request = new CertificateRequest(
-            "CN=localhost",
-            signingKey,
-            HashAlgorithmName.SHA256,
-            RSASignaturePadding.Pkcs1
-        );
-        X509Certificate2 certificate = request.CreateSelfSigned(
-            DateTimeOffset.UtcNow.AddMinutes(-1),
-            DateTimeOffset.UtcNow.AddHours(1)
-        );
-        if (!OperatingSystem.IsWindows())
-        {
-            return certificate;
-        }
-        // Schannel requires a persisted key handle, as in Kestrel's PEM loader.
-        try
-        {
-            return X509CertificateLoader.LoadPkcs12(
-                certificate.Export(X509ContentType.Pkcs12),
-                null,
-                X509KeyStorageFlags.DefaultKeySet
-            );
-        }
-        finally
-        {
-            certificate.Dispose();
         }
     }
 

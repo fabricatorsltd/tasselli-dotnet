@@ -31,6 +31,7 @@
   <!-- Fixtures of other areas, from files that hold no tests. -->
   <ItemGroup>
     <Compile Include="../Tasselli.Authentication.OpenIdConnect.Tests/OidcFixture.cs" Link="Shared/OidcFixture.cs" />
+    <Compile Include="../Tasselli.Authentication.OpenIdConnect.Tests/OidcTestCertificate.cs" Link="Shared/OidcTestCertificate.cs" />
     <Compile Include="../Tasselli.Authentication.OpenIdConnect.Tests/OidcNativeFixture.cs" Link="Shared/OidcNativeFixture.cs" />
     <Compile Include="../Tasselli.Authentication.OpenIdConnect.Tests/SecurityAttackFixture.cs" Link="Shared/SecurityAttackFixture.cs" />
     <Compile Include="../Tasselli.Authentication.OpenIdConnect.Tests/ExternalRuntimeFixture.cs" Link="Shared/ExternalRuntimeFixture.cs" />
