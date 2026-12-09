@@ -137,6 +137,69 @@ public sealed class AuditRetentionTests
     }
 
     [Fact]
+    public async Task ARetirementAtATakenSequenceReturnsTheStoredOneAndAnyOtherConflictThrows()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        string hash = AuditHashes.Genesis(AuditRetentionFixture.Chain);
+        var first = new AuditRetirement(
+            Guid.NewGuid(),
+            AuditRetentionFixture.Chain,
+            3,
+            hash,
+            Guid.NewGuid(),
+            0,
+            0,
+            Guid.NewGuid(),
+            3,
+            "r1",
+            "ES256",
+            "signature"
+        );
+        AuditRetirement second = first with
+        {
+            Id = Guid.NewGuid(),
+            ThroughSequence = 6,
+        };
+        Assert.Equal(first, await f.Source.AddRetirementAsync(first, default));
+        Assert.Equal(
+            second,
+            await f.Source.AddRetirementAsync(second, default)
+        );
+        Assert.Equal(
+            second,
+            await f.Source.AddRetirementAsync(
+                second with
+                {
+                    Id = Guid.NewGuid(),
+                },
+                default
+            )
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            f.Source.AddRetirementAsync(
+                second with
+                {
+                    ThroughSequence = 9,
+                },
+                default
+            )
+        );
+        foreach (string invalid in new[] { new string('r', 16385), "r\0r" })
+        {
+            AuditException error = await Assert.ThrowsAsync<AuditException>(
+                () =>
+                    f.Source.SetRetirementReceiptAsync(
+                        first.Id,
+                        invalid,
+                        default
+                    )
+            );
+            Assert.Equal(AuditErrorCodes.InvalidValue, error.Code);
+        }
+    }
+
+    [Fact]
     public Task RetiresThroughACheckpointAndTheChainStillVerifies() =>
         RetiresAndVerifies(false);
 

@@ -987,6 +987,234 @@ public sealed class AuditChainTests
         }
     }
 
+    [Fact]
+    public async Task AReservedOwnerNeverLeasesOrCommitsAndAnotherOwnerLeavesTheHead()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        long now = f.Clock.GetUtcNow().UtcTicks;
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            f.Source.TryLeaseAsync(
+                "Records:default",
+                "tasselli:closed",
+                now,
+                now + TimeSpan.TicksPerMinute,
+                default
+            )
+        );
+        AuditChainHead lease = (
+            await f.Source.TryLeaseAsync(
+                "Records:default",
+                "sealer-a",
+                now,
+                now + TimeSpan.TicksPerMinute,
+                default
+            )
+        )!;
+        Assert.True(await f.Source.CommitAsync(lease, "sealer-a", [], default));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            f.Source.CommitAsync(lease, "tasselli:closed", [], default)
+        );
+        AuditSeal seal = new(
+            Guid.NewGuid(),
+            "Records:default",
+            1,
+            lease.ChainHash,
+            new string('0', 64),
+            new string('0', 64),
+            AuditSealStatus.Sealed,
+            now
+        );
+        Assert.False(
+            await f.Source.CommitAsync(lease, "sealer-b", [seal], default)
+        );
+        Assert.Equal(
+            lease,
+            await f.Source.ReadHeadAsync("Records:default", default)
+        );
+    }
+
+    [Fact]
+    public async Task ACheckpointAtATakenSequenceIsRefusedAndAnyOtherConflictThrows()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        AuditCheckpoint first = Checkpoint(1);
+        Assert.True(await f.Source.AddCheckpointAsync(first, default));
+        Assert.False(await f.Source.AddCheckpointAsync(Checkpoint(1), default));
+        await Assert.ThrowsAsync<DbUpdateException>(() =>
+            f.Source.AddCheckpointAsync(first with { Sequence = 2 }, default)
+        );
+        foreach (string invalid in new[] { new string('r', 16385), "r\0r" })
+        {
+            AuditException error = await Assert.ThrowsAsync<AuditException>(
+                () =>
+                    f.Source.SetCheckpointReceiptAsync(
+                        first.Id,
+                        invalid,
+                        default
+                    )
+            );
+            Assert.Equal(AuditErrorCodes.InvalidValue, error.Code);
+        }
+    }
+
+    [Fact]
+    public async Task SealsWithoutEntriesAndCheckpointsAreReadPastAFullPage()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            // No entry: every item is read as the bare seal.
+            await db.Database.OpenConnectionAsync();
+            await db.Database.ExecuteSqlRawAsync("PRAGMA foreign_keys = OFF");
+            for (long sequence = 1; sequence <= 501; sequence++)
+            {
+                db.AddRange(
+                    new AuditSealRecord
+                    {
+                        EntryId = Guid.NewGuid(),
+                        ChainId = "Records:default",
+                        Sequence = sequence,
+                        PreviousHash = new string('0', 64),
+                        ContentHash = new string('0', 64),
+                        ChainHash = new string('0', 64),
+                        Status = AuditSealStatus.Sealed,
+                        SealedUtcTicks = sequence,
+                    },
+                    new AuditCheckpointRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        ChainId = "Records:default",
+                        Sequence = sequence,
+                        ChainHash = new string('0', 64),
+                        KeyId = "k1",
+                        Algorithm = "ES256",
+                        Signature = "signature",
+                    }
+                );
+            }
+            await db.SaveChangesAsync();
+        }
+        List<AuditChainItem> items = [];
+        await foreach (
+            AuditChainItem item in f.Source.ReadSealedAsync(
+                "Records:default",
+                1,
+                501,
+                default
+            )
+        )
+        {
+            items.Add(item);
+        }
+        List<long> checkpoints = [];
+        await foreach (
+            AuditCheckpoint checkpoint in f.Source.ReadCheckpointsAsync(
+                "Records:default",
+                default
+            )
+        )
+        {
+            checkpoints.Add(checkpoint.Sequence);
+            // A page that never moves on would repeat forever.
+            if (checkpoints.Count > 501)
+            {
+                break;
+            }
+        }
+        IEnumerable<long> expected = Enumerable
+            .Range(1, 501)
+            .Select(i => (long)i);
+        Assert.Equal(expected, items.Select(item => item.Seal.Sequence));
+        Assert.All(items, item => Assert.Null(item.StoredContentHash));
+        Assert.Equal(expected, checkpoints);
+    }
+
+    [Fact]
+    public async Task SequenceRangesIncludeTheirStartAndExcludeTheirEnd()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            for (long sequence = 1; sequence <= 4; sequence++)
+            {
+                var id = Guid.NewGuid();
+                db.AddRange(
+                    new AuditEntryRecord
+                    {
+                        Id = id,
+                        ChainId = "Records:default",
+                        RecordedUtcTicks = sequence * 10,
+                        ContentHash = new string('0', 64),
+                    },
+                    new AuditSealRecord
+                    {
+                        EntryId = id,
+                        ChainId = "Records:default",
+                        Sequence = sequence,
+                        PreviousHash = new string('0', 64),
+                        ContentHash = new string('0', 64),
+                        ChainHash = new string('0', 64),
+                        Status = AuditSealStatus.Sealed,
+                        SealedUtcTicks = sequence * 10,
+                    }
+                );
+            }
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal<(long, long)?>(
+            (2, 3),
+            await f.Source.FindSequenceRangeAsync(
+                "Records:default",
+                20,
+                40,
+                default
+            )
+        );
+        Assert.Null(
+            await f.Source.FindSequenceRangeAsync(
+                "Records:default",
+                41,
+                long.MaxValue,
+                default
+            )
+        );
+    }
+
+    [Fact]
+    public async Task APendingEntryThatNoLongerEncodesRecomputesToZeros()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a");
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            await db.Set<AuditEntryRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.DisplayName, "a\0b")
+                );
+        }
+        AuditChainCandidate candidate = Assert.Single(
+            await f.Source.ReadPendingAsync("Records:default", 10, default)
+        );
+        Assert.Equal(new string('0', 64), candidate.RecomputedContentHash);
+    }
+
+    private static AuditCheckpoint Checkpoint(long sequence) =>
+        new(
+            Guid.NewGuid(),
+            "Records:default",
+            sequence,
+            new string('0', 64),
+            0,
+            "k1",
+            "ES256",
+            "signature"
+        );
+
     private static async Task<AuditVerificationReport> VerifyTextAsync(
         string bundle,
         IReadOnlyList<AuditPublicKey>? keys,
