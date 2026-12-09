@@ -641,6 +641,107 @@ public sealed class OidcTasselliLoginTests
         Assert.Contains("AddTasselliIdentity", identity.Message);
     }
 
+    // A status the port has no business returning is a host fault, not an
+    // active account.
+    [Fact]
+    public async Task AnUndefinedResolutionStatusStartsNoLogin()
+    {
+        await using Harness h = await Harness.StartAsync();
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = new(h.Host.F.Subject, (AccountResolutionStatus)99);
+
+        using HttpResponseMessage callback = await h.SignInAtProviderAsync(
+            browser
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, callback.StatusCode);
+        Assert.DoesNotContain(callback.Headers.GetValues("Set-Cookie"), value =>
+            value.StartsWith(ContinuationCookie + "=", StringComparison.Ordinal)
+        );
+        await ErrorAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+    }
+
+    [Fact]
+    public async Task ARegistrationRedeemsNothingWhileTheMethodIsDisabled()
+    {
+        var options = new List<TasselliIdentityOptions>();
+        await using Harness h = await Harness.StartAsync(identity: options.Add);
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        string handle = await h.NotLinkedHandleAsync(browser);
+
+        ExternalLogin(options, false);
+        await ErrorAsync(
+            await browser.RegisterAsync(handle, link: true),
+            HttpStatusCode.BadRequest,
+            "Authentication.MethodUnavailable"
+        );
+        Assert.Equal(0, h.Links.Registered);
+
+        // The handle was not spent.
+        ExternalLogin(options, true);
+        await LoginHost.ValueAsync(
+            await browser.RegisterAsync(handle, link: true)
+        );
+        Assert.Equal(1, h.Links.Registered);
+    }
+
+    [Fact]
+    public async Task ARegistrationContinuesNothingOnceTheMethodIsDisabled()
+    {
+        var options = new List<TasselliIdentityOptions>();
+        await using Harness h = await Harness.StartAsync(identity: options.Add);
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        string handle = await h.NotLinkedHandleAsync(browser);
+        h.Links.Continuing = (_, _) =>
+        {
+            ExternalLogin(options, false);
+            return Task.CompletedTask;
+        };
+
+        await ErrorAsync(
+            await browser.RegisterAsync(handle, link: true),
+            HttpStatusCode.BadRequest,
+            "Authentication.MethodUnavailable"
+        );
+    }
+
+    [Fact]
+    public async Task ARedeemedRegistrationContinuesOnce()
+    {
+        await using Harness h = await Harness.StartAsync();
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        string handle = await h.NotLinkedHandleAsync(browser);
+        // The product continues before the route does.
+        h.Links.Continuing = (http, registration) =>
+            TasselliOidcRegistration.ContinueLoginAsync(http, registration);
+
+        await ErrorAsync(
+            await browser.RegisterAsync(handle, link: true),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+    }
+
+    private static void ExternalLogin(
+        List<TasselliIdentityOptions> options,
+        bool enabled
+    )
+    {
+        foreach (TasselliIdentityOptions value in options)
+        {
+            value.LoginMethods = enabled
+                ? value.LoginMethods | LoginMethods.ExternalProvider
+                : value.LoginMethods & ~LoginMethods.ExternalProvider;
+        }
+    }
+
     private static async Task<JsonElement> ErrorAsync(
         HttpResponseMessage response,
         HttpStatusCode status,
@@ -824,6 +925,10 @@ public sealed class OidcTasselliLoginTests
                                         host.F.Subject,
                                         AccountResolutionStatus.Active
                                     );
+                                }
+                                if (links.Continuing is { } continuing)
+                                {
+                                    await continuing(http, registration);
                                 }
                                 await TasselliOidcRegistration.ContinueLoginAsync(
                                     http,
@@ -1016,6 +1121,14 @@ public sealed class OidcTasselliLoginTests
         public List<OidcExternalIdentity> Resolved { get; } = [];
 
         public int Registered { get; set; }
+
+        // Runs in the registration route between the redeem and its
+        // continue.
+        public Func<
+            HttpContext,
+            RedeemedOidcRegistration,
+            Task
+        >? Continuing { get; set; }
 
         public Task<ImmutableArray<string>> ListLinkedProvidersAsync(
             AuthenticationSubject subject,

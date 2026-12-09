@@ -3,14 +3,20 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.ActionLimits;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Authentication.OpenIdConnect;
+using Tasselli.Kernel.Common;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -987,6 +993,151 @@ public sealed class OidcTasselliReauthenticationTests
             ];
     }
 
+    [Fact]
+    public async Task ANativeBeginOrCompletionMissingAFieldIsInvalidInput()
+    {
+        await using Harness h = await Harness.StartAsync(native: true);
+        NativeClient app = await h.NativeSignedInAsync();
+        await ErrorAsync(
+            await app.PostAsync(
+                Identity + "/reauthentication/external/test-provider/begin",
+                new { clientId = "" }
+            ),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidInput"
+        );
+        OidcNativeChallenge challenge = await h.NativeBeginAsync(app);
+        await ErrorAsync(
+            await app.PostAsync(
+                Identity
+                    + "/reauthentication/external/test-provider/native/complete",
+                new
+                {
+                    clientId = "mobile",
+                    challengeId = challenge.Id,
+                    nonce = challenge.Nonce,
+                    idToken = "",
+                }
+            ),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidInput"
+        );
+        // The refused completion left the challenge to its own token.
+        JsonElement proof = await LoginHost.ValueAsync(
+            await h.NativeCompleteAsync(
+                app,
+                challenge,
+                h.Oidc.NativeToken(challenge)
+            )
+        );
+        Assert.Equal("primary", proof.GetProperty("assurance").GetString());
+    }
+
+    [Fact]
+    public async Task TheAuthorityRejectsAContextWithoutASubject()
+    {
+        await using Harness h = await Harness.StartAsync();
+        var authority = new TasselliOidcReauthenticationAuthority(
+            new HttpContextAccessor
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    RequestServices = h.Services,
+                },
+            }
+        );
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                authority.AuthorizeAsync(
+                    new OidcReauthenticationContext(
+                        null!,
+                        Guid.NewGuid(),
+                        "binding",
+                        "issuer",
+                        "external-subject",
+                        "action",
+                        TimeSpan.FromMinutes(5)
+                    ),
+                    default
+                )
+            );
+        Assert.Equal("Authentication.ReauthenticationRejected", error.Message);
+    }
+
+    // A revoke-all from another session lands between the session check and
+    // the begin's account read: the begin ends with the session.
+    [Fact]
+    public async Task ASessionEndedDuringTheBeginIsRefused()
+    {
+        var race = new Race();
+        await using Harness h = await Harness.StartAsync(
+            native: true,
+            // Unrestricted sessions, so the other one may revoke them all.
+            identity: options => options.Mfa.Required = false,
+            services: services =>
+                services.AddScoped<IAuthenticationAttemptLimiter>(
+                    provider => new RacingLimiter(
+                        new EfAuthenticationAttemptLimiter<PasswordContext>(
+                            provider.GetRequiredService<
+                                IDbContextFactory<PasswordContext>
+                            >(),
+                            provider
+                                .GetRequiredService<
+                                    IOptions<ActionLimiterOptions>
+                                >()
+                                .Value
+                        ),
+                        race
+                    )
+                )
+        );
+        NativeClient app = await h.NativeSignedInAsync();
+        NativeClient other = await h.NativeSignedInAsync();
+        race.Run = async () =>
+        {
+            using HttpResponseMessage all = await other.PostAsync(
+                "/auth/session/native/revoke-all",
+                new { }
+            );
+            Assert.Equal(HttpStatusCode.NoContent, all.StatusCode);
+        };
+
+        await ErrorAsync(
+            await app.PostAsync(
+                Identity + "/reauthentication/external/test-provider/begin",
+                new { clientId = "mobile" }
+            ),
+            HttpStatusCode.Unauthorized,
+            "Authentication.InvalidSession"
+        );
+        Assert.Null(race.Run);
+    }
+
+    [Fact]
+    public async Task BeginTakesTheExternalReauthenticationNetworkLimit()
+    {
+        await using Harness h = await Harness.StartAsync(
+            native: true,
+            identity: options =>
+                options.Password.NetworkLimit = new(TimeSpan.FromMinutes(1), 1),
+            services: services =>
+                services.AddSingleton<IStartupFilter>(new ClientAddress())
+        );
+        NativeClient app = await h.NativeSignedInAsync();
+        await h.NativeBeginAsync(app);
+        using HttpResponseMessage limited = await app.PostAsync(
+            Identity + "/reauthentication/external/test-provider/begin",
+            new { clientId = "mobile" }
+        );
+        Assert.True(limited.Headers.Contains("Retry-After"));
+        await ErrorAsync(
+            limited,
+            HttpStatusCode.TooManyRequests,
+            "Authentication.AttemptsExceeded"
+        );
+    }
+
     // A begin after the link port recovered.
     private static Func<OidcProvider, OidcProvider> RecentSession(
         TimeSpan age
@@ -1037,7 +1188,8 @@ public sealed class OidcTasselliReauthenticationTests
             bool native = false,
             Action<TasselliIdentityOptions>? identity = null,
             ILoginProviderLinks? port = null,
-            Func<OidcProvider, OidcProvider>? provider = null
+            Func<OidcProvider, OidcProvider>? provider = null,
+            Action<IServiceCollection>? services = null
         )
         {
             Harness harness = new();
@@ -1060,7 +1212,8 @@ public sealed class OidcTasselliReauthenticationTests
                     productAuthority,
                     native,
                     port,
-                    provider
+                    provider,
+                    services
                 );
                 return harness;
             }
@@ -1320,7 +1473,8 @@ public sealed class OidcTasselliReauthenticationTests
             bool productAuthority,
             bool native,
             ILoginProviderLinks? port,
-            Func<OidcProvider, OidcProvider>? provider
+            Func<OidcProvider, OidcProvider>? provider,
+            Action<IServiceCollection>? more
         )
         {
             LoginHost host = Host;
@@ -1384,6 +1538,7 @@ public sealed class OidcTasselliReauthenticationTests
                                     .BeginAsync(http, Provider(id), context)
                         );
                     }
+                    more?.Invoke(services);
                 },
                 map: (fixture, app) =>
                 {
@@ -1678,5 +1833,62 @@ public sealed class OidcTasselliReauthenticationTests
                 return response;
             }
         }
+    }
+
+    // Every request comes from one client address, as behind a trusted
+    // proxy, so the network buckets apply.
+    private sealed class ClientAddress : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(
+            Action<IApplicationBuilder> next
+        ) =>
+            app =>
+            {
+                app.Use(
+                    async (http, call) =>
+                    {
+                        http.Connection.RemoteIpAddress = IPAddress.Parse(
+                            "192.0.2.45"
+                        );
+                        await call(http);
+                    }
+                );
+                next(app);
+            };
+    }
+
+    private sealed class Race
+    {
+        public Func<Task>? Run { get; set; }
+    }
+
+    // Runs the armed race once, before the begin takes its subject bucket.
+    private sealed class RacingLimiter(
+        IAuthenticationAttemptLimiter inner,
+        Race race
+    ) : IAuthenticationAttemptLimiter
+    {
+        public async Task<Result> TryAcquireAsync(
+            IReadOnlyList<ActionLimitKey> keys,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        )
+        {
+            if (
+                race.Run is { } run
+                && keys.Any(key => key.Name == "external.reauth")
+            )
+            {
+                race.Run = null;
+                await run();
+            }
+            return await inner.TryAcquireAsync(keys, now, cancellationToken);
+        }
+
+        public Task ReleaseAsync(
+            IReadOnlyList<ActionLimitKey> keys,
+            DateTimeOffset acquiredAt,
+            CancellationToken cancellationToken
+        ) => inner.ReleaseAsync(keys, acquiredAt, cancellationToken);
     }
 }
