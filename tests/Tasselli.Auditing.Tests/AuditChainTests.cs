@@ -20,6 +20,8 @@ namespace Tasselli.Integrations.Tests;
 
 public sealed class AuditChainTests
 {
+    private static readonly AsyncLocal<bool> CountsFailures = new();
+
     [Fact]
     [Trait("Platform", "true")]
     public Task SealedChainVerifiesWithCheckpoints() =>
@@ -444,6 +446,217 @@ public sealed class AuditChainTests
         {
             await hosted.StopAsync(default);
         }
+    }
+
+    [Fact]
+    public async Task ASealerThatLosesItsCommitSealsNothingAndReleasesTheChain()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b");
+
+        Assert.Equal(
+            0,
+            await f.Sealer()
+                .SealAsync(
+                    new RacingSource(f.Source, losesCommit: true),
+                    "Records:default",
+                    "sealer-a",
+                    default
+                )
+        );
+        Assert.Equal(2, await f.SealAsync());
+    }
+
+    [Fact]
+    public async Task ASealerWithoutASignerSealsButSignsNothing()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b");
+        var sealer = new AuditChainSealer(f.Settings, null, [], f.Clock);
+
+        Assert.Equal(
+            2,
+            await sealer.SealAsync(
+                f.Source,
+                "Records:default",
+                "sealer-a",
+                default
+            )
+        );
+        Assert.Null(
+            await sealer.CheckpointAsync(f.Source, "Records:default", default)
+        );
+        Assert.Null(
+            await f.Source.LastCheckpointAsync("Records:default", default)
+        );
+    }
+
+    [Fact]
+    public async Task AFinalCheckpointReusesTheLastOneOnlyWhenItsKeysVerifyIt()
+    {
+        await using AuditFixture f = await SealedAsync(false, 3);
+        using var current = new PemAuditCheckpointSigner(
+            new AuditCheckpointSigningOptions
+            {
+                Keys = [new("k2", AuditFixture.Pem())],
+            }
+        );
+
+        Assert.Null(
+            await new AuditChainSealer(
+                f.Settings,
+                current,
+                [],
+                f.Clock
+            ).FinalCheckpointAsync(f.Source, "Records:default", 0, default)
+        );
+        AuditCheckpoint? last = await f.Source.LastCheckpointAsync(
+            "Records:default",
+            default
+        );
+        AuditCheckpoint? reused = await new AuditChainSealer(
+            f.Settings,
+            current,
+            [],
+            f.Clock,
+            f.Signer.PublicKeys
+        ).FinalCheckpointAsync(f.Source, "Records:default", 0, default);
+        Assert.Equal(3, last?.Sequence);
+        Assert.Equal(last?.Id, reused?.Id);
+    }
+
+    [Fact]
+    public async Task ACheckpointThatLosesTheRaceToAnotherSealerIsDropped()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b");
+        Assert.Equal(2, await UnsignedSealAsync(f));
+        AuditCheckpoint? rival = null;
+        var anchor = new RecordingAnchor();
+
+        Assert.Null(
+            await f.Sealer([anchor])
+                .CheckpointAsync(
+                    new RacingSource(f.Source, rival: async () =>
+                        rival = await f.SignHeadAsync()
+                    ),
+                    "Records:default",
+                    default
+                )
+        );
+        Assert.Equal(2, rival?.Sequence);
+        Assert.Empty(anchor.Anchored);
+    }
+
+    [Fact]
+    public async Task AFinalCheckpointThatLosesTheRaceReusesAndAnchorsTheWinner()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b");
+        Assert.Equal(2, await UnsignedSealAsync(f));
+        AuditCheckpoint? rival = null;
+        var anchor = new RecordingAnchor();
+
+        AuditCheckpoint? final = await f.Sealer([anchor])
+            .FinalCheckpointAsync(
+                new RacingSource(f.Source, rival: async () =>
+                    rival = await f.SignHeadAsync()
+                ),
+                "Records:default",
+                0,
+                default
+            );
+
+        Assert.NotNull(rival);
+        Assert.Equal(rival.Id, final?.Id);
+        Assert.Equal("receipt:" + rival.Id, final?.ExternalReceipt);
+        Assert.Equal([rival.Id], anchor.Anchored.Select(item => item.Id));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task AFailingAnchorIsCountedUnlessTheCallerCancelled(
+        bool canceledError,
+        bool cancelsCaller
+    )
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b");
+        Assert.Equal(2, await UnsignedSealAsync(f));
+        using var run = new CancellationTokenSource();
+        var failing = new ThrowingAnchor(() =>
+        {
+            if (cancelsCaller)
+            {
+                run.Cancel();
+            }
+            return canceledError
+                ? new OperationCanceledException()
+                : new InvalidOperationException("Anchor down.");
+        });
+        var receipts = new RecordingAnchor();
+        long failures = 0;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (
+                instrument.Meter.Name == "Tasselli.Auditing"
+                && instrument.Name == "tasselli.audit.observer_failures"
+            )
+            {
+                meter.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, value, _, _) =>
+            {
+                if (CountsFailures.Value)
+                {
+                    Interlocked.Add(ref failures, value);
+                }
+            }
+        );
+        listener.Start();
+        CountsFailures.Value = true;
+
+        // A receipt stored after the caller cancelled would fail on its own.
+        Task<AuditCheckpoint?> signing = f.Sealer(
+                cancelsCaller ? [failing] : [failing, receipts]
+            )
+            .CheckpointAsync(f.Source, "Records:default", run.Token);
+
+        if (canceledError && cancelsCaller)
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                signing
+            );
+            Assert.Equal(0, Interlocked.Read(ref failures));
+        }
+        else
+        {
+            AuditCheckpoint? signed = await signing;
+            Assert.Equal(2, signed?.Sequence);
+            Assert.Equal(
+                cancelsCaller ? null : "receipt:" + signed?.Id,
+                signed?.ExternalReceipt
+            );
+            Assert.Equal(1, Interlocked.Read(ref failures));
+        }
+        // The checkpoint stands whatever the anchors did.
+        Assert.Equal(
+            2,
+            (
+                await f.Source.LastCheckpointAsync("Records:default", default)
+            )?.Sequence
+        );
     }
 
     [Fact]
@@ -2086,6 +2299,14 @@ public sealed class AuditChainTests
         return f;
     }
 
+    private static Task<long> UnsignedSealAsync(AuditFixture f) =>
+        new AuditChainSealer(f.Settings, null, [], f.Clock).SealAsync(
+            f.Source,
+            "Records:default",
+            "sealer-a",
+            default
+        );
+
     private static async Task<Guid> IdAtAsync(AuditFixture f, long sequence)
     {
         await using AuditTestContext db = f.CreateDbContext();
@@ -2284,6 +2505,143 @@ public sealed class AuditChainTests
             Anchored.Add(checkpoint);
             return ValueTask.FromResult<string?>("receipt:" + checkpoint.Id);
         }
+    }
+
+    private sealed class ThrowingAnchor(Func<Exception> error)
+        : IAuditCheckpointAnchor
+    {
+        public ValueTask<string?> AnchorAsync(
+            AuditCheckpoint checkpoint,
+            CancellationToken cancellationToken
+        ) => throw error();
+    }
+
+    // Passes through, except that a commit can lose its head CAS and the
+    // first checkpoint can lose to a rival that signs the head before it.
+    private sealed class RacingSource(
+        IAuditChainSource inner,
+        bool losesCommit = false,
+        Func<Task>? rival = null
+    ) : IAuditChainSource
+    {
+        private int _adds;
+
+        public AuditStream Stream => inner.Stream;
+
+        public Task<IReadOnlyList<string>> ListPendingChainsAsync(
+            int limit,
+            CancellationToken cancellationToken
+        ) => inner.ListPendingChainsAsync(limit, cancellationToken);
+
+        public Task<IReadOnlyList<string>> ListUncheckpointedChainsAsync(
+            int limit,
+            CancellationToken cancellationToken
+        ) => inner.ListUncheckpointedChainsAsync(limit, cancellationToken);
+
+        public Task<AuditChainHead?> TryLeaseAsync(
+            string chainId,
+            string owner,
+            long nowUtcTicks,
+            long leaseUntilUtcTicks,
+            CancellationToken cancellationToken
+        ) =>
+            inner.TryLeaseAsync(
+                chainId,
+                owner,
+                nowUtcTicks,
+                leaseUntilUtcTicks,
+                cancellationToken
+            );
+
+        public Task ReleaseAsync(
+            string chainId,
+            string owner,
+            CancellationToken cancellationToken
+        ) => inner.ReleaseAsync(chainId, owner, cancellationToken);
+
+        public Task<IReadOnlyList<AuditChainCandidate>> ReadPendingAsync(
+            string chainId,
+            int batchSize,
+            CancellationToken cancellationToken
+        ) => inner.ReadPendingAsync(chainId, batchSize, cancellationToken);
+
+        public Task<bool> CommitAsync(
+            AuditChainHead lease,
+            string owner,
+            IReadOnlyList<AuditSeal> seals,
+            CancellationToken cancellationToken
+        ) =>
+            losesCommit
+                ? Task.FromResult(false)
+                : inner.CommitAsync(lease, owner, seals, cancellationToken);
+
+        public Task<AuditChainHead?> ReadHeadAsync(
+            string chainId,
+            CancellationToken cancellationToken
+        ) => inner.ReadHeadAsync(chainId, cancellationToken);
+
+        public Task<AuditCheckpoint?> LastCheckpointAsync(
+            string chainId,
+            CancellationToken cancellationToken
+        ) => inner.LastCheckpointAsync(chainId, cancellationToken);
+
+        public async Task<bool> AddCheckpointAsync(
+            AuditCheckpoint checkpoint,
+            CancellationToken cancellationToken
+        )
+        {
+            if (rival is not null && Interlocked.Increment(ref _adds) == 1)
+            {
+                await rival();
+                return false;
+            }
+            return await inner.AddCheckpointAsync(
+                checkpoint,
+                cancellationToken
+            );
+        }
+
+        public Task SetCheckpointReceiptAsync(
+            Guid checkpointId,
+            string receipt,
+            CancellationToken cancellationToken
+        ) =>
+            inner.SetCheckpointReceiptAsync(
+                checkpointId,
+                receipt,
+                cancellationToken
+            );
+
+        public IAsyncEnumerable<AuditChainItem> ReadSealedAsync(
+            string chainId,
+            long fromSequence,
+            long toSequence,
+            CancellationToken cancellationToken
+        ) =>
+            inner.ReadSealedAsync(
+                chainId,
+                fromSequence,
+                toSequence,
+                cancellationToken
+            );
+
+        public IAsyncEnumerable<AuditCheckpoint> ReadCheckpointsAsync(
+            string chainId,
+            CancellationToken cancellationToken
+        ) => inner.ReadCheckpointsAsync(chainId, cancellationToken);
+
+        public Task<(long From, long To)?> FindSequenceRangeAsync(
+            string chainId,
+            long fromUtcTicks,
+            long toUtcTicks,
+            CancellationToken cancellationToken
+        ) =>
+            inner.FindSequenceRangeAsync(
+                chainId,
+                fromUtcTicks,
+                toUtcTicks,
+                cancellationToken
+            );
     }
 
     private sealed class RecordingInspections : IAuditInspectionRecorder
