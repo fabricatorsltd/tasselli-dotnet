@@ -1494,6 +1494,133 @@ public sealed class DecoyProvisioningTests
         Assert.Single(host.Catalog.Snapshot.Entries);
     }
 
+    // The drill's decoys (design 9): a refused password is redrawn and the
+    // new one written over the entry's, one write at a time.
+    [Fact]
+    public async Task ARefusedDrillPasswordIsRedrawnAndKeptInTheEntry()
+    {
+        var check = new RefusingCandidateCheck(refusals: 2);
+        await using DecoyHost host = await DecoyHost.StartAsync(
+            more: services =>
+                services.AddSingleton<IPasswordCandidateCheck>(check)
+        );
+
+        // A write lock left held stops the credential writes after it.
+        DrillDecoySet set = await host
+            .Provisioner.EnsureDrillDecoysAsync(default)
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(3, check.Candidates.Distinct().Count());
+        Assert.Equal(check.Candidates.Last(), set.Password);
+        Assert.Equal(1, await host.PasswordSetCountAsync());
+        await using DecoyHost fresh = await DecoyHost.StartAsync(shared: host);
+        Assert.Equal(
+            check.Candidates.Last(),
+            fresh.Catalog.Snapshot.Find(set.Account.Id)!.PlantedSecret
+        );
+    }
+
+    [Fact]
+    public async Task ADrillPasswordRefusedEveryTimeRetiresTheAccount()
+    {
+        var check = new RefusingCandidateCheck(refusals: 5);
+        await using DecoyHost host = await DecoyHost.StartAsync(
+            more: services =>
+                services.AddSingleton<IPasswordCandidateCheck>(check)
+        );
+
+        await Assert.ThrowsAsync<PasswordPolicyException>(() =>
+            host.Provisioner.EnsureDrillDecoysAsync(default)
+        );
+
+        Assert.Equal(5, check.Candidates.Count);
+        Assert.Single(host.Writer.Deleted);
+        Assert.DoesNotContain(
+            host.Catalog.Snapshot.EntriesOf(DecoyProvisioner.DrillPlacement),
+            entry => entry.Kind == DecoyKind.Account
+        );
+    }
+
+    [Fact]
+    public async Task AFailedDrillAccountRowRetiresTheAccountAndThrows()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        host.Writer.FailCreate = true;
+
+        InvalidOperationException failed =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.Provisioner.EnsureDrillDecoysAsync(default)
+            );
+
+        Assert.Equal("Product write failed.", failed.Message);
+        Assert.Single(host.Writer.Deleted);
+        Assert.Empty(
+            host.Catalog.Snapshot.EntriesOf(DecoyProvisioner.DrillPlacement)
+        );
+        host.Writer.FailCreate = false;
+        DrillDecoySet set = await host
+            .Provisioner.EnsureDrillDecoysAsync(default)
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(DecoyGeneration.Created, set.Account.Generation);
+    }
+
+    [Fact]
+    public async Task ABrokenDrillAccountIsRetiredAndMadeAgain()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        DrillDecoySet first = await host.Provisioner.EnsureDrillDecoysAsync(
+            default
+        );
+        await RewriteShardAsync(
+            host,
+            host.Cipher.ShardOf(DecoyProvisioner.DrillPlacement),
+            entries =>
+                [
+                    .. entries.Select(entry =>
+                        entry.Id == first.Account.Id
+                            ? entry with
+                            {
+                                PlantedSecret = null,
+                            }
+                            : entry
+                    ),
+                ]
+        );
+
+        DrillDecoySet second = await host.Provisioner.EnsureDrillDecoysAsync(
+            default
+        );
+
+        Assert.NotEqual(first.Account.Id, second.Account.Id);
+        Assert.Null(host.Catalog.Snapshot.Find(first.Account.Id));
+        Assert.Equal(
+            first.Account.UserId,
+            Assert.Single(host.Writer.Deleted).Subject.UserId
+        );
+        Assert.Equal(2, host.Writer.Created.Count);
+    }
+
+    [Fact]
+    public async Task ADrillAccountThatCollidesIsRefused()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync(
+            more: services =>
+                services.AddSingleton<IUserIdGenerator>(new FixedUserIds())
+        );
+        await host.CreateAccountAsync(Placement);
+
+        InvalidOperationException refused =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.Provisioner.EnsureDrillDecoysAsync(default)
+            );
+
+        Assert.StartsWith("The drill decoy collided", refused.Message);
+        Assert.Empty(
+            host.Catalog.Snapshot.EntriesOf(DecoyProvisioner.DrillPlacement)
+        );
+        Assert.Single(host.Writer.Created);
+    }
+
     // Puts a copy of the entry into the next shard, as a rekey stopped
     // between its copy and its removal leaves it; returns that shard.
     private static async Task<int> CopyToAnotherShardAsync(
