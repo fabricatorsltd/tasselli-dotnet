@@ -1,10 +1,12 @@
 using System.Data.Common;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
@@ -277,6 +279,223 @@ public sealed class LoginIntentStoreTests
                 Now,
                 CancellationToken.None
             )
+        );
+    }
+
+    [Fact]
+    public async Task AnOidcIntentWithAnInvalidFieldIsRefusedAtCreate()
+    {
+        await using Sqlite db = await Sqlite.StartAsync();
+        var store = new EfOidcLoginIntentStore<IntentContext>(db.Factory);
+        OidcLoginIntent valid = OidcIntent("invalid");
+
+        foreach (
+            OidcLoginIntent invalid in new[]
+            {
+                valid with
+                {
+                    Id = new string('i', 65),
+                },
+                valid with
+                {
+                    BrowserBindingHash = new string('h', 129),
+                },
+                valid with
+                {
+                    ExpiresAt = valid.CreatedAt,
+                },
+                valid with
+                {
+                    ProviderId = new string('p', 65),
+                },
+            }
+        )
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                store.CreateAsync(invalid, CancellationToken.None)
+            );
+        }
+    }
+
+    [Fact]
+    public async Task AnExternalIntentWithAnInvalidFieldIsRefusedAtCreate()
+    {
+        await using Sqlite db = await Sqlite.StartAsync();
+        var store = new EfExternalLoginIntentStore<IntentContext>(db.Factory);
+        ExternalLoginIntent valid = ExternalIntent("invalid");
+
+        foreach (
+            ExternalLoginIntent invalid in new[]
+            {
+                valid with
+                {
+                    Id = new string('i', 65),
+                },
+                valid with
+                {
+                    Provider = Provider with
+                    {
+                        Key = new(new string('t', 129), "same"),
+                    },
+                },
+                valid with
+                {
+                    Provider = Provider with
+                    {
+                        Key = new("tenant-a", new string('p', 65)),
+                    },
+                },
+                valid with
+                {
+                    Provider = Provider with { DriverId = new string('d', 65) },
+                },
+                valid with
+                {
+                    Provider = Provider with
+                    {
+                        ClientNamespace = new string('n', 129),
+                    },
+                },
+                valid with
+                {
+                    Provider = Provider with
+                    {
+                        Revision = new string('r', 129),
+                    },
+                },
+                valid with
+                {
+                    Provider = Provider with
+                    {
+                        Fingerprint = new string('f', 129),
+                    },
+                },
+            }
+        )
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                store.CreateAsync(invalid, CancellationToken.None)
+            );
+        }
+    }
+
+    // The guard is reachable only through a row CreateAsync would refuse.
+    [Fact]
+    public async Task AnInvalidIntentIdConsumesNothingEvenWhenItsRowExists()
+    {
+        await using Sqlite db = await Sqlite.StartAsync();
+        string id = new('i', 65);
+        string context = JsonSerializer.Serialize(
+            new OidcLoginContext("product", OidcLoginPurpose.Login, "/done")
+        );
+        await using (IntentContext setup = db.Factory.CreateDbContext())
+        {
+            setup.Add(
+                new OidcLoginIntentRecord
+                {
+                    Id = id,
+                    ProviderId = "google",
+                    BrowserBindingHash = new string('A', 64),
+                    CreatedUtcTicks = Now.AddMinutes(-1).UtcTicks,
+                    ExpiresUtcTicks = Now.AddMinutes(5).UtcTicks,
+                    Context = context,
+                }
+            );
+            setup.Add(
+                new ExternalLoginIntentRecord
+                {
+                    Id = id,
+                    TenantId = Provider.Key.TenantId,
+                    ProviderId = Provider.Key.ProviderId,
+                    DriverId = Provider.DriverId,
+                    ClientNamespace = Provider.ClientNamespace,
+                    Revision = Provider.Revision,
+                    Fingerprint = Provider.Fingerprint,
+                    BrowserBindingHash = new string('c', 64),
+                    CreatedUtcTicks = Now.AddMinutes(-1).UtcTicks,
+                    ExpiresUtcTicks = Now.AddMinutes(5).UtcTicks,
+                    Context = context,
+                }
+            );
+            await setup.SaveChangesAsync();
+        }
+
+        Assert.Null(
+            await new EfOidcLoginIntentStore<IntentContext>(
+                db.Factory
+            ).TryConsumeAsync(
+                id,
+                "google",
+                new string('A', 64),
+                Now,
+                CancellationToken.None
+            )
+        );
+        Assert.Null(
+            await new EfExternalLoginIntentStore<IntentContext>(
+                db.Factory
+            ).TryConsumeAsync(
+                id,
+                Provider,
+                new string('c', 64),
+                Now,
+                CancellationToken.None
+            )
+        );
+    }
+
+    [Fact]
+    public async Task APurgeBatchShorterThanTheBatchSizeEndsThePurge()
+    {
+        var selects = new SelectCounter();
+        await using var connection = new SqliteConnection(
+            "Data Source=:memory:"
+        );
+        await connection.OpenAsync();
+        var factory = new IntentFactory(
+            new DbContextOptionsBuilder<IntentContext>()
+                .UseSqlite(connection)
+                .AddInterceptors(selects)
+                .Options
+        );
+        await using (IntentContext setup = factory.CreateDbContext())
+        {
+            await setup.Database.EnsureCreatedAsync();
+        }
+        var oidc = new EfOidcLoginIntentStore<IntentContext>(factory);
+        var external = new EfExternalLoginIntentStore<IntentContext>(factory);
+        await oidc.CreateAsync(OidcIntent("oidc-1"), CancellationToken.None);
+        await oidc.CreateAsync(OidcIntent("oidc-2"), CancellationToken.None);
+        await external.CreateAsync(
+            ExternalIntent("external-1"),
+            CancellationToken.None
+        );
+        DateTimeOffset after = Now.AddMinutes(6);
+
+        int before = selects.Count;
+        Assert.Equal(2, await oidc.PurgeAsync(after, CancellationToken.None));
+        Assert.Equal(before + 1, selects.Count);
+        before = selects.Count;
+        Assert.Equal(
+            1,
+            await external.PurgeAsync(after, CancellationToken.None)
+        );
+        Assert.Equal(before + 1, selects.Count);
+    }
+
+    [Fact]
+    public void TheOidcRegistrationResolvesTheStoreOnTheContextFactory()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IDbContextFactory<IntentContext>>(
+            new IntentFactory(Options("postgres"))
+        );
+        services.AddTasselliOidcLoginIntentStore<IntentContext>();
+        using ServiceProvider provider = services.BuildServiceProvider();
+        using IServiceScope scope = provider.CreateScope();
+
+        Assert.IsType<EfOidcLoginIntentStore<IntentContext>>(
+            scope.ServiceProvider.GetRequiredService<IOidcLoginIntentStore>()
         );
     }
 
@@ -584,6 +803,39 @@ public sealed class LoginIntentStoreTests
                 SqliteConnection.ClearAllPools();
                 File.Delete(_path);
             }
+        }
+    }
+
+    // Counts the SELECT statements the stores run.
+    private sealed class SelectCounter : DbCommandInterceptor
+    {
+        private int _count;
+
+        public int Count => Volatile.Read(ref _count);
+
+        public override ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (
+                command
+                    .CommandText.TrimStart()
+                    .StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                Interlocked.Increment(ref _count);
+            }
+            return base.ReaderExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
         }
     }
 
