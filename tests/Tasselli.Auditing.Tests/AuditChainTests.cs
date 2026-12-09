@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -258,6 +261,189 @@ public sealed class AuditChainTests
         Assert.Equal(1, await f.SealAsync());
         Assert.Equal(0, await maintenance.CountOrphansAsync(default));
         Assert.True((await f.VerifyAsync()).IsValid);
+    }
+
+    [Fact]
+    public async Task MaintenanceReportsOrphansAndRejectedPendingRows()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b", "c");
+        var logger =
+            new WarningLogger<AuditTrailMaintenance<AuditTestContext>>();
+        var maintenance = new AuditTrailMaintenance<AuditTestContext>(
+            new AuditSealerContextFactory<AuditTestContext>(f, true),
+            f,
+            Microsoft.Extensions.Options.Options.Create(
+                new AuditSealerOptions()
+            ),
+            f.Clock,
+            logger
+        );
+        // Nothing is old enough yet.
+        await maintenance.MaintainAsync(default);
+        Assert.Empty(logger.Warnings);
+
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            Guid[] lost = [entries[0].Id, entries[1].Id];
+            await db.Set<AuditPendingRecord>()
+                .Where(row => lost.Contains(row.EntryId))
+                .ExecuteDeleteAsync();
+            long now = f.Clock.GetUtcNow().UtcTicks;
+            db.AddRange(
+                Enumerable
+                    .Range(0, 3)
+                    .Select(_ => new AuditPendingRecord
+                    {
+                        EntryId = Guid.NewGuid(),
+                        ChainId = "Records:default",
+                        RecordedUtcTicks = now,
+                    })
+            );
+            await db.SaveChangesAsync();
+        }
+        var measured = new ConcurrentQueue<(string Name, long Value)>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (
+                instrument.Name
+                is "tasselli.audit.orphan_entries"
+                    or "tasselli.audit.pending_rejected"
+            )
+            {
+                meter.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (instrument, value, tags, state) =>
+                measured.Enqueue((instrument.Name, value))
+        );
+        listener.Start();
+
+        f.Clock.Advance(TimeSpan.FromHours(2));
+        await maintenance.MaintainAsync(default);
+        Assert.Equal(
+            [
+                "2 audit entries have neither a seal nor a pending row.",
+                "3 audit pending rows matched no entry and were removed.",
+            ],
+            logger.Warnings
+        );
+        // Tests run in parallel: other measurements may show up too.
+        Assert.Contains(("tasselli.audit.orphan_entries", 2L), measured);
+        Assert.Contains(("tasselli.audit.pending_rejected", 3L), measured);
+    }
+
+    [Fact]
+    public async Task ARequeueThatLosesTheRaceOnAFullPageReadsTheOrphansAgain()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            db.AddRange(
+                Enumerable
+                    .Range(0, 500)
+                    .Select(i => new AuditBatch { Name = "b" + i })
+            );
+            await db.SaveChangesAsync();
+        }
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            await db.Set<AuditPendingRecord>().ExecuteDeleteAsync();
+        }
+        f.Clock.Advance(TimeSpan.FromHours(2));
+        var maintenance = new AuditTrailMaintenance<AuditTestContext>(
+            new AuditSealerContextFactory<AuditTestContext>(f, true),
+            new PooledDbContextFactory<AuditTestContext>(
+                new DbContextOptionsBuilder<AuditTestContext>()
+                    .UseSqlite(
+                        "Data Source="
+                            + f.Path
+                            + ";Pooling=False;Default Timeout=30"
+                    )
+                    .UseTasselliAuditTrail(f.Services)
+                    .AddInterceptors(new LostRace())
+                    .Options
+            ),
+            Microsoft.Extensions.Options.Options.Create(
+                new AuditSealerOptions()
+            ),
+            f.Clock,
+            Microsoft
+                .Extensions
+                .Logging
+                .Abstractions
+                .NullLogger<AuditTrailMaintenance<AuditTestContext>>
+                .Instance
+        );
+        Assert.Equal(500, await maintenance.RequeueOrphansAsync());
+        Assert.Equal(0, await maintenance.CountOrphansAsync(default));
+    }
+
+    [Fact]
+    public async Task TheHostedSealerMaintainsOrphanAgeAfterItsStartThenPerInterval()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        var opened = new CountingFactory(f);
+        var maintenance = new ScriptedMaintenance();
+        using var hosted = new AuditSealer(
+            [
+                new AuditSealingTarget(
+                    new EfRecordsChainSource<AuditTestContext>(opened)
+                ),
+            ],
+            [maintenance],
+            Microsoft.Extensions.Options.Options.Create(
+                new AuditSealerOptions
+                {
+                    PollInterval = TimeSpan.FromMilliseconds(10),
+                }
+            ),
+            f.Signer,
+            [],
+            f.Clock,
+            Microsoft
+                .Extensions
+                .Logging
+                .Abstractions
+                .NullLogger<AuditSealer>
+                .Instance
+        );
+        await hosted.StartAsync(default);
+        try
+        {
+            using var timeout = new CancellationTokenSource(
+                TimeSpan.FromSeconds(2)
+            );
+            // A pass without work opens two contexts: three more opens mean
+            // a whole pass, maintenance check included, ran in between.
+            while (opened.Opened < 3)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+            Assert.Equal(0, maintenance.Calls);
+            f.Clock.Advance(new AuditSealerOptions().OrphanAge);
+            while (maintenance.Calls < 1)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+            int seen = opened.Opened;
+            while (opened.Opened < seen + 3)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+            Assert.Equal(1, maintenance.Calls);
+        }
+        finally
+        {
+            await hosted.StopAsync(default);
+        }
     }
 
     [Fact]
@@ -1945,6 +2131,35 @@ public sealed class AuditChainTests
     }
 
     // Counts the reads of sealed entries, the cost of a refused checkpoint.
+    // Fails the first save, as when a concurrent requeue or seal won the race.
+    private sealed class LostRace : SaveChangesInterceptor
+    {
+        private int _saves;
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        ) =>
+            Interlocked.Increment(ref _saves) == 1
+                ? throw new DbUpdateException("A concurrent requeue won.")
+                : base.SavingChangesAsync(eventData, result, cancellationToken);
+    }
+
+    private sealed class CountingFactory(AuditFixture inner)
+        : IDbContextFactory<AuditTestContext>
+    {
+        private int _opened;
+
+        public int Opened => Volatile.Read(ref _opened);
+
+        public AuditTestContext CreateDbContext()
+        {
+            Interlocked.Increment(ref _opened);
+            return inner.CreateDbContext();
+        }
+    }
+
     private sealed class ScanCountingSource(IAuditChainSource inner)
         : IAuditChainSource
     {
