@@ -126,6 +126,14 @@ public sealed partial class SessionHttpTests
                     "/audit/records/entries?partition=Default",
                     HttpStatusCode.BadRequest
                 ),
+                (
+                    "/audit/records/entries/" + id + "?partition=Default",
+                    HttpStatusCode.BadRequest
+                ),
+                (
+                    "/audit" + EntryList + "&fromUtc=yesterday",
+                    HttpStatusCode.BadRequest
+                ),
                 ("/audit" + EntryList + "&limit=0", HttpStatusCode.BadRequest),
                 (
                     "/audit" + EntryList + "&limit=101",
@@ -166,6 +174,78 @@ public sealed partial class SessionHttpTests
             )
                 .GetProperty("items")
                 .GetArrayLength()
+        );
+    }
+
+    [Fact]
+    public async Task AuditEntriesShowReasonTargetGeneratedAndUnreadableFields()
+    {
+        await using AuditFixture records = await EntryDataAsync();
+        await using var chain = AccessChainFixture.WithContext();
+        await chain.InitializeAsync();
+        await using var host = new HttpFixture();
+        await StartEntriesAsync(host, records, chain);
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        var target = Guid.NewGuid();
+        await using (AuditTestContext context = records.CreateDbContext())
+        {
+            AuditEntryRecord corrected = AuditEntryReaderTests.Row(
+                "Records:other",
+                "batch",
+                AuditFixture.Start.UtcTicks,
+                """[{"name":"Id","storeGenerated":true}]"""
+            );
+            corrected.ReasonCode = "fix";
+            corrected.ReasonText = "typo";
+            corrected.TargetEntryId = target;
+            context.Add(corrected);
+            context.Add(
+                AuditEntryReaderTests.Row(
+                    "Records:other",
+                    "broken",
+                    AuditFixture.Start.UtcTicks,
+                    "{}"
+                )
+            );
+            await context.SaveChangesAsync();
+        }
+
+        JsonElement[] items =
+        [
+            .. (
+                await JsonOfAsync(
+                    await caller.SendAsync(
+                        "/audit/records/entries?partition=other&fromUtc=2000-01-01T00:00:00Z"
+                    )
+                )
+            )
+                .GetProperty("items")
+                .EnumerateArray(),
+        ];
+        Assert.Equal(2, items.Length);
+        JsonElement entry = items.Single(item =>
+            item.GetProperty("entityType").GetString() == "batch"
+        );
+        Assert.Equal(
+            "fix",
+            entry.GetProperty("reason").GetProperty("code").GetString()
+        );
+        Assert.Equal(
+            "typo",
+            entry.GetProperty("reason").GetProperty("text").GetString()
+        );
+        Assert.Equal(target, entry.GetProperty("targetEntryId").GetGuid());
+        Assert.True(
+            Field(entry, "Id").GetProperty("storeGenerated").GetBoolean()
+        );
+        Assert.Equal(
+            "invalid",
+            items
+                .Single(item =>
+                    item.GetProperty("entityType").GetString() == "broken"
+                )
+                .GetProperty("fieldsError")
+                .GetString()
         );
     }
 
@@ -313,7 +393,9 @@ public sealed partial class SessionHttpTests
                 HttpStatusCode
             )[]
             {
-                // The reveal permission, then the reveal right of the port.
+                // The read and reveal permissions, then the reveal right of
+                // the port.
+                ("/audit-noread" + EntryReveal, HttpStatusCode.Forbidden),
                 ("/audit-denied" + EntryReveal, HttpStatusCode.Forbidden),
                 (
                     "/audit/records/entries/reveal?partition=readonly",
@@ -387,7 +469,7 @@ public sealed partial class SessionHttpTests
                     "Records:other",
                     "batch",
                     AuditFixture.Start.UtcTicks,
-                    """[{"name":"Name","new":"X"},{"name":"Note","capture":"protected","new":"not-a-cipher"}]"""
+                    """[{"name":"Cleared","capture":"protected","new":null},{"name":"Name","new":"X"},{"name":"Note","capture":"protected","new":"not-a-cipher"}]"""
                 )
             );
             await context.SaveChangesAsync();
@@ -404,6 +486,13 @@ public sealed partial class SessionHttpTests
             Field(broken, "Note").GetProperty("revealError").GetString()
         );
         Assert.Equal("X", Field(broken, "Name").GetProperty("new").GetString());
+        Assert.Equal(
+            JsonValueKind.Null,
+            Field(broken, "Cleared")
+                .GetProperty("revealed")
+                .GetProperty("new")
+                .ValueKind
+        );
         Assert.Equal(3, await chain.CountAsync(AuditInspection.Revealed));
 
         // The window closes.
@@ -546,6 +635,38 @@ public sealed partial class SessionHttpTests
         // Reads keep their own policy.
         await StatusAsync(caller, "/audit-once" + EntryList, HttpStatusCode.OK);
         Assert.Equal(1, await chain.CountAsync(AuditInspection.Revealed));
+    }
+
+    [Fact]
+    public async Task AuditReadsHaveTheirOwnRateLimit()
+    {
+        await using AuditFixture records = await EntryDataAsync();
+        await using var chain = AccessChainFixture.WithContext();
+        await chain.InitializeAsync();
+        await using var host = new HttpFixture();
+        await StartEntriesAsync(host, records, chain, map: app =>
+            app.MapTasselliAuditEntries(options =>
+            {
+                EntryOptions(
+                    options,
+                    "test.secret.read",
+                    "audit-reveal",
+                    "/audit-readonce"
+                );
+                options.ReadRateLimitPolicy = "audit-reveal-once";
+            })
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        await StatusAsync(
+            caller,
+            "/audit-readonce" + EntryList,
+            HttpStatusCode.OK
+        );
+        await StatusAsync(
+            caller,
+            "/audit-readonce" + EntryList,
+            (HttpStatusCode)StatusCodes.Status429TooManyRequests
+        );
     }
 
     [Fact]
