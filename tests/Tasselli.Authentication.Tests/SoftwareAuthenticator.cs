@@ -23,6 +23,7 @@ public sealed partial class PasskeyTests
         );
         private string _userHandle = "";
         private byte _assertions;
+        private bool _counter = true;
         private static readonly string[] valueArray = ["internal"];
 
         public string Register(string optionsJson, string? failure = null)
@@ -86,6 +87,20 @@ public sealed partial class PasskeyTests
             );
         }
 
+        // The same key and credential with a counter of its own; without a
+        // counter it reports 0 on every assertion, as some devices do.
+        public SoftwareAuthenticator Clone(bool counter)
+        {
+            var clone = new SoftwareAuthenticator(origin)
+            {
+                _userHandle = _userHandle,
+                _counter = counter,
+            };
+            clone._key.ImportParameters(_key.ExportParameters(true));
+            _credential.CopyTo(clone._credential, 0);
+            return clone;
+        }
+
         public string Assert(string optionsJson, string? failure = null)
         {
             using var options = JsonDocument.Parse(optionsJson);
@@ -102,7 +117,7 @@ public sealed partial class PasskeyTests
             byte[] authenticatorData = AuthenticatorData(
                 failure,
                 false,
-                ++_assertions
+                _counter ? ++_assertions : (byte)0
             );
             byte[] signed =
             [

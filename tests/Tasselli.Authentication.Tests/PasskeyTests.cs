@@ -439,6 +439,425 @@ public sealed partial class PasskeyTests
         );
     }
 
+    [Fact]
+    public async Task PasskeysDisabledByTheOptionsNeitherEnrollNorBeginALogin()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Totp
+                | StrongAuthenticationMethods.Recovery,
+            Verifier(fixture, services)
+        );
+        Assert.Equal(
+            "Authentication.MethodUnavailable",
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    service.BeginPasskeyEnrollmentAsync()
+                )
+            ).Code
+        );
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            Subject = null,
+            Assurance = AuthenticationAssurance.None,
+            AuthenticatedAt = null,
+        };
+        Assert.Equal(
+            "Authentication.MethodUnavailable",
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    service.BeginPasskeyLoginAsync()
+                )
+            ).Code
+        );
+    }
+
+    [Fact]
+    public async Task AnActorFromAnotherAuthorityCannotBeginAPasskeyLogin()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Passkey,
+            Verifier(fixture, services)
+        );
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            Subject = new("another-authority", TestUserIds.Of("user-1")),
+        };
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                service.BeginPasskeyLoginAsync()
+            );
+
+        Assert.Equal("Authentication.AccessDenied", error.Code);
+    }
+
+    [Fact]
+    public async Task ThePasskeyLimitHoldsAtTheBeginAndBeforeTheCompletionVerifies()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        NativePasskeyVerifier verifier = Verifier(fixture, services);
+        StrongAuthenticationService Limited(int maximum) =>
+            new(
+                fixture.Store,
+                fixture.Authority,
+                Options.Create(
+                    new StrongAuthenticationOptions
+                    {
+                        Authority = fixture.Subject.Authority,
+                        Issuer = "Test product",
+                        Methods = StrongAuthenticationMethods.Passkey,
+                        MaximumPasskeys = maximum,
+                    }
+                ),
+                fixture.Clock,
+                verifier
+            );
+        StrongAuthenticationService three = Limited(3);
+        StrongAuthenticationService two = Limited(2);
+        using var phone = new SoftwareAuthenticator();
+        using var laptop = new SoftwareAuthenticator();
+        using var tablet = new SoftwareAuthenticator();
+        await EnrollAsync(phone, "Phone");
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            Assurance = AuthenticationAssurance.PhishingResistant,
+        };
+        await EnrollAsync(laptop, "Laptop");
+        Assert.Equal(2, (await three.ListFactorsAsync()).Length);
+        Assert.Equal(
+            "Authentication.FactorLimit",
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    two.BeginPasskeyEnrollmentAsync()
+                )
+            ).Code
+        );
+
+        // A limit lowered after the begin refuses the completion before the
+        // credential is verified, so a bad one is not counted as a failure.
+        AuthenticationOptions registration =
+            await three.BeginPasskeyEnrollmentAsync();
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                two.CompletePasskeyEnrollmentAsync(
+                    registration.ChallengeId,
+                    tablet.Register(registration.PublicKeyJson, "origin"),
+                    "Tablet"
+                )
+            );
+
+        Assert.Equal("Authentication.FactorLimit", error.Code);
+        Assert.Equal(2, (await three.ListFactorsAsync()).Length);
+
+        async Task EnrollAsync(SoftwareAuthenticator device, string name)
+        {
+            AuthenticationOptions options =
+                await three.BeginPasskeyEnrollmentAsync();
+            await three.CompletePasskeyEnrollmentAsync(
+                options.ChallengeId,
+                device.Register(options.PublicKeyJson),
+                name
+            );
+        }
+    }
+
+    [Fact]
+    public async Task APasskeyEnrollmentBegunBeforeAnotherFactorChangeCannotComplete()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Totp
+                | StrongAuthenticationMethods.Passkey
+                | StrongAuthenticationMethods.Recovery,
+            Verifier(fixture, services)
+        );
+        using var device = new SoftwareAuthenticator();
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+        await fixture.EnrollTotpAsync();
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            Assurance = AuthenticationAssurance.MultiFactor,
+        };
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                service.CompletePasskeyEnrollmentAsync(
+                    registration.ChallengeId,
+                    device.Register(registration.PublicKeyJson),
+                    "Phone"
+                )
+            );
+
+        Assert.Equal("Authentication.InvalidProof", error.Code);
+        Assert.Empty(
+            (await fixture.Store.ReadAsync(fixture.Subject, default))!.Passkeys
+        );
+    }
+
+    [Fact]
+    public async Task ABlankCredentialIsInvalidInput()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Passkey,
+            Verifier(fixture, services)
+        );
+        using var device = new SoftwareAuthenticator();
+        AuthenticationOptions blank =
+            await service.BeginPasskeyEnrollmentAsync();
+        Assert.Equal(
+            "Authentication.InvalidInput",
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    service.CompletePasskeyEnrollmentAsync(
+                        blank.ChallengeId,
+                        " ",
+                        "Phone"
+                    )
+                )
+            ).Code
+        );
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+        await service.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            device.Register(registration.PublicKeyJson),
+            "Phone"
+        );
+        AuthenticationOptions stepUp = await service.BeginVerificationAsync(
+            StrongAuthenticationMethods.Passkey
+        );
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                service.CompletePasskeyStepUpAsync(stepUp.ChallengeId, " ")
+            );
+
+        Assert.Equal("Authentication.InvalidInput", error.Code);
+    }
+
+    [Fact]
+    public async Task APasskeyStepUpIsCompletedOnlyByAPrimaryActor()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Passkey,
+            Verifier(fixture, services)
+        );
+        using var device = new SoftwareAuthenticator();
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+        await service.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            device.Register(registration.PublicKeyJson),
+            "Phone"
+        );
+        AuthenticationOptions stepUp = await service.BeginVerificationAsync(
+            StrongAuthenticationMethods.Passkey
+        );
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            Assurance = AuthenticationAssurance.None,
+        };
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                service.CompletePasskeyStepUpAsync(
+                    stepUp.ChallengeId,
+                    device.Assert(stepUp.PublicKeyJson)
+                )
+            );
+
+        Assert.Equal("Authentication.PrimaryRequired", error.Code);
+    }
+
+    [Fact]
+    public async Task APasskeyStepUpBegunBeforeAnotherFactorChangeIsRefused()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Totp
+                | StrongAuthenticationMethods.Passkey
+                | StrongAuthenticationMethods.Recovery,
+            Verifier(fixture, services)
+        );
+        using var device = new SoftwareAuthenticator();
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+        await service.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            device.Register(registration.PublicKeyJson),
+            "Phone"
+        );
+        AuthenticationOptions stepUp = await service.BeginVerificationAsync(
+            StrongAuthenticationMethods.Passkey
+        );
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            Assurance = AuthenticationAssurance.PhishingResistant,
+        };
+        await fixture.EnrollTotpAsync();
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                service.CompletePasskeyStepUpAsync(
+                    stepUp.ChallengeId,
+                    device.Assert(stepUp.PublicKeyJson)
+                )
+            );
+
+        Assert.Equal("Authentication.InvalidProof", error.Code);
+        Assert.Empty(
+            (
+                await fixture.Store.ReadAsync(fixture.Subject, default)
+            )!.Completions
+        );
+    }
+
+    [Fact]
+    public async Task ASecondFactorPasskeyIsHeldToTheLoginEpoch()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Passkey,
+            Verifier(fixture, services)
+        );
+        using var device = new SoftwareAuthenticator();
+        // Read before the enrollment moved the credential version.
+        var stale = new LoginEpoch(0, 0, 0);
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+        await service.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            device.Register(registration.PublicKeyJson),
+            "Phone"
+        );
+        AuthenticationOptions login = await service.BeginVerificationAsync(
+            StrongAuthenticationMethods.Passkey,
+            AuthenticationPurpose.Login
+        );
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                service.CompletePasskeyLoginAsync(
+                    login.ChallengeId,
+                    device.Assert(login.PublicKeyJson),
+                    stale,
+                    null,
+                    true,
+                    default
+                )
+            );
+
+        Assert.Equal("Authentication.InvalidProof", error.Code);
+        Assert.Empty(
+            (
+                await fixture.Store.ReadAsync(fixture.Subject, default)
+            )!.Completions
+        );
+    }
+
+    [Fact]
+    public async Task ABlockedSubjectsPolicyMustStillAllowPasskeys()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Passkey,
+            Verifier(fixture, services)
+        );
+        using var device = new SoftwareAuthenticator();
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+        await service.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            device.Register(registration.PublicKeyJson),
+            "Phone"
+        );
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            Subject = null,
+            Assurance = AuthenticationAssurance.None,
+            AuthenticatedAt = null,
+        };
+        AuthenticationOptions login = await service.BeginPasskeyLoginAsync();
+        AuthenticationPolicy held = fixture.Authority.Policy with
+        {
+            Methods =
+                StrongAuthenticationMethods.Totp
+                | StrongAuthenticationMethods.Recovery,
+        };
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                service.CompletePasskeyLoginAsync(
+                    login.ChallengeId,
+                    device.Assert(login.PublicKeyJson),
+                    (_, _) => Task.FromResult<AuthenticationPolicy?>(held),
+                    default
+                )
+            );
+
+        Assert.Equal("Authentication.MethodUnavailable", error.Code);
+        Assert.Equal(
+            0u,
+            Assert
+                .Single(
+                    (
+                        await fixture.Store.ReadAsync(fixture.Subject, default)
+                    )!.Passkeys
+                )
+                .SignCount
+        );
+    }
+
     internal static NativePasskeyVerifier Verifier(
         StrongAuthenticationTests.AuthenticationFixture fixture,
         IServiceProvider services,

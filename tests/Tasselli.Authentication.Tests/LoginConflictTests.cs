@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
@@ -312,6 +313,140 @@ public sealed class LoginConflictTests
         Assert.Null((await g.AccountAsync()).Totp);
     }
 
+    // A lost commit that nothing moved the account for is not retried: with
+    // a challenge it was spent elsewhere, without one it is a conflict.
+    [Fact]
+    public async Task ATotpCommitLostWithTheAccountUnmovedIsInvalidProof()
+    {
+        var spy = new CommitSpy();
+        await using PasswordFixture f = await FixtureAsync(spy);
+        string secret = await SeedFactorsAsync(f);
+        await PrimaryActorAsync(f);
+        using IServiceScope scope = f.NewScope();
+        StrongAuthenticationService service = Service(scope);
+        AuthenticationOptions challenge = await service.BeginVerificationAsync(
+            StrongAuthenticationMethods.Totp,
+            AuthenticationPurpose.Login
+        );
+        spy.Lose = true;
+        int before = spy.VerifiedCommits;
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                service.CompleteVerificationAsync(
+                    challenge.ChallengeId,
+                    Code(f, secret),
+                    AuthenticationPurpose.Login
+                )
+            );
+
+        Assert.Equal("Authentication.InvalidProof", error.Code);
+        Assert.Equal(1, spy.VerifiedCommits - before);
+        AuthenticationAccount account = await f.AccountAsync();
+        Assert.Equal(0, account.Totp!.LastAcceptedStep);
+        Assert.Empty(account.Completions);
+    }
+
+    [Fact]
+    public async Task APrimaryLoginCommitLostWithTheAccountUnmovedIsAConflict()
+    {
+        var spy = new CommitSpy();
+        await using PasswordFixture f = await FixtureAsync(spy);
+        await f.SeedAsync();
+        spy.Lose = true;
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                f.LoginAsync()
+            );
+
+        Assert.Equal("Authentication.Conflict", error.Code);
+        Assert.Equal(1, spy.VerifiedCommits);
+        Assert.Empty((await f.AccountAsync()).Completions);
+    }
+
+    // A passkey use that loses its commit to another use of the same
+    // credential is retried only while the stored counter is still below the
+    // asserted one, or both are 0, so a clone without a counter cannot ride
+    // a counting use.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AClonedPasskeyWithoutACounterLosesOnlyToACountingUse(
+        bool counting
+    )
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        var spy = new CommitSpy { Inner = fixture.Store };
+        var service = new StrongAuthenticationService(
+            spy,
+            fixture.Authority,
+            Options.Create(
+                new StrongAuthenticationOptions
+                {
+                    Authority = fixture.Subject.Authority,
+                    Issuer = "Test product",
+                    Methods = StrongAuthenticationMethods.Passkey,
+                }
+            ),
+            fixture.Clock,
+            PasskeyTests.Verifier(fixture, services)
+        );
+        using var device = new PasskeyTests.SoftwareAuthenticator();
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+        await service.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            device.Register(registration.PublicKeyJson),
+            "Phone"
+        );
+        using PasskeyTests.SoftwareAuthenticator clone = device.Clone(false);
+        using PasskeyTests.SoftwareAuthenticator other = device.Clone(counting);
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            Subject = null,
+            Assurance = AuthenticationAssurance.None,
+            AuthenticatedAt = null,
+        };
+        AuthenticationOptions first = await service.BeginPasskeyLoginAsync();
+        AuthenticationOptions second = await service.BeginPasskeyLoginAsync();
+        spy.Hook = () =>
+            service.CompletePasskeyLoginAsync(
+                second.ChallengeId,
+                other.Assert(second.PublicKeyJson)
+            );
+        Task<AuthenticationTicket> Login() =>
+            service.CompletePasskeyLoginAsync(
+                first.ChallengeId,
+                clone.Assert(first.PublicKeyJson)
+            );
+
+        if (counting)
+        {
+            StrongAuthenticationException error =
+                await Assert.ThrowsAsync<StrongAuthenticationException>(Login);
+            Assert.Equal("Authentication.InvalidProof", error.Code);
+        }
+        else
+        {
+            await Login();
+        }
+
+        AuthenticationAccount account = (
+            await fixture.Store.ReadAsync(fixture.Subject, default)
+        )!;
+        Assert.Equal(
+            counting ? 1u : 0u,
+            Assert.Single(account.Passkeys).SignCount
+        );
+        Assert.Equal(counting ? 1 : 2, account.Completions.Length);
+    }
+
     [Fact]
     public Task ParallelCorrectPasswordLoginsAllGetASession() =>
         ParallelPasswordLoginsAsync(postgres: false);
@@ -531,6 +666,10 @@ public sealed class LoginConflictTests
         }
 
         public bool Repeat { get; set; }
+
+        // Refuses the next matching commit without reaching the store, as
+        // when its challenge was spent elsewhere and the account is unmoved.
+        public bool Lose { get; set; }
         public string Event { get; set; } = "Authentication.Verified";
         public int VerifiedCommits => Volatile.Read(ref _verified);
 
@@ -548,6 +687,11 @@ public sealed class LoginConflictTests
                 if (hook is not null)
                 {
                     await hook();
+                }
+                if (Lose)
+                {
+                    Lose = false;
+                    return false;
                 }
             }
             return await Inner.TryCommitAsync(commit, cancellationToken);

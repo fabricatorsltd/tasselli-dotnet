@@ -403,29 +403,45 @@ public sealed class TrustedIdentityTests
         await using var f =
             new StrongAuthenticationTests.AuthenticationFixture();
         await f.InitializeAsync();
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            f.Service.ResetFactorsAsync(
-                f.Subject,
-                Guid.Empty,
-                FactorResetScope.All,
-                "operator:7"
-            )
+        // The service names its own parameters; the store would name reset.
+        Assert.Equal(
+            "eventId",
+            (
+                await Assert.ThrowsAsync<ArgumentException>(() =>
+                    f.Service.ResetFactorsAsync(
+                        f.Subject,
+                        Guid.Empty,
+                        FactorResetScope.All,
+                        "operator:7"
+                    )
+                )
+            ).ParamName
         );
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
-            f.Service.ResetFactorsAsync(
-                f.Subject,
-                Guid.NewGuid(),
-                FactorResetScope.None,
-                "operator:7"
-            )
+        Assert.Equal(
+            "scope",
+            (
+                await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+                    f.Service.ResetFactorsAsync(
+                        f.Subject,
+                        Guid.NewGuid(),
+                        FactorResetScope.None,
+                        "operator:7"
+                    )
+                )
+            ).ParamName
         );
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
-            f.Service.ResetFactorsAsync(
-                f.Subject,
-                Guid.NewGuid(),
-                (FactorResetScope)8,
-                "operator:7"
-            )
+        Assert.Equal(
+            "scope",
+            (
+                await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+                    f.Service.ResetFactorsAsync(
+                        f.Subject,
+                        Guid.NewGuid(),
+                        (FactorResetScope)8,
+                        "operator:7"
+                    )
+                )
+            ).ParamName
         );
         await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
             f.Service.ResetFactorsAsync(
