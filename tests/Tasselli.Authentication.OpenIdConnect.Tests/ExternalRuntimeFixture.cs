@@ -50,6 +50,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
     public Dictionary<string, string> ProxyHeaders { get; } = [];
     public string OidcSubject { get; set; } = "oidc-subject";
     public string OAuthSubject { get; set; } = "oauth-subject";
+    public string AccessToken { get; set; } = "server-only-access-token";
     public Uri PublicOrigin { get; set; } = new("https://login.example.test");
     public IServiceProvider Services =>
         _product?.Services ?? throw new InvalidOperationException();
@@ -171,7 +172,8 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         _issuer.MapPost("/token", (Delegate)TokenAsync);
         _issuer.MapGet("/profile", (HttpContext http) => http.Request
                 .Headers
-                .Authorization != "Bearer server-only-access-token"
+                .Authorization
+            != "Bearer " + AccessToken
                 ? Results.Unauthorized()
                 : Results.Json(
                     new
@@ -693,7 +695,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         return Results.Json(
             new
             {
-                access_token = "server-only-access-token",
+                access_token = AccessToken,
                 token_type = "Bearer",
                 expires_in = 300,
                 id_token = token,
