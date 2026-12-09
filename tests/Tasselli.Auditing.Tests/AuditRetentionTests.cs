@@ -1,14 +1,17 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Diagnostics.Metrics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Tasselli.Application.Auditing;
 using Tasselli.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
 using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Tenancy;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -443,6 +446,188 @@ public sealed class AuditRetentionTests
         Assert.Empty(await f.RetiredEventsAsync());
         Assert.Equal(4, await f.CountAsync<AuditEntryRecord>());
     }
+
+    [Theory]
+    [InlineData("", 365, true)]
+    [InlineData("", 1, true)]
+    [InlineData("", 366, false)]
+    [InlineData("", 0, false)]
+    [InlineData("r2", 1, false)]
+    public void AMinimumRetentionIsPositiveAndAtMostTheRetentionOfItsClass(
+        string retentionClass,
+        int days,
+        bool expected
+    )
+    {
+        AuditRetentionOptions options = ValidOptions();
+        options.MinimumRetention[retentionClass] = TimeSpan.FromDays(days);
+
+        Assert.Equal(expected, options.IsValid());
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(60, true)]
+    [InlineData(59, false)]
+    public void AHostedPassRunsAtMostOnceAMinute(int? seconds, bool expected)
+    {
+        AuditRetentionOptions options = ValidOptions();
+        options.PassInterval = seconds is { } value
+            ? TimeSpan.FromSeconds(value)
+            : null;
+
+        Assert.Equal(expected, options.IsValid());
+    }
+
+    [Fact]
+    public void RetentionKeysThatDoNotLoadAreNeverSeparate() =>
+        Assert.False(new AuditRetentionOptions().IsSeparateFrom([]));
+
+    [Fact]
+    public async Task AnInvalidConfigurationOrARetentionKeyTrustedForCheckpointsIsRefused()
+    {
+        await using var f = new AuditRetentionFixture();
+        AuditVerificationKeys keys = new([
+            f.RetentionKeys[0] with
+            {
+                KeyId = "k2",
+            },
+        ]);
+
+        Assert.Contains(
+            "shares its key id or public key",
+            Assert
+                .Throws<ArgumentException>(() => f.Retention(keys: keys))
+                .Message,
+            StringComparison.Ordinal
+        );
+        f.Options.DeleteBatchSize = 0;
+        Assert.Contains(
+            "Invalid audit retention configuration",
+            Assert.Throws<ArgumentException>(() => f.Retention()).Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task APassOverEveryDatabaseAddsUpWhatEachRetiredAndRefused()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(8);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        using AuditRetention retention = f.Retention();
+
+        await SetFirstEntityTypeAsync(f, "forged");
+        Assert.Equal(new(0, 1, 0), await retention.RetireAsync());
+        await SetFirstEntityTypeAsync(f, "batch");
+        Assert.Equal(new(1, 0, 7), await retention.RetireAsync());
+    }
+
+    [Fact]
+    public async Task ADatabaseWithoutTheAuditTablesIsSkipped()
+    {
+        await using var f = new AuditRetentionFixture();
+        await using var other = AccessChainFixture.WithContext();
+        using AuditRetention retention = f.Retention(
+            router: new SingleTenantDatabaseRouter<AccessChainContext>(
+                other,
+                null,
+                other,
+                NullLogger.Instance
+            )
+        );
+
+        Assert.Equal(new(0, 0, 0), await retention.RetireDatabaseAsync(new(0)));
+    }
+
+    [Fact]
+    public async Task OnlyAChainOfThatDatabaseIsRetiredByItsId()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(8);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        using AuditRetention retention = f.Retention();
+
+        Assert.Equal(
+            AuditErrorCodes.InvalidPartition,
+            (
+                await Assert.ThrowsAsync<AuditException>(() =>
+                    retention.RetireChainAsync(new(0), "Records:s1.c-x")
+                )
+            ).Code
+        );
+        AuditRetirement? retired = await retention.RetireChainAsync(
+            new(0),
+            AuditRetentionFixture.Chain
+        );
+        Assert.Equal(7, retired!.ThroughSequence);
+    }
+
+    [Fact]
+    public async Task AChainOfAClassWithoutRetentionIsNeitherRetiredNorRefused()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(4);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        f.Options.Classes = new(StringComparer.Ordinal)
+        {
+            ["r2"] = AuditRetentionFixture.Year,
+        };
+
+        (AuditRetirement? retired, bool refused) = await f.RetireAsync();
+
+        Assert.Null(retired);
+        Assert.False(refused);
+        Assert.Empty(await f.RetiredEventsAsync());
+        Assert.Equal(4, await f.CountAsync<AuditEntryRecord>());
+    }
+
+    [Fact]
+    public async Task TheArchiveCopiesTheRangeBeforeItIsRetired()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(8);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        var archive = new RecordingArchive();
+        using AuditRetention retention = f.Retention(archive: archive);
+
+        (AuditRetirement? retired, _) = await retention.RetireAsync(
+            f.Source,
+            AuditRetentionFixture.Chain,
+            CancellationToken.None
+        );
+
+        Assert.Equal(7, retired!.ThroughSequence);
+        Assert.Equal([(AuditRetentionFixture.Chain, 1L, 7L)], archive.Ranges);
+    }
+
+    [Fact]
+    public Task AnAnchorCancelledOnItsOwnIsCountedAndTheNextOneAnchors() =>
+        AFailingAnchorIsCountedCore(false);
+
+    [Fact]
+    public Task AnAnchorFailingOnceTheRunIsCancelledIsCountedAndTheRunStops() =>
+        AFailingAnchorIsCountedCore(true);
+
+    [Fact]
+    public Task AHostedPassThatFailsWaitsForTheNextInterval() =>
+        HostedPassCore(_ => throw new OperationCanceledException());
+
+    [Fact]
+    public Task AHostedPassThatFailsWhileStoppingStops() =>
+        HostedPassCore(async token =>
+        {
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
+            catch (OperationCanceledException) { }
+            throw new InvalidOperationException("Database down.");
+        });
 
     [Fact]
     public Task AnUnsealedEntryAboveTheOriginKeepsItsPendingRow() =>
@@ -1419,6 +1604,129 @@ public sealed class AuditRetentionTests
         Assert.Equal(1, resumed.EntriesChecked);
     }
 
+    private static AuditRetentionOptions ValidOptions() =>
+        new()
+        {
+            Signing = new AuditCheckpointSigningOptions
+            {
+                Keys = [new("r1", AuditFixture.Pem())],
+            },
+            Classes = new(StringComparer.Ordinal)
+            {
+                [""] = AuditRetentionFixture.Year,
+            },
+        };
+
+    private static async Task SetFirstEntityTypeAsync(
+        AuditRetentionFixture f,
+        string entityType
+    )
+    {
+        await using RetentionContext db = f.CreateDbContext();
+        await db.Set<AuditEntryRecord>()
+            .OrderBy(row => row.RecordedUtcTicks)
+            .Take(1)
+            .ExecuteUpdateAsync(update =>
+                update.SetProperty(row => row.EntityType, entityType)
+            );
+    }
+
+    private static async Task AFailingAnchorIsCountedCore(bool cancelled)
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        using var run = new CancellationTokenSource();
+        f.Anchors.Add(
+            new FailingAnchor(() =>
+            {
+                if (!cancelled)
+                {
+                    return new OperationCanceledException();
+                }
+                run.Cancel();
+                return new InvalidOperationException("Anchor down.");
+            })
+        );
+        f.Anchors.Add(new TicksAnchor(f.AccessClock));
+        await f.WriteAndSealAsync(8);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        long failures = 0;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (
+                instrument.Meter.Name == "Tasselli.Auditing"
+                && instrument.Name == "tasselli.audit.observer_failures"
+            )
+            {
+                meter.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, value, _, _) =>
+            {
+                if (CountsFailures.Value)
+                {
+                    Interlocked.Add(ref failures, value);
+                }
+            }
+        );
+        listener.Start();
+        CountsFailures.Value = true;
+        using AuditRetention retention = f.Retention();
+
+        Task<(AuditRetirement? Retired, bool Refused)> retire =
+            retention.RetireAsync(
+                f.Source,
+                AuditRetentionFixture.Chain,
+                run.Token
+            );
+
+        if (cancelled)
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                retire
+            );
+        }
+        else
+        {
+            Assert.StartsWith(
+                "ts:",
+                (await retire).Retired!.ExternalReceipt,
+                StringComparison.Ordinal
+            );
+        }
+        Assert.Equal(1, Interlocked.Read(ref failures));
+    }
+
+    // The pass interval is an hour: a second pass would mean the service did
+    // not wait for it.
+    private static async Task HostedPassCore(Func<CancellationToken, Task> pass)
+    {
+        await using var f = new AuditRetentionFixture();
+        var router = new FailingRouter(pass);
+        using AuditRetention retention = f.Retention(router: router);
+        using var service = new AuditRetentionService(
+            retention,
+            Microsoft.Extensions.Options.Options.Create(
+                new AuditRetentionOptions
+                {
+                    PassInterval = TimeSpan.FromHours(1),
+                }
+            ),
+            f.Clock,
+            NullLogger<AuditRetentionService>.Instance
+        );
+
+        await service.StartAsync(CancellationToken.None);
+        await router.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.Delay(TimeSpan.FromMilliseconds(200));
+        await service.StopAsync(CancellationToken.None);
+
+        Assert.Equal(1, router.Passes);
+        Assert.Equal(TaskStatus.RanToCompletion, service.ExecuteTask!.Status);
+    }
+
     private static async Task<List<long>> CheckpointSequencesAsync(
         AuditRetentionFixture f
     )
@@ -1457,4 +1765,80 @@ internal sealed class WarningLogger<T> : ILogger<T>
             _warnings.Enqueue(formatter(state, exception));
         }
     }
+}
+
+internal sealed class RecordingArchive : IAuditRetirementArchive
+{
+    public List<(string ChainId, long From, long To)> Ranges { get; } = [];
+
+    public ValueTask ArchiveAsync(
+        IAuditChainSource source,
+        string chainId,
+        long fromSequence,
+        long toSequence,
+        CancellationToken cancellationToken
+    )
+    {
+        Ranges.Add((chainId, fromSequence, toSequence));
+        return ValueTask.CompletedTask;
+    }
+}
+
+internal sealed class FailingAnchor(Func<Exception> error)
+    : IAuditCheckpointAnchor
+{
+    public ValueTask<string?> AnchorAsync(
+        AuditCheckpoint checkpoint,
+        CancellationToken cancellationToken
+    ) => ValueTask.FromResult<string?>(null);
+
+    public ValueTask<string?> AnchorRetirementAsync(
+        AuditRetirement retirement,
+        CancellationToken cancellationToken
+    ) => throw error();
+}
+
+// Runs pass on every listing of the databases and lists none.
+internal sealed class FailingRouter(Func<CancellationToken, Task> pass)
+    : ITenantDatabaseRouter
+{
+    private int _passes;
+
+    public int Passes => _passes;
+
+    public TaskCompletionSource Started { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public TenantDatabase AccountDatabase { get; } = new(0);
+
+    public ValueTask<TenantDatabase?> ForScopeAsync(
+        string scope,
+        CancellationToken cancellationToken
+    ) => throw new NotSupportedException();
+
+    public ValueTask<TenantDatabase?> ForIndexAsync(
+        short index,
+        CancellationToken cancellationToken
+    ) => throw new NotSupportedException();
+
+    public async IAsyncEnumerable<TenantDatabase> AllAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken
+    )
+    {
+        Interlocked.Increment(ref _passes);
+        Started.TrySetResult();
+        await pass(cancellationToken);
+        yield break;
+    }
+
+    public ValueTask<short?> IndexOfAsync(
+        DbContext context,
+        CancellationToken cancellationToken
+    ) => throw new NotSupportedException();
+
+    public ValueTask<DbContext> OpenAsync(
+        TenantDatabase database,
+        TenantDatabaseAccess access,
+        CancellationToken cancellationToken
+    ) => throw new NotSupportedException();
 }

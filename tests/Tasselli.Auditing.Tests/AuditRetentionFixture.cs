@@ -251,20 +251,28 @@ internal sealed class AuditRetentionFixture
         await context.Database.EnsureCreatedAsync();
     }
 
-    public AuditRetention Retention(ILogger<AuditRetention>? logger = null) =>
+    public AuditRetention Retention(
+        ILogger<AuditRetention>? logger = null,
+        ITenantDatabaseRouter? router = null,
+        AuditVerificationKeys? keys = null,
+        IAuditRetirementArchive? archive = null
+    ) =>
         new(
             Microsoft.Extensions.Options.Options.Create(Options),
-            new SingleTenantDatabaseRouter<RetentionContext>(
-                this,
-                null,
-                this,
-                NullLogger.Instance
-            ),
+            router
+                ?? new SingleTenantDatabaseRouter<RetentionContext>(
+                    this,
+                    null,
+                    this,
+                    NullLogger.Instance
+                ),
             [Access],
             [Recorder],
             Clock,
             logger ?? NullLogger<AuditRetention>.Instance,
-            Anchors
+            Anchors,
+            keys,
+            archive
         );
 
     /// <summary>The built-in capture policy over this database.</summary>
