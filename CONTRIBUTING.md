@@ -97,7 +97,8 @@ projects; run it again on the same commit and it skips the projects that already
 at a time: each run replaces the export of `HEAD` the other one is testing. `--logs` keeps Stryker's own logs,
 several GB per large project. To check new tests against one file, commit them and add `--mutate` with a path
 relative to the project, such as `./scripts/verify.sh mutation Tasselli.Kernel --mutate Common/Result.cs`; the
-reports go to `artifacts/mutation/<commit>-files` and are replaced by the next such run.
+reports go to `artifacts/mutation/<commit>-files` and are replaced by the next such run of the same project. A run
+whose paths match no mutant fails.
 
 CI runs lint on pull requests, not on pushes to `main`. Maintainers who push to `main` enable the hook that
 runs it first: `git config core.hooksPath "$(git rev-parse --show-toplevel)/.githooks"`.

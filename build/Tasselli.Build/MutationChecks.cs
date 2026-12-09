@@ -83,7 +83,12 @@ internal static class MutationChecks
         );
         if (files.Count > 0)
         {
-            Delete(results);
+            // Only the named projects, so checks of other projects at the
+            // same commit keep their reports.
+            foreach (string name in names)
+            {
+                Delete(Path.Combine(results, name));
+            }
         }
         string snapshot = Path.Combine(output, "snapshot");
         // The package check counts every packable project under the root,
@@ -154,6 +159,16 @@ internal static class MutationChecks
             );
             if (code != 0 || !Readable(report))
             {
+                failed.Add(name);
+                Delete(Path.Combine(results, name));
+            }
+            else if (files.Count > 0 && Tested(Counts(report)) == 0)
+            {
+                // Stryker reports success when the globs match no file.
+                await Console.Out.WriteLineAsync(
+                    $"{name}: --mutate tested no mutant; globs are relative "
+                        + $"to src/{name}."
+                );
                 failed.Add(name);
                 Delete(Path.Combine(results, name));
             }
@@ -398,18 +413,10 @@ internal static class MutationChecks
             {
                 continue;
             }
-            using var document = JsonDocument.Parse(File.ReadAllText(report));
-            var counts = document
-                .RootElement.GetProperty("files")
-                .EnumerateObject()
-                .SelectMany(file =>
-                    file.Value.GetProperty("mutants").EnumerateArray()
-                )
-                .GroupBy(mutant => mutant.GetProperty("status").GetString()!)
-                .ToDictionary(group => group.Key, group => group.Count());
+            Dictionary<string, int> counts = Counts(report);
             int Count(string status) => counts.GetValueOrDefault(status);
             int detected = Count("Killed") + Count("Timeout");
-            int valid = detected + Count("Survived") + Count("NoCoverage");
+            int valid = Tested(counts);
             Row(
                 table,
                 name,
@@ -429,6 +436,25 @@ internal static class MutationChecks
         }
         return table.ToString();
     }
+
+    private static Dictionary<string, int> Counts(string report)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(report));
+        return document
+            .RootElement.GetProperty("files")
+            .EnumerateObject()
+            .SelectMany(file =>
+                file.Value.GetProperty("mutants").EnumerateArray()
+            )
+            .GroupBy(mutant => mutant.GetProperty("status").GetString()!)
+            .ToDictionary(group => group.Key, group => group.Count());
+    }
+
+    private static int Tested(Dictionary<string, int> counts) =>
+        counts.GetValueOrDefault("Killed")
+        + counts.GetValueOrDefault("Timeout")
+        + counts.GetValueOrDefault("Survived")
+        + counts.GetValueOrDefault("NoCoverage");
 
     private static void Row(StringBuilder table, params object[] cells) =>
         table.AppendLine(
