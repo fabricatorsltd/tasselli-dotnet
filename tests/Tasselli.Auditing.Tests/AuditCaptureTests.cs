@@ -1,7 +1,10 @@
+using System.Data.Common;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Auditing;
 using Tasselli.Auditing;
@@ -1262,6 +1265,275 @@ public sealed class AuditCaptureTests
         }
     }
 
+    [Fact]
+    public async Task AFailedSaveDropsTheEntriesItAdded()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        List<Guid> ids = await f.AddBatchesAsync("B-1");
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            db.Add(new AuditBatch { Id = ids[0], Name = "copy" });
+            Assert.Throws<DbUpdateException>(() => db.SaveChanges());
+            Assert.Empty(db.ChangeTracker.Entries<AuditEntryRecord>());
+            await Assert.ThrowsAsync<DbUpdateException>(() =>
+                db.SaveChangesAsync()
+            );
+            Assert.Empty(db.ChangeTracker.Entries<AuditEntryRecord>());
+        }
+    }
+
+    [Fact]
+    public async Task ASynchronousConcurrencyFailureDropsTheEntriesItAdded()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1");
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext first = f.CreateDbContext();
+            await using AuditTestContext second = f.CreateDbContext();
+            AuditBatch a = await first.Set<AuditBatch>().SingleAsync();
+            AuditBatch b = await second.Set<AuditBatch>().SingleAsync();
+            a.Name = "from-a";
+            a.Version = Guid.NewGuid();
+            await first.SaveChangesAsync();
+            b.Name = "from-b";
+            b.Version = Guid.NewGuid();
+            Assert.Throws<DbUpdateConcurrencyException>(() =>
+                second.SaveChanges()
+            );
+            Assert.Empty(second.ChangeTracker.Entries<AuditEntryRecord>());
+        }
+    }
+
+    [Fact]
+    public async Task ACanceledSaveDropsTheEntriesItAdded()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = With(f, new CancelingCommands());
+            db.Add(new AuditBatch { Name = "B-1" });
+            Assert.Throws<OperationCanceledException>(() => db.SaveChanges());
+            Assert.Empty(db.ChangeTracker.Entries<AuditEntryRecord>());
+            await Assert.ThrowsAsync<OperationCanceledException>(() =>
+                db.SaveChangesAsync()
+            );
+            Assert.Empty(db.ChangeTracker.Entries<AuditEntryRecord>());
+        }
+    }
+
+    [Fact]
+    public async Task CaptureTurnedOffWritesNoEntry()
+    {
+        await using var f = new AuditFixture(register: services =>
+            services.AddSingleton<IAuditCapturePolicy>(new CaptureOff())
+        );
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1");
+        Assert.Empty(await f.EntriesAsync());
+        await using AuditTestContext db = f.CreateDbContext();
+        Assert.Equal("B-1", (await db.Set<AuditBatch>().SingleAsync()).Name);
+    }
+
+    [Fact]
+    public async Task StoreGeneratedKeysWithoutAcceptingChangesAreRefused()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            await using IDbContextTransaction transaction =
+                await db.Database.BeginTransactionAsync();
+            db.Add(new AuditCounter { Name = "C-1" });
+            Assert.Contains(
+                "acceptAllChangesOnSuccess",
+                (
+                    await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                        db.SaveChangesAsync(acceptAllChangesOnSuccess: false)
+                    )
+                ).Message,
+                StringComparison.Ordinal
+            );
+        }
+    }
+
+    [Fact]
+    public async Task AFailedEntrySaveForAStoreGeneratedKeyDropsItsEntries()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        var failing = new FailingEntrySave();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = With(f, failing);
+            await using IDbContextTransaction transaction =
+                await db.Database.BeginTransactionAsync();
+            db.Add(new AuditCounter { Name = "C-1" });
+            Assert.Same(
+                failing.Error,
+                Assert.Throws<InvalidOperationException>(() => db.SaveChanges())
+            );
+            Assert.Empty(db.ChangeTracker.Entries<AuditEntryRecord>());
+        }
+    }
+
+    [Fact]
+    public async Task AComplexValueMarkedModifiedUnchangedIsDisconnected()
+    {
+        await using var f = new AuditFixture(configure: options =>
+            options.DisconnectedUpdates = AuditDisconnectedUpdates.Refuse
+        );
+        await using (AuditShapeContext db = Shape(f))
+        {
+            await db.Database.EnsureCreatedAsync();
+        }
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using (AuditShapeContext db = Shape(f))
+            {
+                db.Add(new AuditPlace { Name = "P-1" });
+                await db.SaveChangesAsync();
+            }
+            await using AuditShapeContext update = Shape(f);
+            AuditPlace place = await update.Set<AuditPlace>().SingleAsync();
+            place.Spot.City = "Rome";
+            await update.SaveChangesAsync();
+            update
+                .Entry(place)
+                .ComplexProperty(row => row.Spot)
+                .Property(spot => spot.City)
+                .IsModified = true;
+            Assert.Equal(
+                AuditErrorCodes.DisconnectedUpdate,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        update.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+    }
+
+    [Fact]
+    public async Task NestedComplexAndComputedValuesAreRecorded()
+    {
+        await using var f = new AuditFixture();
+        await using (AuditShapeContext db = Shape(f))
+        {
+            await db.Database.EnsureCreatedAsync();
+        }
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using (AuditShapeContext db = Shape(f))
+            {
+                var place = new AuditPlace { Name = "P-1" };
+                place.Spot.Zone.Code = "Z1";
+                db.Add(place);
+                await db.SaveChangesAsync();
+            }
+            await using (AuditShapeContext db = Shape(f))
+            {
+                (await db.Set<AuditPlace>().SingleAsync()).Name = "P-2";
+                await db.SaveChangesAsync();
+            }
+        }
+        await using AuditShapeContext check = Shape(f);
+        List<AuditEntryRecord> entries = await check
+            .Set<AuditEntryRecord>()
+            .ToListAsync();
+        Dictionary<string, JsonElement> created = Fields(
+            entries.Single(entry => entry.Action == AuditAction.Created)
+        );
+        Dictionary<string, JsonElement> modified = Fields(
+            entries.Single(entry => entry.Action == AuditAction.Modified)
+        );
+        Assert.Equal(
+            "Z1",
+            created["Spot.Zone.Code"].GetProperty("new").GetString()
+        );
+        Assert.True(
+            created["Shout"].GetProperty("storeGenerated").GetBoolean()
+        );
+        Assert.True(
+            modified["Shout"].GetProperty("storeGenerated").GetBoolean()
+        );
+    }
+
+    [Fact]
+    public async Task AProviderValueJsonCannotWriteIsAnInvalidValue()
+    {
+        await using var f = new AuditFixture();
+        await using AuditShapeContext db = Shape(f);
+        await db.Database.EnsureCreatedAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            db.Add(new AuditPlace { Code = UnwritableCode.Value });
+            Assert.Equal(
+                AuditErrorCodes.InvalidValue,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+    }
+
+    [Fact]
+    public async Task AnEnumLabelThatThrowsIsAnInvalidValue()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            db.Add(new AuditLedger { Status = (LedgerStatus)7 });
+            Assert.Equal(
+                AuditErrorCodes.InvalidValue,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+    }
+
+    [Fact]
+    public async Task AReasonRequiredOnModifyAndDeleteIsNotNeededToCreate()
+    {
+        await using var f = new AuditFixture();
+        await using (AuditShapeContext db = Shape(f))
+        {
+            await db.Database.EnsureCreatedAsync();
+        }
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using (AuditShapeContext db = Shape(f))
+            {
+                db.Add(new AuditMemo { Text = "M-1" });
+                await db.SaveChangesAsync();
+            }
+            await using (AuditShapeContext db = Shape(f))
+            {
+                (await db.Set<AuditMemo>().SingleAsync()).Text = "M-2";
+                Assert.Equal(
+                    AuditErrorCodes.ReasonRequired,
+                    (
+                        await Assert.ThrowsAsync<AuditException>(() =>
+                            db.SaveChangesAsync()
+                        )
+                    ).Code
+                );
+            }
+        }
+    }
+
     internal static Dictionary<string, JsonElement> Fields(
         AuditEntryRecord entry
     )
@@ -1274,6 +1546,72 @@ public sealed class AuditCaptureTests
                 field => field.Clone(),
                 StringComparer.Ordinal
             );
+    }
+
+    private static AuditTestContext With(
+        AuditFixture f,
+        IInterceptor interceptor
+    ) =>
+        new(
+            new DbContextOptionsBuilder<AuditTestContext>()
+                .UseSqlite("Data Source=" + f.Path + ";Pooling=False")
+                .UseTasselliAuditTrail(f.Services)
+                .AddInterceptors(interceptor)
+                .Options
+        );
+
+    private static AuditShapeContext Shape(AuditFixture f) =>
+        new(
+            new DbContextOptionsBuilder<AuditShapeContext>()
+                .UseSqlite("Data Source=" + f.Path + ";Pooling=False")
+                .UseTasselliAuditTrail(f.Services)
+                .Options
+        );
+
+    private sealed class CaptureOff : IAuditCapturePolicy
+    {
+        public ValueTask<bool> IsEnabledAsync(
+            string partition,
+            string entityType,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult(false);
+    }
+
+    // Cancels every command, after the audit interceptor added its rows.
+    private sealed class CancelingCommands : DbCommandInterceptor
+    {
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result
+        ) => throw new OperationCanceledException();
+
+        public override ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        ) => throw new OperationCanceledException();
+    }
+
+    // Fails the save that writes entries: for a store-generated key, the
+    // second save after the insert.
+    private sealed class FailingEntrySave : SaveChangesInterceptor
+    {
+        public InvalidOperationException Error { get; } =
+            new("The entry save failed.");
+
+        public override InterceptionResult<int> SavingChanges(
+            DbContextEventData eventData,
+            InterceptionResult<int> result
+        ) =>
+            eventData
+                .Context!.ChangeTracker.Entries<AuditEntryRecord>()
+                .Any(entry => entry.State == EntityState.Added)
+                ? throw Error
+                : result;
     }
 
     private static async Task<AuditCounter> AddCounterAsync(AuditFixture f)
@@ -1324,5 +1662,78 @@ internal sealed class NoTokenContext(DbContextOptions<NoTokenContext> options)
     {
         modelBuilder.ApplyTasselliAuditTables();
         modelBuilder.Entity<NoTokenRecord>().IsAuditedRecord();
+    }
+}
+
+[AuditedRecord]
+internal sealed class AuditPlace
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "";
+    public string? Shout { get; set; }
+    public string Code { get; set; } = "";
+    public AuditPlaceSpot Spot { get; set; } = new();
+    public Guid Version { get; set; } = Guid.NewGuid();
+}
+
+internal sealed class AuditPlaceSpot
+{
+    public string City { get; set; } = "";
+    public string Street { get; set; } = "";
+    public AuditPlaceZone Zone { get; set; } = new();
+}
+
+internal sealed class AuditPlaceZone
+{
+    public string Code { get; set; } = "";
+}
+
+[AuditedRecord]
+internal sealed class AuditMemo
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Text { get; set; } = "";
+    public Guid Version { get; set; } = Guid.NewGuid();
+}
+
+// Gives one value a provider form System.Text.Json refuses to write.
+internal sealed class UnwritableCode()
+    : ValueConverter<string, string>(value => value, value => value)
+{
+    public const string Value = "unwritable";
+
+    public override Func<object?, object?> ConvertToProvider =>
+        value => value is Value ? typeof(string) : value;
+}
+
+internal sealed class AuditShapeContext(
+    DbContextOptions<AuditShapeContext> options
+) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.ApplyTasselliAuditTables();
+        modelBuilder.Entity<AuditPlace>(place =>
+        {
+            place.Property(row => row.Version).IsConcurrencyToken();
+            place
+                .Property(row => row.Shout)
+                .HasComputedColumnSql("upper(\"Name\")");
+            place.Property(row => row.Code).HasConversion(new UnwritableCode());
+            place.ComplexProperty(
+                row => row.Spot,
+                spot => spot.ComplexProperty(row => row.Zone)
+            );
+            place.IsAuditedRecord(options => options.EntityType("place"));
+        });
+        modelBuilder.Entity<AuditMemo>(memo =>
+        {
+            memo.Property(row => row.Version).IsConcurrencyToken();
+            memo.IsAuditedRecord(options =>
+                options
+                    .EntityType("memo")
+                    .ReasonRequired(AuditReasonRequirement.OnModifyAndDelete)
+            );
+        });
     }
 }
