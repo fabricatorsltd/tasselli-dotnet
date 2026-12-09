@@ -857,6 +857,267 @@ public sealed class AuditCaptureTests
     }
 
     [Fact]
+    public async Task AnAmbientTransactionMakesItsSavesKnownOnlyWhenItCompletes()
+    {
+        await using var f = new AuditFixture(configure: options =>
+            options.DisconnectedUpdates = AuditDisconnectedUpdates.Refuse
+        );
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1", "B-2");
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = new(Ambient(f));
+            AuditBatch first = await db.Set<AuditBatch>()
+                .SingleAsync(batch => batch.Name == "B-1");
+            AuditBatch second = await db.Set<AuditBatch>()
+                .SingleAsync(batch => batch.Name == "B-2");
+
+            // Completed: known once it commits.
+            using (
+                var completed = new System.Transactions.TransactionScope(
+                    System.Transactions.TransactionScopeAsyncFlowOption.Enabled
+                )
+            )
+            {
+                first.Name = "B-1a";
+                await db.SaveChangesAsync();
+                completed.Complete();
+            }
+            first.Quantity = 1;
+            await db.SaveChangesAsync();
+
+            // Not completed: nothing the lease knew is trusted any more.
+            using (
+                new System.Transactions.TransactionScope(
+                    System.Transactions.TransactionScopeAsyncFlowOption.Enabled
+                )
+            )
+            {
+                first.Name = "B-1b";
+                await db.SaveChangesAsync();
+            }
+            second.Quantity = 2;
+            Assert.Equal(
+                AuditErrorCodes.DisconnectedUpdate,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+    }
+
+    [Fact]
+    public async Task AnAmbientTransactionThatCommitsDoesNotPromoteAnAbortedOnesSave()
+    {
+        await using var f = new AuditFixture(configure: options =>
+            options.DisconnectedUpdates = AuditDisconnectedUpdates.Refuse
+        );
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1");
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = new(Ambient(f));
+            AuditBatch first = await db.Set<AuditBatch>().SingleAsync();
+            using (
+                new System.Transactions.TransactionScope(
+                    System.Transactions.TransactionScopeAsyncFlowOption.Enabled
+                )
+            )
+            {
+                first.Name = "B-1a";
+                await db.SaveChangesAsync();
+            }
+            using (
+                var completed = new System.Transactions.TransactionScope(
+                    System.Transactions.TransactionScopeAsyncFlowOption.Enabled
+                )
+            )
+            {
+                db.Add(new AuditBatch { Name = "B-2" });
+                await db.SaveChangesAsync();
+                completed.Complete();
+            }
+            first.Quantity = 1;
+            Assert.Equal(
+                AuditErrorCodes.DisconnectedUpdate,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+    }
+
+    [Fact]
+    public async Task AnAmbientTransactionEndingAfterItsLeaseLeavesTheNextLeaseAlone()
+    {
+        await using var f = new AuditFixture(configure: options =>
+            options.DisconnectedUpdates = AuditDisconnectedUpdates.Refuse
+        );
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1", "B-2");
+        PooledDbContextFactory<AuditTestContext> pool = new(Ambient(f));
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            AuditTestContext db;
+            AuditBatch second;
+            using (
+                new System.Transactions.TransactionScope(
+                    System.Transactions.TransactionScopeAsyncFlowOption.Enabled
+                )
+            )
+            {
+                AuditTestContext first;
+                await using (
+                    AuditTestContext lease = await pool.CreateDbContextAsync()
+                )
+                {
+                    first = lease;
+                    AuditBatch batch = await lease
+                        .Set<AuditBatch>()
+                        .SingleAsync(batch => batch.Name == "B-1");
+                    batch.Name = "B-1a";
+                    await lease.SaveChangesAsync();
+                }
+                db = await pool.CreateDbContextAsync();
+                Assert.Same(first, db);
+                second = await db.Set<AuditBatch>()
+                    .SingleAsync(batch => batch.Name == "B-2");
+            }
+
+            // The aborted transaction belonged to the previous lease: what
+            // this lease loaded stays known.
+            await using (db)
+            {
+                second.Quantity = 1;
+                await db.SaveChangesAsync();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ASynchronousTransactionStartDropsAnAbandonedSave()
+    {
+        await using var f = new AuditFixture(configure: options =>
+            options.DisconnectedUpdates = AuditDisconnectedUpdates.Refuse
+        );
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1");
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            AuditBatch batch = await db.Set<AuditBatch>().SingleAsync();
+            await using (
+                IDbContextTransaction abandoned =
+                    await db.Database.BeginTransactionAsync()
+            )
+            {
+                batch.Name = "B-2";
+                await db.SaveChangesAsync();
+            }
+#pragma warning disable CA1849 // the synchronous start is the path under test
+            using (IDbContextTransaction next = db.Database.BeginTransaction())
+            {
+                next.Commit();
+            }
+#pragma warning restore CA1849
+            batch.Quantity = 1;
+            Assert.Equal(
+                AuditErrorCodes.DisconnectedUpdate,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+    }
+
+    [Fact]
+    public async Task ASynchronouslyUsedExternalTransactionDropsAnAbandonedSave()
+    {
+        await using var f = new AuditFixture(configure: options =>
+            options.DisconnectedUpdates = AuditDisconnectedUpdates.Refuse
+        );
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1");
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            AuditBatch batch = await db.Set<AuditBatch>().SingleAsync();
+            await using (
+                IDbContextTransaction abandoned =
+                    await db.Database.BeginTransactionAsync()
+            )
+            {
+                batch.Name = "B-2";
+                await db.SaveChangesAsync();
+            }
+            DbConnection connection = db.Database.GetDbConnection();
+            await db.Database.OpenConnectionAsync();
+            await using (
+                DbTransaction external =
+                    await connection.BeginTransactionAsync()
+            )
+            {
+#pragma warning disable CA1849 // the synchronous use is the path under test
+                using IDbContextTransaction? used = db.Database.UseTransaction(
+                    external
+                );
+                used!.Commit();
+#pragma warning restore CA1849
+            }
+            batch.Quantity = 1;
+            Assert.Equal(
+                AuditErrorCodes.DisconnectedUpdate,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+    }
+
+    [Fact]
+    public async Task RollingBackToASavepointForgetsWhatItsSavesWrote()
+    {
+        await using var f = new AuditFixture(configure: options =>
+            options.DisconnectedUpdates = AuditDisconnectedUpdates.Refuse
+        );
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1");
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            AuditBatch batch = await db.Set<AuditBatch>().SingleAsync();
+            await using (
+                IDbContextTransaction transaction =
+                    await db.Database.BeginTransactionAsync()
+            )
+            {
+                await transaction.CreateSavepointAsync("before");
+                batch.Name = "B-2";
+                await db.SaveChangesAsync();
+                await transaction.RollbackToSavepointAsync("before");
+                await transaction.CommitAsync();
+            }
+            batch.Quantity = 1;
+            Assert.Equal(
+                AuditErrorCodes.DisconnectedUpdate,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+    }
+
+    [Fact]
     public async Task DisconnectedUpdateIsRefusedWhenConfigured()
     {
         await using var f = new AuditFixture(configure: options =>
@@ -1567,6 +1828,16 @@ public sealed class AuditCaptureTests
                 .UseTasselliAuditTrail(f.Services)
                 .Options
         );
+
+    // SQLite cannot enlist: the ambient transaction only drives the tracker.
+    private static DbContextOptions<AuditTestContext> Ambient(AuditFixture f) =>
+        new DbContextOptionsBuilder<AuditTestContext>()
+            .UseSqlite("Data Source=" + f.Path + ";Pooling=False")
+            .UseTasselliAuditTrail(f.Services)
+            .ConfigureWarnings(warnings =>
+                warnings.Ignore(RelationalEventId.AmbientTransactionWarning)
+            )
+            .Options;
 
     private sealed class CaptureOff : IAuditCapturePolicy
     {
