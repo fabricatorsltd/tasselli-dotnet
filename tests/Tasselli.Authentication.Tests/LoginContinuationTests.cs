@@ -1,13 +1,16 @@
+using System.Diagnostics.Metrics;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.ActionLimits;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Kernel.Common;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -862,6 +865,438 @@ public sealed class LoginContinuationTests
         Assert.Contains("ILoginContinuationStore", error.Message);
     }
 
+    [Fact]
+    public async Task MalformedInputIsRefusedBeforeTheStoreIsRead()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        var store = new ReserveSpy(
+            new EfLoginContinuationStore<PasswordContext>(
+                f.Factory,
+                f.StateProtector
+            )
+        );
+        Harness h = new(f, store);
+        SessionClient client = PasswordFixture.NewClient();
+        var invalid = new LoginStart(client, "short");
+
+        await AssertErrorAsync("Authentication.InvalidInput", () =>
+            h.Flow.FinishAsync("malformed", invalid)
+        );
+        await AssertErrorAsync("Authentication.InvalidInput", () =>
+            h.Flow.CompleteSecondFactorAsync(
+                "malformed",
+                StrongAuthenticationMethods.Totp,
+                "123456",
+                invalid
+            )
+        );
+        await AssertErrorAsync("Authentication.InvalidInput", () =>
+            h.Flow.CompletePasskeySecondFactorAsync(
+                "malformed",
+                "challenge",
+                "{}",
+                invalid
+            )
+        );
+        await AssertErrorAsync("Authentication.MethodUnavailable", () =>
+            h.Flow.CompleteSecondFactorAsync(
+                "malformed",
+                StrongAuthenticationMethods.Passkey,
+                "123456",
+                Start(client)
+            )
+        );
+        await AssertInvalidProofAsync(() =>
+            h.Flow.FinishAsync("malformed", Start(client))
+        );
+        await AssertInvalidProofAsync(() =>
+            h.Flow.RedeemRegistrationAsync("malformed", client, default)
+        );
+
+        Assert.Equal(0, store.Finds);
+    }
+
+    [Fact]
+    public async Task APrimaryOutsideTheLoginRulesIsInvalidInput()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        await f.SeedAsync();
+        Harness h = new(f);
+        SessionClient client = PasswordFixture.NewClient();
+        DateTimeOffset now = f.Clock.GetUtcNow();
+        LoginEpoch epoch = Epoch(await f.AccountAsync());
+        string binding = AuthenticationRules.Hash(client.Binding);
+        using var array = JsonDocument.Parse("[]");
+
+        await AssertErrorAsync("Authentication.InvalidInput", () =>
+            h.Flow.StartDeferredAsync(
+                f.Subject,
+                LoginMethods.Passkey,
+                now,
+                epoch,
+                binding,
+                null,
+                new(f.Subject, AccountResolutionStatus.Active)
+            )
+        );
+        await AssertErrorAsync("Authentication.InvalidInput", () =>
+            h.Flow.StartDeferredAsync(
+                f.Subject,
+                LoginMethods.ExternalProvider,
+                now,
+                epoch,
+                binding,
+                null,
+                new(
+                    new("cloud", TestUserIds.Of("user-2")),
+                    AccountResolutionStatus.Active
+                )
+            )
+        );
+        await AssertErrorAsync("Authentication.InvalidInput", () =>
+            h.Flow.StartAsync(
+                f.Subject,
+                LoginMethods.Passkey,
+                now,
+                epoch,
+                Start(client)
+            )
+        );
+        await AssertErrorAsync("Authentication.InvalidInput", () =>
+            h.Flow.StartAsync(
+                f.Subject,
+                LoginMethods.Password,
+                now,
+                epoch,
+                Start(client) with
+                {
+                    ProductContext = array.RootElement.Clone(),
+                }
+            )
+        );
+
+        Assert.Empty(h.Hook.Calls);
+    }
+
+    [Fact]
+    public async Task ALoginNoEnrolledFactorCanMeetIsUnavailable()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        await f.SeedAsync();
+        f.Authority.LoginAssurance = AuthenticationAssurance.Recovery;
+        Harness h = new(f);
+
+        await AssertErrorAsync("Authentication.MethodUnavailable", () =>
+            h.Flow.StartAsync(
+                f.Subject,
+                LoginMethods.Password,
+                f.Clock.GetUtcNow(),
+                Epoch(AuthenticationRules.Empty(f.Subject)),
+                Start(PasswordFixture.NewClient())
+            )
+        );
+    }
+
+    [Fact]
+    public async Task APasskeySecondFactorIsUnavailableWhereNotOfferedAndALostResponseReplays()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        string secret = await SeedFactorsAsync(f);
+        Harness h = new(f);
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep step = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+        LoginStart start = Start(client);
+
+        await AssertErrorAsync("Authentication.MethodUnavailable", () =>
+            h.Flow.CompletePasskeySecondFactorAsync(
+                step.Continuation!,
+                "challenge",
+                "{}",
+                start
+            )
+        );
+        LoginStep signedIn = await h.Flow.CompleteSecondFactorAsync(
+            step.Continuation!,
+            StrongAuthenticationMethods.Totp,
+            Code(f, secret),
+            start
+        );
+        LoginStep replayed = await h.Flow.CompletePasskeySecondFactorAsync(
+            step.Continuation!,
+            "challenge",
+            "{}",
+            start
+        );
+
+        Assert.Equal(signedIn.Grant!.Session.Id, replayed.Grant!.Session.Id);
+        Assert.True(replayed.Grant.Replayed);
+    }
+
+    [Theory]
+    [InlineData("expired")]
+    [InlineData("set")]
+    public async Task AnExpiredOrStaleContinuationIsRefusedBeforeItsMethods(
+        string change
+    )
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        await SeedFactorsAsync(f);
+        Harness h = new(f, configure: options =>
+            options.StepUpMaximumAge = TimeSpan.FromSeconds(30)
+        );
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep step = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+        if (change == "expired")
+        {
+            f.Clock.Advance(TimeSpan.FromSeconds(31));
+        }
+        else
+        {
+            await WriteAsync(f, change);
+        }
+
+        await AssertInvalidProofAsync(() =>
+            h.Flow.CompletePasskeySecondFactorAsync(
+                step.Continuation!,
+                "challenge",
+                "{}",
+                Start(client)
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ASecondFactorTheContinuationDidNotOfferIsUnavailable()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        string secret = await SeedFactorsAsync(f);
+        Harness h = new(f);
+        SessionClient client = PasswordFixture.NewClient();
+        string token = await h.Flow.StartDeferredAsync(
+            f.Subject,
+            LoginMethods.ExternalProvider,
+            f.Clock.GetUtcNow(),
+            Epoch(await f.AccountAsync()),
+            AuthenticationRules.Hash(client.Binding),
+            null,
+            new(f.Subject, AccountResolutionStatus.Active)
+        );
+
+        await AssertErrorAsync("Authentication.MethodUnavailable", () =>
+            h.Flow.CompleteSecondFactorAsync(
+                token,
+                StrongAuthenticationMethods.Totp,
+                Code(f, secret),
+                Start(client)
+            )
+        );
+        Assert.Empty(h.Hook.Calls);
+    }
+
+    [Fact]
+    public async Task APasskeyBeginNotOfferedTakesNoAttempt()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        string secret = await SeedFactorsAsync(f);
+        Harness h = new(f, configure: options =>
+            options.SecondFactorSubjectLimits = [
+                new(TimeSpan.FromMinutes(15), 1),
+            ]
+        );
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep step = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+
+        await AssertErrorAsync("Authentication.MethodUnavailable", () =>
+            h.Flow.BeginPasskeySecondFactorAsync(
+                step.Continuation!,
+                client,
+                PasswordFixture.Network
+            )
+        );
+
+        Assert.Equal(
+            LoginStepStatus.SignedIn,
+            (
+                await h.Flow.CompleteSecondFactorAsync(
+                    step.Continuation!,
+                    StrongAuthenticationMethods.Totp,
+                    Code(f, secret),
+                    Start(client)
+                )
+            ).Status
+        );
+    }
+
+    // A second finish entering while the first holds the reserve: the same
+    // requestId is a double submit, another one a spent continuation.
+    [Theory]
+    [InlineData(true, true, "Authentication.Conflict")]
+    [InlineData(false, true, "Authentication.Conflict")]
+    [InlineData(false, false, "Authentication.InvalidProof")]
+    public async Task ADeferredFinishEnteringDuringAnotherIsRefused(
+        bool factor,
+        bool sameRequest,
+        string code
+    )
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        if (factor)
+        {
+            await SeedFactorsAsync(f);
+        }
+        var store = new ReserveSpy(
+            new EfLoginContinuationStore<PasswordContext>(
+                f.Factory,
+                f.StateProtector
+            )
+        );
+        Harness h = new(f, store);
+        SessionClient client = PasswordFixture.NewClient();
+        string token = await h.Flow.StartDeferredAsync(
+            f.Subject,
+            LoginMethods.ExternalProvider,
+            f.Clock.GetUtcNow(),
+            Epoch(
+                factor
+                    ? await f.AccountAsync()
+                    : AuthenticationRules.Empty(f.Subject)
+            ),
+            AuthenticationRules.Hash(client.Binding),
+            null,
+            new(f.Subject, AccountResolutionStatus.Active)
+        );
+        LoginStart start = Start(client);
+        store.AfterReserve = () =>
+            AssertErrorAsync(code, () =>
+                h.Flow.FinishAsync(token, sameRequest ? start : Start(client))
+            );
+
+        LoginStep step = await h.Flow.FinishAsync(token, start);
+
+        Assert.Equal(
+            factor
+                ? LoginStepStatus.SecondFactorRequired
+                : LoginStepStatus.SignedIn,
+            step.Status
+        );
+        Assert.Null(store.AfterReserve);
+    }
+
+    [Fact]
+    public async Task ALostConsumeIsInvalidProof()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        string secret = await SeedFactorsAsync(f);
+        var store = new ReserveSpy(
+            new EfLoginContinuationStore<PasswordContext>(
+                f.Factory,
+                f.StateProtector
+            )
+        );
+        Harness h = new(f, store);
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep step = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+        store.LoseConsume = true;
+
+        await AssertInvalidProofAsync(() =>
+            h.Flow.CompleteSecondFactorAsync(
+                step.Continuation!,
+                StrongAuthenticationMethods.Totp,
+                Code(f, secret),
+                Start(client)
+            )
+        );
+        Assert.Empty(h.Hook.Calls);
+    }
+
+    [Fact]
+    public async Task AFailedReleaseIsCountedAndTheLoginSignsIn()
+    {
+        long failures = 0;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meters) =>
+        {
+            if (
+                instrument is
+                {
+                    Meter.Name: "Tasselli.Authentication",
+                    Name: "tasselli.login_flow.release_failures",
+                }
+            )
+            {
+                meters.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, value, _, _) => Interlocked.Add(ref failures, value)
+        );
+        listener.Start();
+        await using PasswordFixture f = await FixtureAsync();
+        string secret = await SeedFactorsAsync(f);
+        Harness h = new(
+            f,
+            limiter: new FailingRelease(
+                f.Services.GetRequiredService<IAuthenticationAttemptLimiter>()
+            )
+        );
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep step = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+
+        LoginStep signedIn = await h.Flow.CompleteSecondFactorAsync(
+            step.Continuation!,
+            StrongAuthenticationMethods.Totp,
+            Code(f, secret),
+            Start(client)
+        );
+
+        Assert.Equal(LoginStepStatus.SignedIn, signedIn.Status);
+        Assert.Equal(1, Interlocked.Read(ref failures));
+    }
+
+    [Fact]
+    public async Task ARegistrationWithABadBindingOrAnAgedProviderLoginIsInvalidInput()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        Harness h = new(f);
+        DateTimeOffset now = f.Clock.GetUtcNow();
+        static OidcExternalIdentity Identity(DateTimeOffset verifiedAt) =>
+            new(
+                "test-provider",
+                "https://issuer.example.test",
+                "external-subject",
+                "owner@example.test",
+                false,
+                verifiedAt,
+                null
+            );
+
+        await AssertErrorAsync("Authentication.InvalidInput", () =>
+            h.Flow.StartRegistrationAsync(Identity(now), "short", default)
+        );
+        await AssertErrorAsync("Authentication.InvalidInput", () =>
+            h.Flow.StartRegistrationAsync(
+                Identity(now - new TasselliIdentityOptions().StepUpMaximumAge),
+                AuthenticationRules.Hash(PasswordFixture.NewClient().Binding),
+                default
+            )
+        );
+    }
+
     private static async Task StoreContractAsync(bool postgres)
     {
         await using var f = new PasswordFixture(postgres);
@@ -1275,6 +1710,17 @@ public sealed class LoginContinuationTests
     private static string Wrong(PasswordFixture f, string secret) =>
         Tasselli.Authentication.Totp.Compute(secret, Step(f) - 20);
 
+    private static async Task AssertErrorAsync(
+        string code,
+        Func<Task> action
+    ) =>
+        Assert.Equal(
+            code,
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(action)
+            ).Code
+        );
+
     private static async Task AssertInvalidProofAsync(Func<Task> action) =>
         Assert.Equal(
             "Authentication.InvalidProof",
@@ -1303,7 +1749,8 @@ public sealed class LoginContinuationTests
             Func<
                 TasselliIdentityOptions,
                 AuthenticationPolicyEvaluator
-            >? evaluator = null
+            >? evaluator = null,
+            IAuthenticationAttemptLimiter? limiter = null
         )
         {
             var identity = new TasselliIdentityOptions();
@@ -1319,7 +1766,8 @@ public sealed class LoginContinuationTests
             Store = new(f.Factory, f.StateProtector);
             Flow = new(
                 missing ? null : store ?? Store,
-                f.Services.GetRequiredService<IAuthenticationAttemptLimiter>(),
+                limiter
+                    ?? f.Services.GetRequiredService<IAuthenticationAttemptLimiter>(),
                 accounts ?? f.Store,
                 authority ?? f.Authority,
                 new InteractiveSessionService(
@@ -1362,6 +1810,11 @@ public sealed class LoginContinuationTests
         /// <summary>Makes the next reserve lose, as to a concurrent caller.</summary>
         public bool LoseNext { get; set; }
 
+        /// <summary>Makes the next consume lose, as to a concurrent caller.</summary>
+        public bool LoseConsume { get; set; }
+
+        public int Finds { get; private set; }
+
         public Task CreateAsync(
             LoginContinuation continuation,
             CancellationToken cancellationToken
@@ -1370,7 +1823,11 @@ public sealed class LoginContinuationTests
         public Task<LoginContinuation?> FindAsync(
             Guid id,
             CancellationToken cancellationToken
-        ) => inner.FindAsync(id, cancellationToken);
+        )
+        {
+            Finds++;
+            return inner.FindAsync(id, cancellationToken);
+        }
 
         public async Task<LoginContinuation?> TryReserveAttemptAsync(
             Guid id,
@@ -1419,15 +1876,17 @@ public sealed class LoginContinuationTests
             DateTimeOffset now,
             CancellationToken cancellationToken
         ) =>
-            inner.TryConsumeAsync(
-                id,
-                challengeId,
-                receiptRequestHash,
-                receiptProof,
-                receiptUntil,
-                now,
-                cancellationToken
-            );
+            LoseConsume
+                ? Task.FromResult(false)
+                : inner.TryConsumeAsync(
+                    id,
+                    challengeId,
+                    receiptRequestHash,
+                    receiptProof,
+                    receiptUntil,
+                    now,
+                    cancellationToken
+                );
 
         public Task DiscardAsync(
             Guid id,
@@ -1520,6 +1979,26 @@ public sealed class LoginContinuationTests
                 now,
                 maximumAttempts,
                 cancellationToken
+            );
+    }
+
+    // Acquires through the real limiter; every release fails.
+    private sealed class FailingRelease(IAuthenticationAttemptLimiter inner)
+        : IAuthenticationAttemptLimiter
+    {
+        public Task<Result> TryAcquireAsync(
+            IReadOnlyList<ActionLimitKey> keys,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => inner.TryAcquireAsync(keys, now, cancellationToken);
+
+        public Task ReleaseAsync(
+            IReadOnlyList<ActionLimitKey> keys,
+            DateTimeOffset acquiredAt,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromException(
+                new InvalidOperationException("The release failed.")
             );
     }
 

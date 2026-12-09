@@ -432,6 +432,34 @@ public sealed partial class DecoySeamPathTests
         );
     }
 
+    [Fact]
+    public async Task ADecoyPasskeyRefusedAfterItsAssertionIsReportedAsRejected()
+    {
+        var detection = new Detection();
+        await using LoginHost host = await PasskeyHostAsync(detection);
+        using var device = new PasskeyTests.SoftwareAuthenticator(
+            "https://example.test"
+        );
+        await EnrollAsync(host, device);
+        DecoyEntry entry = detection.Catalog.AddAccount(
+            host.F.Subject,
+            DecoyLogin
+        );
+        // The policy read after the assertion verified finds no facts.
+        host.Facts.Principals.Remove(host.F.Subject);
+
+        Answer refused = await PasskeyLoginAsync(host, device);
+
+        Assert.NotEqual(HttpStatusCode.OK, refused.Status);
+        AssertDecoy(
+            Single(detection),
+            AuthenticationAttemptMethod.Passkey,
+            AuthenticationAttemptOutcome.Rejected,
+            entry,
+            host.F.Subject
+        );
+    }
+
     // Passkey second factor.
 
     [Fact]
