@@ -1,0 +1,689 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Authentication.OpenIdConnect;
+
+namespace Tasselli.Integrations.Tests;
+
+public sealed class OidcBridgeGuardTests
+{
+    private const string Rejected = "Authentication.ExternalRejected";
+    private static readonly Uri Second = new("https://second.example.test");
+
+    [Fact]
+    public async Task BeginRefusesAnInvalidProviderBeforeSettingTheBindingCookie()
+    {
+        OidcLoginBridge bridge = new(
+            new OidcMemoryStore(),
+            new OidcCompletion(),
+            TimeProvider.System
+        );
+        DefaultHttpContext http = JsonPost();
+
+        ArgumentException error = await Assert.ThrowsAsync<ArgumentException>(
+            () =>
+                bridge.BeginAsync(http, InvalidProvider(), LoginContext())
+        );
+
+        Assert.Equal("Invalid OIDC provider configuration.", error.Message);
+        Assert.False(http.Response.Headers.ContainsKey("Set-Cookie"));
+    }
+
+    [Fact]
+    public async Task NativeBeginRefusesAnInvalidProviderBeforeIssuingAChallenge()
+    {
+        RecordingIntentStore store = new();
+        OidcLoginBridge bridge = new(
+            store,
+            new OidcCompletion(),
+            TimeProvider.System
+        );
+
+        ArgumentException error = await Assert.ThrowsAsync<ArgumentException>(
+            () =>
+                bridge.BeginNativeAsync(
+                    JsonPost(),
+                    InvalidProvider(),
+                    "mobile",
+                    LoginContext(),
+                    new string('b', 43)
+                )
+        );
+
+        Assert.Equal("Invalid OIDC provider configuration.", error.Message);
+        Assert.Equal(0, store.Created);
+    }
+
+    [Theory]
+    [InlineData("https://evil.example.test")]
+    [InlineData("http://login.example.test")]
+    public async Task CallbackOnAnUnlistedOriginFailsBeforeTheStateIsRead(
+        string origin
+    )
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync();
+
+        using HttpResponseMessage response = await f.Browser.GetAsync(
+            new Uri(
+                new Uri(origin),
+                QueryHelpers.AddQueryString(
+                    f.Provider.CallbackPath,
+                    new Dictionary<string, string?>
+                    {
+                        ["code"] = "attacker-code",
+                        ["state"] = "attacker-state",
+                    }
+                )
+            )
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(Rejected, await CodeAsync(response));
+        Assert.Equal(Rejected, f.Failure);
+        Assert.Equal(0, f.TokenRequests);
+    }
+
+    [Fact]
+    public async Task OversizedCallbackBodyIsRefusedBeforeTheTokenExchange()
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            OidcProviderProfile.Apple
+        );
+        OidcBrowserStart start = await f.BeginAsync();
+        OidcCallback callback = await f.AuthorizeAsync(start);
+
+        using HttpResponseMessage response = await PaddedCallbackAsync(
+            f,
+            start,
+            callback
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(Rejected, await CodeAsync(response));
+        Assert.Equal(Rejected, f.Failure);
+        Assert.Equal(0, f.TokenRequests);
+        Assert.Equal(0, f.Store.Consumed);
+        Assert.Empty(f.Completion.Logins);
+    }
+
+    [Fact]
+    public async Task CompletionRechecksTheCallbackShapeWithoutTheMessageHook()
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            OidcProviderProfile.Apple,
+            services: (fixture, services) =>
+            {
+                services.AddSingleton<IOidcLoginCompletion>(fixture.Completion);
+                services.Configure<OpenIdConnectOptions>(
+                    fixture.Provider.Scheme,
+                    options =>
+                        options.Events.OnMessageReceived = _ =>
+                            Task.CompletedTask
+                );
+            }
+        );
+        OidcBrowserStart start = await f.BeginAsync();
+        OidcCallback callback = await f.AuthorizeAsync(start);
+
+        using HttpResponseMessage response = await PaddedCallbackAsync(
+            f,
+            start,
+            callback
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(Rejected, await CodeAsync(response));
+        Assert.Null(response.Headers.Location);
+        Assert.Equal(0, f.Store.Consumed);
+        Assert.Empty(f.Completion.Logins);
+    }
+
+    [Fact]
+    public async Task CompletionRechecksTheFlowOriginWithoutTheCodeHook()
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            bff: true,
+            additionalOrigins: [Second],
+            services: (fixture, services) =>
+            {
+                services.AddSingleton<IOidcLoginCompletion>(fixture.Completion);
+                services.Configure<OpenIdConnectOptions>(
+                    fixture.Provider.Scheme,
+                    options =>
+                        options.Events.OnAuthorizationCodeReceived = context =>
+                        {
+                            context.TokenEndpointRequest!.ClientSecret =
+                                "runtime-client-secret-canary";
+                            return Task.CompletedTask;
+                        }
+                );
+            }
+        );
+        SelectProxy(f, "fixture-second-proxy");
+        OidcBrowserStart start = await f.BeginAsync(
+            Second.GetLeftPart(UriPartial.Authority)
+        );
+        OidcCallback callback = await f.AuthorizeAsync(start);
+        SelectProxy(f, "fixture-proxy");
+
+        using HttpResponseMessage response = await f.CallbackAsync(
+            start,
+            callback
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(Rejected, await CodeAsync(response));
+        Assert.Equal(1, f.TokenRequests);
+        Assert.Equal(0, f.Store.Consumed);
+        Assert.Empty(f.Completion.Logins);
+    }
+
+    [Theory]
+    [InlineData("code")]
+    [InlineData("state")]
+    public async Task OversizedCallbackParameterNeverReachesTheTokenEndpoint(
+        string parameter
+    )
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync();
+        OidcBrowserStart start = await f.BeginAsync();
+        OidcCallback callback = await f.AuthorizeAsync(start);
+        callback =
+            parameter == "code"
+                ? callback with
+                {
+                    Code = callback.Code + new string('c', 4096),
+                }
+                : callback with
+                {
+                    State = callback.State + new string('s', 16_384),
+                };
+
+        using HttpResponseMessage response = await f.CallbackAsync(
+            start,
+            callback
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(Rejected, await CodeAsync(response));
+        Assert.Equal(Rejected, f.Failure);
+        Assert.Equal(0, f.TokenRequests);
+        Assert.Equal(0, f.Store.Consumed);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("runtime-client-secret-canary\u0001")]
+    [InlineData("oversized")]
+    public async Task MalformedClientSecretNeverReachesTheTokenEndpoint(
+        string secret
+    )
+    {
+        if (secret == "oversized")
+        {
+            secret = new string('s', 16_385);
+        }
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            services: (fixture, services) =>
+            {
+                services.AddSingleton<IOidcLoginCompletion>(fixture.Completion);
+                services.AddSingleton<IOidcClientSecretSource>(
+                    new FixedSecretSource(secret)
+                );
+            }
+        );
+        OidcBrowserStart start = await f.BeginAsync();
+        OidcCallback callback = await f.AuthorizeAsync(start);
+
+        using HttpResponseMessage response = await f.CallbackAsync(
+            start,
+            callback
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(Rejected, await CodeAsync(response));
+        Assert.Equal("Invalid OIDC client credential.", f.Failure);
+        Assert.Equal(0, f.TokenRequests);
+        Assert.Empty(f.Completion.Logins);
+    }
+
+    [Theory]
+    [InlineData("offsite-return")]
+    [InlineData("blank-context")]
+    public async Task NativeBeginRefusesAnInvalidContextBeforeStoringAnIntent(
+        string shape
+    )
+    {
+        RecordingIntentStore store = new();
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            intentStore: store
+        );
+        f.Context =
+            shape == "offsite-return"
+                ? f.Context with
+                {
+                    ReturnPath = "https://evil.example.test/",
+                }
+                : f.Context with
+                {
+                    ContextId = " ",
+                };
+
+        using HttpResponseMessage response = await f.Browser.PostAsJsonAsync(
+            "/native/start",
+            new { }
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(Rejected, await CodeAsync(response));
+        Assert.Equal(0, store.Created);
+    }
+
+    [Theory]
+    [InlineData("short-binding")]
+    [InlineData("control-binding")]
+    [InlineData("plain-http")]
+    [InlineData("form-body")]
+    public async Task NativeBeginRefusesAMalformedRequest(string shape)
+    {
+        RecordingIntentStore store = new();
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            intentStore: store
+        );
+        if (shape == "short-binding")
+        {
+            f.NativeBinding = new string('b', 42);
+        }
+        if (shape == "control-binding")
+        {
+            f.NativeBinding = new string('b', 43) + "\u0001";
+        }
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            shape == "plain-http"
+                ? new Uri("http://login.example.test/native/start")
+                : new Uri("/native/start", UriKind.Relative)
+        )
+        {
+            Content =
+                shape == "form-body"
+                    ? new FormUrlEncodedContent([])
+                    : new StringContent(
+                        "{}",
+                        Encoding.UTF8,
+                        "application/json"
+                    ),
+        };
+
+        using HttpResponseMessage response = await f.Browser.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(Rejected, await CodeAsync(response));
+        Assert.Equal(0, store.Created);
+    }
+
+    [Theory]
+    [InlineData("challenge")]
+    [InlineData("nonce")]
+    public async Task MalformedNativeExchangeNeverReachesTheIntentStore(
+        string field
+    )
+    {
+        RecordingIntentStore store = new();
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            intentStore: store
+        );
+        OidcNativeChallenge challenge = await f.BeginNativeAsync();
+        OidcNativeChallenge malformed =
+            field == "challenge"
+                ? challenge with
+                {
+                    Id = new string('i', 4096),
+                }
+                : challenge with
+                {
+                    Nonce = challenge.Nonce + "!",
+                };
+
+        using HttpResponseMessage response = await f.ExchangeNativeAsync(
+            malformed,
+            f.NativeToken(malformed)
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(Rejected, await CodeAsync(response));
+        Assert.Equal(0, store.Lookups);
+        Assert.Empty(f.Completion.Logins);
+    }
+
+    [Theory]
+    [InlineData("id")]
+    [InlineData("provider")]
+    [InlineData("offset")]
+    [InlineData("lifetime")]
+    [InlineData("context")]
+    public async Task NativeCompletionRefusesAnIntentTheStoreAltered(
+        string alteration
+    )
+    {
+        RecordingIntentStore store = new()
+        {
+            Alter = intent =>
+                alteration switch
+                {
+                    "id" => intent with { Id = new string('o', 43) },
+                    "provider" => intent with { ProviderId = "other-provider" },
+                    "offset" => intent with
+                    {
+                        CreatedAt = intent.CreatedAt.ToOffset(
+                            TimeSpan.FromHours(1)
+                        ),
+                    },
+                    "lifetime" => intent with
+                    {
+                        ExpiresAt = intent.CreatedAt.AddHours(1),
+                    },
+                    _ => intent with
+                    {
+                        Context = intent.Context with
+                        {
+                            ReturnPath = "https://evil.example.test/",
+                        },
+                    },
+                },
+        };
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            intentStore: store
+        );
+        OidcNativeChallenge challenge = await f.BeginNativeAsync();
+
+        using HttpResponseMessage response = await f.ExchangeNativeAsync(
+            challenge,
+            f.NativeToken(challenge)
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(Rejected, await CodeAsync(response));
+        Assert.Equal(1, store.Lookups);
+        Assert.Empty(f.Completion.Logins);
+    }
+
+    [Fact]
+    public async Task NativeExchangeReadsSigningKeysFromACustomConfigurationSource()
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            services: (fixture, services) =>
+            {
+                services.AddSingleton<IOidcLoginCompletion>(fixture.Completion);
+                services.PostConfigure<OpenIdConnectOptions>(
+                    fixture.Provider.Scheme,
+                    options =>
+                        options.ConfigurationManager =
+                            new ForwardingConfiguration(
+                                options.ConfigurationManager!
+                            )
+                );
+            }
+        );
+        OidcNativeChallenge challenge = await f.BeginNativeAsync();
+
+        using HttpResponseMessage response = await f.ExchangeNativeAsync(
+            challenge,
+            f.NativeToken(challenge)
+        );
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Single(f.Completion.Logins);
+    }
+
+    [Theory]
+    [InlineData("none")]
+    [InlineData("null")]
+    [InlineData("duplicate")]
+    [InlineData("too-many")]
+    public void RegistrationRefusesAnEmptyDuplicateOrOversizedProviderList(
+        string shape
+    )
+    {
+        OidcProvider[] providers = shape switch
+        {
+            "none" => [],
+            "null" => [Provider("first"), null!],
+            "duplicate" => [Provider("first"), Provider("first")],
+            _ =>
+            [
+                .. Enumerable
+                    .Range(0, 33)
+                    .Select(index =>
+                        Provider(
+                            "p" + index.ToString(CultureInfo.InvariantCulture)
+                        )
+                    ),
+            ],
+        };
+
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            new ServiceCollection().AddTasselliOidc(providers)
+        );
+
+        Assert.Equal("Configure distinct OIDC providers.", error.Message);
+    }
+
+    [Theory]
+    [InlineData("no-audience")]
+    [InlineData("duplicate-audience")]
+    [InlineData("control-id")]
+    [InlineData("nonce-mode")]
+    [InlineData("duplicate-party")]
+    public void RegistrationRefusesAnInvalidNativeClientProfile(string shape)
+    {
+        OidcNativeClient client = shape switch
+        {
+            "no-audience" => new("mobile", []),
+            "duplicate-audience" => new(
+                "mobile",
+                ["native-client", "native-client"]
+            ),
+            "control-id" => new("mobile\u0001", ["native-client"]),
+            "nonce-mode" => new("mobile", ["native-client"])
+            {
+                NonceMode = (OidcNonceMode)7,
+            },
+            _ => new("mobile", ["native-client"])
+            {
+                ValidAuthorizedParties = ["ios-presenter", "ios-presenter"],
+            },
+        };
+
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            new ServiceCollection().AddTasselliOidc(
+                Provider("first") with
+                {
+                    NativeClients = [client],
+                }
+            )
+        );
+
+        Assert.Equal("Invalid native OIDC client profile.", error.Message);
+    }
+
+    [Theory]
+    [InlineData("http://login.example.test", "")]
+    [InlineData("https://login.example.test/app", "")]
+    [InlineData("https://login.example.test", "api")]
+    [InlineData("https://login.example.test", "/api/")]
+    [InlineData("https://login.example.test", "/api.v1")]
+    [InlineData("https://login.example.test", "/api v1")]
+    public void BffRefusesAnInvalidPublicOriginOrPrefix(
+        string origin,
+        string pathBase
+    )
+    {
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            UseBff(new OidcBffOptions(new Uri(origin), pathBase))
+        );
+
+        Assert.Equal("Invalid public BFF origin or prefix.", error.Message);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("/api")]
+    [InlineData("/api/v1")]
+    [InlineData("/my-api")]
+    [InlineData("/my_api")]
+    public void BffAcceptsNestedPrefixesWithDashesAndUnderscores(
+        string pathBase
+    )
+    {
+        IApplicationBuilder app = UseBff(
+            new OidcBffOptions(new Uri("https://login.example.test"), pathBase)
+        );
+
+        Assert.NotNull(app.Build());
+    }
+
+    private static IApplicationBuilder UseBff(OidcBffOptions options) =>
+        new ApplicationBuilder(
+            new ServiceCollection().BuildServiceProvider()
+        ).UseTasselliOidcBff(options, (_, _) => ValueTask.FromResult(true));
+
+    private static async Task<HttpResponseMessage> PaddedCallbackAsync(
+        OidcFixture fixture,
+        OidcBrowserStart start,
+        OidcCallback callback
+    )
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            fixture.Provider.CallbackPath
+        )
+        {
+            Content = new FormUrlEncodedContent(
+                new Dictionary<string, string>
+                {
+                    ["code"] = callback.Code,
+                    ["state"] = callback.State,
+                    ["padding"] = new string('p', 32_768),
+                }
+            ),
+        };
+        request.Headers.Add("Cookie", start.Cookies);
+        return await fixture.Browser.SendAsync(request);
+    }
+
+    private static void SelectProxy(OidcFixture fixture, string proxy)
+    {
+        fixture.Browser.DefaultRequestHeaders.Remove("X-Test-Proxy");
+        fixture.Browser.DefaultRequestHeaders.Add("X-Test-Proxy", proxy);
+    }
+
+    private static DefaultHttpContext JsonPost()
+    {
+        var http = new DefaultHttpContext();
+        http.Request.Method = HttpMethods.Post;
+        http.Request.Scheme = Uri.UriSchemeHttps;
+        http.Request.Host = new HostString("login.example.test");
+        http.Request.ContentType = "application/json";
+        http.Request.Headers.Origin = "https://login.example.test";
+        return http;
+    }
+
+    private static OidcLoginContext LoginContext() =>
+        new("trusted-product-intent", OidcLoginPurpose.Login, "/done");
+
+    private static OidcProvider Provider(string id) =>
+        new(
+            id,
+            OidcProviderProfile.Google,
+            "test-client",
+            new Uri("https://login.example.test")
+        )
+        {
+            NativeClients = [new("mobile", ["native-client"])],
+        };
+
+    // Valid except for the missing openid scope.
+    private static OidcProvider InvalidProvider() =>
+        Provider("test-provider") with
+        {
+            Scopes = ["email"],
+        };
+
+    private static async Task<string?> CodeAsync(HttpResponseMessage response)
+    {
+        using var body = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync()
+        );
+        return body.RootElement.GetProperty("code").GetString();
+    }
+
+    private sealed class RecordingIntentStore : IOidcLoginIntentStore
+    {
+        private readonly OidcMemoryStore _inner = new();
+        public int Created { get; private set; }
+        public int Lookups { get; private set; }
+        public Func<OidcLoginIntent, OidcLoginIntent>? Alter { get; init; }
+
+        public Task CreateAsync(
+            OidcLoginIntent intent,
+            CancellationToken cancellationToken
+        )
+        {
+            Created++;
+            return _inner.CreateAsync(intent, cancellationToken);
+        }
+
+        public async Task<OidcLoginIntent?> TryConsumeAsync(
+            string intentId,
+            string providerId,
+            string browserBindingHash,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        )
+        {
+            Lookups++;
+            OidcLoginIntent? intent = await _inner.TryConsumeAsync(
+                intentId,
+                providerId,
+                browserBindingHash,
+                now,
+                cancellationToken
+            );
+            return intent is null || Alter is null ? intent : Alter(intent);
+        }
+    }
+
+    private sealed class FixedSecretSource(string secret)
+        : IOidcClientSecretSource
+    {
+        public Task<string> GetAsync(
+            string providerId,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(secret);
+    }
+
+    // Not a BaseConfigurationManager: the native validator reads the keys itself.
+    private sealed class ForwardingConfiguration(
+        IConfigurationManager<OpenIdConnectConfiguration> inner
+    ) : IConfigurationManager<OpenIdConnectConfiguration>
+    {
+        public Task<OpenIdConnectConfiguration> GetConfigurationAsync(
+            CancellationToken cancel
+        ) => inner.GetConfigurationAsync(cancel);
+
+        public void RequestRefresh() => inner.RequestRefresh();
+    }
+}
