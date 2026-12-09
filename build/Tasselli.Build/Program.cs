@@ -7,7 +7,7 @@ internal static class Program
     private const string Usage =
         "Usage: verify [--skip-documentation] [--skip-lint] [--platform-tests|--unit-tests-only]"
         + "|lint|format|postgres|sqlserver|packages [feed]"
-        + "|mutation [--logs] [project ...]";
+        + "|mutation [--logs] [project ... [--mutate glob ...]]";
 
     public static string Root { get; } = FindRoot();
     public static string Dotnet { get; } =

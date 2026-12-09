@@ -20,9 +20,28 @@ internal static class MutationChecks
 
     public static async Task VerifyAsync(string[] options, string usage)
     {
-        bool logs = options.Contains("--logs");
-        string[] names = [.. options.Where(option => option != "--logs")];
-        if (names.Any(name => name.StartsWith('-')))
+        bool logs = false;
+        List<string> names = [];
+        List<string> files = [];
+        for (int index = 0; index < options.Length; index++)
+        {
+            switch (options[index])
+            {
+                case "--logs":
+                    logs = true;
+                    break;
+                case "--mutate" when index + 1 < options.Length:
+                    files.Add(options[++index]);
+                    break;
+                case string name when !name.StartsWith('-'):
+                    names.Add(name);
+                    break;
+                default:
+                    throw new ArgumentException(usage);
+            }
+        }
+        // A file pattern belongs to the project that compiles it.
+        if (files.Count > 0 && names.Count == 0)
         {
             throw new ArgumentException(usage);
         }
@@ -57,13 +76,21 @@ internal static class MutationChecks
             );
         }
         string output = Path.Combine(Program.Root, "artifacts", "mutation");
-        string results = Path.Combine(output, commit);
+        // A run on some files is a check, not a result to resume from.
+        string results = Path.Combine(
+            output,
+            files.Count > 0 ? commit + "-files" : commit
+        );
+        if (files.Count > 0)
+        {
+            Delete(results);
+        }
         string snapshot = Path.Combine(output, "snapshot");
         // The package check counts every packable project under the root,
         // so the export does not outlive the run.
         try
         {
-            await RunProjectsAsync(names, logs, results, snapshot);
+            await RunProjectsAsync(names, files, logs, results, snapshot);
         }
         finally
         {
@@ -72,7 +99,8 @@ internal static class MutationChecks
     }
 
     private static async Task RunProjectsAsync(
-        string[] names,
+        List<string> names,
+        List<string> files,
         bool logs,
         string results,
         string snapshot
@@ -86,7 +114,7 @@ internal static class MutationChecks
         foreach ((string name, string[] tests) in plan)
         {
             string report = Report(results, name);
-            if (names.Length > 0 && !names.Contains(name) || Readable(report))
+            if (names.Count > 0 && !names.Contains(name) || Readable(report))
             {
                 continue;
             }
@@ -107,6 +135,10 @@ internal static class MutationChecks
                 "--output",
                 Path.Combine(results, name),
             ];
+            foreach (string file in files)
+            {
+                arguments.AddRange(["--mutate", file]);
+            }
             if (logs)
             {
                 arguments.Add("--log-to-file");
