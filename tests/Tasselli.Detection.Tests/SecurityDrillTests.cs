@@ -12,6 +12,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Credentials;
 using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Detection;
@@ -873,6 +874,235 @@ public sealed class SecurityDrillTests
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, second.StatusCode);
     }
 
+    // A run over a fake store and signal writer: with no decoys only the
+    // collision, honeypot and cap steps can fire, and a delivery timeout of
+    // zero ends every wait at its first read.
+
+    [Fact]
+    public async Task ARunWithoutAnIdIsRefused()
+    {
+        using var harness = new DrillHarness();
+
+        ArgumentException error = await Assert.ThrowsAsync<ArgumentException>(
+            () =>
+                harness.RunAsync(Guid.Empty)
+        );
+
+        Assert.Equal("request", error.ParamName);
+    }
+
+    [Fact]
+    public async Task TheGateIsReadAgainOnceTheRunHoldsTheLock()
+    {
+        // The gate closes after the first read, while the run resolves its
+        // store.
+        using var harness = new DrillHarness(closeOnStore: true);
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                harness.RunAsync(Guid.NewGuid())
+            );
+
+        Assert.Equal(DetectionErrors.DrillRefused, error.Message);
+    }
+
+    [Fact]
+    public async Task AFailedPurgeOfOldRowsDoesNotStopTheRun()
+    {
+        using var harness = new DrillHarness();
+        harness.Store.FailPurge = true;
+        var run = Guid.NewGuid();
+
+        DrillReport report = await harness.RunAsync(run);
+
+        Assert.Equal(run, report.RunId);
+        Assert.Equal(12, report.Steps.Length);
+    }
+
+    [Fact]
+    public async Task DecoysThatCannotBeMadeSkipTheDecoySteps()
+    {
+        await using DecoyHost decoys = await DecoyHost.StartAsync();
+        decoys.Writer.FailCreate = true;
+        using var harness = new DrillHarness(services =>
+            services.AddSingleton(decoys.Provisioner)
+        );
+
+        DrillReport report = await harness.RunAsync(Guid.NewGuid());
+
+        Assert.All(
+            report.Steps.Where(step =>
+                step.Rule.StartsWith("decoy.", StringComparison.Ordinal)
+                && step.Rule != SecurityRules.DecoyCollision
+            ),
+            step =>
+            {
+                Assert.Equal(DrillStepStatus.Skipped, step.Status);
+                Assert.Equal(
+                    "the drill decoys could not be made: InvalidOperationException",
+                    step.Reason
+                );
+            }
+        );
+    }
+
+    [Fact]
+    public async Task AStepThatThrowsFailsAloneAndTheRunGoesOn()
+    {
+        var probe = new DrillHoneypotProbe();
+        probe.Attach(true, 1, "/wp-login.php");
+        using var harness = new DrillHarness(services =>
+            services.AddSingleton(probe)
+        );
+        harness.Signals.Accept = false;
+
+        DrillReport report = await harness.RunAsync(Guid.NewGuid());
+
+        Assert.False(report.Passed);
+        Assert.Equal(
+            "the step failed: the signal queue is full",
+            Failed(report, SecurityRules.DecoyCollision)
+        );
+        Assert.Equal(
+            "the step failed: the drill client has no base address",
+            Failed(report, SecurityRules.HoneypotHits)
+        );
+        Assert.Equal(
+            "the step failed: the signal queue is full",
+            Failed(report, SecurityRules.AlertsSuppressed)
+        );
+        // Nothing waited for a delivery: the only read is the cap step's.
+        Assert.Equal(1, harness.Store.Reads);
+    }
+
+    [Theory]
+    [InlineData(false, "no alert was created for the rule")]
+    [InlineData(true, "the alert was not delivered to every sink in time")]
+    public async Task AStepLeftAtTheDeadlineSaysWhetherItsAlertExists(
+        bool created,
+        string reason
+    )
+    {
+        using var harness = new DrillHarness();
+        harness.Store.Rows = () =>
+            created
+                ?
+                [
+                    new(
+                        Guid.NewGuid(),
+                        SecurityRules.DecoyCollision,
+                        "recorder",
+                        AlertDeliveryState.Pending,
+                        false
+                    ),
+                ]
+                : [];
+
+        DrillReport report = await harness.RunAsync(Guid.NewGuid());
+
+        Assert.Equal(reason, Failed(report, SecurityRules.DecoyCollision));
+        Assert.Equal(
+            "no alert was created for the rule",
+            Failed(report, SecurityRules.AlertsSuppressed)
+        );
+        // One read before the deadline of each wait, and the cap step's.
+        Assert.Equal(3, harness.Store.Reads);
+    }
+
+    [Fact]
+    public async Task EveryStepIsVerifiedBeforeTheCapStepFloods()
+    {
+        using var harness = new DrillHarness();
+        // The collision alert is delivered until the flood starts, then a
+        // sink refuses it.
+        harness.Store.Rows = () =>
+            [
+                new(
+                    Guid.NewGuid(),
+                    SecurityRules.DecoyCollision,
+                    "recorder",
+                    harness.Signals.Flooded
+                        ? AlertDeliveryState.Failed
+                        : AlertDeliveryState.Delivered,
+                    false
+                ),
+            ];
+
+        DrillReport report = await harness.RunAsync(Guid.NewGuid());
+
+        Assert.Equal(
+            DrillStepStatus.Passed,
+            report
+                .Steps.Single(step => step.Rule == SecurityRules.DecoyCollision)
+                .Status
+        );
+        Assert.True(harness.Signals.Flooded);
+    }
+
+    // The decoy steps on hosts that refuse or offer what they call.
+
+    [Fact]
+    public async Task ADecoyRunReportsTheLinkAndResetPathsTheHostRefuses()
+    {
+        await using LoginHost host = await StartDecoyDrillAsync(options =>
+            options.Password.ResetNetworkLimit = new(TimeSpan.FromHours(1), 1)
+        );
+        var run = Guid.NewGuid();
+        // The run's network already spent its one reset request.
+        await using (
+            AsyncServiceScope scope = host.App.Services.CreateAsyncScope()
+        )
+        {
+            await scope
+                .ServiceProvider.GetRequiredService<PasswordResetService>()
+                .RequestAsync(
+                    "nobody@example.test",
+                    host.App.Services.GetRequiredService<DrillNetwork>()
+                        .PartitionFor(run),
+                    null,
+                    default
+                );
+        }
+
+        DrillReport report = await host
+            .App.Services.GetRequiredService<ISecurityDrill>()
+            .RunAsync(new DrillRequest(run), host.Client, default);
+
+        DrillStepResult link = report.Steps.Single(step =>
+            step.Rule == SecurityRules.DecoyEmailLinkRequest
+        );
+        Assert.Equal(DrillStepStatus.Skipped, link.Status);
+        Assert.Equal(
+            "email link login is not enabled on this host",
+            link.Reason
+        );
+        Assert.Equal(
+            "the step failed: Authentication.AttemptsExceeded",
+            Failed(report, SecurityRules.DecoyResetRequest)
+        );
+    }
+
+    [Fact]
+    public async Task ADecoyRunPassesTheEmailLinkStepOnAHostThatOffersLinks()
+    {
+        await using LoginHost host = await StartDecoyDrillAsync(options =>
+            options.LoginMethods |= LoginMethods.EmailLink
+        );
+
+        DrillReport report = await host
+            .App.Services.GetRequiredService<ISecurityDrill>()
+            .RunAsync(new DrillRequest(Guid.NewGuid()), host.Client, default);
+
+        Assert.Equal(
+            DrillStepStatus.Passed,
+            report
+                .Steps.Single(step =>
+                    step.Rule == SecurityRules.DecoyEmailLinkRequest
+                )
+                .Status
+        );
+    }
+
     private static string Describe(DrillReport report) =>
         string.Join(
             "; ",
@@ -886,6 +1116,118 @@ public sealed class SecurityDrillTests
 
     private static byte[] Body(Guid run) =>
         JsonSerializer.SerializeToUtf8Bytes(new { runId = run });
+
+    // The login host of ARunWithDecoysIsGreenTwiceAndTouchesNothingReal with
+    // an email link mailer, its drill decoys made and resolvable.
+    private static async Task<LoginHost> StartDecoyDrillAsync(
+        Action<TasselliIdentityOptions> identity
+    )
+    {
+        var factory = new DrillDecoyContextFactory(
+            new DbContextOptionsBuilder<DrillDecoyContext>()
+                .UseSqlite(
+                    "Data Source="
+                        + Path.Combine(
+                            Path.GetTempPath(),
+                            "tasselli-drill-decoys-"
+                                + Guid.NewGuid().ToString("N")
+                                + ".db"
+                        )
+                        + ";Pooling=False;Default Timeout=30"
+                )
+                .Options
+        );
+        await using (DrillDecoyContext context = factory.CreateDbContext())
+        {
+            await context.Database.EnsureCreatedAsync();
+        }
+        LoginHost host = await LoginHost.StartAsync(
+            identity: options =>
+            {
+                options.Password.ResetMinimumDuration =
+                    TimeSpan.FromMilliseconds(5);
+                options.EmailLink.MinimumDuration = TimeSpan.FromMilliseconds(
+                    5
+                );
+                identity(options);
+            },
+            services: services =>
+            {
+                services.AddSingleton<IHostEnvironment>(
+                    new FakeEnvironment("Development")
+                );
+                services.AddSingleton<IDbContextFactory<DrillDecoyContext>>(
+                    factory
+                );
+                services.AddSingleton<ISecurityAlertSink>(new RecordingSink());
+                services.AddSingleton<IDecoyAccountWriter>(
+                    new RecordingDecoyWriter([], TimeProvider.System)
+                );
+                services.AddSingleton<IDecoyPersonaSource>(
+                    new TestPersonaSource()
+                );
+                services.AddSingleton<IEmailLinkLoginMailer>(
+                    new EmailLinkLoginTests.LinkMailer()
+                );
+                services.AddTasselliSecurityAlerts<DrillDecoyContext>(options =>
+                {
+                    options.Key = DetectionTestTime.Key(20);
+                    options.FlushInterval = TimeSpan.FromMilliseconds(100);
+                });
+                services.AddTasselliDecoys<PasswordContext>(options =>
+                {
+                    options.Key = DetectionTestTime.Key(60);
+                    options.EscrowRecipients =
+                    [
+                        System
+                            .Security.Cryptography.ECDiffieHellman.Create(
+                                System
+                                    .Security
+                                    .Cryptography
+                                    .ECCurve
+                                    .NamedCurves
+                                    .nistP256
+                            )
+                            .ExportSubjectPublicKeyInfoPem(),
+                    ];
+                    options.ProvisioningActorKey = "svc:provisioning";
+                });
+                services.AddTasselliCredentials();
+                services.AddSingleton<EmptyCredentials>();
+                services.AddSingleton<ICredentialStore>(provider =>
+                    provider.GetRequiredService<EmptyCredentials>()
+                );
+                services.AddSingleton<ICredentialAuthority>(provider =>
+                    provider.GetRequiredService<EmptyCredentials>()
+                );
+                services.AddTasselliSecurityDrill(options =>
+                {
+                    options.Enabled = true;
+                    options.Key = Key;
+                    options.DeliveryTimeout = TimeSpan.FromSeconds(2);
+                });
+            },
+            reset: true
+        );
+        await host.SeedAsync();
+        DrillDecoySet set = await host
+            .App.Services.GetRequiredService<DecoyProvisioner>()
+            .EnsureDrillDecoysAsync(default);
+        var subject = new AuthenticationSubject(
+            "cloud",
+            set.Account.UserId!.Value
+        );
+        host.Resolver.Add(set.Account.Login!, subject);
+        host.Facts.Principals[subject] = new(subject, []);
+        return host;
+    }
+
+    private static string? Failed(DrillReport report, string rule)
+    {
+        DrillStepResult step = report.Steps.Single(step => step.Rule == rule);
+        Assert.Equal(DrillStepStatus.Failed, step.Status);
+        return step.Reason;
+    }
 
     internal readonly record struct DrillResidue(int Rows)
     {
@@ -1042,6 +1384,121 @@ public sealed class SecurityDrillTests
             SecurityAlert alert,
             CancellationToken cancellationToken
         ) => throw new InvalidOperationException("permanent");
+    }
+
+    private sealed class FakeDrillStore : IDrillStore
+    {
+        public bool FailPurge { get; set; }
+        public Func<ImmutableArray<DrillDelivery>> Rows { get; set; } =
+            () => [];
+        public int Reads { get; private set; }
+
+        public Task<ImmutableArray<DrillDelivery>> ListDeliveriesAsync(
+            Guid runId,
+            CancellationToken cancellationToken
+        )
+        {
+            Reads++;
+            return Task.FromResult(Rows());
+        }
+
+        public Task<int> DeleteRunAsync(
+            Guid runId,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(0);
+
+        public Task<int> DeleteStaleAsync(
+            DateTimeOffset olderThan,
+            CancellationToken cancellationToken
+        ) =>
+            FailPurge
+                ? Task.FromException<int>(new InvalidOperationException("down"))
+                : Task.FromResult(0);
+    }
+
+    private sealed class FakeSignalWriter : ISecuritySignalWriter
+    {
+        public bool Accept { get; set; } = true;
+        public bool Flooded { get; private set; }
+
+        public bool TryWrite(SecuritySignal signal)
+        {
+            Flooded |= signal.Rule == SecurityDrill.FloodRule;
+            return Accept;
+        }
+    }
+
+    // The drill over the fakes, behind an open gate, with a client that has
+    // no base address.
+    private sealed class DrillHarness : IDisposable
+    {
+        private readonly FakeEnvironment _environment = new("Development");
+        private readonly ServiceProvider _provider;
+        private readonly SecurityDrill _drill;
+        private readonly HttpClient _client = new();
+
+        public FakeDrillStore Store { get; } = new();
+        public FakeSignalWriter Signals { get; } = new();
+
+        public DrillHarness(
+            Action<IServiceCollection>? more = null,
+            bool closeOnStore = false
+        )
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton<IDrillStore>(_ =>
+            {
+                if (closeOnStore)
+                {
+                    _environment.Name = "Production";
+                }
+                return Store;
+            });
+            services.AddSingleton<ISecuritySignalWriter>(Signals);
+            services.AddSingleton(
+                Microsoft.Extensions.Options.Options.Create(
+                    new DetectionOptions
+                    {
+                        Key = DetectionTestTime.Key(20),
+                        FlushInterval = TimeSpan.FromMilliseconds(50),
+                    }
+                )
+            );
+            more?.Invoke(services);
+            _provider = services.BuildServiceProvider();
+            IOptions<DrillOptions> options =
+                Microsoft.Extensions.Options.Options.Create(
+                    new DrillOptions
+                    {
+                        Enabled = true,
+                        Key = Key,
+                        DeliveryTimeout = TimeSpan.Zero,
+                    }
+                );
+            _drill = new SecurityDrill(
+                _provider,
+                options,
+                new DrillGateState(options, _environment),
+                new DrillNetwork(TimeProvider.System),
+                TimeProvider.System,
+                Microsoft
+                    .Extensions
+                    .Logging
+                    .Abstractions
+                    .NullLogger<SecurityDrill>
+                    .Instance
+            );
+        }
+
+        public Task<DrillReport> RunAsync(Guid run) =>
+            _drill.RunAsync(new DrillRequest(run), _client, default);
+
+        public void Dispose()
+        {
+            _drill.Dispose();
+            _provider.Dispose();
+            _client.Dispose();
+        }
     }
 
     private sealed class DrillContext(DbContextOptions<DrillContext> options)
