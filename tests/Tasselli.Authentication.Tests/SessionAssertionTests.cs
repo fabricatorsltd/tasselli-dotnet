@@ -3,6 +3,8 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -217,6 +219,7 @@ public sealed partial class SessionHttpTests
     [InlineData("p384")]
     [InlineData("public")]
     [InlineData("kid")]
+    [InlineData("long")]
     [InlineData("duplicate")]
     [InlineData("count")]
     public async Task InvalidKeysFailStart(string failure)
@@ -230,6 +233,13 @@ public sealed partial class SessionHttpTests
             "p384" => [Key("k1", p384)],
             "public" => [new("k1", p256.ExportSubjectPublicKeyInfoPem())],
             "kid" => [Key("k 1", p256)],
+            "long" =>
+            [
+                new(
+                    "k1",
+                    p256.ExportPkcs8PrivateKeyPem() + new string('\n', 8192)
+                ),
+            ],
             "duplicate" => [Key("k1", p256), Key("k1", p256)],
             _ =>
             [
@@ -454,6 +464,189 @@ public sealed partial class SessionHttpTests
         );
     }
 
+    [Fact]
+    public async Task MapTasselliSessionContextNamesItsMissingDependency()
+    {
+        Assert.Contains(
+            "AddTasselliIdentity before MapTasselliSessionContext",
+            await SessionContextMapErrorAsync(_ => { })
+        );
+        Assert.Contains(
+            "AddTasselliSessionAssertions before MapTasselliSessionContext",
+            await SessionContextMapErrorAsync(services =>
+                services.AddTasselliIdentity(_ => { }, passwords: false)
+            )
+        );
+    }
+
+    // A host that registers its own IOptions instance skips the options
+    // validators; the signer still refuses the keys.
+    [Fact]
+    public async Task TheSignerRefusesKeysThatBypassedTheOptionsValidators()
+    {
+        await using var host = new HttpFixture();
+        using var p256 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        ImmutableArray<SessionAssertionKey> keys =
+        [
+            .. Enumerable.Range(0, 5).Select(index => Key("k" + index, p256)),
+        ];
+
+        OptionsValidationException error =
+            await Assert.ThrowsAsync<OptionsValidationException>(() =>
+                StartAssertionsAsync(host, [Key("k1", p256)], more: services =>
+                    services.AddSingleton(
+                        Options.Create(
+                            new SessionAssertionOptions { Keys = keys }
+                        )
+                    )
+                )
+            );
+        Assert.Equal("Invalid session assertion keys.", error.Message);
+    }
+
+    [Theory]
+    [InlineData(SessionProfile.Browser)]
+    [InlineData(SessionProfile.Native)]
+    public async Task AFailingContextCheckSkipsTheAssertionAndKeepsTheSelection(
+        SessionProfile profile
+    )
+    {
+        await using var host = new HttpFixture();
+        using var signing = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        AssertionClaims claims = await StartAssertionsAsync(
+            host,
+            [Key("k1", signing)]
+        );
+        Caller caller = await Caller.LoginAsync(host, profile);
+        using (
+            HttpResponseMessage selected = await caller.SendAsync(
+                Identity + "/session-context",
+                new { contextId = "team-a" }
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.OK, selected.StatusCode);
+        }
+
+        claims.CheckThrows = true;
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Null(Context(caller, await caller.RefreshAsync()));
+
+        claims.CheckThrows = false;
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(
+            "team-a",
+            Part(Context(caller, await caller.RefreshAsync()), 1)
+                .GetProperty("ctx")
+                .GetString()
+        );
+    }
+
+    [Fact]
+    public async Task WithoutKeysNoAssertionIsIssuedAndNoClaimsAreRead()
+    {
+        await using var host = new HttpFixture();
+        AssertionClaims claims = await StartAssertionsAsync(host, []);
+
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        Assert.Equal(
+            JsonValueKind.Null,
+            caller.Login.GetProperty("context").ValueKind
+        );
+        Assert.Empty(claims.Requests);
+    }
+
+    [Fact]
+    public async Task WithoutAClaimsSourceTheAssertionCarriesNoProductClaims()
+    {
+        await using var host = new HttpFixture();
+        using var signing = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        await StartIdentityAsync(
+            host,
+            Admitted(host),
+            more: services =>
+                services.AddTasselliSessionAssertions(options =>
+                    options.Keys = [Key("k1", signing)]
+                ),
+            map: app => app.MapTasselliSessionContext()
+        );
+
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        JsonElement payload = Part(Context(caller), 1);
+        Assert.Equal("primary", payload.GetProperty("asr").GetString());
+        Assert.False(payload.TryGetProperty("prd", out _));
+    }
+
+    [Fact]
+    public async Task ARestrictedSessionAssertionCarriesTheRestriction()
+    {
+        await using var host = new HttpFixture();
+        using var signing = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        IdentityFactsSource facts = Admitted(host);
+        facts.Principals[host.State.Base.Subject] = new(
+            host.State.Base.Subject,
+            []
+        )
+        {
+            Restriction = EnrollmentOnly,
+        };
+        await StartAssertionsAsync(host, [Key("k1", signing)], facts: facts);
+
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        Assert.Equal(
+            "enrollmentOnly",
+            Part(Context(caller), 1).GetProperty("rst").GetString()
+        );
+        Assert.Equal(
+            "enrollmentOnly",
+            (await ValueAsync(await caller.SendAsync(Identity + "/session")))
+                .GetProperty("rst")
+                .GetString()
+        );
+    }
+
+    // A store that does not report the token expiry: the introspection
+    // expiry is now plus AccessLifetime, never past the absolute expiry.
+    [Fact]
+    public async Task AnUnknownTokenExpiryIsCappedAtTheAbsoluteExpiry()
+    {
+        await using var host = new HttpFixture();
+        using var signing = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        await StartAssertionsAsync(host, [Key("k1", signing)], more: services =>
+        {
+            services.AddSingleton<IInteractiveSessionStore>(
+                new TokenlessStore(host.State.Base.Store)
+            );
+            services.Configure<InteractiveSessionOptions>(options =>
+            {
+                options.RefreshLifetime = TimeSpan.FromMinutes(6);
+                options.AbsoluteLifetime = TimeSpan.FromMinutes(6);
+            });
+        });
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        DateTimeOffset absolute = caller
+            .Login.GetProperty("session")
+            .GetProperty("absoluteExpiresAt")
+            .GetDateTimeOffset();
+
+        Assert.Equal(
+            host.State.Base.Clock.GetUtcNow().AddMinutes(5),
+            (await ValueAsync(await caller.SendAsync(Identity + "/session")))
+                .GetProperty("expiresAt")
+                .GetDateTimeOffset()
+        );
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(
+            absolute,
+            (await ValueAsync(await caller.SendAsync(Identity + "/session")))
+                .GetProperty("expiresAt")
+                .GetDateTimeOffset()
+        );
+    }
+
     // 9.8: without the registration the session routes answer the 0.25
     // bytes. Bodies are compared as their exact JSON text, and Set-Cookie
     // headers as written, with only the random tokens, ids and instants
@@ -660,23 +853,41 @@ public sealed partial class SessionHttpTests
 
     private static async Task<AssertionClaims> StartAssertionsAsync(
         HttpFixture host,
-        ImmutableArray<SessionAssertionKey> keys
+        ImmutableArray<SessionAssertionKey> keys,
+        IdentityFactsSource? facts = null,
+        Action<IServiceCollection>? more = null
     )
     {
         var claims = new AssertionClaims();
         await StartIdentityAsync(
             host,
-            Admitted(host),
+            facts ?? Admitted(host),
             more: services =>
             {
                 services.AddSingleton<ISessionClaimsSource>(claims);
                 services.AddTasselliSessionAssertions(options =>
                     options.Keys = keys
                 );
+                more?.Invoke(services);
             },
             map: app => app.MapTasselliSessionContext()
         );
         return claims;
+    }
+
+    private static async Task<string> SessionContextMapErrorAsync(
+        Action<IServiceCollection> services
+    )
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        services(builder.Services);
+        await using WebApplication app = builder.Build();
+        return Assert
+            .Throws<InvalidOperationException>(() =>
+                app.MapTasselliSessionContext()
+            )
+            .Message;
     }
 
     // A login through /auth/session/{profile}/login and the assertion it
@@ -816,6 +1027,8 @@ public sealed partial class SessionHttpTests
 
         public bool Undefined { get; set; }
 
+        public bool CheckThrows { get; set; }
+
         public HashSet<string> Allowed { get; } = ["team-a"];
 
         public List<SessionClaimsRequest> Requests { get; } = [];
@@ -849,8 +1062,89 @@ public sealed partial class SessionHttpTests
             CancellationToken cancellationToken
         )
         {
+            if (CheckThrows)
+            {
+                throw new InvalidOperationException(
+                    "Context check unavailable."
+                );
+            }
             Checks.Add(contextId);
             return Task.FromResult(Allowed.Contains(contextId));
         }
+    }
+
+    // Reads the session without the token expiry, as a store that does not
+    // know it may.
+    private sealed class TokenlessStore(IInteractiveSessionStore inner)
+        : IInteractiveSessionStore
+    {
+        public Task InvalidateSubjectAsync(
+            AuthenticationSubject subject,
+            Guid eventId,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) =>
+            inner.InvalidateSubjectAsync(
+                subject,
+                eventId,
+                now,
+                cancellationToken
+            );
+
+        public Task<SessionGrant> StartSessionAsync(
+            SessionStart request,
+            CancellationToken cancellationToken
+        ) => inner.StartSessionAsync(request, cancellationToken);
+
+        public Task<SessionGrant?> RefreshSessionAsync(
+            SessionRefresh request,
+            CancellationToken cancellationToken
+        ) => inner.RefreshSessionAsync(request, cancellationToken);
+
+        public async Task<SessionState?> ReadSessionAsync(
+            string tokenHash,
+            bool refresh,
+            string applicationId,
+            SessionClient client,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        )
+        {
+            SessionState? session = await inner.ReadSessionAsync(
+                tokenHash,
+                refresh,
+                applicationId,
+                client,
+                now,
+                cancellationToken
+            );
+            return refresh || session is null
+                ? session
+                : session with
+                {
+                    TokenExpiresAt = null,
+                };
+        }
+
+        public Task RevokeSessionAsync(
+            SessionState initiator,
+            Guid targetSessionId,
+            DateTimeOffset now,
+            bool all,
+            CancellationToken cancellationToken
+        ) =>
+            inner.RevokeSessionAsync(
+                initiator,
+                targetSessionId,
+                now,
+                all,
+                cancellationToken
+            );
+
+        public Task<int> PruneSessionsAsync(
+            DateTimeOffset now,
+            int batchSize,
+            CancellationToken cancellationToken
+        ) => inner.PruneSessionsAsync(now, batchSize, cancellationToken);
     }
 }
