@@ -978,6 +978,571 @@ public sealed class DecoyProvisioningTests
         );
     }
 
+    [Fact]
+    public async Task AnUnknownCredentialKindIsRefusedBeforeTheLabel()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+
+        ArgumentOutOfRangeException kind =
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+                host.Provisioner.IssueCredentialAsync(
+                    Placement,
+                    (CredentialKind)99,
+                    "",
+                    default
+                )
+            );
+        ArgumentException label = await Assert.ThrowsAsync<ArgumentException>(
+            () =>
+                host.Provisioner.IssueCredentialAsync(
+                    Placement,
+                    CredentialKind.PersonalAccessToken,
+                    "",
+                    default
+                )
+        );
+
+        Assert.Equal("kind", kind.ParamName);
+        Assert.Equal("label", label.ParamName);
+        Assert.Empty(host.Catalog.Snapshot.Entries);
+    }
+
+    [Fact]
+    public async Task AnUnknownDomainModeIsRefused()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        host.Persona.Mode = (DecoyDomainMode)99;
+
+        InvalidOperationException refused =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+            );
+
+        Assert.Equal(
+            "IDecoyPersonaSource.ModeFor returned an unknown domain mode.",
+            refused.Message
+        );
+        Assert.Empty(host.Catalog.Snapshot.Entries);
+    }
+
+    [Fact]
+    public async Task ValuesThatKeepCollidingAreRefused()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync(
+            more: services =>
+                services.AddSingleton<IUserIdGenerator>(new FixedUserIds())
+        );
+
+        InvalidOperationException refused =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.Provisioner.EnsureAccountsAsync(Placement, 2, default)
+            );
+
+        Assert.StartsWith(
+            "The decoy values kept colliding with existing decoys",
+            refused.Message
+        );
+        Assert.Empty(host.Catalog.Snapshot.Entries);
+    }
+
+    [Fact]
+    public async Task ARepeatedRekeyCopiesNoEntryTwice()
+    {
+        await using DecoyHost old = await DecoyHost.StartAsync();
+        await old.Provisioner.IssueCredentialAsync(
+            Placement,
+            CredentialKind.PersonalAccessToken,
+            "backup archive",
+            default
+        );
+        await using DecoyHost rotated = await DecoyHost.StartAsync(
+            options =>
+            {
+                options.Key = DetectionTestTime.Key(90);
+                options.RetiredKeys = [DecoyHost.Key];
+            },
+            shared: old
+        );
+        rotated.Clock.Advance(rotated.Options.RefreshInterval);
+
+        await rotated.Provisioner.RekeyAsync(default);
+        await rotated.Provisioner.RekeyAsync(default);
+
+        Assert.Equal(
+            1,
+            rotated.Catalog.Snapshot.Shards.Sum(shard => shard.Entries.Length)
+        );
+    }
+
+    [Fact]
+    public async Task ARekeyRacedByANodeOnTheOldKeyRefusesToFinish()
+    {
+        var racing = new RacingStore();
+        await using DecoyHost old = await DecoyHost.StartAsync();
+        await using DecoyHost rotated = await DecoyHost.StartAsync(
+            options =>
+            {
+                options.Key = DetectionTestTime.Key(90);
+                options.RetiredKeys = [DecoyHost.Key];
+            },
+            more: racing.Register,
+            shared: old
+        );
+        await using DecoyHost lagging = await DecoyHost.StartAsync(
+            options => options.RetiredKeys = [DetectionTestTime.Key(90)],
+            shared: old
+        );
+        rotated.Clock.Advance(rotated.Options.RefreshInterval);
+        // A node still writing under the old key after each rekey write.
+        int written = 0;
+        Func<Task>? lag = null;
+        lag = async () =>
+        {
+            racing.AfterNextUpdate = lag;
+            await lagging.Provisioner.IssueCredentialAsync(
+                "lag-" + written++,
+                CredentialKind.PersonalAccessToken,
+                "lagging node",
+                default
+            );
+        };
+        racing.AfterNextUpdate = lag;
+
+        InvalidOperationException refused =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                rotated.Provisioner.RekeyAsync(default)
+            );
+
+        Assert.StartsWith(DetectionErrors.RegistryConflict, refused.Message);
+        Assert.Contains("still under another key", refused.Message);
+    }
+
+    [Fact]
+    public async Task AStoppedRetirementIsResumedOnceAnHourOld()
+    {
+        var racing = new RacingStore();
+        await using DecoyHost host = await DecoyHost.StartAsync(
+            more: racing.Register
+        );
+        DecoyEntry account = await host.CreateAccountAsync(Placement);
+        DateTimeOffset stopped = host.Clock.GetUtcNow();
+        await RewriteShardAsync(host, host.Cipher.ShardOf(Placement), entries =>
+            [
+                .. entries.Select(entry =>
+                    entry with
+                    {
+                        Generation = DecoyGeneration.Retiring,
+                        CreatedAt = stopped,
+                    }
+                ),
+            ]
+        );
+        await host.Catalog.RefreshAsync(default);
+
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await host.Provisioner.RunDueAsync(default);
+        Assert.NotNull(host.Catalog.Snapshot.Find(account.Id));
+
+        host.Clock.Advance(TimeSpan.FromMinutes(10));
+        racing.BeforeNextUpdate = () =>
+            throw new InvalidOperationException("Store down.");
+        await host.Provisioner.RunDueAsync(default);
+        Assert.NotNull(host.Catalog.Snapshot.Find(account.Id));
+        Assert.Single(host.Logs.Entries, entry =>
+            entry.Message
+            == "A decoy retirement could not be resumed (InvalidOperationException)."
+        );
+
+        host.Clock.Advance(TimeSpan.FromMinutes(10));
+        await host.Provisioner.RunDueAsync(default);
+        Assert.Equal(
+            account.UserId,
+            Assert.Single(host.Writer.Deleted).Subject.UserId
+        );
+        Assert.Empty(host.Catalog.Snapshot.Entries);
+    }
+
+    [Fact]
+    public async Task AnAccountFoundWithAPasswordIsNotCheckedAgain()
+    {
+        await using DecoyHost first = await DecoyHost.StartAsync();
+        DecoyEntry account = await first.CreateAccountAsync(Placement);
+        await using DecoyHost second = await DecoyHost.StartAsync(
+            shared: first
+        );
+        second.Clock.Advance(TimeSpan.FromHours(2));
+        await second.Provisioner.RunDueAsync(default);
+        await using (DecoyHostContext context = first.Factory.CreateDbContext())
+        {
+            await context
+                .Set<AuthenticationPasswordRecord>()
+                .ExecuteDeleteAsync();
+        }
+
+        second.Clock.Advance(TimeSpan.FromMinutes(10));
+        await second.Provisioner.RunDueAsync(default);
+
+        Assert.Empty(second.Writer.Deleted);
+        Assert.NotNull(second.Catalog.Snapshot.Find(account.Id));
+    }
+
+    [Fact]
+    public async Task APlanThatCanNoLongerBeMadeIsDropped()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        DecoyEntry planned = Assert.Single(
+            await host.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+        );
+        host.Persona.Mode = DecoyDomainMode.TenantDomain;
+        host.AdvanceTo(
+            planned.CreatedAt
+                + DecoyProvisioner.ClaimTolerance
+                + TimeSpan.FromSeconds(1)
+        );
+
+        await host.Provisioner.RunDueAsync(default);
+
+        Assert.Empty(host.Catalog.Snapshot.Entries);
+        Assert.Single(host.Logs.Entries, entry =>
+            entry.Message
+            == "A decoy could not be provisioned (InvalidOperationException)."
+        );
+    }
+
+    [Fact]
+    public async Task ALateCopyARekeyLeftInAnotherShardIsDroppedWithTheFirst()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        DecoyEntry planned = Assert.Single(
+            await host.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+        );
+        await CopyToAnotherShardAsync(host, planned);
+        host.AdvanceTo(
+            planned.CreatedAt
+                + DecoyProvisioner.ClaimTolerance
+                + TimeSpan.FromSeconds(1)
+        );
+
+        await host.Provisioner.RunDueAsync(default);
+
+        Assert.DoesNotContain(
+            host.Catalog.Snapshot.Shards.SelectMany(shard => shard.Entries),
+            entry => entry.Id == planned.Id
+        );
+        Assert.Single(host.Catalog.Snapshot.Entries);
+    }
+
+    [Fact]
+    public async Task ACopyARekeyLeftInAnotherShardTakesTheSameClaim()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        DecoyEntry planned = Assert.Single(
+            await host.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+        );
+        await CopyToAnotherShardAsync(host, planned);
+        host.AdvanceTo(planned.CreatedAt);
+
+        await host.Provisioner.RunDueAsync(default);
+
+        DecoyEntry[] copies =
+        [
+            .. host
+                .Catalog.Snapshot.Shards.SelectMany(shard => shard.Entries)
+                .Where(entry => entry.Id == planned.Id),
+        ];
+        Assert.Equal(2, copies.Length);
+        Assert.All(copies, entry =>
+            Assert.Equal(DecoyGeneration.Created, entry.Generation)
+        );
+    }
+
+    [Fact]
+    public async Task ARetirementOfCopiesInTwoStatesDeletesTheRowsWhenOneWasRetiring()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        DecoyEntry planned = Assert.Single(
+            await host.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+        );
+        int copy = await CopyToAnotherShardAsync(host, planned);
+        await RewriteShardAsync(
+            host,
+            Math.Min(copy, host.Cipher.ShardOf(Placement)),
+            entries =>
+                [
+                    .. entries.Select(entry =>
+                        entry with
+                        {
+                            Generation = DecoyGeneration.Retiring,
+                        }
+                    ),
+                ]
+        );
+        await host.Catalog.RefreshAsync(default);
+
+        await host.Provisioner.RetireAsync(planned.Id, default);
+
+        Assert.Equal(
+            planned.UserId,
+            Assert.Single(host.Writer.Deleted).Subject.UserId
+        );
+        Assert.Empty(host.Catalog.Snapshot.Entries);
+    }
+
+    [Fact]
+    public async Task ARetirementAnotherNodeFinishedFirstIsIgnored()
+    {
+        var racing = new RacingStore();
+        await using DecoyHost first = await DecoyHost.StartAsync(
+            more: racing.Register
+        );
+        await using DecoyHost second = await DecoyHost.StartAsync(
+            shared: first
+        );
+        DecoyEntry planned = Assert.Single(
+            await first.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+        );
+
+        racing.BeforeNextUpdate = () =>
+            second.Provisioner.RetireAsync(planned.Id, default);
+        await first.Provisioner.RetireAsync(planned.Id, default);
+
+        await first.Catalog.RefreshAsync(default);
+        Assert.Empty(first.Catalog.Snapshot.Entries);
+    }
+
+    [Fact]
+    public async Task ALatePlanAnotherNodeRetiredMeanwhileIsSkipped()
+    {
+        var racing = new RacingStore();
+        await using DecoyHost first = await DecoyHost.StartAsync(
+            more: racing.Register
+        );
+        await using DecoyHost second = await DecoyHost.StartAsync(
+            shared: first
+        );
+        ImmutableArray<DecoyEntry> planned =
+            await first.Provisioner.EnsureAccountsAsync(Placement, 2, default);
+        first.AdvanceTo(
+            planned.Max(entry => entry.CreatedAt)
+                + DecoyProvisioner.ClaimTolerance
+                + TimeSpan.FromSeconds(1)
+        );
+        DecoyEntry later = planned.MaxBy(entry => entry.Id)!;
+
+        // The other node retires the later plan right after this node
+        // replans the earlier one.
+        racing.AfterNextUpdate = () =>
+            second.Provisioner.RetireAsync(later.Id, default);
+        await first.Provisioner.RunDueAsync(default);
+
+        Assert.DoesNotContain(first.Logs.Entries, entry =>
+            entry.Message.StartsWith(
+                "A decoy could not be provisioned",
+                StringComparison.Ordinal
+            )
+        );
+        DecoyEntry next = Assert.Single(first.Catalog.Snapshot.Entries);
+        Assert.DoesNotContain(planned, entry => entry.Id == next.Id);
+    }
+
+    [Fact]
+    public async Task ADueCredentialAnotherNodeRetiredMeanwhileIsSkipped()
+    {
+        var racing = new RacingStore();
+        await using DecoyHost first = await DecoyHost.StartAsync(
+            more: racing.Register
+        );
+        await using DecoyHost second = await DecoyHost.StartAsync(
+            shared: first
+        );
+        PlantedCredential one = await first.Provisioner.IssueCredentialAsync(
+            Placement,
+            CredentialKind.PersonalAccessToken,
+            "one",
+            default
+        );
+        PlantedCredential two = await first.Provisioner.IssueCredentialAsync(
+            Placement,
+            CredentialKind.PersonalAccessToken,
+            "two",
+            default
+        );
+        first.Clock.Advance(first.Options.RefreshInterval);
+        Guid earlier = one.EntryId < two.EntryId ? one.EntryId : two.EntryId;
+        Guid later = one.EntryId < two.EntryId ? two.EntryId : one.EntryId;
+
+        // The other node retires the later credential right after this node
+        // claims the earlier one.
+        racing.AfterNextUpdate = () =>
+            second.Provisioner.RetireAsync(later, default);
+        await first.Provisioner.RunDueAsync(default);
+
+        Assert.DoesNotContain(first.Logs.Entries, entry =>
+            entry.Message.StartsWith(
+                "A decoy could not be provisioned",
+                StringComparison.Ordinal
+            )
+        );
+        Assert.Single(first.Writer.Credentials);
+        Assert.Equal(earlier, Assert.Single(first.Catalog.Snapshot.Entries).Id);
+    }
+
+    [Fact]
+    public async Task AFailedCredentialRowDetachesTheCredential()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        host.Writer.FailCreate = true;
+        PlantedCredential planted = await host.Provisioner.IssueCredentialAsync(
+            Placement,
+            CredentialKind.PersonalAccessToken,
+            "deploy key",
+            default
+        );
+
+        await host.RunAllDueAsync();
+
+        DecoyEntry entry = host.Catalog.Snapshot.Find(planted.EntryId)!;
+        Assert.Equal(DecoyGeneration.Detached, entry.Generation);
+        Assert.Equal(
+            ["delete credential " + entry.CredentialSelector],
+            host.Log
+        );
+        Assert.Single(host.Logs.Entries, logged =>
+            logged.Message
+            == "A decoy could not be provisioned (InvalidOperationException)."
+        );
+        await host.Provisioner.RetireAsync(planted.EntryId, default);
+        Assert.Empty(host.Catalog.Snapshot.Entries);
+    }
+
+    [Fact]
+    public async Task AWriterGivesUpOnAShardThatKeepsChanging()
+    {
+        var racing = new RacingStore();
+        await using DecoyHost host = await DecoyHost.StartAsync(
+            more: racing.Register
+        );
+        int shardId = host.Cipher.ShardOf(Placement);
+        // Another writer changes the shard before every swap.
+        Func<Task>? change = null;
+        change = () =>
+        {
+            racing.BeforeNextUpdate = change;
+            return RewriteShardAsync(host, shardId, entries => entries);
+        };
+        racing.BeforeNextUpdate = change;
+
+        InvalidOperationException refused =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.Provisioner.IssueCredentialAsync(
+                    Placement,
+                    CredentialKind.PersonalAccessToken,
+                    "contended",
+                    default
+                )
+            );
+
+        Assert.StartsWith(DetectionErrors.RegistryConflict, refused.Message);
+        Assert.Contains("kept changing", refused.Message);
+    }
+
+    [Fact]
+    public async Task AnExportRefusesAShardRolledBackBelowItsSnapshot()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        DecoyRegistryShardRecord before = await host.ShardAsync(
+            host.Cipher.ShardOf(Placement)
+        );
+        await host.Provisioner.IssueCredentialAsync(
+            Placement,
+            CredentialKind.PersonalAccessToken,
+            "first",
+            default
+        );
+        await host.RestoreAsync(before);
+        using var output = new MemoryStream();
+
+        InvalidOperationException refused =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.Provisioner.ExportRegistryAsync(output, default)
+            );
+
+        Assert.StartsWith(DetectionErrors.RegistryConflict, refused.Message);
+        Assert.Equal(0, output.Length);
+    }
+
+    [Fact]
+    public async Task ACancelledCallerSeesItsCancellationAfterTheWrite()
+    {
+        var racing = new RacingStore();
+        await using DecoyHost host = await DecoyHost.StartAsync(
+            more: racing.Register
+        );
+        using var stop = new CancellationTokenSource();
+        racing.AfterNextUpdate = stop.CancelAsync;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            host.Provisioner.IssueCredentialAsync(
+                Placement,
+                CredentialKind.PersonalAccessToken,
+                "cancelled",
+                stop.Token
+            )
+        );
+
+        await host.Catalog.RefreshAsync(default);
+        Assert.Single(host.Catalog.Snapshot.Entries);
+    }
+
+    // Puts a copy of the entry into the next shard, as a rekey stopped
+    // between its copy and its removal leaves it; returns that shard.
+    private static async Task<int> CopyToAnotherShardAsync(
+        DecoyHost host,
+        DecoyEntry entry
+    )
+    {
+        int shardId =
+            (host.Cipher.ShardOf(entry.PlacementKey) + 1)
+            % DecoyRegistryCipher.ShardCount;
+        await RewriteShardAsync(host, shardId, entries => entries.Add(entry));
+        await host.Catalog.RefreshAsync(default);
+        return shardId;
+    }
+
+    // Writes a shard row directly at the next version, as another node
+    // would.
+    private static async Task RewriteShardAsync(
+        DecoyHost host,
+        int shardId,
+        Func<ImmutableArray<DecoyEntry>, ImmutableArray<DecoyEntry>> change
+    )
+    {
+        DecoyRegistryShardRecord row = await host.ShardAsync(shardId);
+        ImmutableArray<DecoyEntry> entries = RegistryPlaintext.Decode(
+            host.Cipher.Decrypt(shardId, row.KeyId, row.Version, row.Ciphertext)
+        );
+        long version = row.Version + 1;
+        await host.RestoreAsync(
+            new DecoyRegistryShardRecord
+            {
+                ShardId = shardId,
+                KeyId = row.KeyId,
+                Ciphertext = host.Cipher.Encrypt(
+                    shardId,
+                    row.KeyId,
+                    version,
+                    RegistryPlaintext.Encode(change(entries))
+                ),
+                Version = version,
+            }
+        );
+    }
+
+    private sealed class FixedUserIds : IUserIdGenerator
+    {
+        public Guid New(DateTimeOffset createdAt) => TestUserIds.Of("decoy");
+    }
+
     // The real store, with a hook that runs once before the next CAS, so a
     // test can let another node write in between.
     private sealed class RacingStore : IDecoyRegistryStore
@@ -1599,6 +2164,10 @@ internal sealed class RecordingDecoyWriter(List<string> log, TimeProvider clock)
         CancellationToken cancellationToken
     )
     {
+        if (FailCreate)
+        {
+            throw new InvalidOperationException("Product write failed.");
+        }
         // As a product writer does: its own audience, scopes and the
         // owner's current version.
         Credentials.Enqueue(
