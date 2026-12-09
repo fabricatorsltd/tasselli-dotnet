@@ -188,6 +188,105 @@ public sealed class PasswordComplianceTests
     }
 
     [Fact]
+    public async Task ACancellationOutsideTheRequestFailsTheReCheckOpen()
+    {
+        long failures = 0;
+        using System.Diagnostics.Metrics.MeterListener listener =
+            PostLoginHookTests.Listen(
+                "tasselli.password_login.recheck_failures",
+                value => Interlocked.Add(ref failures, value)
+            );
+        var policy = new MutablePolicy
+        {
+            Enforcement = PasswordPolicyEnforcement.RequireChangeAtLogin,
+        };
+        await using PasswordFixture f = await FixtureAsync(
+            policy,
+            more: services =>
+                services.AddSingleton<IPasswordCandidateCheck>(
+                    new CancelingCheck()
+                )
+        );
+        await SeedShortAsync(f);
+
+        (SessionGrant grant, _) = await LoginAsync(f);
+
+        Assert.Null(grant.Session.Restriction);
+        Assert.Equal(1, Interlocked.Read(ref failures));
+    }
+
+    [Fact]
+    public async Task AMarkerWriteThatThrowsACancellationIsCountedAndTheLoginCompletes()
+    {
+        long failures = 0;
+        using System.Diagnostics.Metrics.MeterListener listener =
+            PostLoginHookTests.Listen(
+                "tasselli.password_login.recheck_failures",
+                value => Interlocked.Add(ref failures, value)
+            );
+        var policy = new MutablePolicy
+        {
+            MinimumLength = 30,
+            Enforcement = PasswordPolicyEnforcement.RequireChangeAtLogin,
+        };
+        await using PasswordFixture f = await FixtureAsync(
+            policy,
+            more: FailingMarkers(() => throw new OperationCanceledException())
+        );
+        await SeedShortAsync(f);
+
+        (SessionGrant grant, _) = await LoginAsync(f);
+
+        Assert.Null(grant.Session.Restriction);
+        Assert.Equal(1, Interlocked.Read(ref failures));
+    }
+
+    [Fact]
+    public async Task AMarkerWriteFailingAfterTheRequestWasCanceledIsStillCounted()
+    {
+        long failures = 0;
+        using System.Diagnostics.Metrics.MeterListener listener =
+            PostLoginHookTests.Listen(
+                "tasselli.password_login.recheck_failures",
+                value => Interlocked.Add(ref failures, value)
+            );
+        var policy = new MutablePolicy
+        {
+            MinimumLength = 30,
+            Enforcement = PasswordPolicyEnforcement.RequireChangeAtLogin,
+        };
+        using var cancel = new CancellationTokenSource();
+        await using PasswordFixture f = await FixtureAsync(
+            policy,
+            more: FailingMarkers(() =>
+            {
+                cancel.Cancel();
+                throw new InvalidOperationException("marker store unavailable");
+            })
+        );
+        await SeedShortAsync(f);
+        using IServiceScope scope = f.NewScope();
+
+        // What the login does with the canceled request afterwards is not
+        // pinned; only that the marker failure itself was absorbed.
+        Exception? error = await Record.ExceptionAsync(() =>
+            scope
+                .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+                .VerifyLoginAsync(
+                    new(
+                        "alice@example.com",
+                        PasswordFixture.Password,
+                        PasswordFixture.NewClient()
+                    ),
+                    cancel.Token
+                )
+        );
+
+        Assert.True(error is null or OperationCanceledException, $"{error}");
+        Assert.Equal(1, Interlocked.Read(ref failures));
+    }
+
+    [Fact]
     public async Task AnEnrollmentDoesNotLiftWhileThePasswordChangeIsPending()
     {
         var policy = new MutablePolicy
@@ -588,6 +687,69 @@ public sealed class PasswordComplianceTests
             IdentityPolicyContext context,
             CancellationToken cancellationToken
         ) => throw new InvalidOperationException("blocklist unavailable");
+    }
+
+    // Throws a cancellation while the request token is not canceled.
+    private sealed class CancelingCheck : IPasswordCandidateCheck
+    {
+        public ValueTask<bool> IsAcceptableAsync(
+            string candidate,
+            IdentityPolicyContext context,
+            CancellationToken cancellationToken
+        ) => throw new OperationCanceledException();
+    }
+
+    private static Action<IServiceCollection> FailingMarkers(Action fail) =>
+        services =>
+            services.AddScoped<IPasswordCredentialStore>(
+                provider => new FailingMarkerPasswords(
+                    provider.GetRequiredService<IStrongAuthenticationStore>()
+                        as IPasswordCredentialStore
+                        ?? throw new InvalidOperationException(),
+                    fail
+                )
+            );
+
+    // The store of the fixture, with a compliance marker write that fails.
+    private sealed class FailingMarkerPasswords(
+        IPasswordCredentialStore inner,
+        Action fail
+    ) : IPasswordCredentialStore
+    {
+        public Task<PasswordCredential?> ReadAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) => inner.ReadAsync(subject, cancellationToken);
+
+        public Task<PasswordWriteStatus> WriteAsync(
+            PasswordWrite write,
+            CancellationToken cancellationToken
+        ) => inner.WriteAsync(write, cancellationToken);
+
+        public Task RecordRejectionAsync(
+            string authority,
+            AuthenticationSubject? subject,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) =>
+            inner.RecordRejectionAsync(
+                authority,
+                subject,
+                now,
+                cancellationToken
+            );
+
+        public Task<bool> MarkComplianceAsync(
+            AuthenticationSubject subject,
+            long expectedCredentialVersion,
+            bool compliant,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        )
+        {
+            fail();
+            return Task.FromResult(false);
+        }
     }
 
     // A third-party store written against 0.25: no compliance marker.
