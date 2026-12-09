@@ -492,30 +492,7 @@ public sealed class AuditChainVerifier
         // A range starting after 1 trusts a signed checkpoint at from - 1, or
         // else the first seal's PreviousHash. A retired chain starts from the
         // origin's signed ThroughChainHash, which the checkpoint at its
-        // sequence must equal.
-        if (
-            origin is not null
-            && from == origin.ThroughSequence + 1
-            && signed.TryGetValue(
-                origin.ThroughSequence,
-                out List<AuditCheckpoint>? atOrigin
-            )
-            && atOrigin.Any(item => item.ChainHash != origin.ThroughChainHash)
-            && !issues.Contains(
-                new(
-                    AuditVerificationIssueKind.RetirementInvalid,
-                    origin.ThroughSequence
-                )
-            )
-        )
-        {
-            issues.Add(
-                new(
-                    AuditVerificationIssueKind.RetirementInvalid,
-                    origin.ThroughSequence
-                )
-            );
-        }
+        // sequence must equal (OriginHolds checks every one).
         string? strict =
             from == 1 ? AuditHashes.Genesis(chainId)
             : origin is not null && from == origin.ThroughSequence + 1

@@ -183,7 +183,6 @@ internal static class RegistryEscrow
         if (
             lines.Length < 4
             || lines[0] != Version
-            || !lines[^1].StartsWith(MacPrefix, StringComparison.Ordinal)
             || (lines.Length - 2) % 2 != 0
         )
         {

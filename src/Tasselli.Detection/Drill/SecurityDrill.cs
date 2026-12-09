@@ -394,21 +394,8 @@ internal sealed class SecurityDrill(
         {
             return "password reset is not registered";
         }
-        try
-        {
-            await resets.RequestAsync(
-                c.Set!.Account.Login!,
-                c.Partition,
-                null,
-                ct
-            );
-            return null;
-        }
-        catch (StrongAuthenticationException error)
-            when (error.Code == "Authentication.MethodUnavailable")
-        {
-            return "password reset is not enabled on this host";
-        }
+        await resets.RequestAsync(c.Set!.Account.Login!, c.Partition, null, ct);
+        return null;
     }
 
     private async Task<string?> StaffResetAsync(Context c, CancellationToken ct)
@@ -417,22 +404,14 @@ internal sealed class SecurityDrill(
         {
             return "password reset is not registered";
         }
-        try
-        {
-            await resets.IssueForSubjectAsync(
-                c.Subject,
-                StaffActorKey,
-                false,
-                null,
-                ct
-            );
-            return null;
-        }
-        catch (StrongAuthenticationException error)
-            when (error.Code == "Authentication.MethodUnavailable")
-        {
-            return "password reset is not enabled on this host";
-        }
+        await resets.IssueForSubjectAsync(
+            c.Subject,
+            StaffActorKey,
+            false,
+            null,
+            ct
+        );
+        return null;
     }
 
     private async Task<string?> ImpersonationAsync(
