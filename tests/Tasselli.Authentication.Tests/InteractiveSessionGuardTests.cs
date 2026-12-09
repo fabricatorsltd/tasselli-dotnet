@@ -1,0 +1,722 @@
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Kernel.Common;
+
+namespace Tasselli.Integrations.Tests;
+
+// The guards of InteractiveSessionService that run before the store or the
+// principal source is asked, and the refusals a later read adds.
+public sealed class InteractiveSessionGuardTests
+{
+    [Fact]
+    public async Task AnInvalidClientOrTokenIsRefusedBeforeTheStoreIsRead()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant grant = await f.LoginAsync();
+        var store = new GuardStore(f.Base.Store);
+        var sessions = new InteractiveSessionService(
+            store,
+            f.Principals,
+            Options(),
+            f.Base.Clock
+        );
+        SessionClient client = f.Client(grant) with
+        {
+            Profile = (SessionProfile)99,
+        };
+
+        await InvalidSessionAsync(() =>
+            sessions.RefreshAsync(
+                grant.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                client
+            )
+        );
+        await InvalidSessionAsync(() =>
+            sessions.AuthenticateAsync(grant.AccessToken, client)
+        );
+        await InvalidSessionAsync(() =>
+            sessions.LogoutAsync(grant.RefreshToken, client)
+        );
+        await InvalidSessionAsync(() =>
+            sessions.AuthenticateStoredAsync(
+                grant.AccessToken,
+                client,
+                CancellationToken.None
+            )
+        );
+        await InvalidSessionAsync(() =>
+            sessions.LogoutAsync("malformed", f.Client(grant))
+        );
+
+        Assert.Equal(0, store.Reads);
+    }
+
+    [Fact]
+    public async Task ASubjectOfAnotherAuthorityIsRefusedBeforeTheSourceIsAsked()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant grant = await f.LoginAsync();
+        var principals = new DelegatePrincipals(subject =>
+            new(subject, ["member"], f.Principals.Policy)
+        );
+        var sessions = new InteractiveSessionService(
+            f.Base.Store,
+            principals,
+            Options("other"),
+            f.Base.Clock
+        );
+
+        await InvalidSessionAsync(() =>
+            sessions.AuthenticateAsync(grant.AccessToken, f.Client(grant))
+        );
+
+        Assert.Empty(principals.Requests);
+    }
+
+    [Fact]
+    public async Task ElevationRefusesAStoredRestrictionTheSourceNoLongerReports()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        f.Principals.Restriction = SessionHttpTests.EnrollmentOnly;
+        SessionGrant grant = await f.LoginAsync();
+        f.Principals.Restriction = null;
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                f.Sessions.ElevateAsync(
+                    grant.AccessToken,
+                    f.Client(grant),
+                    "proof"
+                )
+            );
+
+        Assert.Equal("Authentication.SessionRestricted", error.Code);
+    }
+
+    [Fact]
+    public async Task ElevationWithoutALifetimeIsUnavailableBeforeTheStoreIsAsked()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant grant = await f.LoginAsync();
+        var store = new GuardStore(f.Base.Store);
+        var sessions = new InteractiveSessionService(
+            store,
+            f.Principals,
+            Options(),
+            f.Base.Clock
+        );
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                sessions.ElevateAsync(
+                    grant.AccessToken,
+                    f.Client(grant),
+                    "proof"
+                )
+            );
+
+        Assert.Equal("Authentication.ElevationUnavailable", error.Code);
+        Assert.Equal(0, store.Elevations);
+    }
+
+    [Fact]
+    public async Task SelectingAContextRefusesARestrictedSession()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant grant = await f.LoginAsync();
+        f.Principals.Restriction = SessionHttpTests.EnrollmentOnly;
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                f.Sessions.SelectContextAsync(
+                    grant.AccessToken,
+                    f.Client(grant),
+                    "context-1"
+                )
+            );
+
+        Assert.Equal("Authentication.SessionRestricted", error.Code);
+    }
+
+    [Fact]
+    public async Task LiftingARepairedRestrictionOfAnUnrestrictedSessionAnswersNull()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant grant = await f.LoginAsync();
+
+        Assert.Null(
+            await f.Sessions.LiftRepairedRestrictionAsync(
+                grant.AccessToken,
+                f.Client(grant),
+                CancellationToken.None
+            )
+        );
+    }
+
+    [Fact]
+    public async Task RaisingAfterEnrollmentAnswersNullWhenTheSourceNowRestricts()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant grant = await f.LoginAsync();
+        var store = new GuardStore(f.Base.Store);
+        InteractiveSessionService sessions = RestrictingOnSecondRead(f, store);
+
+        Assert.Null(
+            await sessions.RaiseAfterEnrollmentAsync(
+                grant.AccessToken,
+                f.Client(grant),
+                grant.Session,
+                StrongAuthenticationMethods.Totp,
+                CancellationToken.None
+            )
+        );
+        Assert.Equal(0, store.Raises);
+    }
+
+    [Fact]
+    public void RequirePolicyRejectsAnInvalidPolicyAProofWouldMeet()
+    {
+        DateTimeOffset now = DateTimeOffset.UnixEpoch.AddDays(1);
+        StrongAuthenticationException error =
+            Assert.Throws<StrongAuthenticationException>(() =>
+                SessionRules.RequirePolicy(
+                    Proof(now),
+                    Policy with
+                    {
+                        ElevationLifetime = TimeSpan.FromSeconds(1),
+                    },
+                    now
+                )
+            );
+
+        Assert.Equal("Authentication.InvalidPolicy", error.Code);
+    }
+
+    [Fact]
+    public void RequireLoginPolicyAppliesTheSessionPolicyFirst()
+    {
+        DateTimeOffset now = DateTimeOffset.UnixEpoch.AddDays(1);
+        StrongAuthenticationException error =
+            Assert.Throws<StrongAuthenticationException>(() =>
+                SessionRules.RequireLoginPolicy(
+                    Proof(now.AddHours(-2)),
+                    Policy,
+                    now
+                )
+            );
+
+        Assert.Equal("Authentication.ReauthenticationRequired", error.Code);
+    }
+
+    internal static async Task InvalidSessionAsync(Func<Task> call)
+    {
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(call);
+        Assert.Equal("Authentication.InvalidSession", error.Code);
+    }
+
+    private static readonly SessionPolicy Policy = new(
+        AuthenticationAssurance.Primary,
+        StrongAuthenticationMethods.Primary,
+        TimeSpan.FromHours(1)
+    );
+
+    private static SessionAuthentication Proof(DateTimeOffset at) =>
+        new(
+            new("cloud", TestUserIds.Of("user-1")),
+            StrongAuthenticationMethods.Primary,
+            AuthenticationAssurance.Primary,
+            at,
+            0,
+            0
+        );
+
+    // The first principal read (AuthenticateAsync) is unrestricted, every
+    // later one restricted.
+    private static InteractiveSessionService RestrictingOnSecondRead(
+        SessionFixture f,
+        IInteractiveSessionStore store
+    )
+    {
+        int reads = 0;
+        return new(
+            store,
+            new DelegatePrincipals(subject =>
+                new(subject, ["member"], f.Principals.Policy)
+                {
+                    Restriction =
+                        ++reads > 1 ? SessionHttpTests.EnrollmentOnly : null,
+                }
+            ),
+            Options(),
+            f.Base.Clock
+        );
+    }
+
+    private static IOptions<InteractiveSessionOptions> Options(
+        string authority = "cloud"
+    ) =>
+        Microsoft.Extensions.Options.Options.Create(
+            new InteractiveSessionOptions
+            {
+                Authority = authority,
+                ApplicationId = "test-product",
+            }
+        );
+}
+
+// The service side of impersonation: start guards, refresh re-authorization
+// and the exit from inside the session.
+public sealed partial class ImpersonationTests
+{
+    [Fact]
+    public async Task StartImpersonationChecksTheClientTheActorAndTheInputFirst()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant staff = await f.LoginAsync();
+        var actor = new SessionIdentity(staff.Session, ["staff"]);
+        SessionClient client = f.Client(staff);
+        // Staff is unknown to the fixture source, so a start that went past
+        // the guards would fail reading it.
+        Task<SessionGrant> StartAsync(
+            SessionIdentity identity,
+            string reason,
+            SessionClient caller
+        ) =>
+            f.Sessions.StartImpersonationAsync(
+                identity,
+                Staff,
+                reason,
+                InteractiveSessionService.NewRequestId(),
+                caller,
+                new(TimeSpan.FromHours(1))
+            );
+
+        await InteractiveSessionGuardTests.InvalidSessionAsync(() =>
+            StartAsync(actor, "", client with { Profile = (SessionProfile)99 })
+        );
+        StrongAuthenticationException nested =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                StartAsync(
+                    new(
+                        staff.Session with
+                        {
+                            Actor = new(Staff, Guid.NewGuid()),
+                        },
+                        ["staff"]
+                    ),
+                    "support",
+                    client
+                )
+            );
+        Assert.Equal(ImpersonationRefusedError.DefaultCode, nested.Code);
+        StrongAuthenticationException input =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                StartAsync(actor, "", client)
+            );
+        Assert.Equal("Authentication.InvalidInput", input.Code);
+    }
+
+    [Fact]
+    public async Task StartImpersonationRefusesAGrantTheStoreDidNotBindToTheActor()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant staff = await LoginAsync(f, Staff, 10);
+        InteractiveSessionService sessions = GuardService(
+            f,
+            new GuardStore(f.Base.Store) { DropActor = true },
+            new AnyPrincipals(f.Principals.Policy)
+        );
+
+        await InteractiveSessionGuardTests.InvalidSessionAsync(() =>
+            sessions.StartImpersonationAsync(
+                new(
+                    staff.Session with
+                    {
+                        Authentication = staff.Session.Authentication with
+                        {
+                            Assurance = AuthenticationAssurance.MultiFactor,
+                        },
+                    },
+                    ["staff"]
+                ),
+                f.Base.Subject,
+                "support",
+                InteractiveSessionService.NewRequestId(),
+                f.Client(staff),
+                new(TimeSpan.FromHours(1))
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ExitingFromInsideRevokesOnlyTheImpersonationAndReportsItOnce()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        var ends = new SessionEnds();
+        var sink = new SecurityEventSink();
+        InteractiveSessionService sessions = GuardService(
+            f,
+            f.Base.Store,
+            new AnyPrincipals(f.Principals.Policy),
+            ends: ends,
+            sink: sink
+        );
+        SessionGrant own = await LoginAsync(f, f.Base.Subject, 10);
+        SessionGrant started = await StartedAsync(f);
+
+        await sessions.RevokeAsync(started.AccessToken, f.Client(started));
+
+        Assert.Null(await ReadAsync(f, started));
+        Assert.NotNull(await ReadAsync(f, own));
+        SessionEnd end = Assert.Single(ends.Ends);
+        Assert.Equal(started.Session.Id, end.SessionId);
+        Assert.Equal(SessionEndReasons.Revoked, end.Reason);
+        Assert.Single(sink.Of(SecurityEventKind.ImpersonationEnded));
+    }
+
+    [Fact]
+    public async Task ARefreshAStoreDidNotCapEndsTheImpersonation()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        InteractiveSessionService sessions = GuardService(
+            f,
+            new GuardStore(f.Base.Store) { IgnoreLimit = true },
+            new AnyPrincipals(f.Principals.Policy),
+            new Lifetime(TimeSpan.FromMinutes(30))
+        );
+        SessionGrant started = await StartedAsync(f);
+
+        await InteractiveSessionGuardTests.InvalidSessionAsync(() =>
+            sessions.RefreshAsync(
+                started.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                f.Client(started)
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ARefreshAfterTheStaffStopsResolvingEndsTheImpersonation()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        var sink = new SecurityEventSink();
+        InteractiveSessionService sessions = GuardService(
+            f,
+            f.Base.Store,
+            new DelegatePrincipals(subject =>
+                subject == Staff
+                    ? null
+                    : new(subject, ["member"], f.Principals.Policy)
+            ),
+            new Lifetime(TimeSpan.FromHours(1)),
+            sink: sink
+        );
+        SessionGrant started = await StartedAsync(f);
+
+        await InteractiveSessionGuardTests.InvalidSessionAsync(() =>
+            sessions.RefreshAsync(
+                started.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                f.Client(started)
+            )
+        );
+
+        Assert.Null(await ReadAsync(f, started));
+        Assert.Single(sink.Of(SecurityEventKind.ImpersonationEnded));
+    }
+
+    [Fact]
+    public async Task ARefreshPastTheRenewedGrantEndsTheImpersonation()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        var ends = new SessionEnds();
+        var sink = new SecurityEventSink();
+        InteractiveSessionService sessions = GuardService(
+            f,
+            f.Base.Store,
+            new AnyPrincipals(f.Principals.Policy),
+            new Lifetime(TimeSpan.FromMinutes(1)),
+            ends,
+            sink
+        );
+        SessionGrant started = await StartedAsync(f);
+        f.Base.Clock.Advance(TimeSpan.FromMinutes(2));
+
+        await InteractiveSessionGuardTests.InvalidSessionAsync(() =>
+            sessions.RefreshAsync(
+                started.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                f.Client(started)
+            )
+        );
+
+        Assert.Equal(
+            SessionEndReasons.Impersonation,
+            Assert.Single(ends.Ends).Reason
+        );
+        Assert.Single(sink.Of(SecurityEventKind.ImpersonationEnded));
+    }
+
+    // The staff principal is read only for the actor, so its own policy and
+    // restriction are validated there or nowhere.
+    [Fact]
+    public async Task AnInvalidStaffPolicyOrRestrictionRefusesTheImpersonation()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant started = await StartedAsync(f);
+        foreach (
+            Func<SessionPrincipal, SessionPrincipal> invalid in new Func<
+                SessionPrincipal,
+                SessionPrincipal
+            >[]
+            {
+                staff =>
+                    staff with
+                    {
+                        Policy = staff.Policy with
+                        {
+                            MaximumAuthenticationAge = TimeSpan.Zero,
+                        },
+                    },
+                staff =>
+                    staff with
+                    {
+                        Restriction = new(
+                            SessionRestrictionKind.EnrollmentOnly,
+                            TimeSpan.Zero
+                        ),
+                    },
+            }
+        )
+        {
+            InteractiveSessionService sessions = GuardService(
+                f,
+                f.Base.Store,
+                new DelegatePrincipals(subject =>
+                {
+                    var principal = new SessionPrincipal(
+                        subject,
+                        ["member"],
+                        f.Principals.Policy
+                    );
+                    return subject == Staff ? invalid(principal) : principal;
+                })
+            );
+
+            StrongAuthenticationException error =
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    sessions.AuthenticateAsync(
+                        started.AccessToken,
+                        f.Client(started)
+                    )
+                );
+
+            Assert.Equal("Authentication.InvalidPolicy", error.Code);
+        }
+    }
+
+    // An impersonation of the fixture subject by Staff, through the store.
+    private static async Task<SessionGrant> StartedAsync(SessionFixture f)
+    {
+        SessionGrant staff = await LoginAsync(f, Staff, 10);
+        return await f.Base.Store.StartImpersonationAsync(
+            Start(f, staff.Session, f.NewClient(), NewRequest()),
+            CancellationToken.None
+        );
+    }
+
+    private static InteractiveSessionService GuardService(
+        SessionFixture f,
+        IInteractiveSessionStore store,
+        ISessionPrincipalSource principals,
+        IImpersonationAuthorizer? authorizer = null,
+        SessionEnds? ends = null,
+        SecurityEventSink? sink = null
+    ) =>
+        new(
+            store,
+            principals,
+            Microsoft.Extensions.Options.Options.Create(
+                new InteractiveSessionOptions
+                {
+                    Authority = "cloud",
+                    ApplicationId = "test-product",
+                }
+            ),
+            f.Base.Clock,
+            [],
+            new LoginFlowScope(),
+            sessionEnds: ends is null ? [] : [ends],
+            impersonation: authorizer,
+            observers: sink is null ? [] : [sink]
+        );
+
+    private sealed class Lifetime(TimeSpan lifetime) : IImpersonationAuthorizer
+    {
+        public Task<ImpersonationGrant?> AuthorizeAsync(
+            ImpersonationRequest request,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<ImpersonationGrant?>(new(lifetime));
+    }
+}
+
+internal sealed class DelegatePrincipals(
+    Func<AuthenticationSubject, SessionPrincipal?> resolve
+) : ISessionPrincipalSource
+{
+    public List<AuthenticationSubject> Requests { get; } = [];
+
+    public Task<SessionPrincipal?> ResolveAsync(
+        AuthenticationSubject requested,
+        string applicationId,
+        CancellationToken cancellationToken
+    )
+    {
+        Requests.Add(requested);
+        return Task.FromResult(resolve(requested));
+    }
+}
+
+internal sealed class SessionEnds : ISessionEndChannel
+{
+    public List<SessionEnd> Ends { get; } = [];
+
+    public Task PublishAsync(
+        SessionEnd end,
+        CancellationToken cancellationToken
+    )
+    {
+        Ends.Add(end);
+        return Task.CompletedTask;
+    }
+}
+
+// Forwards to the EF store, counts the calls the guards must prevent and,
+// when asked, answers as a faulty third-party store would.
+internal sealed class GuardStore(IInteractiveSessionStore inner)
+    : IInteractiveSessionStore
+{
+    public int Reads { get; private set; }
+
+    public bool IgnoreLimit { get; init; }
+
+    public bool DropActor { get; init; }
+
+    public int Elevations { get; private set; }
+
+    public int Raises { get; private set; }
+
+    public Task InvalidateSubjectAsync(
+        AuthenticationSubject subject,
+        Guid eventId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) => inner.InvalidateSubjectAsync(subject, eventId, now, cancellationToken);
+
+    public Task<SessionGrant> StartSessionAsync(
+        SessionStart request,
+        CancellationToken cancellationToken
+    ) => inner.StartSessionAsync(request, cancellationToken);
+
+    public Task<SessionGrant?> RefreshSessionAsync(
+        SessionRefresh request,
+        CancellationToken cancellationToken
+    ) =>
+        inner.RefreshSessionAsync(
+            IgnoreLimit ? request with { AbsoluteLimit = null } : request,
+            cancellationToken
+        );
+
+    public Task<SessionState?> ReadSessionAsync(
+        string tokenHash,
+        bool refresh,
+        string applicationId,
+        SessionClient client,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        Reads++;
+        return inner.ReadSessionAsync(
+            tokenHash,
+            refresh,
+            applicationId,
+            client,
+            now,
+            cancellationToken
+        );
+    }
+
+    public Task RevokeSessionAsync(
+        SessionState initiator,
+        Guid targetSessionId,
+        DateTimeOffset now,
+        bool all,
+        CancellationToken cancellationToken
+    ) =>
+        inner.RevokeSessionAsync(
+            initiator,
+            targetSessionId,
+            now,
+            all,
+            cancellationToken
+        );
+
+    public Task<int> PruneSessionsAsync(
+        DateTimeOffset now,
+        int batchSize,
+        CancellationToken cancellationToken
+    ) => inner.PruneSessionsAsync(now, batchSize, cancellationToken);
+
+    public async Task<SessionGrant> StartImpersonationAsync(
+        ImpersonationStart request,
+        CancellationToken cancellationToken
+    )
+    {
+        SessionGrant started = await inner.StartImpersonationAsync(
+            request,
+            cancellationToken
+        );
+        return DropActor
+            ? started with
+            {
+                Session = started.Session with { Actor = null },
+            }
+            : started;
+    }
+
+    public Task<SessionState> ElevateSessionAsync(
+        SessionElevationRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        Elevations++;
+        return inner.ElevateSessionAsync(request, cancellationToken);
+    }
+
+    public Task<SessionGrant?> RaiseSessionAssuranceAsync(
+        SessionAssuranceRaise request,
+        CancellationToken cancellationToken
+    )
+    {
+        Raises++;
+        return inner.RaiseSessionAssuranceAsync(request, cancellationToken);
+    }
+}
