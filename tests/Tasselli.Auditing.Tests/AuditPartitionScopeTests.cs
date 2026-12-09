@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Auditing;
@@ -661,6 +662,284 @@ public sealed class AuditPartitionScopeTests
         Assert.False(await policy.IsEnabledAsync(acme, "sales.order", default));
     }
 
+    [Fact]
+    public async Task ThePolicyAndTheSwitchRefuseAnInvalidPartitionOrPattern()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(
+            false,
+            policy: true
+        );
+        string acme = AuditPartitions.Company(1, "acme");
+        Assert.Equal(
+            AuditErrorCodes.InvalidPartition,
+            (
+                await Assert.ThrowsAsync<AuditException>(async () =>
+                    await host
+                        .Services.GetRequiredService<IAuditCapturePolicy>()
+                        .IsEnabledAsync(null!, "batch", default)
+                )
+            ).Code
+        );
+        IAuditCaptureSwitch captureSwitch =
+            host.Services.GetRequiredService<IAuditCaptureSwitch>();
+        await using AuditTestContext db = host.Create(1);
+        // The partition is checked before the pattern.
+        Assert.Equal(
+            AuditErrorCodes.InvalidPartition,
+            (
+                await Assert.ThrowsAsync<AuditException>(async () =>
+                    await captureSwitch.RecordAsync(
+                        db,
+                        "Not A Partition",
+                        ".bad",
+                        false,
+                        Switched,
+                        default
+                    )
+                )
+            ).Code
+        );
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        using (host.Scope.Begin(authority: "company.settings"))
+        {
+            Assert.Equal(
+                AuditErrorCodes.InvalidValue,
+                (
+                    await Assert.ThrowsAsync<AuditException>(async () =>
+                        await captureSwitch.RecordAsync(
+                            db,
+                            acme,
+                            ".bad",
+                            false,
+                            Switched,
+                            default
+                        )
+                    )
+                ).Code
+            );
+        }
+        Assert.Empty(db.ChangeTracker.Entries());
+    }
+
+    [Fact]
+    public async Task ASwitchForAnotherPartitionNeedsACrossPartitionScope()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(
+            false,
+            policy: true
+        );
+        string acme = AuditPartitions.Company(1, "acme");
+        string other = AuditPartitions.Company(1, "other");
+        IAuditCaptureSwitch captureSwitch =
+            host.Services.GetRequiredService<IAuditCaptureSwitch>();
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        {
+            using (host.Scope.Begin(authority: "company.settings"))
+            using (host.Scope.BeginPartition(acme, "company-member"))
+            {
+                await using AuditTestContext db = host.Create(1);
+                Assert.Equal(
+                    AuditErrorCodes.InvalidPartition,
+                    (
+                        await Assert.ThrowsAsync<AuditException>(async () =>
+                            await captureSwitch.RecordAsync(
+                                db,
+                                other,
+                                "batch",
+                                false,
+                                Switched,
+                                default
+                            )
+                        )
+                    ).Code
+                );
+                Assert.Empty(db.ChangeTracker.Entries());
+            }
+            using (
+                host.Scope.Begin(authority: "audit.cross", crossPartition: true)
+            )
+            using (host.Scope.BeginPartition(acme, "company-member"))
+            {
+                await using AuditTestContext db = host.Create(1);
+                await captureSwitch.RecordAsync(
+                    db,
+                    other,
+                    "batch",
+                    false,
+                    Switched,
+                    default
+                );
+                await db.SaveChangesAsync();
+            }
+        }
+        AuditEntryRecord entry = Assert.Single(await host.EntriesAsync(1));
+        Assert.Equal("Records:" + other, entry.ChainId);
+        Assert.Equal("tasselli.audit-capture", entry.EntityType);
+        Assert.Equal("audit.cross", entry.Authority);
+    }
+
+    [Fact]
+    public async Task AnOffSwitchWhoseHashCannotBeComputedIsIgnored()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(
+            false,
+            policy: true
+        );
+        string acme = AuditPartitions.Company(1, "acme");
+        await SwitchAsync(host, acme, "batch", false);
+        string chainId = "Records:" + acme;
+        await using (AuditTestContext db = host.CreateUnwatched(1))
+        {
+            Assert.Single(
+                (
+                    await ChainAuditCapturePolicy.UsableAsync(
+                        db,
+                        chainId,
+                        long.MaxValue,
+                        false,
+                        default
+                    )
+                ).Usable
+            );
+        }
+        string connection;
+        await using (AuditTestContext db = host.CreateUnwatched(1))
+        {
+            connection = db.Database.GetConnectionString()!;
+        }
+        // A text the canonical writer refuses: the hash throws on read.
+        await using var corrupt = new AuditTestContext(
+            new DbContextOptionsBuilder<AuditTestContext>()
+                .UseSqlite(connection)
+                .AddInterceptors(new UnhashableSwitches())
+                .Options
+        );
+        (
+            List<(string Pattern, bool Enabled, AuditEntryRecord Row)> usable,
+            int ignored
+        ) = await ChainAuditCapturePolicy.UsableAsync(
+            corrupt,
+            chainId,
+            long.MaxValue,
+            false,
+            default
+        );
+        Assert.Empty(usable);
+        Assert.Equal(1, ignored);
+    }
+
+    [Fact]
+    public async Task AReadThatACommittedSwitchOvertookIsNotCached()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(
+            false,
+            policy: true
+        );
+        string acme = AuditPartitions.Company(1, "acme");
+        var cache = new AuditCaptureCache();
+        long generation = cache.Generation(acme);
+        await using (AuditTestContext db = host.Create(1))
+        {
+            cache.Track(db, acme);
+        }
+        var switches = new Dictionary<string, bool>(StringComparer.Ordinal)
+        {
+            ["batch"] = true,
+        };
+        cache.Store(acme, generation, switches, long.MaxValue);
+        Assert.Null(cache.Find(acme, 0));
+        cache.Store(acme, cache.Generation(acme), switches, long.MaxValue);
+        Assert.Same(switches, cache.Find(acme, 0));
+    }
+
+    [Fact]
+    public async Task ASynchronousCommitClearsTheCacheAndForgetsThePendingSwitch()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(
+            false,
+            policy: true
+        );
+        string acme = AuditPartitions.Company(1, "acme");
+        IAuditCapturePolicy policy =
+            host.Services.GetRequiredService<IAuditCapturePolicy>();
+        AuditCaptureCache cache =
+            host.Services.GetRequiredService<AuditCaptureCache>();
+        await using AuditTestContext db = host.Create(1);
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        using (host.Scope.Begin(authority: "company.settings"))
+        {
+#pragma warning disable CA1849 // the synchronous commit is the path under test
+            await using IDbContextTransaction transaction =
+                db.Database.BeginTransaction();
+            await host
+                .Services.GetRequiredService<IAuditCaptureSwitch>()
+                .RecordAsync(db, acme, "batch", false, Switched, default);
+            db.SaveChanges();
+            // Read before the commit: the old state is cached again.
+            Assert.True(await policy.IsEnabledAsync(acme, "batch", default));
+            Assert.True(cache.HasPending(db, acme));
+            transaction.Commit();
+#pragma warning restore CA1849
+        }
+        Assert.False(cache.HasPending(db, acme));
+        Assert.False(await policy.IsEnabledAsync(acme, "batch", default));
+    }
+
+    [Fact]
+    public async Task ASynchronousRollbackForgetsThePendingSwitch()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(
+            false,
+            policy: true
+        );
+        string acme = AuditPartitions.Company(1, "acme");
+        IAuditCapturePolicy policy =
+            host.Services.GetRequiredService<IAuditCapturePolicy>();
+        AuditCaptureCache cache =
+            host.Services.GetRequiredService<AuditCaptureCache>();
+        await using AuditTestContext db = host.Create(1);
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        using (host.Scope.Begin(authority: "company.settings"))
+        {
+#pragma warning disable CA1849 // the synchronous rollback is the path under test
+            await using IDbContextTransaction transaction =
+                db.Database.BeginTransaction();
+            await host
+                .Services.GetRequiredService<IAuditCaptureSwitch>()
+                .RecordAsync(db, acme, "batch", false, Switched, default);
+            db.SaveChanges();
+            Assert.True(cache.HasPending(db, acme));
+            transaction.Rollback();
+#pragma warning restore CA1849
+        }
+        Assert.False(cache.HasPending(db, acme));
+        Assert.True(await policy.IsEnabledAsync(acme, "batch", default));
+    }
+
+    [Fact]
+    public async Task ATransactionEndWithoutAContextIsIgnored()
+    {
+        var cache = new AuditCaptureCache();
+        var data = new TransactionEndEventData(
+            null!,
+            null!,
+            null!,
+            null,
+            Guid.Empty,
+            Guid.Empty,
+            false,
+            DateTimeOffset.UnixEpoch,
+            TimeSpan.Zero
+        );
+#pragma warning disable CA1849 // the synchronous handlers are under test too
+        cache.TransactionCommitted(null!, data);
+        cache.TransactionRolledBack(null!, data);
+#pragma warning restore CA1849
+        await cache.TransactionCommittedAsync(null!, data);
+        await cache.TransactionRolledBackAsync(null!, data);
+        Assert.Equal(0, cache.Generation(AuditPartitions.Company(1, "acme")));
+    }
+
     private static AuditEntryDraft Draft(string key) =>
         new(AuditAction.Annotated, "document", key)
         {
@@ -983,6 +1262,25 @@ public sealed class AuditPartitionScopeTests
                 );
             await db.SaveChangesAsync();
             host.Clock.Advance(TimeSpan.FromSeconds(1));
+        }
+    }
+
+    // Gives every switch row a text the canonical writer refuses.
+    private sealed class UnhashableSwitches : IMaterializationInterceptor
+    {
+        public object InitializedInstance(
+            MaterializationInterceptionData materializationData,
+            object entity
+        )
+        {
+            if (
+                entity is AuditEntryRecord row
+                && row.EntityType == "tasselli.audit-capture"
+            )
+            {
+                row.ReasonText = "x\uD800";
+            }
+            return entity;
         }
     }
 
