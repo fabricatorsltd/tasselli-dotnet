@@ -977,6 +977,244 @@ public sealed partial class AccessChainTests
     }
 
     [Fact]
+    public async Task SequenceRangesIncludeTheirStartAndExcludeTheirEnd()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        await using (AccessChainContext db = f.CreateDbContext())
+        {
+            for (long sequence = 1; sequence <= 4; sequence++)
+            {
+                var id = Guid.NewGuid();
+                db.AddRange(
+                    new AuthenticationAuditRecord
+                    {
+                        Id = id,
+                        AuthorityHash = "authority",
+                        EventCode = "Authentication.EmailLinkRejected",
+                        OccurredUtcTicks = sequence * 10,
+                    },
+                    new AuthenticationAuditChainRecord
+                    {
+                        AuditId = id,
+                        ChainId = "Access:default",
+                        OccurredUtcTicks = sequence * 10,
+                        ContentHash = new string('0', 64),
+                    },
+                    new AccessSealRecord
+                    {
+                        AuditId = id,
+                        ChainId = "Access:default",
+                        Sequence = sequence,
+                        PreviousHash = new string('0', 64),
+                        ContentHash = new string('0', 64),
+                        ChainHash = new string('0', 64),
+                        Status = AuditSealStatus.Sealed,
+                        SealedUtcTicks = sequence * 10,
+                    }
+                );
+            }
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal<(long, long)?>(
+            (2, 3),
+            await f.Source.FindSequenceRangeAsync(
+                "Access:default",
+                20,
+                40,
+                default
+            )
+        );
+        Assert.Null(
+            await f.Source.FindSequenceRangeAsync(
+                "Access:default",
+                41,
+                long.MaxValue,
+                default
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ACheckpointAtATakenSequenceIsRefusedAndAnyOtherConflictThrows()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        AuditCheckpoint first = Checkpoint(1);
+        Assert.True(await f.Source.AddCheckpointAsync(first, default));
+        Assert.False(await f.Source.AddCheckpointAsync(Checkpoint(1), default));
+        await Assert.ThrowsAsync<DbUpdateException>(() =>
+            f.Source.AddCheckpointAsync(first with { Sequence = 2 }, default)
+        );
+    }
+
+    [Fact]
+    public async Task ACheckpointReceiptIsCheckedAndWrittenOnceOnItsOwnRow()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        AuditCheckpoint first = Checkpoint(1);
+        Assert.True(await f.Source.AddCheckpointAsync(first, default));
+        Assert.True(await f.Source.AddCheckpointAsync(Checkpoint(2), default));
+        foreach (string invalid in new[] { new string('r', 16385), "r\0r" })
+        {
+            AuditException error = await Assert.ThrowsAsync<AuditException>(
+                () =>
+                    f.Source.SetCheckpointReceiptAsync(
+                        first.Id,
+                        invalid,
+                        default
+                    )
+            );
+            Assert.Equal(AuditErrorCodes.InvalidValue, error.Code);
+        }
+        string receipt = new('r', 16384);
+        await f.Source.SetCheckpointReceiptAsync(first.Id, receipt, default);
+        await f.Source.SetCheckpointReceiptAsync(first.Id, "later", default);
+        List<string?> receipts = [];
+        await foreach (
+            AuditCheckpoint checkpoint in f.Source.ReadCheckpointsAsync(
+                "Access:default",
+                default
+            )
+        )
+        {
+            receipts.Add(checkpoint.ExternalReceipt);
+        }
+        Assert.Equal([receipt, null], receipts);
+    }
+
+    [Fact]
+    public async Task ACommitWithoutSealsOrUnderAnotherOwnerLeavesTheHead()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        long now = f.Clock.GetUtcNow().UtcTicks;
+        AuditChainHead lease = (
+            await f.Source.TryLeaseAsync(
+                "Access:default",
+                "sealer-a",
+                now,
+                now + TimeSpan.TicksPerMinute,
+                default
+            )
+        )!;
+        Assert.True(await f.Source.CommitAsync(lease, "sealer-a", [], default));
+        AuditSeal seal = new(
+            Guid.NewGuid(),
+            "Access:default",
+            1,
+            lease.ChainHash,
+            new string('0', 64),
+            new string('0', 64),
+            AuditSealStatus.Sealed,
+            now
+        );
+        Assert.False(
+            await f.Source.CommitAsync(lease, "sealer-b", [seal], default)
+        );
+        Assert.Equal(
+            lease,
+            await f.Source.ReadHeadAsync("Access:default", default)
+        );
+    }
+
+    [Fact]
+    public async Task APendingEventThatNoLongerEncodesRecomputesToZeros()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        await f.FailAsync();
+        Guid id = Assert.Single(await f.AuditsAsync()).Id;
+        await using (AccessChainContext db = f.CreateDbContext())
+        {
+            await db.Set<AuthenticationAuditChainRecord>()
+                .Where(row => row.AuditId == id)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.Commitment, "not hex")
+                );
+        }
+        AuditChainCandidate candidate = Assert.Single(
+            await f.Source.ReadPendingAsync("Access:default", 10, default)
+        );
+        Assert.Equal(new string('0', 64), candidate.RecomputedContentHash);
+    }
+
+    [Fact]
+    public async Task SealsAndCheckpointsAreReadPastAFullPage()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        await using (AccessChainContext db = f.CreateDbContext())
+        {
+            for (long sequence = 1; sequence <= 501; sequence++)
+            {
+                var id = Guid.NewGuid();
+                // No chain row: every item is read as the bare seal.
+                db.AddRange(
+                    new AuthenticationAuditRecord
+                    {
+                        Id = id,
+                        AuthorityHash = "authority",
+                        EventCode = "Authentication.EmailLinkRejected",
+                        OccurredUtcTicks = sequence,
+                    },
+                    new AccessSealRecord
+                    {
+                        AuditId = id,
+                        ChainId = "Access:default",
+                        Sequence = sequence,
+                        PreviousHash = new string('0', 64),
+                        ContentHash = new string('0', 64),
+                        ChainHash = new string('0', 64),
+                        Status = AuditSealStatus.Sealed,
+                        SealedUtcTicks = sequence,
+                    },
+                    new AccessCheckpointRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        ChainId = "Access:default",
+                        Sequence = sequence,
+                        ChainHash = new string('0', 64),
+                        KeyId = "k1",
+                        Algorithm = "ES256",
+                        Signature = "signature",
+                    }
+                );
+            }
+            await db.SaveChangesAsync();
+        }
+        List<AuditChainItem> items = [];
+        await foreach (
+            AuditChainItem item in f.Source.ReadSealedAsync(
+                "Access:default",
+                1,
+                501,
+                default
+            )
+        )
+        {
+            items.Add(item);
+        }
+        List<long> checkpoints = [];
+        await foreach (
+            AuditCheckpoint checkpoint in f.Source.ReadCheckpointsAsync(
+                "Access:default",
+                default
+            )
+        )
+        {
+            checkpoints.Add(checkpoint.Sequence);
+        }
+        IEnumerable<long> expected = Enumerable
+            .Range(1, 501)
+            .Select(i => (long)i);
+        Assert.Equal(expected, items.Select(item => item.Seal.Sequence));
+        Assert.All(items, item => Assert.Null(item.StoredContentHash));
+        Assert.Equal(expected, checkpoints);
+    }
+
+    [Fact]
     public async Task InspectionsAreRecordedAsChainedEvents()
     {
         await using var f = AccessChainFixture.WithContext();
@@ -1197,6 +1435,18 @@ public sealed partial class AccessChainTests
         );
         Assert.Equal(GoldenAccessHash, hash);
     }
+
+    private static AuditCheckpoint Checkpoint(long sequence) =>
+        new(
+            Guid.NewGuid(),
+            "Access:default",
+            sequence,
+            new string('0', 64),
+            0,
+            "k1",
+            "ES256",
+            "signature"
+        );
 
     private static async Task ChainedSealedExportedAndVerified(bool postgres)
     {
