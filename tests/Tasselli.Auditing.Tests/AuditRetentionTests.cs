@@ -137,6 +137,91 @@ public sealed class AuditRetentionTests
     }
 
     [Fact]
+    public async Task ARetentionKeyVerifiesOnlyFromItsValidFromUntilBeforeItsValidUntil()
+    {
+        using var retentionKeys = new PemAuditCheckpointSigner(
+            new AuditCheckpointSigningOptions
+            {
+                Keys = [new("r1", AuditFixture.Pem())],
+            }
+        );
+        var unsigned = new AuditRetirement(
+            Guid.NewGuid(),
+            AuditRetentionFixture.Chain,
+            3,
+            AuditHashes.Genesis(AuditRetentionFixture.Chain),
+            Guid.NewGuid(),
+            1,
+            2,
+            Guid.NewGuid(),
+            3,
+            "r1",
+            PemAuditCheckpointSigner.Es256,
+            ""
+        );
+        AuditRetirement retirement = unsigned with
+        {
+            Signature = AuditChainVerifier.Encode(
+                await retentionKeys.SignAsync(
+                    "r1",
+                    AuditRetirements.Payload(unsigned, "r1", "ES256"),
+                    default
+                )
+            ),
+        };
+        AuditPublicKey key = retentionKeys.PublicKeys[0];
+        var retired = new DateTimeOffset(2, TimeSpan.Zero);
+        Assert.True(
+            AuditRetirements.SignatureValid(
+                retirement,
+                [key with { ValidFrom = retired }]
+            )
+        );
+        Assert.False(
+            AuditRetirements.SignatureValid(
+                retirement,
+                [key with { ValidFrom = retired.AddTicks(1) }]
+            )
+        );
+        Assert.True(
+            AuditRetirements.SignatureValid(
+                retirement,
+                [key with { ValidUntil = retired.AddTicks(1) }]
+            )
+        );
+        Assert.False(
+            AuditRetirements.SignatureValid(
+                retirement,
+                [key with { ValidUntil = retired }]
+            )
+        );
+        Assert.False(
+            AuditRetirements.SignatureValid(
+                retirement with
+                {
+                    Signature = "not base64url!",
+                },
+                [key]
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData("a", true)]
+    [InlineData("z", true)]
+    [InlineData("az09_-", true)]
+    [InlineData("a9", true)]
+    [InlineData("aaaaaaaaaaaaaaaa", true)]
+    [InlineData("aaaaaaaaaaaaaaaaa", false)]
+    [InlineData("", false)]
+    [InlineData("1a", false)]
+    [InlineData("a!", false)]
+    public void ARetentionClassIsALowercaseLetterThenUpToFifteenClassCharacters(
+        string value,
+        bool expected
+    ) => Assert.Equal(expected, AuditRetirements.IsRetentionClass(value));
+
+    [Fact]
     public async Task ARetirementAtATakenSequenceReturnsTheStoredOneAndAnyOtherConflictThrows()
     {
         await using var f = new AuditRetentionFixture();
