@@ -1027,16 +1027,18 @@ public sealed partial class StrongAuthenticationService(
                 achieved = AuthenticationAssurance.MultiFactor;
                 break;
             case StrongAuthenticationMethods.Recovery:
-                string hash = AuthenticationRules.Hash(
-                    NormalizeRecoveryCode(code)
-                );
-                string? found = account.RecoveryHashes.FirstOrDefault(
-                    candidate =>
+                // A malformed code is a failed attempt, as with TOTP.
+                string? hash = NormalizeRecoveryCode(code) is { } normalized
+                    ? AuthenticationRules.Hash(normalized)
+                    : null;
+                string? found = hash is null
+                    ? null
+                    : account.RecoveryHashes.FirstOrDefault(candidate =>
                         CryptographicOperations.FixedTimeEquals(
                             Convert.FromHexString(candidate),
                             Convert.FromHexString(hash)
                         )
-                );
+                    );
                 if (found is null)
                 {
                     await FailedAsync(challenge, cancellationToken);
@@ -2251,19 +2253,19 @@ public sealed partial class StrongAuthenticationService(
         }
     }
 
-    private static string NormalizeRecoveryCode(string value)
+    private static string? NormalizeRecoveryCode(string value)
     {
-        AuthenticationRules.Text(value, 128);
+        if (value is null || value.Length > 128)
+        {
+            return null;
+        }
         string normalized = value
             .Replace("-", "", StringComparison.Ordinal)
             .Replace(" ", "", StringComparison.Ordinal)
             .ToUpperInvariant();
-        if (normalized.Length != 32 || normalized.Any(c => !Uri.IsHexDigit(c)))
-        {
-            throw Error("Authentication.InvalidProof");
-        }
-
-        return normalized;
+        return normalized.Length == 32 && normalized.All(Uri.IsHexDigit)
+            ? normalized
+            : null;
     }
 
     private async Task<bool> ResetFactorsCoreAsync(

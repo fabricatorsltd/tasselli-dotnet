@@ -43,6 +43,12 @@
   project that holds such tests. No API or behaviour change; the shipped
   assemblies now grant `InternalsVisibleTo` to the new test projects.
 
+- Fix recovery code verification: a malformed code (wrong length, a non-hex
+  character, blank or over 128 characters) answered `InvalidProof` without
+  recording the failed attempt, which left the challenge unusable. It now
+  counts as a failed attempt and the challenge can be retried, as with a
+  wrong TOTP code. A blank code is `InvalidProof` instead of `InvalidInput`.
+
 ## 0.33.1 (2026-12-04)
 
 - Fix provider reauthentication's `returnPath`: it may carry a query, so a

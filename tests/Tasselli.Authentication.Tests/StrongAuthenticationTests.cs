@@ -476,6 +476,50 @@ public sealed partial class StrongAuthenticationTests
         );
     }
 
+    [Theory]
+    [InlineData("not-a-recovery-code")]
+    [InlineData(" ")]
+    [InlineData("0123456789abcdef0123456789abcdeg")]
+    public async Task AMalformedRecoveryCodeIsAFailedAttemptLikeAWrongTotpCode(
+        string malformed
+    )
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        TotpEnrollment enrollment = await fixture.EnrollTotpAsync();
+        await fixture.ElevateAsync(enrollment.SharedSecret);
+        string[] codes =
+        [
+            .. await fixture.Service.RegenerateRecoveryCodesAsync(),
+        ];
+        fixture.Authority.Policy = fixture.Authority.Policy with
+        {
+            RequiredAssurance = AuthenticationAssurance.Recovery,
+        };
+        AuthenticationOptions options =
+            await fixture.Service.BeginVerificationAsync(
+                StrongAuthenticationMethods.Recovery
+            );
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                fixture.Service.CompleteVerificationAsync(
+                    options.ChallengeId,
+                    malformed
+                )
+            );
+        Assert.Equal("Authentication.InvalidProof", error.Code);
+        AuthenticationChallenge challenge = (
+            await fixture.Store.ReadChallengeAsync(options.ChallengeId, default)
+        )!;
+        Assert.Equal(1, challenge.Attempts);
+        AuthenticationTicket ticket =
+            await fixture.Service.CompleteVerificationAsync(
+                options.ChallengeId,
+                codes[0]
+            );
+        Assert.Equal(AuthenticationAssurance.Recovery, ticket.Assurance);
+    }
+
     [Fact]
     public async Task MandatoryFactorCannotBeRemovedAndCredentialEpochInvalidatesProofs()
     {
