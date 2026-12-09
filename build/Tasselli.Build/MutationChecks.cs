@@ -1,0 +1,409 @@
+using System.Diagnostics;
+using System.Formats.Tar;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Xml.Linq;
+
+namespace Tasselli.Build;
+
+// Runs Stryker.NET on one src project at a time, with every test project
+// that reaches it. Stryker only mutates a project that a test project
+// references directly, so the run works on an export of HEAD whose test
+// projects gain the missing references. Reports are kept per commit, and a
+// project that already has one is skipped, so an interrupted run resumes.
+internal static class MutationChecks
+{
+    // A mutant that loops while allocating grew a test host past 13 GB and
+    // pushed the machine into swap; the cap makes it fail fast instead.
+    private const string HeapLimit = "4294967296";
+
+    public static async Task VerifyAsync(string[] options, string usage)
+    {
+        bool logs = options.Contains("--logs");
+        string[] names = [.. options.Where(option => option != "--logs")];
+        if (names.Any(name => name.StartsWith('-')))
+        {
+            throw new ArgumentException(usage);
+        }
+        string[] unknown =
+        [
+            .. names.Where(name =>
+                !File.Exists(
+                    Path.Combine(Program.Root, "src", name, name + ".csproj")
+                )
+            ),
+        ];
+        if (unknown.Length > 0)
+        {
+            throw new ArgumentException(
+                "Not a project under src: " + string.Join(", ", unknown)
+            );
+        }
+        string commit = (
+            await Program.RunAsync("git", ["rev-parse", "--short=12", "HEAD"])
+        ).Trim();
+        if (
+            (
+                await Program.RunAsync(
+                    "git",
+                    ["status", "--porcelain", "--untracked-files=no"]
+                )
+            ).Length > 0
+        )
+        {
+            await Console.Out.WriteLineAsync(
+                "Uncommitted changes are not mutated."
+            );
+        }
+        string output = Path.Combine(Program.Root, "artifacts", "mutation");
+        string results = Path.Combine(output, commit);
+        string snapshot = Path.Combine(output, "snapshot");
+        // The package check counts every packable project under the root,
+        // so the export does not outlive the run.
+        try
+        {
+            await RunProjectsAsync(names, logs, results, snapshot);
+        }
+        finally
+        {
+            Delete(snapshot);
+        }
+    }
+
+    private static async Task RunProjectsAsync(
+        string[] names,
+        bool logs,
+        string results,
+        string snapshot
+    )
+    {
+        await ExportAsync(snapshot);
+        (string Name, string[] Tests)[] plan = Plan(snapshot);
+        await Program.RunAsync(Program.Dotnet, ["tool", "restore"], snapshot);
+        Directory.CreateDirectory(results);
+        List<string> failed = [];
+        foreach ((string name, string[] tests) in plan)
+        {
+            string report = Report(results, name);
+            if (names.Length > 0 && !names.Contains(name) || Readable(report))
+            {
+                continue;
+            }
+            if (tests.Length == 0)
+            {
+                Console.WriteLine($"{name}: no test project, skipped.");
+                continue;
+            }
+            Console.WriteLine(
+                $"{name}: {tests.Length} test projects, started at "
+                    + $"{DateTime.Now:HH:mm}."
+            );
+            List<string> arguments =
+            [
+                "stryker",
+                "--config-file",
+                Path.Combine(snapshot, "stryker-config.json"),
+                "--output",
+                Path.Combine(results, name),
+            ];
+            if (logs)
+            {
+                arguments.Add("--log-to-file");
+            }
+            foreach (string test in tests)
+            {
+                arguments.AddRange(["--test-project", test]);
+            }
+            int code = await StrykerAsync(
+                arguments,
+                Path.Combine(snapshot, "src", name),
+                Path.Combine(results, name + ".log")
+            );
+            if (code != 0 || !Readable(report))
+            {
+                failed.Add(name);
+                Delete(Path.Combine(results, name));
+            }
+        }
+        string scores = Scores(results);
+        await File.WriteAllTextAsync(
+            Path.Combine(results, "scores.txt"),
+            scores
+        );
+        Console.Write(scores);
+        Console.WriteLine($"Reports: {results}");
+        if (failed.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "Stryker failed for "
+                    + string.Join(", ", failed)
+                    + "; see their logs. A new run retries them."
+            );
+        }
+    }
+
+    private static bool Readable(string report)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(report));
+            return true;
+        }
+        catch (Exception error)
+            when (error
+                    is IOException
+                        or JsonException
+                        or UnauthorizedAccessException
+            )
+        {
+            return false;
+        }
+    }
+
+    private static void Delete(string folder)
+    {
+        if (Directory.Exists(folder))
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static string Report(string results, string name) =>
+        Path.Combine(results, name, "reports", "mutation-report.json");
+
+    private static async Task ExportAsync(string snapshot)
+    {
+        string archive = snapshot + ".tar";
+        Delete(snapshot);
+        Directory.CreateDirectory(snapshot);
+        await Program.RunAsync("git", ["archive", "-o", archive, "HEAD"]);
+        await TarFile.ExtractToDirectoryAsync(
+            archive,
+            snapshot,
+            overwriteFiles: false
+        );
+        File.Delete(archive);
+    }
+
+    // Each src project with the test projects that reach it through project
+    // references, directly or not. The missing direct references and the
+    // heap cap are written into the exported test projects.
+    private static (string Name, string[] Tests)[] Plan(string snapshot)
+    {
+        string[] sources = Projects(snapshot, "src");
+        string[] tests = Projects(snapshot, "tests");
+        Dictionary<string, string[]> direct = new(StringComparer.Ordinal);
+        Dictionary<string, HashSet<string>> reach = tests.ToDictionary(
+            test => test,
+            test => Closure(test, direct, [])
+        );
+        foreach (string test in tests)
+        {
+            string folder = Path.GetDirectoryName(test)!;
+            var document = XDocument.Load(test);
+            document.Root!.Add(
+                new XElement(
+                    "ItemGroup",
+                    sources
+                        .Where(source =>
+                            reach[test].Contains(source)
+                            && !direct[test].Contains(source)
+                        )
+                        .Select(source => new XElement(
+                            "ProjectReference",
+                            new XAttribute(
+                                "Include",
+                                Path.GetRelativePath(folder, source)
+                            )
+                        )),
+                    new XElement(
+                        "RuntimeHostConfigurationOption",
+                        new XAttribute("Include", "System.GC.HeapHardLimit"),
+                        new XAttribute("Value", HeapLimit)
+                    )
+                )
+            );
+            document.Save(test);
+        }
+        return
+        [
+            .. sources.Select(source =>
+                (
+                    Path.GetFileNameWithoutExtension(source),
+                    tests.Where(test => reach[test].Contains(source)).ToArray()
+                )
+            ),
+        ];
+    }
+
+    private static string[] Projects(string snapshot, string folder) =>
+        [
+            .. Directory
+                .EnumerateDirectories(Path.Combine(snapshot, folder))
+                .Select(directory =>
+                    Path.Combine(
+                        directory,
+                        Path.GetFileName(directory) + ".csproj"
+                    )
+                )
+                .Where(File.Exists)
+                .Order(StringComparer.Ordinal),
+        ];
+
+    private static HashSet<string> Closure(
+        string project,
+        Dictionary<string, string[]> direct,
+        HashSet<string> seen
+    )
+    {
+        if (!direct.TryGetValue(project, out string[]? references))
+        {
+            references = File.Exists(project) ? References(project) : [];
+            direct[project] = references;
+        }
+        foreach (string reference in references)
+        {
+            if (seen.Add(reference))
+            {
+                Closure(reference, direct, seen);
+            }
+        }
+        return seen;
+    }
+
+    // Project references that flow the assembly; analyzer-only ones do not.
+    private static string[] References(string project) =>
+        [
+            .. XDocument
+                .Load(project)
+                .Descendants()
+                .Where(element =>
+                    element.Name.LocalName == "ProjectReference"
+                    && element.Attribute("Include") is not null
+                    && !string.Equals(
+                        (string?)element.Attribute("ReferenceOutputAssembly")
+                            ?? element
+                                .Elements()
+                                .FirstOrDefault(child =>
+                                    child.Name.LocalName
+                                    == "ReferenceOutputAssembly"
+                                )
+                                ?.Value.Trim(),
+                        "false",
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
+                .Select(element =>
+                    Path.GetFullPath(
+                        Path.Combine(
+                            Path.GetDirectoryName(project)!,
+                            element
+                                .Attribute("Include")!
+                                .Value.Replace(
+                                    '\\',
+                                    Path.DirectorySeparatorChar
+                                )
+                        )
+                    )
+                ),
+        ];
+
+    // Stryker runs for hours, so its output goes to a file as it comes
+    // rather than into memory.
+    private static async Task<int> StrykerAsync(
+        IEnumerable<string> arguments,
+        string directory,
+        string log
+    )
+    {
+        var start = new ProcessStartInfo(Program.Dotnet)
+        {
+            WorkingDirectory = directory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (string argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+        start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
+        Console.WriteLine($"Log: {log}");
+        await using FileStream file = File.Create(log);
+        using Process process = Process.Start(start)
+            ?? throw new InvalidOperationException("Could not start Stryker.");
+        Task<string> errors = process.StandardError.ReadToEndAsync();
+        await process.StandardOutput.BaseStream.CopyToAsync(file);
+        await file.WriteAsync(Encoding.UTF8.GetBytes(await errors));
+        await process.WaitForExitAsync();
+        return process.ExitCode;
+    }
+
+    private static string Scores(string results)
+    {
+        var table = new StringBuilder();
+        Row(
+            table,
+            "project",
+            "killed",
+            "timeout",
+            "surv",
+            "nocov",
+            "error",
+            "ignored",
+            "score"
+        );
+        foreach (
+            string folder in Directory
+                .EnumerateDirectories(results)
+                .Order(StringComparer.Ordinal)
+        )
+        {
+            string name = Path.GetFileName(folder);
+            string report = Report(results, name);
+            if (!Readable(report))
+            {
+                continue;
+            }
+            using var document = JsonDocument.Parse(File.ReadAllText(report));
+            var counts = document
+                .RootElement.GetProperty("files")
+                .EnumerateObject()
+                .SelectMany(file =>
+                    file.Value.GetProperty("mutants").EnumerateArray()
+                )
+                .GroupBy(mutant => mutant.GetProperty("status").GetString()!)
+                .ToDictionary(group => group.Key, group => group.Count());
+            int Count(string status) => counts.GetValueOrDefault(status);
+            int detected = Count("Killed") + Count("Timeout");
+            int valid = detected + Count("Survived") + Count("NoCoverage");
+            Row(
+                table,
+                name,
+                Count("Killed"),
+                Count("Timeout"),
+                Count("Survived"),
+                Count("NoCoverage"),
+                Count("CompileError") + Count("RuntimeError"),
+                Count("Ignored"),
+                valid == 0
+                    ? "n/a"
+                    : (100.0 * detected / valid).ToString(
+                        "0.00'%'",
+                        CultureInfo.InvariantCulture
+                    )
+            );
+        }
+        return table.ToString();
+    }
+
+    private static void Row(StringBuilder table, params object[] cells) =>
+        table.AppendLine(
+            string.Format(
+                CultureInfo.InvariantCulture,
+                "{0,-48} {1,7} {2,7} {3,7} {4,7} {5,7} {6,7} {7,8}",
+                cells
+            )
+        );
+}

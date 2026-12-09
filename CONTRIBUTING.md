@@ -88,6 +88,15 @@ the `postgres` job of [CI](.github/workflows/ci.yaml), and against SQL Server in
 (`TASSELLI_TEST_SQLSERVER=<connection string> ./scripts/verify.sh sqlserver`); say in the pull request
 whether you ran them locally.
 
+Mutation testing is not part of the gate. `./scripts/verify.sh mutation` runs
+[Stryker.NET](https://stryker-mutator.io/docs/stryker-net/introduction/) on every project under `src`, or
+`./scripts/verify.sh mutation Tasselli.Kernel` on the named ones, with every test project that reaches them.
+It mutates `HEAD`, not uncommitted changes, and writes the reports and `scores.txt` to
+`artifacts/mutation/<commit>`. A full run takes about two days, most of it in the `Tasselli.Authentication`
+projects; run it again on the same commit and it skips the projects that already have a report. Start one run
+at a time: each run replaces the export of `HEAD` the other one is testing. `--logs` keeps Stryker's own logs,
+several GB per large project.
+
 CI runs lint on pull requests, not on pushes to `main`. Maintainers who push to `main` enable the hook that
 runs it first: `git config core.hooksPath "$(git rev-parse --show-toplevel)/.githooks"`.
 

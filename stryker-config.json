@@ -1,0 +1,59 @@
+{
+  "stryker-config": {
+    "target-framework": "net10.0",
+    "configuration": "Release",
+    "mutation-level": "Standard",
+    "coverage-analysis": "perTest",
+    "additional-timeout": 5000,
+    "reporters": [
+      "dots",
+      "html",
+      "json"
+    ],
+    "thresholds": {
+      "high": 80,
+      "low": 60,
+      "break": 0
+    },
+    "mutate": [
+      "**/*.cs",
+      "!**/obj/**",
+      "!**/*.g.cs",
+      "!**/Migrations/**"
+    ],
+    "ignore-methods": [
+      "Log",
+      "LogTrace",
+      "LogDebug",
+      "LogInformation",
+      "LogWarning",
+      "LogError",
+      "LogCritical",
+      "LogAborted",
+      "LogAuthTimeMissing",
+      "LogHandlerFailed",
+      "LogInvalid",
+      "LogLiftFailed",
+      "LogLiftRefused",
+      "LogLinksUnsupported",
+      "LogRaiseFailed",
+      "LogRaiseRefused",
+      "LogRecentSession",
+      "LogRecentSessionAuthTimeMissing",
+      "LogUnhandled",
+      "LogHintFailure",
+      "LogRedacted",
+      "Cancelled",
+      "ClientError",
+      "Completed",
+      "Faulted",
+      "LocalOnly",
+      "ReaderFailed",
+      "ServerError",
+      "Started",
+      "UnsubscribeFailed",
+      "Argument*Exception.ThrowIf*"
+    ],
+    "verbosity": "info"
+  }
+}
