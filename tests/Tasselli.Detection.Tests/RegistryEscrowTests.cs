@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using Tasselli.Application.Security.Detection;
@@ -300,6 +301,9 @@ public sealed class RegistryEscrowTests
         Assert.Throws<ArgumentException>(() =>
             RegistryEscrow.Encrypt(Plaintext, default)
         );
+        Assert.Throws<ArgumentException>(() =>
+            RegistryEscrow.Recipient(p384.ExportSubjectPublicKeyInfoPem())
+        );
         using ECDiffieHellman accepted = RegistryEscrow.Recipient(
             p256.ExportSubjectPublicKeyInfoPem()
         );
@@ -446,6 +450,274 @@ public sealed class RegistryEscrowTests
         Assert.ThrowsAny<CryptographicException>(() =>
             DecoyRegistryEscrow.Decrypt(file, stranger)
         );
+    }
+
+    // A malformed header is a rejected file, not a key that opens nothing.
+    [Fact]
+    public void MalformedHeadersAreRejectedBeforeAnyStanzaIsTried()
+    {
+        using var recipient = ECDiffieHellman.Create(
+            ECCurve.NamedCurves.nistP256
+        );
+        using var stranger = ECDiffieHellman.Create(
+            ECCurve.NamedCurves.nistP256
+        );
+        string[] lines = Encoding
+            .ASCII.GetString(
+                RegistryEscrow.Encrypt(
+                    Plaintext,
+                    [recipient.ExportSubjectPublicKeyInfoPem()]
+                )
+            )
+            .Split('\n');
+        byte[] point = Convert.FromBase64String(lines[1]["-> p256 ".Length..]);
+        point[0] = 3;
+        string[][] malformed =
+        [
+            [lines[0], .. lines[3..]],
+            [
+                lines[0],
+                "-> P256 " + lines[1]["-> p256 ".Length..],
+                .. lines[2..],
+            ],
+            [
+                lines[0],
+                "-> p256 " + Convert.ToBase64String(point),
+                .. lines[2..],
+            ],
+            [lines[0], lines[1], lines[2] + "\t", .. lines[3..]],
+            [lines[0], lines[1], "*" + lines[2][1..], .. lines[3..]],
+        ];
+
+        foreach (string[] file in malformed)
+        {
+            AssertRejected(
+                Encoding.ASCII.GetBytes(string.Join('\n', file)),
+                stranger
+            );
+        }
+    }
+
+    // Past the stanzas, a bad MAC or a body too short for a length is a
+    // rejected file, not a payload tag failure.
+    [Fact]
+    public void ABadMacOrAShortBodyIsRejected()
+    {
+        using var recipient = ECDiffieHellman.Create(
+            ECCurve.NamedCurves.nistP256
+        );
+        byte[] file = RegistryEscrow.Encrypt(
+            Plaintext,
+            [recipient.ExportSubjectPublicKeyInfoPem()]
+        );
+        int macLine = Encoding
+            .ASCII.GetString(file)
+            .IndexOf("\n--- ", StringComparison.Ordinal);
+        int headerEnd = Array.IndexOf(file, (byte)'\n', macLine + 1) + 1;
+        byte[] badMac = [.. file];
+        badMac[macLine + 8] = (byte)(
+            badMac[macLine + 8] == (byte)'A' ? 'B' : 'A'
+        );
+
+        AssertRejected(badMac, recipient);
+        AssertRejected(file.AsSpan(0, headerEnd + 30).ToArray(), recipient);
+    }
+
+    [Fact]
+    public void OutOfRangeLengthPrefixesAreRejected()
+    {
+        using var recipient = ECDiffieHellman.Create(
+            ECCurve.NamedCurves.nistP256
+        );
+        byte[] padded = new byte[4096];
+        BinaryPrimitives.WriteInt32BigEndian(padded, 4092);
+        Assert.Equal(
+            new byte[4092],
+            RegistryEscrow.Decrypt(Seal(recipient, padded), recipient)
+        );
+
+        foreach (int length in new[] { 4093, -1 })
+        {
+            BinaryPrimitives.WriteInt32BigEndian(padded, length);
+            AssertRejected(Seal(recipient, padded), recipient);
+        }
+    }
+
+    // Beyond the largest bucket the payload pads to the next multiple of it.
+    [Fact]
+    public void PlaintextsBeyondTheLastBucketPadToItsMultiples()
+    {
+        const int Cap = DecoyRegistryCipher.MaximumPlaintextBytes;
+        using var recipient = ECDiffieHellman.Create(
+            ECCurve.NamedCurves.nistP256
+        );
+        string pem = recipient.ExportSubjectPublicKeyInfoPem();
+        byte[] small = RegistryEscrow.Encrypt([], [pem]);
+
+        foreach (int length in new[] { Cap - 3, 2 * Cap - 4 })
+        {
+            byte[] plaintext = RandomNumberGenerator.GetBytes(length);
+            byte[] file = RegistryEscrow.Encrypt(plaintext, [pem]);
+
+            Assert.Equal(small.Length - 4096 + 2 * Cap, file.Length);
+            Assert.True(
+                plaintext
+                    .AsSpan()
+                    .SequenceEqual(RegistryEscrow.Decrypt(file, recipient))
+            );
+        }
+    }
+
+    // Some platforms name P-256 by friendly name only: that name is
+    // accepted, another 256-bit curve is not.
+    [Fact]
+    public void TheCurveIsAlsoKnownByItsFriendlyName()
+    {
+        using var recipient = ECDiffieHellman.Create(
+            ECCurve.NamedCurves.nistP256
+        );
+        byte[] file = RegistryEscrow.Encrypt(
+            Plaintext,
+            [recipient.ExportSubjectPublicKeyInfoPem()]
+        );
+        using var named = new RenamedCurveKey(
+            recipient.ExportParameters(true),
+            "nistP256"
+        );
+        using var other = new RenamedCurveKey(
+            recipient.ExportParameters(true),
+            "brainpoolP256r1"
+        );
+
+        Assert.Equal(Plaintext, RegistryEscrow.Decrypt(file, named));
+        CryptographicException exception =
+            Assert.Throws<CryptographicException>(() =>
+                RegistryEscrow.Decrypt(file, other)
+            );
+        Assert.Contains("P-256", exception.Message, StringComparison.Ordinal);
+    }
+
+    private static void AssertRejected(byte[] file, ECDiffieHellman key)
+    {
+        CryptographicException exception =
+            Assert.Throws<CryptographicException>(() =>
+                RegistryEscrow.Decrypt(file, key)
+            );
+        Assert.Equal("The escrow file is rejected.", exception.Message);
+    }
+
+    // A one-recipient file sealed from the documented layout around a
+    // padded payload the writer never produces.
+    private static byte[] Seal(ECDiffieHellman recipient, byte[] padded)
+    {
+        byte[] fileKey = RandomNumberGenerator.GetBytes(32);
+        using var ephemeral = ECDiffieHellman.Create(
+            ECCurve.NamedCurves.nistP256
+        );
+        byte[] ephemeralPoint = Point(ephemeral);
+        byte[] wrapKey = HKDF.DeriveKey(
+            HashAlgorithmName.SHA256,
+            ephemeral.DeriveRawSecretAgreement(recipient.PublicKey),
+            32,
+            [],
+            [
+                .. "fab-decoy-escrow/1/p256"u8,
+                .. ephemeralPoint,
+                .. Point(recipient),
+            ]
+        );
+        byte[] wrapped = new byte[60];
+        RandomNumberGenerator.Fill(wrapped.AsSpan(0, 12));
+        using var wrap = new AesGcm(wrapKey, 16);
+        wrap.Encrypt(
+            wrapped.AsSpan(0, 12),
+            fileKey,
+            wrapped.AsSpan(12, 32),
+            wrapped.AsSpan(44)
+        );
+        string header =
+            "fab-decoy-escrow/1\n-> p256 "
+            + Convert.ToBase64String(ephemeralPoint)
+            + "\n"
+            + Convert.ToBase64String(wrapped)
+            + "\n---";
+        byte[] mac = HMACSHA256.HashData(
+            Derive(fileKey, "fab-decoy-escrow/1/header"),
+            Encoding.ASCII.GetBytes(header)
+        );
+        byte[] headerBytes = Encoding.ASCII.GetBytes(
+            header + " " + Convert.ToBase64String(mac) + "\n"
+        );
+        byte[] body = new byte[12 + padded.Length + 16];
+        RandomNumberGenerator.Fill(body.AsSpan(0, 12));
+        using var payload = new AesGcm(
+            Derive(fileKey, "fab-decoy-escrow/1/payload"),
+            16
+        );
+        payload.Encrypt(
+            body.AsSpan(0, 12),
+            padded,
+            body.AsSpan(12, padded.Length),
+            body.AsSpan(12 + padded.Length),
+            headerBytes
+        );
+        return [.. headerBytes, .. body];
+    }
+
+    private static byte[] Derive(byte[] fileKey, string label) =>
+        HKDF.DeriveKey(
+            HashAlgorithmName.SHA256,
+            fileKey,
+            32,
+            [],
+            Encoding.ASCII.GetBytes(label)
+        );
+
+    private static byte[] Point(ECDiffieHellman key)
+    {
+        ECPoint q = key.ExportParameters(false).Q;
+        return [4, .. q.X!, .. q.Y!];
+    }
+
+    // A P-256 key that reports its curve under another OID and the given
+    // friendly name.
+    private sealed class RenamedCurveKey : ECDiffieHellman
+    {
+        private readonly ECDiffieHellman _inner;
+        private readonly string _name;
+
+        public RenamedCurveKey(ECParameters parameters, string name)
+        {
+            _inner = ECDiffieHellman.Create(parameters);
+            _name = name;
+            KeySizeValue = 256;
+        }
+
+        public override ECDiffieHellmanPublicKey PublicKey => _inner.PublicKey;
+
+        public override ECParameters ExportParameters(
+            bool includePrivateParameters
+        )
+        {
+            ECParameters parameters = _inner.ExportParameters(
+                includePrivateParameters
+            );
+            parameters.Curve = ECCurve.CreateFromOid(new Oid("1.2.3.4", _name));
+            return parameters;
+        }
+
+        public override byte[] DeriveRawSecretAgreement(
+            ECDiffieHellmanPublicKey otherPartyPublicKey
+        ) => _inner.DeriveRawSecretAgreement(otherPartyPublicKey);
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _inner.Dispose();
+            }
+            base.Dispose(disposing);
+        }
     }
 
     private static ECDiffieHellman ScalarKey(byte[] scalar)
