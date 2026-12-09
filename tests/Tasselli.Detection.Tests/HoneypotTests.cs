@@ -3,6 +3,7 @@ using System.Net;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.ActionLimits;
@@ -11,6 +12,7 @@ using Tasselli.Application.Security.Passwords;
 using Tasselli.Authentication;
 using Tasselli.Detection.AspNetCore;
 using Tasselli.Detection.AspNetCore.Honeypots;
+using Tasselli.Detection.Drill;
 using Tasselli.Kernel.Common;
 
 namespace Tasselli.Integrations.Tests;
@@ -21,6 +23,9 @@ namespace Tasselli.Integrations.Tests;
 public sealed class HoneypotTests
 {
     private const string Address = "192.0.2.45";
+
+    private const string WindowError =
+        "Window must be positive and AggregateWindow between zero and 24 hours.";
 
     [Fact]
     public async Task NothingIsWrittenBelowTheThreshold()
@@ -379,6 +384,90 @@ public sealed class HoneypotTests
         Assert.Equal(1, monitor.DroppedJobs);
     }
 
+    [Theory]
+    [InlineData(0, 10_000, 10, 60, "Threshold must be between 1 and 1000.")]
+    [InlineData(1_001, 10_000, 10, 60, "Threshold must be between 1 and 1000.")]
+    [InlineData(3, 0, 10, 60, "MaxTrackedSources must be at least 1.")]
+    [InlineData(3, 10_000, 0, 60, WindowError)]
+    [InlineData(3, 10_000, 10, 0, WindowError)]
+    [InlineData(3, 10_000, 10, 24 * 60 + 1, WindowError)]
+    public async Task InvalidOptionsAreRejected(
+        int threshold,
+        int maxTrackedSources,
+        int windowMinutes,
+        int aggregateMinutes,
+        string expected
+    )
+    {
+        ArgumentException error = await Assert.ThrowsAsync<ArgumentException>(
+            () =>
+                Host.StartAsync(trusted: false, configure: o =>
+                {
+                    o.Threshold = threshold;
+                    o.MaxTrackedSources = maxTrackedSources;
+                    o.Window = TimeSpan.FromMinutes(windowMinutes);
+                    o.AggregateWindow = TimeSpan.FromMinutes(aggregateMinutes);
+                })
+        );
+        Assert.Equal("options", error.ParamName);
+        Assert.Equal(expected + " (Parameter 'options')", error.Message);
+    }
+
+    [Fact]
+    public async Task ATrustedAddressWithoutLoginNetworkKeysFailsAtStartup()
+    {
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                Host.StartAsync(trusted: true, services: s =>
+                    s.RemoveAll<LoginNetworkKeys>()
+                )
+            );
+        Assert.Equal(
+            "Spending login budgets (TrustedClientAddress) requires AddTasselliIdentity, which registers LoginNetworkKeys.",
+            error.Message
+        );
+    }
+
+    [Fact]
+    public async Task NoPathsLeaveTheDrillProbeDetached()
+    {
+        var probe = new DrillHoneypotProbe();
+        await using Host host = await Host.StartAsync(
+            trusted: true,
+            configure: o => o.Paths = [],
+            services: s => s.AddSingleton(probe)
+        );
+
+        Assert.Null(probe.Current);
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            (await host.GetAsync("/.env")).StatusCode
+        );
+    }
+
+    [Theory]
+    [InlineData("/admin*", "/admin/drill")]
+    [InlineData("/admin*|/.env", "/.env")]
+    public async Task TheDrillProbeGetsAPathTheMiddlewareMatches(
+        string paths,
+        string expected
+    )
+    {
+        var probe = new DrillHoneypotProbe();
+        await using Host host = await Host.StartAsync(
+            trusted: true,
+            configure: o =>
+            {
+                o.Paths = [.. paths.Split('|')];
+                o.Threshold = 7;
+            },
+            services: s => s.AddSingleton(probe)
+        );
+
+        HoneypotInfo info = Assert.IsType<HoneypotInfo>(probe.Current);
+        Assert.Equal(new HoneypotInfo(true, 7, expected), info);
+    }
+
     private sealed class Host : IAsyncDisposable
     {
         private readonly WebApplication _app;
@@ -414,7 +503,8 @@ public sealed class HoneypotTests
             Action<WebApplication>? map = null,
             bool honeypots = true,
             Action<WebApplication>? mapAfter = null,
-            bool blockLimiter = false
+            bool blockLimiter = false,
+            Action<IServiceCollection>? services = null
         )
         {
             WebApplicationBuilder builder = WebApplication.CreateBuilder();
@@ -432,6 +522,7 @@ public sealed class HoneypotTests
             );
             builder.Services.AddSingleton(keys);
             builder.Services.AddSingleton<TimeProvider>(clock);
+            services?.Invoke(builder.Services);
             WebApplication app = builder.Build();
             app.Use(
                 (context, next) =>
