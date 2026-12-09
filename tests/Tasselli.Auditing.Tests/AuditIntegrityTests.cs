@@ -215,6 +215,24 @@ public sealed class AuditIntegrityTests
                 signer.PublicKeys
             )
         );
+        Assert.False(
+            AuditChainVerifier.SignatureValid(
+                checkpoint with
+                {
+                    CreatedUtcTicks = -1,
+                },
+                signer.PublicKeys
+            )
+        );
+        Assert.False(
+            AuditChainVerifier.SignatureValid(
+                checkpoint with
+                {
+                    Signature = "not base64url!",
+                },
+                signer.PublicKeys
+            )
+        );
     }
 
     [Fact]

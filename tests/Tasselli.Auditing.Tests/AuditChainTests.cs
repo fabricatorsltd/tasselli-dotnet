@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -1201,6 +1203,391 @@ public sealed class AuditChainTests
             await f.Source.ReadPendingAsync("Records:default", 10, default)
         );
         Assert.Equal(new string('0', 64), candidate.RecomputedContentHash);
+    }
+
+    [Fact]
+    public async Task ABundleNotSeekableOrWithoutAManifestIsRefused()
+    {
+        using var unseekable = new System.IO.Compression.GZipStream(
+            Stream.Null,
+            System.IO.Compression.CompressionMode.Decompress
+        );
+        ArgumentException error = await Assert.ThrowsAsync<ArgumentException>(
+            () =>
+                new AuditChainVerifier([]).VerifyBundleAsync(unseekable)
+        );
+        Assert.Equal("bundle", error.ParamName);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            VerifyTextAsync("", null)
+        );
+    }
+
+    [Fact]
+    public async Task BundleEntriesThatNoLongerDecodeAreAlteredNotMissing()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b");
+        Assert.Equal(2, await f.SealAsync());
+        using var output = new MemoryStream();
+        await new AuditExporter([f.Source], [], f.Clock, f.Signer).ExportAsync(
+            output,
+            new AuditExportRequest(
+                "Records:default",
+                AuditExportFormat.JsonLines
+            ),
+            default
+        );
+        int entries = 0;
+        var lines = new List<string>();
+        foreach (
+            string line in Encoding
+                .UTF8.GetString(output.ToArray())
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+        )
+        {
+            JsonObject root = JsonNode.Parse(line)!.AsObject();
+            if (root["type"]!.GetValue<string>() == "entry")
+            {
+                // A missing field, then one of the wrong type.
+                JsonObject content = root["content"]!.AsObject();
+                if (++entries == 1)
+                {
+                    content.Remove("recordedUtcTicks");
+                }
+                else
+                {
+                    content["recordedUtcTicks"] = "x";
+                }
+            }
+            lines.Add(root.ToJsonString());
+        }
+        Assert.Equal(2, entries);
+        AuditVerificationReport report = await VerifyTextAsync(
+            string.Join('\n', lines),
+            f.Signer.PublicKeys
+        );
+        Assert.Equal(
+            [1L, 2L],
+            report
+                .Issues.Where(issue =>
+                    issue.Kind == AuditVerificationIssueKind.ContentAltered
+                )
+                .Select(issue => issue.Sequence!.Value)
+        );
+        Assert.DoesNotContain(report.Issues, issue =>
+            issue.Kind == AuditVerificationIssueKind.MissingEntry
+        );
+    }
+
+    [Fact]
+    public async Task OutOfOrderAndMissingEntriesAreReportedWithoutBreakingTheWalk()
+    {
+        var verifier = new AuditChainVerifier([]);
+        AuditChainItem first = Item(1, Genesis);
+
+        // A repeated sequence is a break, reported once and skipped.
+        AuditChainItem repeated = Item(1, Genesis);
+        AuditVerificationReport report = await verifier.VerifyAsync(
+            Chain,
+            ItemsAsync(first, repeated),
+            [],
+            [],
+            new AuditVerificationOptions()
+        );
+        Assert.Equal<AuditVerificationIssue>(
+            [
+                new AuditVerificationIssue(
+                    AuditVerificationIssueKind.ChainBroken,
+                    1,
+                    repeated.Seal.EntryId
+                ),
+            ],
+            report.Issues
+        );
+        Assert.Equal(1, report.EntriesChecked);
+
+        // The gap is the first break, not the missing entry after it.
+        AuditChainItem missing = Item(2, Genesis) with
+        {
+            RecomputedContentHash = null,
+        };
+        report = await verifier.VerifyAsync(
+            Chain,
+            ItemsAsync(missing),
+            [],
+            [],
+            new AuditVerificationOptions()
+        );
+        Assert.Contains(
+            new AuditVerificationIssue(
+                AuditVerificationIssueKind.MissingEntry,
+                2,
+                missing.Seal.EntryId
+            ),
+            report.Issues
+        );
+        Assert.Equal(1, report.FirstBreak);
+    }
+
+    [Fact]
+    public async Task AHeadOrAnAnchorPastTheEntriesIsReported()
+    {
+        var verifier = new AuditChainVerifier([]);
+        AuditChainItem first = Item(1, Genesis);
+
+        // An anchor past a closed range whose signature fails.
+        AuditVerificationReport report = await verifier.VerifyAsync(
+            Chain,
+            ItemsAsync(first),
+            [],
+            [],
+            new AuditVerificationOptions
+            {
+                ToSequence = 1,
+                TrustedCheckpoints = [Checkpoint(5)],
+            }
+        );
+        Assert.Equal<AuditVerificationIssue>(
+            [
+                new AuditVerificationIssue(
+                    AuditVerificationIssueKind.CheckpointSignatureInvalid,
+                    5
+                ),
+            ],
+            report.Issues
+        );
+
+        // A head past the last entry, then one at it with another hash.
+        report = await verifier.VerifyAsync(
+            Chain,
+            ItemsAsync(first),
+            [],
+            [],
+            new AuditVerificationOptions
+            {
+                Head = new(Chain, 2, first.Seal.ChainHash, 1),
+            }
+        );
+        Assert.Equal<AuditVerificationIssue>(
+            [
+                new AuditVerificationIssue(
+                    AuditVerificationIssueKind.Truncated,
+                    2
+                ),
+            ],
+            report.Issues
+        );
+        report = await verifier.VerifyAsync(
+            Chain,
+            ItemsAsync(first),
+            [],
+            [],
+            new AuditVerificationOptions { Head = new(Chain, 1, Genesis, 1) }
+        );
+        Assert.Equal<AuditVerificationIssue>(
+            [
+                new AuditVerificationIssue(
+                    AuditVerificationIssueKind.HeadMismatch,
+                    1
+                ),
+            ],
+            report.Issues
+        );
+    }
+
+    [Fact]
+    public async Task ARetiredChainCountsLeftoverSealsAndChecksTheHeadAndTheOriginCheckpoint()
+    {
+        var verifier = new AuditChainVerifier([]);
+        // Unsigned, so the origin itself is RetirementInvalid at 2.
+        var origin = new AuditRetirement(
+            Guid.NewGuid(),
+            Chain,
+            2,
+            new string('0', 64),
+            Guid.NewGuid(),
+            0,
+            1,
+            Guid.NewGuid(),
+            2,
+            "r1",
+            "ES256",
+            ""
+        );
+        var retired = new AuditVerificationIssue(
+            AuditVerificationIssueKind.RetirementInvalid,
+            2
+        );
+
+        // Seals an interrupted retirement left are counted, not walked.
+        AuditVerificationReport report = await verifier.VerifyAsync(
+            Chain,
+            ItemsAsync(Item(1, Genesis), Item(2, Genesis)),
+            [],
+            [],
+            new AuditVerificationOptions { Origin = origin }
+        );
+        Assert.Equal<AuditVerificationIssue>([retired], report.Issues);
+        Assert.Equal(2, report.RetirementPending);
+
+        // A head behind the origin contradicts it.
+        report = await verifier.VerifyAsync(
+            Chain,
+            ItemsAsync(),
+            [],
+            [],
+            new AuditVerificationOptions
+            {
+                Origin = origin,
+                Head = new(Chain, 1, Genesis, 1),
+            }
+        );
+        Assert.Equal<AuditVerificationIssue>(
+            [
+                retired,
+                new AuditVerificationIssue(
+                    AuditVerificationIssueKind.RetirementInvalid,
+                    1
+                ),
+            ],
+            report.Issues
+        );
+
+        // A head at the origin of a fully retired chain carries its hash.
+        report = await verifier.VerifyAsync(
+            Chain,
+            ItemsAsync(),
+            [],
+            [],
+            new AuditVerificationOptions
+            {
+                Origin = origin,
+                Head = new(Chain, 2, Genesis, 1),
+            }
+        );
+        Assert.Equal<AuditVerificationIssue>(
+            [
+                retired,
+                new AuditVerificationIssue(
+                    AuditVerificationIssueKind.HeadMismatch,
+                    2
+                ),
+            ],
+            report.Issues
+        );
+
+        // A signed checkpoint at the origin with another hash is one issue.
+        using var signer = new PemAuditCheckpointSigner(
+            new AuditCheckpointSigningOptions
+            {
+                Keys = [new("k1", AuditFixture.Pem())],
+            }
+        );
+        byte[] payload = AuditHashes.CheckpointPayload(
+            Chain,
+            2,
+            Genesis,
+            0,
+            "k1",
+            "ES256"
+        );
+        var checkpoint = new AuditCheckpoint(
+            Guid.NewGuid(),
+            Chain,
+            2,
+            Genesis,
+            0,
+            "k1",
+            "ES256",
+            AuditChainVerifier.Encode(await signer.SignAsync(payload, default))
+        );
+        report = await verifier.VerifyAsync(
+            Chain,
+            ItemsAsync(),
+            [checkpoint],
+            signer.PublicKeys,
+            new AuditVerificationOptions { Origin = origin }
+        );
+        Assert.Equal<AuditVerificationIssue>([retired], report.Issues);
+    }
+
+    [Fact]
+    public void ARetiredEventThatNoLongerDecodesDoesNotAttest()
+    {
+        var origin = new AuditRetirement(
+            Guid.NewGuid(),
+            Chain,
+            2,
+            new string('0', 64),
+            Guid.NewGuid(),
+            0,
+            5,
+            Guid.NewGuid(),
+            2,
+            "r1",
+            "ES256",
+            ""
+        );
+        using var content = JsonDocument.Parse("{}");
+        var item = new AuditChainItem(
+            new AuditSeal(
+                origin.AccessEventId,
+                "Access:default",
+                1,
+                Genesis,
+                new string('0', 64),
+                new string('0', 64),
+                AuditSealStatus.Sealed,
+                5
+            )
+        )
+        {
+            RecomputedContentHash = new string('0', 64),
+            Content = content.RootElement,
+        };
+        Assert.False(AuditChainVerifier.Attests(item, origin));
+    }
+
+    private const string Chain = "Records:default";
+
+    private static readonly string Genesis = AuditHashes.Genesis(Chain);
+
+    private static AuditChainItem Item(long sequence, string previous)
+    {
+        string content = new('0', 64);
+        return new AuditChainItem(
+            new AuditSeal(
+                Guid.NewGuid(),
+                Chain,
+                sequence,
+                previous,
+                content,
+                AuditHashes.Link(
+                    Chain,
+                    sequence,
+                    previous,
+                    content,
+                    AuditSealStatus.Sealed
+                ),
+                AuditSealStatus.Sealed,
+                sequence
+            )
+        )
+        {
+            RecomputedContentHash = content,
+        };
+    }
+
+    private static async IAsyncEnumerable<AuditChainItem> ItemsAsync(
+        params AuditChainItem[] items
+    )
+    {
+        await Task.CompletedTask;
+        foreach (AuditChainItem item in items)
+        {
+            yield return item;
+        }
     }
 
     private static AuditCheckpoint Checkpoint(long sequence) =>
