@@ -46,6 +46,59 @@ public sealed partial class StrongAuthenticationTests
         );
     }
 
+    [Fact]
+    public void TotpRejectsANegativeStep()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Totp.Compute(VectorSecret, -1)
+        );
+    }
+
+    [Fact]
+    public void TotpVerifyAtTheEpochSkipsTheStepBeforeZero()
+    {
+        string code = Totp.Compute(VectorSecret, 0);
+        Assert.Equal(
+            0L,
+            Totp.Verify(
+                VectorSecret,
+                code,
+                DateTimeOffset.FromUnixTimeSeconds(0),
+                -1
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData(15)]
+    [InlineData(129)]
+    public void TotpRejectsASecretOutsideTheLengthBounds(int length)
+    {
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            Totp.Compute(new string('A', length), 0)
+        );
+        Assert.Equal("Invalid TOTP secret.", error.Message);
+    }
+
+    [Fact]
+    public void TotpRejectsACharacterOutsideTheBase32Alphabet()
+    {
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            Totp.Compute("GEZDGNBVGY3TQOJ1", 0)
+        );
+        Assert.Equal("Invalid TOTP secret.", error.Message);
+    }
+
+    [Fact]
+    public void TotpAcceptsZeroPaddingBitsAndRejectsAnyOther()
+    {
+        Assert.Equal("94287082", Totp.Compute(VectorSecret + "A", 1, 8));
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            Totp.Compute(VectorSecret + "C", 1, 8)
+        );
+        Assert.Equal("Invalid TOTP secret padding.", error.Message);
+    }
+
     [Theory]
     [InlineData("Authentication.SessionRestricted", ErrorType.Forbidden, 403)]
     [InlineData("Authentication.StepUpRequired", ErrorType.Unauthorized, 401)]
