@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -248,6 +249,242 @@ public sealed class SignalStoreTests
     }
 
     [Fact]
+    public async Task ANonPoisonErrorWhileWritingOneByOneKeepsTheSuspectsAndTheRest()
+    {
+        var store = new ScriptedStore
+        {
+            Poison = "test.poison",
+            Transient = "test.bad",
+        };
+        await using var fixture = new SignalFixture(store: store);
+        foreach (
+            string rule in new[]
+            {
+                "test.a",
+                "test.poison",
+                "test.bad",
+                "test.c",
+            }
+        )
+        {
+            Assert.True(fixture.Writer.TryWrite(fixture.Signal(rule)));
+        }
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            fixture.Flush.FlushOnceAsync()
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            fixture.Flush.FlushOnceAsync()
+        );
+
+        // test.a goes in alone, then test.bad fails and is rethrown.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Flush.FlushOnceAsync()
+        );
+        store.Transient = null;
+
+        // The suspect and the rest were held: the suspect is dropped once a
+        // later signal is written, and test.a is not written twice.
+        Assert.Equal(2, await fixture.Flush.FlushOnceAsync());
+        Assert.Equal(
+            ["test.a", "test.bad", "test.c"],
+            store.Batches.SelectMany(b => b).Select(s => s.Rule)
+        );
+    }
+
+    [Fact]
+    public async Task APassThatWritesSomethingRestartsTheCountOfEmptyPasses()
+    {
+        var store = new ScriptedStore { Poison = "test.poison" };
+        await using var fixture = new SignalFixture(store: store);
+        Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.poison1")));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            fixture.Flush.FlushOnceAsync()
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            fixture.Flush.FlushOnceAsync()
+        );
+        Assert.Equal(0, await fixture.Flush.FlushOnceAsync());
+        Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.a")));
+        Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.poison2")));
+
+        // test.a is written, so test.poison2 left at the end starts over.
+        Assert.Equal(1, await fixture.Flush.FlushOnceAsync());
+        Assert.Equal(0, await fixture.Flush.FlushOnceAsync());
+        Assert.Equal(0, await fixture.Flush.FlushOnceAsync());
+        store.Poison = null;
+
+        Assert.Equal(1, await fixture.Flush.FlushOnceAsync());
+        Assert.Equal(
+            ["test.a", "test.poison2"],
+            store.Batches.SelectMany(b => b).Select(s => s.Rule)
+        );
+    }
+
+    [Fact]
+    public async Task TheLoopWaitsOneSecondOnTheClockAfterAFailedFlushAndRetries()
+    {
+        int attempts = 0;
+        var written = new ConcurrentQueue<string>();
+        var store = new HookedStore(
+            (batch, _) =>
+            {
+                // A cancellation that is not the host's is a failure too.
+                if (Interlocked.Increment(ref attempts) == 1)
+                {
+                    throw new OperationCanceledException();
+                }
+                foreach (SecuritySignal signal in batch)
+                {
+                    written.Enqueue(signal.Rule);
+                }
+                return Task.CompletedTask;
+            },
+            _ => Task.FromResult(0)
+        );
+        await using var fixture = new SignalFixture(options =>
+            options.FlushInterval = TimeSpan.FromSeconds(5)
+        );
+        var clock = new HeldClock(fixture.Clock);
+        using SignalFlushService service = Loop(fixture, store, clock);
+
+        await service.StartAsync(default);
+        try
+        {
+            using var timeout = new CancellationTokenSource(
+                TimeSpan.FromSeconds(2)
+            );
+            Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.a")));
+            await clock.FireAsync(TimeSpan.FromSeconds(5), timeout.Token);
+            // The retry waits for the backoff and then the next interval.
+            await clock.FireAsync(TimeSpan.FromSeconds(1), timeout.Token);
+            await clock.FireAsync(TimeSpan.FromSeconds(5), timeout.Token);
+            while (written.IsEmpty)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+        }
+        finally
+        {
+            await service.StopAsync(default);
+        }
+        Assert.Equal(["test.a"], written);
+        Assert.Equal(2, attempts);
+        Assert.True(service.ExecuteTask!.IsCompletedSuccessfully);
+    }
+
+    [Fact]
+    public async Task AFlushErrorDuringStopEndsTheLoopWithoutAFault()
+    {
+        var entered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        int attempts = 0;
+        var store = new HookedStore(
+            async (_, cancellationToken) =>
+            {
+                if (Interlocked.Increment(ref attempts) == 1)
+                {
+                    entered.SetResult();
+                    await HoldAsync(cancellationToken);
+                    throw new InvalidOperationException("Connection lost.");
+                }
+            },
+            _ => Task.FromResult(0)
+        );
+        await using var fixture = new SignalFixture();
+        var clock = new HeldClock(fixture.Clock);
+        using SignalFlushService service = Loop(fixture, store, clock);
+
+        await service.StartAsync(default);
+        Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.a")));
+        await clock.FireAsync(fixture.Options.FlushInterval, default);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await service.StopAsync(default);
+
+        Assert.True(service.ExecuteTask!.IsCompletedSuccessfully);
+        // The stop drain wrote the held batch.
+        Assert.Equal(2, attempts);
+    }
+
+    [Fact]
+    public async Task AWindowCloseCancelledOnItsOwnDoesNotStopTheLoop()
+    {
+        int closes = 0;
+        var written = new ConcurrentQueue<string>();
+        var store = new HookedStore(
+            (batch, _) =>
+            {
+                foreach (SecuritySignal signal in batch)
+                {
+                    written.Enqueue(signal.Rule);
+                }
+                return Task.CompletedTask;
+            },
+            _ =>
+            {
+                Interlocked.Increment(ref closes);
+                throw new OperationCanceledException();
+            }
+        );
+        await using var fixture = new SignalFixture();
+        var clock = new HeldClock(fixture.Clock);
+        using SignalFlushService service = Loop(fixture, store, clock);
+
+        await service.StartAsync(default);
+        try
+        {
+            using var timeout = new CancellationTokenSource(
+                TimeSpan.FromSeconds(2)
+            );
+            Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.a")));
+            await clock.FireAsync(fixture.Options.FlushInterval, timeout.Token);
+            while (Volatile.Read(ref closes) < 1)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+            Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.b")));
+            await clock.FireAsync(fixture.Options.FlushInterval, timeout.Token);
+            while (written.Count < 2)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+        }
+        finally
+        {
+            await service.StopAsync(default);
+        }
+        Assert.True(service.ExecuteTask!.IsCompletedSuccessfully);
+    }
+
+    [Fact]
+    public async Task AWindowCloseErrorDuringStopEndsTheLoopWithoutAFault()
+    {
+        var entered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var store = new HookedStore(
+            (_, _) => Task.CompletedTask,
+            async cancellationToken =>
+            {
+                entered.SetResult();
+                await HoldAsync(cancellationToken);
+                throw new InvalidOperationException("Connection lost.");
+            }
+        );
+        await using var fixture = new SignalFixture();
+        var clock = new HeldClock(fixture.Clock);
+        using SignalFlushService service = Loop(fixture, store, clock);
+
+        await service.StartAsync(default);
+        Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.a")));
+        await clock.FireAsync(fixture.Options.FlushInterval, default);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await service.StopAsync(default);
+
+        Assert.True(service.ExecuteTask!.IsCompletedSuccessfully);
+    }
+
+    [Fact]
     public async Task RetentionPurgesExpiredRowsInBoundedBatches()
     {
         var counter = new DeleteCounter();
@@ -493,6 +730,94 @@ public sealed class SignalStoreTests
             Sealed = new byte[4124],
             CreatedBucket = due,
         };
+
+    // The flush service on its own store and clock, for its loop.
+    private static SignalFlushService Loop(
+        SignalFixture fixture,
+        ISignalStore store,
+        TimeProvider clock
+    ) =>
+        new(
+            fixture.Writer,
+            store,
+            Microsoft.Extensions.Options.Options.Create(fixture.Options),
+            clock,
+            fixture.Sinks,
+            NullLogger<SignalFlushService>.Instance
+        );
+
+    // Returns once the token is cancelled.
+    private static async Task HoldAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private sealed class HookedStore(
+        Func<IReadOnlyList<SecuritySignal>, CancellationToken, Task> write,
+        Func<CancellationToken, Task<int>> close
+    ) : ISignalStore
+    {
+        public Task WriteAsync(
+            IReadOnlyList<SecuritySignal> batch,
+            CancellationToken cancellationToken
+        ) => write(batch, cancellationToken);
+
+        public Task<int> CloseWindowsAsync(
+            CancellationToken cancellationToken
+        ) => close(cancellationToken);
+    }
+
+    // Its timers never fire on their own: the test fires the one it finds.
+    private sealed class HeldClock(TestClock clock) : TimeProvider
+    {
+        private readonly ConcurrentQueue<(TimeSpan Due, Action Fire)> _timers =
+            new();
+
+        public override DateTimeOffset GetUtcNow() => clock.GetUtcNow();
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        )
+        {
+            _timers.Enqueue((dueTime, () => callback(state)));
+            return clock.CreateTimer(
+                callback,
+                state,
+                Timeout.InfiniteTimeSpan,
+                Timeout.InfiniteTimeSpan
+            );
+        }
+
+        // Fires the next timer due after the given time, passing over the
+        // timers before it.
+        public async Task FireAsync(
+            TimeSpan due,
+            CancellationToken cancellationToken
+        )
+        {
+            while (true)
+            {
+                while (
+                    _timers.TryDequeue(out (TimeSpan Due, Action Fire) timer)
+                )
+                {
+                    if (timer.Due == due)
+                    {
+                        timer.Fire();
+                        return;
+                    }
+                }
+                await Task.Delay(10, cancellationToken);
+            }
+        }
+    }
 
     private sealed class FakeDbException : DbException;
 
