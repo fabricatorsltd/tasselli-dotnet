@@ -32,6 +32,155 @@ public sealed class MailAlertSinkTests
         );
     }
 
+    [Fact]
+    public void ASenderDomainOfOneHundredEightyCharactersIsTheLongestAccepted()
+    {
+        var settings = MailSinkSettings.From(
+            new MailSinkOptions
+            {
+                Recipients = ["security@example.test"],
+                Sender = "a@" + Domain(180),
+            }
+        );
+        Assert.Equal(Domain(180), settings.MessageIdDomain);
+
+        ArgumentException refused = Assert.Throws<ArgumentException>(() =>
+            MailSinkSettings.From(
+                new MailSinkOptions
+                {
+                    Recipients = ["security@example.test"],
+                    Sender = "a@" + Domain(181),
+                }
+            )
+        );
+        Assert.StartsWith(
+            "The mail sink sender domain must be ASCII letters, digits, dots and hyphens.",
+            refused.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public void AMailboxOfThreeHundredTwentyCharactersIsTheLongestAccepted()
+    {
+        string longest = "o@" + Domain(318);
+        Assert.Equal(320, longest.Length);
+        var settings = MailSinkSettings.From(
+            new MailSinkOptions
+            {
+                Recipients = [longest],
+                Sender = "alerts@example.test",
+            }
+        );
+        Assert.Equal([longest], [.. settings.Recipients]);
+
+        ArgumentException refused = Assert.Throws<ArgumentException>(() =>
+            MailSinkSettings.From(
+                new MailSinkOptions
+                {
+                    Recipients = ["o@" + Domain(319)],
+                    Sender = "alerts@example.test",
+                }
+            )
+        );
+        Assert.StartsWith(
+            "Every mail sink recipient must be a bare mailbox",
+            refused.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public void AThousandMailsPerHourIsTheHighestLimitAccepted()
+    {
+        var settings = MailSinkSettings.From(
+            new MailSinkOptions
+            {
+                Recipients = ["security@example.test"],
+                Sender = "alerts@example.test",
+                MaxMailsPerHour = 1000,
+            }
+        );
+        Assert.Equal(1000, settings.MaxMailsPerHour);
+    }
+
+    // A digest that leaves nothing held arms no timer of its own.
+    [Fact]
+    public async Task ADigestThatEmptiesTheHoldArmsTheTimerNoMore()
+    {
+        using var harness = new Harness();
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        await Hold(harness, Alert(2));
+
+        await harness.Sink.FlushDigestAsync(default);
+
+        Assert.Equal(2, harness.Transport.Sent.Count);
+        Assert.Equal(
+            TimeSpan.FromHours(1) + TimeSpan.FromSeconds(1),
+            Assert.Single(harness.Clock.Dues)
+        );
+    }
+
+    // A digest line carries no empty part, and no overflow line is added
+    // while every held alert is listed.
+    [Fact]
+    public async Task ADigestOfOneHundredAlertsListsThemAllWithoutAnOverflowLine()
+    {
+        using var harness = new Harness();
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        for (int i = 2; i <= 101; i++)
+        {
+            await Hold(harness, Alert(i));
+        }
+
+        await harness.Sink.FlushDigestAsync(default);
+
+        string[] lines = harness.Transport.Sent.Last().TextBody.Split('\n');
+        Assert.Equal(
+            "[High] decoy.login.attempt x2 2026-11-24 10:00 UTC admin-panel",
+            lines.First(line => line.StartsWith('['))
+        );
+        Assert.Equal(100, lines.Count(line => line.StartsWith('[')));
+        Assert.DoesNotContain(lines, line => line.StartsWith('+'));
+    }
+
+    [Fact]
+    public async Task ADigestOfOneHundredAndOneAlertsCountsTheOneLeftOut()
+    {
+        using var harness = new Harness();
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        for (int i = 2; i <= 102; i++)
+        {
+            await Hold(harness, Alert(i));
+        }
+
+        await harness.Sink.FlushDigestAsync(default);
+
+        string[] lines = harness.Transport.Sent.Last().TextBody.Split('\n');
+        Assert.Equal(100, lines.Count(line => line.StartsWith('[')));
+        Assert.Equal("+1", Assert.Single(lines, line => line.StartsWith('+')));
+    }
+
+    // Ten thousand alerts are held at most; the next one is retried later
+    // and left out of the digest.
+    [Fact]
+    public async Task TenThousandAlertsAreHeldAndTheNextIsNot()
+    {
+        using var harness = new Harness();
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        for (int i = 2; i <= 10_002; i++)
+        {
+            await Hold(harness, Alert(i));
+        }
+
+        await harness.Sink.FlushDigestAsync(default);
+
+        Assert.Equal(
+            "Security alerts digest: 10000 alerts",
+            harness.Transport.Sent.Last().Subject
+        );
+    }
+
     // The memory of a digested alert lasts its hour and the next one.
     [Fact]
     public async Task ADigestedAlertIsMailedAgainTwoHoursLater()
@@ -144,6 +293,15 @@ public sealed class MailAlertSinkTests
     ) =>
         Assert.ThrowsAsync<AlertDeliveryRetryException>(() =>
             harness.Sink.DeliverAsync(alert, default)
+        );
+
+    // Letters with a dot after every 49, so no label is longer than a DNS
+    // label may be.
+    private static string Domain(int length) =>
+        string.Concat(
+            Enumerable
+                .Range(0, length)
+                .Select(index => index % 50 == 49 ? '.' : 'd')
         );
 
     private static async Task WaitAsync(Func<bool> condition)

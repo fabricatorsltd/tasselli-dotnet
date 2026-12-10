@@ -1191,6 +1191,136 @@ public sealed class SecurityDrillTests
         Assert.Equal(3, harness.Store.Reads);
     }
 
+    // The honeypot step sends exactly the threshold of hits.
+    [Fact]
+    public async Task TheHoneypotStepSendsExactlyTheThresholdOfHits()
+    {
+        var probe = new DrillHoneypotProbe();
+        probe.Attach(true, 3, "/wp-login.php");
+        using var harness = new DrillHarness(services =>
+            services.AddSingleton(probe)
+        );
+        using var hits = new CountingHandler();
+        using var client = new HttpClient(hits)
+        {
+            BaseAddress = new Uri("http://drill.test/"),
+        };
+
+        await harness.RunAsync(Guid.NewGuid(), client);
+
+        Assert.Equal(3, hits.Count);
+    }
+
+    // The cap step floods one signal past what the run may still take.
+    [Fact]
+    public async Task TheCapStepFloodsOnePastTheCap()
+    {
+        var signals = new FloodCounter();
+        using var harness = new DrillHarness(services =>
+            services.AddSingleton<ISecuritySignalWriter>(signals)
+        );
+
+        await harness.RunAsync(Guid.NewGuid());
+
+        Assert.Equal(51, signals.Floods);
+    }
+
+    // A thousand flood signals is the largest the cap step sends; a cap that
+    // needs one more skips the step.
+    [Theory]
+    [InlineData(999, 1000)]
+    [InlineData(1000, 0)]
+    public async Task TheCapStepFloodsAtMostAThousandSignals(
+        int cap,
+        int floods
+    )
+    {
+        var signals = new FloodCounter();
+        using var harness = new DrillHarness(services =>
+        {
+            services.AddSingleton<ISecuritySignalWriter>(signals);
+            services.AddSingleton(
+                Microsoft.Extensions.Options.Options.Create(
+                    new DetectionOptions
+                    {
+                        Key = DetectionTestTime.Key(20),
+                        FlushInterval = TimeSpan.FromMilliseconds(50),
+                        MaxDrillAlertsPerRun = cap,
+                    }
+                )
+            );
+        });
+
+        DrillReport report = await harness.RunAsync(Guid.NewGuid());
+
+        Assert.Equal(floods, signals.Floods);
+        DrillStepResult step = report.Steps.Single(step =>
+            step.Rule == SecurityRules.AlertsSuppressed
+        );
+        if (floods == 0)
+        {
+            Assert.Equal(DrillStepStatus.Skipped, step.Status);
+            Assert.Equal(
+                "MaxDrillAlertsPerRun is too large for the cap step",
+                step.Reason
+            );
+        }
+        else
+        {
+            Assert.NotEqual(DrillStepStatus.Skipped, step.Status);
+        }
+    }
+
+    // The deliveries are read only once the queue has drained, however long
+    // that takes.
+    [Fact]
+    public async Task DeliveriesAreReadOnlyOnceTheQueueHasDrained()
+    {
+        var writer = new Tasselli.Detection.Signals.SecuritySignalWriter(
+            Microsoft.Extensions.Options.Options.Create(
+                new DetectionOptions { Key = DetectionTestTime.Key(20) }
+            )
+        );
+        using var harness = new DrillHarness(services =>
+        {
+            services.AddSingleton(writer);
+            services.AddSingleton<ISecuritySignalWriter>(writer);
+        });
+        var pending = new ConcurrentQueue<int>();
+        harness.Store.Rows = () =>
+        {
+            pending.Enqueue(writer.Pending);
+            return [];
+        };
+        using var stop = new CancellationTokenSource();
+        var drain = Task.Run(async () =>
+        {
+            var drained = new List<SecuritySignal>();
+            while (!stop.IsCancellationRequested)
+            {
+                if (writer.Pending > 0)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(500));
+                    writer.Drain(drained, 1000);
+                }
+                await Task.Delay(10);
+            }
+        });
+
+        try
+        {
+            await harness.RunAsync(Guid.NewGuid());
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await drain;
+        }
+
+        Assert.NotEmpty(pending);
+        Assert.All(pending, count => Assert.Equal(0, count));
+    }
+
     [Fact]
     public async Task EveryStepIsVerifiedBeforeTheCapStepFloods()
     {
@@ -1662,6 +1792,42 @@ public sealed class SecurityDrillTests
         }
     }
 
+    // Counts the flood signals; accepts every signal.
+    private sealed class FloodCounter : ISecuritySignalWriter
+    {
+        private int _floods;
+
+        public int Floods => Volatile.Read(ref _floods);
+
+        public bool TryWrite(SecuritySignal signal)
+        {
+            if (signal.Rule == SecurityDrill.FloodRule)
+            {
+                Interlocked.Increment(ref _floods);
+            }
+            return true;
+        }
+    }
+
+    // Answers every request as an unknown path and counts them.
+    private sealed class CountingHandler : HttpMessageHandler
+    {
+        private int _count;
+
+        public int Count => Volatile.Read(ref _count);
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            Interlocked.Increment(ref _count);
+            return Task.FromResult(
+                new HttpResponseMessage(HttpStatusCode.NotFound)
+            );
+        }
+    }
+
     // The drill over the fakes, behind an open gate, with a client that has
     // no base address.
     private sealed class DrillHarness : IDisposable
@@ -1726,6 +1892,9 @@ public sealed class SecurityDrillTests
 
         public Task<DrillReport> RunAsync(Guid run) =>
             _drill.RunAsync(new DrillRequest(run), _client, default);
+
+        public Task<DrillReport> RunAsync(Guid run, HttpClient client) =>
+            _drill.RunAsync(new DrillRequest(run), client, default);
 
         public void Dispose()
         {

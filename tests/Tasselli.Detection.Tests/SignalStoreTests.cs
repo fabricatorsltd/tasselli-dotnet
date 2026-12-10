@@ -249,6 +249,178 @@ public sealed class SignalStoreTests
     }
 
     [Fact]
+    public async Task AGracefulStopDrainsMoreThanOneBatch()
+    {
+        var store = new ScriptedStore();
+        await using var fixture = new SignalFixture(store: store);
+        for (int i = 0; i < 501; i++)
+        {
+            Assert.True(fixture.Writer.TryWrite(fixture.Signal()));
+        }
+
+        await fixture.Flush.StopAsync(default);
+
+        Assert.Equal([500, 1], store.Batches.Select(b => b.Length));
+        Assert.Equal(0, fixture.Writer.Pending);
+    }
+
+    // The third pass that writes nothing drops the poison: nothing is left
+    // for a store that would now take it.
+    [Fact]
+    public async Task TheThirdEmptyPassLeavesNoPoisonBehind()
+    {
+        var store = new ScriptedStore { Poison = "test.poison" };
+        await using var fixture = new SignalFixture(store: store);
+        Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.poison1")));
+        Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.poison2")));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            fixture.Flush.FlushOnceAsync()
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            fixture.Flush.FlushOnceAsync()
+        );
+        Assert.Equal(0, await fixture.Flush.FlushOnceAsync());
+        Assert.Equal(0, await fixture.Flush.FlushOnceAsync());
+        Assert.Equal(0, await fixture.Flush.FlushOnceAsync());
+        store.Poison = null;
+
+        Assert.Equal(0, await fixture.Flush.FlushOnceAsync());
+        Assert.Empty(store.Batches);
+    }
+
+    // A flush of exactly five hundred is followed at once by the next one,
+    // without waiting for the interval.
+    [Fact]
+    public async Task AFullBatchIsFollowedByTheNextFlushAtOnce()
+    {
+        var written = new ConcurrentQueue<string>();
+        var store = new HookedStore(
+            (batch, _) =>
+            {
+                foreach (SecuritySignal signal in batch)
+                {
+                    written.Enqueue(signal.Rule);
+                }
+                return Task.CompletedTask;
+            },
+            _ => Task.FromResult(0)
+        );
+        await using var fixture = new SignalFixture(options =>
+            options.FlushInterval = TimeSpan.FromSeconds(5)
+        );
+        var clock = new HeldClock(fixture.Clock);
+        using SignalFlushService service = Loop(fixture, store, clock);
+        for (int i = 0; i < 600; i++)
+        {
+            Assert.True(fixture.Writer.TryWrite(fixture.Signal()));
+        }
+
+        await service.StartAsync(default);
+        try
+        {
+            using var timeout = new CancellationTokenSource(
+                TimeSpan.FromSeconds(5)
+            );
+            while (written.Count < 600)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+        }
+        finally
+        {
+            await service.StopAsync(default);
+        }
+    }
+
+    // A refused batch of five hundred is held, five hundred more wait in the
+    // queue: after the backoff the loop flushes them without waiting for
+    // the interval.
+    [Fact]
+    public async Task FiveHundredQueuedAfterAFailedFlushAreFlushedWithoutWaiting()
+    {
+        int attempts = 0;
+        var written = new ConcurrentQueue<string>();
+        var store = new HookedStore(
+            (batch, _) =>
+            {
+                if (Interlocked.Increment(ref attempts) == 1)
+                {
+                    throw new InvalidOperationException("Database down.");
+                }
+                foreach (SecuritySignal signal in batch)
+                {
+                    written.Enqueue(signal.Rule);
+                }
+                return Task.CompletedTask;
+            },
+            _ => Task.FromResult(0)
+        );
+        await using var fixture = new SignalFixture(options =>
+            options.FlushInterval = TimeSpan.FromSeconds(5)
+        );
+        var clock = new HeldClock(fixture.Clock);
+        using SignalFlushService service = Loop(fixture, store, clock);
+        for (int i = 0; i < 1000; i++)
+        {
+            Assert.True(fixture.Writer.TryWrite(fixture.Signal()));
+        }
+
+        await service.StartAsync(default);
+        try
+        {
+            using var timeout = new CancellationTokenSource(
+                TimeSpan.FromSeconds(5)
+            );
+            await clock.FireAsync(TimeSpan.FromSeconds(1), timeout.Token);
+            while (written.Count < 1000)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+        }
+        finally
+        {
+            await service.StopAsync(default);
+        }
+    }
+
+    // Windows are closed again once their interval has passed exactly.
+    [Fact]
+    public async Task WindowsAreClosedAgainExactlyThirtySecondsLater()
+    {
+        int closes = 0;
+        var store = new HookedStore(
+            (_, _) => Task.CompletedTask,
+            _ => Task.FromResult(Interlocked.Increment(ref closes))
+        );
+        await using var fixture = new SignalFixture();
+        var clock = new HeldClock(fixture.Clock);
+        using SignalFlushService service = Loop(fixture, store, clock);
+
+        await service.StartAsync(default);
+        try
+        {
+            using var timeout = new CancellationTokenSource(
+                TimeSpan.FromSeconds(5)
+            );
+            await clock.FireAsync(fixture.Options.FlushInterval, timeout.Token);
+            while (Volatile.Read(ref closes) < 1)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+            fixture.Clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.FireAsync(fixture.Options.FlushInterval, timeout.Token);
+            while (Volatile.Read(ref closes) < 2)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+        }
+        finally
+        {
+            await service.StopAsync(default);
+        }
+    }
+
+    [Fact]
     public async Task ANonPoisonErrorWhileWritingOneByOneKeepsTheSuspectsAndTheRest()
     {
         var store = new ScriptedStore

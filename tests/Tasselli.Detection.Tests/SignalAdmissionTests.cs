@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Detection;
 using Tasselli.Detection.EntityFrameworkCore;
+using Tasselli.Detection.Signals;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -130,6 +131,33 @@ public sealed class SignalAdmissionTests
             drained.Select(s => s.Rule)
         );
         Assert.Equal(0, fixture.Writer.Pending);
+    }
+
+    // The five hundredth queued signal, not one before it, wakes the flush.
+    [Fact]
+    public void TheFiveHundredthQueuedSignalWakesTheFlush()
+    {
+        var writer = new SecuritySignalWriter(
+            Microsoft.Extensions.Options.Options.Create(
+                new DetectionOptions { Key = DetectionTestTime.Key(1) }
+            )
+        );
+        static SecuritySignal Signal() =>
+            new(
+                Guid.NewGuid(),
+                "test.rule",
+                SecuritySeverity.High,
+                DetectionTestTime.Start
+            );
+        for (int i = 1; i < SecuritySignalWriter.FlushThreshold; i++)
+        {
+            Assert.True(writer.TryWrite(Signal()));
+            Assert.False(writer.Wake.TryRead(out _));
+        }
+
+        Assert.True(writer.TryWrite(Signal()));
+
+        Assert.True(writer.Wake.TryRead(out _));
     }
 
     [Fact]
@@ -787,6 +815,23 @@ public sealed class SignalAdmissionTests
         Assert.Equal(
             ["ghost", "mail"],
             (await fixture.DeliveryRowsAsync()).Select(r => r.Sink).Order()
+        );
+    }
+
+    [Fact]
+    public async Task ASinkNameOfSixtyFourCharactersIsRouted()
+    {
+        string longest = new('x', 64);
+        await using var fixture = new SignalFixture(
+            router: _ => new FixedRouter([longest]),
+            sinkNames: [longest]
+        );
+
+        await fixture.WriteAsync(fixture.Signal());
+
+        Assert.Equal(
+            [longest],
+            (await fixture.DeliveryRowsAsync()).Select(r => r.Sink)
         );
     }
 

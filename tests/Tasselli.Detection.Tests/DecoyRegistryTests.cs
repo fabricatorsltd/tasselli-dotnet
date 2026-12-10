@@ -327,6 +327,42 @@ public sealed class DecoyRegistryTests
         Assert.True(catalog.IsDecoyLogin("three@example.test"));
     }
 
+    // An interval below a second ticks every second; one above it ticks at
+    // the interval.
+    [Theory]
+    [InlineData(500, 1000)]
+    [InlineData(2000, 2000)]
+    public async Task TheRefresherTicksAtTheIntervalButNeverBelowASecond(
+        int configured,
+        int ticks
+    )
+    {
+        await using var fixture = new RegistryFixture(
+            TimeSpan.FromMilliseconds(configured)
+        );
+        using DecoyCatalog catalog = fixture.Catalog();
+        var clock = new RefreshClock(fixture.Clock);
+        using var refresher = new DecoyRegistryRefresher(
+            catalog,
+            fixture.Options,
+            clock,
+            NullLogger<DecoyRegistryRefresher>.Instance
+        );
+
+        await refresher.StartAsync(default);
+        try
+        {
+            (_, TimeSpan due, TimeSpan period) =
+                await clock.Scheduled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(TimeSpan.FromMilliseconds(ticks), due);
+            Assert.Equal(TimeSpan.FromMilliseconds(ticks), period);
+        }
+        finally
+        {
+            await refresher.StopAsync(default);
+        }
+    }
+
     [Fact]
     public async Task ARefreshFailureIsLoggedAndTheNextTickRefreshesAgain()
     {
@@ -740,6 +776,31 @@ public sealed class DecoyRegistryTests
 
         Assert.Equal(DecoyLookupResult.Unavailable, lookup.Result);
         Assert.Equal(2, catalog.Snapshot.Shards[shardId].Version);
+    }
+
+    // The version list says newer but the row read is the one this node
+    // holds: it is read again, not taken for a rollback.
+    [Fact]
+    public async Task ARowAtTheSnapshotVersionIsReadAgainNotFailed()
+    {
+        await using var fixture = new RegistryFixture();
+        var store = new RewritingStore(fixture.Store());
+        await fixture.AppendAsync(
+            "tenant-k",
+            RegistryFixture.Account("tenant-k", "u-13")
+        );
+        int shardId = fixture.Cipher.ShardOf("tenant-k");
+        using DecoyCatalog catalog = fixture.Catalog(store);
+        await catalog.InitializeAsync(default);
+        store.Versions = versions => versions.SetItem(shardId, 2);
+
+        DecoyLookup lookup = await catalog.FindAccountFreshAsync(
+            new(RegistryFixture.Authority, TestUserIds.Of("u-13")),
+            default
+        );
+
+        Assert.Equal(DecoyLookupResult.Decoy, lookup.Result);
+        Assert.Equal(1, catalog.Snapshot.Shards[shardId].Version);
     }
 
     [Fact]
