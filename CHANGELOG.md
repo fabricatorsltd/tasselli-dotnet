@@ -73,6 +73,8 @@
 - Stop recording an overrun for an email link or password reset request that
   took exactly its minimum duration: `tasselli.email_link.overruns` and
   `tasselli.password_reset.overruns` now count only requests that took longer.
+- Pin the OpenID Connect dependency's `Microsoft.Bcl.Cryptography` transitive
+  package to patched 10.0.16 (CVE-2026-128145).
 
 ## 0.33.1 (2026-12-04)
 
