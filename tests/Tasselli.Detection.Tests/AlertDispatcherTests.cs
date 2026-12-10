@@ -1,6 +1,10 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
+using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -600,6 +604,104 @@ public sealed partial class AlertDispatcherTests
         );
     }
 
+    [Fact]
+    public async Task ASinkCallThatTimesOutIsRetried()
+    {
+        await using var fixture = new DispatcherFixture();
+        var sink = new HangingSink(fixture.SinkName);
+        using SecurityAlertDispatcher<DispatcherContext> dispatcher =
+            Dispatcher(fixture, fixture, sink, new ShortTimers(fixture.Clock));
+        Guid id = await fixture.AddAsync();
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+
+        SecurityAlertDeliveryRecord row = await fixture.ReadAsync(id);
+        Assert.Equal(AlertDeliveryState.Pending, row.State);
+        Assert.Equal((int)AlertFailureClass.Retry, row.LastFailure);
+        Assert.Null(row.LastStatusCode);
+        Assert.Equal(now + TimeSpan.FromSeconds(1).Ticks, row.DueUtcTicks);
+        Assert.Null(row.LeaseToken);
+        Assert.Equal(1, sink.Calls);
+    }
+
+    [Fact]
+    public async Task AMarkThatHitsADatabaseErrorIsRetriedAfterAGrowingPause()
+    {
+        await using var fixture = new DispatcherFixture();
+        // The claim and the renewal pass; the completion fails twice.
+        var updates = new FailingUpdates(n => n is 3 or 4);
+        var sink = new ScriptedSink(fixture.SinkName);
+        using SecurityAlertDispatcher<DispatcherContext> dispatcher =
+            Dispatcher(
+                fixture,
+                new InterceptedFactory(fixture, updates),
+                sink,
+                fixture.Clock
+            );
+        Guid id = await fixture.AddAsync();
+
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+
+        Assert.Equal(
+            AlertDeliveryState.Delivered,
+            (await fixture.ReadAsync(id)).State
+        );
+        Assert.Single(sink.Delivered);
+        long[] times = updates.Times;
+        Assert.Equal(5, times.Length);
+        Assert.True(
+            Stopwatch.GetElapsedTime(times[2], times[3])
+                >= TimeSpan.FromMilliseconds(90)
+        );
+        Assert.True(
+            Stopwatch.GetElapsedTime(times[3], times[4])
+                >= TimeSpan.FromMilliseconds(190)
+        );
+    }
+
+    [Fact]
+    public async Task ARenewalThatHitsADatabaseErrorIsNotRetriedAndNothingIsSent()
+    {
+        await using var fixture = new DispatcherFixture();
+        var updates = new FailingUpdates(n => n == 2);
+        var sink = new ScriptedSink(fixture.SinkName);
+        using SecurityAlertDispatcher<DispatcherContext> dispatcher =
+            Dispatcher(
+                fixture,
+                new InterceptedFactory(fixture, updates),
+                sink,
+                fixture.Clock
+            );
+        Guid id = await fixture.AddAsync();
+
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+
+        Assert.Empty(sink.Attempts);
+        Assert.Equal(2, updates.Times.Length);
+        SecurityAlertDeliveryRecord row = await fixture.ReadAsync(id);
+        Assert.Equal(AlertDeliveryState.Leased, row.State);
+        Assert.NotNull(row.LeaseToken);
+    }
+
+    private static SecurityAlertDispatcher<DispatcherContext> Dispatcher(
+        DispatcherFixture fixture,
+        IDbContextFactory<DispatcherContext> factory,
+        ISecurityAlertSink sink,
+        TimeProvider clock
+    ) =>
+        new(
+            factory,
+            [sink],
+            fixture.Crypto,
+            new PlainAlertCodec(),
+            Options.Create(
+                new DetectionOptions { MaxDeliveryAge = TimeSpan.FromHours(24) }
+            ),
+            clock,
+            NullLogger<SecurityAlertDispatcher<DispatcherContext>>.Instance
+        );
+
     internal sealed class DispatcherContext(
         DbContextOptions<DispatcherContext> options
     ) : DbContext(options)
@@ -759,5 +861,102 @@ public sealed partial class AlertDispatcherTests
             _dispatchers.Add(dispatcher);
             return dispatcher;
         }
+    }
+
+    // Waits until its call is cancelled.
+    private sealed class HangingSink(string name) : ISecurityAlertSink
+    {
+        private int _calls;
+
+        public string Name { get; } = name;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public async Task DeliverAsync(
+            SecurityAlert alert,
+            CancellationToken cancellationToken
+        )
+        {
+            Interlocked.Increment(ref _calls);
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
+    }
+
+    // The test clock's time, with every timer firing after 20 milliseconds.
+    private sealed class ShortTimers(TestClock clock) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => clock.GetUtcNow();
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        ) => base.CreateTimer(callback, state, Short(dueTime), Short(period));
+
+        private static TimeSpan Short(TimeSpan value) =>
+            value == Timeout.InfiniteTimeSpan || value == TimeSpan.Zero
+                ? value
+                : TimeSpan.FromMilliseconds(20);
+    }
+
+    // Records when each UPDATE starts and fails the ones fail picks, by
+    // their 1-based position.
+    private sealed class FailingUpdates(Func<int, bool> fail)
+        : DbCommandInterceptor
+    {
+        private readonly ConcurrentQueue<long> _times = new();
+        private int _count;
+
+        public long[] Times => [.. _times];
+
+        public override ValueTask<
+            InterceptionResult<int>
+        > NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (
+                command.CommandText.StartsWith(
+                    "UPDATE",
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                _times.Enqueue(Stopwatch.GetTimestamp());
+                if (fail(Interlocked.Increment(ref _count)))
+                {
+                    throw new SqliteException("Injected failure.", 5);
+                }
+            }
+            return base.NonQueryExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+    }
+
+    // Contexts over the fixture's database that run one interceptor.
+    private sealed class InterceptedFactory(
+        DispatcherFixture fixture,
+        IInterceptor interceptor
+    ) : IDbContextFactory<DispatcherContext>
+    {
+        private readonly DbContextOptions<DispatcherContext> _options =
+            new DbContextOptionsBuilder<DispatcherContext>()
+                .UseSqlite(
+                    "Data Source="
+                        + fixture.Path
+                        + ";Pooling=False;Default Timeout=30"
+                )
+                .AddInterceptors(interceptor)
+                .Options;
+
+        public DispatcherContext CreateDbContext() => new(_options);
     }
 }

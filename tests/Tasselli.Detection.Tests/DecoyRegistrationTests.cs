@@ -408,6 +408,24 @@ public sealed class DecoyRegistrationTests
         Assert.Empty(Warnings(separate));
     }
 
+    [Fact]
+    public async Task NoWarningWhenTheIdentityContextCannotBeResolved()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        int before = Warnings(host).Length;
+        var startup = new DecoyStartup<DecoyHostContext, UnregisteredContext>(
+            host.Services,
+            host.Services.GetRequiredService<
+                ILogger<DecoyStartup<DecoyHostContext, UnregisteredContext>>
+            >()
+        );
+
+        await startup.StartAsync(default);
+
+        Assert.Equal(1, before);
+        Assert.Equal(before, Warnings(host).Length);
+    }
+
     public static TheoryData<string, string> RefusedOptions()
     {
         var data = new TheoryData<string, string>();
@@ -470,6 +488,11 @@ public sealed class DecoyRegistrationTests
                 )
             ),
         ];
+
+    // An identity context nothing registers.
+    private sealed class UnregisteredContext(
+        DbContextOptions<UnregisteredContext> options
+    ) : DbContext(options);
 
     private sealed class NoMailer : IPasswordResetMailer
     {

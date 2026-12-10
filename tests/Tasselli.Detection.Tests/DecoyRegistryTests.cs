@@ -795,6 +795,22 @@ public sealed class DecoyRegistryTests
         await RaceAsync(fixture, writers: 6, entriesPerWriter: 5);
     }
 
+    [Fact]
+    public async Task AnEmptyShardListIsAnsweredWithoutOpeningTheDatabase()
+    {
+        await using var fixture = new RegistryFixture();
+        var store = new EfDecoyRegistryStore<RegistryContext>(
+            new NoDatabase(),
+            fixture.Cipher,
+            fixture.Clock
+        );
+
+        Assert.Empty(await store.ReadShardsAsync([], default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.ReadShardsAsync([1], default)
+        );
+    }
+
     private static async Task FreshLookup(bool postgres)
     {
         await using var fixture = new RegistryFixture(postgres: postgres);
@@ -975,6 +991,13 @@ public sealed class DecoyRegistryTests
             long expectedVersion,
             CancellationToken cancellationToken
         ) => inner.TryUpdateAsync(shard, expectedVersion, cancellationToken);
+    }
+
+    // A factory for a database that must not be opened.
+    private sealed class NoDatabase : IDbContextFactory<RegistryContext>
+    {
+        public RegistryContext CreateDbContext() =>
+            throw new InvalidOperationException("No database.");
     }
 
     // A store whose version list and shard rows the test rewrites, and

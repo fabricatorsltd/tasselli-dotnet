@@ -479,6 +479,68 @@ public sealed class SignalErasureTests
         );
     }
 
+    [Fact]
+    public async Task ADecoySignalLosesWhicheverFieldItHasAndOneWithNoneIsLeftAlone()
+    {
+        await using var fixture = new SignalFixture();
+        var catalog = new FakeDecoyCatalog();
+        catalog.AddAccount(Subject, "decoy@example.invalid");
+        await fixture.WriteAsync(
+            fixture.Signal("test.detail", subject: Key, detail: "d"),
+            fixture.Signal("test.actor", subject: Key, actor: "staff-1"),
+            fixture.Signal("test.bare", subject: Key)
+        );
+        SecuritySignalRecord bare = (await fixture.SignalRowsAsync()).Single(
+            row => fixture.Open(row).Rule == "test.bare"
+        );
+
+        SecuritySignalErasure erased = await Eraser(fixture, catalog)
+            .EraseSubjectAsync(Subject, NoActors, default);
+
+        // Two signals and the delivery that carried the detail.
+        Assert.Equal(new SecuritySignalErasure(0, 3, 0), erased);
+        List<SecuritySignal> signals = await fixture.SignalsAsync();
+        Assert.Equal(3, signals.Count);
+        Assert.All(signals, signal =>
+        {
+            Assert.Equal(Key, signal.SubjectKey);
+            Assert.Null(signal.Detail);
+            Assert.Null(signal.ActorKey);
+        });
+        Assert.Equal(
+            bare.Sealed,
+            (await fixture.SignalRowsAsync())
+                .Single(row => row.Id == bare.Id)
+                .Sealed
+        );
+    }
+
+    [Fact]
+    public async Task ADeliveryThatNoLongerOpensIsSkippedAndTheSignalStillErased()
+    {
+        await using var fixture = new SignalFixture();
+        await fixture.WriteAsync(
+            fixture.Signal(source: "ip:198.51.100.7", subject: Key, detail: "d")
+        );
+        await using (SignalTestContext context = fixture.CreateDbContext())
+        {
+            SecurityAlertDeliveryRecord row = await context
+                .Set<SecurityAlertDeliveryRecord>()
+                .SingleAsync();
+            byte[] tampered = [.. row.Sealed];
+            tampered[^1] ^= 1;
+            row.Sealed = tampered;
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(
+            new SecuritySignalErasure(1, 0, 0),
+            await fixture.Eraser.EraseSubjectAsync(Subject, NoActors, default)
+        );
+
+        Assert.Empty(await fixture.SignalsAsync());
+    }
+
     private static SecuritySignal Open(
         SignalFixture fixture,
         SecuritySignalRecord row

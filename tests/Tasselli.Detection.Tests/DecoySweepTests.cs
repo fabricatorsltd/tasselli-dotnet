@@ -455,6 +455,101 @@ public sealed class DecoySweepTests
         );
     }
 
+    [Fact]
+    public async Task ARowAndItsSignalAcrossTheNextBucketBoundaryAreMatched()
+    {
+        await using var rig = new SweepRig(["a"]);
+        rig.Fixture.Clock.Advance(TimeSpan.FromMinutes(90));
+        var boundary = new DateTimeOffset(rig.Fixture.Hour, TimeSpan.Zero);
+        // The row is the last seconds of one bucket, the signal the first
+        // second of the next.
+        await rig.Fixture.WriteAsync(
+            rig.Live("a", boundary + TimeSpan.FromSeconds(1))
+        );
+        await rig.AddRowAsync("a", boundary - TimeSpan.FromSeconds(2));
+
+        Assert.Equal(0, await rig.RunAsync());
+    }
+
+    [Fact]
+    public async Task AnEmptySnapshotOpensNoIdentityDatabase()
+    {
+        await using var rig = new SweepRig(["a"]);
+        var catalog = new FakeCatalog(["t0"]);
+        using var sweep = new DecoySweep<SignalTestContext>(
+            new CatalogIdentityDatabases(catalog),
+            () => DecoySnapshot.Empty,
+            rig.Fixture.Crypto,
+            rig.Fixture.SignalCodec,
+            rig.Fixture.Writer,
+            rig.Fixture,
+            Microsoft.Extensions.Options.Options.Create(rig.Fixture.Options),
+            rig.Fixture.Clock,
+            NullLogger<DecoySweep<SignalTestContext>>.Instance
+        );
+
+        Assert.Equal(0, await sweep.RunOnceAsync());
+
+        Assert.Empty(catalog.Created);
+    }
+
+    [Fact]
+    public async Task APassCancelledOnItsOwnDoesNotStopTheLoop()
+    {
+        await using var rig = new SweepRig(["a"]);
+        await rig.AddRowAsync("a", rig.Ago(TimeSpan.FromMinutes(10)));
+        int calls = 0;
+        using DecoySweep<SignalTestContext> sweep = rig.NewSweep(
+            snapshot: current =>
+                Interlocked.Increment(ref calls) == 1
+                    ? throw new OperationCanceledException()
+                    : current,
+            clock: new ShortTimers(rig.Fixture.Clock)
+        );
+
+        await sweep.StartAsync(CancellationToken.None);
+        try
+        {
+            for (
+                int wait = 0;
+                wait < 500 && (await rig.Fixture.SignalRowsAsync()).Count == 0;
+                wait++
+            )
+            {
+                await rig.FlushAsync();
+                await Task.Delay(20);
+            }
+        }
+        finally
+        {
+            await sweep.StopAsync(CancellationToken.None);
+        }
+
+        Assert.Single(await rig.Fixture.SignalRowsAsync());
+        Assert.True(Volatile.Read(ref calls) >= 2);
+        Assert.True(sweep.ExecuteTask!.IsCompletedSuccessfully);
+    }
+
+    [Fact]
+    public async Task AnErrorAsTheHostStopsEndsTheLoopWithoutAFault()
+    {
+        await using var rig = new SweepRig(["a"]);
+        using var stopping = new CancellationTokenSource();
+        using DecoySweep<SignalTestContext> sweep = rig.NewSweep(
+            snapshot: _ =>
+            {
+                stopping.Cancel();
+                throw new InvalidOperationException("Registry unavailable.");
+            },
+            clock: new ShortTimers(rig.Fixture.Clock)
+        );
+
+        await sweep.StartAsync(stopping.Token);
+        await sweep.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(sweep.ExecuteTask.IsCompletedSuccessfully);
+    }
+
     private static string[] Names(int count) =>
         [.. Enumerable.Range(0, count).Select(i => "d" + i)];
 
@@ -505,6 +600,24 @@ public sealed class DecoySweepTests
                 ? throw new InvalidOperationException("tenant database down")
                 : Factory!(tenantKey);
         }
+    }
+
+    // The test clock's time, with every timer firing after 20 milliseconds.
+    private sealed class ShortTimers(TestClock clock) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => clock.GetUtcNow();
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        ) => base.CreateTimer(callback, state, Short(dueTime), Short(period));
+
+        private static TimeSpan Short(TimeSpan value) =>
+            value == Timeout.InfiniteTimeSpan || value == TimeSpan.Zero
+                ? value
+                : TimeSpan.FromMilliseconds(20);
     }
 
     private sealed class AuditQueryCounter : DbCommandInterceptor
@@ -673,17 +786,19 @@ public sealed class DecoySweepTests
         public DecoySweep<SignalTestContext> NewSweep(
             ISecuritySignalWriter? writer = null,
             TimeSpan? tenantTimeout = null,
-            DrillPresence? drill = null
+            DrillPresence? drill = null,
+            Func<DecoySnapshot, DecoySnapshot>? snapshot = null,
+            TimeProvider? clock = null
         ) =>
             new(
                 _databases,
-                () => _snapshot,
+                snapshot is null ? () => _snapshot : () => snapshot(_snapshot),
                 Fixture.Crypto,
                 Fixture.SignalCodec,
                 writer ?? Fixture.Writer,
                 Fixture,
                 Microsoft.Extensions.Options.Options.Create(Fixture.Options),
-                Fixture.Clock,
+                clock ?? Fixture.Clock,
                 NullLogger<DecoySweep<SignalTestContext>>.Instance,
                 drill
             )

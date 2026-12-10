@@ -693,6 +693,108 @@ public sealed class SignalStoreTests
         );
     }
 
+    [Fact]
+    public async Task AWriteThatFailsThreeTimesIsGivenBackToTheCaller()
+    {
+        var failing = new FailingSaves(3);
+        await using var fixture = new SignalFixture(customize: builder =>
+            builder.AddInterceptors(failing)
+        );
+
+        await Assert.ThrowsAsync<DbUpdateException>(() =>
+            fixture.Store.WriteAsync(
+                [fixture.Signal(source: "ip:198.51.100.7")],
+                default
+            )
+        );
+
+        Assert.Equal(3, failing.Calls);
+        Assert.Empty(await fixture.SignalRowsAsync());
+    }
+
+    [Fact]
+    public async Task AWindowCloseThatFailsIsLeftForTheNextPass()
+    {
+        var hook = new TransactionHook();
+        await using SignalFixture fixture = await OpenWindowAsync(hook);
+        hook.Next = () =>
+            throw new DbUpdateException("Simulated claim conflict.");
+
+        Assert.Equal(0, await fixture.Store.CloseWindowsAsync(default));
+        Assert.Single(await fixture.AlertsAsync());
+
+        Assert.Equal(1, await fixture.Store.CloseWindowsAsync(default));
+        Assert.Equal(2, (await fixture.AlertsAsync()).Count);
+    }
+
+    [Fact]
+    public async Task AWindowAnotherNodeClaimedFirstIsNotCounted()
+    {
+        var hook = new TransactionHook();
+        await using SignalFixture fixture = await OpenWindowAsync(hook);
+        hook.Next = async () =>
+        {
+            await using SignalTestContext other = fixture.CreateDbContext();
+            await other
+                .Set<SecurityAlertMarkerRecord>()
+                .Where(marker => marker.AlertId != null)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(
+                        marker => marker.DeliveredCount,
+                        marker => marker.Count
+                    )
+                );
+        };
+
+        Assert.Equal(0, await fixture.Store.CloseWindowsAsync(default));
+
+        Assert.Single(await fixture.AlertsAsync());
+    }
+
+    [Fact]
+    public async Task AWindowWhoseFirstAlertIsGoneIsClaimedWithoutAnUpdate()
+    {
+        await using SignalFixture fixture = await OpenWindowAsync(null);
+        await using (SignalTestContext context = fixture.CreateDbContext())
+        {
+            await context
+                .Set<SecurityAlertDeliveryRecord>()
+                .ExecuteDeleteAsync();
+        }
+
+        Assert.Equal(0, await fixture.Store.CloseWindowsAsync(default));
+
+        SecurityAlertMarkerRecord marker = Assert.Single(
+            await fixture.MarkersAsync(),
+            item => item.AlertId is not null
+        );
+        Assert.Equal(2, marker.Count);
+        Assert.Equal(2, marker.DeliveredCount);
+        Assert.Empty(await fixture.DeliveryRowsAsync());
+        Assert.Equal(0, await fixture.Store.CloseWindowsAsync(default));
+    }
+
+    // Two signals of one alert, with the clock past the window's close.
+    private static async Task<SignalFixture> OpenWindowAsync(
+        TransactionHook? hook
+    )
+    {
+        var fixture = new SignalFixture(customize: builder =>
+        {
+            if (hook is not null)
+            {
+                builder.AddInterceptors(hook);
+            }
+        });
+        await fixture.WriteAsync(
+            fixture.Signal(source: "ip:198.51.100.7", placement: "t1"),
+            fixture.Signal(source: "ip:198.51.100.7", placement: "t1")
+        );
+        Assert.Single(await fixture.AlertsAsync());
+        fixture.Clock.Advance(TimeSpan.FromHours(1) + TimeSpan.FromSeconds(31));
+        return fixture;
+    }
+
     private static SecuritySignalRecord Signal(long expires) =>
         new()
         {
@@ -816,6 +918,51 @@ public sealed class SignalStoreTests
                 }
                 await Task.Delay(10, cancellationToken);
             }
+        }
+    }
+
+    // Fails the first count saves.
+    private sealed class FailingSaves(int count) : SaveChangesInterceptor
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        ) =>
+            Interlocked.Increment(ref _calls) <= count
+                ? throw new DbUpdateException("Simulated outage.")
+                : base.SavingChangesAsync(eventData, result, cancellationToken);
+    }
+
+    // Runs Next once, before the next transaction starts.
+    private sealed class TransactionHook : DbTransactionInterceptor
+    {
+        private Func<Task>? _next;
+
+        public Func<Task>? Next
+        {
+            get => Volatile.Read(ref _next);
+            set => Volatile.Write(ref _next, value);
+        }
+
+        public override async ValueTask<
+            InterceptionResult<DbTransaction>
+        > TransactionStartingAsync(
+            DbConnection connection,
+            TransactionStartingEventData eventData,
+            InterceptionResult<DbTransaction> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (Interlocked.Exchange(ref _next, null) is { } next)
+            {
+                await next();
+            }
+            return result;
         }
     }
 

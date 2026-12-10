@@ -727,6 +727,23 @@ public sealed class DetectionContractTests
         );
     }
 
+    [Fact]
+    public void ATableNameMustBeNonBlankAndAtMost128Characters()
+    {
+        foreach (string table in new[] { " ", new string('t', 129) })
+        {
+            ArgumentException error = Assert.Throws<ArgumentException>(() =>
+                new ModelBuilder().ApplyConfiguration(
+                    new SecuritySignalConfiguration(table: table)
+                )
+            );
+            Assert.Equal("table", error.ParamName);
+        }
+        new ModelBuilder().ApplyConfiguration(
+            new SecuritySignalConfiguration(table: new string('t', 128))
+        );
+    }
+
     private static void MailSink(MailSinkOptions options)
     {
         options.Recipients = ["security@example.test"];
