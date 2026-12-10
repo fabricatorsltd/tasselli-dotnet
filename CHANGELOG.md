@@ -70,6 +70,9 @@
   constructor: it answered 409 with no error object, and a custom
   `WriteDenial` received `null` for the error. It now answers the same
   `Impersonation.ActorRefused` denial as the wrapper's own refusal.
+- Stop recording an overrun for an email link or password reset request that
+  took exactly its minimum duration: `tasselli.email_link.overruns` and
+  `tasselli.password_reset.overruns` now count only requests that took longer.
 
 ## 0.33.1 (2026-12-04)
 

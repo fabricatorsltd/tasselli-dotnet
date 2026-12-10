@@ -1265,9 +1265,11 @@ public sealed class PasswordResetTests
     }
 
     // Frozen time that moves while the mail is sent: past a positive minimum
-    // the request records its overrun, without a minimum nothing.
+    // the request records its overrun; at exactly the minimum or without a
+    // minimum nothing.
     [Theory]
     [InlineData(50, 3)]
+    [InlineData(2000, 2)]
     [InlineData(0, 7)]
     public async Task AResetRequestRecordsAnOverrunOnlyPastAPositiveMinimum(
         int minimum,
@@ -1312,7 +1314,10 @@ public sealed class PasswordResetTests
         );
 
         Assert.Equal(1, mailer.Calls);
-        Assert.Equal(minimum > 0, overruns.Contains(seconds * 1000d));
+        Assert.Equal(
+            minimum > 0 && seconds * 1000 > minimum,
+            overruns.Contains(seconds * 1000d)
+        );
     }
 
     public static TheoryData<Dictionary<string, string>> InvalidContexts() =>

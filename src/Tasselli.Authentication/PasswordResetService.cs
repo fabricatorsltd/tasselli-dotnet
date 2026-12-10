@@ -328,7 +328,7 @@ public sealed class PasswordResetService
             }
         }
         TimeSpan elapsed = _clock.GetElapsedTime(started);
-        if (elapsed < _options.ResetMinimumDuration)
+        if (elapsed <= _options.ResetMinimumDuration)
         {
             await ResponsePadding.UntilAsync(
                 _clock,

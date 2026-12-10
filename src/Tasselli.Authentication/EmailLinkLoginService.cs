@@ -212,7 +212,7 @@ public sealed class EmailLinkLoginService
             }
         }
         TimeSpan elapsed = _clock.GetElapsedTime(started);
-        if (elapsed < options.MinimumDuration)
+        if (elapsed <= options.MinimumDuration)
         {
             await ResponsePadding.UntilAsync(
                 _clock,
