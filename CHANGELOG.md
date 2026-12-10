@@ -78,8 +78,8 @@
 - Count a run of slashes as one in honeypot paths, so a probe such as `//.env`
   or `//wp-admin/` is a hit; an encoded slash (`%2F`, which the server leaves
   encoded in the request path) counts as a slash, so `/.env%2F` is a hit too.
-  A configured path with repeated slashes is normalized too: if it now names
-  a mapped endpoint, startup fails.
+  A configured path with repeated or encoded slashes is normalized too: if it
+  now names a mapped endpoint, startup fails.
 
 ## 0.33.1 (2026-12-04)
 
