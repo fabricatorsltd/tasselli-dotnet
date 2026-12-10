@@ -1037,9 +1037,29 @@ public sealed class AuditChainTests
         Assert.Single(forged.Issues, issue =>
             issue.Kind == AuditVerificationIssueKind.CheckpointSignatureInvalid
         );
+        // So is a bad anchor at the end of the range.
+        AuditVerificationReport forgedAtEnd = await VerifyTextAsync(
+            AuditFixture.CutBundle(bundle, 3, 6),
+            keys,
+            anchor with
+            {
+                CreatedUtcTicks = anchor.CreatedUtcTicks + 1,
+            }
+        );
+        Assert.Single(forgedAtEnd.Issues, issue =>
+            issue.Kind == AuditVerificationIssueKind.CheckpointSignatureInvalid
+        );
 
         // No entries is never valid, with or without trusted keys.
-        foreach ((long from, long to) in new[] { (5L, 9L), (1L, 6L), (1L, 0L) })
+        foreach (
+            (long from, long to) in new[]
+            {
+                (5L, 9L),
+                (4L, 4L),
+                (1L, 6L),
+                (1L, 0L),
+            }
+        )
         {
             string empty = AuditFixture.CutBundle(bundle, 0, to, from);
             foreach (
@@ -2245,6 +2265,193 @@ public sealed class AuditChainTests
             configure(options);
             Assert.Equal(expected, options.IsValid());
         }
+    }
+
+    [Fact]
+    public void SealerSettingsAcceptTheirBoundsAndRefuseTheNextValue()
+    {
+        var tick = TimeSpan.FromTicks(1);
+        foreach (
+            (Action<AuditSealerSettings> configure, bool expected) in new (
+                Action<AuditSealerSettings>,
+                bool
+            )[]
+            {
+                (settings => settings.BatchSize = 1, true),
+                (settings => settings.BatchSize = 0, false),
+                (settings => settings.BatchSize = 5000, true),
+                (settings => settings.BatchSize = 5001, false),
+                (
+                    settings =>
+                        settings.LeaseDuration = TimeSpan.FromSeconds(1),
+                    true
+                ),
+                (
+                    settings =>
+                        settings.LeaseDuration = TimeSpan.FromSeconds(1) - tick,
+                    false
+                ),
+                (settings => settings.CheckpointEvery = 1, true),
+                (settings => settings.CheckpointEvery = 0, false),
+                (settings => settings.CheckpointInterval = tick, true),
+                (
+                    settings => settings.CheckpointInterval = TimeSpan.Zero,
+                    false
+                ),
+            }
+        )
+        {
+            var settings = new AuditSealerSettings();
+            configure(settings);
+            Assert.Equal(expected, settings.IsValid());
+        }
+    }
+
+    [Fact]
+    public async Task ACheckpointIsDueExactlyOneIntervalAfterTheLastOne()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b", "c");
+        Assert.Equal(3, await f.SealAsync());
+        await f.AddBatchesAsync("d");
+        Assert.Equal(1, await f.SealAsync());
+        AuditCheckpoint last = (
+            await f.Source.LastCheckpointAsync("Records:default", default)
+        )!;
+        Assert.Equal(3, last.Sequence);
+        f.Clock.Advance(
+            TimeSpan.FromTicks(
+                last.CreatedUtcTicks
+                    + f.Settings.CheckpointInterval.Ticks
+                    - f.Clock.GetUtcNow().UtcTicks
+                    - 1
+            )
+        );
+        AuditChainSealer sealer = f.Sealer();
+
+        Assert.Null(
+            await sealer.CheckpointAsync(f.Source, "Records:default", default)
+        );
+        f.Clock.Advance(TimeSpan.FromTicks(1));
+        Assert.Equal(
+            4,
+            (
+                await sealer.CheckpointAsync(
+                    f.Source,
+                    "Records:default",
+                    default
+                )
+            )?.Sequence
+        );
+    }
+
+    [Fact]
+    public async Task AHeadAtItsLastCheckpointIsNotSignedAgainAfterTheInterval()
+    {
+        await using AuditFixture f = await SealedAsync(false, 3);
+        f.Clock.Advance(f.Settings.CheckpointInterval * 2);
+        int adds = 0;
+
+        Assert.Null(
+            await f.Sealer()
+                .CheckpointAsync(new RacingSource(f.Source, rival: () =>
+                    {
+                        adds++;
+                        return Task.CompletedTask;
+                    }), "Records:default", default)
+        );
+        Assert.Equal(0, adds);
+    }
+
+    [Fact]
+    public async Task APassWithNothingPendingCommitsNothingAndStillCheckpoints()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b");
+        Assert.Equal(2, await UnsignedSealAsync(f));
+
+        // Every commit would lose: the pass only checkpoints the head.
+        Assert.Equal(
+            0,
+            await f.Sealer()
+                .SealAsync(
+                    new RacingSource(f.Source, losesCommit: true),
+                    "Records:default",
+                    "sealer-a",
+                    default
+                )
+        );
+        Assert.Equal(
+            2,
+            (
+                await f.Source.LastCheckpointAsync("Records:default", default)
+            )?.Sequence
+        );
+    }
+
+    [Fact]
+    public async Task ARangeOfOneSequenceIsValidOnlyWhenACheckpointSignsIt()
+    {
+        await using AuditFixture f = await SealedAsync(false, 6);
+        IReadOnlyList<AuditPublicKey> keys = f.Signer.PublicKeys;
+        var verifier = new AuditChainVerifier([]);
+
+        Assert.Empty(
+            (
+                await verifier.VerifySourceAsync(
+                    f.Source,
+                    "Records:default",
+                    keys,
+                    new AuditVerificationOptions
+                    {
+                        FromSequence = 6,
+                        ToSequence = 6,
+                    }
+                )
+            ).Issues
+        );
+        Assert.Equal(
+            new AuditVerificationIssue(
+                AuditVerificationIssueKind.Unauthenticated,
+                5
+            ),
+            Assert.Single(
+                (
+                    await verifier.VerifySourceAsync(
+                        f.Source,
+                        "Records:default",
+                        keys,
+                        new AuditVerificationOptions
+                        {
+                            FromSequence = 5,
+                            ToSequence = 5,
+                        }
+                    )
+                ).Issues
+            )
+        );
+
+        using var output = new MemoryStream();
+        await new AuditExporter([f.Source], [], f.Clock, f.Signer).ExportAsync(
+            output,
+            new AuditExportRequest(
+                "Records:default",
+                AuditExportFormat.JsonLines
+            )
+            {
+                FromSequence = 6,
+                ToSequence = 6,
+            },
+            default
+        );
+        AuditVerificationReport bundle = await VerifyTextAsync(
+            Encoding.UTF8.GetString(output.ToArray()),
+            keys
+        );
+        Assert.Equal(1, bundle.EntriesChecked);
+        Assert.Empty(bundle.Issues);
     }
 
     // Both checks look at [now - OrphanWindow, now - OrphanAge).

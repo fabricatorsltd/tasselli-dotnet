@@ -146,6 +146,56 @@ public sealed class AuditPartitionScopeTests
     }
 
     [Fact]
+    public void ThePartitionGrammarIncludesTheBoundsOfEveryPart()
+    {
+        string longestKey = new('a', AuditPartitions.MaximumCompanyKeyLength);
+        string longestClass = new(
+            'a',
+            AuditPartitions.MaximumRetentionClassLength
+        );
+        foreach (
+            (string companyKey, string? retentionClass) in new (
+                string,
+                string?
+            )[]
+            {
+                ("0", null),
+                ("9", null),
+                (longestKey, null),
+                ("x", "a"),
+                ("x", "z"),
+                ("x", "b0"),
+                ("x", "b9"),
+                ("x", longestClass),
+            }
+        )
+        {
+            string partition = AuditPartitions.Company(
+                1,
+                companyKey,
+                retentionClass
+            );
+            Assert.True(
+                AuditPartitions.TryParse(
+                    partition,
+                    out AuditCompanyPartition parsed
+                ),
+                partition
+            );
+            Assert.Equal(
+                new AuditCompanyPartition(1, companyKey, retentionClass),
+                parsed
+            );
+        }
+
+        // A prefix needs a digit and then a dot; digits up to the end are
+        // no prefix.
+        Assert.True(AuditPartitions.IsPrefixed("s1."));
+        Assert.False(AuditPartitions.IsPrefixed("s12"));
+        Assert.False(AuditPartitions.IsPrefixed("s.c"));
+    }
+
+    [Fact]
     public async Task AModifiedRecordInsideBeginPartitionWithTheDefaultResolverIsWritten()
     {
         await using var f = new AuditFixture();

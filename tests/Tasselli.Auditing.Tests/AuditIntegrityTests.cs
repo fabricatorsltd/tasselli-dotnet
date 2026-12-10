@@ -238,6 +238,76 @@ public sealed class AuditIntegrityTests
     }
 
     [Fact]
+    public async Task ACheckpointKeyVerifiesFromItsValidFromUntilBeforeItsValidUntilUpToTheLastTick()
+    {
+        using var signer = new PemAuditCheckpointSigner(
+            new AuditCheckpointSigningOptions
+            {
+                Keys = [new("k1", AuditFixture.Pem())],
+            }
+        );
+        AuditPublicKey key = signer.PublicKeys[0];
+        var created = new DateTimeOffset(42, TimeSpan.Zero);
+        AuditCheckpoint checkpoint = await SignAsync(created.UtcTicks);
+        Assert.True(
+            AuditChainVerifier.SignatureValid(
+                checkpoint,
+                [key with { ValidFrom = created }]
+            )
+        );
+        Assert.True(
+            AuditChainVerifier.SignatureValid(
+                checkpoint,
+                [key with { ValidUntil = created.AddTicks(1) }]
+            )
+        );
+        Assert.False(
+            AuditChainVerifier.SignatureValid(
+                checkpoint,
+                [key with { ValidUntil = created }]
+            )
+        );
+
+        long last = DateTimeOffset.MaxValue.UtcTicks;
+        Assert.True(
+            AuditChainVerifier.SignatureValid(
+                await SignAsync(last),
+                signer.PublicKeys
+            )
+        );
+        Assert.False(
+            AuditChainVerifier.SignatureValid(
+                await SignAsync(last + 1),
+                signer.PublicKeys
+            )
+        );
+
+        async Task<AuditCheckpoint> SignAsync(long createdUtcTicks) =>
+            new(
+                Guid.NewGuid(),
+                "Records:default",
+                1,
+                Link,
+                createdUtcTicks,
+                "k1",
+                "ES256",
+                Base64Url.EncodeToString(
+                    await signer.SignAsync(
+                        AuditHashes.CheckpointPayload(
+                            "Records:default",
+                            1,
+                            Link,
+                            createdUtcTicks,
+                            "k1",
+                            "ES256"
+                        ),
+                        default
+                    )
+                )
+            );
+    }
+
+    [Fact]
     public void SigningOptionsRejectNonP256AndDuplicateKeys()
     {
         using var rsa = System.Security.Cryptography.RSA.Create(2048);

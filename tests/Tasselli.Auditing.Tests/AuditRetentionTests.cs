@@ -209,6 +209,131 @@ public sealed class AuditRetentionTests
         );
     }
 
+    [Fact]
+    public async Task ARetirementTimeRunsFromTickZeroToTheLastTick()
+    {
+        using var retentionKeys = new PemAuditCheckpointSigner(
+            new AuditCheckpointSigningOptions
+            {
+                Keys = [new("r1", AuditFixture.Pem())],
+            }
+        );
+        long last = DateTimeOffset.MaxValue.UtcTicks;
+        foreach (
+            (long retiredTicks, bool expected) in new[]
+            {
+                (0L, true),
+                (-1L, false),
+                (last, true),
+                (last + 1, false),
+            }
+        )
+        {
+            var unsigned = new AuditRetirement(
+                Guid.NewGuid(),
+                AuditRetentionFixture.Chain,
+                3,
+                AuditHashes.Genesis(AuditRetentionFixture.Chain),
+                Guid.NewGuid(),
+                0,
+                retiredTicks,
+                Guid.NewGuid(),
+                3,
+                "r1",
+                PemAuditCheckpointSigner.Es256,
+                ""
+            );
+            AuditRetirement retirement = unsigned with
+            {
+                Signature = AuditChainVerifier.Encode(
+                    await retentionKeys.SignAsync(
+                        "r1",
+                        AuditRetirements.Payload(unsigned, "r1", "ES256"),
+                        default
+                    )
+                ),
+            };
+            Assert.Equal(
+                expected,
+                AuditRetirements.SignatureValid(
+                    retirement,
+                    retentionKeys.PublicKeys
+                )
+            );
+        }
+    }
+
+    [Fact]
+    public async Task AnOriginHoldsWithAZeroMinimumRetentionButNotANegativeOne()
+    {
+        await using AuditRetentionFixture f = await RetiredAsync();
+
+        AuditFixture.Consistent(
+            await f.VerifyAsync(options =>
+                options with
+                {
+                    MinimumRetention = ImmutableDictionary<
+                        string,
+                        TimeSpan
+                    >.Empty.Add("", TimeSpan.Zero),
+                }
+            )
+        );
+        await Invalid(f, options =>
+            options with
+            {
+                MinimumRetention = ImmutableDictionary<
+                    string,
+                    TimeSpan
+                >.Empty.Add("", TimeSpan.FromTicks(-1)),
+            }
+        );
+    }
+
+    [Fact]
+    public async Task TheOriginIsNeitherARetiredAnchorNorComparedWithTheHeadOnceAnEntryFollowsIt()
+    {
+        await using AuditRetentionFixture f = await RetiredAsync();
+        AuditRetirement origin = (
+            await f.Source.ReadOriginAsync(AuditRetentionFixture.Chain, default)
+        )!;
+        AuditCheckpoint atOrigin = (
+            await f.Source.LastCheckpointAsync(
+                AuditRetentionFixture.Chain,
+                default
+            )
+        )!;
+        Assert.Equal(origin.CheckpointId, atOrigin.Id);
+
+        // An anchor at the origin is checked like any checkpoint, only those
+        // below it are counted as retired.
+        AuditVerificationReport anchored = await f.VerifyAsync(options =>
+            options with
+            {
+                TrustedCheckpoints = [atOrigin],
+            }
+        );
+        Assert.Equal(0, anchored.AnchorsRetired);
+        AuditFixture.Consistent(anchored);
+
+        // One entry follows the origin, so a head left at the origin is not
+        // held to the origin's hash.
+        AuditVerificationReport report = await f.VerifyAsync(options =>
+            options with
+            {
+                Head = new AuditChainHead(
+                    AuditRetentionFixture.Chain,
+                    origin.ThroughSequence,
+                    new string('a', 64),
+                    0
+                ),
+            }
+        );
+        Assert.Equal(origin.ThroughSequence + 1, report.LastSequence);
+        Assert.Equal(report.FromSequence, report.LastSequence);
+        AuditFixture.Consistent(report);
+    }
+
     [Theory]
     [InlineData("a", true)]
     [InlineData("z", true)]
