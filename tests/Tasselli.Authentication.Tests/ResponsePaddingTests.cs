@@ -123,6 +123,44 @@ public sealed class ResponsePaddingTests
         );
     }
 
+    // At the minimum exactly the request is done: it returns before any
+    // wait that a cancellation could end.
+    [Fact]
+    public async Task AMinimumReachedExactlyReturnsEvenWhenCancelled()
+    {
+        var clock = new StrongAuthenticationTests.TestClock
+        {
+            Timestamp = Stopwatch.Frequency,
+        };
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await ResponsePadding.UntilAsync(
+            clock,
+            0,
+            clock.GetElapsedTime(0),
+            cancelled.Token
+        );
+    }
+
+    // A clock that has not moved after the spin is waited on for the time
+    // left, not for the 1 ms floor.
+    [Fact]
+    public async Task AClockBehindTheMinimumIsWaitedOnForTheTimeLeft()
+    {
+        var clock = new TimerDrivenClock();
+
+        await ResponsePadding.UntilAsync(
+            clock,
+            0,
+            ResponsePadding.Margin,
+            CancellationToken.None
+        );
+
+        Assert.Equal(ResponsePadding.Margin, clock.Delays[0]);
+        Assert.True(clock.GetElapsedTime(0) >= ResponsePadding.Margin);
+    }
+
     [Fact]
     public async Task AnOverrunReturnsAtOnce()
     {
@@ -194,6 +232,42 @@ public sealed class ResponsePaddingTests
 
         public override long GetTimestamp() =>
             Stopwatch.GetTimestamp() / _tick * _tick;
+    }
+
+    // Moves only when one of its timers fires, by the delay that timer
+    // was created with, and records each delay.
+    private sealed class TimerDrivenClock : TimeProvider
+    {
+        private long _timestamp;
+
+        public List<TimeSpan> Delays { get; } = [];
+
+        public override long GetTimestamp() => Interlocked.Read(ref _timestamp);
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        )
+        {
+            Delays.Add(dueTime);
+            Interlocked.Add(
+                ref _timestamp,
+                dueTime.Ticks * Stopwatch.Frequency / TimeSpan.TicksPerSecond
+            );
+            ThreadPool.QueueUserWorkItem(_ => callback(state));
+            return new FiredTimer();
+        }
+    }
+
+    private sealed class FiredTimer : ITimer
+    {
+        public bool Change(TimeSpan dueTime, TimeSpan period) => false;
+
+        public void Dispose() { }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     // Half as fast as real time: the padding's spin gives up and waits on

@@ -191,6 +191,32 @@ public sealed class LegacySubjectErasureTests
         Assert.Equal(before, await h.SnapshotAsync());
     }
 
+    // A tenant partition of 1 to 128 characters reaches the gate; a longer
+    // one is refused before it.
+    [Fact]
+    public async Task ATenantPartitionAtTheLengthBoundsReachesTheGate()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await SeedAsync(h, Legacy);
+        (string Partition, string Code)[] cases =
+        [
+            ("t", SubjectErasureErrors.NotConfirmed),
+            (new string('t', 128), SubjectErasureErrors.NotConfirmed),
+            (new string('t', 129), SubjectErasureErrors.InvalidRequest),
+        ];
+        foreach ((string partition, string code) in cases)
+        {
+            LegacySubjectErasureRequest request = Request() with
+            {
+                TenantPartition = partition,
+            };
+            SubjectErasureReport report = await Eraser(h, new Authorizer(null))
+                .EraseLegacyAsync(request, default);
+            Assert.Equal(SubjectErasureStatus.Refused, report.Status);
+            Assert.Equal(code, report.ErrorCode);
+        }
+    }
+
     [Fact]
     public async Task AnAccountRowOfAnotherSubjectRefusesAndVariantsFindNothing()
     {

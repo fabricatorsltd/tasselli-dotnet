@@ -226,7 +226,11 @@ public sealed class AccessContextTests
         Assert.All(await f.HistoryAsync(), item => Assert.Null(item.Client));
         Assert.Equal(
             1,
-            await f.Store.PruneAccessContextAsync(f.Clock.GetUtcNow(), 1, default)
+            await f.Store.PruneAccessContextAsync(
+                f.Clock.GetUtcNow(),
+                1,
+                default
+            )
         );
         Assert.Equal(
             1,
@@ -950,6 +954,27 @@ public sealed class AccessContextTests
         );
         Assert.True(new AccessContextOptions().IsValid());
     }
+
+    [Theory]
+    [InlineData(0, 180, true)]
+    [InlineData(6, 180, true)]
+    [InlineData(-1, 180, false)]
+    [InlineData(2, 1, true)]
+    [InlineData(2, 3650, true)]
+    [InlineData(2, 3651, false)]
+    public void TheOptionBoundsAreValidAndOnePastIsNot(
+        int places,
+        int retentionDays,
+        bool valid
+    ) =>
+        Assert.Equal(
+            valid,
+            new AccessContextOptions
+            {
+                LocationDecimalPlaces = places,
+                Retention = TimeSpan.FromDays(retentionDays),
+            }.IsValid()
+        );
 
     [Fact]
     public async Task TheMiddlewareFillsServerFieldsAndTheScopeEndsWithTheRequest()

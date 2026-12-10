@@ -1508,6 +1508,35 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task AStateOfExactlyOneHundredTenantsIsNotTruncated()
+    {
+        await using var host = new HttpFixture();
+        AuthenticationSubject subject = host.State.Base.Subject;
+        var facts = new StateFacts(
+            new AuthenticationFacts(new(subject, []))
+            {
+                Tenants =
+                [
+                    .. Enumerable
+                        .Range(0, 100)
+                        .Select(index => new AuthenticationTenantFacts(
+                            "t" + index,
+                            []
+                        )),
+                ],
+            }
+        );
+        await StartIdentityAsync(host, facts);
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        JsonElement state = await ValueAsync(
+            await caller.SendAsync(Identity + "/state")
+        );
+        Assert.Equal(100, state.GetProperty("tenants").GetArrayLength());
+        Assert.False(state.GetProperty("tenantsTruncated").GetBoolean());
+    }
+
+    [Fact]
     public async Task AStateListingAnInvalidTenantIsDenied()
     {
         await using var host = new HttpFixture();

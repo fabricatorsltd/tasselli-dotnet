@@ -413,6 +413,63 @@ public sealed class IdentityPolicyTests
         Assert.Equal(2, store.Reads);
     }
 
+    // A tenant id and a role are at most 128 characters, a tenant has at
+    // most 100 roles; the bounds are admitted and one past them denied.
+    [Fact]
+    public async Task ATenantAtTheIdAndRoleBoundsIsAdmittedAndOnePastIsDenied()
+    {
+        var facts = new IdentityFactsSource();
+        string longest = new('t', 128);
+        string longer = new('t', 129);
+        string[] hundred = [.. Enumerable.Range(0, 100).Select(i => "r" + i)];
+        facts.Tenants[longest] = Tenant(longest, TenantMfaMode.Optional);
+        facts.Tenants[longer] = Tenant(longer, TenantMfaMode.Optional);
+        facts.Tenants["roles"] = Tenant(
+            "roles",
+            TenantMfaMode.Optional,
+            hundred
+        );
+        facts.Tenants["more-roles"] = Tenant(
+            "more-roles",
+            TenantMfaMode.Optional,
+            [.. hundred, "r100"]
+        );
+        facts.Tenants["long-role"] = Tenant(
+            "long-role",
+            TenantMfaMode.Optional,
+            new string('r', 128)
+        );
+        facts.Tenants["longer-role"] = Tenant(
+            "longer-role",
+            TenantMfaMode.Optional,
+            new string('r', 129)
+        );
+        AuthenticationPolicyEvaluator evaluator = Evaluator(facts: facts);
+
+        foreach (string tenant in new[] { longest, "roles", "long-role" })
+        {
+            await evaluator.RequireTenantMfaAsync(
+                Session(AuthenticationAssurance.Primary),
+                tenant
+            );
+        }
+        foreach (string tenant in new[] { longer, "more-roles", "longer-role" })
+        {
+            Assert.Equal(
+                "Authentication.AccessDenied",
+                (
+                    await Assert.ThrowsAsync<StrongAuthenticationException>(
+                        () =>
+                            evaluator.RequireTenantMfaAsync(
+                                Session(AuthenticationAssurance.Primary),
+                                tenant
+                            )
+                    )
+                ).Code
+            );
+        }
+    }
+
     [Fact]
     public async Task PolicyFollowsTheFactorsAndDeniesWithoutFacts()
     {
@@ -777,11 +834,30 @@ public sealed class IdentityPolicyTests
                         TimeSpan.FromMinutes(11)
                     ),
                 },
+                options with
+                {
+                    Revocation = new(
+                        AuthenticationAssurance.Primary,
+                        TimeSpan.Zero
+                    ),
+                },
             }
         )
         {
             Assert.Null(await ResolveAsync(looser));
         }
+        // The shortest positive revocation age is still a tightening.
+        Assert.NotNull(
+            await ResolveAsync(
+                options with
+                {
+                    Revocation = new(
+                        AuthenticationAssurance.Primary,
+                        TimeSpan.FromTicks(1)
+                    ),
+                }
+            )
+        );
 
         // Against a stricter options policy: a subject with a factor needs
         // MultiFactor at login, so dropping that requirement denies.

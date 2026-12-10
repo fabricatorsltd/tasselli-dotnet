@@ -29,6 +29,12 @@ public sealed class IdentityPolicyProviderTests
         "\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600",
         PasswordPolicyResult.TooShort
     )]
+    // Ten astral characters are 20 UTF-16 units, twice the maximum, and 10
+    // scalar values.
+    [InlineData(
+        "\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600",
+        PasswordPolicyResult.Accepted
+    )]
     [InlineData(
         "\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600",
         PasswordPolicyResult.TooLong
@@ -145,6 +151,41 @@ public sealed class IdentityPolicyProviderTests
             "The identity policy provider returned an invalid policy.",
             error.Message
         );
+    }
+
+    [Theory]
+    [InlineData(64, 64, 0, 3600)]
+    [InlineData(8, 256, 0, 3600)]
+    [InlineData(12, 128, 4, 3600)]
+    [InlineData(12, 128, 0, 60)]
+    [InlineData(12, 128, 0, 86400)]
+    public void APasswordPolicyAtTheBoundsIsValid(
+        int minimum,
+        int maximum,
+        int classes,
+        int changeSeconds
+    )
+    {
+        PasswordPolicy policy = new(minimum, maximum)
+        {
+            MinimumCharacterClasses = classes,
+            ChangeSessionLifetime = TimeSpan.FromSeconds(changeSeconds),
+        };
+
+        Assert.Same(policy, IdentityPolicyRules.Check(policy));
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(86400)]
+    public void AnMfaPolicyAtTheSetupLifetimeBoundsIsValid(int setupSeconds)
+    {
+        MfaPolicy policy = new()
+        {
+            SetupSessionLifetime = TimeSpan.FromSeconds(setupSeconds),
+        };
+
+        Assert.Same(policy, IdentityPolicyRules.Check(policy));
     }
 
     [Fact]

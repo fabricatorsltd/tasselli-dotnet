@@ -165,6 +165,23 @@ public sealed class SubjectErasureTests
         Assert.Equal(0, none.PreviewTextsSkipped);
     }
 
+    // A preview text of 200 characters is the longest accepted.
+    [Fact]
+    public async Task APreviewTextOfTwoHundredCharactersIsAccepted()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+
+        SubjectErasureReport report = await h.Eraser()
+            .EraseAsync(
+                new(h.A, "staff-1") { PreviewTexts = [new string('a', 200)] },
+                default
+            );
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        Assert.Null(report.ErrorCode);
+    }
+
     // G-5: a subject with more texts than one request takes is erased in
     // slices under one ErasureId; each slice erases its own texts and only
     // the first writes the event.
@@ -700,6 +717,60 @@ public sealed class SubjectErasureTests
         Assert.Equal(1, merged.Pending);
         Assert.Equal(1, merged.Unreadable);
         Assert.Equal(3, merged.Redacted);
+    }
+
+    // Of two mail passes with outcomes of the same severity the second's
+    // wins, and the longer rerun either pass asks for is kept.
+    [Fact]
+    public async Task TheSecondMailPassWinsATieAndTheLongerRerunIsKept()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        var mail = new ScriptedMailStore(
+            new("test.scripted", "test_mail", SubjectErasureOutcome.Failed)
+            {
+                ErrorCode = "first.pass",
+                RerunAfter = TimeSpan.FromMinutes(1),
+            },
+            new("test.scripted", "test_mail", SubjectErasureOutcome.Failed)
+            {
+                ErrorCode = "second.pass",
+                RerunAfter = TimeSpan.FromMinutes(5),
+            }
+        );
+
+        SubjectErasureReport report = await h.Eraser(stores: [mail])
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        SubjectErasureStoreReport merged = Assert.Single(report.Stores, store =>
+            store.Store == "test_mail"
+        );
+        Assert.Equal("second.pass", merged.ErrorCode);
+        Assert.Equal(TimeSpan.FromMinutes(5), merged.RerunAfter);
+        Assert.Equal(TimeSpan.FromMinutes(5), report.RerunAfter);
+    }
+
+    // A rerun after zero is no rerun: the run is Completed.
+    [Fact]
+    public async Task ARerunAfterZeroOwesNoRerun()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        SubjectErasureStoreReport done = new(
+            "test.scripted",
+            "test_mail",
+            SubjectErasureOutcome.Done
+        )
+        {
+            RerunAfter = TimeSpan.Zero,
+        };
+        var mail = new ScriptedMailStore(done, done);
+
+        SubjectErasureReport report = await h.Eraser(stores: [mail])
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        Assert.Null(report.RerunAfter);
     }
 
     // M-2: a registered intent store or action limiter whose rows live
@@ -1877,6 +1948,26 @@ public sealed class SubjectErasureTests
                 report,
             ]);
         }
+    }
+
+    // Answers each mail pass with the next scripted report.
+    private sealed class ScriptedMailStore(
+        params SubjectErasureStoreReport[] passes
+    ) : ISubjectErasureStore
+    {
+        private int _calls;
+
+        public string Name => "test.scripted";
+
+        public SubjectErasureStage Stage => SubjectErasureStage.Mail;
+
+        public Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+            SubjectErasureScope scope,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult<ImmutableArray<SubjectErasureStoreReport>>([
+                passes[_calls++],
+            ]);
     }
 
     // Records the earlier store reports of every call.
