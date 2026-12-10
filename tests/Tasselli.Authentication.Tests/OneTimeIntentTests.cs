@@ -1,6 +1,8 @@
 using System.Buffers.Text;
+using System.Data.Common;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Tasselli.Application.Security.OneTimeIntents;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
@@ -523,7 +525,8 @@ public sealed class OneTimeIntentTests
     [Fact]
     public async Task ASlotRowThatCannotBeWrittenEndsTheReplacement()
     {
-        await using var f = new PrimitivesFixture();
+        var inserts = new InsertCounter();
+        await using var f = new PrimitivesFixture(false, inserts);
         await f.InitializeAsync();
         await using (PrimitivesContext db = f.CreateDbContext())
         {
@@ -543,7 +546,52 @@ public sealed class OneTimeIntentTests
             );
 
         Assert.Equal("One-time intent slot row is unavailable.", error.Message);
+        // Three attempts at the slot row, then the replacement gives up.
+        Assert.Equal(3, inserts.Count);
         Assert.Null(await store.FindAsync(intent.Id, default));
+    }
+
+    [Fact]
+    public async Task APurgeKeepsAnIntentExpiringAtTheCutoff()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        var store = new EfOneTimeIntentStore<PrimitivesContext>(f);
+        OneTimeIntent intent = Intent("recovery");
+        await store.AddAsync(intent, default);
+
+        Assert.Equal(0, await store.PurgeAsync(intent.ExpiresAt, default));
+        Assert.Equal(
+            1,
+            await store.PurgeAsync(intent.ExpiresAt.AddTicks(1), default)
+        );
+    }
+
+    [Fact]
+    public async Task ALoginOfTheMaximumLengthIsKeptAndOneMoreIsRefused()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        var store = new EfOneTimeIntentStore<PrimitivesContext>(f);
+        OneTimeIntent intent = Intent("email-login") with
+        {
+            Login = new string('l', 256),
+        };
+
+        await store.AddAsync(intent, default);
+        Assert.Equal(
+            intent.Login,
+            (await store.FindAsync(intent.Id, default))!.Login
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            store.AddAsync(
+                Intent("email-login") with
+                {
+                    Login = new string('l', 257),
+                },
+                default
+            )
+        );
     }
 
     // Sets an unused low bit of the character at index: the selector's last
@@ -876,6 +924,62 @@ public sealed class OneTimeIntentTests
             DateTimeOffset expiredBefore,
             CancellationToken cancellationToken
         ) => Task.FromResult(0);
+    }
+
+    // Counts the INSERT statements the store runs.
+    private sealed class InsertCounter : DbCommandInterceptor
+    {
+        private int _count;
+
+        public int Count => Volatile.Read(ref _count);
+
+        public override ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Inspect(command);
+            return base.ReaderExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+
+        public override ValueTask<
+            InterceptionResult<int>
+        > NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Inspect(command);
+            return base.NonQueryExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+
+        private void Inspect(DbCommand command)
+        {
+            if (
+                command
+                    .CommandText.TrimStart()
+                    .StartsWith("INSERT", StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                Interlocked.Increment(ref _count);
+            }
+        }
     }
 
     // Throws on the failAt-th context it creates, and only on that one.

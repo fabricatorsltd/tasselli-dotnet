@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
@@ -644,6 +645,635 @@ public sealed class InteractiveSessionStoreTests
         );
     }
 
+    [Fact]
+    public async Task ALoginProofIsRedeemedOnlyBeforeItsExpiry()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionStart start = await StartAsync(f);
+        DateTimeOffset expiry = (
+            await f.Base.Store.ReadAsync(f.Base.Subject, default)
+        )!
+            .Completions.Single(value => value.TokenHash == start.ProofHash)
+            .ExpiresAt;
+
+        Assert.Equal(
+            Invalid,
+            await CodeAsync(() =>
+                f.Base.Store.StartSessionAsync(
+                    start with
+                    {
+                        Now = expiry,
+                    },
+                    default
+                )
+            )
+        );
+        Assert.False(
+            (
+                await f.Base.Store.StartSessionAsync(
+                    start with
+                    {
+                        Now = expiry.AddTicks(-1),
+                    },
+                    default
+                )
+            ).Replayed
+        );
+    }
+
+    [Fact]
+    public async Task TheSessionLimitSkipsASessionAtItsIdleExpiry()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant first = await f.Base.Store.StartSessionAsync(
+            await StartAsync(f) with
+            {
+                RefreshLifetime = TimeSpan.FromSeconds(30),
+            },
+            default
+        );
+        SessionStart second = await StartAsync(f) with { MaximumSessions = 1 };
+
+        Assert.Equal(
+            "Authentication.SessionLimit",
+            await CodeAsync(() =>
+                f.Base.Store.StartSessionAsync(
+                    second with
+                    {
+                        Now = first.RefreshExpiresAt.AddTicks(-1),
+                    },
+                    default
+                )
+            )
+        );
+        await f.Base.Store.StartSessionAsync(
+            second with
+            {
+                Now = first.RefreshExpiresAt,
+            },
+            default
+        );
+    }
+
+    [Fact]
+    public async Task ALoginReplayEndsAtItsRetryWindowAndAtItsAccessExpiry()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionStart shortAccess = await StartAsync(f) with
+        {
+            AccessLifetime = TimeSpan.FromMinutes(1),
+            RetryWindow = TimeSpan.FromMinutes(5),
+        };
+        SessionStart shortRetry = await StartAsync(f);
+        await f.Base.Store.StartSessionAsync(shortAccess, default);
+        await f.Base.Store.StartSessionAsync(shortRetry, default);
+
+        foreach (
+            (SessionStart start, DateTimeOffset end) in new[]
+            {
+                (shortAccess, shortAccess.Now + shortAccess.AccessLifetime),
+                (shortRetry, shortRetry.Now + shortRetry.RetryWindow),
+            }
+        )
+        {
+            Assert.True(
+                (
+                    await f.Base.Store.StartSessionAsync(
+                        start with
+                        {
+                            Now = end.AddTicks(-1),
+                        },
+                        default
+                    )
+                ).Replayed
+            );
+            Assert.Equal(
+                Invalid,
+                await CodeAsync(() =>
+                    f.Base.Store.StartSessionAsync(
+                        start with
+                        {
+                            Now = end,
+                        },
+                        default
+                    )
+                )
+            );
+        }
+    }
+
+    [Fact]
+    public async Task ARotatedRefreshTokenEndsAtItsExpiryAndItsReplayAtItsRetryWindow()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionStart start = await StartAsync(f) with
+        {
+            RefreshLifetime = TimeSpan.FromMinutes(10),
+        };
+        SessionGrant grant = await f.Base.Store.StartSessionAsync(
+            start,
+            default
+        );
+        SessionRefresh refresh = Refresh(f, grant) with
+        {
+            Now = start.Now.AddMinutes(1),
+            RefreshLifetime = TimeSpan.FromMinutes(10),
+        };
+        Assert.NotNull(
+            await f.Base.Store.RefreshSessionAsync(refresh, default)
+        );
+        DateTimeOffset retryUntil = refresh.Now + refresh.RetryWindow;
+
+        // The rotated token expired while its session still lives.
+        Assert.Equal(
+            Invalid,
+            await CodeAsync(() =>
+                f.Base.Store.RefreshSessionAsync(
+                    refresh with
+                    {
+                        Now = grant.RefreshExpiresAt,
+                    },
+                    default
+                )
+            )
+        );
+        Assert.NotNull(
+            await f.Base.Store.RefreshSessionAsync(
+                refresh with
+                {
+                    Now = retryUntil.AddTicks(-1),
+                },
+                default
+            )
+        );
+        // Past the retry window a reuse revokes the session.
+        Assert.Null(
+            await f.Base.Store.RefreshSessionAsync(
+                refresh with
+                {
+                    Now = retryUntil,
+                },
+                default
+            )
+        );
+    }
+
+    [Fact]
+    public async Task AnAccessTokenReadsOnlyBeforeItsExpiryAndTheIdleExpiry()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionStart start = await StartAsync(f);
+        SessionGrant grant = await f.Base.Store.StartSessionAsync(
+            start,
+            default
+        );
+        string access = AuthenticationRules.Hash(grant.AccessToken);
+
+        Assert.Null(await ReadAsync(f, grant, access, grant.AccessExpiresAt));
+        Assert.NotNull(
+            await ReadAsync(
+                f,
+                grant,
+                access,
+                grant.AccessExpiresAt.AddTicks(-1)
+            )
+        );
+
+        // A refresh shortens the idle expiry below the first access token's.
+        SessionGrant refreshed = (
+            await f.Base.Store.RefreshSessionAsync(
+                Refresh(f, grant) with
+                {
+                    Now = start.Now.AddMinutes(1),
+                    RefreshLifetime = TimeSpan.FromMinutes(1),
+                },
+                default
+            )
+        )!;
+        Assert.True(refreshed.RefreshExpiresAt < grant.AccessExpiresAt);
+        Assert.Null(
+            await ReadAsync(f, grant, access, refreshed.RefreshExpiresAt)
+        );
+        Assert.NotNull(
+            await ReadAsync(
+                f,
+                grant,
+                access,
+                refreshed.RefreshExpiresAt.AddTicks(-1)
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ASessionIsListedOnlyBeforeItsIdleExpiry()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant grant = await f.Base.Store.StartSessionAsync(
+            await StartAsync(f) with
+            {
+                RefreshLifetime = TimeSpan.FromMinutes(1),
+            },
+            default
+        );
+
+        Assert.Empty(
+            await f.Base.Store.ListSessionsAsync(
+                grant.Session,
+                grant.RefreshExpiresAt,
+                10,
+                default
+            )
+        );
+        Assert.Single(
+            await f.Base.Store.ListSessionsAsync(
+                grant.Session,
+                grant.RefreshExpiresAt.AddTicks(-1),
+                10,
+                default
+            )
+        );
+    }
+
+    [Fact]
+    public async Task APruneAcceptsBatchesOfOneAndOneThousand()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        DateTimeOffset now = f.Base.Clock.GetUtcNow();
+
+        Assert.Equal(0, await f.Base.Store.PruneSessionsAsync(now, 1, default));
+        Assert.Equal(
+            0,
+            await f.Base.Store.PruneSessionsAsync(now, 1000, default)
+        );
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            f.Base.Store.PruneSessionsAsync(now, 1001, default)
+        );
+    }
+
+    [Fact]
+    public async Task APruneTakesTokensAndSessionsFromTheirExpiryInstant()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionStart start = await StartAsync(f) with
+        {
+            AccessLifetime = TimeSpan.FromMinutes(1),
+            RefreshLifetime = TimeSpan.FromMinutes(2),
+        };
+        SessionGrant grant = await f.Base.Store.StartSessionAsync(
+            start,
+            default
+        );
+        string access = AuthenticationRules.Hash(grant.AccessToken);
+
+        await PruneAsync(f, grant.AccessExpiresAt.AddTicks(-1));
+        Assert.True(await TokenExistsAsync(f, access));
+        await PruneAsync(f, grant.AccessExpiresAt);
+        Assert.False(await TokenExistsAsync(f, access));
+
+        await PruneAsync(f, grant.RefreshExpiresAt.AddTicks(-1));
+        Assert.True(await SessionExistsAsync(f, grant.Session.Id));
+        await PruneAsync(f, grant.RefreshExpiresAt);
+        Assert.False(await SessionExistsAsync(f, grant.Session.Id));
+    }
+
+    [Fact]
+    public async Task APruneDropsARetryResponseFromTheEndOfItsWindow()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionStart start = await StartAsync(f);
+        SessionGrant grant = await f.Base.Store.StartSessionAsync(
+            start,
+            default
+        );
+        SessionRefresh refresh = Refresh(f, grant) with
+        {
+            Now = start.Now.AddMinutes(1),
+        };
+        await f.Base.Store.RefreshSessionAsync(refresh, default);
+        DateTimeOffset retryUntil = refresh.Now + refresh.RetryWindow;
+        string used = AuthenticationRules.Hash(grant.RefreshToken);
+
+        await PruneAsync(f, retryUntil.AddTicks(-1));
+        Assert.True(await ResponseKeptAsync(f, used));
+        await PruneAsync(f, retryUntil);
+        Assert.False(await ResponseKeptAsync(f, used));
+    }
+
+    [Fact]
+    public async Task AnAssuranceRaiseNeedsAnAccessTokenBeforeItsExpiry()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        await f.Base.EnrollTotpAsync();
+        SessionGrant grant = await f.LoginAsync();
+        SessionAssuranceRaise request = new(
+            grant.Session,
+            f.Client(grant),
+            AuthenticationRules.Hash(grant.AccessToken),
+            StrongAuthenticationMethods.Totp,
+            new(
+                AuthenticationRules.Token(),
+                AuthenticationRules.Token(),
+                grant.Binding
+            ),
+            f.Principals.Policy,
+            grant.AccessExpiresAt,
+            TimeSpan.FromMinutes(5)
+        );
+
+        Assert.Null(
+            await f.Base.Store.RaiseSessionAssuranceAsync(request, default)
+        );
+        Assert.NotNull(
+            await f.Base.Store.RaiseSessionAssuranceAsync(
+                request with
+                {
+                    Now = grant.AccessExpiresAt.AddTicks(-1),
+                },
+                default
+            )
+        );
+    }
+
+    [Fact]
+    public async Task AStepUpProofAndTheElevationItOpensEndAtTheirExpiry()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant grant = await f.LoginAsync();
+        DateTimeOffset now = f.Base.Clock.GetUtcNow();
+        string proof = await StepUpProofAsync(f, grant, now, now.AddMinutes(1));
+        SessionElevationRequest request = new(
+            grant.Session,
+            f.Client(grant),
+            proof,
+            f.Principals.Policy with
+            {
+                ElevationLifetime = TimeSpan.FromMinutes(5),
+            },
+            now.AddMinutes(1)
+        );
+
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await CodeAsync(() =>
+                f.Base.Store.ElevateSessionAsync(request, default)
+            )
+        );
+        SessionElevation elevation = (
+            await f.Base.Store.ElevateSessionAsync(
+                request with
+                {
+                    Now = request.Now.AddTicks(-1),
+                },
+                default
+            )
+        ).Elevation!;
+        Assert.Equal(now.AddMinutes(5), elevation.ExpiresAt);
+
+        // A retry of the consumed proof finds the elevation only while open.
+        Assert.NotNull(
+            (
+                await f.Base.Store.ElevateSessionAsync(
+                    request with
+                    {
+                        Now = elevation.ExpiresAt.AddTicks(-1),
+                    },
+                    default
+                )
+            ).Elevation
+        );
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await CodeAsync(() =>
+                f.Base.Store.ElevateSessionAsync(
+                    request with
+                    {
+                        Now = elevation.ExpiresAt,
+                    },
+                    default
+                )
+            )
+        );
+    }
+
+    [Fact]
+    public async Task AnElevationEndingWithItsSessionStillDecodes()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionStart start = await StartAsync(f) with
+        {
+            AbsoluteLifetime = TimeSpan.FromMinutes(2),
+        };
+        SessionGrant grant = await f.Base.Store.StartSessionAsync(
+            start,
+            default
+        );
+        SessionState elevated = await f.Base.Store.ElevateSessionAsync(
+            new(
+                grant.Session,
+                f.Client(grant),
+                await StepUpProofAsync(
+                    f,
+                    grant,
+                    start.Now,
+                    start.Now.AddMinutes(1)
+                ),
+                f.Principals.Policy with
+                {
+                    ElevationLifetime = TimeSpan.FromMinutes(5),
+                },
+                start.Now
+            ),
+            default
+        );
+        Assert.Equal(elevated.AbsoluteExpiresAt, elevated.Elevation!.ExpiresAt);
+
+        SessionState read = (
+            await ReadAsync(
+                f,
+                grant,
+                AuthenticationRules.Hash(grant.AccessToken),
+                start.Now.AddMinutes(1)
+            )
+        )!;
+        Assert.Equal(elevated.Elevation, read.Elevation);
+    }
+
+    [Fact]
+    public async Task AStoredElevationEndingWhereItStartedIsRefused()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant grant = await f.LoginAsync();
+        DateTimeOffset now = f.Base.Clock.GetUtcNow();
+        await f.Base.Store.ElevateSessionAsync(
+            new(
+                grant.Session,
+                f.Client(grant),
+                await StepUpProofAsync(f, grant, now, now.AddMinutes(1)),
+                f.Principals.Policy with
+                {
+                    ElevationLifetime = TimeSpan.FromMinutes(5),
+                },
+                now
+            ),
+            default
+        );
+        await ResealAsync(f, grant.Session.Id, stored =>
+            stored["Elevation"]!["ExpiresAt"] = stored["Elevation"]![
+                "AuthenticatedAt"
+            ]!.DeepClone()
+        );
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ReadAsync(
+                f,
+                grant,
+                AuthenticationRules.Hash(grant.AccessToken),
+                now
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ARestrictionEndingBeforeItsSessionStillDecodes()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionStart start = await StartAsync(f) with
+        {
+            Restriction = new(
+                SessionRestrictionKind.SetupRequired,
+                TimeSpan.FromHours(1)
+            ),
+        };
+        SessionGrant grant = await f.Base.Store.StartSessionAsync(
+            start,
+            default
+        );
+        await using (
+            StrongAuthenticationTests.AuthenticationContext context =
+                f.Base.Factory.CreateDbContext()
+        )
+        {
+            await context
+                .Set<InteractiveSessionRecord>()
+                .Where(value => value.Id == grant.Session.Id)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(
+                        value => value.AbsoluteExpiresUtcTicks,
+                        value => value.AbsoluteExpiresUtcTicks + 1
+                    )
+                );
+        }
+
+        SessionState read = (
+            await ReadAsync(
+                f,
+                grant,
+                AuthenticationRules.Hash(grant.AccessToken),
+                start.Now
+            )
+        )!;
+        Assert.Equal(grant.Session.Restriction, read.Restriction);
+    }
+
+    [Fact]
+    public async Task AnImpersonationNeedsALiveStaffSessionAndABoundedLifetime()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant staff = await SessionListTests.LoginAsync(
+            f,
+            SessionListTests.Other
+        );
+        DateTimeOffset now = f.Base.Clock.GetUtcNow();
+
+        await StaffExpiryAsync(f, staff, now.UtcTicks);
+        Assert.Equal(
+            Invalid,
+            await CodeAsync(() =>
+                f.Base.Store.StartImpersonationAsync(
+                    Impersonation(f, staff, now, TimeSpan.FromHours(1)),
+                    default
+                )
+            )
+        );
+        await StaffExpiryAsync(f, staff, now.UtcTicks + 1);
+        await f.Base.Store.StartImpersonationAsync(
+            Impersonation(f, staff, now, TimeSpan.FromMinutes(1)),
+            default
+        );
+
+        SessionGrant longest = await SessionListTests.LoginAsync(
+            f,
+            SessionListTests.Other
+        );
+        await f.Base.Store.StartImpersonationAsync(
+            Impersonation(f, longest, now, TimeSpan.FromHours(8)),
+            default
+        );
+    }
+
+    [Fact]
+    public async Task AContextIdOfTheMaximumLengthIsSelected()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant grant = await f.LoginAsync();
+        string contextId = new('c', 128);
+
+        Assert.Equal(
+            contextId,
+            (
+                await f.Base.Store.SelectSessionContextAsync(
+                    grant.Session,
+                    f.Client(grant),
+                    contextId,
+                    f.Base.Clock.GetUtcNow(),
+                    default
+                )
+            ).ContextId
+        );
+    }
+
+    [Fact]
+    public async Task ARevokeThatEndsNoSessionIsNotAudited()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant grant = await f.LoginAsync();
+        DateTimeOffset now = f.Base.Clock.GetUtcNow();
+
+        await f.Base.Store.RevokeSessionAsync(
+            grant.Session,
+            Guid.NewGuid(),
+            now,
+            false,
+            default
+        );
+        Assert.Equal(0, await RevokedAuditsAsync(f));
+        await f.Base.Store.RevokeSessionAsync(
+            grant.Session,
+            grant.Session.Id,
+            now,
+            false,
+            default
+        );
+        Assert.Equal(1, await RevokedAuditsAsync(f));
+    }
+
     private static async Task<SessionStart> StartAsync(SessionFixture f)
     {
         SessionClient client = f.NewClient();
@@ -707,6 +1337,196 @@ public sealed class InteractiveSessionStoreTests
                     value => value.ActorSessionVersion,
                     value => value.ActorSessionVersion + 1
                 )
+            );
+    }
+
+    private static Task<SessionState?> ReadAsync(
+        SessionFixture f,
+        SessionGrant grant,
+        string accessHash,
+        DateTimeOffset now
+    ) =>
+        f.Base.Store.ReadSessionAsync(
+            accessHash,
+            false,
+            "test-product",
+            f.Client(grant),
+            now,
+            default
+        );
+
+    // A Primary step-up proof on the account, bound to the grant's client.
+    private static async Task<string> StepUpProofAsync(
+        SessionFixture f,
+        SessionGrant grant,
+        DateTimeOffset authenticatedAt,
+        DateTimeOffset expiresAt
+    )
+    {
+        AuthenticationAccount account = (
+            await f.Base.Store.ReadAsync(f.Base.Subject, default)
+        )!;
+        string proof = AuthenticationRules.Hash(AuthenticationRules.Token());
+        Assert.True(
+            await f.Base.Store.TryCommitAsync(
+                new(
+                    account with
+                    {
+                        Completions = account.Completions.Add(
+                            new(
+                                proof,
+                                StrongAuthenticationMethods.Primary,
+                                "test-product",
+                                grant.Binding,
+                                AuthenticationPurpose.StepUp,
+                                AuthenticationAssurance.Primary,
+                                authenticatedAt,
+                                expiresAt,
+                                account.SecurityVersion,
+                                account.SessionVersion
+                            )
+                        ),
+                    },
+                    account.Version,
+                    null,
+                    authenticatedAt,
+                    3,
+                    "Test.StepUp"
+                ),
+                default
+            )
+        );
+        return proof;
+    }
+
+    // Rewrites the protected authentication of a session row.
+    private static async Task ResealAsync(
+        SessionFixture f,
+        Guid sessionId,
+        Action<JsonNode> change
+    )
+    {
+        string purpose = "session:" + sessionId.ToString("N");
+        await using StrongAuthenticationTests.AuthenticationContext context =
+            f.Base.Factory.CreateDbContext();
+        InteractiveSessionRecord row = await context
+            .Set<InteractiveSessionRecord>()
+            .SingleAsync(value => value.Id == sessionId);
+        JsonNode stored = JsonNode.Parse(
+            f.Base.StateProtector.Unprotect(
+                purpose,
+                row.ProtectedAuthentication
+            )
+        )!;
+        change(stored);
+        row.ProtectedAuthentication = f.Base.StateProtector.Protect(
+            purpose,
+            stored.ToJsonString()
+        );
+        await context.SaveChangesAsync();
+    }
+
+    private static ImpersonationStart Impersonation(
+        SessionFixture f,
+        SessionGrant staff,
+        DateTimeOffset now,
+        TimeSpan lifetime
+    )
+    {
+        SessionClient client = f.NewClient();
+        return new(
+            staff.Session with
+            {
+                Authentication = staff.Session.Authentication with
+                {
+                    Assurance = AuthenticationAssurance.MultiFactor,
+                },
+            },
+            f.Base.Subject,
+            "test-product",
+            client,
+            AuthenticationRules.Hash(InteractiveSessionService.NewRequestId()),
+            new(
+                AuthenticationRules.Token(),
+                AuthenticationRules.Token(),
+                client.Binding
+            ),
+            f.Principals.Policy,
+            now,
+            TimeSpan.FromMinutes(5),
+            lifetime,
+            TimeSpan.FromSeconds(30)
+        );
+    }
+
+    private static async Task StaffExpiryAsync(
+        SessionFixture f,
+        SessionGrant staff,
+        long ticks
+    )
+    {
+        await using StrongAuthenticationTests.AuthenticationContext context =
+            f.Base.Factory.CreateDbContext();
+        await context
+            .Set<InteractiveSessionRecord>()
+            .Where(value => value.Id == staff.Session.Id)
+            .ExecuteUpdateAsync(update =>
+                update.SetProperty(
+                    value => value.AbsoluteExpiresUtcTicks,
+                    ticks
+                )
+            );
+    }
+
+    private static Task<int> PruneAsync(SessionFixture f, DateTimeOffset now) =>
+        f.Base.Store.PruneSessionsAsync(now, 100, default);
+
+    private static async Task<bool> TokenExistsAsync(
+        SessionFixture f,
+        string hash
+    )
+    {
+        await using StrongAuthenticationTests.AuthenticationContext context =
+            f.Base.Factory.CreateDbContext();
+        return await context
+            .Set<InteractiveSessionTokenRecord>()
+            .AnyAsync(value => value.Hash == hash);
+    }
+
+    private static async Task<bool> ResponseKeptAsync(
+        SessionFixture f,
+        string hash
+    )
+    {
+        await using StrongAuthenticationTests.AuthenticationContext context =
+            f.Base.Factory.CreateDbContext();
+        return await context
+            .Set<InteractiveSessionTokenRecord>()
+            .AnyAsync(value =>
+                value.Hash == hash && value.ProtectedResponse != null
+            );
+    }
+
+    private static async Task<bool> SessionExistsAsync(
+        SessionFixture f,
+        Guid id
+    )
+    {
+        await using StrongAuthenticationTests.AuthenticationContext context =
+            f.Base.Factory.CreateDbContext();
+        return await context
+            .Set<InteractiveSessionRecord>()
+            .AnyAsync(value => value.Id == id);
+    }
+
+    private static async Task<int> RevokedAuditsAsync(SessionFixture f)
+    {
+        await using StrongAuthenticationTests.AuthenticationContext context =
+            f.Base.Factory.CreateDbContext();
+        return await context
+            .Set<AuthenticationAuditRecord>()
+            .CountAsync(row =>
+                row.EventCode == "Authentication.SessionRevoked"
             );
     }
 

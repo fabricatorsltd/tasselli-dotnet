@@ -1,7 +1,9 @@
+using System.Data.Common;
 using System.Diagnostics.Metrics;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.ActionLimits;
@@ -82,6 +84,237 @@ public sealed class LoginContinuationTests
                     scope.ServiceProvider.GetRequiredService<ILoginContinuationStore>()
                 )
                 .PurgeBatchSize
+        );
+    }
+
+    [Fact]
+    public async Task PurgeBatchSizeAcceptsOneAndOneThousand()
+    {
+        await using var f = new PasswordFixture();
+        foreach (int size in new[] { 1, 1000 })
+        {
+            Assert.Equal(
+                size,
+                new EfLoginContinuationStore<PasswordContext>(
+                    f.Factory,
+                    f.StateProtector
+                )
+                {
+                    PurgeBatchSize = size,
+                }.PurgeBatchSize
+            );
+            await using ServiceProvider provider = new ServiceCollection()
+                .AddSingleton<IDbContextFactory<PasswordContext>>(f.Factory)
+                .AddSingleton(f.StateProtector)
+                .AddTasselliLoginContinuationStore<PasswordContext>(size)
+                .BuildServiceProvider();
+            await using AsyncServiceScope scope = provider.CreateAsyncScope();
+            Assert.Equal(
+                size,
+                Assert
+                    .IsType<EfLoginContinuationStore<PasswordContext>>(
+                        scope.ServiceProvider.GetRequiredService<ILoginContinuationStore>()
+                    )
+                    .PurgeBatchSize
+            );
+        }
+    }
+
+    [Fact]
+    public async Task AContinuationIsConsumedOnlyBeforeItsExpiry()
+    {
+        await using var f = new PasswordFixture();
+        await f.InitializeAsync();
+        var store = new EfLoginContinuationStore<PasswordContext>(
+            f.Factory,
+            f.StateProtector
+        );
+        DateTimeOffset now = f.Clock.GetUtcNow();
+        LoginContinuation created = Continuation(f.Subject, now);
+        await store.CreateAsync(created, default);
+        Assert.NotNull(
+            await store.TryReserveAttemptAsync(
+                created.Id,
+                0,
+                "challenge-1",
+                null,
+                now,
+                5,
+                default
+            )
+        );
+
+        foreach (
+            (DateTimeOffset at, bool consumed) in new[]
+            {
+                (created.ExpiresAt, false),
+                (created.ExpiresAt.AddTicks(-1), true),
+            }
+        )
+        {
+            Assert.Equal(
+                consumed,
+                await store.TryConsumeAsync(
+                    created.Id,
+                    "challenge-1",
+                    new string('b', 64),
+                    "proof-value",
+                    now.AddMinutes(20),
+                    at,
+                    default
+                )
+            );
+        }
+    }
+
+    [Fact]
+    public async Task AReleaseNeedsTheCurrentVersion()
+    {
+        await using var f = new PasswordFixture();
+        await f.InitializeAsync();
+        var store = new EfLoginContinuationStore<PasswordContext>(
+            f.Factory,
+            f.StateProtector
+        );
+        DateTimeOffset now = f.Clock.GetUtcNow();
+        LoginContinuation created = Continuation(f.Subject, now);
+        await store.CreateAsync(created, default);
+        LoginContinuation reserved = (
+            await store.TryReserveAttemptAsync(
+                created.Id,
+                0,
+                "challenge-1",
+                new string('a', 64),
+                now,
+                5,
+                default
+            )
+        )!;
+
+        Assert.False(
+            await store.TryReleaseRequestAsync(created.Id, 0, default)
+        );
+        Assert.True(
+            await store.TryReleaseRequestAsync(
+                created.Id,
+                reserved.Version,
+                default
+            )
+        );
+        Assert.Null(
+            (await store.FindAsync(created.Id, default))!.ReserveRequestHash
+        );
+    }
+
+    [Fact]
+    public async Task PurgeKeepsARowExpiringOrHoldingAReceiptUntilTheCutoff()
+    {
+        await using var f = new PasswordFixture();
+        await f.InitializeAsync();
+        var store = new EfLoginContinuationStore<PasswordContext>(
+            f.Factory,
+            f.StateProtector
+        );
+        DateTimeOffset now = f.Clock.GetUtcNow();
+        LoginContinuation expiring = Continuation(f.Subject, now);
+        await store.CreateAsync(expiring, default);
+        LoginContinuation held = Continuation(f.Subject, now);
+        await store.CreateAsync(held, default);
+        Assert.NotNull(
+            await store.TryReserveAttemptAsync(
+                held.Id,
+                0,
+                "challenge-1",
+                null,
+                now,
+                5,
+                default
+            )
+        );
+        DateTimeOffset receiptUntil = now.AddMinutes(20);
+        Assert.True(
+            await store.TryConsumeAsync(
+                held.Id,
+                "challenge-1",
+                new string('b', 64),
+                "proof-value",
+                receiptUntil,
+                now,
+                default
+            )
+        );
+
+        Assert.Equal(0, await store.PurgeAsync(expiring.ExpiresAt, default));
+        Assert.Equal(
+            1,
+            await store.PurgeAsync(expiring.ExpiresAt.AddTicks(1), default)
+        );
+        Assert.Equal(0, await store.PurgeAsync(receiptUntil, default));
+        Assert.Equal(
+            1,
+            await store.PurgeAsync(receiptUntil.AddTicks(1), default)
+        );
+    }
+
+    [Fact]
+    public async Task APurgeBatchShorterThanTheBatchSizeEndsThePurge()
+    {
+        await using var f = new PasswordFixture();
+        await f.InitializeAsync();
+        var selects = new SelectCounter();
+        var store = new EfLoginContinuationStore<PasswordContext>(
+            new PasswordContextFactory(
+                new DbContextOptionsBuilder<PasswordContext>()
+                    .UseSqlite("Data Source=" + f.Path + ";Pooling=False")
+                    .AddInterceptors(selects)
+                    .Options
+            ),
+            f.StateProtector
+        );
+        DateTimeOffset now = f.Clock.GetUtcNow();
+        await store.CreateAsync(Continuation(f.Subject, now), default);
+
+        int before = selects.Count;
+        Assert.Equal(1, await store.PurgeAsync(now.AddMinutes(10), default));
+        Assert.Equal(before + 1, selects.Count);
+    }
+
+    [Fact]
+    public async Task APayloadOfExactlyTheLimitIsKeptAndOneMoreIsRefused()
+    {
+        await using var f = new PasswordFixture();
+        await f.InitializeAsync();
+        var store = new EfLoginContinuationStore<PasswordContext>(
+            f.Factory,
+            f.StateProtector
+        );
+        DateTimeOffset now = f.Clock.GetUtcNow();
+        LoginContinuation probe = Continuation(f.Subject, now) with
+        {
+            EmailLinkLogin = "a",
+        };
+        await store.CreateAsync(probe, default);
+        int size = (await PayloadAsync(f, probe.Id)).Length;
+        LoginContinuation limit = Continuation(f.Subject, now) with
+        {
+            EmailLinkLogin = new string('a', 1 + 8192 - size),
+        };
+
+        await store.CreateAsync(limit, default);
+        Assert.Equal(8192, (await PayloadAsync(f, limit.Id)).Length);
+        ArgumentException large = await Assert.ThrowsAsync<ArgumentException>(
+            () =>
+                store.CreateAsync(
+                    Continuation(f.Subject, now) with
+                    {
+                        EmailLinkLogin = limit.EmailLinkLogin + "a",
+                    },
+                    default
+                )
+        );
+        Assert.StartsWith(
+            "The login continuation is too large.",
+            large.Message
         );
     }
 
@@ -1751,6 +1984,21 @@ public sealed class LoginContinuationTests
         Assert.Equal(2, await store.PurgeAsync(now.AddMinutes(30), default));
     }
 
+    // The JSON the store protected for a continuation.
+    private static async Task<string> PayloadAsync(PasswordFixture f, Guid id)
+    {
+        await using PasswordContext context = f.Factory.CreateDbContext();
+        string stored = await context
+            .Set<LoginContinuationRecord>()
+            .Where(row => row.Id == id)
+            .Select(row => row.ProtectedPayload)
+            .SingleAsync();
+        return f.StateProtector.Unprotect(
+            "login-continuation:" + id.ToString("N"),
+            stored
+        );
+    }
+
     private static LoginContinuation Continuation(
         AuthenticationSubject subject,
         DateTimeOffset now
@@ -2193,6 +2441,39 @@ public sealed class LoginContinuationTests
             Task.FromException(
                 new InvalidOperationException("The release failed.")
             );
+    }
+
+    // Counts the SELECT statements the store runs.
+    private sealed class SelectCounter : DbCommandInterceptor
+    {
+        private int _count;
+
+        public int Count => Volatile.Read(ref _count);
+
+        public override ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (
+                command
+                    .CommandText.TrimStart()
+                    .StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                Interlocked.Increment(ref _count);
+            }
+            return base.ReaderExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
     }
 
     private sealed class NoRecoveryPolicy : IIdentityPolicyProvider

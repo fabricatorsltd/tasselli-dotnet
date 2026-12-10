@@ -484,6 +484,154 @@ public sealed class LoginIntentStoreTests
     }
 
     [Fact]
+    public async Task AnOidcIntentIsConsumableFromTheInstantItWasCreated()
+    {
+        await using Sqlite db = await Sqlite.StartAsync();
+        var store = new EfOidcLoginIntentStore<IntentContext>(db.Factory);
+        OidcLoginIntent intent = OidcIntent("intent-c");
+        await store.CreateAsync(intent, CancellationToken.None);
+
+        Assert.Equal(
+            intent,
+            await store.TryConsumeAsync(
+                intent.Id,
+                intent.ProviderId,
+                intent.BrowserBindingHash,
+                intent.CreatedAt,
+                CancellationToken.None
+            )
+        );
+    }
+
+    [Fact]
+    public async Task FieldsAtTheirMaximumLengthAreKept()
+    {
+        await using Sqlite db = await Sqlite.StartAsync();
+        var oidc = new EfOidcLoginIntentStore<IntentContext>(db.Factory);
+        var external = new EfExternalLoginIntentStore<IntentContext>(
+            db.Factory
+        );
+        OidcLoginIntent longest = OidcIntent(new string('i', 64)) with
+        {
+            ProviderId = new string('p', 64),
+        };
+        ExternalLoginIntent tenant = ExternalIntent("intent-d") with
+        {
+            Provider = Provider with
+            {
+                Key = new(new string('t', 128), "same"),
+            },
+        };
+
+        await oidc.CreateAsync(longest, CancellationToken.None);
+        await external.CreateAsync(tenant, CancellationToken.None);
+
+        Assert.Equal(
+            longest,
+            await oidc.TryConsumeAsync(
+                longest.Id,
+                longest.ProviderId,
+                longest.BrowserBindingHash,
+                Now,
+                CancellationToken.None
+            )
+        );
+        Assert.Equal(
+            tenant,
+            await external.TryConsumeAsync(
+                tenant.Id,
+                tenant.Provider,
+                tenant.BrowserBindingHash,
+                Now,
+                CancellationToken.None
+            )
+        );
+    }
+
+    [Fact]
+    public async Task AContextOfExactlyTheLimitIsKeptAndOneMoreIsRefused()
+    {
+        await using Sqlite db = await Sqlite.StartAsync();
+        var store = new EfOidcLoginIntentStore<IntentContext>(db.Factory);
+        OidcLoginContext empty = new("product", OidcLoginPurpose.Login, "/");
+        int padding = 4000 - JsonSerializer.Serialize(empty).Length;
+        OidcLoginContext limit = empty with
+        {
+            ReturnPath = "/" + new string('a', padding),
+        };
+        Assert.Equal(4000, JsonSerializer.Serialize(limit).Length);
+
+        await store.CreateAsync(
+            OidcIntent("intent-e") with
+            {
+                Context = limit,
+            },
+            CancellationToken.None
+        );
+        ArgumentException error = await Assert.ThrowsAsync<ArgumentException>(
+            () =>
+                store.CreateAsync(
+                    OidcIntent("intent-f") with
+                    {
+                        Context = limit with
+                        {
+                            ReturnPath = limit.ReturnPath + "a",
+                        },
+                    },
+                    CancellationToken.None
+                )
+        );
+        Assert.Equal("The login intent context is too large.", error.Message);
+    }
+
+    [Fact]
+    public async Task AnExternalPurgeKeepsAnIntentExpiringAtTheCutoffAndRunsEveryBatch()
+    {
+        await using Sqlite db = await Sqlite.StartAsync();
+        var store = new EfExternalLoginIntentStore<IntentContext>(db.Factory)
+        {
+            PurgeBatchSize = 1,
+        };
+        await store.CreateAsync(
+            ExternalIntent("external-1"),
+            CancellationToken.None
+        );
+        await store.CreateAsync(
+            ExternalIntent("external-2"),
+            CancellationToken.None
+        );
+        DateTimeOffset expiry = Now.AddMinutes(5);
+
+        Assert.Equal(0, await store.PurgeAsync(expiry, CancellationToken.None));
+        Assert.Equal(
+            2,
+            await store.PurgeAsync(expiry.AddTicks(1), CancellationToken.None)
+        );
+    }
+
+    [Fact]
+    public void ThePurgeBatchSizeAcceptsOneThousandAndNoMore()
+    {
+        Assert.Equal(
+            1000,
+            new EfOidcLoginIntentStore<IntentContext>(
+                new IntentFactory(Options("postgres"))
+            )
+            {
+                PurgeBatchSize = 1000,
+            }.PurgeBatchSize
+        );
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new EfExternalLoginIntentStore<IntentContext>(
+                new IntentFactory(Options("postgres"))
+            )
+            {
+                PurgeBatchSize = 1001,
+            }
+        );
+    }
+
+    [Fact]
     public void TheOidcRegistrationResolvesTheStoreOnTheContextFactory()
     {
         var services = new ServiceCollection();

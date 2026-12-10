@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -177,6 +178,99 @@ public sealed class StrongAuthenticationStoreTests
             )
         );
         Assert.Null(await f.Store.ReadAsync(f.Subject, default));
+    }
+
+    [Fact]
+    public async Task AnAccountOfExactlyTheProtectionLimitIsKept()
+    {
+        await using var f = new AuthenticationFixture();
+        await f.InitializeAsync();
+        AuthenticationAccount empty = AuthenticationRules.Empty(f.Subject) with
+        {
+            RecoveryHashes = [""],
+        };
+        int size = JsonSerializer.Serialize(empty with { Version = 0 }).Length;
+        AuthenticationAccount limit = empty with
+        {
+            RecoveryHashes = [new string('a', 524288 - size)],
+        };
+        Assert.Equal(
+            524288,
+            JsonSerializer.Serialize(limit with { Version = 0 }).Length
+        );
+
+        Assert.True(await CreateAsync(f, limit));
+        Assert.NotNull(await f.Store.ReadAsync(f.Subject, default));
+    }
+
+    [Fact]
+    public async Task AChallengeIsReservedAndConsumedOnlyBeforeItsExpiry()
+    {
+        await using var f = new AuthenticationFixture();
+        await f.InitializeAsync();
+        AuthenticationChallenge challenge = await ChallengeAsync(f);
+        DateTimeOffset expiry = challenge.ExpiresAt;
+        DateTimeOffset before = expiry.AddTicks(-1);
+
+        Assert.Null(
+            await f.Store.TryReserveAttemptAsync(challenge, expiry, 3, default)
+        );
+        AuthenticationChallenge reserved = (
+            await f.Store.TryReserveAttemptAsync(challenge, before, 3, default)
+        )!;
+        Assert.Equal(1, reserved.Attempts);
+        AuthenticationAccount account = AuthenticationRules.Empty(f.Subject);
+
+        Assert.False(
+            await f.Store.TryCommitAsync(
+                Commit(f, account, reserved) with
+                {
+                    Now = expiry,
+                },
+                default
+            )
+        );
+        // The attempt the reservation counted is still within a maximum of one.
+        Assert.True(
+            await f.Store.TryCommitAsync(
+                Commit(f, account, reserved) with
+                {
+                    Now = before,
+                    MaximumAttempts = 1,
+                },
+                default
+            )
+        );
+    }
+
+    [Fact]
+    public async Task AFailureAtTheChallengeExpiryReleasesNothingAndIsNotAudited()
+    {
+        await using var f = new AuthenticationFixture();
+        await f.InitializeAsync();
+        AuthenticationChallenge challenge = await ChallengeAsync(f);
+        DateTimeOffset expiry = challenge.ExpiresAt;
+        AuthenticationChallenge reserved = (
+            await f.Store.TryReserveAttemptAsync(
+                challenge,
+                challenge.CreatedAt,
+                3,
+                default
+            )
+        )!;
+
+        await f.Store.RegisterFailureAsync(reserved, expiry, 3, default);
+        Assert.Null(await f.Store.ReadChallengeAsync(challenge.Id, default));
+        Assert.Equal(0, await RejectedAsync(f));
+
+        await f.Store.RegisterFailureAsync(
+            reserved,
+            expiry.AddTicks(-1),
+            3,
+            default
+        );
+        Assert.NotNull(await f.Store.ReadChallengeAsync(challenge.Id, default));
+        Assert.Equal(1, await RejectedAsync(f));
     }
 
     [Fact]
@@ -376,6 +470,16 @@ public sealed class StrongAuthenticationStoreTests
         AuthenticationAccount account,
         AuthenticationChallenge? challenge = null
     ) => f.Store.TryCommitAsync(Commit(f, account, challenge), default);
+
+    private static async Task<int> RejectedAsync(AuthenticationFixture f)
+    {
+        await using AuthenticationContext context = f.Factory.CreateDbContext();
+        return await context
+            .Set<AuthenticationAuditRecord>()
+            .CountAsync(row =>
+                row.EventCode == "Authentication.VerificationRejected"
+            );
+    }
 
     private static async Task InvalidAsync(Func<Task> action) =>
         Assert.Equal(
