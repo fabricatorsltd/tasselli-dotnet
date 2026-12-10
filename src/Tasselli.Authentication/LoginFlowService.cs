@@ -307,7 +307,11 @@ public sealed class LoginFlowService
     {
         ArgumentNullException.ThrowIfNull(resolution);
         CheckPrimary(subject, method, epoch);
-        if (bindingHash is not { Length: 64 } || resolution.Subject != subject)
+        if (
+            bindingHash is not { Length: 64 }
+            || resolution.Subject != subject
+            || !Enum.IsDefined(resolution.Status)
+        )
         {
             throw Error("Authentication.InvalidInput");
         }

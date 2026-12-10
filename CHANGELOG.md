@@ -60,6 +60,11 @@
   transaction that saved the rows and is sent only when that transaction
   commits.
 
+- Fix `LoginFlowService.StartDeferredAsync`: an `AccountResolution` whose
+  status is not a defined `AccountResolutionStatus` was treated as active and
+  started the login. It is now refused with `Authentication.InvalidInput`.
+  The built-in OIDC login already refused it before the call.
+
 ## 0.33.1 (2026-12-04)
 
 - Fix provider reauthentication's `returnPath`: it may carry a query, so a

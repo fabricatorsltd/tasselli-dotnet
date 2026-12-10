@@ -1150,6 +1150,28 @@ public sealed class LoginContinuationTests
     }
 
     [Fact]
+    public async Task ADeferredStartRefusesAnUndefinedResolutionStatus()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        Harness h = new(f);
+        SessionClient client = PasswordFixture.NewClient();
+
+        await AssertErrorAsync("Authentication.InvalidInput", () =>
+            h.Flow.StartDeferredAsync(
+                f.Subject,
+                LoginMethods.ExternalProvider,
+                f.Clock.GetUtcNow(),
+                Epoch(AuthenticationRules.Empty(f.Subject)),
+                AuthenticationRules.Hash(client.Binding),
+                null,
+                new(f.Subject, (AccountResolutionStatus)99)
+            )
+        );
+
+        Assert.Empty(h.Hook.Calls);
+    }
+
+    [Fact]
     public async Task ALoginNoEnrolledFactorCanMeetIsUnavailable()
     {
         await using PasswordFixture f = await FixtureAsync();
