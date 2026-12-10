@@ -1921,6 +1921,135 @@ public sealed class AuditCaptureTests
     }
 
     [Fact]
+    public async Task AnActorAtItsLimitsIsAccepted()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        AuditActor actor = AuditFixture.Staff with
+        {
+            SubjectKey = new string('s', 128),
+            OnBehalfOfKey = new string('o', 128),
+            DisplayName = new string('d', 256),
+        };
+        using (f.Scope.RunAs(actor))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            db.Add(new AuditBatch { Name = "B-1" });
+            await db.SaveChangesAsync();
+        }
+        AuditEntryRecord entry = Assert.Single(await f.EntriesAsync());
+        Assert.Equal(
+            (actor.SubjectKey, actor.OnBehalfOfKey, actor.DisplayName),
+            (entry.PerformedByKey, entry.OnBehalfOfKey, entry.DisplayName)
+        );
+    }
+
+    [Fact]
+    public async Task AnExplicitDraftAtTheEntryLimitsIsAccepted()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        var draft = new AuditEntryDraft(
+            AuditAction.Modified,
+            new string('e', 256),
+            new string('k', 256)
+        )
+        {
+            Reason = new AuditReason(
+                new string('c', AuditReason.MaximumCodeLength),
+                new string('t', AuditReason.MaximumTextLength)
+            ),
+            Authority = new string('a', 256),
+        };
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            foreach (string correlation in new[] { new string('r', 64), "r-1" })
+            {
+                using (f.Scope.Begin(correlationId: correlation))
+                {
+                    await f.Trail.AppendAsync(db, draft, default);
+                }
+            }
+            using (f.Scope.Begin(correlationId: new string('r', 65)))
+            {
+                Assert.Equal(
+                    AuditErrorCodes.InvalidValue,
+                    (
+                        await Assert.ThrowsAsync<AuditException>(async () =>
+                            await f.Trail.AppendAsync(db, draft, default)
+                        )
+                    ).Code
+                );
+            }
+            await db.SaveChangesAsync();
+        }
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+        Assert.Equal(2, entries.Count);
+        Assert.All(entries, entry =>
+        {
+            Assert.Equal(draft.EntityType, entry.EntityType);
+            Assert.Equal(draft.EntityKey, entry.EntityKey);
+            Assert.Equal(draft.Authority, entry.Authority);
+            Assert.Equal(draft.Reason!.Code, entry.ReasonCode);
+            Assert.Equal(draft.Reason.Text, entry.ReasonText);
+        });
+        Assert.Equal(
+            [64, 3],
+            entries
+                .Select(entry => entry.CorrelationId!.Length)
+                .OrderDescending()
+        );
+    }
+
+    [Fact]
+    public async Task AKeyOfUpTo256CharactersIsRecorded()
+    {
+        await using var f = new AuditFixture();
+        await using (AuditCodeContext db = Codes(f))
+        {
+            await db.Database.EnsureCreatedAsync();
+        }
+        // ["..."] adds four characters around the key.
+        string key = new('c', 252);
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditCodeContext db = Codes(f);
+            db.Add(new AuditCode { Id = key });
+            await db.SaveChangesAsync();
+            db.Add(new AuditCode { Id = key + "c" });
+            Assert.Equal(
+                AuditErrorCodes.InvalidValue,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+        await using AuditCodeContext check = Codes(f);
+        Assert.Equal(
+            "[\"" + key + "\"]",
+            (await check.Set<AuditEntryRecord>().SingleAsync()).EntityKey
+        );
+    }
+
+    [Fact]
+    public void ATableNameOf128CharactersIsAccepted()
+    {
+        var builder = new ModelBuilder();
+        builder.ApplyConfiguration(
+            new AuditEntryConfiguration(table: new string('t', 128))
+        );
+        Assert.Equal(
+            new string('t', 128),
+            builder
+                .Model.FindEntityType(typeof(AuditEntryRecord))!
+                .GetTableName()
+        );
+    }
+
+    [Fact]
     public void ATableNameLongerThan128IsRefused()
     {
         Assert.Equal(
@@ -1979,6 +2108,14 @@ public sealed class AuditCaptureTests
     private static AuditShapeContext Shape(AuditFixture f) =>
         new(
             new DbContextOptionsBuilder<AuditShapeContext>()
+                .UseSqlite("Data Source=" + f.Path + ";Pooling=False")
+                .UseTasselliAuditTrail(f.Services)
+                .Options
+        );
+
+    private static AuditCodeContext Codes(AuditFixture f) =>
+        new(
+            new DbContextOptionsBuilder<AuditCodeContext>()
                 .UseSqlite("Data Source=" + f.Path + ";Pooling=False")
                 .UseTasselliAuditTrail(f.Services)
                 .Options
@@ -2130,6 +2267,28 @@ internal sealed class UnwritableCode()
 
     public override Func<object?, object?> ConvertToProvider =>
         value => value is Value ? typeof(string) : value;
+}
+
+[AuditedRecord]
+internal sealed class AuditCode
+{
+    public string Id { get; set; } = "";
+    public Guid Version { get; set; } = Guid.NewGuid();
+}
+
+internal sealed class AuditCodeContext(
+    DbContextOptions<AuditCodeContext> options
+) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.ApplyTasselliAuditTables();
+        modelBuilder.Entity<AuditCode>(code =>
+        {
+            code.Property(row => row.Version).IsConcurrencyToken();
+            code.IsAuditedRecord(options => options.EntityType("code"));
+        });
+    }
 }
 
 internal sealed class AuditShapeContext(

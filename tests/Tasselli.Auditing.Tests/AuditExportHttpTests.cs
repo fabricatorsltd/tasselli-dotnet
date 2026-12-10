@@ -322,6 +322,22 @@ public sealed partial class SessionHttpTests
         {
             Assert.Equal(HttpStatusCode.BadRequest, tooMany.StatusCode);
         }
+        using (
+            HttpResponseMessage most = await caller.SendAsync(
+                "/audit/access/verify?partition=default",
+                new
+                {
+                    trustedCheckpoints = Enumerable.Repeat(
+                        anchored,
+                        AuditVerifyInput.MaxTrustedCheckpoints
+                    ),
+                },
+                (StepUpHeader, await StepUpAsync(caller))
+            )
+        )
+        {
+            most.EnsureSuccessStatusCode();
+        }
 
         // The anchored copy, kept outside the database, authenticates the
         // chain up to its sequence.
@@ -490,6 +506,32 @@ public sealed partial class SessionHttpTests
                 Assert.Equal(staff, row.PerformedByKey);
                 Assert.Equal(target, row.OnBehalfOfKey);
             }
+        );
+    }
+
+    [Fact]
+    public async Task AuditExportsNameAnExporterKeyOfUpTo128Characters()
+    {
+        await using AccessChainFixture<AccessChainContext> chain =
+            await SealedChainAsync();
+        await using var host = new HttpFixture();
+        string staff = new('s', 128);
+        await StartAuditExportAsync(host, chain, services =>
+            services.AddSingleton<IAuditActorSource>(
+                new FixedActorSource(new AuditActor(staff, AuditActorKind.User))
+            )
+        );
+        Caller caller = await OldSessionAsync(host, SessionProfile.Native);
+        using HttpResponseMessage exported = await caller.SendAsync(
+            "/audit/access/export?partition=default",
+            null,
+            (StepUpHeader, await StepUpAsync(caller))
+        );
+        exported.EnsureSuccessStatusCode();
+        Assert.Contains(
+            "\"exporterSubject\":\"" + staff + "\"",
+            await exported.Content.ReadAsStringAsync(),
+            StringComparison.Ordinal
         );
     }
 

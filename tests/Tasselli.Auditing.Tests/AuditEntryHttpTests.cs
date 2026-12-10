@@ -280,6 +280,46 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task AuditViewsRecordAViewerKeyOfUpTo128Characters()
+    {
+        await using AuditFixture records = await EntryDataAsync();
+        await using var chain = AccessChainFixture.WithContext();
+        await chain.InitializeAsync();
+        var recorder = new ListRecorder();
+        string subject = new('s', 128);
+        await using var host = new HttpFixture();
+        await StartEntriesAsync(
+            host,
+            records,
+            chain,
+            recorder: false,
+            more: services =>
+            {
+                services.AddSingleton<IAuditActorSource>(
+                    new FixedActorSource(
+                        new AuditActor(subject, AuditActorKind.User)
+                        {
+                            OnBehalfOfKey = "",
+                        }
+                    )
+                );
+                services.AddSingleton<IAuditInspectionRecorder>(recorder);
+            }
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        await StatusAsync(
+            caller,
+            "/audit-viewed" + EntryList,
+            HttpStatusCode.OK
+        );
+        AuditInspection viewed = Assert.Single(recorder.Inspections);
+        Assert.Equal(subject, viewed.SubjectKey);
+        // An empty key is no key.
+        Assert.Null(viewed.OnBehalfOfKey);
+    }
+
+    [Fact]
     public async Task AuditRevealNeedsAFreshMultiFactorStepUpAndIsRecorded()
     {
         await using AuditFixture records = await EntryDataAsync();
@@ -713,6 +753,22 @@ public sealed partial class SessionHttpTests
                     options =>
                         options.RevealMaximumAge = TimeSpan.FromMinutes(16),
                     "15 minutes"
+                ),
+                (
+                    options => options.RevealMaximumAge = TimeSpan.Zero,
+                    "above zero"
+                ),
+                (
+                    options =>
+                    {
+                        options.RevealMaximumAge = TimeSpan.FromMinutes(15);
+                        options.RequireStepUp = routes =>
+                            routes.RequireTasselliAssurance(
+                                AuthenticationAssurance.MultiFactor,
+                                TimeSpan.FromMinutes(15)
+                            );
+                    },
+                    null
                 ),
                 (options => options.RequireStepUp = _ => { }, "MultiFactor"),
                 (options => options.RequireStepUp = null, "RequireStepUp"),
@@ -1264,6 +1320,20 @@ public sealed partial class SessionHttpTests
         )
         {
             ResponseStarted.Add(Http?.HttpContext?.Response.HasStarted ?? true);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class ListRecorder : IAuditInspectionRecorder
+    {
+        public List<AuditInspection> Inspections { get; } = [];
+
+        public ValueTask RecordAsync(
+            AuditInspection inspection,
+            CancellationToken cancellationToken
+        )
+        {
+            Inspections.Add(inspection);
             return ValueTask.CompletedTask;
         }
     }

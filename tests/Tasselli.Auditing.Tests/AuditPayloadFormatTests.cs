@@ -62,6 +62,57 @@ public sealed class AuditPayloadFormatTests
         );
     }
 
+    [Fact]
+    public void HintsAtTheirLengthLimitsAreWrittenAndAnEmptyReferenceIsRefused()
+    {
+        static string Write(AuditPayloadField field) =>
+            AuditPayload.Write([field], null, "default", "batch");
+        var plain = new AuditPayloadField(
+            "Status",
+            AuditFieldCapture.Plain,
+            null,
+            Json("\"open\"")
+        );
+        string label = new('l', AuditPayload.MaximumLabelLength);
+        Assert.Contains(
+            "\"newLabel\":\"" + label + "\"",
+            Write(
+                plain with
+                {
+                    Format = AuditValueFormat.Enum,
+                    NewLabel = label,
+                }
+            ),
+            StringComparison.Ordinal
+        );
+        string referenceType = new('r', 256);
+        Assert.Contains(
+            referenceType,
+            Write(
+                plain with
+                {
+                    Format = AuditValueFormat.Reference,
+                    ReferenceType = referenceType,
+                }
+            ),
+            StringComparison.Ordinal
+        );
+        Assert.Equal(
+            AuditErrorCodes.InvalidValue,
+            Assert
+                .Throws<AuditException>(() =>
+                    Write(
+                        plain with
+                        {
+                            Format = AuditValueFormat.Reference,
+                            ReferenceType = "",
+                        }
+                    )
+                )
+                .Code
+        );
+    }
+
     internal static AuditPayloadField[] GoldenFields() =>
         [
             new(

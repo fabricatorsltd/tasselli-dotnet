@@ -239,6 +239,35 @@ public sealed class AuditEntryReaderTests
     }
 
     [Fact]
+    public void QueriesAtTheirLimitsAreValid()
+    {
+        var query = new AuditEntryQuery("default");
+        foreach (
+            AuditEntryQuery valid in new[]
+            {
+                query with
+                {
+                    FromUtc = AuditFixture.Start,
+                    ToUtc = AuditFixture.Start,
+                },
+                query with
+                {
+                    EntityType = new string('a', 256),
+                },
+                query with
+                {
+                    Cursor = new string('c', 128),
+                },
+            }
+        )
+        {
+            Assert.True(valid.IsValid());
+        }
+        Assert.False((query with { Cursor = "" }).IsValid());
+        Assert.False((query with { Cursor = new string('c', 129) }).IsValid());
+    }
+
+    [Fact]
     public void RevealAndViewInspectionsHashWithTheExistingDigest()
     {
         string format = "reveal:" + new AuditEntryQuery("default").Hash();
@@ -306,6 +335,50 @@ public sealed class AuditEntryReaderTests
     [PostgresFact, Trait("Category", "Postgres")]
     public Task PostgresThePrefixFilterIsTranslatedWithItsWildcardsEscaped() =>
         PrefixAsync(true);
+
+    [Fact]
+    public async Task APageOfExactlyTheLimitEndsAndToUtcIsExclusive()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        long ticks = AuditFixture.Start.UtcTicks;
+        AuditEntryRecord first = Row("Records:default", "batch", ticks);
+        await using (AuditTestContext context = f.CreateDbContext())
+        {
+            context.AddRange(first, Row("Records:default", "batch", ticks + 1));
+            await context.SaveChangesAsync();
+        }
+        IAuditEntryReader reader = Reader(f);
+        AuditEntryPage full = (
+            await reader.ListAsync(
+                new AuditEntryQuery("default") { Limit = 2 },
+                default
+            )
+        )!;
+        Assert.Equal(2, full.Items.Length);
+        Assert.Null(full.NextCursor);
+        Assert.NotNull(
+            (
+                await reader.ListAsync(
+                    new AuditEntryQuery("default") { Limit = 1 },
+                    default
+                )
+            )!.NextCursor
+        );
+        Assert.Equal(
+            [first.Id],
+            (
+                await reader.ListAsync(
+                    new AuditEntryQuery("default")
+                    {
+                        FromUtc = AuditFixture.Start,
+                        ToUtc = AuditFixture.Start.AddTicks(1),
+                    },
+                    default
+                )
+            )!.Items.Select(item => item.Id)
+        );
+    }
 
     [Fact]
     public async Task AnInvalidQueryOrPartitionIsRefusedBeforeADatabaseOpens()

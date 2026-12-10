@@ -290,6 +290,11 @@ public sealed partial class SessionHttpTests
                     "/audit/records/{0}?partition=default&database=-1",
                     HttpStatusCode.BadRequest
                 ),
+                // Index 0 passes the guard; no tenant database holds it here.
+                (
+                    "/audit/records/{0}?partition=default&database=0",
+                    HttpStatusCode.NotFound
+                ),
                 (
                     "/audit/records/{0}?partition=default&database=7",
                     HttpStatusCode.NotFound

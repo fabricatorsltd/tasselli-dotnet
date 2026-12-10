@@ -1341,6 +1341,34 @@ public sealed partial class AccessChainTests
     }
 
     [Fact]
+    public async Task AnAccessCsvOfOneSequenceHoldsItsRow()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        await f.LoginAsync();
+        Assert.True(await f.SealAsync() >= 1);
+        using var output = new MemoryStream();
+        await new AuditExporter([f.Source], [], f.Clock, f.Signer).ExportAsync(
+            output,
+            AuditExportRequest.For(
+                AuditStream.Access,
+                "default",
+                AuditExportFormat.Csv
+            ) with
+            {
+                FromSequence = 1,
+                ToSequence = 1,
+            },
+            default
+        );
+        string[] lines = Encoding
+            .UTF8.GetString(output.ToArray())
+            .Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        Assert.StartsWith("1,", lines[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AddTasselliAccessChainPlugsIntoTheSealerAndNeedsIt()
     {
         // Records and identity in two contexts, as most hosts keep them.

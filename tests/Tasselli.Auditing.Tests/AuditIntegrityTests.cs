@@ -331,9 +331,56 @@ public sealed class AuditIntegrityTests
                 Keys = [new("k1", new string('\n', 8192) + pem)],
             }.IsValid()
         );
+        // A key padded to exactly the limit still loads.
+        string padded = key + new string(' ', 1024 - key.Length);
+        Assert.True(Retired(padded).IsValid());
+        Assert.True(PemAuditCheckpointSigner.SameKey(key, padded));
         Assert.True(PemAuditCheckpointSigner.SameKey(key, " " + key));
         Assert.False(PemAuditCheckpointSigner.SameKey(key, "not base64!"));
         Assert.False(PemAuditCheckpointSigner.SameKey(null, key));
+    }
+
+    [Fact]
+    public void ASigningKeyIsValidFromItsStartUntilJustBeforeItsEnd()
+    {
+        var now = new DateTimeOffset(2026, 11, 23, 9, 0, 0, TimeSpan.Zero);
+        var key = new AuditSigningKey("k1", "unused");
+        Assert.True(
+            PemAuditCheckpointSigner.IsValidAt(
+                key with
+                {
+                    ValidFrom = now,
+                },
+                now
+            )
+        );
+        Assert.False(
+            PemAuditCheckpointSigner.IsValidAt(
+                key with
+                {
+                    ValidFrom = now.AddTicks(1),
+                },
+                now
+            )
+        );
+        Assert.True(
+            PemAuditCheckpointSigner.IsValidAt(
+                key with
+                {
+                    ValidUntil = now.AddTicks(1),
+                },
+                now
+            )
+        );
+        Assert.False(
+            PemAuditCheckpointSigner.IsValidAt(
+                key with
+                {
+                    ValidUntil = now,
+                },
+                now
+            )
+        );
     }
 
     [Fact]
@@ -368,6 +415,20 @@ public sealed class AuditIntegrityTests
             Assert.Throws<AuditException>(() => scope.Begin(reason)).Code
         );
         Assert.Null(scope.Current);
+    }
+
+    [Fact]
+    public void AScopeReasonAtItsLimitsIsAccepted()
+    {
+        var scope = new AuditScope();
+        var reason = new AuditReason(
+            new string('c', AuditReason.MaximumCodeLength),
+            new string('t', AuditReason.MaximumTextLength)
+        );
+        using (scope.Begin(reason))
+        {
+            Assert.Same(reason, scope.Current!.Reason);
+        }
     }
 
     [Fact]

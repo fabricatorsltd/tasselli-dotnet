@@ -1266,6 +1266,92 @@ public sealed class AuditChainTests
     }
 
     [Fact]
+    public async Task CsvNeutralizesAFormulaAndQuotesALeadingComma()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        foreach (string name in new[] { "=Ada", ",Ada" })
+        {
+            using (
+                f.Scope.RunAs(AuditFixture.Staff with { DisplayName = name })
+            )
+            {
+                await using AuditTestContext context = f.CreateDbContext();
+                context.Add(new AuditBatch { Name = "b" });
+                await context.SaveChangesAsync();
+            }
+            f.Clock.Advance(TimeSpan.FromSeconds(1));
+        }
+        await f.SealAsync();
+        using var csv = new MemoryStream();
+        await new AuditExporter([f.Source], [], f.Clock, f.Signer).ExportAsync(
+            csv,
+            new AuditExportRequest("Records:default", AuditExportFormat.Csv),
+            default
+        );
+        string[] lines = Encoding
+            .UTF8.GetString(csv.ToArray())
+            .Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(3, lines.Length);
+        Assert.Contains(",'=Ada,", lines[1], StringComparison.Ordinal);
+        Assert.Contains(",\",Ada\",", lines[2], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACsvOfOneSequenceHoldsItsRow()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b", "c");
+        await f.SealAsync();
+        using var csv = new MemoryStream();
+        await new AuditExporter([f.Source], [], f.Clock, f.Signer).ExportAsync(
+            csv,
+            new AuditExportRequest("Records:default", AuditExportFormat.Csv)
+            {
+                FromSequence = 2,
+                ToSequence = 2,
+            },
+            default
+        );
+        string[] lines = Encoding
+            .UTF8.GetString(csv.ToArray())
+            .Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        Assert.StartsWith("2,", lines[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ABundleFromASequenceKeepsTheCheckpointJustBeforeIt()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b", "c", "d", "e", "f");
+        Assert.Equal(6, await f.SealAsync());
+        using var output = new MemoryStream();
+        await new AuditExporter([f.Source], [], f.Clock, f.Signer).ExportAsync(
+            output,
+            new AuditExportRequest(
+                "Records:default",
+                AuditExportFormat.JsonLines
+            )
+            {
+                FromSequence = 4,
+            },
+            default
+        );
+        Assert.Equal(
+            [3L, 6L],
+            Encoding
+                .UTF8.GetString(output.ToArray())
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => JsonNode.Parse(line)!.AsObject())
+                .Where(root => root["type"]!.GetValue<string>() == "checkpoint")
+                .Select(root => root["sequence"]!.GetValue<long>())
+        );
+    }
+
+    [Fact]
     public void SqlServerDdlMapsTheAuditTables()
     {
         using var context = new AuditSqlServerContext();

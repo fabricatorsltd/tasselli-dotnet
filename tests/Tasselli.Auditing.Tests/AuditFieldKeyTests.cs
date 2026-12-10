@@ -489,6 +489,39 @@ public sealed class AuditFieldKeyTests
         );
     }
 
+    [Fact]
+    public void NamesAndLabelsAtTheirLimitsAreAccepted()
+    {
+        string type = new('a', 256);
+        Assert.Equal(type, AuditFieldHint.Reference(type).ReferenceType);
+        new AuditedRecordOptions<AuditLedger>().EntityType(type);
+        string tail = new('x', AuditPayload.MaximumLabelLength - 1);
+        Assert.Equal(
+            ["d" + tail, "p" + tail, "v" + tail],
+            AuditFieldHint
+                .Enum<LedgerStatus>(status => LedgerKeys.Of(status)[..1] + tail)
+                .Members()
+                .Select(member => member.Label)
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            AuditFieldHint
+                .Enum<LedgerStatus>(status =>
+                    LedgerKeys.Of(status)[..1] + tail + "x"
+                )
+                .Members()
+        );
+    }
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData("z")]
+    [InlineData("0")]
+    [InlineData("9")]
+    public void AFieldKeyMayUseTheEndsOfItsCharacterRanges(string key)
+    {
+        Assert.True(AuditFieldKeys.IsValid(key));
+    }
+
     private static string DescribeLedger(
         Action<AuditedRecordOptions<AuditLedger>> configure
     )

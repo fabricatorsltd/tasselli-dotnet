@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -72,6 +73,21 @@ public sealed class AuditPartitionScopeTests
                 .Code
         );
         Assert.Throws<ArgumentException>(() => scope.BeginPartition("t1", " "));
+    }
+
+    [Fact]
+    public void APartitionAuthorityOfUpTo256CharactersIsAccepted()
+    {
+        IAuditScope scope = new AuditScope();
+        string authority = new('a', 256);
+        using (scope.BeginPartition("t1", authority))
+        {
+            Assert.Equal(authority, scope.Current!.PartitionAuthority);
+        }
+        Assert.Throws<ArgumentException>(() =>
+            scope.BeginPartition("t1", authority + "a")
+        );
+        Assert.Null(scope.Current);
     }
 
     [Fact]
@@ -523,6 +539,112 @@ public sealed class AuditPartitionScopeTests
         host.Clock.Advance(TimeSpan.FromMinutes(5));
         await SwitchAsync(host, acme, "batch", false);
         Assert.False(await policy.IsEnabledAsync(acme, "batch", default));
+    }
+
+    [Fact]
+    public async Task SwitchesExactlyAtTheSkewBoundariesCount()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(
+            false,
+            policy: true
+        );
+        IAuditCapturePolicy policy =
+            host.Services.GetRequiredService<IAuditCapturePolicy>();
+        string acme = AuditPartitions.Company(1, "acme");
+        const string Off = "[{\"name\":\"enabled\",\"new\":false}]";
+        const string On = "[{\"name\":\"enabled\",\"new\":true}]";
+        var skew = TimeSpan.FromMinutes(2);
+        // Dated exactly the skew ahead: still read.
+        await ForgeAsync(host, acme, "batch", Off, skew, true);
+        // Sealed exactly the skew before its own time: still written then.
+        await ForgeAsync(
+            host,
+            acme,
+            "stock.",
+            Off,
+            TimeSpan.Zero,
+            false,
+            sealedEarlier: skew
+        );
+        // An "on" exactly the skew before the latest "off" still wins.
+        await ForgeAsync(host, acme, "sales.", On, -skew, true);
+        await ForgeAsync(host, acme, "sales.", Off, TimeSpan.Zero, true);
+        Assert.False(await policy.IsEnabledAsync(acme, "batch", default));
+        Assert.False(await policy.IsEnabledAsync(acme, "stock.item", default));
+        Assert.True(await policy.IsEnabledAsync(acme, "sales.order", default));
+    }
+
+    [Fact]
+    public async Task AReadThatIgnoresNothingCountsNothing()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(
+            false,
+            policy: true
+        );
+        var counted = new ConcurrentQueue<long>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (instrument.Name == "tasselli.audit.capture_switches_ignored")
+            {
+                meter.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, value, _, _) => counted.Enqueue(value)
+        );
+        listener.Start();
+        string acme = AuditPartitions.Company(1, "acme");
+        await SwitchAsync(host, acme, "batch", false);
+        Assert.False(
+            await host
+                .Services.GetRequiredService<IAuditCapturePolicy>()
+                .IsEnabledAsync(acme, "batch", default)
+        );
+        Assert.DoesNotContain(0L, counted);
+    }
+
+    [Fact]
+    public void TheCaptureCacheDurationIsAboveZeroAndAtMostAnHour()
+    {
+        foreach (
+            (TimeSpan duration, bool valid) in new[]
+            {
+                (TimeSpan.Zero, false),
+                (TimeSpan.FromTicks(1), true),
+                (TimeSpan.FromHours(1), true),
+                (TimeSpan.FromHours(1) + TimeSpan.FromTicks(1), false),
+            }
+        )
+        {
+            Assert.Equal(
+                valid,
+                new AuditCapturePolicyOptions
+                {
+                    CacheDuration = duration,
+                }.IsValid()
+            );
+        }
+    }
+
+    [Fact]
+    public void ASwitchPatternOfUpTo200CharactersIsAPattern()
+    {
+        Assert.True(AuditCaptureSwitches.IsPattern(new string('a', 200)));
+        Assert.False(AuditCaptureSwitches.IsPattern(new string('a', 201)));
+    }
+
+    [Fact]
+    public void ACachedAnswerExpiresAtItsExpiry()
+    {
+        var cache = new AuditCaptureCache();
+        var switches = new Dictionary<string, bool>(StringComparer.Ordinal)
+        {
+            ["batch"] = true,
+        };
+        cache.Store("t1", cache.Generation("t1"), switches, 100);
+        Assert.Same(switches, cache.Find("t1", 99));
+        Assert.Null(cache.Find("t1", 100));
     }
 
     [Fact]
