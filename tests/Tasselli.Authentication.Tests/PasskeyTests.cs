@@ -858,6 +858,37 @@ public sealed partial class PasskeyTests
         );
     }
 
+    // Options that never passed AddNativePasskeys validation still stop the
+    // verifier before it builds a WebAuthn handler.
+    [Fact]
+    public async Task AVerifierWithInvalidOptionsRefusesToBuildAHandler()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services =
+            new ServiceCollection().BuildServiceProvider();
+        var verifier = new NativePasskeyVerifier(
+            fixture.Store,
+            Options.Create(
+                new NativePasskeyOptions
+                {
+                    RelyingPartyId = "example.test",
+                    Origins = ["http://login.example.test"],
+                }
+            ),
+            new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
+            services
+        );
+
+        await Assert.ThrowsAsync<OptionsValidationException>(() =>
+            verifier.CreateRegistrationAsync(
+                AuthenticationRules.Empty(fixture.Subject),
+                default
+            )
+        );
+    }
+
     internal static NativePasskeyVerifier Verifier(
         StrongAuthenticationTests.AuthenticationFixture fixture,
         IServiceProvider services,

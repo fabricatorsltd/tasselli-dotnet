@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.OneTimeIntents;
@@ -887,6 +888,32 @@ public sealed partial class EmailLinkLoginTests
             await using WebApplication app = builder.Build();
             Assert.Contains(
                 "IEmailLinkLoginMailer",
+                Assert
+                    .Throws<InvalidOperationException>(() =>
+                        app.MapTasselliLogin()
+                    )
+                    .Message
+            );
+        }
+    }
+
+    // A mailer maps the routes; the intent store they redeem must be there.
+    [Fact]
+    public async Task EmailLinkRoutesWithoutAnIntentStoreFailAtMapTime()
+    {
+        LoginHost prepared = await LoginHost.PrepareAsync();
+        await using (prepared)
+        {
+            WebApplicationBuilder builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseTestServer();
+            prepared.AddServices(builder.Services);
+            builder.Services.AddSingleton<IEmailLinkLoginMailer>(
+                new LinkMailer()
+            );
+            builder.Services.RemoveAll<IOneTimeIntentStore>();
+            await using WebApplication app = builder.Build();
+            Assert.Equal(
+                "Tasselli email link login needs an IAuthenticationAccountResolver, AddTasselliOneTimeIntents with an IOneTimeIntentStore and an ISessionPrincipalSource.",
                 Assert
                     .Throws<InvalidOperationException>(() =>
                         app.MapTasselliLogin()

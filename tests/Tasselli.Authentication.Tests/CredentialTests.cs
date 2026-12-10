@@ -348,6 +348,65 @@ public sealed class CredentialTests
         );
     }
 
+    // Each header would carry the valid secret if it were read: a form
+    // client_id next to it, a scheme other than Basic and no separator.
+    [Theory]
+    [InlineData("form", HttpStatusCode.Unauthorized)]
+    [InlineData("scheme", HttpStatusCode.Unauthorized)]
+    [InlineData("separator", HttpStatusCode.Unauthorized)]
+    [InlineData("valid", HttpStatusCode.OK)]
+    public async Task HttpBasicRefusesMixedOtherSchemeAndUnseparatedCredentials(
+        string kind,
+        HttpStatusCode expected
+    )
+    {
+        var f = new Fixture();
+        IssuedCredential issued = await f.IssueAsync(
+            CredentialKind.MachineClientSecret
+        );
+        await using WebApplication app = await HostAsync(
+            f,
+            CredentialClientIpSource.AuthenticatedBff
+        );
+        using HttpClient client = app.GetTestClient();
+        client.BaseAddress = new Uri("https://localhost");
+        client.DefaultRequestHeaders.Add("X-Bff-Secret", new string('s', 32));
+        client.DefaultRequestHeaders.Add("X-Bff-Client-IP", f.Ip.ToString());
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue(
+                kind == "scheme" ? "Basicx" : "Basic",
+                Convert.ToBase64String(
+                    Encoding.UTF8.GetBytes(
+                        issued.Id
+                            + (kind == "separator" ? "" : ":")
+                            + issued.Secret
+                    )
+                )
+            );
+        KeyValuePair<string, string>[] form =
+        [
+            new("grant_type", "client_credentials"),
+            new("scope", "read"),
+        ];
+
+        using HttpResponseMessage response = await PostAsync(
+            client,
+            "/oauth/token",
+            kind == "form" ? [.. form, new("client_id", issued.Id)] : form
+        );
+
+        Assert.Equal(expected, response.StatusCode);
+        if (expected == HttpStatusCode.Unauthorized)
+        {
+            Assert.Equal(
+                "invalid_client",
+                (await response.Content.ReadFromJsonAsync<JsonElement>())
+                    .GetProperty("error")
+                    .GetString()
+            );
+        }
+    }
+
     [Theory]
     [InlineData(false, HttpStatusCode.OK)]
     [InlineData(true, HttpStatusCode.Unauthorized)]

@@ -501,6 +501,20 @@ public sealed class OidcTasselliLoginTests
         );
     }
 
+    // Without a continuation cookie too: the request id is refused first.
+    [Fact]
+    public async Task AMalformedRequestIdIsRefusedBeforeTheContinuationCookie()
+    {
+        await using Harness h = await Harness.StartAsync();
+        OidcBrowser browser = await h.BrowserAsync();
+
+        await ErrorAsync(
+            await browser.FinishAsync("not-a-request-id"),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidInput"
+        );
+    }
+
     [Fact]
     public async Task ACredentialChangeBetweenCallbackAndFinishEndsTheLogin()
     {
