@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -1262,6 +1264,57 @@ public sealed class PasswordResetTests
         );
     }
 
+    // Frozen time that moves while the mail is sent: past a positive minimum
+    // the request records its overrun, without a minimum nothing.
+    [Theory]
+    [InlineData(50, 3)]
+    [InlineData(0, 7)]
+    public async Task AResetRequestRecordsAnOverrunOnlyPastAPositiveMinimum(
+        int minimum,
+        int seconds
+    )
+    {
+        var mailer = new ActingResetMailer();
+        await using var r = new ResetFixture(
+            options =>
+                options.ResetMinimumDuration = TimeSpan.FromMilliseconds(
+                    minimum
+                ),
+            services => services.AddSingleton<IPasswordResetMailer>(mailer)
+        );
+        await r.InitializeAsync();
+        await r.F.SeedAsync();
+        StrongAuthenticationTests.TestClock clock = r.F.Clock;
+        clock.Timestamp = 0;
+        mailer.Act = () => clock.Timestamp = seconds * clock.TimestampFrequency;
+        var overruns = new ConcurrentQueue<double>();
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, meters) =>
+            {
+                if (
+                    instrument.Meter.Name == "Tasselli.Authentication"
+                    && instrument.Name == "tasselli.password_reset.overruns"
+                )
+                {
+                    meters.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+        listener.SetMeasurementEventCallback<double>(
+            (_, value, _, _) => overruns.Enqueue(value)
+        );
+        listener.Start();
+
+        await r.Reset.RequestAsync(
+            "alice@example.com",
+            PasswordFixture.Network
+        );
+
+        Assert.Equal(1, mailer.Calls);
+        Assert.Equal(minimum > 0, overruns.Contains(seconds * 1000d));
+    }
+
     public static TheoryData<Dictionary<string, string>> InvalidContexts() =>
         [
             Enumerable
@@ -1303,6 +1356,25 @@ public sealed class PasswordResetTests
 
     private static TimeSpan Median(List<TimeSpan> values) =>
         values.Order().ElementAt(values.Count / 2);
+
+    private sealed class ActingResetMailer : IPasswordResetMailer
+    {
+        private int _calls;
+
+        public Action? Act { get; set; }
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public Task SendAsync(
+            PasswordResetLink link,
+            CancellationToken cancellationToken
+        )
+        {
+            Interlocked.Increment(ref _calls);
+            Act?.Invoke();
+            return Task.CompletedTask;
+        }
+    }
 
     // Reports Count apart from what it enumerates.
     private sealed class MisreportedContext(

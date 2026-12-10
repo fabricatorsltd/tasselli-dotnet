@@ -623,6 +623,126 @@ public sealed class LoginContinuationTests
     }
 
     [Fact]
+    public void AProductContextOfExactlyTheLimitIsAcceptedAndOneByteMoreRefused()
+    {
+        SessionClient client = PasswordFixture.NewClient();
+
+        foreach (
+            (int length, bool accepted) in new[] { (4088, true), (4089, false) }
+        )
+        {
+            using var document = JsonDocument.Parse(
+                "{\"p\":\"" + new string('p', length) + "\"}"
+            );
+            Assert.Equal(
+                accepted ? 4096 : 4097,
+                Encoding.UTF8.GetByteCount(
+                    JsonSerializer.Serialize(document.RootElement)
+                )
+            );
+            LoginStart start = Start(client) with
+            {
+                ProductContext = document.RootElement.Clone(),
+            };
+            if (accepted)
+            {
+                LoginFlowService.CheckStart(start);
+            }
+            else
+            {
+                Assert.Equal(
+                    "Authentication.InvalidInput",
+                    Assert
+                        .Throws<StrongAuthenticationException>(() =>
+                            LoginFlowService.CheckStart(start)
+                        )
+                        .Code
+                );
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(-1, true)]
+    [InlineData(0, false)]
+    public async Task ADeferredFinishReplaysOnlyBeforeItsReceiptEnds(
+        long ticks,
+        bool replayed
+    )
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        Harness h = new(f);
+        SessionClient client = PasswordFixture.NewClient();
+        string token = await h.Flow.StartDeferredAsync(
+            f.Subject,
+            LoginMethods.ExternalProvider,
+            f.Clock.GetUtcNow(),
+            Epoch(AuthenticationRules.Empty(f.Subject)),
+            AuthenticationRules.Hash(client.Binding),
+            null,
+            new(f.Subject, AccountResolutionStatus.Active)
+        );
+        LoginStart start = Start(client);
+        LoginStep first = await h.Flow.FinishAsync(token, start);
+        DateTimeOffset until = (await h.FindAsync(token)).ReceiptUntil!.Value;
+        f.Clock.Advance(
+            until - f.Clock.GetUtcNow() + TimeSpan.FromTicks(ticks)
+        );
+
+        if (replayed)
+        {
+            LoginStep retried = await h.Flow.FinishAsync(token, start);
+            Assert.Equal(first.Grant!.Session.Id, retried.Grant!.Session.Id);
+        }
+        else
+        {
+            await AssertInvalidProofAsync(() =>
+                h.Flow.FinishAsync(token, start)
+            );
+        }
+    }
+
+    [Theory]
+    [InlineData(-1, true)]
+    [InlineData(0, false)]
+    public async Task AContinuationIsRefusedFromTheInstantItExpires(
+        long ticks,
+        bool open
+    )
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        await SeedFactorsAsync(f);
+        Harness h = new(f);
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep step = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+        DateTimeOffset expires = (
+            await h.FindAsync(step.Continuation!)
+        ).ExpiresAt;
+        f.Clock.Advance(
+            expires - f.Clock.GetUtcNow() + TimeSpan.FromTicks(ticks)
+        );
+
+        if (open)
+        {
+            Assert.Equal(
+                LoginStepStatus.SecondFactorRequired,
+                (
+                    await h.Flow.FinishAsync(step.Continuation!, Start(client))
+                ).Status
+            );
+        }
+        else
+        {
+            await AssertInvalidProofAsync(() =>
+                h.Flow.FinishAsync(step.Continuation!, Start(client))
+            );
+        }
+    }
+
+    [Fact]
     public async Task BlockedAndActiveSubjectsGetTheSameOfferFromAHostProvider()
     {
         var resolver = new BlockingResolver();
@@ -1615,6 +1735,56 @@ public sealed class LoginContinuationTests
             step.Status
         );
         Assert.Null(store.AfterReserve);
+    }
+
+    // The same requestId stays in flight for VerificationLifetime after its
+    // reserve; from then on the finish meets the taken challenge instead.
+    [Theory]
+    [InlineData(-1, "Authentication.Conflict")]
+    [InlineData(0, "Authentication.InvalidProof")]
+    public async Task ARequestStaysInFlightForTheVerificationLifetime(
+        long ticks,
+        string code
+    )
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        var store = new ReserveSpy(
+            new EfLoginContinuationStore<PasswordContext>(
+                f.Factory,
+                f.StateProtector
+            )
+        );
+        Harness h = new(f, store);
+        SessionClient client = PasswordFixture.NewClient();
+        string token = await h.Flow.StartDeferredAsync(
+            f.Subject,
+            LoginMethods.ExternalProvider,
+            f.Clock.GetUtcNow(),
+            Epoch(AuthenticationRules.Empty(f.Subject)),
+            AuthenticationRules.Hash(client.Binding),
+            null,
+            new(f.Subject, AccountResolutionStatus.Active)
+        );
+        TimeSpan lifetime = f
+            .Services.GetRequiredService<
+                IOptions<StrongAuthenticationOptions>
+            >()
+            .Value.VerificationLifetime;
+        LoginStart start = Start(client);
+        StrongAuthenticationException? second = null;
+        store.AfterReserve = async () =>
+        {
+            f.Clock.Advance(lifetime + TimeSpan.FromTicks(ticks));
+            second = await Assert.ThrowsAsync<StrongAuthenticationException>(
+                () =>
+                    h.Flow.FinishAsync(token, start)
+            );
+        };
+
+        LoginStep first = await h.Flow.FinishAsync(token, start);
+
+        Assert.Equal(LoginStepStatus.SignedIn, first.Status);
+        Assert.Equal(code, second!.Code);
     }
 
     [Fact]

@@ -1140,6 +1140,51 @@ public sealed partial class EmailLinkLoginTests
         Assert.Contains(3000d, overruns);
     }
 
+    [Fact]
+    public async Task ARequestWithoutAMinimumDurationRecordsNoOverrun()
+    {
+        var mailer = new ActingMailer();
+        await using LoginHost host = await StartAsync(
+            new LinkMailer(),
+            services: services =>
+                services.AddSingleton<IEmailLinkLoginMailer>(mailer)
+        );
+        StrongAuthenticationTests.TestClock clock = host.F.Clock;
+        // Frozen time that moves seven seconds while the mail is sent.
+        clock.Timestamp = 0;
+        mailer.Act = () => clock.Timestamp = 7 * clock.TimestampFrequency;
+        using IServiceScope scope = host.App.Services.CreateScope();
+        EmailLinkLoginService links =
+            scope.ServiceProvider.GetRequiredService<EmailLinkLoginService>();
+        var overruns = new ConcurrentQueue<double>();
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, meters) =>
+            {
+                if (
+                    instrument.Meter.Name == "Tasselli.Authentication"
+                    && instrument.Name == "tasselli.email_link.overruns"
+                )
+                {
+                    meters.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+        listener.SetMeasurementEventCallback<double>(
+            (_, value, _, _) => overruns.Enqueue(value)
+        );
+        listener.Start();
+
+        await links.RequestAsync(
+            LoginHostDefaults.Login,
+            PasswordFixture.NewClient(),
+            PasswordFixture.Network
+        );
+
+        Assert.Equal(1, mailer.Calls);
+        Assert.DoesNotContain(7000d, overruns);
+    }
+
     private static async Task<string[]> LimitKeysAsync(LoginHost host)
     {
         await using PasswordContext context = host.F.Factory.CreateDbContext();

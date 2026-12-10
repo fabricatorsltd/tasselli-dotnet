@@ -1476,6 +1476,58 @@ public sealed class PasswordCredentialTests
         );
     }
 
+    // A passkey alone counts as a second factor.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(64)]
+    public async Task ABlockedReasonOfOneToSixtyFourCharactersIsReturnedWithAPasskeyFactor(
+        int length
+    )
+    {
+        var resolver = new BlockingResolver();
+        await using PasswordFixture f = await BlockingFixtureAsync(resolver);
+        string reason = new('r', length);
+        resolver.Block("alice@example.com", f.Subject, reason);
+        AuthenticationAccount before = await f.AccountAsync();
+        Assert.True(
+            await f.Store.TryCommitAsync(
+                new(
+                    before with
+                    {
+                        Passkeys =
+                        [
+                            new(
+                                "key",
+                                "Key",
+                                "public",
+                                f.Clock.GetUtcNow(),
+                                0,
+                                [],
+                                true,
+                                false,
+                                false,
+                                "",
+                                ""
+                            ),
+                        ],
+                    },
+                    before.Version,
+                    null,
+                    f.Clock.GetUtcNow(),
+                    1,
+                    "Test.Seeded"
+                ),
+                default
+            )
+        );
+
+        PasswordLoginResult result = await f.LoginAsync();
+
+        Assert.Equal(PasswordLoginStatus.Blocked, result.Status);
+        Assert.Equal(reason, result.BlockedReason);
+        Assert.True(result.HasSecondFactor);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("has space")]

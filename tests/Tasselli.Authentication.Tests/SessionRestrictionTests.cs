@@ -336,6 +336,36 @@ public sealed partial class SessionHttpTests
         );
     }
 
+    // The transient cap, not the longer restriction, bounds the session; a
+    // session ending before its restriction would is not a store fault.
+    [Fact]
+    public async Task ARestrictionLongerThanATransientSessionLeavesTheTransientCap()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        f.Principals.Restriction = EnrollmentOnly with
+        {
+            MaximumLifetime = TimeSpan.FromDays(1),
+        };
+        SessionClient client = f.NewClient();
+        AuthenticationTicket proof = await f.ProofAsync(client);
+
+        SessionGrant grant = await f.Sessions.LoginWithInformationAsync(
+            f.Base.Subject,
+            proof.Token,
+            InteractiveSessionService.NewRequestId(),
+            client,
+            null,
+            new SessionLoginOptions { Persistent = false }
+        );
+
+        Assert.NotNull(grant.Session.Restriction);
+        Assert.Equal(
+            TimeSpan.FromHours(12),
+            grant.Session.AbsoluteExpiresAt - grant.Session.CreatedAt
+        );
+    }
+
     [Fact]
     public async Task DirectServiceRevocationRejectsRestrictedSessions()
     {

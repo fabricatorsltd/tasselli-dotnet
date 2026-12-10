@@ -62,6 +62,103 @@ public sealed class SessionLoginInformationTests
         );
     }
 
+    [Fact]
+    public void ALocationIsValidAtEveryExactBoundAndInvalidOneStepPast()
+    {
+        DateTimeOffset now = DateTimeOffset.UnixEpoch.AddDays(2);
+        var location = new ClientReportedLocation(45, 9, 20, now, true);
+        var tick = TimeSpan.FromTicks(1);
+        ClientReportedLocation[] accepted =
+        [
+            location with
+            {
+                Latitude = -90,
+            },
+            location with
+            {
+                Latitude = 90,
+            },
+            location with
+            {
+                Longitude = -180,
+            },
+            location with
+            {
+                Longitude = 180,
+            },
+            location with
+            {
+                AccuracyMeters = 0,
+            },
+            location with
+            {
+                AccuracyMeters = 100000,
+            },
+            location with
+            {
+                CapturedAt = now.AddMinutes(5),
+            },
+            location with
+            {
+                CapturedAt = now.AddDays(-1),
+            },
+        ];
+        ClientReportedLocation[] refused =
+        [
+            location with
+            {
+                Latitude = Math.BitDecrement(-90d),
+            },
+            location with
+            {
+                Latitude = Math.BitIncrement(90d),
+            },
+            location with
+            {
+                Longitude = Math.BitDecrement(-180d),
+            },
+            location with
+            {
+                Longitude = Math.BitIncrement(180d),
+            },
+            location with
+            {
+                AccuracyMeters = Math.BitDecrement(0d),
+            },
+            location with
+            {
+                AccuracyMeters = Math.BitIncrement(100000d),
+            },
+            location with
+            {
+                CapturedAt = now.AddMinutes(5) + tick,
+            },
+            location with
+            {
+                CapturedAt = now.AddDays(-1) - tick,
+            },
+        ];
+
+        foreach (ClientReportedLocation value in accepted)
+        {
+            SessionRules.ValidateLoginInformation(new(Location: value), now);
+        }
+        foreach (ClientReportedLocation value in refused)
+        {
+            Assert.Equal(
+                "Authentication.InvalidLoginInformation",
+                Assert
+                    .Throws<StrongAuthenticationException>(() =>
+                        SessionRules.ValidateLoginInformation(
+                            new(Location: value),
+                            now
+                        )
+                    )
+                    .Code
+            );
+        }
+    }
+
     private static async Task RoundTripAsync(bool postgres)
     {
         await using var f = new SessionFixture(postgres);

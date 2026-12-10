@@ -436,6 +436,72 @@ public sealed class OneTimeIntentTests
     }
 
     [Fact]
+    public async Task IssueTakesALifetimeOfOneMinuteToThirtyDays()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        (OneTimeIntentService service, ManualClock clock) = Create(f);
+        var tick = TimeSpan.FromTicks(1);
+
+        foreach (
+            TimeSpan lifetime in new[]
+            {
+                OneTimeIntentService.MinimumLifetime,
+                OneTimeIntentService.MaximumLifetime,
+            }
+        )
+        {
+            IssuedOneTimeIntent issued = await service.IssueAsync(
+                "recovery",
+                Subject,
+                0,
+                lifetime
+            );
+            Assert.Equal(clock.Now + lifetime, issued.ExpiresAt);
+        }
+        foreach (
+            TimeSpan lifetime in new[]
+            {
+                OneTimeIntentService.MinimumLifetime - tick,
+                OneTimeIntentService.MaximumLifetime + tick,
+            }
+        )
+        {
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+                service.IssueAsync("recovery", Subject, 0, lifetime)
+            );
+        }
+    }
+
+    [Theory]
+    [InlineData(-1, OneTimeIntentStatus.Redeemed)]
+    [InlineData(0, OneTimeIntentStatus.Expired)]
+    public async Task ALookupFindsAnIntentExpiredFromItsExpiryInstant(
+        long ticks,
+        OneTimeIntentStatus status
+    )
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        (OneTimeIntentService service, ManualClock clock) = Create(f);
+        IssuedOneTimeIntent issued = await service.IssueAsync(
+            "recovery",
+            Subject,
+            3,
+            TimeSpan.FromMinutes(15)
+        );
+        clock.Now = issued.ExpiresAt.AddTicks(ticks);
+
+        OneTimeIntentRedemption found = await service.FindRedeemableAsync(
+            issued.Token,
+            "recovery",
+            default
+        );
+
+        Assert.Equal(status, found.Status);
+    }
+
+    [Fact]
     public async Task AnIntentTheStoreCannotKeepIsRefused()
     {
         await using var f = new PrimitivesFixture();

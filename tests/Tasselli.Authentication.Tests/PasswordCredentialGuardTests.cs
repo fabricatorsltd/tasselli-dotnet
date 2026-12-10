@@ -58,6 +58,37 @@ public sealed class PasswordCredentialGuardTests
         Assert.Equal(0, f.Hasher.Verifies);
     }
 
+    [Theory]
+    [InlineData(
+        PasswordCredentialOptions.VerifyMaximumLength,
+        "Authentication.InvalidCredentials"
+    )]
+    [InlineData(
+        PasswordCredentialOptions.VerifyMaximumLength + 1,
+        "Authentication.InvalidInput"
+    )]
+    public async Task APasswordUpToTheVerifyCeilingIsCheckedAndOneMoreIsInvalidInput(
+        int length,
+        string code
+    )
+    {
+        await using var f = new PasswordFixture();
+        await f.InitializeAsync();
+        await f.SeedAsync();
+        await f.SessionActorAsync();
+        string password = new('p', length);
+
+        Assert.Equal(code, (await ChangeRefusedAsync(f, password)).Code);
+        Assert.Equal(
+            code,
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    f.Passwords.ReauthenticateAsync(password, null)
+                )
+            ).Code
+        );
+    }
+
     [Fact]
     public async Task AReauthenticationIsRefusedForAnImpersonationOrNoAssurance()
     {

@@ -48,6 +48,7 @@ public sealed class EmailConfirmationTests
     [InlineData("AbC 1_2.3", "ABC123")]
     [InlineData("ABC\u00A0123", "ABC123")]
     [InlineData("\tABC123", "ABC123")]
+    [InlineData("azAZ09", "AZAZ09")]
     public void NormalizationAcceptsSeparatorsAndCase(
         string input,
         string expected

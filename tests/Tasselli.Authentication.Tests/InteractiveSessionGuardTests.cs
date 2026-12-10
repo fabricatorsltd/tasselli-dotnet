@@ -219,6 +219,346 @@ public sealed class InteractiveSessionGuardTests
     }
 
     [Fact]
+    public void RequirePolicyAcceptsAProofExactlyAsOldAsTheMaximumAge()
+    {
+        DateTimeOffset now = DateTimeOffset.UnixEpoch.AddDays(1);
+
+        SessionRules.RequirePolicy(Proof(now.AddHours(-1)), Policy, now);
+        StrongAuthenticationException error =
+            Assert.Throws<StrongAuthenticationException>(() =>
+                SessionRules.RequirePolicy(
+                    Proof(now.AddHours(-1).AddTicks(-1)),
+                    Policy,
+                    now
+                )
+            );
+
+        Assert.Equal("Authentication.ReauthenticationRequired", error.Code);
+    }
+
+    [Fact]
+    public void OptionsAcceptEveryExactBoundAndRefuseOneStepPast()
+    {
+        var tick = TimeSpan.FromTicks(1);
+        Action<InteractiveSessionOptions>[] accepted =
+        [
+            options => options.Authority = new string('a', 128),
+            options => options.ApplicationId = new string('a', 128),
+            options => options.AccessLifetime = TimeSpan.FromSeconds(30),
+            options => options.AccessLifetime = TimeSpan.FromMinutes(15),
+            options => options.RefreshLifetime = options.AccessLifetime,
+            options =>
+            {
+                options.AccessLifetime = TimeSpan.FromSeconds(30);
+                options.RefreshLifetime = TimeSpan.FromSeconds(30);
+                options.AbsoluteLifetime = TimeSpan.FromMinutes(1);
+            },
+            options => options.AbsoluteLifetime = TimeSpan.FromDays(90),
+            options => options.RetryWindow = TimeSpan.FromSeconds(1),
+            options => options.RetryWindow = TimeSpan.FromMinutes(1),
+            options => options.MaximumSessions = 1,
+            options => options.MaximumSessions = 100,
+            options =>
+                options.TransientAbsoluteLifetime = TimeSpan.FromMinutes(1),
+        ];
+        Action<InteractiveSessionOptions>[] refused =
+        [
+            options => options.Authority = new string('a', 129),
+            options => options.ApplicationId = new string('a', 129),
+            options => options.AccessLifetime = TimeSpan.FromSeconds(30) - tick,
+            options => options.AccessLifetime = TimeSpan.FromMinutes(15) + tick,
+            options => options.RefreshLifetime = options.AccessLifetime - tick,
+            options =>
+            {
+                options.AccessLifetime = TimeSpan.FromSeconds(30);
+                options.RefreshLifetime = TimeSpan.FromSeconds(30);
+                options.AbsoluteLifetime = TimeSpan.FromMinutes(1) - tick;
+            },
+            options => options.AbsoluteLifetime = TimeSpan.FromDays(90) + tick,
+            options => options.RetryWindow = TimeSpan.FromSeconds(1) - tick,
+            options => options.RetryWindow = TimeSpan.FromMinutes(1) + tick,
+            options => options.MaximumSessions = 0,
+            options => options.MaximumSessions = 101,
+            options =>
+                options.TransientAbsoluteLifetime =
+                    TimeSpan.FromMinutes(1) - tick,
+        ];
+
+        foreach (Action<InteractiveSessionOptions> configure in accepted)
+        {
+            Assert.True(Configured(configure).IsValid());
+        }
+        foreach (Action<InteractiveSessionOptions> configure in refused)
+        {
+            Assert.False(Configured(configure).IsValid());
+        }
+    }
+
+    [Fact]
+    public void APolicyIsValidAtEveryExactBoundAndInvalidOneStepPast()
+    {
+        var tick = TimeSpan.FromTicks(1);
+        SessionPolicy[] accepted =
+        [
+            Policy with
+            {
+                MaximumAuthenticationAge = TimeSpan.FromDays(90),
+            },
+            Policy with
+            {
+                Revocation = new(AuthenticationAssurance.Primary, tick),
+            },
+            Policy with
+            {
+                Revocation = new(
+                    AuthenticationAssurance.Primary,
+                    TimeSpan.FromDays(90)
+                ),
+            },
+            Policy with
+            {
+                ElevationLifetime = TimeSpan.FromMinutes(1),
+            },
+            Policy with
+            {
+                ElevationLifetime = SessionPolicy.MaximumElevationLifetime,
+            },
+        ];
+        SessionPolicy[] refused =
+        [
+            Policy with
+            {
+                MaximumAuthenticationAge = TimeSpan.FromDays(90) + tick,
+            },
+            Policy with
+            {
+                Revocation = new(
+                    AuthenticationAssurance.Primary,
+                    TimeSpan.Zero
+                ),
+            },
+            Policy with
+            {
+                Revocation = new(
+                    AuthenticationAssurance.Primary,
+                    TimeSpan.FromDays(90) + tick
+                ),
+            },
+            Policy with
+            {
+                ElevationLifetime = TimeSpan.FromMinutes(1) - tick,
+            },
+            Policy with
+            {
+                ElevationLifetime =
+                    SessionPolicy.MaximumElevationLifetime + tick,
+            },
+        ];
+
+        foreach (SessionPolicy policy in accepted)
+        {
+            SessionRules.ValidatePolicy(policy);
+        }
+        foreach (SessionPolicy policy in refused)
+        {
+            Assert.Equal(
+                "Authentication.InvalidPolicy",
+                Assert
+                    .Throws<StrongAuthenticationException>(() =>
+                        SessionRules.ValidatePolicy(policy)
+                    )
+                    .Code
+            );
+        }
+    }
+
+    [Fact]
+    public void ARestrictionLastsOneMinuteToOneDay()
+    {
+        var tick = TimeSpan.FromTicks(1);
+
+        foreach (
+            TimeSpan lifetime in new[]
+            {
+                TimeSpan.FromMinutes(1),
+                TimeSpan.FromDays(1),
+            }
+        )
+        {
+            SessionRules.ValidateRestriction(
+                new(SessionRestrictionKind.EnrollmentOnly, lifetime)
+            );
+        }
+        foreach (
+            TimeSpan lifetime in new[]
+            {
+                TimeSpan.FromMinutes(1) - tick,
+                TimeSpan.FromDays(1) + tick,
+            }
+        )
+        {
+            Assert.Equal(
+                "Authentication.InvalidPolicy",
+                Assert
+                    .Throws<StrongAuthenticationException>(() =>
+                        SessionRules.ValidateRestriction(
+                            new(SessionRestrictionKind.EnrollmentOnly, lifetime)
+                        )
+                    )
+                    .Code
+            );
+        }
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(64, true)]
+    [InlineData(65, false)]
+    public void AnImpersonationReasonIsOneToSixtyFourCharacters(
+        int length,
+        bool valid
+    ) =>
+        Assert.Equal(
+            valid,
+            ImpersonationActions.ValidReason(new string('r', length))
+        );
+
+    [Theory]
+    [InlineData(100, 128, true)]
+    [InlineData(101, 128, false)]
+    [InlineData(1, 129, false)]
+    public async Task APrincipalHoldsUpToAHundredRolesOfUpTo128Characters(
+        int count,
+        int length,
+        bool accepted
+    )
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        f.Principals.Roles =
+        [
+            .. Enumerable.Repeat(new string('r', length), count),
+        ];
+
+        if (accepted)
+        {
+            SessionGrant grant = await f.LoginAsync();
+            Assert.Equal(
+                count,
+                (
+                    await f.Sessions.AuthenticateAsync(
+                        grant.AccessToken,
+                        f.Client(grant)
+                    )
+                )
+                    .Roles
+                    .Length
+            );
+        }
+        else
+        {
+            await InvalidSessionAsync(() => f.LoginAsync());
+        }
+    }
+
+    // A store that answers a restriction ending at the read instant; the EF
+    // store never keeps one past its session, so only a faulty one could.
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public async Task AStoredRestrictionIsRefusedFromTheInstantItExpires(
+        long ticks,
+        bool accepted
+    )
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        f.Principals.Restriction = SessionHttpTests.EnrollmentOnly;
+        SessionGrant grant = await f.LoginAsync();
+        var sessions = new InteractiveSessionService(
+            new GuardStore(f.Base.Store)
+            {
+                Read = state =>
+                    state with
+                    {
+                        Restriction = state.Restriction! with
+                        {
+                            ExpiresAt = f
+                                .Base.Clock.GetUtcNow()
+                                .AddTicks(ticks),
+                        },
+                    },
+            },
+            f.Principals,
+            Options(),
+            f.Base.Clock
+        );
+        Task<SessionIdentity> Authenticate() =>
+            sessions.AuthenticateAsync(grant.AccessToken, f.Client(grant));
+
+        if (accepted)
+        {
+            Assert.NotNull((await Authenticate()).Session.Restriction);
+        }
+        else
+        {
+            await InvalidSessionAsync(Authenticate);
+        }
+    }
+
+    // The sign-in is past the default 10-minute revocation age; a step-up
+    // proof stands in up to that age, inclusive.
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(-1, false)]
+    public async Task AStepUpProofExactlyAsOldAsTheRevocationAgeStillRevokes(
+        long ticks,
+        bool accepted
+    )
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant login = await f.LoginAsync();
+        f.Base.Clock.Advance(TimeSpan.FromMinutes(11));
+        SessionGrant grant = await f.Sessions.RefreshAsync(
+            login.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            f.Client(login)
+        );
+        var proof = new VerifiedAuthentication(
+            f.Base.Subject,
+            AuthenticationAssurance.Primary,
+            f.Base.Clock.GetUtcNow()
+                - SessionRevocationPolicy.Default.MaximumAuthenticationAge
+                + TimeSpan.FromTicks(ticks),
+            grant.Session.Authentication.SecurityVersion
+        );
+        Task Revoke() =>
+            f.Sessions.RevokeOtherSessionsAsync(
+                grant.AccessToken,
+                f.Client(grant),
+                proof
+            );
+
+        if (accepted)
+        {
+            await Revoke();
+        }
+        else
+        {
+            Assert.Equal(
+                "Authentication.StepUpRequired",
+                (
+                    await Assert.ThrowsAsync<StrongAuthenticationException>(
+                        Revoke
+                    )
+                ).Code
+            );
+        }
+    }
+
+    [Fact]
     public async Task AChannelCancelledAtTheLimitIsCountedAsATimeout()
     {
         // Only this test's publish is counted, whatever else runs at once.
@@ -306,6 +646,19 @@ public sealed class InteractiveSessionGuardTests
         );
     }
 
+    private static InteractiveSessionOptions Configured(
+        Action<InteractiveSessionOptions> configure
+    )
+    {
+        var options = new InteractiveSessionOptions
+        {
+            Authority = "cloud",
+            ApplicationId = "test-product",
+        };
+        configure(options);
+        return options;
+    }
+
     private static IOptions<InteractiveSessionOptions> Options(
         string authority = "cloud"
     ) =>
@@ -383,6 +736,42 @@ public sealed partial class ImpersonationTests
                 StartAsync(actor, "", client)
             );
         Assert.Equal("Authentication.InvalidInput", input.Code);
+    }
+
+    // Staff is unknown to the fixture source: a grant inside the bounds
+    // passes the input guard and fails reading it.
+    [Fact]
+    public async Task StartImpersonationTakesAGrantOfOneMinuteToEightHours()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant staff = await f.LoginAsync();
+        var actor = new SessionIdentity(staff.Session, ["staff"]);
+        var tick = TimeSpan.FromTicks(1);
+
+        foreach (
+            (TimeSpan lifetime, string code) in new[]
+            {
+                (TimeSpan.FromMinutes(1) - tick, "Authentication.InvalidInput"),
+                (TimeSpan.FromMinutes(1), "Authentication.InvalidSession"),
+                (TimeSpan.FromHours(8), "Authentication.InvalidSession"),
+                (TimeSpan.FromHours(8) + tick, "Authentication.InvalidInput"),
+            }
+        )
+        {
+            StrongAuthenticationException error =
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    f.Sessions.StartImpersonationAsync(
+                        actor,
+                        Staff,
+                        "support",
+                        InteractiveSessionService.NewRequestId(),
+                        f.Client(staff),
+                        new(lifetime)
+                    )
+                );
+            Assert.Equal(code, error.Code);
+        }
     }
 
     [Fact]
@@ -529,6 +918,56 @@ public sealed partial class ImpersonationTests
             Assert.Single(ends.Ends).Reason
         );
         Assert.Single(sink.Of(SecurityEventKind.ImpersonationEnded));
+    }
+
+    [Theory]
+    [InlineData(-1, false)]
+    [InlineData(0, true)]
+    public async Task ARefreshAtTheInstantTheRenewedGrantRunsOutEndsTheImpersonation(
+        long ticks,
+        bool ended
+    )
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        var ends = new SessionEnds();
+        var sink = new SecurityEventSink();
+        InteractiveSessionService sessions = GuardService(
+            f,
+            f.Base.Store,
+            new AnyPrincipals(f.Principals.Policy),
+            new Lifetime(TimeSpan.FromMinutes(1)),
+            ends,
+            sink
+        );
+        SessionGrant started = await StartedAsync(f);
+        f.Base.Clock.Advance(
+            TimeSpan.FromMinutes(1) + TimeSpan.FromTicks(ticks)
+        );
+        Task<SessionGrant> Refresh() =>
+            sessions.RefreshAsync(
+                started.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                f.Client(started)
+            );
+
+        if (!ended)
+        {
+            Assert.Equal(
+                started.Session.CreatedAt + TimeSpan.FromMinutes(1),
+                (await Refresh()).Session.AbsoluteExpiresAt
+            );
+            Assert.Empty(ends.Ends);
+            return;
+        }
+        await InteractiveSessionGuardTests.InvalidSessionAsync(Refresh);
+
+        Assert.Equal(
+            SessionEndReasons.Impersonation,
+            Assert.Single(ends.Ends).Reason
+        );
+        Assert.Single(sink.Of(SecurityEventKind.ImpersonationEnded));
+        Assert.Null(await ReadAsync(f, started));
     }
 
     // The staff principal is read only for the actor, so its own policy and
@@ -681,6 +1120,8 @@ internal sealed class GuardStore(IInteractiveSessionStore inner)
 
     public int Raises { get; private set; }
 
+    public Func<SessionState, SessionState>? Read { get; init; }
+
     public Task InvalidateSubjectAsync(
         AuthenticationSubject subject,
         Guid eventId,
@@ -702,7 +1143,7 @@ internal sealed class GuardStore(IInteractiveSessionStore inner)
             cancellationToken
         );
 
-    public Task<SessionState?> ReadSessionAsync(
+    public async Task<SessionState?> ReadSessionAsync(
         string tokenHash,
         bool refresh,
         string applicationId,
@@ -712,7 +1153,7 @@ internal sealed class GuardStore(IInteractiveSessionStore inner)
     )
     {
         Reads++;
-        return inner.ReadSessionAsync(
+        SessionState? state = await inner.ReadSessionAsync(
             tokenHash,
             refresh,
             applicationId,
@@ -720,6 +1161,7 @@ internal sealed class GuardStore(IInteractiveSessionStore inner)
             now,
             cancellationToken
         );
+        return state is not null && Read is { } read ? read(state) : state;
     }
 
     public Task RevokeSessionAsync(
