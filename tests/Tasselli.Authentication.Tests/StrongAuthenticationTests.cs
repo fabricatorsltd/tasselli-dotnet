@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -181,6 +182,24 @@ public sealed partial class StrongAuthenticationTests
             Totp.Compute(VectorSecret + "C", 1, 8)
         );
         Assert.Equal("Invalid TOTP secret padding.", error.Message);
+    }
+
+    [Fact]
+    public void ATotpSecretIsThirtyTwoBase32Characters()
+    {
+        Assert.Matches("^[A-Z2-7]{32}$", Totp.CreateSecret());
+    }
+
+    [Theory]
+    [InlineData(16)]
+    [InlineData(128)]
+    public void TotpAcceptsASecretAtTheLengthBounds(int length)
+    {
+        string secret = string.Concat(Enumerable.Repeat(VectorSecret, 4))[
+            ..length
+        ];
+
+        Assert.Matches("^[0-9]{6}$", Totp.Compute(secret, 0));
     }
 
     [Theory]
@@ -1547,6 +1566,485 @@ public sealed partial class StrongAuthenticationTests
         )!;
         Assert.NotEqual(account.Totp!.Id, swapped.Totp!.Id);
         Assert.Equal(account.SecurityVersion + 1, swapped.SecurityVersion);
+    }
+
+    [Fact]
+    public async Task APolicyAuthenticationAgeIsAboveZeroAndAtMostOneDay()
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        AuthenticationPolicy policy = fixture.Authority.Policy;
+        var tick = TimeSpan.FromTicks(1);
+
+        foreach (TimeSpan age in new[] { tick, TimeSpan.FromDays(1) })
+        {
+            fixture.Authority.Policy = policy with
+            {
+                MaximumAuthenticationAge = age,
+            };
+            Assert.Empty(await fixture.Service.ListFactorsAsync());
+        }
+        foreach (
+            TimeSpan age in new[] { TimeSpan.Zero, TimeSpan.FromDays(1) + tick }
+        )
+        {
+            fixture.Authority.Policy = policy with
+            {
+                MaximumAuthenticationAge = age,
+            };
+            StrongAuthenticationException error =
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    fixture.Service.ListFactorsAsync()
+                );
+            Assert.Equal("Authentication.InvalidPolicy", error.Code);
+        }
+    }
+
+    [Fact]
+    public async Task ASessionMeetsTheStepUpPolicyUpToExactlyItsAge()
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            AuthenticatedAt = fixture.Clock.GetUtcNow().AddMinutes(-10),
+            Assurance = AuthenticationAssurance.MultiFactor,
+        };
+
+        await fixture.Service.RequireCurrentAssuranceAsync(false);
+        fixture.Clock.Advance(TimeSpan.FromTicks(1));
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                fixture.Service.RequireCurrentAssuranceAsync(false)
+            );
+        Assert.Equal("Authentication.ReauthenticationRequired", error.Code);
+    }
+
+    [Fact]
+    public async Task FactorManagementAcceptsAnAuthenticationExactlyThePolicyAgeOld()
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            AuthenticatedAt = fixture.Clock.GetUtcNow().AddMinutes(-10),
+        };
+
+        await fixture.Service.BeginTotpEnrollmentAsync("Device");
+        fixture.Clock.Advance(TimeSpan.FromTicks(1));
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                fixture.Service.BeginTotpEnrollmentAsync("Device")
+            );
+        Assert.Equal("Authentication.ReauthenticationRequired", error.Code);
+    }
+
+    [Fact]
+    public async Task AnElevationEndsAtItsExpiryAndIsHeldToThePolicyAge()
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        var tick = TimeSpan.FromTicks(1);
+        DateTimeOffset now = fixture.Clock.GetUtcNow();
+        AuthenticationAccount empty = AuthenticationRules.Empty(
+            fixture.Subject
+        );
+        AuthenticationActor stale = fixture.Authority.Actor with
+        {
+            AuthenticatedAt = now.AddHours(-1),
+        };
+        SessionElevation Window(DateTimeOffset at) =>
+            new(
+                StrongAuthenticationMethods.Totp,
+                AuthenticationAssurance.MultiFactor,
+                at,
+                now.AddMinutes(1),
+                empty.SecurityVersion,
+                empty.SessionVersion,
+                empty.CredentialVersion
+            );
+        async Task<string> RefusedAsync() =>
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    fixture.Service.RequireCurrentAssuranceAsync(true)
+                )
+            ).Code;
+
+        fixture.Authority.Actor = stale with
+        {
+            Elevation = Window(now.AddMinutes(-10)),
+        };
+        await fixture.Service.RequireCurrentAssuranceAsync(true);
+        fixture.Authority.Actor = stale with
+        {
+            Elevation = Window(now.AddMinutes(-10) - tick),
+        };
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            await RefusedAsync()
+        );
+
+        fixture.Authority.Actor = stale with { Elevation = Window(now) };
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1) - tick);
+        await fixture.Service.RequireCurrentAssuranceAsync(true);
+        fixture.Clock.Advance(tick);
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            await RefusedAsync()
+        );
+    }
+
+    [Fact]
+    public async Task AProofIsRedeemedUpToItsAgeAndUntilItsExpiry()
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Primary
+        );
+        fixture.Authority.Policy = fixture.Authority.Policy with
+        {
+            Methods = StrongAuthenticationMethods.Primary,
+            RequiredAssurance = AuthenticationAssurance.Primary,
+        };
+        var tick = TimeSpan.FromTicks(1);
+        var minimum = new AssuranceRequirement(
+            AuthenticationAssurance.Primary,
+            TimeSpan.FromSeconds(30)
+        );
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            AuthenticatedAt = fixture.Clock.GetUtcNow().AddSeconds(-30),
+        };
+        AuthenticationTicket exact = await service.CompletePrimaryLoginAsync();
+        AuthenticationTicket older = await service.CompletePrimaryLoginAsync();
+
+        await service.RedeemAsync(
+            exact.Token,
+            fixture.Subject,
+            AuthenticationPurpose.Login,
+            minimum
+        );
+        fixture.Clock.Advance(tick);
+        StrongAuthenticationException aged =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                service.RedeemAsync(
+                    older.Token,
+                    fixture.Subject,
+                    AuthenticationPurpose.Login,
+                    minimum
+                )
+            );
+        Assert.Equal("Authentication.InvalidProof", aged.Code);
+
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            AuthenticatedAt = fixture.Clock.GetUtcNow(),
+        };
+        AuthenticationTicket current =
+            await service.CompletePrimaryLoginAsync();
+        AuthenticationTicket expiring =
+            await service.CompletePrimaryLoginAsync();
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1) - tick);
+        await service.RedeemAsync(
+            current.Token,
+            fixture.Subject,
+            AuthenticationPurpose.Login
+        );
+        fixture.Clock.Advance(tick);
+        StrongAuthenticationException expired =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                service.RedeemAsync(
+                    expiring.Token,
+                    fixture.Subject,
+                    AuthenticationPurpose.Login
+                )
+            );
+        Assert.Equal("Authentication.InvalidProof", expired.Code);
+    }
+
+    [Fact]
+    public async Task AProofExpiringNowNoLongerCountsTowardTheTwenty()
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Primary
+        );
+        fixture.Authority.Policy = fixture.Authority.Policy with
+        {
+            Methods = StrongAuthenticationMethods.Primary,
+            RequiredAssurance = AuthenticationAssurance.Primary,
+        };
+        await service.CompletePrimaryLoginAsync();
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        for (int proof = 1; proof < 20; proof++)
+        {
+            await service.CompletePrimaryLoginAsync();
+        }
+        fixture.Clock.Advance(TimeSpan.FromSeconds(59));
+
+        await service.CompletePrimaryLoginAsync();
+
+        Assert.Equal(
+            20,
+            (await fixture.Store.ReadAsync(fixture.Subject, default))!
+                .Completions
+                .Length
+        );
+    }
+
+    // The store repeats the expiry check, so the refusal at the exact expiry
+    // shows as InvalidProof before the method check, not MethodUnavailable.
+    [Fact]
+    public async Task AVerificationChallengeIsUsableUntilOneTickBeforeItsExpiry()
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        TotpEnrollment enrollment = await fixture.EnrollTotpAsync();
+        fixture.Clock.Advance();
+        AuthenticationOptions first =
+            await fixture.Service.BeginVerificationAsync(
+                StrongAuthenticationMethods.Totp
+            );
+        AuthenticationOptions second =
+            await fixture.Service.BeginVerificationAsync(
+                StrongAuthenticationMethods.Totp
+            );
+        var tick = TimeSpan.FromTicks(1);
+        fixture.Clock.Advance(TimeSpan.FromMinutes(3) - tick);
+
+        AuthenticationTicket ticket =
+            await fixture.Service.CompleteVerificationAsync(
+                first.ChallengeId,
+                fixture.Code(enrollment.SharedSecret)
+            );
+        Assert.Equal(AuthenticationAssurance.MultiFactor, ticket.Assurance);
+        fixture.Authority.Policy = fixture.Authority.Policy with
+        {
+            Methods = StrongAuthenticationMethods.Recovery,
+        };
+        async Task<string> RefusedAsync() =>
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    fixture.Service.CompleteVerificationAsync(
+                        second.ChallengeId,
+                        fixture.Code(enrollment.SharedSecret)
+                    )
+                )
+            ).Code;
+        Assert.Equal("Authentication.MethodUnavailable", await RefusedAsync());
+        fixture.Clock.Advance(tick);
+        Assert.Equal("Authentication.InvalidProof", await RefusedAsync());
+    }
+
+    // The store repeats the attempt check, so a spent challenge shows as
+    // InvalidProof before the method check, not MethodUnavailable.
+    [Fact]
+    public async Task AChallengeAtTheAttemptLimitIsRefusedBeforeTheMethodCheck()
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        TotpEnrollment enrollment = await fixture.EnrollTotpAsync();
+        fixture.Clock.Advance();
+        var service = new StrongAuthenticationService(
+            fixture.Store,
+            fixture.Authority,
+            Options.Create(
+                new StrongAuthenticationOptions
+                {
+                    Authority = fixture.Subject.Authority,
+                    Issuer = "Test product",
+                    Methods =
+                        StrongAuthenticationMethods.Totp
+                        | StrongAuthenticationMethods.Recovery,
+                    MaximumAttempts = 1,
+                }
+            ),
+            fixture.Clock
+        );
+        AuthenticationPolicy policy = fixture.Authority.Policy;
+        long step = fixture.Clock.GetUtcNow().ToUnixTimeSeconds() / 30;
+        string[] window =
+        [
+            .. Enumerable
+                .Range(-1, 3)
+                .Select(delta =>
+                    Totp.Compute(enrollment.SharedSecret, step + delta)
+                ),
+        ];
+        string wrong = Enumerable
+            .Range(0, 4)
+            .Select(value => value.ToString("D6", CultureInfo.InvariantCulture))
+            .First(code => !window.Contains(code));
+        AuthenticationOptions challenge = await service.BeginVerificationAsync(
+            StrongAuthenticationMethods.Totp
+        );
+        async Task<string> RefusedAsync(string code) =>
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    service.CompleteVerificationAsync(
+                        challenge.ChallengeId,
+                        code
+                    )
+                )
+            ).Code;
+        AuthenticationPolicy disabled = policy with
+        {
+            Methods = StrongAuthenticationMethods.Recovery,
+        };
+
+        fixture.Authority.Policy = disabled;
+        Assert.Equal(
+            "Authentication.MethodUnavailable",
+            await RefusedAsync(wrong)
+        );
+        fixture.Authority.Policy = policy;
+        Assert.Equal("Authentication.InvalidProof", await RefusedAsync(wrong));
+        fixture.Authority.Policy = disabled;
+        Assert.Equal("Authentication.InvalidProof", await RefusedAsync(wrong));
+    }
+
+    [Fact]
+    public async Task ARecordedStepUpIsReadForAnIdOf128CharactersUntilItsChallengeExpires()
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        TotpEnrollment enrollment =
+            await fixture.Service.BeginTotpEnrollmentAsync("Device");
+        AuthenticationChallenge begun = (
+            await fixture.Store.ReadChallengeAsync(
+                enrollment.ChallengeId,
+                default
+            )
+        )!;
+        AuthenticationChallenge copy = begun with
+        {
+            Id = new string('c', 128),
+            StepUp = new(
+                AuthenticationAssurance.Primary,
+                fixture.Clock.GetUtcNow(),
+                0,
+                0
+            ),
+        };
+        await fixture.Store.CreateChallengeAsync(copy, default);
+        var tick = TimeSpan.FromTicks(1);
+        Task<ChallengeStepUp?> RecordedAsync(string id) =>
+            fixture.Service.RecordedStepUpAsync(
+                id,
+                AuthenticationPurpose.TotpEnrollment,
+                StrongAuthenticationMethods.Totp,
+                default
+            );
+
+        Assert.Equal(copy.StepUp, await RecordedAsync(copy.Id));
+        Assert.Null(await RecordedAsync(new string('c', 129)));
+        fixture.Clock.Advance(
+            copy.ExpiresAt - fixture.Clock.GetUtcNow() - tick
+        );
+        Assert.Equal(copy.StepUp, await RecordedAsync(copy.Id));
+        fixture.Clock.Advance(tick);
+        Assert.Null(await RecordedAsync(copy.Id));
+    }
+
+    [Fact]
+    public async Task AnEnrollmentIdOf128CharactersCarriesTheProofItWasBegunUnder()
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        TotpEnrollment enrollment =
+            await fixture.Service.BeginTotpEnrollmentAsync("Device");
+        AuthenticationChallenge begun = (
+            await fixture.Store.ReadChallengeAsync(
+                enrollment.ChallengeId,
+                default
+            )
+        )!;
+        AuthenticationChallenge copy = begun with
+        {
+            Id = new string('c', 128),
+            StepUp = new(
+                AuthenticationAssurance.Primary,
+                fixture.Clock.GetUtcNow(),
+                0,
+                0
+            ),
+        };
+        await fixture.Store.CreateChallengeAsync(copy, default);
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            AuthenticatedAt = fixture.Clock.GetUtcNow().AddHours(-1),
+        };
+
+        await fixture.Service.CompleteTotpEnrollmentAsync(
+            copy.Id,
+            fixture.Code(enrollment.SharedSecret)
+        );
+
+        Assert.NotNull(
+            (await fixture.Store.ReadAsync(fixture.Subject, default))!.Totp
+        );
+    }
+
+    // A Recovery session removes a factor once one enrolled at or after its
+    // authentication time holds the account, the exact instant included.
+    [Fact]
+    public async Task ATotpEnrolledAtTheRecoveryAuthenticationTimeLetsTheOldFactorGo()
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Totp
+                | StrongAuthenticationMethods.Passkey
+                | StrongAuthenticationMethods.Recovery,
+            PasskeyTests.Verifier(fixture, services)
+        );
+        using var device = new PasskeyTests.SoftwareAuthenticator();
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+        await service.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            device.Register(registration.PublicKeyJson),
+            "Old phone"
+        );
+        fixture.Clock.Advance(TimeSpan.FromDays(1));
+        AuthenticationAccount account = (
+            await fixture.Store.ReadAsync(fixture.Subject, default)
+        )!;
+        string lost = Assert.Single(account.Passkeys).Id;
+        DateTimeOffset since = fixture.Clock.GetUtcNow();
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            AuthenticatedAt = since,
+            Assurance = AuthenticationAssurance.Recovery,
+            SecurityVersion = account.SecurityVersion,
+        };
+        fixture.Authority.Policy = fixture.Authority.Policy with
+        {
+            RequiredAssurance = AuthenticationAssurance.Recovery,
+            RequireEnrolledFactor = false,
+        };
+        TotpEnrollment enrollment = await service.BeginTotpEnrollmentAsync(
+            "New phone"
+        );
+        await service.CompleteTotpEnrollmentAsync(
+            enrollment.ChallengeId,
+            fixture.Code(enrollment.SharedSecret)
+        );
+
+        await service.RemoveFactorAsync(lost);
+
+        AuthenticationAccount replaced = (
+            await fixture.Store.ReadAsync(fixture.Subject, default)
+        )!;
+        Assert.Equal(since, replaced.Totp!.CreatedAt);
+        Assert.Empty(replaced.Passkeys);
     }
 
     public enum CarryChange

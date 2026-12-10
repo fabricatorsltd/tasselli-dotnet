@@ -447,6 +447,72 @@ public sealed class LoginConflictTests
         Assert.Equal(counting ? 1 : 2, account.Completions.Length);
     }
 
+    // Two counting clones asserting the same counter: the one that loses its
+    // commit finds the stored counter equal, not below, and is refused.
+    [Fact]
+    public async Task TwoClonesAssertingTheSameCounterLeaveOneWinner()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        var spy = new CommitSpy { Inner = fixture.Store };
+        var service = new StrongAuthenticationService(
+            spy,
+            fixture.Authority,
+            Options.Create(
+                new StrongAuthenticationOptions
+                {
+                    Authority = fixture.Subject.Authority,
+                    Issuer = "Test product",
+                    Methods = StrongAuthenticationMethods.Passkey,
+                }
+            ),
+            fixture.Clock,
+            PasskeyTests.Verifier(fixture, services)
+        );
+        using var device = new PasskeyTests.SoftwareAuthenticator();
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+        await service.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            device.Register(registration.PublicKeyJson),
+            "Phone"
+        );
+        using PasskeyTests.SoftwareAuthenticator clone = device.Clone(true);
+        using PasskeyTests.SoftwareAuthenticator other = device.Clone(true);
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            Subject = null,
+            Assurance = AuthenticationAssurance.None,
+            AuthenticatedAt = null,
+        };
+        AuthenticationOptions first = await service.BeginPasskeyLoginAsync();
+        AuthenticationOptions second = await service.BeginPasskeyLoginAsync();
+        spy.Hook = () =>
+            service.CompletePasskeyLoginAsync(
+                second.ChallengeId,
+                other.Assert(second.PublicKeyJson)
+            );
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                service.CompletePasskeyLoginAsync(
+                    first.ChallengeId,
+                    clone.Assert(first.PublicKeyJson)
+                )
+            );
+
+        Assert.Equal("Authentication.InvalidProof", error.Code);
+        AuthenticationAccount account = (
+            await fixture.Store.ReadAsync(fixture.Subject, default)
+        )!;
+        Assert.Equal(1u, Assert.Single(account.Passkeys).SignCount);
+        Assert.Single(account.Completions);
+    }
+
     [Fact]
     public Task ParallelCorrectPasswordLoginsAllGetASession() =>
         ParallelPasswordLoginsAsync(postgres: false);

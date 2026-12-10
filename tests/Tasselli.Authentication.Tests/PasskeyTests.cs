@@ -680,6 +680,47 @@ public sealed partial class PasskeyTests
     }
 
     [Fact]
+    public async Task ACredentialOfUpTo65536CharactersIsVerified()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Passkey,
+            Verifier(fixture, services)
+        );
+        using var device = new SoftwareAuthenticator();
+        AuthenticationOptions oversized =
+            await service.BeginPasskeyEnrollmentAsync();
+        string padded = Padded(device.Register(oversized.PublicKeyJson));
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                service.CompletePasskeyEnrollmentAsync(
+                    oversized.ChallengeId,
+                    padded + " ",
+                    "Phone"
+                )
+            );
+        Assert.Equal("Authentication.InvalidInput", error.Code);
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+
+        await service.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            Padded(device.Register(registration.PublicKeyJson)),
+            "Phone"
+        );
+
+        Assert.Single(await service.ListFactorsAsync());
+
+        static string Padded(string credential) =>
+            credential + new string(' ', 65536 - credential.Length);
+    }
+
+    [Fact]
     public async Task ABlankCredentialIsInvalidInput()
     {
         await using var fixture =
