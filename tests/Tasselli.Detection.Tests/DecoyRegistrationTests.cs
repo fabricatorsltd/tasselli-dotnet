@@ -743,6 +743,43 @@ public sealed class DecoyAttemptObserverTests
         );
     }
 
+    [Theory]
+    [InlineData(128, true)]
+    [InlineData(129, false)]
+    public void AnAuthorityOfAtMost128CharactersKeysTheSubject(
+        int length,
+        bool keyed
+    )
+    {
+        var writer = new RecordingSignalWriter();
+        string authority = new('a', length);
+
+        new DecoyAttemptObserver(
+            writer,
+            id => id == Entry.Id ? Entry : null,
+            () => authority
+        ).OnAttempt(
+            new(
+                AuthenticationAttemptMethod.Password,
+                AuthenticationAttemptOutcome.Rejected,
+                DetectionTestTime.Start
+            )
+            {
+                Decoy = true,
+                DecoyEntryId = Entry.Id,
+            }
+        );
+
+        Assert.Equal(
+            keyed
+                ? AuthenticationRules.SubjectKey(
+                    new(authority, TestUserIds.Of("decoy-1"))
+                )
+                : null,
+            Assert.Single(writer.Signals).SubjectKey
+        );
+    }
+
     [Fact]
     public void AnEntryRetiredBeforeTheReportStillRaisesTheSignal()
     {

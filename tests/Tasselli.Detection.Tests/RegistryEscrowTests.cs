@@ -543,6 +543,52 @@ public sealed class RegistryEscrowTests
         }
     }
 
+    // A payload of only the length prefix is an empty registry; one byte
+    // less cannot hold the prefix.
+    [Fact]
+    public void APayloadOfOnlyTheLengthPrefixOpens()
+    {
+        using var recipient = ECDiffieHellman.Create(
+            ECCurve.NamedCurves.nistP256
+        );
+
+        Assert.Empty(
+            RegistryEscrow.Decrypt(Seal(recipient, new byte[4]), recipient)
+        );
+        AssertRejected(Seal(recipient, new byte[3]), recipient);
+    }
+
+    // A tilde is printable ASCII: the header passes and the stanzas are
+    // tried; DEL is not, and the file is rejected first.
+    [Fact]
+    public void ATildeInTheHeaderIsPrintable()
+    {
+        using var recipient = ECDiffieHellman.Create(
+            ECCurve.NamedCurves.nistP256
+        );
+        using var stranger = ECDiffieHellman.Create(
+            ECCurve.NamedCurves.nistP256
+        );
+        byte[] file = RegistryEscrow.Encrypt(
+            Plaintext,
+            [recipient.ExportSubjectPublicKeyInfoPem()]
+        );
+        int macLine = Encoding
+            .ASCII.GetString(file)
+            .IndexOf("\n--- ", StringComparison.Ordinal);
+        byte[] tilde = [.. file];
+        tilde[macLine + 8] = (byte)'~';
+        byte[] delete = [.. file];
+        delete[macLine + 8] = 0x7f;
+
+        CryptographicException tried = Assert.Throws<CryptographicException>(
+            () =>
+                RegistryEscrow.Decrypt(tilde, stranger)
+        );
+        Assert.Equal("No escrow stanza opens with this key.", tried.Message);
+        AssertRejected(delete, stranger);
+    }
+
     // Beyond the largest bucket the payload pads to the next multiple of it.
     [Fact]
     public void PlaintextsBeyondTheLastBucketPadToItsMultiples()

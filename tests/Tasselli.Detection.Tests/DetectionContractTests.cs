@@ -356,6 +356,83 @@ public sealed class DetectionContractTests
         );
     }
 
+    // A timestamp five minutes ahead still verifies, a zero-padded timestamp
+    // of 19 digits parses to the same instant, and a 16-letter method and a
+    // 2048-character path are the longest a token binds.
+    [Fact]
+    public void ADrillTokenHoldsAtTheEdgesOfItsBounds()
+    {
+        var now = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+        byte[] body = Encoding.UTF8.GetBytes("{\"a\":1}");
+        string token = DrillTokenFormat.Create(
+            DrillKey,
+            "POST",
+            "/drill",
+            body,
+            RunId,
+            Nonce,
+            now
+        );
+        string[] parts = token["Drill ".Length..].Split('.');
+
+        Assert.True(
+            Verify(token, "POST", "/drill", body, now.AddSeconds(-300))
+        );
+        Assert.True(
+            Verify(
+                Join(parts[0], parts[1], parts[2].PadLeft(19, '0'), parts[3]),
+                "POST",
+                "/drill",
+                body,
+                now
+            )
+        );
+        Assert.False(
+            Verify(
+                Join(parts[0], parts[1], parts[2].PadLeft(20, '0'), parts[3]),
+                "POST",
+                "/drill",
+                body,
+                now
+            )
+        );
+
+        string method = new('M', 16);
+        string path = "/" + new string('p', 2047);
+        string longest = DrillTokenFormat.Create(
+            DrillKey,
+            method,
+            path,
+            body,
+            RunId,
+            Nonce,
+            now
+        );
+        Assert.True(Verify(longest, method, path, body, now));
+        Assert.Throws<ArgumentException>(() =>
+            DrillTokenFormat.Create(
+                DrillKey,
+                method + "M",
+                path,
+                body,
+                RunId,
+                Nonce,
+                now
+            )
+        );
+        Assert.Throws<ArgumentException>(() =>
+            DrillTokenFormat.Create(
+                DrillKey,
+                method,
+                path + "p",
+                body,
+                RunId,
+                Nonce,
+                now
+            )
+        );
+    }
+
     [Fact]
     public void TheDrillReportJsonUsesCamelCaseAndStatusNames()
     {

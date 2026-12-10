@@ -131,6 +131,58 @@ public sealed class SecurityDrillTests
     }
 
     [Fact]
+    public void AnEnvironmentNameAndATimeoutAtTheirBoundsAreAccepted()
+    {
+        Assert.Null(
+            DrillGate.Check(
+                new DrillOptions { AllowedEnvironments = [new('s', 64)] }
+            )
+        );
+        Assert.NotNull(
+            DrillGate.Check(
+                new DrillOptions { AllowedEnvironments = [new('s', 65)] }
+            )
+        );
+        Assert.Null(
+            DrillGate.Check(
+                new DrillOptions { DeliveryTimeout = TimeSpan.FromSeconds(1) }
+            )
+        );
+        Assert.NotNull(
+            DrillGate.Check(
+                new DrillOptions
+                {
+                    DeliveryTimeout =
+                        TimeSpan.FromSeconds(1) - TimeSpan.FromTicks(1),
+                }
+            )
+        );
+        Assert.Null(
+            DrillGate.Check(
+                new DrillOptions { DeliveryTimeout = TimeSpan.FromMinutes(10) }
+            )
+        );
+        Assert.NotNull(
+            DrillGate.Check(
+                new DrillOptions
+                {
+                    DeliveryTimeout =
+                        TimeSpan.FromMinutes(10) + TimeSpan.FromTicks(1),
+                }
+            )
+        );
+    }
+
+    [Fact]
+    public void TheEnvironmentRegisteredFirstIsRead()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IHostEnvironment>(new FakeEnvironment("Staging"));
+
+        Assert.Equal("Staging", DrillGate.EnvironmentName(services));
+    }
+
+    [Fact]
     public void RegistrationRefusesProductionInTheListWhateverTheEnvironment()
     {
         var services = new ServiceCollection();
@@ -329,6 +381,30 @@ public sealed class SecurityDrillTests
             memory.TryUse(Guid.NewGuid(), "00112233445566778899aabbccddeeff")
         );
         Assert.Equal(1, memory.Count);
+    }
+
+    // The 256th call prunes; a pair whose retention ends exactly then goes.
+    [Fact]
+    public void APairIsPrunedOnceItsRetentionEndsExactly()
+    {
+        TestClock clock = DetectionTestTime.Clock();
+        var memory = new DrillReplayMemory(clock);
+        var run = Guid.NewGuid();
+        Assert.True(memory.TryUse(run, "00112233445566778899aabbccddeeff"));
+        clock.Advance(DrillReplayMemory.Retention);
+
+        for (int i = 0; i < 255; i++)
+        {
+            Assert.True(
+                memory.TryUse(
+                    Guid.NewGuid(),
+                    "ffeeddccbbaa99887766554433221100"
+                )
+            );
+        }
+
+        Assert.Equal(255, memory.Count);
+        Assert.True(memory.TryUse(run, "00112233445566778899aabbccddeeff"));
     }
 
     [Fact]

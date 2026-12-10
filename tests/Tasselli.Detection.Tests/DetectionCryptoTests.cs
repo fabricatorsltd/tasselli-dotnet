@@ -946,6 +946,24 @@ public sealed class DetectionCryptoTests
         );
 
     [Fact]
+    public void AReadThatEndsExactlyAtTheEndIsAccepted() =>
+        Assert.Equal(5, new PlaintextReader([1, 0, 0, 0, 5], 5, 1).Int32());
+
+    [Fact]
+    public void AnInstantIsReadUpToTheLimitsOfDateTimeOffset()
+    {
+        Assert.Equal(DateTimeOffset.MinValue, PlaintextReader.Utc(0));
+        Assert.Equal(
+            DateTimeOffset.MaxValue,
+            PlaintextReader.Utc(DateTimeOffset.MaxValue.UtcTicks)
+        );
+        Assert.Throws<FormatException>(() => PlaintextReader.Utc(-1));
+        Assert.Throws<FormatException>(() =>
+            PlaintextReader.Utc(DateTimeOffset.MaxValue.UtcTicks + 1)
+        );
+    }
+
+    [Fact]
     public void AnAlertWithUnknownFlagsSeverityOrANegativeCountIsMalformed()
     {
         var codec = new AlertPlaintextCodec();
@@ -1561,6 +1579,24 @@ public sealed class DetectionCryptoTests
         Assert.All(words, word => Assert.Matches("^[a-z]{4,10}$", word));
         Assert.DoesNotContain("robin", words);
         Assert.DoesNotContain("ruby", words);
+    }
+
+    // Words is loaded once per process; the loader itself runs again here so
+    // its length check is exercised on every run.
+    [Fact]
+    public void TheWordlistLoaderKeepsTheFourLetterWords()
+    {
+        var loaded =
+            (ImmutableArray<string>)
+                typeof(Wordlist)
+                    .GetMethod(
+                        "Load",
+                        BindingFlags.NonPublic | BindingFlags.Static
+                    )!
+                    .Invoke(null, null)!;
+
+        Assert.True(Wordlist.Words.SequenceEqual(loaded));
+        Assert.Contains(loaded, word => word.Length == 4);
     }
 
     [Fact]

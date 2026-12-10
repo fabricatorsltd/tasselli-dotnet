@@ -611,6 +611,374 @@ public sealed class DecoyProvisioningTests
         );
     }
 
+    [Fact]
+    public async Task APlanClaimableExactlyNowWaitsASecond()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        DecoyEntry planned = Assert.Single(
+            await host.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+        );
+        DecoyProvisioningJob job =
+            host.Services.GetRequiredService<DecoyProvisioningJob>();
+        host.AdvanceTo(planned.CreatedAt - DecoyProvisioner.ClaimLead);
+
+        Assert.Equal(TimeSpan.FromSeconds(1), job.Wait());
+    }
+
+    // The provisioner's own wait: an instant that is not ahead needs no
+    // timer, so even a cancelled caller gets it done.
+    [Fact]
+    public async Task TheDefaultWaitOnlyWaitsForAnInstantAhead()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        DateTimeOffset now = host.Clock.GetUtcNow();
+        using var stop = new CancellationTokenSource();
+
+        Assert.True(
+            host.Provisioner.WaitUntil(
+                now,
+                new CancellationToken(true)
+            ).IsCompletedSuccessfully
+        );
+        Assert.True(
+            host.Provisioner.WaitUntil(
+                now - TimeSpan.FromSeconds(1),
+                default
+            ).IsCompletedSuccessfully
+        );
+        Task ahead = host.Provisioner.WaitUntil(
+            now + TimeSpan.FromHours(1),
+            stop.Token
+        );
+        Assert.False(ahead.IsCompleted);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ahead);
+    }
+
+    [Fact]
+    public async Task EnsureAccountsTakesTheMaximumAndRewritesNothingAfterwards()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync(options =>
+            options.MaxPerPlacement = 2
+        );
+        int shardId = host.Cipher.ShardOf(Placement);
+
+        Assert.Equal(
+            2,
+            (
+                await host.Provisioner.EnsureAccountsAsync(
+                    Placement,
+                    2,
+                    default
+                )
+            ).Length
+        );
+        long version = (await host.ShardAsync(shardId)).Version;
+        Assert.Equal(
+            2,
+            (
+                await host.Provisioner.EnsureAccountsAsync(
+                    Placement,
+                    2,
+                    default
+                )
+            ).Length
+        );
+
+        Assert.Equal(version, (await host.ShardAsync(shardId)).Version);
+    }
+
+    [Fact]
+    public async Task ALabelOf200AndAPlacementOf128CharactersAreAccepted()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        string label = new('l', 200);
+        string placement = new('p', 128);
+
+        PlantedCredential planted = await host.Provisioner.IssueCredentialAsync(
+            placement,
+            CredentialKind.MachineClientSecret,
+            label,
+            default
+        );
+
+        DecoyEntry entry = host.Catalog.Snapshot.Find(planted.EntryId)!;
+        Assert.Equal(label, entry.Label);
+        Assert.Equal(placement, entry.PlacementKey);
+        ArgumentException longer = await Assert.ThrowsAsync<ArgumentException>(
+            () =>
+                host.Provisioner.IssueCredentialAsync(
+                    placement,
+                    CredentialKind.MachineClientSecret,
+                    label + "l",
+                    default
+                )
+        );
+        Assert.Equal("label", longer.ParamName);
+        InvalidOperationException wider =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.Provisioner.IssueCredentialAsync(
+                    placement + "p",
+                    CredentialKind.MachineClientSecret,
+                    label,
+                    default
+                )
+            );
+        Assert.Equal(DetectionErrors.InvalidPlacement, wider.Message);
+    }
+
+    [Fact]
+    public async Task APlanIsClaimedFromExactlyClaimLeadAhead()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        DecoyEntry planned = Assert.Single(
+            await host.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+        );
+        host.AdvanceTo(planned.CreatedAt - DecoyProvisioner.ClaimLead);
+        host.Provisioner.WaitUntil = (until, _) =>
+        {
+            host.AdvanceTo(until);
+            return Task.CompletedTask;
+        };
+
+        await host.Provisioner.RunDueAsync(default);
+
+        Assert.Equal(
+            planned.UserId,
+            Assert.Single(host.Writer.Created).Subject.UserId
+        );
+    }
+
+    [Fact]
+    public async Task AClaimExactlyClaimToleranceLateStillCreatesThePlan()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        DecoyEntry planned = Assert.Single(
+            await host.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+        );
+        host.AdvanceTo(planned.CreatedAt + DecoyProvisioner.ClaimTolerance);
+
+        await host.Provisioner.RunDueAsync(default);
+
+        Assert.Equal(
+            planned.UserId,
+            Assert.Single(host.Writer.Created).Subject.UserId
+        );
+        Assert.Equal(
+            DecoyGeneration.Created,
+            host.Catalog.Snapshot.Find(planned.Id)!.Generation
+        );
+    }
+
+    // An account without a password is an orphan once older than an hour,
+    // and the job looks back one day, that day included.
+    [Fact]
+    public async Task AnAccountWithoutAPasswordIsAnOrphanPastAnHourAndUpToADay()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        await host.Provisioner.EnsureAccountsAsync(Placement, 1, default);
+        host.AdvanceTo(host.Provisioner.NextDue()!.Value);
+        using (var stop = new CancellationTokenSource())
+        {
+            // The node stops after the product row, before the password.
+            host.Writer.OnCreate = stop.Cancel;
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                host.Provisioner.RunDueAsync(stop.Token)
+            );
+            host.Writer.OnCreate = null;
+        }
+        DecoyEntry orphan = Assert.Single(host.Catalog.Snapshot.Entries);
+
+        host.AdvanceTo(orphan.CreatedAt + TimeSpan.FromHours(1));
+        await host.Provisioner.EnsureAccountsAsync(Placement, 1, default);
+        await host.Provisioner.RunDueAsync(default);
+        Assert.Empty(host.Writer.Deleted);
+        Assert.Equal(
+            orphan.Id,
+            Assert.Single(host.Catalog.Snapshot.Entries).Id
+        );
+
+        host.AdvanceTo(orphan.CreatedAt + TimeSpan.FromDays(1));
+        await host.Provisioner.RunDueAsync(default);
+        Assert.Single(host.Writer.Deleted);
+        Assert.Empty(host.Catalog.Snapshot.Entries);
+    }
+
+    // The late plan is the second entry of its shard: a credential whose id
+    // sorts first is stored ahead of it.
+    [Fact]
+    public async Task ALatePlanBehindAnotherEntryOfItsShardIsPlannedAgain()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync(options =>
+            options.CreateCredentialRow = false
+        );
+        int shardId = host.Cipher.ShardOf(Placement);
+        PlantedCredential credential =
+            await host.Provisioner.IssueCredentialAsync(
+                Placement,
+                CredentialKind.MachineClientSecret,
+                "first",
+                default
+            );
+        var first = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        await RewriteShardAsync(host, shardId, entries =>
+            [
+                .. entries.Select(entry =>
+                    entry.Id == credential.EntryId
+                        ? entry with
+                        {
+                            Id = first,
+                        }
+                        : entry
+                ),
+            ]
+        );
+        await host.Catalog.RefreshAsync(default);
+        DecoyEntry planned = Assert.Single(
+            await host.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+        );
+        Assert.Equal(
+            [first, planned.Id],
+            host.Catalog.Snapshot.Shards[shardId]
+                .Entries.Select(entry => entry.Id)
+        );
+        host.AdvanceTo(
+            planned.CreatedAt
+                + DecoyProvisioner.ClaimTolerance
+                + TimeSpan.FromSeconds(1)
+        );
+
+        await host.Provisioner.RunDueAsync(default);
+
+        Assert.Null(host.Catalog.Snapshot.Find(planned.Id));
+        Assert.NotNull(host.Catalog.Snapshot.Find(first));
+        Assert.Equal(2, host.Catalog.Snapshot.Entries.Length);
+    }
+
+    [Fact]
+    public async Task RetiringTheSecondEntryOfAShardRemovesIt()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        await host.Provisioner.EnsureAccountsAsync(Placement, 2, default);
+        ImmutableArray<DecoyEntry> entries = host.Catalog
+            .Snapshot
+            .Shards[host.Cipher.ShardOf(Placement)]
+            .Entries;
+
+        await host.Provisioner.RetireAsync(entries[1].Id, default);
+
+        Assert.Equal(
+            entries[0].Id,
+            Assert.Single(host.Catalog.Snapshot.Entries).Id
+        );
+    }
+
+    // Five candidates at most: the fifth may pass, a fifth refusal retires
+    // the account.
+    [Theory]
+    [InlineData(4, 1)]
+    [InlineData(5, 0)]
+    public async Task APasswordIsDrawnFiveTimesAtMost(int refusals, int set)
+    {
+        var check = new RefusingCandidateCheck(refusals);
+        await using DecoyHost host = await DecoyHost.StartAsync(
+            options =>
+            {
+                options.Crackable = true;
+                options.AllNodesConfirmed = true;
+                options.ValidateCrackableAtStartup = false;
+            },
+            more: services =>
+                services.AddSingleton<IPasswordCandidateCheck>(check)
+        );
+
+        await host.Provisioner.EnsureAccountsAsync(Placement, 1, default);
+        await host.RunAllDueAsync();
+
+        Assert.Equal(5, check.Candidates.Count);
+        Assert.Equal(set, await host.PasswordSetCountAsync());
+        Assert.Equal(set, host.Catalog.Snapshot.Entries.Length);
+    }
+
+    [Fact]
+    public async Task APlanGivesUpAfterEightCollidingDraws()
+    {
+        var users = new CollidingUserIds(9);
+        await using DecoyHost host = await DecoyHost.StartAsync(
+            more: services => services.AddSingleton<IUserIdGenerator>(users)
+        );
+
+        InvalidOperationException refused =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.Provisioner.EnsureAccountsAsync(Placement, 2, default)
+            );
+
+        Assert.StartsWith(
+            "The decoy values kept colliding with existing decoys",
+            refused.Message
+        );
+        // One draw for the first plan, eight for the second.
+        Assert.Equal(9, users.Calls);
+        Assert.Empty(host.Catalog.Snapshot.Entries);
+    }
+
+    [Fact]
+    public async Task ACredentialRowLivesOneOfTheDecoyLifetimes()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        await host.Provisioner.IssueCredentialAsync(
+            Placement,
+            CredentialKind.MachineClientSecret,
+            "ci secret",
+            default
+        );
+
+        await host.RunAllDueAsync();
+
+        CredentialRecord row = Assert.Single(host.Writer.Credentials);
+        double days = (row.ExpiresAt - row.CreatedAt).TotalDays;
+        Assert.True(days is 30 or 90 or 180 or 365);
+    }
+
+    // Another writer changes the shard before the first swaps: the eighth
+    // try still writes, eight lost tries give up.
+    [Theory]
+    [InlineData(7, true)]
+    [InlineData(8, false)]
+    public async Task AWriterTriesEightTimes(int changes, bool written)
+    {
+        var racing = new RacingStore();
+        await using DecoyHost host = await DecoyHost.StartAsync(
+            more: racing.Register
+        );
+        int shardId = host.Cipher.ShardOf(Placement);
+        int left = changes;
+        Func<Task>? change = null;
+        change = () =>
+        {
+            if (--left > 0)
+            {
+                racing.BeforeNextUpdate = change;
+            }
+            return RewriteShardAsync(host, shardId, entries => entries);
+        };
+        racing.BeforeNextUpdate = change;
+
+        Exception? refused = await Record.ExceptionAsync(() =>
+            host.Provisioner.IssueCredentialAsync(
+                Placement,
+                CredentialKind.MachineClientSecret,
+                "contended",
+                default
+            )
+        );
+
+        Assert.Equal(written, refused is null);
+        Assert.Equal(changes, racing.Lost);
+        await host.Catalog.RefreshAsync(default);
+        Assert.Equal(written ? 1 : 0, host.Catalog.Snapshot.Entries.Length);
+    }
+
     // The job runs the due pass on its own, and a stop during the pass ends
     // it without a failure warning.
     [Fact]
@@ -1697,6 +2065,17 @@ public sealed class DecoyProvisioningTests
     private sealed class FixedUserIds : IUserIdGenerator
     {
         public Guid New(DateTimeOffset createdAt) => TestUserIds.Of("decoy");
+    }
+
+    // The same id for the first draws, then a fresh one.
+    private sealed class CollidingUserIds(int repeats) : IUserIdGenerator
+    {
+        public int Calls { get; private set; }
+
+        public Guid New(DateTimeOffset createdAt) =>
+            ++Calls <= repeats
+                ? TestUserIds.Of("decoy")
+                : TestUserIds.Of("fresh");
     }
 
     // The real store, with a hook that runs once before the next CAS, so a
