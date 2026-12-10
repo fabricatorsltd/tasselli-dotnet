@@ -9,7 +9,8 @@ namespace Tasselli.Detection.AspNetCore.Honeypots;
 
 // The configured paths: exact (trailing slash ignored) or a prefix ending in
 // "*", compared case-insensitively. A run of slashes counts as one, in the
-// configured paths and in the request path alike.
+// configured paths and in the request path alike, and an encoded slash
+// ("%2F", which the server leaves encoded in the path) counts as a slash.
 internal sealed class HoneypotPaths
 {
     private readonly Dictionary<string, string> _exact = new(
@@ -229,9 +230,13 @@ internal sealed class HoneypotPaths
     private static string Trim(string path) =>
         path.Length > 1 ? path.TrimEnd('/') : path;
 
-    // Allocates only for a path that holds "//".
+    // Allocates only for a path that holds "//" or "%".
     private static string Collapse(string path)
     {
+        if (path.Contains('%', StringComparison.Ordinal))
+        {
+            path = path.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase);
+        }
         if (!path.Contains("//", StringComparison.Ordinal))
         {
             return path;

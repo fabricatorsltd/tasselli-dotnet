@@ -785,7 +785,7 @@ Mettilo dopo il middleware che risolve l'indirizzo del client
 
 | Opzione | Predefinito | Significato |
 | --- | --- | --- |
-| `Paths` | vedi sotto | Percorsi esatti, o prefissi che terminano con `*`, senza distinzione tra maiuscole e minuscole; le barre ripetute e finali sono ignorate |
+| `Paths` | vedi sotto | Percorsi esatti, o prefissi che terminano con `*`, senza distinzione tra maiuscole e minuscole; le barre ripetute e finali sono ignorate, e `%2F` conta come una barra |
 | `TrustedClientAddress` | `false` | Confermi che l'indirizzo del client è quello del client reale |
 | `MaxTrackedSources` | 10.000 | Origini tracciate per nodo, la meno recente viene eliminata |
 | `Window` | 10 minuti | La finestra scorrevole della soglia |

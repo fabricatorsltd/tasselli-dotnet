@@ -745,7 +745,7 @@ Place it after the middleware that resolves the client address
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `Paths` | see below | Exact paths, or prefixes ending in `*`, case-insensitive; repeated and trailing slashes are ignored |
+| `Paths` | see below | Exact paths, or prefixes ending in `*`, case-insensitive; repeated and trailing slashes are ignored, and `%2F` counts as a slash |
 | `TrustedClientAddress` | `false` | You confirm the client address is the real client's |
 | `MaxTrackedSources` | 10,000 | Sources tracked per node, least recently used evicted |
 | `Window` | 10 minutes | The sliding window of the threshold |

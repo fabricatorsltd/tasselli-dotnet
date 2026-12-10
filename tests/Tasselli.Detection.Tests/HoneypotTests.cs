@@ -802,7 +802,12 @@ public sealed class HoneypotTests
     [InlineData("/wp-admin/*", "/wp-admin//x")]
     [InlineData("/a//b", "/a/b")]
     [InlineData("/a//b", "/a///b/")]
-    public void RepeatedSlashesCountAsOne(string configured, string request)
+    [InlineData("/.env", "/.env%2F")]
+    [InlineData("/.env", "/%2F.env")]
+    [InlineData("/.env", "/%2f.env%2f%2F")]
+    [InlineData("/wp-admin/*", "/wp-admin%2Fsetup.php")]
+    [InlineData("/a//b", "/a%2F%2Fb")]
+    public void RepeatedOrEncodedSlashesCountAsOne(string configured, string request)
     {
         var paths = new HoneypotPaths([configured]);
 
@@ -814,6 +819,8 @@ public sealed class HoneypotTests
     [InlineData("/", "")]
     [InlineData("/.env", "/.env/x")]
     [InlineData("/wp-admin/*", "/wp-adminx")]
+    [InlineData("/.env", "/.env%2")]
+    [InlineData("/.env", "/.env%252F")]
     public void CollapsedSlashesMatchNothingElse(
         string configured,
         string request
