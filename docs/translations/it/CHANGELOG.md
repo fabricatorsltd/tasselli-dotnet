@@ -50,6 +50,55 @@
   comportamento; gli assembly pubblicati ora concedono `InternalsVisibleTo` ai
   nuovi progetti di test.
 
+- Correzione della verifica dei codici di recupero: un codice malformato
+  (lunghezza errata, un carattere non esadecimale, vuoto o oltre 128
+  caratteri) rispondeva `InvalidProof` senza registrare il tentativo fallito,
+  e la sfida restava inutilizzabile. Ora conta come tentativo fallito e la
+  sfida si può ritentare, come con un codice TOTP errato. Un codice vuoto è
+  `InvalidProof` invece di `InvalidInput`.
+
+- Correzione di `Totp.Compute`: un valore di `digits` fuori da 6 a 8 lanciava
+  una `ArgumentOutOfRangeException` con `ParamName` uguale a `step`. Ora
+  indica `digits`; uno step negativo indica ancora `step`.
+
+- Correzione di `TenantDatabaseWorkHintInterceptor`: una transazione
+  eliminata senza commit non solleva alcun evento di rollback, quindi il suo
+  hint in sospeso restava e il salvataggio successivo fuori da una
+  transazione, o il commit successivo, sullo stesso contesto segnalava righe
+  mai confermate. Ora l'hint appartiene alla transazione che ha salvato le
+  righe e viene inviato solo quando quella transazione fa commit.
+
+- Correzione di `LoginFlowService.StartDeferredAsync`: un `AccountResolution`
+  con uno stato che non è un `AccountResolutionStatus` definito era trattato
+  come attivo e avviava il login. Ora è rifiutato con
+  `Authentication.InvalidInput`. Il login OIDC integrato lo rifiutava già
+  prima della chiamata.
+
+- Correzione del wrapper di assurance su un rifiuto di impersonazione che
+  l'autorità o lo store dell'host sollevano tramite il costruttore pubblico di
+  `StrongAuthenticationException`: rispondeva 409 senza oggetto di errore, e
+  un `WriteDenial` personalizzato riceveva `null` come errore. Ora risponde
+  con lo stesso rifiuto `Impersonation.ActorRefused` del wrapper.
+
+- Una richiesta di link via email o di reset della password che dura
+  esattamente la durata minima non registra più uno sforamento:
+  `tasselli.email_link.overruns` e `tasselli.password_reset.overruns` contano
+  solo le richieste che durano di più.
+
+- Il pacchetto transitivo `Microsoft.Bcl.Cryptography` della dipendenza
+  OpenID Connect è fissato alla versione corretta 10.0.16 (CVE-2026-128145).
+
+- Nei percorsi honeypot una sequenza di barre conta come una sola, così una
+  sonda come `//.env` o `//wp-admin/` è un hit; una barra codificata (`%2F`,
+  che il server lascia codificata nel percorso della richiesta) conta come
+  una barra, così anche `/.env%2F` è un hit. Anche un percorso configurato
+  con barre ripetute o codificate viene normalizzato: se ora indica un
+  endpoint mappato, l'avvio fallisce.
+
+- Il rifiuto del mail sink per un dominio mittente troppo lungo ora indica il
+  limite di 180 caratteri; prima il messaggio citava solo i caratteri
+  ammessi.
+
 ## 0.33.1 (2026-12-04)
 
 - Correzione del `returnPath` della riautenticazione con provider: può avere
