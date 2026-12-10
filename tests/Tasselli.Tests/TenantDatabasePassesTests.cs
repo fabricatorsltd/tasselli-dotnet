@@ -323,6 +323,165 @@ public sealed class TenantDatabasePassesTests
     }
 
     [Fact]
+    public async Task A_database_the_router_stops_listing_is_no_longer_passed()
+    {
+        var clock = new ManualClock();
+        var router = new ListRouter(0, 1);
+        var runs = new ConcurrentQueue<short>();
+        var passes = Passes(
+            router,
+            new()
+            {
+                RefreshInterval = TimeSpan.FromSeconds(1),
+                IdleInterval = TimeSpan.FromSeconds(1),
+            },
+            clock,
+            (database, _) =>
+            {
+                runs.Enqueue(database.Index);
+                return ValueTask.FromResult(false);
+            }
+        );
+        await RunDue(passes, 2);
+
+        router.Remove(1);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await RunDue(passes, 1);
+
+        Assert.Equal(1, runs.Count(index => index == 1));
+    }
+
+    [Fact]
+    public async Task A_database_dropped_during_its_pass_is_forgotten_when_the_pass_ends()
+    {
+        var clock = new ManualClock();
+        var router = new ListRouter(5);
+        var gate = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        int runs = 0;
+        var passes = Passes(
+            router,
+            new() { IdleInterval = TimeSpan.FromMinutes(5) },
+            clock,
+            async (_, _) =>
+            {
+                if (Interlocked.Increment(ref runs) == 1)
+                {
+                    await gate.Task;
+                }
+                return false;
+            }
+        );
+        IReadOnlyList<Task> first = await passes.StartDueAsync(default);
+        _ = Assert.Single(first);
+        router.Remove(5);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Empty(await passes.StartDueAsync(default));
+        gate.SetResult();
+        await Task.WhenAll(first).WaitAsync(Wait);
+
+        // Unknown again, so the hint reads the router after MinimumInterval
+        // instead of waiting for the one-minute refresh.
+        router.Add(5);
+        passes.Hint(5);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await RunDue(passes, 1);
+        Assert.Equal(2, runs);
+    }
+
+    [Fact]
+    public async Task A_router_list_with_a_null_database_keeps_the_previous_list()
+    {
+        var logger = new ListLogger();
+        var passes = new TenantDatabasePasses(
+            new ScriptedRouter(_ => [new(0), null]),
+            new(),
+            (_, _) => ValueTask.FromResult(false),
+            logger,
+            new ManualClock()
+        );
+
+        await RunDue(passes, 0);
+
+        Assert.Contains(logger.Messages, message =>
+            message.Contains(
+                "a null or negative index",
+                StringComparison.Ordinal
+            )
+        );
+    }
+
+    [Fact]
+    public async Task A_router_that_fails_keeps_the_previous_list()
+    {
+        var clock = new ManualClock();
+        var logger = new ListLogger();
+        var passes = new TenantDatabasePasses(
+            new ScriptedRouter(
+                _ => [new(0)],
+                _ => throw new InvalidOperationException("Host=secret-host")
+            ),
+            new()
+            {
+                RefreshInterval = TimeSpan.FromSeconds(1),
+                IdleInterval = TimeSpan.FromSeconds(1),
+            },
+            (_, _) => ValueTask.FromResult(false),
+            logger,
+            clock
+        );
+        await RunDue(passes, 1);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await RunDue(passes, 1);
+
+        Assert.Contains(logger.Messages, message =>
+            message.Contains(
+                "failed with InvalidOperationException",
+                StringComparison.Ordinal
+            )
+        );
+    }
+
+    [Fact]
+    public async Task A_cancelled_router_read_ends_the_round_without_changing_the_list()
+    {
+        var clock = new ManualClock();
+        int runs = 0;
+        var passes = Passes(
+            new ScriptedRouter(
+                _ => [new(0)],
+                cancellationToken =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return [];
+                }
+            ),
+            new()
+            {
+                RefreshInterval = TimeSpan.FromSeconds(1),
+                IdleInterval = TimeSpan.FromSeconds(1),
+            },
+            clock,
+            (_, _) =>
+            {
+                runs++;
+                return ValueTask.FromResult(false);
+            }
+        );
+        await RunDue(passes, 1);
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        using var stop = new CancellationTokenSource();
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            passes.StartDueAsync(stop.Token)
+        );
+        Assert.Equal(1, runs);
+    }
+
+    [Fact]
     public void Invalid_options_are_refused()
     {
         foreach (
@@ -472,6 +631,51 @@ public sealed class TenantDatabasePassesTests
             {
                 await Task.Yield();
                 yield return new TenantDatabase(index);
+            }
+        }
+
+        public ValueTask<short?> IndexOfAsync(
+            DbContext context,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult<short?>(null);
+
+        public ValueTask<DbContext> OpenAsync(
+            TenantDatabase database,
+            TenantDatabaseAccess access,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+    }
+
+    private sealed class ScriptedRouter(
+        params Func<CancellationToken, TenantDatabase?[]>[] listings
+    ) : ITenantDatabaseRouter
+    {
+        private int _listings;
+
+        public TenantDatabase AccountDatabase => new(0);
+
+        public ValueTask<TenantDatabase?> ForScopeAsync(
+            string scope,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult<TenantDatabase?>(null);
+
+        public ValueTask<TenantDatabase?> ForIndexAsync(
+            short index,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult<TenantDatabase?>(null);
+
+        public async IAsyncEnumerable<TenantDatabase> AllAsync(
+            [EnumeratorCancellation] CancellationToken cancellationToken
+        )
+        {
+            TenantDatabase?[] listed = listings[
+                Math.Min(_listings++, listings.Length - 1)
+            ]
+                (cancellationToken);
+            foreach (TenantDatabase? database in listed)
+            {
+                await Task.Yield();
+                yield return database!;
             }
         }
 

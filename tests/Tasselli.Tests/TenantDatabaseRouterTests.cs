@@ -101,6 +101,55 @@ public sealed class TenantDatabaseRouterTests
     }
 
     [Fact]
+    public void Single_router_reports_a_principal_only_for_registered_roles()
+    {
+        using ServiceProvider bare = Services().BuildServiceProvider();
+        var single = (ISingleTenantDatabaseRouter)
+            bare.GetRequiredService<ITenantDatabaseRouter>();
+        Assert.True(single.HasPrincipal(TenantDatabaseAccess.Application));
+        Assert.False(single.HasPrincipal(TenantDatabaseAccess.Sealer));
+        Assert.False(single.HasPrincipal(TenantDatabaseAccess.Retention));
+        Assert.False(single.HasPrincipal((TenantDatabaseAccess)99));
+
+        using ServiceProvider full = Services(
+                _ => new MarkedFactory("sealer"),
+                _ => new MarkedFactory("retention")
+            )
+            .BuildServiceProvider();
+        single = (ISingleTenantDatabaseRouter)
+            full.GetRequiredService<ITenantDatabaseRouter>();
+        Assert.True(single.HasPrincipal(TenantDatabaseAccess.Sealer));
+        Assert.True(single.HasPrincipal(TenantDatabaseAccess.Retention));
+        Assert.False(single.HasPrincipal((TenantDatabaseAccess)99));
+    }
+
+    [Fact]
+    public void An_undefined_access_role_is_refused()
+    {
+        var services = new ServiceCollection();
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            services.RequireTenantDatabaseAccess((TenantDatabaseAccess)99)
+        );
+        Assert.Empty(services);
+    }
+
+    [Fact]
+    public async Task A_router_that_lists_a_null_database_refuses_to_start()
+    {
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                TenantDatabaseStartCheck.CheckAsync(
+                    new NullListedRouter(),
+                    default
+                )
+            );
+        Assert.Equal(
+            "The tenant database router listed a null database.",
+            error.Message
+        );
+    }
+
+    [Fact]
     public async Task Retention_without_a_principal_refuses_to_start()
     {
         using IHost refused = Host(services =>
@@ -319,6 +368,40 @@ public sealed class TenantDatabaseRouterTests
                 await Task.Yield();
                 yield return new TenantDatabase(index);
             }
+        }
+
+        public ValueTask<short?> IndexOfAsync(
+            DbContext context,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult<short?>(null);
+
+        public ValueTask<DbContext> OpenAsync(
+            TenantDatabase database,
+            TenantDatabaseAccess access,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+    }
+
+    private sealed class NullListedRouter : ITenantDatabaseRouter
+    {
+        public TenantDatabase AccountDatabase => new(0);
+
+        public ValueTask<TenantDatabase?> ForScopeAsync(
+            string scope,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult<TenantDatabase?>(null);
+
+        public ValueTask<TenantDatabase?> ForIndexAsync(
+            short index,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult<TenantDatabase?>(new(index));
+
+        public async IAsyncEnumerable<TenantDatabase> AllAsync(
+            [EnumeratorCancellation] CancellationToken cancellationToken
+        )
+        {
+            await Task.Yield();
+            yield return null!;
         }
 
         public ValueTask<short?> IndexOfAsync(

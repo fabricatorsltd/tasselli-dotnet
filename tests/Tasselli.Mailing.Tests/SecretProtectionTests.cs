@@ -337,6 +337,110 @@ public sealed class SecretProtectionTests
     }
 
     [Fact]
+    public void PublicOnlyDecryptionCertificateIsRejectedBeforeRegistration()
+    {
+        using X509Certificate2 certificate = Certificate();
+        using X509Certificate2 old = Certificate();
+        using X509Certificate2 publicOnly =
+            X509CertificateLoader.LoadCertificate(
+                old.Export(X509ContentType.Cert)
+            );
+        var services = new ServiceCollection();
+        Assert.Throws<ArgumentException>(() =>
+            services.AddTasselliDataProtection(
+                new EnvironmentInfo("Production"),
+                options =>
+                {
+                    options.ApplicationName = "product";
+                    options.KeyEncryptionCertificate = certificate;
+                    options.DecryptionCertificates = [publicOnly];
+                }
+            )
+        );
+        Assert.Empty(services);
+    }
+
+    [Fact]
+    public void CiphertextOutsideItsBoundIsRefusedBeforeUnprotecting()
+    {
+        var protector = new DataProtectionSecretProtector(
+            new EphemeralDataProtectionProvider()
+        );
+        foreach (string ciphertext in new[] { "", new string('A', 2097153) })
+        {
+            ArgumentException text = Assert.Throws<ArgumentException>(() =>
+                protector.Unprotect(Scope(), ciphertext)
+            );
+            Assert.Equal(
+                "Protected secret exceeds its size bound.",
+                text.Message
+            );
+        }
+        ArgumentException binary = Assert.Throws<ArgumentException>(() =>
+            protector.Unprotect(Scope(), [], 1024)
+        );
+        Assert.Equal(
+            "Protected secret exceeds its size bound.",
+            binary.Message
+        );
+    }
+
+    [Fact]
+    public void BinaryUnprotectChecksTheCallerBound()
+    {
+        var protector = new DataProtectionSecretProtector(
+            new EphemeralDataProtectionProvider()
+        );
+        byte[] ciphertext = protector.Protect(Scope(), new byte[16], 16);
+        foreach (
+            int bound in new[]
+            {
+                0,
+                IBinarySecretProtector.MaximumPlaintextBytes + 1,
+            }
+        )
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                protector.Unprotect(Scope(), ciphertext, bound)
+            );
+        }
+        // Within the ciphertext allowance but over the plaintext bound.
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            protector.Unprotect(Scope(), ciphertext, 8)
+        );
+        Assert.Equal("Secret exceeds its size bound.", error.Message);
+    }
+
+    [Fact]
+    public void LegacyReaderRefusesAnInvalidBoundOrEmptyCiphertext()
+    {
+        var provider = new EphemeralDataProtectionProvider();
+        var reader = new DataProtectionLegacySecretReader(
+            provider,
+            ["Contoso.Mail.Rendered.v1"]
+        );
+        string legacy = provider
+            .CreateProtector("Contoso.Mail.Rendered.v1")
+            .Protect("legacy");
+        foreach (
+            int bound in new[]
+            {
+                0,
+                DataProtectionLegacySecretReader.MaximumPlaintextCharacters + 1,
+            }
+        )
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                reader.Unprotect("Contoso.Mail.Rendered.v1", legacy, bound)
+            );
+        }
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            reader.Unprotect("Contoso.Mail.Rendered.v1", "", 1000)
+        );
+        Assert.Equal("Protected secret exceeds its size bound.", error.Message);
+    }
+
+    [Fact]
     public async Task MissingKeyTableDoesNotCreateSchemaOrFallBackToAnotherRepository()
     {
         await using var database = new KeyRingDatabase(false);
