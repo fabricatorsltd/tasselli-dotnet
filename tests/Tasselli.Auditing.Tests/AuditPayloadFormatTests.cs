@@ -30,6 +30,38 @@ public sealed class AuditPayloadFormatTests
         Assert.Equal(GoldenHash, GoldenEntry(payload).ContentHash);
     }
 
+    [Fact]
+    public void APayloadPastTheColumnLimitIsRefused()
+    {
+        // [{"name":"Name","new":""}] is 26 characters around the value.
+        static string Payload(int length) =>
+            AuditPayload.Write(
+                [
+                    new(
+                        "Name",
+                        AuditFieldCapture.Plain,
+                        null,
+                        Json("\"" + new string('a', length) + "\"")
+                    ),
+                ],
+                null,
+                "default",
+                "batch"
+            );
+        Assert.Equal(
+            AuditPayload.MaximumLength,
+            Payload(AuditPayload.MaximumLength - 26).Length
+        );
+        Assert.Equal(
+            AuditErrorCodes.PayloadTooLarge,
+            Assert
+                .Throws<AuditException>(() =>
+                    Payload(AuditPayload.MaximumLength - 25)
+                )
+                .Code
+        );
+    }
+
     internal static AuditPayloadField[] GoldenFields() =>
         [
             new(

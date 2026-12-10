@@ -1,4 +1,6 @@
 using System.Buffers.Text;
+using System.Text;
+using System.Text.Json;
 using Tasselli.Application.Auditing;
 using Tasselli.Auditing;
 
@@ -286,5 +288,152 @@ public sealed class AuditIntegrityTests
             Assert.False(scope.Current!.CrossPartition);
         }
         Assert.Null(scope.Current);
+    }
+
+    [Fact]
+    public void ASignerOverInvalidKeysIsRefused()
+    {
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            new PemAuditCheckpointSigner(new AuditCheckpointSigningOptions())
+        );
+        Assert.Equal("options", error.ParamName);
+        Assert.StartsWith(
+            "Invalid audit checkpoint signing keys.",
+            error.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public void KeysPastTheirLengthLimitOrNotBase64DoNotLoad()
+    {
+        string pem = AuditFixture.Pem();
+        using var signer = new PemAuditCheckpointSigner(
+            new AuditCheckpointSigningOptions { Keys = [new("k1", pem)] }
+        );
+        string key = signer.PublicKeys[0].PublicKey;
+        AuditCheckpointSigningOptions Retired(string publicKey) =>
+            new()
+            {
+                Keys = [new("k1", pem)],
+                RetiredKeys = [new("k0", "ES256", publicKey)],
+            };
+        Assert.True(Retired(key).IsValid());
+        // Base64 decoding skips whitespace: only the length check refuses a
+        // padded key.
+        Assert.False(
+            Retired(key + new string(' ', 1025 - key.Length)).IsValid()
+        );
+        Assert.False(Retired("not base64!").IsValid());
+        Assert.False(
+            new AuditCheckpointSigningOptions
+            {
+                Keys = [new("k1", new string('\n', 8192) + pem)],
+            }.IsValid()
+        );
+        Assert.True(PemAuditCheckpointSigner.SameKey(key, " " + key));
+        Assert.False(PemAuditCheckpointSigner.SameKey(key, "not base64!"));
+        Assert.False(PemAuditCheckpointSigner.SameKey(null, key));
+    }
+
+    [Fact]
+    public void ACanonicalStructureNameOutsideAsciiIsRefused()
+    {
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            new AuditCanonicalWriter("entr\u00e9e")
+        );
+        Assert.Equal("structure", error.ParamName);
+    }
+
+    [Fact]
+    public void ANullChainIdDoesNotParse()
+    {
+        Assert.False(AuditChains.TryParse(null, out _, out string partition));
+        Assert.Equal("", partition);
+    }
+
+    [Theory]
+    [InlineData(" ", null)]
+    [InlineData("fix", 2001)]
+    [InlineData(null, null)]
+    public void AScopeReasonOutsideItsLimitsIsRefused(string? code, int? text)
+    {
+        var scope = new AuditScope();
+        var reason = new AuditReason(
+            code ?? new string('c', AuditReason.MaximumCodeLength + 1),
+            text is { } length ? new string('t', length) : null
+        );
+        Assert.Equal(
+            AuditErrorCodes.InvalidValue,
+            Assert.Throws<AuditException>(() => scope.Begin(reason)).Code
+        );
+        Assert.Null(scope.Current);
+    }
+
+    [Fact]
+    public void AManifestWithAnInvalidChainIdIsRefused()
+    {
+        using var manifest = JsonDocument.Parse(
+            """
+            {"type":"manifest","chainId":"Records","fromSequence":1,"toSequence":1,"publicKeys":[]}
+            """
+        );
+        Assert.Equal(
+            "Invalid chain id in manifest.",
+            Assert
+                .Throws<InvalidDataException>(() =>
+                    AuditBundleFormat.ReadManifest(manifest.RootElement)
+                )
+                .Message
+        );
+    }
+
+    [Fact]
+    public async Task BundleLinesSkipBlanksAndRefuseOversizedLines()
+    {
+        using var lines = new MemoryStream(
+            Encoding.UTF8.GetBytes("\n{\"a\":1}\n\n{\"b\":2}\n")
+        );
+        var read = new List<string>();
+        await foreach (
+            JsonElement line in AuditBundleFormat.ReadLinesAsync(lines, default)
+        )
+        {
+            read.Add(line.GetRawText());
+        }
+        Assert.Equal(["{\"a\":1}", "{\"b\":2}"], read);
+
+        const int limit = 4 * 1024 * 1024;
+        foreach (int length in new[] { limit, limit + 1 })
+        {
+            using var line = new MemoryStream(
+                Encoding.UTF8.GetBytes(
+                    "\"" + new string('a', length - 2) + "\"\n"
+                )
+            );
+            IAsyncEnumerator<JsonElement> reader = AuditBundleFormat
+                .ReadLinesAsync(line, default)
+                .GetAsyncEnumerator();
+            await using (reader)
+            {
+                if (length == limit)
+                {
+                    Assert.True(await reader.MoveNextAsync());
+                    Assert.Equal(limit - 2, reader.Current.GetString()!.Length);
+                }
+                else
+                {
+                    Assert.Equal(
+                        "Bundle line too long.",
+                        (
+                            await Assert.ThrowsAsync<InvalidDataException>(
+                                async () =>
+                                    await reader.MoveNextAsync()
+                            )
+                        ).Message
+                    );
+                }
+            }
+        }
     }
 }

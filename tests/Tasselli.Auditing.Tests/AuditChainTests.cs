@@ -1067,6 +1067,116 @@ public sealed class AuditChainTests
     }
 
     [Fact]
+    public async Task AnExportOfAnInvalidChainOrProtectedValuesWithoutAProtectorIsRefused()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a");
+        await f.SealAsync();
+        var recorder = new RecordingInspections();
+        var exporter = new AuditExporter(
+            [f.Source],
+            [recorder],
+            f.Clock,
+            f.Signer
+        );
+        using var output = new MemoryStream();
+        foreach (
+            string chainId in new[]
+            {
+                "Records",
+                "Ledger:default",
+                "Records:Bad",
+            }
+        )
+        {
+            Assert.Equal(
+                AuditErrorCodes.InvalidPartition,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        exporter.ExportAsync(
+                            output,
+                            new AuditExportRequest(
+                                chainId,
+                                AuditExportFormat.JsonLines
+                            ),
+                            default
+                        )
+                    )
+                ).Code
+            );
+        }
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                exporter.ExportAsync(
+                    output,
+                    new AuditExportRequest(
+                        "Records:default",
+                        AuditExportFormat.JsonLines
+                    )
+                    {
+                        IncludeProtectedValues = true,
+                    },
+                    default
+                )
+            );
+        Assert.Equal(
+            "Protected values need an ISecretProtector.",
+            error.Message
+        );
+        Assert.Empty(recorder.Recorded);
+        Assert.Equal(0, output.Length);
+    }
+
+    [Fact]
+    public async Task ATimeWindowExportsTheSequencesRecordedInsideIt()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        // One second apart from Start: sequences 1 to 4.
+        await f.AddBatchesAsync("a", "b", "c", "d");
+        Assert.Equal(4, await f.SealAsync());
+        var exporter = new AuditExporter([f.Source], [], f.Clock, f.Signer);
+        async Task<AuditExportResult> ExportAsync(
+            DateTimeOffset? from,
+            DateTimeOffset? to
+        )
+        {
+            using var output = new MemoryStream();
+            return await exporter.ExportAsync(
+                output,
+                new AuditExportRequest(
+                    "Records:default",
+                    AuditExportFormat.JsonLines
+                )
+                {
+                    FromUtc = from,
+                    ToUtc = to,
+                },
+                default
+            );
+        }
+        DateTimeOffset start = AuditFixture.Start;
+
+        Assert.Equal(
+            new AuditExportResult("Records:default", 2, 3, 2),
+            await ExportAsync(start.AddSeconds(1), start.AddSeconds(3))
+        );
+        Assert.Equal(
+            new AuditExportResult("Records:default", 1, 2, 2),
+            await ExportAsync(null, start.AddSeconds(2))
+        );
+        Assert.Equal(
+            new AuditExportResult("Records:default", 3, 4, 2),
+            await ExportAsync(start.AddSeconds(2), null)
+        );
+        Assert.Equal(
+            new AuditExportResult("Records:default", 1, 0, 0),
+            await ExportAsync(start.AddSeconds(10), null)
+        );
+    }
+
+    [Fact]
     public async Task ACheckpointSealedAfterTheHeadWasReadIsNoTruncation()
     {
         await using var f = new AuditFixture();

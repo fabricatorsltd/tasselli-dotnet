@@ -520,6 +520,54 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task AuditExportRoutesNeedEveryPermissionAndTheExporter()
+    {
+        await using var blank = new HttpFixture();
+        InvalidOperationException permission =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                blank.StartAsync(
+                    services: services => services.AddTasselliAuditExport(),
+                    map: app =>
+                        app.MapTasselliAuditExport(options =>
+                        {
+                            options.ExportPermission = "test.secret.read";
+                            options.VerifyPermission = " ";
+                            options.ProtectedValuesPermission =
+                                "test.secret.read";
+                        })
+                )
+            );
+        Assert.Contains(
+            "needs export, verify and protected-values permissions",
+            permission.Message,
+            StringComparison.Ordinal
+        );
+
+        await using var bare = new HttpFixture();
+        InvalidOperationException exporter =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                bare.StartAsync(map: app =>
+                    app.MapTasselliAuditExport(options =>
+                    {
+                        options.ExportPermission = "test.secret.read";
+                        options.VerifyPermission = "test.secret.read";
+                        options.ProtectedValuesPermission = "test.secret.read";
+                        options.RequireStepUp = routes =>
+                            routes.RequireTasselliAssurance(
+                                AuthenticationAssurance.Primary,
+                                TimeSpan.FromMinutes(5)
+                            );
+                    })
+                )
+            );
+        Assert.Contains(
+            "requires AddTasselliAuditExport",
+            exporter.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
     public async Task AuditRoutesRefuseToRunWithoutAStepUpRequirement()
     {
         await using var bare = new HttpFixture();
