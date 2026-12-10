@@ -79,6 +79,35 @@ public sealed class DetectionErasureTests
         Assert.False(rerun.EventWritten);
     }
 
+    // A rerun one tick before the delay ends still asks for that tick; one
+    // exactly at its end asks for nothing more.
+    [Fact]
+    public async Task ARerunExactlyAtTheFlushDelayAsksForNothingMore()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await using var signals = new SignalFixture();
+        TimeSpan flush = signals.Options.FlushInterval;
+        var id = Guid.NewGuid();
+
+        await h.Eraser(stores: [Store(signals)])
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+        h.F.Clock.Advance(flush - TimeSpan.FromTicks(1));
+        SubjectErasureReport early = await h.Eraser(stores: [Store(signals)])
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+        h.F.Clock.Advance(TimeSpan.FromTicks(1));
+        SubjectErasureReport rerun = await h.Eraser(stores: [Store(signals)])
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+
+        Assert.Equal(TimeSpan.FromTicks(1), early.RerunAfter);
+        Assert.Equal(SubjectErasureStatus.Completed, rerun.Status);
+        Assert.Null(rerun.RerunAfter);
+        Assert.Null(
+            rerun
+                .Stores.Single(store => store.Store == "security_signals")
+                .RerunAfter
+        );
+    }
+
     [Fact]
     public async Task ADecoyRunReadsTheSignalsAndChangesNone()
     {

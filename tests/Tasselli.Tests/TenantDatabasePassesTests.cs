@@ -514,6 +514,95 @@ public sealed class TenantDatabasePassesTests
         }
     }
 
+    [Fact]
+    public void Options_at_their_limits_are_accepted()
+    {
+        foreach (
+            TenantDatabasePassesOptions options in new TenantDatabasePassesOptions[]
+            {
+                new() { Parallelism = 1 },
+                new() { Parallelism = 256 },
+                new() { IdleInterval = TimeSpan.FromDays(1) },
+                new() { FailureDelay = TimeSpan.FromDays(1) },
+                new() { RefreshInterval = TimeSpan.FromDays(1) },
+            }
+        )
+        {
+            _ = Passes(
+                new ListRouter(0),
+                options,
+                TimeProvider.System,
+                (_, _) => ValueTask.FromResult(false)
+            );
+        }
+    }
+
+    [Fact]
+    public async Task Run_waits_until_the_next_due_database()
+    {
+        var clock = new TimerClock();
+        int runs = 0;
+        var passes = Passes(
+            new ListRouter(0),
+            new() { MinimumInterval = TimeSpan.FromSeconds(1) },
+            clock,
+            (_, _) =>
+            {
+                Interlocked.Increment(ref runs);
+                return ValueTask.FromResult(false);
+            }
+        );
+        using var stop = new CancellationTokenSource();
+        Task loop = passes.RunAsync(stop.Token);
+        try
+        {
+            // The idle database is due in 2 seconds, before the 1 minute refresh.
+            await WaitUntil(() =>
+                clock.Waits.Contains(TimeSpan.FromSeconds(2))
+            );
+        }
+        finally
+        {
+            await stop.CancelAsync();
+        }
+        await loop.WaitAsync(Wait);
+        Assert.Equal(1, runs);
+    }
+
+    [Fact]
+    public async Task Run_at_parallelism_waits_for_a_pass_to_end_not_for_a_due_database()
+    {
+        var clock = new TimerClock();
+        var gate = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var passes = Passes(
+            new ListRouter(0, 1),
+            new() { Parallelism = 1 },
+            clock,
+            async (_, _) =>
+            {
+                await gate.Task;
+                return false;
+            }
+        );
+        using var stop = new CancellationTokenSource();
+        Task loop = passes.RunAsync(stop.Token);
+        try
+        {
+            // Database 1 is due now but cannot start: the loop sleeps until
+            // the refresh instead of spinning on it.
+            await WaitUntil(() => !clock.Waits.IsEmpty);
+            Assert.Equal(TimeSpan.FromMinutes(1), Assert.Single(clock.Waits));
+        }
+        finally
+        {
+            gate.TrySetResult();
+            await stop.CancelAsync();
+        }
+        await loop.WaitAsync(Wait);
+    }
+
     private static TenantDatabasePasses Passes(
         ITenantDatabaseRouter router,
         TenantDatabasePassesOptions options,
@@ -559,6 +648,44 @@ public sealed class TenantDatabasePassesTests
         public override DateTimeOffset GetUtcNow() => _now;
 
         public void Advance(TimeSpan duration) => _now += duration;
+    }
+
+    // A fixed clock whose timers record their delay and never fire.
+    private sealed class TimerClock : TimeProvider
+    {
+        private readonly DateTimeOffset _now = new(
+            2026,
+            12,
+            3,
+            8,
+            0,
+            0,
+            TimeSpan.Zero
+        );
+
+        public ConcurrentQueue<TimeSpan> Waits { get; } = [];
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        )
+        {
+            Waits.Enqueue(dueTime);
+            return new IdleTimer();
+        }
+
+        private sealed class IdleTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+
+            public void Dispose() { }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 
     private sealed class ListLogger : ILogger

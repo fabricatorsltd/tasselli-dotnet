@@ -441,6 +441,236 @@ public sealed class SecretProtectionTests
     }
 
     [Fact]
+    public void LegacyReaderAcceptsEveryBoundUpToItsLimit()
+    {
+        var provider = new EphemeralDataProtectionProvider();
+        var reader = new DataProtectionLegacySecretReader(
+            provider,
+            ["Contoso.Mail.Rendered.v1"]
+        );
+        IDataProtector legacy = provider.CreateProtector(
+            "Contoso.Mail.Rendered.v1"
+        );
+        Assert.Equal(
+            "x",
+            reader.Unprotect("Contoso.Mail.Rendered.v1", legacy.Protect("x"), 1)
+        );
+        string sealedLegacy = legacy.Protect("legacy");
+        Assert.Equal(
+            "legacy",
+            reader.Unprotect(
+                "Contoso.Mail.Rendered.v1",
+                sealedLegacy,
+                DataProtectionLegacySecretReader.MaximumPlaintextCharacters
+            )
+        );
+        Assert.Equal(
+            "legacy",
+            reader.Unprotect("Contoso.Mail.Rendered.v1", sealedLegacy, 6)
+        );
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            reader.Unprotect("Contoso.Mail.Rendered.v1", sealedLegacy, 5)
+        );
+        Assert.Equal("Secret exceeds its size bound.", error.Message);
+    }
+
+    [Fact]
+    public void LegacyReaderUnprotectsACiphertextAtItsSizeBound()
+    {
+        var reader = new DataProtectionLegacySecretReader(
+            new EphemeralDataProtectionProvider(),
+            ["Contoso.Mail.Rendered.v1"]
+        );
+        // The bound for one character: (3 * 1 + 256) * 4 / 3 + 4.
+        Assert.ThrowsAny<CryptographicException>(() =>
+            reader.Unprotect(
+                "Contoso.Mail.Rendered.v1",
+                new string('A', 349),
+                1
+            )
+        );
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            reader.Unprotect(
+                "Contoso.Mail.Rendered.v1",
+                new string('A', 350),
+                1
+            )
+        );
+        Assert.Equal("Protected secret exceeds its size bound.", error.Message);
+    }
+
+    [Fact]
+    public void LegacyReaderAllowsSixteenPurposesOfAtMost200Characters()
+    {
+        var provider = new EphemeralDataProtectionProvider();
+        string[] sixteen = [.. Enumerable.Range(0, 16).Select(i => $"p{i}")];
+        _ = new DataProtectionLegacySecretReader(provider, [.. sixteen]);
+        _ = new DataProtectionLegacySecretReader(
+            provider,
+            [new string('p', 200)]
+        );
+        foreach (
+            string[] purposes in new string[][]
+            {
+                [.. sixteen, "p16"],
+                [new string('p', 201)],
+            }
+        )
+        {
+            Assert.Throws<ArgumentException>(() =>
+                new DataProtectionLegacySecretReader(provider, [.. purposes])
+            );
+        }
+    }
+
+    [Fact]
+    public void CiphertextAtItsBoundReachesUnprotect()
+    {
+        var protector = new DataProtectionSecretProtector(
+            new EphemeralDataProtectionProvider()
+        );
+        Assert.ThrowsAny<CryptographicException>(() =>
+            protector.Unprotect(Scope(), new string('A', 2097152))
+        );
+        Assert.ThrowsAny<CryptographicException>(() =>
+            protector.Unprotect(Scope(), new byte[1024 + 256], 1024)
+        );
+        ArgumentException binary = Assert.Throws<ArgumentException>(() =>
+            protector.Unprotect(Scope(), new byte[1024 + 257], 1024)
+        );
+        Assert.Equal(
+            "Protected secret exceeds its size bound.",
+            binary.Message
+        );
+    }
+
+    [Fact]
+    public void BinaryBoundsOfOneAndOfTheCapAreAccepted()
+    {
+        var protector = new DataProtectionSecretProtector(
+            new EphemeralDataProtectionProvider()
+        );
+        foreach (
+            int bound in new[]
+            {
+                1,
+                IBinarySecretProtector.MaximumPlaintextBytes,
+            }
+        )
+        {
+            byte[] ciphertext = protector.Protect(Scope(), [7], bound);
+            Assert.Equal(
+                new byte[] { 7 },
+                protector.Unprotect(Scope(), ciphertext, bound)
+            );
+        }
+    }
+
+    [Fact]
+    public void ScopesAllowSixteenPurposesAndSegmentsOfAtMost200Characters()
+    {
+        var protector = new DataProtectionSecretProtector(
+            new EphemeralDataProtectionProvider()
+        );
+        string[] sixteen = [.. Enumerable.Range(0, 16).Select(i => $"p{i}")];
+        foreach (
+            SecretProtectionScope scope in new SecretProtectionScope[]
+            {
+                new("cloud", [.. sixteen]),
+                new(new string('a', 200), ["tenant-a"]),
+                new("cloud", [new string('p', 200)]),
+            }
+        )
+        {
+            Assert.Equal(
+                "secret",
+                protector.Unprotect(scope, protector.Protect(scope, "secret"))
+            );
+        }
+        foreach (
+            SecretProtectionScope scope in new SecretProtectionScope[]
+            {
+                new("cloud", [.. sixteen, "p16"]),
+                new(new string('a', 201), ["tenant-a"]),
+                new("cloud", [new string('p', 201)]),
+            }
+        )
+        {
+            ArgumentException error = Assert.Throws<ArgumentException>(() =>
+                protector.Protect(scope, "secret")
+            );
+            Assert.Equal("Invalid secret protection scope.", error.Message);
+        }
+    }
+
+    [Fact]
+    public void RegistrationAllowsA128CharacterNameAndSixteenDecryptionCertificates()
+    {
+        using X509Certificate2 certificate = Certificate();
+        foreach (
+            (string name, int certificates, bool valid) in new[]
+            {
+                (new string('n', 128), 16, true),
+                (new string('n', 129), 0, false),
+                ("product", 17, false),
+            }
+        )
+        {
+            var services = new ServiceCollection();
+            void Register() =>
+                services.AddTasselliDataProtection(
+                    new EnvironmentInfo("Development"),
+                    options =>
+                    {
+                        options.ApplicationName = name;
+                        options.AllowUnencryptedKeysInDevelopment = true;
+                        options.DecryptionCertificates =
+                        [
+                            .. Enumerable.Repeat(certificate, certificates),
+                        ];
+                    }
+                );
+            if (valid)
+            {
+                Register();
+                continue;
+            }
+            ArgumentException error = Assert.Throws<ArgumentException>(
+                Register
+            );
+            Assert.Equal(
+                "Invalid secret protection configuration.",
+                error.Message
+            );
+            Assert.Empty(services);
+        }
+    }
+
+    [Fact]
+    public void AKeyEncryptionCertificateUnder2048BitsIsRejected()
+    {
+        using X509Certificate2 weak = GraphApplicationTokenTests.Certificate(
+            1024
+        );
+        var services = new ServiceCollection();
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            services.AddTasselliDataProtection(
+                new EnvironmentInfo("Production"),
+                options =>
+                {
+                    options.ApplicationName = "product";
+                    options.KeyEncryptionCertificate = weak;
+                }
+            )
+        );
+        Assert.Equal(
+            "A certificate with a private RSA key of at least 2048 bits is required.",
+            error.Message
+        );
+        Assert.Empty(services);
+    }
+
+    [Fact]
     public async Task MissingKeyTableDoesNotCreateSchemaOrFallBackToAnotherRepository()
     {
         await using var database = new KeyRingDatabase(false);
