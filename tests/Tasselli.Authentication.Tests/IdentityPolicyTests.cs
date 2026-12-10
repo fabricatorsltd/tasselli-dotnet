@@ -1125,6 +1125,11 @@ public sealed class IdentityPolicyTests
                         AuthenticationAssurance.Primary,
                         TimeSpan.Zero
                     ),
+                options =>
+                    options.Revocation = new(
+                        AuthenticationAssurance.Primary,
+                        TimeSpan.FromDays(91)
+                    ),
                 options => options.Password.MinimumLength = 7,
             }
         )
@@ -1138,6 +1143,10 @@ public sealed class IdentityPolicyTests
             ElevationLifetime = TimeSpan.FromMinutes(15),
             StepUpMaximumAge = TimeSpan.FromSeconds(30),
             SessionMaximumAuthenticationAge = TimeSpan.FromDays(90),
+            Revocation = new(
+                AuthenticationAssurance.Primary,
+                TimeSpan.FromDays(90)
+            ),
             LoginMethods = LoginMethods.None,
             ReauthenticationMethods = ReauthenticationMethods.None,
         };

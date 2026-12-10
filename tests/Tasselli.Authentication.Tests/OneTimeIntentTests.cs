@@ -366,6 +366,37 @@ public sealed class OneTimeIntentTests
     }
 
     [Fact]
+    public async Task AnInvalidPurposeIsRefusedAtConsumptionAndLookup()
+    {
+        var service = new OneTimeIntentService(
+            new StoreWithoutRevocation(),
+            new ManualClock()
+        );
+        string token = (
+            await service.IssueAsync(
+                "recovery",
+                Subject,
+                0,
+                TimeSpan.FromMinutes(5)
+            )
+        ).Token;
+
+        foreach (string? purpose in new[] { "Recovery", "recovery\n", null })
+        {
+            ArgumentException consumed =
+                await Assert.ThrowsAsync<ArgumentException>(() =>
+                    service.ConsumeAsync(token, purpose!, 1)
+                );
+            Assert.Equal("purpose", consumed.ParamName);
+            ArgumentException found =
+                await Assert.ThrowsAsync<ArgumentException>(() =>
+                    service.FindRedeemableAsync(token, purpose!, default)
+                );
+            Assert.Equal("purpose", found.ParamName);
+        }
+    }
+
+    [Fact]
     public async Task IssueRejectsInvalidInput()
     {
         await using var f = new PrimitivesFixture();

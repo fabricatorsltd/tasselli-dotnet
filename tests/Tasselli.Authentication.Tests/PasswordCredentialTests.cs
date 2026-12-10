@@ -799,6 +799,43 @@ public sealed class PasswordCredentialTests
     }
 
     [Fact]
+    public void ADummyHashTheHasherThrowsOnFailsAtStart()
+    {
+        using ServiceProvider provider = new ServiceCollection()
+            .AddSingleton<IPasswordHasher, DummyThrowingHasher>()
+            .AddTasselliPasswords(options => options.DummyHash = "dummy")
+            .BuildServiceProvider();
+        OptionsValidationException error =
+            Assert.Throws<OptionsValidationException>(() =>
+                provider
+                    .GetRequiredService<IOptions<PasswordCredentialOptions>>()
+                    .Value
+            );
+        Assert.Contains(
+            "PasswordCredentialOptions.DummyHash must pass IsSupportedHash.",
+            error.Failures
+        );
+    }
+
+    [Fact]
+    public void ThePasswordResetServiceDoesNotResolveWhileResetIsDisabled()
+    {
+        using ServiceProvider provider = new ServiceCollection()
+            .AddSingleton<IPasswordHasher, DummyThrowingHasher>()
+            .AddTasselliPasswords(options => options.ResetEnabled = false)
+            .BuildServiceProvider();
+        using IServiceScope scope = provider.CreateScope();
+        InvalidOperationException error =
+            Assert.Throws<InvalidOperationException>(() =>
+                scope.ServiceProvider.GetRequiredService<PasswordResetService>()
+            );
+        Assert.Equal(
+            "Password reset is disabled; set PasswordCredentialOptions.ResetEnabled.",
+            error.Message
+        );
+    }
+
+    [Fact]
     public async Task CorrectPasswordsGiveTheNameAttemptBack()
     {
         await using var f = new PasswordFixture(configure: options =>
@@ -1598,5 +1635,22 @@ public sealed class PasswordCredentialTests
             string password,
             string expectedHash
         ) => PasswordVerification.Failed;
+    }
+
+    // Accepts its own hashes; throws on anything else, as a hasher failing
+    // on a malformed value might.
+    private sealed class DummyThrowingHasher : IPasswordHasher
+    {
+        public string Hash(string password) => "own:" + password.Length;
+
+        public PasswordVerification Verify(
+            string password,
+            string expectedHash
+        ) => PasswordVerification.Failed;
+
+        public bool IsSupportedHash(string storedHash) =>
+            storedHash.StartsWith("own:", StringComparison.Ordinal)
+                ? true
+                : throw new InvalidOperationException("Unreadable hash.");
     }
 }

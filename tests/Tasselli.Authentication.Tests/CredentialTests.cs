@@ -53,6 +53,34 @@ public sealed class CredentialTests
         );
 
     [Fact]
+    public void AnUnrestrictedPolicyWithNetworksIsRefusedBeforeItAllows()
+    {
+        CredentialNetworkPolicy policy = new(
+            CredentialNetworkMode.Unrestricted,
+            ["192.0.2.0/24"]
+        );
+        Assert.Equal(
+            "Credentials.InvalidNetworkPolicy",
+            Assert
+                .Throws<CredentialException>(() =>
+                    CredentialNetworks.Validate(policy)
+                )
+                .Code
+        );
+        Assert.Equal(
+            "Credentials.InvalidNetworkPolicy",
+            Assert
+                .Throws<CredentialException>(() =>
+                    CredentialNetworks.Allows(
+                        policy,
+                        IPAddress.Parse("192.0.2.1")
+                    )
+                )
+                .Code
+        );
+    }
+
+    [Fact]
     public void EmptyAllowListAndMissingAddressDeny()
     {
         Assert.False(

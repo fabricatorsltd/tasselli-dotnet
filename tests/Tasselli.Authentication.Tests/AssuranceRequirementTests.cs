@@ -23,6 +23,19 @@ public sealed class AssuranceRequirementTests
         );
 
     [Fact]
+    public void AnUndefinedRequiredLevelIsNeverMet()
+    {
+        foreach (
+            AuthenticationAssurance actual in Enum.GetValues<AuthenticationAssurance>()
+        )
+        {
+            Assert.False(
+                AuthenticationRules.Meets(actual, (AuthenticationAssurance)99)
+            );
+        }
+    }
+
+    [Fact]
     public async Task RequirementTightensThePolicyAndNeverRelaxesIt()
     {
         await using var f = new PasswordFixture();

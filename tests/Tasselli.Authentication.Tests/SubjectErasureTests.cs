@@ -1445,6 +1445,64 @@ public sealed class SubjectErasureTests
         }
     }
 
+    [Fact]
+    public void TheGateRegistrationReplacesAnEarlierGate()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ISubjectErasureGate>(new TestGate(() => null));
+        services.AddTasselliSubjectErasureGate<TestGate>();
+
+        ServiceDescriptor gate = Assert.Single(services, descriptor =>
+            descriptor.ServiceType == typeof(ISubjectErasureGate)
+        );
+        Assert.Equal(typeof(TestGate), gate.ImplementationType);
+        Assert.Equal(ServiceLifetime.Scoped, gate.Lifetime);
+    }
+
+    [Fact]
+    public async Task ALegacyDecoyRunQueuesOneSignalAndOnlyProbes()
+    {
+        const string legacy = "legacy-decoy";
+        var entry = Guid.NewGuid();
+        var identity = new LegacyIdentity();
+        var signals = new RecordingSignalWriter();
+        var request = new LegacySubjectErasureRequest(
+            "cloud",
+            legacy,
+            TestUserIds.Of("replacement"),
+            null,
+            "staff-1"
+        );
+        var eraser = new LegacySubjectEraser(
+            identity,
+            [],
+            new ConfirmingAuthorizer(),
+            Options.Create(
+                new StrongAuthenticationOptions { Authority = "cloud" }
+            ),
+            Options.Create(new SubjectErasureOptions()),
+            new ManualClock(),
+            new LegacyDecoyCatalog(
+                AuthenticationRules.LegacySubjectKey("cloud", legacy),
+                entry
+            ),
+            signals
+        );
+
+        SubjectErasureReport report = await eraser.EraseLegacyAsync(
+            request,
+            default
+        );
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        Assert.True(Assert.Single(identity.Erased).Probe);
+        SecuritySignal signal = Assert.Single(signals.Signals);
+        Assert.Equal(SecurityRules.DecoyErasureAttempt, signal.Rule);
+        Assert.Equal(SecuritySeverity.High, signal.Severity);
+        Assert.Equal(entry, signal.DecoyEntryId);
+        Assert.Equal(request.ErasureId.ToString("D"), signal.Detail);
+    }
+
     // Test 16: a resolver that maps the subject key to a tenant puts the
     // event in that tenant's chain, and both chains verify.
     [Fact]
@@ -2004,6 +2062,109 @@ public sealed class SubjectErasureTests
             SubjectErasureContext context,
             CancellationToken cancellationToken
         ) => throw new NotSupportedException();
+    }
+
+    // Proves every legacy key and records the scopes it is asked to erase.
+    private sealed class LegacyIdentity : ISubjectErasureIdentity
+    {
+        public List<SubjectErasureScope> Erased { get; } = [];
+
+        public Task<SubjectErasurePreflight> PreflightAsync(
+            SubjectErasureScope scope,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(new SubjectErasurePreflight(false, null, 0));
+
+        public Task<SubjectErasureIdentityResult> EraseAsync(
+            SubjectErasureScope scope,
+            string actorKey,
+            SubjectErasurePreflight preflight,
+            CancellationToken cancellationToken
+        )
+        {
+            Erased.Add(scope);
+            return Task.FromResult(new SubjectErasureIdentityResult([], true));
+        }
+
+        public Task<bool> AccountExistsAsync(
+            string accountKey,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(false);
+
+        public Task<LegacySubjectBinding> BindLegacyAsync(
+            string authority,
+            string legacyUserId,
+            string accountKey,
+            string? tenantPartition,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult(
+                new LegacySubjectBinding(LegacySubjectProof.Proven, false)
+            );
+    }
+
+    private sealed class ConfirmingAuthorizer : ILegacySubjectErasureAuthorizer
+    {
+        public Task<bool> ConfirmAsync(
+            LegacySubjectErasureRequest request,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(true);
+    }
+
+    // Names one legacy account key as a decoy; a legacy run asks nothing else.
+    private sealed class LegacyDecoyCatalog(string accountKey, Guid entry)
+        : IDecoyCatalog
+    {
+        public bool IsDecoySubject(AuthenticationSubject subject) => false;
+
+        public bool TryFindAccount(
+            AuthenticationSubject subject,
+            out Guid entryId
+        )
+        {
+            entryId = Guid.Empty;
+            return false;
+        }
+
+        public bool IsDecoyLogin(string login) => false;
+
+        public bool TryFindLogin(string login, out Guid entryId)
+        {
+            entryId = Guid.Empty;
+            return false;
+        }
+
+        public bool IsDecoyAccountKey(string key) => key == accountKey;
+
+        public DecoyEntry? FindCredential(string selector) => null;
+
+        public DecoyExclusions GetExclusions(string placementKey) =>
+            throw new NotSupportedException();
+
+        public DecoyExclusions GetAllExclusions() =>
+            throw new NotSupportedException();
+
+        public int Count(
+            DecoyKind kind,
+            Func<string, bool>? placementFilter = null
+        ) => 0;
+
+        public Task RefreshAsync(CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public Task<DecoyLookup> FindAccountFreshAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(DecoyLookup.NotDecoy);
+
+        public Task<DecoyLookup> FindAccountKeyFreshAsync(
+            string key,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult(
+                key == accountKey
+                    ? new DecoyLookup(DecoyLookupResult.Decoy, entry)
+                    : DecoyLookup.NotDecoy
+            );
     }
 
     private sealed class NoIdentity : ISubjectErasureIdentity

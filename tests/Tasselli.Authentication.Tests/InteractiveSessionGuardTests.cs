@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
@@ -217,6 +218,49 @@ public sealed class InteractiveSessionGuardTests
         Assert.Equal("Authentication.ReauthenticationRequired", error.Code);
     }
 
+    [Fact]
+    public async Task AChannelCancelledAtTheLimitIsCountedAsATimeout()
+    {
+        // Only this test's publish is counted, whatever else runs at once.
+        var mine = new AsyncLocal<bool> { Value = true };
+        long timeouts = 0;
+        long failures = 0;
+        using MeterListener timeoutListener = PostLoginHookTests.Listen(
+            "tasselli.session_end.channel_timeouts",
+            value =>
+            {
+                if (mine.Value)
+                {
+                    Interlocked.Add(ref timeouts, value);
+                }
+            }
+        );
+        using MeterListener failureListener = PostLoginHookTests.Listen(
+            "tasselli.session_end.channel_failures",
+            value =>
+            {
+                if (mine.Value)
+                {
+                    Interlocked.Add(ref failures, value);
+                }
+            }
+        );
+
+        await SessionEndPublisher.PublishAsync(
+            [new CancelledAtTheLimitChannel()],
+            new SessionEnd(
+                new("cloud", TestUserIds.Of("user-1")),
+                null,
+                null,
+                DateTimeOffset.UnixEpoch,
+                SessionEndReasons.Password
+            )
+        );
+
+        Assert.Equal(1, Interlocked.Read(ref timeouts));
+        Assert.Equal(0, Interlocked.Read(ref failures));
+    }
+
     internal static async Task InvalidSessionAsync(Func<Task> call)
     {
         StrongAuthenticationException error =
@@ -272,6 +316,20 @@ public sealed class InteractiveSessionGuardTests
                 ApplicationId = "test-product",
             }
         );
+
+    // Holds the publish until the publisher's limit cancels its token, then
+    // answers cancelled, as a channel honouring the token would.
+    private sealed class CancelledAtTheLimitChannel : ISessionEndChannel
+    {
+        public Task PublishAsync(
+            SessionEnd end,
+            CancellationToken cancellationToken
+        )
+        {
+            cancellationToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(30));
+            return Task.FromCanceled(cancellationToken);
+        }
+    }
 }
 
 // The service side of impersonation: start guards, refresh re-authorization

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Tasselli.Application.Security;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -402,6 +403,48 @@ public sealed class IdentityPolicyProviderTests
         );
     }
 
+    [Fact]
+    public async Task ASubjectTheSummariesDoNotListHasNoFactors()
+    {
+        AuthenticationFactorState state =
+            await AuthenticationPolicyEvaluator.ReadFactorsAsync(
+                new SummaryStore(othersOnly: true),
+                new("cloud", TestUserIds.Of("user-1")),
+                default
+            );
+
+        Assert.Equal(new AuthenticationFactorState(false, 0, false), state);
+        Assert.False(state.PasswordChangeRequired);
+    }
+
+    [Fact]
+    public async Task ThePublicProviderReadsThePasswordOptionsNotTheIdentityOnes()
+    {
+        using ServiceProvider services = new ServiceCollection()
+            .Configure<PasswordCredentialOptions>(options =>
+                options.MinimumLength = 14
+            )
+            .Configure<TasselliIdentityOptions>(options =>
+                options.Password.MinimumLength = 10
+            )
+            .BuildServiceProvider();
+        var provider = new OptionsIdentityPolicyProvider(
+            services.GetRequiredService<
+                IOptionsMonitor<PasswordCredentialOptions>
+            >(),
+            services.GetRequiredService<
+                IOptionsMonitor<TasselliIdentityOptions>
+            >()
+        );
+
+        PasswordPolicy policy = await provider.GetPasswordPolicyAsync(
+            new("test-product"),
+            default
+        );
+
+        Assert.Equal(14, policy.MinimumLength);
+    }
+
     private static async Task EnrollTotpAsync(PasswordFixture f)
     {
         await f.SessionActorAsync();
@@ -471,8 +514,10 @@ public sealed class IdentityPolicyProviderTests
         ) => throw new TimeoutException("The breach corpus did not answer.");
     }
 
-    // Reports a TOTP factor for every subject through the summary columns.
-    private sealed class SummaryStore : IStrongAuthenticationStore
+    // Reports a TOTP factor for every subject through the summary columns;
+    // with othersOnly, only rows of other users that carry every factor.
+    private sealed class SummaryStore(bool othersOnly = false)
+        : IStrongAuthenticationStore
     {
         public Task<
             IReadOnlyList<AuthenticationFactorSummary>
@@ -483,12 +528,15 @@ public sealed class IdentityPolicyProviderTests
         ) =>
             Task.FromResult<IReadOnlyList<AuthenticationFactorSummary>>([
                 .. userIds.Select(id => new AuthenticationFactorSummary(
-                    id,
+                    othersOnly ? Guid.NewGuid() : id,
                     true,
-                    0,
-                    false,
+                    othersOnly ? 2 : 0,
+                    othersOnly,
                     0
-                )),
+                )
+                {
+                    PasswordChangeRequired = othersOnly,
+                }),
             ]);
 
         public Task<AuthenticationAccount?> ReadAsync(

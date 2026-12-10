@@ -1507,6 +1507,36 @@ public sealed partial class SessionHttpTests
         );
     }
 
+    [Fact]
+    public async Task AStateListingAnInvalidTenantIsDenied()
+    {
+        await using var host = new HttpFixture();
+        AuthenticationSubject subject = host.State.Base.Subject;
+        var facts = new StateFacts(
+            new AuthenticationFacts(new(subject, []))
+            {
+                Tenants =
+                [
+                    new AuthenticationTenantFacts("t0", []),
+                    new AuthenticationTenantFacts("t1", [])
+                    {
+                        Mfa = (TenantMfaMode)99,
+                    },
+                ],
+            }
+        );
+        await StartIdentityAsync(host, facts);
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        Assert.Equal(
+            "Authentication.AccessDenied",
+            await EnvelopeAsync(
+                await caller.SendAsync(Identity + "/state"),
+                HttpStatusCode.Forbidden
+            )
+        );
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -65,6 +65,30 @@ public sealed class ReauthenticationTests
     }
 
     [Fact]
+    public async Task PrimaryProofNeedsThePrimaryMethodInThePolicy()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        await f.LoginAsync();
+        f.Base.Authority.Policy = f.Base.Authority.Policy with
+        {
+            Methods =
+                f.Base.Authority.Policy.Methods
+                & ~StrongAuthenticationMethods.Primary,
+        };
+
+        StrongAuthenticationException refused =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                f.Primary.CompletePrimaryStepUpAsync(0, 0)
+            );
+
+        Assert.Equal("Authentication.MethodUnavailable", refused.Code);
+        Assert.Empty(
+            (await f.Base.Store.ReadAsync(f.Base.Subject, default))!.Completions
+        );
+    }
+
+    [Fact]
     public async Task ProofRetainsProviderTimeAndRechecksTightenedFreshnessAtRedemption()
     {
         await using var f = new SessionFixture();
