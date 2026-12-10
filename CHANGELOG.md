@@ -70,16 +70,22 @@
   constructor: it answered 409 with no error object, and a custom
   `WriteDenial` received `null` for the error. It now answers the same
   `Impersonation.ActorRefused` denial as the wrapper's own refusal.
+
 - Stop recording an overrun for an email link or password reset request that
   took exactly its minimum duration: `tasselli.email_link.overruns` and
   `tasselli.password_reset.overruns` now count only requests that took longer.
+
 - Pin the OpenID Connect dependency's `Microsoft.Bcl.Cryptography` transitive
   package to patched 10.0.16 (CVE-2026-128145).
+
 - Count a run of slashes as one in honeypot paths, so a probe such as `//.env`
   or `//wp-admin/` is a hit; an encoded slash (`%2F`, which the server leaves
   encoded in the request path) counts as a slash, so `/.env%2F` is a hit too.
   A configured path with repeated or encoded slashes is normalized too: if it
   now names a mapped endpoint, startup fails.
+
+- Name the 180-character limit in the mail sink's refusal of a sender domain
+  that is too long; the message used to mention only the allowed characters.
 
 ## 0.33.1 (2026-12-04)
 

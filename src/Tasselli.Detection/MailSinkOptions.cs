@@ -8,7 +8,10 @@ public sealed class MailSinkOptions
     /// <summary>Alert recipients; at least one.</summary>
     public ImmutableArray<string> Recipients { get; set; } = [];
 
-    /// <summary>The sender address, as OutgoingMail requires.</summary>
+    /// <summary>
+    /// The sender address, as OutgoingMail requires; its domain is at most 180
+    /// ASCII letters, digits, dots and hyphens.
+    /// </summary>
     public string Sender { get; set; } = "";
 
     /// <summary>

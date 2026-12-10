@@ -50,7 +50,7 @@ internal sealed record MailSinkSettings(
         )
         {
             throw new ArgumentException(
-                "The mail sink sender domain must be ASCII letters, digits, dots and hyphens.",
+                "The mail sink sender domain must be at most 180 ASCII letters, digits, dots and hyphens.",
                 nameof(options)
             );
         }

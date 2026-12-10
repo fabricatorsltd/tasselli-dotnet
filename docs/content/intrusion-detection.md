@@ -261,7 +261,7 @@ mail would otherwise sit next to the data a thief can dump.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `Recipients` | none | At least one bare mailbox |
-| `Sender` | none | A bare mailbox |
+| `Sender` | none | A bare mailbox; its domain is at most 180 characters |
 | `MaxMailsPerHour` | 10 | Mails per hour **and node**, then one digest per hour |
 | `IncludeSourceAddress` | `false` | Puts the client address in the mail |
 | `Culture` | `en` | The packaged template, `en` or `it` |

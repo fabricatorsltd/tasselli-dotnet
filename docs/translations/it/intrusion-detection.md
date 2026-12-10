@@ -270,7 +270,7 @@ un ladro può scaricare con un dump.
 | Opzione | Predefinito | Significato |
 | --- | --- | --- |
 | `Recipients` | nessuno | Almeno una casella semplice |
-| `Sender` | nessuno | Una casella semplice |
+| `Sender` | nessuno | Una casella semplice; il dominio ha al massimo 180 caratteri |
 | `MaxMailsPerHour` | 10 | Email all'ora **e per nodo**, poi un solo digest all'ora |
 | `IncludeSourceAddress` | `false` | Inserisce l'indirizzo del client nell'email |
 | `Culture` | `en` | Il template incluso, `en` o `it` |

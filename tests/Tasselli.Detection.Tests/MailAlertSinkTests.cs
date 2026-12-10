@@ -26,7 +26,7 @@ public sealed class MailAlertSinkTests
 
         Assert.Equal("options", refused.ParamName);
         Assert.StartsWith(
-            "The mail sink sender domain must be ASCII letters, digits, dots and hyphens.",
+            "The mail sink sender domain must be at most 180 ASCII letters, digits, dots and hyphens.",
             refused.Message,
             StringComparison.Ordinal
         );
@@ -54,7 +54,7 @@ public sealed class MailAlertSinkTests
             )
         );
         Assert.StartsWith(
-            "The mail sink sender domain must be ASCII letters, digits, dots and hyphens.",
+            "The mail sink sender domain must be at most 180 ASCII letters, digits, dots and hyphens.",
             refused.Message,
             StringComparison.Ordinal
         );
