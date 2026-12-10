@@ -20,6 +20,27 @@ public sealed partial class EmailLinkLoginTests
         }
     }
 
+    // Runs Act on each send: a transport that fails, or one that takes
+    // time on the host's clock.
+    internal sealed class ActingMailer : IEmailLinkLoginMailer
+    {
+        private int _calls;
+
+        public Action? Act { get; set; }
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public Task SendAsync(
+            EmailLoginLink link,
+            CancellationToken cancellationToken
+        )
+        {
+            Interlocked.Increment(ref _calls);
+            Act?.Invoke();
+            return Task.CompletedTask;
+        }
+    }
+
     internal sealed class RecordingHook : IPostLoginHook
     {
         public ConcurrentQueue<PostLoginContext> Logins { get; } = new();

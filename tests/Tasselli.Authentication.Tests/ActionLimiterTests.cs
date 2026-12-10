@@ -558,6 +558,33 @@ public sealed class ActionLimiterTests
         Assert.Equal("Action limit row is unavailable.", error.Message);
     }
 
+    // The attempt limiter refuses invalid keys before it opens a context or
+    // a transaction for them.
+    [Fact]
+    public async Task TheAttemptLimiterRefusesInvalidKeysBeforeOpeningAContext()
+    {
+        var limiter = new EfAuthenticationAttemptLimiter<PrimitivesContext>(
+            new NoContexts(),
+            Options
+        );
+        ActionLimitKey key = new("a", "p", TimeSpan.FromHours(1), 3);
+        ActionLimitKey[][] invalid =
+        [
+            [],
+            [key, key],
+        ];
+
+        foreach (ActionLimitKey[] keys in invalid)
+        {
+            await Assert.ThrowsAsync<ArgumentException>("keys", () =>
+                limiter.TryAcquireAsync(keys, Start, default)
+            );
+            await Assert.ThrowsAsync<ArgumentException>("keys", () =>
+                limiter.ReleaseAsync(keys, Start, default)
+            );
+        }
+    }
+
     private static async Task ConcurrentAsync(bool postgres)
     {
         await using var f = new PrimitivesFixture(postgres);
@@ -673,5 +700,11 @@ public sealed class ActionLimiterTests
                 cancellationToken
             );
         }
+    }
+
+    private sealed class NoContexts : IDbContextFactory<PrimitivesContext>
+    {
+        public PrimitivesContext CreateDbContext() =>
+            throw new InvalidOperationException("No context was expected.");
     }
 }

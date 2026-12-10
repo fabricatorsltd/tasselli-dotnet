@@ -601,6 +601,19 @@ public sealed class AccessContextTests
     }
 
     [Fact]
+    public void TheCommitmentTakesOnlyA32ByteSalt()
+    {
+        var client = new SessionLoginInformation(IpAddress: "198.51.100.0");
+
+        foreach (int length in new[] { 0, 31, 33 })
+        {
+            Assert.Throws<ArgumentException>("salt", () =>
+                AccessContextCommitment.Compute(new byte[length], client)
+            );
+        }
+    }
+
+    [Fact]
     public void TheCommitmentMatchesItsGoldenVector()
     {
         byte[] salt = [.. Enumerable.Range(0, 32).Select(value => (byte)value)];

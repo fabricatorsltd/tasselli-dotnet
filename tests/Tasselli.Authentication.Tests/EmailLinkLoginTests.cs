@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -1002,6 +1004,142 @@ public sealed partial class EmailLinkLoginTests
         Assert.Empty(deleted.Except(written));
     }
 
+    // The routes check the method before the service is reached; the
+    // service refuses on its own for any other caller.
+    [Fact]
+    public async Task TheServiceRefusesBothStepsWhenTheMethodIsOff()
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await LoginHost.StartAsync(
+            services: services =>
+                services.AddSingleton<IEmailLinkLoginMailer>(mailer)
+        );
+        using IServiceScope scope = host.App.Services.CreateScope();
+        EmailLinkLoginService links =
+            scope.ServiceProvider.GetRequiredService<EmailLinkLoginService>();
+        SessionClient client = PasswordFixture.NewClient();
+
+        await RefusedAsync("Authentication.MethodUnavailable", () =>
+            links.RequestAsync(
+                LoginHostDefaults.Login,
+                client,
+                PasswordFixture.Network
+            )
+        );
+        await RefusedAsync("Authentication.MethodUnavailable", () =>
+            links.CompleteAsync(
+                "not-a-link",
+                new LoginStart(client, InteractiveSessionService.NewRequestId())
+            )
+        );
+        Assert.Empty(mailer.Links);
+    }
+
+    [Fact]
+    public async Task AMalformedStartIsRefusedBeforeTheLinkIsSpent()
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await StartAsync(mailer);
+        using IServiceScope scope = host.App.Services.CreateScope();
+        EmailLinkLoginService links =
+            scope.ServiceProvider.GetRequiredService<EmailLinkLoginService>();
+        SessionClient client = PasswordFixture.NewClient();
+        await links.RequestAsync(
+            LoginHostDefaults.Login,
+            client,
+            PasswordFixture.Network
+        );
+        string token = Assert.Single(mailer.Links).Token;
+
+        await RefusedAsync("Authentication.InvalidInput", () =>
+            links.CompleteAsync(token, new LoginStart(client, "short"))
+        );
+
+        // Still unconsumed: the consumption clears the stored login.
+        Assert.Equal(LoginHostDefaults.Login, await StoredLoginAsync(host));
+    }
+
+    [Fact]
+    public async Task AFailedDeliveryEndsSilentlyAndIsCounted()
+    {
+        var mailer = new ActingMailer
+        {
+            Act = () =>
+                throw new InvalidOperationException("mail transport down"),
+        };
+        await using LoginHost host = await StartAsync(
+            new LinkMailer(),
+            services: services =>
+                services.AddSingleton<IEmailLinkLoginMailer>(mailer)
+        );
+        using IServiceScope scope = host.App.Services.CreateScope();
+        EmailLinkLoginService links =
+            scope.ServiceProvider.GetRequiredService<EmailLinkLoginService>();
+        long failures = 0;
+        using MeterListener listener = PostLoginHookTests.Listen(
+            "tasselli.email_link.delivery_failures",
+            value => Interlocked.Add(ref failures, value)
+        );
+
+        await links.RequestAsync(
+            LoginHostDefaults.Login,
+            PasswordFixture.NewClient(),
+            PasswordFixture.Network
+        );
+
+        Assert.Equal(1, mailer.Calls);
+        Assert.True(Interlocked.Read(ref failures) >= 1);
+    }
+
+    [Fact]
+    public async Task ARequestPastTheMinimumDurationRecordsItsOverrun()
+    {
+        var mailer = new ActingMailer();
+        await using LoginHost host = await StartAsync(
+            new LinkMailer(),
+            identity: options =>
+                options.EmailLink.MinimumDuration = TimeSpan.FromMilliseconds(
+                    50
+                ),
+            services: services =>
+                services.AddSingleton<IEmailLinkLoginMailer>(mailer)
+        );
+        StrongAuthenticationTests.TestClock clock = host.F.Clock;
+        // Frozen time that moves three seconds while the mail is sent.
+        clock.Timestamp = 0;
+        mailer.Act = () => clock.Timestamp = 3 * clock.TimestampFrequency;
+        using IServiceScope scope = host.App.Services.CreateScope();
+        EmailLinkLoginService links =
+            scope.ServiceProvider.GetRequiredService<EmailLinkLoginService>();
+        var overruns = new ConcurrentQueue<double>();
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, meters) =>
+            {
+                if (
+                    instrument.Meter.Name == "Tasselli.Authentication"
+                    && instrument.Name == "tasselli.email_link.overruns"
+                )
+                {
+                    meters.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+        listener.SetMeasurementEventCallback<double>(
+            (_, value, _, _) => overruns.Enqueue(value)
+        );
+        listener.Start();
+
+        await links.RequestAsync(
+            LoginHostDefaults.Login,
+            PasswordFixture.NewClient(),
+            PasswordFixture.Network
+        );
+
+        Assert.Equal(1, mailer.Calls);
+        Assert.Contains(3000d, overruns);
+    }
+
     private static async Task<string[]> LimitKeysAsync(LoginHost host)
     {
         await using PasswordContext context = host.F.Factory.CreateDbContext();
@@ -1053,6 +1191,14 @@ public sealed partial class EmailLinkLoginTests
         Assert.Equal(before + 1, mailer.Links.Count);
         return mailer.Links.Last().Token;
     }
+
+    private static async Task RefusedAsync(string code, Func<Task> action) =>
+        Assert.Equal(
+            code,
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(action)
+            ).Code
+        );
 
     private static async Task<string?> StoredLoginAsync(LoginHost host)
     {

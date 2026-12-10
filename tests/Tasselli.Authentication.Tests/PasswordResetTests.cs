@@ -1162,6 +1162,106 @@ public sealed class PasswordResetTests
         Assert.Equal(context, Assert.Single(r.Mailer.Links).Context);
     }
 
+    [Fact]
+    public async Task ANullPasswordIsRefusedBeforeTheTokenIsRead()
+    {
+        await using var r = new ResetFixture();
+        await r.InitializeAsync();
+
+        Assert.Equal(
+            PasswordResetStatus.PolicyRejected,
+            await r.Reset.CompleteAsync("not a token", null!)
+        );
+    }
+
+    // The count a dictionary reports and the entries it enumerates are
+    // checked apart: either one beyond the limits, or a repeated key,
+    // refuses the context.
+    [Fact]
+    public async Task AContextWhoseCountOrEntriesMisreportItselfThrows()
+    {
+        await using var r = new ResetFixture();
+        await r.InitializeAsync();
+        await r.F.SeedAsync();
+        var many = Enumerable
+            .Range(0, PasswordResetLink.MaximumContextEntries + 1)
+            .Select(i =>
+                KeyValuePair.Create(
+                    "key"
+                        + i.ToString(
+                            System.Globalization.CultureInfo.InvariantCulture
+                        ),
+                    "value"
+                )
+            )
+            .ToList();
+
+        foreach (
+            MisreportedContext context in new[]
+            {
+                new MisreportedContext(
+                    PasswordResetLink.MaximumContextEntries + 1,
+                    [KeyValuePair.Create("key", "value")]
+                ),
+                new MisreportedContext(
+                    1,
+                    [
+                        KeyValuePair.Create("key", "value"),
+                        KeyValuePair.Create("key", "other"),
+                    ]
+                ),
+                new MisreportedContext(1, many),
+            }
+        )
+        {
+            await Assert.ThrowsAsync<ArgumentException>("context", () =>
+                r.Reset.RequestAsync(
+                    "alice@example.com",
+                    PasswordFixture.Network,
+                    context
+                )
+            );
+        }
+        Assert.Equal(0, r.Mailer.Attempts);
+        await using PrimitivesContext stored = r.Intents.CreateDbContext();
+        Assert.Equal(0, await stored.Set<OneTimeIntentRecord>().CountAsync());
+    }
+
+    // The password changes after the link was spent and before the reset
+    // writes: the write is refused and nothing is reported as reset.
+    [Fact]
+    public async Task APasswordSetBetweenTheConsumptionAndTheWriteWins()
+    {
+        var principals = new InterleavedPrincipals();
+        await using var r = new ResetFixture(more: services =>
+            services.AddSingleton<ISessionPrincipalSource>(principals)
+        );
+        principals.Inner = r.Principals;
+        await r.InitializeAsync();
+        await r.F.SeedAsync();
+        await r.Reset.RequestAsync(
+            "alice@example.com",
+            PasswordFixture.Network
+        );
+        principals.Before = () => r.F.SeedAsync();
+
+        Assert.Equal(
+            PasswordResetStatus.CredentialChanged,
+            await r.Reset.CompleteAsync(
+                Assert.Single(r.Mailer.Links).Token,
+                NewPassword
+            )
+        );
+        Assert.Equal(
+            0,
+            await r.F.AuditCountAsync("Authentication.PasswordReset")
+        );
+        Assert.Equal(
+            PasswordLoginStatus.Succeeded,
+            (await r.F.LoginAsync()).Status
+        );
+    }
+
     public static TheoryData<Dictionary<string, string>> InvalidContexts() =>
         [
             Enumerable
@@ -1203,4 +1303,68 @@ public sealed class PasswordResetTests
 
     private static TimeSpan Median(List<TimeSpan> values) =>
         values.Order().ElementAt(values.Count / 2);
+
+    // Reports Count apart from what it enumerates.
+    private sealed class MisreportedContext(
+        int count,
+        IReadOnlyList<KeyValuePair<string, string>> entries
+    ) : IReadOnlyDictionary<string, string>
+    {
+        public int Count => count;
+
+        public IEnumerable<string> Keys => entries.Select(entry => entry.Key);
+
+        public IEnumerable<string> Values =>
+            entries.Select(entry => entry.Value);
+
+        public string this[string key] =>
+            entries.First(entry => entry.Key == key).Value;
+
+        public bool ContainsKey(string key) =>
+            entries.Any(entry => entry.Key == key);
+
+        public bool TryGetValue(
+            string key,
+            [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)]
+                out string value
+        )
+        {
+            value = entries.FirstOrDefault(entry => entry.Key == key).Value;
+            return value is not null;
+        }
+
+        public IEnumerator<KeyValuePair<string, string>> GetEnumerator() =>
+            entries.GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() =>
+            GetEnumerator();
+    }
+
+    // Runs Before once, then answers as Inner: a write that lands while the
+    // reset resolves the principal.
+    private sealed class InterleavedPrincipals : ISessionPrincipalSource
+    {
+        public SessionPrincipalSource? Inner { get; set; }
+
+        public Func<Task>? Before { get; set; }
+
+        public async Task<SessionPrincipal?> ResolveAsync(
+            AuthenticationSubject subject,
+            string applicationId,
+            CancellationToken cancellationToken
+        )
+        {
+            Func<Task>? before = Before;
+            Before = null;
+            if (before is not null)
+            {
+                await before();
+            }
+            return await Inner!.ResolveAsync(
+                subject,
+                applicationId,
+                cancellationToken
+            );
+        }
+    }
 }

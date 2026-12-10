@@ -1153,6 +1153,46 @@ public sealed class EmailConfirmationTests
         );
     }
 
+    // A consumption refused after the code matched answers from the row as
+    // read again: expired at this instant, or else invalid.
+    [Theory]
+    [InlineData(true, EmailConfirmationStatus.Expired)]
+    [InlineData(false, EmailConfirmationStatus.Invalid)]
+    public async Task ARefusedConsumptionAnswersFromTheRowReadAfterIt(
+        bool expiresNow,
+        EmailConfirmationStatus expected
+    )
+    {
+        await using var f = new ConfirmationFixture();
+        await f.InitializeAsync();
+        var refused = new RefusedConsumption(f.Store);
+        var service = new EmailConfirmationService(
+            refused,
+            f.Limiter,
+            f.Mailer,
+            Microsoft.Extensions.Options.Options.Create(f.Options),
+            f.Time,
+            f.Audit
+        );
+        EmailConfirmationChallenge challenge = await service.RequestAsync(
+            Subject,
+            Address
+        );
+        refused.After = expiresNow
+            ? row => row with { ExpiresAt = f.Clock.GetUtcNow() }
+            : row => row;
+
+        EmailConfirmationResult result = await service.ConfirmCodeAsync(
+            Subject,
+            challenge.ChallengeId!,
+            Assert.Single(f.Mailer.Sent).Code!
+        );
+
+        Assert.Equal(expected, result.Status);
+        Assert.Null(result.Subject);
+        Assert.Empty(f.Audit.Events);
+    }
+
     private static async Task ConcurrentRedemptionAsync(bool postgres)
     {
         await using var f = new ConfirmationFixture(
@@ -1584,6 +1624,84 @@ public sealed class EmailConfirmationTests
             int maximumAttempts,
             CancellationToken cancellationToken
         ) => throw new NotSupportedException();
+    }
+
+    // Refuses every consumption once After is set, and from then on
+    // returns the row After makes of the stored one.
+    private sealed class RefusedConsumption(IOneTimeIntentStore inner)
+        : IOneTimeIntentStore
+    {
+        private bool _refused;
+
+        public Func<OneTimeIntent, OneTimeIntent>? After { get; set; }
+
+        public Task AddAsync(
+            OneTimeIntent intent,
+            CancellationToken cancellationToken
+        ) => inner.AddAsync(intent, cancellationToken);
+
+        public async Task<OneTimeIntent?> FindAsync(
+            Guid id,
+            CancellationToken cancellationToken
+        )
+        {
+            OneTimeIntent? row = await inner.FindAsync(id, cancellationToken);
+            return _refused && row is not null && After is { } after
+                ? after(row)
+                : row;
+        }
+
+        public Task<bool> TryConsumeAsync(
+            Guid id,
+            string tokenHash,
+            string purpose,
+            long credentialVersion,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        )
+        {
+            if (After is null)
+            {
+                return inner.TryConsumeAsync(
+                    id,
+                    tokenHash,
+                    purpose,
+                    credentialVersion,
+                    now,
+                    cancellationToken
+                );
+            }
+            _refused = true;
+            return Task.FromResult(false);
+        }
+
+        public Task<bool> TryFinishAsync(
+            Guid id,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => inner.TryFinishAsync(id, now, cancellationToken);
+
+        public Task<int> PurgeAsync(
+            DateTimeOffset expiredBefore,
+            CancellationToken cancellationToken
+        ) => inner.PurgeAsync(expiredBefore, cancellationToken);
+
+        public Task<int> RevokeForSubjectAsync(
+            AuthenticationSubject subject,
+            string? purpose,
+            CancellationToken cancellationToken
+        ) => inner.RevokeForSubjectAsync(subject, purpose, cancellationToken);
+
+        public Task ReplaceForSubjectAsync(
+            OneTimeIntent intent,
+            string purpose,
+            CancellationToken cancellationToken
+        ) => inner.ReplaceForSubjectAsync(intent, purpose, cancellationToken);
+
+        public Task<bool> TryRevokeAsync(
+            Guid id,
+            CancellationToken cancellationToken
+        ) => inner.TryRevokeAsync(id, cancellationToken);
     }
 
     private sealed class NoIntents : IOneTimeIntentStore

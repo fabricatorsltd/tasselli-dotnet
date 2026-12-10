@@ -203,6 +203,156 @@ public sealed class StrongAuthenticationStoreTests
         Assert.Null(await f.Store.ReadAsync(f.Subject, default));
     }
 
+    [Fact]
+    public async Task AFactorResetWithoutAnEventIdOrAKnownScopeIsRefused()
+    {
+        await using var f = new AuthenticationFixture();
+        await f.InitializeAsync();
+        Assert.True(await CreateAsync(f, AuthenticationRules.Empty(f.Subject)));
+        long version = (
+            await f.Store.ReadAsync(f.Subject, default)
+        )!.SecurityVersion;
+
+        await Assert.ThrowsAsync<ArgumentException>("reset", () =>
+            f.Store.ResetFactorsAsync(
+                Reset(f, Guid.Empty, FactorResetScope.All),
+                default
+            )
+        );
+        foreach (
+            FactorResetScope scope in new[]
+            {
+                FactorResetScope.None,
+                (FactorResetScope)8,
+                FactorResetScope.Totp | (FactorResetScope)16,
+            }
+        )
+        {
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>("reset", () =>
+                f.Store.ResetFactorsAsync(
+                    Reset(f, Guid.NewGuid(), scope),
+                    default
+                )
+            );
+        }
+
+        Assert.Equal(
+            version,
+            (await f.Store.ReadAsync(f.Subject, default))!.SecurityVersion
+        );
+    }
+
+    [Fact]
+    public async Task ABackfillOnAContextWithoutTheChainTablesNamesThem()
+    {
+        await using var f = new AuthenticationFixture();
+        await f.InitializeAsync();
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                f.Store.BackfillAccessChainAsync(null, default)
+            );
+
+        Assert.Equal(
+            "Apply the access chain tables to the context (ApplyTasselliAccessChainTables).",
+            error.Message
+        );
+    }
+
+    [Fact]
+    public async Task ABackfillOnAChainMappedWithoutItsPendingTableNamesIt()
+    {
+        string path = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(),
+            "tasselli-chain-" + Guid.NewGuid().ToString("N") + ".db"
+        );
+        var factory = new ChainWithoutPendingFactory(
+            new DbContextOptionsBuilder<ChainWithoutPendingContext>()
+                .UseSqlite("Data Source=" + path + ";Pooling=False")
+                .Options
+        );
+        try
+        {
+            await using (
+                ChainWithoutPendingContext context = factory.CreateDbContext()
+            )
+            {
+                await context.Database.EnsureCreatedAsync();
+            }
+            var store =
+                new EfStrongAuthenticationStore<ChainWithoutPendingContext>(
+                    factory,
+                    new Tasselli.Authentication.AspNetCore.DataProtectionAuthenticationStateProtector(
+                        new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider()
+                    )
+                );
+
+            InvalidOperationException error =
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    store.BackfillAccessChainAsync(null, default)
+                );
+
+            Assert.Equal(
+                "Apply AccessPendingConfiguration with AuthenticationAuditChainConfiguration (ApplyTasselliAccessChainTables).",
+                error.Message
+            );
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    // A legacy reach stores "{chainId}@{index}"; only a canonical index
+    // splits off, so a padded one stays part of the stored chain id.
+    [Fact]
+    public void AnInspectedChainSplitsOnlyACanonicalDatabaseIndex()
+    {
+        var details = new Tasselli.Auditing.AccessInspectionDetails(
+            "Access:default",
+            1,
+            2,
+            "JsonLines",
+            false,
+            null,
+            null
+        )
+        {
+            Database = 12,
+        };
+        AuthenticationAuditInspectionRecord row =
+            EfStrongAuthenticationStore<AuthenticationContext>.InspectionRow(
+                Guid.NewGuid(),
+                details
+            );
+        Assert.Equal("Access:default@12", row.ChainId);
+        Assert.Equal(
+            details,
+            EfStrongAuthenticationStore<AuthenticationContext>.InspectionDetails(
+                row
+            )
+        );
+
+        foreach (
+            string padded in new[] { "Access:default@01", "Access:default@00" }
+        )
+        {
+            row.ChainId = padded;
+            Tasselli.Auditing.AccessInspectionDetails read =
+                EfStrongAuthenticationStore<AuthenticationContext>.InspectionDetails(
+                    row
+                );
+            Assert.Equal(padded, read.ChainId);
+            Assert.Null(read.Database);
+        }
+    }
+
+    private static AuthenticationFactorReset Reset(
+        AuthenticationFixture f,
+        Guid eventId,
+        FactorResetScope scope
+    ) => new(f.Subject, eventId, scope, "operator:7", f.Clock.GetUtcNow());
+
     private static async Task<AuthenticationChallenge> ChallengeAsync(
         AuthenticationFixture f
     )
@@ -242,5 +392,30 @@ public sealed class StrongAuthenticationStoreTests
             InterceptionResult<int> result,
             CancellationToken cancellationToken = default
         ) => throw new DbUpdateException("Injected storage failure.");
+    }
+
+    private sealed class ChainWithoutPendingContext(
+        DbContextOptions<ChainWithoutPendingContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAccountConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditChainConfiguration()
+            );
+        }
+    }
+
+    private sealed class ChainWithoutPendingFactory(
+        DbContextOptions<ChainWithoutPendingContext> options
+    ) : IDbContextFactory<ChainWithoutPendingContext>
+    {
+        public ChainWithoutPendingContext CreateDbContext() => new(options);
     }
 }

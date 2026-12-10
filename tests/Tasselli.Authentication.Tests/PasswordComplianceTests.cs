@@ -1,8 +1,10 @@
 using Isopoh.Cryptography.Argon2;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -395,6 +397,32 @@ public sealed class PasswordComplianceTests
         await AddFactorAsync(f, totp: false);
         Assert.True(await LiftAsync(f, grant, client));
         Assert.Null((await AuthenticateAsync(f, grant)).Session.Restriction);
+    }
+
+    [Fact]
+    public async Task NoMarkerIsWrittenForASubjectWithoutAnAccount()
+    {
+        await using var f = new PasswordFixture();
+        await f.InitializeAsync();
+        var unknown = new AuthenticationSubject(
+            "cloud",
+            TestUserIds.Of("user-9")
+        );
+
+        Assert.False(
+            await f.PasswordStore.MarkComplianceAsync(
+                unknown,
+                0,
+                false,
+                f.Clock.GetUtcNow(),
+                default
+            )
+        );
+        await using PasswordContext context = f.Factory.CreateDbContext();
+        Assert.Equal(
+            0,
+            await context.Set<AuthenticationAccountRecord>().CountAsync()
+        );
     }
 
     [Fact]
