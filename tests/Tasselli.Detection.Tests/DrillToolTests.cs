@@ -593,6 +593,24 @@ public sealed class DrillToolTests
         Assert.Contains("404", result.Error);
     }
 
+    [Fact]
+    public async Task AGateThatClosesDuringTheRunExitsFive()
+    {
+        await using ToolHost host = await ToolHost.StartAsync(report: _ =>
+            throw DrillGate.Refused()
+        );
+
+        ToolResult result = await RunToolAsync(
+            ["run", "--url", host.Url],
+            host,
+            key: KeyHex
+        );
+
+        Assert.Equal(5, result.ExitCode);
+        Assert.Single(host.Runs);
+        Assert.Contains("404", result.Error);
+    }
+
     [Theory]
     [InlineData(400)]
     [InlineData(413)]

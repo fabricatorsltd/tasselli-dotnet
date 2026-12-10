@@ -489,6 +489,25 @@ public sealed class SignalAdmissionTests
     }
 
     [Fact]
+    public async Task AShortDeliveryAgeStillKeepsAMarkerForADay()
+    {
+        await using var fixture = new SignalFixture(o =>
+            o.MaxDeliveryAge = TimeSpan.FromHours(1)
+        );
+
+        await fixture.WriteAsync(fixture.Signal(source: "ip:198.51.100.7"));
+
+        Assert.Equal(
+            fixture.Hour + TimeSpan.TicksPerHour + TimeSpan.TicksPerDay,
+            Assert
+                .Single(await fixture.MarkersAsync(), m =>
+                    m.AlertId is not null
+                )
+                .ExpiresBucket
+        );
+    }
+
+    [Fact]
     public async Task AnOldSignalStillGetsItsUpdateFromADeliveredRow()
     {
         await using var fixture = new SignalFixture();
@@ -792,9 +811,10 @@ public sealed class SignalAdmissionTests
     [InlineData("203.0.113.77", "203.0.113.0/24")]
     [InlineData("ip:2001:db8:1:2::/64", "ip:2001:db8:1:2::/64")]
     [InlineData("anonymous", "anonymous")]
+    [InlineData(null, null)]
     public async Task TruncatedPrecisionCutsIPv4SourcesBeforeSealing(
-        string source,
-        string expected
+        string? source,
+        string? expected
     )
     {
         await using var fixture = new SignalFixture(o =>

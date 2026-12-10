@@ -326,6 +326,54 @@ public sealed class DecoyRegistryTests
     }
 
     [Fact]
+    public async Task ARefreshFailureIsLoggedAndTheNextTickRefreshesAgain()
+    {
+        var interval = TimeSpan.FromSeconds(1);
+        await using var fixture = new RegistryFixture(interval);
+        var counting = new CountingStore(fixture.Store());
+        using DecoyCatalog catalog = fixture.Catalog(counting);
+        var clock = new RefreshClock(fixture.Clock);
+        var logger = new CountingLogger<DecoyRegistryRefresher>();
+        using var refresher = new DecoyRegistryRefresher(
+            catalog,
+            fixture.Options,
+            clock,
+            logger
+        );
+
+        await refresher.StartAsync(default);
+        try
+        {
+            (ITimer timer, _, _) = await clock.Scheduled.Task.WaitAsync(
+                TimeSpan.FromSeconds(10)
+            );
+            counting.Fail = true;
+            Assert.True(timer.Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan));
+            DateTime limit = DateTime.UtcNow.AddSeconds(10);
+            while (logger.Warnings == 0 && DateTime.UtcNow < limit)
+            {
+                await Task.Delay(10);
+            }
+            Assert.Equal(1, logger.Warnings);
+
+            // The loop survived the failure: the next tick reloads.
+            counting.Fail = false;
+            using var reloads = new ReloadRecorder();
+            await fixture.AppendAsync(
+                "tenant-c",
+                RegistryFixture.Account("tenant-c", "u-3", "three@example.test")
+            );
+            Assert.True(timer.Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan));
+            await reloads.Reloaded.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            await refresher.StopAsync(default);
+        }
+        Assert.True(catalog.IsDecoyLogin("three@example.test"));
+    }
+
+    [Fact]
     public async Task AStartWithAKeyThatOpensNoShardFails()
     {
         await using var fixture = new RegistryFixture();

@@ -1,6 +1,9 @@
 using System.Collections.Concurrent;
 using System.Net;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -468,6 +471,205 @@ public sealed class HoneypotTests
         Assert.Equal(new HoneypotInfo(true, 7, expected), info);
     }
 
+    [Fact]
+    public void AnAnonymousPartitionCountsTowardTheGlobalAggregate()
+    {
+        var signals = new RecordingSignalWriter();
+        using var monitor = new HoneypotMonitor(
+            new HoneypotOptions { TrustedClientAddress = true, Threshold = 2 },
+            DetectionTestTime.Clock(),
+            signals,
+            null,
+            NullLogger.Instance
+        );
+        monitor.Record("/.env", "anonymous");
+        monitor.Record("/.env", null);
+
+        SecuritySignal signal = Assert.Single(signals.Signals);
+        Assert.Null(signal.SourcePartition);
+        Assert.Equal(0, monitor.TrackedSources);
+    }
+
+    [Fact]
+    public async Task ADroppedJobWarnsOncePerWindow()
+    {
+        var limiter = new RecordingLimiter(block: true);
+        await using ServiceProvider provider = LimiterServices(limiter);
+        TestClock clock = DetectionTestTime.Clock();
+        var logger = new CountingLogger<HoneypotMonitor>();
+        var options = new HoneypotOptions
+        {
+            TrustedClientAddress = true,
+            MaxTrackedSources = 5_000,
+            Threshold = 1,
+            Window = TimeSpan.FromMinutes(10),
+        };
+        using var monitor = new HoneypotMonitor(
+            options,
+            clock,
+            new RecordingSignalWriter(),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            logger
+        );
+        monitor.Record("/.env", "ip:first");
+        await limiter.NextAsync();
+        for (int i = 0; i < 1_024; i++)
+        {
+            monitor.Record("/.env", $"ip:fill-{i}");
+        }
+
+        monitor.Record("/.env", "ip:late-1");
+        monitor.Record("/.env", "ip:late-2");
+        Assert.Equal(2, monitor.DroppedJobs);
+        Assert.Equal(1, logger.Warnings);
+        clock.Advance(options.Window - TimeSpan.FromTicks(1));
+        monitor.Record("/.env", "ip:late-3");
+        Assert.Equal(1, logger.Warnings);
+        clock.Advance(TimeSpan.FromTicks(1));
+        monitor.Record("/.env", "ip:late-4");
+        Assert.Equal(4, monitor.DroppedJobs);
+        Assert.Equal(2, logger.Warnings);
+        limiter.Release.SetResult();
+    }
+
+    [Fact]
+    public void ALongDetailIsCutBetweenCharacters()
+    {
+        var signals = new RecordingSignalWriter();
+        using var monitor = new HoneypotMonitor(
+            new HoneypotOptions
+            {
+                Threshold = 3,
+                Window = TimeSpan.FromMinutes(10),
+            },
+            DetectionTestTime.Clock(),
+            signals,
+            null,
+            NullLogger.Instance
+        );
+        string face = char.ConvertFromUtf32(0x1F600);
+        string path = "/abc" + string.Concat(Enumerable.Repeat(face, 120));
+        for (int i = 0; i < 3; i++)
+        {
+            monitor.Record(path, null);
+        }
+
+        // "path=/abc" is 9 bytes and each face 4, so 97 faces fit in 400.
+        Assert.Equal(
+            "path=/abc" + string.Concat(Enumerable.Repeat(face, 97)),
+            Assert.Single(signals.Signals).Detail
+        );
+    }
+
+    [Fact]
+    public async Task QueuedJobsAreNotSpentOnceTheMonitorStops()
+    {
+        var limiter = new RecordingLimiter(block: true);
+        await using ServiceProvider provider = LimiterServices(limiter);
+        var monitor = new HoneypotMonitor(
+            new HoneypotOptions { TrustedClientAddress = true, Threshold = 1 },
+            DetectionTestTime.Clock(),
+            new RecordingSignalWriter(),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger.Instance
+        );
+        monitor.Record("/.env", "ip:first");
+        await limiter.NextAsync();
+        monitor.Record("/.env", "ip:second");
+        monitor.Record("/.env", "ip:third");
+
+        monitor.Dispose();
+
+        Assert.Single(limiter.Calls);
+    }
+
+    [Fact]
+    public async Task TheSummaryCountsTheHitsOfEachAggregateWindow()
+    {
+        var signals = new RecordingSignalWriter();
+        using var monitor = new HoneypotMonitor(
+            new HoneypotOptions { AggregateWindow = TimeSpan.FromSeconds(1) },
+            DetectionTestTime.Clock(),
+            signals,
+            null,
+            NullLogger.Instance
+        );
+        monitor.Record("/.env", null);
+        monitor.Record("/.env", null);
+
+        DateTime limit = DateTime.UtcNow.AddSeconds(10);
+        while (signals.Signals.IsEmpty && DateTime.UtcNow < limit)
+        {
+            await Task.Delay(20);
+        }
+        SecuritySignal summary = Assert.Single(signals.Signals);
+        Assert.Equal(SecurityRules.HoneypotSummary, summary.Rule);
+        Assert.Null(summary.SourcePartition);
+        Assert.Equal("hits=2 flagged=0 window=1s", summary.Detail);
+    }
+
+    [Fact]
+    public void PathsStartWithASlashAndNoneLeavesThemEmpty()
+    {
+        Assert.True(new HoneypotPaths(default).IsEmpty);
+        Assert.True(new HoneypotPaths([]).IsEmpty);
+        Assert.False(new HoneypotPaths(["/.env"]).IsEmpty);
+        Assert.False(new HoneypotPaths(["/wp-admin*"]).IsEmpty);
+
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            new HoneypotPaths([".env"])
+        );
+        Assert.Equal("paths", error.ParamName);
+    }
+
+    [Fact]
+    public void AConstraintThatThrowsCountsAsNotMatching()
+    {
+        var paths = new HoneypotPaths(["/.env", "/wp-admin*"]);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            paths.EnsureNoMappedEndpoint([Source(new RouteValueDictionary())])
+        );
+        Assert.Null(
+            Record.Exception(() =>
+                paths.EnsureNoMappedEndpoint([
+                    Source(
+                        new RouteValueDictionary
+                        {
+                            ["file"] = new ThrowingConstraint(),
+                        }
+                    ),
+                ])
+            )
+        );
+    }
+
+    private static ServiceProvider LimiterServices(RecordingLimiter limiter)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IAuthenticationAttemptLimiter>(limiter);
+        services.AddSingleton(
+            new LoginNetworkKeys(
+                Options.Create(new PasswordCredentialOptions()),
+                Options.Create(new TasselliIdentityOptions())
+            )
+        );
+        return services.BuildServiceProvider();
+    }
+
+    private static DefaultEndpointDataSource Source(
+        RouteValueDictionary policies
+    ) =>
+        new(
+            new RouteEndpoint(
+                _ => Task.CompletedTask,
+                RoutePatternFactory.Parse("/{file}", null, policies),
+                0,
+                EndpointMetadataCollection.Empty,
+                "file"
+            )
+        );
+
     private sealed class Host : IAsyncDisposable
     {
         private readonly WebApplication _app;
@@ -611,5 +813,16 @@ public sealed class HoneypotTests
             Assert.True(Calls.Count >= count);
             return Calls.Last();
         }
+    }
+
+    private sealed class ThrowingConstraint : IRouteConstraint
+    {
+        public bool Match(
+            HttpContext? httpContext,
+            IRouter? route,
+            string routeKey,
+            RouteValueDictionary values,
+            RouteDirection routeDirection
+        ) => throw new FormatException("Constraint failure.");
     }
 }

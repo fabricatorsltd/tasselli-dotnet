@@ -325,6 +325,38 @@ public sealed class DetectionContractTests
     }
 
     [Fact]
+    public void ADrillTokenNeedsAKeyARunIdAndAHexNonce()
+    {
+        var now = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+
+        Assert.Throws<ArgumentException>(() =>
+            DrillTokenFormat.Create([], "POST", "/drill", [], RunId, Nonce, now)
+        );
+        Assert.Throws<ArgumentException>(() =>
+            DrillTokenFormat.Create(
+                DrillKey,
+                "POST",
+                "/drill",
+                [],
+                Guid.Empty,
+                Nonce,
+                now
+            )
+        );
+        Assert.Throws<ArgumentException>(() =>
+            DrillTokenFormat.Create(
+                DrillKey,
+                "POST",
+                "/drill",
+                [],
+                RunId,
+                "not-a-nonce",
+                now
+            )
+        );
+    }
+
+    [Fact]
     public void TheDrillReportJsonUsesCamelCaseAndStatusNames()
     {
         var report = new DrillReport(

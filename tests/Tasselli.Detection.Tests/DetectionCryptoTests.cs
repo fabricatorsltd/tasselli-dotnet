@@ -984,8 +984,34 @@ public sealed class DetectionCryptoTests
     {
         using DetectionCrypto crypto = Crypto();
 
-        Assert.Throws<ArgumentException>(() =>
-            crypto.Seal(DetectionTableNames.Signals, SignalId, new byte[1023])
+        // AesGcm refuses a wrong length too; the message shows the check
+        // ran before the key was used.
+        const string refused =
+            "The plaintext is not the size class of its table.";
+        Assert.Equal(
+            refused,
+            Assert
+                .Throws<ArgumentException>(() =>
+                    crypto.Seal(
+                        DetectionTableNames.Signals,
+                        SignalId,
+                        new byte[1023]
+                    )
+                )
+                .Message
+        );
+        Assert.Equal(
+            refused,
+            Assert
+                .Throws<ArgumentException>(() =>
+                    crypto.Seal(
+                        DetectionTableNames.Signals,
+                        SignalId,
+                        new byte[1024],
+                        new byte[11]
+                    )
+                )
+                .Message
         );
         Assert.Throws<ArgumentException>(() =>
             crypto.Seal(
@@ -1241,6 +1267,29 @@ public sealed class DetectionCryptoTests
             StringComparison.Ordinal
         );
         Assert.Contains("MaximumLength", message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void APolicyMaximumUnderFourCharactersAdmitsNoRandomPassword(
+        int maximum
+    )
+    {
+        using var values = new DecoyValueGenerator(
+            DecoyKey,
+            new PasswordPolicy(8, maximum)
+        );
+
+        string message = Assert
+            .Throws<InvalidOperationException>(values.RandomPassword)
+            .Message;
+        Assert.StartsWith(
+            DetectionErrors.CrackableUnavailable + ":",
+            message,
+            StringComparison.Ordinal
+        );
     }
 
     [Fact]

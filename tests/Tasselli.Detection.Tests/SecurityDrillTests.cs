@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;
@@ -64,6 +65,20 @@ public sealed class SecurityDrillTests
         };
 
         Assert.Equal(open, DrillGate.IsOpen(options, environment));
+    }
+
+    [Fact]
+    public void AGateWithoutAnEnvironmentListOpensOnlyForDevelopment()
+    {
+        var options = new DrillOptions
+        {
+            Enabled = true,
+            Key = Key,
+            AllowedEnvironments = default,
+        };
+
+        Assert.False(DrillGate.IsOpen(options, "Staging"));
+        Assert.True(DrillGate.IsOpen(options, "Development"));
     }
 
     [Fact]
@@ -132,6 +147,37 @@ public sealed class SecurityDrillTests
 
         Assert.Contains("Production", error.Message);
         Assert.Empty(services);
+    }
+
+    [Fact]
+    public void RegistrationRefusesASecondDrill()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ISecuritySignalWriter>(
+            new RecordingSignalWriter()
+        );
+        services.AddTasselliSecurityDrill(options =>
+        {
+            options.Enabled = true;
+            options.Key = Key;
+        });
+
+        InvalidOperationException error =
+            Assert.Throws<InvalidOperationException>(() =>
+                services.AddTasselliSecurityDrill(options =>
+                {
+                    options.Enabled = true;
+                    options.Key = Key;
+                })
+            );
+
+        Assert.Equal(
+            "AddTasselliSecurityDrill is already registered.",
+            error.Message
+        );
+        Assert.Single(services, item =>
+            item.ServiceType == typeof(ISecurityDrill)
+        );
     }
 
     [Theory]
@@ -256,6 +302,33 @@ public sealed class SecurityDrillTests
         }
         // The three expired pairs went with the periodic prune.
         Assert.True(memory.Count < 305);
+    }
+
+    [Fact]
+    public void AFullReplayMemoryRefusesUntilItsPairsExpire()
+    {
+        TestClock clock = DetectionTestTime.Clock();
+        var memory = new DrillReplayMemory(clock);
+        var run = Guid.NewGuid();
+        for (int i = 0; i < DrillReplayMemory.Capacity; i++)
+        {
+            Assert.True(
+                memory.TryUse(
+                    run,
+                    i.ToString("x32", CultureInfo.InvariantCulture)
+                )
+            );
+        }
+
+        Assert.False(
+            memory.TryUse(Guid.NewGuid(), "00112233445566778899aabbccddeeff")
+        );
+        Assert.Equal(DrillReplayMemory.Capacity, memory.Count);
+        clock.Advance(DrillReplayMemory.Retention + TimeSpan.FromSeconds(1));
+        Assert.True(
+            memory.TryUse(Guid.NewGuid(), "00112233445566778899aabbccddeeff")
+        );
+        Assert.Equal(1, memory.Count);
     }
 
     [Fact]
@@ -569,6 +642,17 @@ public sealed class SecurityDrillTests
             Assert.True(signal.Drill);
             Assert.Equal(run, signal.DrillRunId);
         });
+        Assert.Null(DrillRunScope.Current);
+    }
+
+    [Fact]
+    public void ARunScopeNeedsARunId()
+    {
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            DrillRunScope.Begin(Guid.Empty)
+        );
+
+        Assert.Equal("runId", error.ParamName);
         Assert.Null(DrillRunScope.Current);
     }
 
