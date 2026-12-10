@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Auditing;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Auditing;
@@ -938,6 +939,26 @@ public sealed class AuditPartitionScopeTests
         await cache.TransactionCommittedAsync(null!, data);
         await cache.TransactionRolledBackAsync(null!, data);
         Assert.Equal(0, cache.Generation(AuditPartitions.Company(1, "acme")));
+    }
+
+    [Fact]
+    public async Task TheChainCapturePolicyRefusesToStartWithoutARouter()
+    {
+        HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(
+            new HostApplicationBuilderSettings()
+        );
+        builder.Services.AddTasselliAuditTrail<AuditTestContext>();
+        builder.Services.AddTasselliChainCapturePolicy();
+        using IHost host = builder.Build();
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.StartAsync()
+            );
+        Assert.StartsWith(
+            "No ITenantDatabaseRouter is registered",
+            error.Message,
+            StringComparison.Ordinal
+        );
     }
 
     private static AuditEntryDraft Draft(string key) =>

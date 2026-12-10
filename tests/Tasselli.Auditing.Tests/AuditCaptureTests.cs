@@ -1795,6 +1795,161 @@ public sealed class AuditCaptureTests
         }
     }
 
+    [Fact]
+    public async Task AnUntypedOptionsBuilderGetsTheInterceptorToo()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        DbContextOptionsBuilder builder =
+            new DbContextOptionsBuilder<AuditTestContext>().UseSqlite(
+                "Data Source=" + f.Path + ";Pooling=False"
+            );
+        Assert.Same(builder, builder.UseTasselliAuditTrail(f.Services));
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using var db = new AuditTestContext(
+                (DbContextOptions<AuditTestContext>)builder.Options
+            );
+            db.Add(new AuditBatch { Name = "B-1" });
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal("batch", Assert.Single(await f.EntriesAsync()).EntityType);
+    }
+
+    [Fact]
+    public async Task AnActorOutsideItsLimitsIsRefused()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        foreach (
+            AuditActor actor in new[]
+            {
+                AuditFixture.Staff with
+                {
+                    SubjectKey = new string('s', 129),
+                },
+                AuditFixture.Staff with
+                {
+                    Kind = (AuditActorKind)99,
+                },
+            }
+        )
+        {
+            using (f.Scope.RunAs(actor))
+            {
+                await using AuditTestContext db = f.CreateDbContext();
+                db.Add(new AuditBatch { Name = "B-1" });
+                Assert.Equal(
+                    AuditErrorCodes.InvalidValue,
+                    (
+                        await Assert.ThrowsAsync<AuditException>(() =>
+                            db.SaveChangesAsync()
+                        )
+                    ).Code
+                );
+            }
+        }
+        Assert.Empty(await f.EntriesAsync());
+    }
+
+    [Fact]
+    public async Task AnExplicitDraftOutsideTheEntryLimitsIsRefused()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            foreach (
+                AuditEntryDraft draft in new[]
+                {
+                    new AuditEntryDraft(
+                        AuditAction.Modified,
+                        "document",
+                        new string('k', 257)
+                    ),
+                    new AuditEntryDraft(
+                        AuditAction.Annotated,
+                        "document",
+                        "[\"d-1\"]"
+                    ),
+                    // Switch entries are written by IAuditCaptureSwitch only.
+                    new AuditEntryDraft(
+                        AuditAction.Modified,
+                        AuditCaptureSwitches.EntityType,
+                        "[\"d-1\"]"
+                    ),
+                }
+            )
+            {
+                Assert.Equal(
+                    AuditErrorCodes.InvalidValue,
+                    (
+                        await Assert.ThrowsAsync<AuditException>(async () =>
+                            await f.Trail.AppendAsync(db, draft, default)
+                        )
+                    ).Code
+                );
+            }
+            await db.SaveChangesAsync();
+        }
+        Assert.Empty(await f.EntriesAsync());
+    }
+
+    [Fact]
+    public async Task AnExplicitDraftWithCaptureTurnedOffWritesNoEntry()
+    {
+        await using var f = new AuditFixture(register: services =>
+            services.AddSingleton<IAuditCapturePolicy>(new CaptureOff())
+        );
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            await f.Trail.AppendAsync(
+                db,
+                new AuditEntryDraft(
+                    AuditAction.Modified,
+                    "document",
+                    "[\"d-1\"]"
+                ),
+                default
+            );
+            await db.SaveChangesAsync();
+        }
+        Assert.Empty(await f.EntriesAsync());
+    }
+
+    [Fact]
+    public void ATableNameLongerThan128IsRefused()
+    {
+        Assert.Equal(
+            "table",
+            Assert
+                .Throws<ArgumentException>(() =>
+                    new ModelBuilder().ApplyConfiguration(
+                        new AuditEntryConfiguration(table: new string('t', 129))
+                    )
+                )
+                .ParamName
+        );
+    }
+
+    [Fact]
+    public void TheSnapshotListsNestedComplexProperties()
+    {
+        using var db = new AuditShapeContext(
+            new DbContextOptionsBuilder<AuditShapeContext>()
+                .UseSqlite("Data Source=:memory:")
+                .Options
+        );
+        Assert.Contains(
+            "  Spot.Zone.Code plain\n",
+            AuditModelSnapshot.Describe(db.Model),
+            StringComparison.Ordinal
+        );
+    }
+
     internal static Dictionary<string, JsonElement> Fields(
         AuditEntryRecord entry
     )

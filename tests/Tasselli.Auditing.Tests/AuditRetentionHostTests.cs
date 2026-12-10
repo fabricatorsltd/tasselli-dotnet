@@ -74,6 +74,24 @@ public sealed class AuditRetentionHostTests
     }
 
     [Fact]
+    public async Task RetentionWithoutARetentionPrincipalFailsToStart()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        using IHost host = Build(f, _ => { }, principal: false);
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.StartAsync()
+            );
+        Assert.StartsWith(
+            "Retention is registered without a retention database principal",
+            error.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
     public void ARetentionKeySharedWithACheckpointKeyIsRefused()
     {
         string pem = AuditFixture.Pem();
@@ -195,7 +213,8 @@ public sealed class AuditRetentionHostTests
     private static IHost Build(
         AuditRetentionFixture f,
         Action<IServiceCollection> extra,
-        bool recorder = true
+        bool recorder = true,
+        bool principal = true
     )
     {
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(
@@ -210,7 +229,7 @@ public sealed class AuditRetentionHostTests
             )
         );
         services.AddTasselliSingleTenantDatabase<RetentionContext>(
-            retentionContextFactory: _ => f
+            retentionContextFactory: principal ? _ => f : null
         );
         if (recorder)
         {

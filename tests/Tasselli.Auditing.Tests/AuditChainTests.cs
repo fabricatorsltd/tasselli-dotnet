@@ -2058,6 +2058,45 @@ public sealed class AuditChainTests
         Assert.False(AuditChainVerifier.Attests(item, origin));
     }
 
+    [Fact]
+    public void ExportRefusesInvalidVerificationKeysAndRetentionClasses()
+    {
+        static void Retain(AuditExportOptions options, string retentionClass) =>
+            options.MinimumRetention = options.MinimumRetention.SetItem(
+                retentionClass,
+                TimeSpan.FromDays(1)
+            );
+
+        new ServiceCollection().AddTasselliAuditExport(options =>
+        {
+            Retain(options, "");
+            Retain(options, "archive");
+        });
+        foreach (
+            Action<AuditExportOptions> configure in new Action<AuditExportOptions>[]
+            {
+                options => Retain(options, "Archive"),
+                options => options.PublicKeys = default,
+                options =>
+                    options.MinimumRetention = options.MinimumRetention.SetItem(
+                        "archive",
+                        TimeSpan.Zero
+                    ),
+            }
+        )
+        {
+            ArgumentException error = Assert.Throws<ArgumentException>(() =>
+                new ServiceCollection().AddTasselliAuditExport(configure)
+            );
+            Assert.Equal("configure", error.ParamName);
+            Assert.StartsWith(
+                "Invalid audit verification keys.",
+                error.Message,
+                StringComparison.Ordinal
+            );
+        }
+    }
+
     private const string Chain = "Records:default";
 
     private static readonly string Genesis = AuditHashes.Genesis(Chain);

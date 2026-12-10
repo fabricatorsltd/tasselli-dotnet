@@ -6,6 +6,7 @@ using Tasselli.Application.Auditing;
 using Tasselli.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
 using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Tenancy;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -305,6 +306,53 @@ public sealed class AuditEntryReaderTests
     [PostgresFact, Trait("Category", "Postgres")]
     public Task PostgresThePrefixFilterIsTranslatedWithItsWildcardsEscaped() =>
         PrefixAsync(true);
+
+    [Fact]
+    public async Task AnInvalidQueryOrPartitionIsRefusedBeforeADatabaseOpens()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        IAuditEntryReader reader = Reader(f);
+        Assert.Equal(
+            AuditErrorCodes.InvalidValue,
+            (
+                await Assert.ThrowsAsync<AuditException>(() =>
+                    reader.ListAsync(
+                        new AuditEntryQuery("default")
+                        {
+                            Limit = AuditEntryQuery.MaximumLimit + 1,
+                        },
+                        default
+                    )
+                )
+            ).Code
+        );
+        // Index 0 is the only database here.
+        Assert.Null(
+            await reader.GetAsync("s1.c-acme", Guid.NewGuid(), default)
+        );
+
+        // Where partitions name databases, an invalid one opens none.
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IDbContextFactory<AuditTestContext>>(f);
+        services.AddTasselliSingleTenantDatabase<AuditTestContext>();
+        services.Configure<AuditPartitionOptions>(options =>
+            options.PrefixedPartitionsOnly = true
+        );
+        services.AddTasselliAuditEntryReader<AuditTestContext>();
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        Assert.Equal(
+            AuditErrorCodes.InvalidPartition,
+            (
+                await Assert.ThrowsAsync<AuditException>(() =>
+                    provider
+                        .GetRequiredService<IAuditEntryReader>()
+                        .GetAsync("Default", Guid.NewGuid(), default)
+                )
+            ).Code
+        );
+    }
 
     internal static AuditEntryRecord Row(
         string chainId,

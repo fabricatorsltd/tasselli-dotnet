@@ -452,6 +452,43 @@ public sealed class AuditFieldKeyTests
         AuditFixture.Consistent(await f.VerifyAsync());
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("sales\0customer")]
+    [InlineData(null)]
+    public void AnInvalidReferenceTypeIsRefused(string? entityType)
+    {
+        Assert.Equal(
+            "entityType",
+            Assert
+                .Throws<ArgumentException>(() =>
+                    AuditFieldHint.Reference(entityType ?? new string('a', 257))
+                )
+                .ParamName
+        );
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("ledger\0")]
+    [InlineData(AuditCaptureSwitches.EntityType)]
+    [InlineData(null)]
+    public void AnInvalidStableEntityTypeIsRefused(string? stableName)
+    {
+        Assert.Equal(
+            "stableName",
+            Assert
+                .Throws<ArgumentException>(() =>
+                    new AuditedRecordOptions<AuditLedger>().EntityType(
+                        stableName ?? new string('a', 257)
+                    )
+                )
+                .ParamName
+        );
+    }
+
     private static string DescribeLedger(
         Action<AuditedRecordOptions<AuditLedger>> configure
     )
