@@ -99,6 +99,12 @@
   limite di 180 caratteri; prima il messaggio citava solo i caratteri
   ammessi.
 
+- Anche `EfInteractiveSessionStore.ElevateSessionAsync` rifiuta l'elevazione
+  di una sessione di impersonificazione con `Impersonation.ActorRefused`, come
+  già faceva `InteractiveSessionService.ElevateAsync`: una chiamata diretta
+  allo store poteva aprire una finestra oltre il limite assoluto
+  dell'impersonificazione.
+
 ## 0.33.1 (2026-12-04)
 
 - Correzione del `returnPath` della riautenticazione con provider: può avere

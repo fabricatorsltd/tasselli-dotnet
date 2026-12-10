@@ -87,6 +87,12 @@
 - Name the 180-character limit in the mail sink's refusal of a sender domain
   that is too long; the message used to mention only the allowed characters.
 
+- Refuse an elevation of an impersonation session in
+  `EfInteractiveSessionStore.ElevateSessionAsync` too, with
+  `Impersonation.ActorRefused`, as `InteractiveSessionService.ElevateAsync`
+  already does: a direct store call could open a window that outlived the
+  impersonation's absolute limit.
+
 ## 0.33.1 (2026-12-04)
 
 - Fix provider reauthentication's `returnPath`: it may carry a query, so a

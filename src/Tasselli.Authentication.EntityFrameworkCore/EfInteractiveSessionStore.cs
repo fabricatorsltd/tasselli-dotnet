@@ -863,6 +863,16 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     family,
                     account.CredentialVersion
                 );
+                // An impersonation never steps up, as the service refuses.
+                if (
+                    family.ActorAccountKey is not null
+                    || current.Actor is not null
+                )
+                {
+                    throw StrongAuthenticationException.ImpersonationRefused(
+                        ImpersonationActions.StepUp
+                    );
+                }
                 if (current.Restriction is not null)
                 {
                     throw new StrongAuthenticationException(

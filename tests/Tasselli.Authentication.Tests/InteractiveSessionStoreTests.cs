@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Kernel.Common;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -363,6 +364,24 @@ public sealed class InteractiveSessionStoreTests
                     {
                         Session = restricted.Session,
                         Client = f.Client(restricted),
+                    },
+                    default
+                )
+            )
+        );
+
+        SessionGrant impersonation = await SessionListTests.ImpersonateAsync(
+            f,
+            SessionListTests.Other
+        );
+        Assert.Equal(
+            ImpersonationRefusedError.DefaultCode,
+            await CodeAsync(() =>
+                f.Base.Store.ElevateSessionAsync(
+                    request with
+                    {
+                        Session = impersonation.Session,
+                        Client = f.Client(impersonation),
                     },
                     default
                 )
