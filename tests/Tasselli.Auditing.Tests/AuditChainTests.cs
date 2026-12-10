@@ -1654,6 +1654,14 @@ public sealed class AuditChainTests
             );
             Assert.Equal(AuditErrorCodes.InvalidValue, error.Code);
         }
+        string receipt = new('r', 16384);
+        await f.Source.SetCheckpointReceiptAsync(first.Id, receipt, default);
+        Assert.Equal(
+            receipt,
+            (
+                await f.Source.LastCheckpointAsync(Chain, default)
+            )!.ExternalReceipt
+        );
     }
 
     [Fact]
@@ -2183,6 +2191,339 @@ public sealed class AuditChainTests
         }
     }
 
+    [Fact]
+    public void SealerOptionsAcceptTheirBoundsAndRefuseTheNextValue()
+    {
+        var tick = TimeSpan.FromTicks(1);
+        foreach (
+            (Action<AuditSealerOptions> configure, bool expected) in new (
+                Action<AuditSealerOptions>,
+                bool
+            )[]
+            {
+                (
+                    options =>
+                        options.PollInterval = TimeSpan.FromMilliseconds(10),
+                    true
+                ),
+                (
+                    options =>
+                        options.PollInterval =
+                            TimeSpan.FromMilliseconds(10) - tick,
+                    false
+                ),
+                (
+                    options =>
+                        options.MaintenanceInterval = TimeSpan.FromMinutes(1),
+                    true
+                ),
+                (
+                    options =>
+                        options.MaintenanceInterval =
+                            TimeSpan.FromMinutes(1) - tick,
+                    false
+                ),
+                (options => options.OrphanAge = TimeSpan.FromMinutes(1), true),
+                (
+                    options =>
+                        options.OrphanAge = TimeSpan.FromMinutes(1) - tick,
+                    false
+                ),
+                (
+                    options => options.OrphanWindow = options.OrphanAge + tick,
+                    true
+                ),
+                (options => options.OrphanWindow = options.OrphanAge, false),
+                (options => options.ChainsPerPass = 1, true),
+                (options => options.ChainsPerPass = 0, false),
+                (options => options.ChainsPerPass = 10_000, true),
+                (options => options.ChainsPerPass = 10_001, false),
+            }
+        )
+        {
+            var options = new AuditSealerOptions();
+            configure(options);
+            Assert.Equal(expected, options.IsValid());
+        }
+    }
+
+    // Both checks look at [now - OrphanWindow, now - OrphanAge).
+    [Fact]
+    public async Task OrphansAndPendingCleanupIncludeTheWindowStartAndExcludeTheAgeEnd()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b", "c", "d");
+        var options = new AuditSealerOptions();
+        long now = f.Clock.GetUtcNow().UtcTicks;
+        long from = now - options.OrphanWindow.Ticks;
+        long to = now - options.OrphanAge.Ticks;
+        long[] recorded = [from - 1, from, to - 1, to];
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+        Assert.Equal(recorded.Length, entries.Count);
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            await db.Set<AuditPendingRecord>().ExecuteDeleteAsync();
+            for (int index = 0; index < recorded.Length; index++)
+            {
+                Guid id = entries[index].Id;
+                long ticks = recorded[index];
+                await db.Set<AuditEntryRecord>()
+                    .Where(row => row.Id == id)
+                    .ExecuteUpdateAsync(update =>
+                        update.SetProperty(row => row.RecordedUtcTicks, ticks)
+                    );
+            }
+            // Pending rows that match no entry.
+            db.AddRange(
+                recorded.Select(ticks => new AuditPendingRecord
+                {
+                    EntryId = Guid.NewGuid(),
+                    ChainId = Chain,
+                    RecordedUtcTicks = ticks,
+                })
+            );
+            await db.SaveChangesAsync();
+        }
+        AuditTrailMaintenance<AuditTestContext> maintenance = Maintenance(f);
+
+        Assert.Equal(2, await maintenance.CountOrphansAsync(default));
+        Assert.Equal(2, await maintenance.CleanupPendingAsync());
+        await using AuditTestContext left = f.CreateDbContext();
+        Assert.Equal(
+            [from - 1, to],
+            await left.Set<AuditPendingRecord>()
+                .Select(row => row.RecordedUtcTicks)
+                .OrderBy(ticks => ticks)
+                .ToListAsync()
+        );
+    }
+
+    [Fact]
+    public async Task HeadListsStartAfterTheGivenChainAndSkipGenesisAndSignedHeads()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            // a: sealed, never signed; b: signed at its head; c: at genesis;
+            // d: signed below its head.
+            foreach (
+                (string chainId, long sequence) in new[]
+                {
+                    ("Records:a", 1L),
+                    ("Records:b", 5L),
+                    ("Records:c", 0L),
+                    ("Records:d", 5L),
+                }
+            )
+            {
+                db.Add(
+                    new AuditChainHeadRecord
+                    {
+                        ChainId = chainId,
+                        Sequence = sequence,
+                        ChainHash = AuditHashes.Genesis(chainId),
+                    }
+                );
+            }
+            foreach (
+                (string chainId, long sequence) in new[]
+                {
+                    ("Records:b", 5L),
+                    ("Records:d", 4L),
+                }
+            )
+            {
+                db.Add(
+                    new AuditCheckpointRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        ChainId = chainId,
+                        Sequence = sequence,
+                        ChainHash = new string('0', 64),
+                        KeyId = "k1",
+                        Algorithm = "ES256",
+                        Signature = "signature",
+                    }
+                );
+            }
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal(
+            ["Records:a", "Records:d"],
+            await f.Source.ListUncheckpointedChainsAsync(10, default)
+        );
+        Assert.Equal(
+            ["Records:b", "Records:c", "Records:d"],
+            await f.Source.ListOpenHeadsAsync("Records:a", 10, default)
+        );
+        Assert.Equal(
+            ["Records:b", "Records:d"],
+            await f.Source.ListSealedChainsAsync("Records:a", 10, default)
+        );
+    }
+
+    [Fact]
+    public async Task ARequeueThatLosesTheRaceOnAPartialPageLeavesItToTheNextPass()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b", "c");
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            await db.Set<AuditPendingRecord>().ExecuteDeleteAsync();
+        }
+        f.Clock.Advance(TimeSpan.FromHours(2));
+        var maintenance = new AuditTrailMaintenance<AuditTestContext>(
+            new AuditSealerContextFactory<AuditTestContext>(f, true),
+            LosingFactory(f),
+            Microsoft.Extensions.Options.Options.Create(
+                new AuditSealerOptions()
+            ),
+            f.Clock,
+            Microsoft
+                .Extensions
+                .Logging
+                .Abstractions
+                .NullLogger<AuditTrailMaintenance<AuditTestContext>>
+                .Instance
+        );
+
+        Assert.Equal(0, await maintenance.RequeueOrphansAsync());
+        Assert.Equal(3, await maintenance.RequeueOrphansAsync());
+    }
+
+    [Fact]
+    public async Task AHeadInsertThatFailsIsTriedOnceMoreAndLeasedAtTheNextCall()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        var source = new EfRecordsChainSource<AuditTestContext>(
+            LosingFactory(f)
+        );
+        long now = f.Clock.GetUtcNow().UtcTicks;
+        long until = now + TimeSpan.TicksPerMinute;
+
+        Assert.Null(
+            await source.TryLeaseAsync(Chain, "sealer-a", now, until, default)
+        );
+        Assert.Null(await LeaseOwnerAsync(f));
+        Assert.NotNull(
+            await source.TryLeaseAsync(Chain, "sealer-a", now, until, default)
+        );
+    }
+
+    [Fact]
+    public async Task ALeaseEndingNowIsFreeAndAMovedLeaseNeverCloses()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        long now = f.Clock.GetUtcNow().UtcTicks;
+        long until = now + TimeSpan.TicksPerMinute;
+        Assert.NotNull(
+            await f.Source.TryLeaseAsync(Chain, "sealer-a", now, until, default)
+        );
+        Assert.Null(
+            await f.Source.TryLeaseAsync(
+                Chain,
+                "sealer-b",
+                until - 1,
+                until + TimeSpan.TicksPerMinute,
+                default
+            )
+        );
+        AuditChainHead lease = (
+            await f.Source.TryLeaseAsync(
+                Chain,
+                "sealer-b",
+                until,
+                until + TimeSpan.TicksPerMinute,
+                default
+            )
+        )!;
+
+        Assert.Equal("sealer-b", await LeaseOwnerAsync(f));
+        Assert.True(
+            await f.Source.CloseAsync(
+                lease,
+                "sealer-b",
+                "tasselli:closed:s1",
+                default
+            )
+        );
+        Assert.False(
+            await f.Source.CloseAsync(
+                lease,
+                "sealer-b",
+                "tasselli:closed:s1",
+                default
+            )
+        );
+        Assert.Equal("tasselli:closed:s1", await LeaseOwnerAsync(f));
+    }
+
+    [Fact]
+    public async Task RetiredRowsAndSealCountsIncludeTheirBound()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            // No entry behind the seal.
+            await db.Database.OpenConnectionAsync();
+            await db.Database.ExecuteSqlRawAsync("PRAGMA foreign_keys = OFF");
+            db.Add(
+                new AuditSealRecord
+                {
+                    EntryId = Guid.NewGuid(),
+                    ChainId = Chain,
+                    Sequence = 2,
+                    PreviousHash = new string('0', 64),
+                    ContentHash = new string('0', 64),
+                    ChainHash = new string('0', 64),
+                    Status = AuditSealStatus.Sealed,
+                }
+            );
+            // Records:default is signed at its only seal, Records:y at 3
+            // without seals.
+            foreach (
+                (string chainId, long sequence) in new[]
+                {
+                    (Chain, 2L),
+                    ("Records:y", 3L),
+                }
+            )
+            {
+                db.Add(
+                    new AuditCheckpointRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        ChainId = chainId,
+                        Sequence = sequence,
+                        ChainHash = new string('0', 64),
+                        KeyId = "k1",
+                        Algorithm = "ES256",
+                        Signature = "signature",
+                    }
+                );
+            }
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal(1, await f.Source.CountSealedAsync(Chain, 2, default));
+        Assert.Equal(0, await f.Source.CountSealedAsync(Chain, 1, default));
+        Assert.False(await f.Source.HasRetiredRowsAsync(Chain, 1, default));
+        Assert.True(await f.Source.HasRetiredRowsAsync(Chain, 2, default));
+        Assert.False(
+            await f.Source.HasRetiredRowsAsync("Records:y", 3, default)
+        );
+        Assert.True(
+            await f.Source.HasRetiredRowsAsync("Records:y", 4, default)
+        );
+    }
+
     private const string Chain = "Records:default";
 
     private static readonly string Genesis = AuditHashes.Genesis(Chain);
@@ -2568,6 +2909,31 @@ public sealed class AuditChainTests
                 .NullLogger<AuditTrailMaintenance<AuditTestContext>>
                 .Instance
         );
+
+    // Its first save throws as a lost race would.
+    private static PooledDbContextFactory<AuditTestContext> LosingFactory(
+        AuditFixture f
+    ) =>
+        new(
+            new DbContextOptionsBuilder<AuditTestContext>()
+                .UseSqlite(
+                    "Data Source="
+                        + f.Path
+                        + ";Pooling=False;Default Timeout=30"
+                )
+                .UseTasselliAuditTrail(f.Services)
+                .AddInterceptors(new LostRace())
+                .Options
+        );
+
+    private static async Task<string?> LeaseOwnerAsync(AuditFixture f)
+    {
+        await using AuditTestContext db = f.CreateDbContext();
+        return await db.Set<AuditChainHeadRecord>()
+            .Where(head => head.ChainId == Chain)
+            .Select(head => head.LeaseOwner)
+            .SingleAsync();
+    }
 
     private static string SqlServerDdl(DbContext context)
     {

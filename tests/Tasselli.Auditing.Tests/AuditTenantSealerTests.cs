@@ -670,6 +670,358 @@ public sealed class AuditTenantSealerTests
         Assert.True(hosted.ExecuteTask!.IsCompletedSuccessfully);
     }
 
+    [Fact]
+    public void TenantSealerOptionsAcceptTheirBoundsAndRefuseTheNextValue()
+    {
+        var tick = TimeSpan.FromTicks(1);
+        foreach (
+            (Action<AuditTenantSealerOptions> configure, bool expected) in new (
+                Action<AuditTenantSealerOptions>,
+                bool
+            )[]
+            {
+                (options => options.Parallelism = 1, true),
+                (options => options.Parallelism = 0, false),
+                (options => options.Parallelism = 256, true),
+                (options => options.Parallelism = 257, false),
+                (
+                    options =>
+                        options.PollInterval = TimeSpan.FromMilliseconds(10),
+                    true
+                ),
+                (
+                    options =>
+                        options.PollInterval =
+                            TimeSpan.FromMilliseconds(10) - tick,
+                    false
+                ),
+                (options => options.IdleInterval = options.PollInterval, true),
+                (
+                    options =>
+                        options.IdleInterval = options.PollInterval - tick,
+                    false
+                ),
+                (
+                    options =>
+                        options.CheckpointScanInterval = TimeSpan.FromSeconds(
+                            1
+                        ),
+                    true
+                ),
+                (
+                    options =>
+                        options.CheckpointScanInterval =
+                            TimeSpan.FromSeconds(1) - tick,
+                    false
+                ),
+                (
+                    options =>
+                        options.MaintenanceInterval = TimeSpan.FromMinutes(1),
+                    true
+                ),
+                (
+                    options =>
+                        options.MaintenanceInterval =
+                            TimeSpan.FromMinutes(1) - tick,
+                    false
+                ),
+                (options => options.OrphanAge = TimeSpan.FromMinutes(1), true),
+                (
+                    options =>
+                        options.OrphanAge = TimeSpan.FromMinutes(1) - tick,
+                    false
+                ),
+                (
+                    options => options.OrphanWindow = options.OrphanAge + tick,
+                    true
+                ),
+                (options => options.OrphanWindow = options.OrphanAge, false),
+                (options => options.ChainsPerPass = 1, true),
+                (options => options.ChainsPerPass = 0, false),
+                (options => options.ChainsPerPass = 10_000, true),
+                (options => options.ChainsPerPass = 10_001, false),
+            }
+        )
+        {
+            var options = new AuditTenantSealerOptions();
+            configure(options);
+            Assert.Equal(expected, options.IsValid());
+        }
+    }
+
+    [Fact]
+    public async Task OnlyAPassThatSealedEntriesRunsAgainAtOnce()
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            1
+        );
+        using AuditTenantSealer sealer = tenants.Sealer();
+        await tenants.WriteAsync(1, "s1.c-acme");
+
+        // Database 1 seals its entry, the account database finds nothing.
+        Assert.Equal(2, await RunDuePassesAsync(sealer));
+        Assert.Equal(1, await tenants.SealedAsync(1));
+        // Only the database that sealed is passed again at once, until it
+        // finds nothing.
+        Assert.Equal(1, await RunDuePassesAsync(sealer));
+        Assert.Equal(0, await RunDuePassesAsync(sealer));
+    }
+
+    [Fact]
+    public async Task ALegacyChainAfterAFullPageOfOpenHeadsIsClosed()
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            1
+        );
+        using AuditTenantSealer sealer = tenants.Sealer();
+        EfRecordsChainSource<AuditTestContext> legacy = tenants
+            .Tenant(1)
+            .Source;
+        await tenants.WriteAsync(1, "sales");
+        await tenants
+            .LegacySealer()
+            .SealAsync(legacy, "Records:sales", "old-node", default);
+        await using (
+            AuditTestContext context = tenants.Tenant(1).CreateDbContext()
+        )
+        {
+            // 500 own heads at genesis sort before it: a full page.
+            for (int index = 0; index < 500; index++)
+            {
+                string chainId = $"Records:s1.c-x{index:D3}";
+                context.Add(
+                    new AuditChainHeadRecord
+                    {
+                        ChainId = chainId,
+                        ChainHash = AuditHashes.Genesis(chainId),
+                    }
+                );
+            }
+            await context.SaveChangesAsync();
+        }
+        tenants.Advance(TimeSpan.FromHours(2));
+
+        Assert.Equal(0, await sealer.SealDatabaseAsync(tenants.Databases[0]));
+        Assert.Equal(
+            "tasselli:closed:s1",
+            await tenants.HeadOwnerAsync(1, "Records:sales")
+        );
+    }
+
+    [Fact]
+    public async Task ALegacyChainWithAPendingEntryStaysOpen()
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            1
+        );
+        using var sealer = new AuditTenantSealer(
+            tenants.Router,
+            [],
+            [],
+            Options.Create(
+                new AuditTenantSealerOptions
+                {
+                    PrefixedPartitionsOnly = true,
+                    BatchSize = 3,
+                    CheckpointEvery = 3,
+                    ChainsPerPass = 1,
+                }
+            ),
+            tenants.Signer,
+            [],
+            tenants.Clock,
+            NullLogger<AuditTenantSealer>.Instance
+        );
+        EfRecordsChainSource<AuditTestContext> legacy = tenants
+            .Tenant(1)
+            .Source;
+        await tenants.WriteAsync(1, "default");
+        await tenants
+            .LegacySealer()
+            .SealAsync(legacy, "Records:default", "old-node", default);
+        tenants.Advance(TimeSpan.FromHours(2));
+        // The older pending chain takes the pass's only slot, so the legacy
+        // chain keeps its pending entry while its last seal is long quiet.
+        await tenants.WriteAsync(1, "s1.c-acme");
+        tenants.Advance(TimeSpan.FromTicks(1));
+        await tenants.WriteAsync(1, "default");
+
+        Assert.Equal(1, await sealer.SealDatabaseAsync(tenants.Databases[0]));
+        Assert.Null(await tenants.HeadOwnerAsync(1));
+    }
+
+    [Fact]
+    public async Task ALegacyChainQuietForExactlyTheOrphanAgeIsClosed()
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            1
+        );
+        using AuditTenantSealer sealer = tenants.Sealer();
+        EfRecordsChainSource<AuditTestContext> legacy = tenants
+            .Tenant(1)
+            .Source;
+        await tenants.WriteAsync(1, "default");
+        await tenants
+            .LegacySealer()
+            .SealAsync(legacy, "Records:default", "old-node", default);
+        tenants.Advance(new AuditTenantSealerOptions().OrphanAge);
+
+        Assert.Equal(0, await sealer.SealDatabaseAsync(tenants.Databases[0]));
+        Assert.Equal("tasselli:closed:s1", await tenants.HeadOwnerAsync(1));
+    }
+
+    [Fact]
+    public async Task TheNextScanComesExactlyOneScanIntervalLater()
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            1
+        );
+        using AuditTenantSealer sealer = tenants.Sealer();
+        TenantDatabase database = tenants.Databases[0];
+        EfRecordsChainSource<AuditTestContext> legacy = tenants
+            .Tenant(1)
+            .Source;
+        await tenants.WriteAsync(1, "default");
+        await tenants
+            .LegacySealer()
+            .SealAsync(legacy, "Records:default", "old-node", default);
+        tenants.Advance(TimeSpan.FromHours(2));
+        long now = tenants.Clock.GetUtcNow().UtcTicks;
+        Assert.NotNull(
+            await legacy.TryLeaseAsync(
+                "Records:default",
+                "old-node",
+                now,
+                now + TimeSpan.TicksPerHour,
+                default
+            )
+        );
+        // The scan finds it leased by an old node and leaves it open.
+        Assert.Equal(0, await sealer.SealDatabaseAsync(database));
+        await legacy.ReleaseAsync("Records:default", "old-node", default);
+        TimeSpan interval =
+            new AuditTenantSealerOptions().CheckpointScanInterval;
+
+        tenants.Advance(interval - TimeSpan.FromTicks(1));
+        Assert.Equal(0, await sealer.SealDatabaseAsync(database));
+        Assert.Null(await tenants.HeadOwnerAsync(1));
+        tenants.Advance(TimeSpan.FromTicks(1));
+        Assert.Equal(0, await sealer.SealDatabaseAsync(database));
+        Assert.Equal("tasselli:closed:s1", await tenants.HeadOwnerAsync(1));
+    }
+
+    [Fact]
+    public async Task APassMaintainsItsDatabaseExactlyWhenItsMaintenanceIsDue()
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            1
+        );
+        using AuditTenantSealer sealer = tenants.Sealer();
+        var options = new AuditTenantSealerOptions();
+        // A pending row of another database's chain that matches no entry:
+        // only the maintenance removes it.
+        await using (
+            AuditTestContext context = tenants.Tenant(1).CreateDbContext()
+        )
+        {
+            context.Add(
+                new AuditPendingRecord
+                {
+                    EntryId = Guid.NewGuid(),
+                    ChainId = "Records:s2.c-acme",
+                    RecordedUtcTicks = tenants.Clock.GetUtcNow().UtcTicks,
+                }
+            );
+            await context.SaveChangesAsync();
+        }
+        // Database 1 is due OrphanAge and a 64th of the interval after the
+        // start.
+        tenants.Advance(
+            options.OrphanAge
+                + TimeSpan.FromTicks(options.MaintenanceInterval.Ticks / 64)
+        );
+
+        await RunDuePassesAsync(sealer);
+
+        await using AuditTestContext left = tenants.Tenant(1).CreateDbContext();
+        Assert.False(await left.Set<AuditPendingRecord>().AnyAsync());
+    }
+
+    [Fact]
+    public async Task TheHostedDriverMaintainsExactlyOrphanAgeAfterItsStart()
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            1
+        );
+        await using var identity = new AuditFixture();
+        await identity.InitializeAsync();
+        int[] opened = [0];
+        var maintenance = new ScriptedMaintenance();
+        using var hosted = new AuditTenantSealer(
+            tenants.Router,
+            [
+                new AuditSealingTarget(
+                    new EfRecordsChainSource<AuditTestContext>(_ =>
+                    {
+                        Interlocked.Increment(ref opened[0]);
+                        return ValueTask.FromResult<DbContext>(
+                            identity.CreateDbContext()
+                        );
+                    })
+                ),
+            ],
+            [maintenance],
+            Options.Create(
+                new AuditTenantSealerOptions
+                {
+                    PrefixedPartitionsOnly = true,
+                    PollInterval = TimeSpan.FromMilliseconds(10),
+                }
+            ),
+            tenants.Signer,
+            [],
+            tenants.Clock,
+            NullLogger<AuditTenantSealer>.Instance
+        );
+        await hosted.StartAsync(default);
+        try
+        {
+            using var timeout = new CancellationTokenSource(
+                TimeSpan.FromSeconds(2)
+            );
+            // A pass over the target opens two contexts: a third open means
+            // the first pass, maintenance check included, ran.
+            while (Volatile.Read(ref opened[0]) < 3)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+            Assert.Equal(0, maintenance.Calls);
+            tenants.Advance(new AuditTenantSealerOptions().OrphanAge);
+            while (maintenance.Calls < 1)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+        }
+        finally
+        {
+            await hosted.StopAsync(default);
+        }
+    }
+
+    private static async Task<int> RunDuePassesAsync(AuditTenantSealer sealer)
+    {
+        IReadOnlyList<Task> passes = await sealer.Passes.StartDueAsync(default);
+        await Task.WhenAll(passes);
+        return passes.Count;
+    }
+
     private static async Task ThreeTenantsAndAnAccountAsync(bool postgres)
     {
         await using TenantDatabases tenants = await TenantDatabases.CreateAsync(

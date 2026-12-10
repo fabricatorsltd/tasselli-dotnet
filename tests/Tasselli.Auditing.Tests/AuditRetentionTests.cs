@@ -285,6 +285,17 @@ public sealed class AuditRetentionTests
             );
             Assert.Equal(AuditErrorCodes.InvalidValue, error.Code);
         }
+        string receipt = new('r', 16384);
+        await f.Source.SetRetirementReceiptAsync(second.Id, receipt, default);
+        Assert.Equal(
+            receipt,
+            (
+                await f.Source.ReadOriginAsync(
+                    AuditRetentionFixture.Chain,
+                    default
+                )
+            )!.ExternalReceipt
+        );
     }
 
     [Fact]
@@ -477,6 +488,205 @@ public sealed class AuditRetentionTests
             : null;
 
         Assert.Equal(expected, options.IsValid());
+    }
+
+    [Fact]
+    public void RetentionNeedsAClassWithAPositivePeriod()
+    {
+        AuditRetentionOptions options = ValidOptions();
+        options.Classes.Clear();
+        Assert.False(options.IsValid());
+        options.Classes[""] = TimeSpan.Zero;
+        Assert.False(options.IsValid());
+        options.Classes[""] = TimeSpan.FromTicks(1);
+        Assert.True(options.IsValid());
+    }
+
+    [Theory]
+    [InlineData(10, 1000, true)]
+    [InlineData(9, 1000, false)]
+    [InlineData(1000, 1000, true)]
+    [InlineData(1001, 1000, false)]
+    public void TheAttestationPollIsAtLeastTenMillisecondsAndAtMostTheTimeout(
+        int pollMilliseconds,
+        int timeoutMilliseconds,
+        bool expected
+    )
+    {
+        AuditRetentionOptions options = ValidOptions();
+        options.AttestationPollInterval = TimeSpan.FromMilliseconds(
+            pollMilliseconds
+        );
+        options.AttestationTimeout = TimeSpan.FromMilliseconds(
+            timeoutMilliseconds
+        );
+
+        Assert.Equal(expected, options.IsValid());
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(0, false)]
+    [InlineData(5000, true)]
+    [InlineData(5001, false)]
+    public void ADeleteBatchHoldsOneToFiveThousandSeals(int size, bool expected)
+    {
+        AuditRetentionOptions options = ValidOptions();
+        options.DeleteBatchSize = size;
+
+        Assert.Equal(expected, options.IsValid());
+    }
+
+    [Fact]
+    public async Task ACheckpointExactlyARetentionPeriodOldIsRetiredWhenSealedAtTheMinimum()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        // Checkpoints at 1 and 4.
+        await f.WriteAndSealAsync(4);
+        AuditCheckpoint last = (
+            await f.Source.LastCheckpointAsync(
+                AuditRetentionFixture.Chain,
+                default
+            )
+        )!;
+        Assert.Equal(4, last.Sequence);
+        // Both clocks, so the Audit.Retired seal is also exactly the minimum
+        // retention after the checkpoint.
+        f.Advance(
+            TimeSpan.FromTicks(
+                last.CreatedUtcTicks
+                    + AuditRetentionFixture.Year.Ticks
+                    - f.Clock.GetUtcNow().UtcTicks
+            )
+        );
+
+        (AuditRetirement? retired, bool refused) = await f.RetireAsync();
+
+        Assert.False(refused);
+        Assert.Equal(4, retired!.ThroughSequence);
+        AuditFixture.Consistent(await f.VerifyAsync());
+    }
+
+    // The wait for the Audit.Retired seal polls once a second for two
+    // seconds: a seal found at the third poll retires, one that comes after
+    // it does not.
+    [Theory]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    public async Task TheAttestationWaitPollsUntilItsTimeoutAndNoLonger(
+        int sealedOnDelay,
+        bool retires
+    )
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(4);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        f.Recorder.Seals = false;
+        f.Options.AttestationTimeout = TimeSpan.FromSeconds(2);
+        f.Options.AttestationPollInterval = TimeSpan.FromSeconds(1);
+        using var retention = new AuditRetention(
+            Microsoft.Extensions.Options.Options.Create(f.Options),
+            new SingleTenantDatabaseRouter<RetentionContext>(
+                f,
+                null,
+                f,
+                NullLogger.Instance
+            ),
+            [f.Access],
+            [f.Recorder],
+            new DelayClock(f.Clock, sealedOnDelay, f.SealAccessAsync),
+            NullLogger<AuditRetention>.Instance,
+            f.Anchors
+        );
+
+        (AuditRetirement? retired, bool refused) = await retention.RetireAsync(
+            f.Source,
+            AuditRetentionFixture.Chain,
+            CancellationToken.None
+        );
+
+        Assert.Equal(retires, retired is not null);
+        Assert.Equal(!retires, refused);
+        Assert.Single(await f.RetiredEventsAsync());
+    }
+
+    [Fact]
+    public async Task ADatabaseWithMoreThanAPageOfChainsIsReadToItsLastChain()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await using (RetentionContext context = f.CreateDbContext())
+        {
+            // 201 chains of another database: one more than a page.
+            for (int index = 0; index <= 200; index++)
+            {
+                string chainId = $"Records:s1.c-x{index:D3}";
+                context.Add(
+                    new AuditChainHeadRecord
+                    {
+                        ChainId = chainId,
+                        Sequence = 1,
+                        ChainHash = AuditHashes.Genesis(chainId),
+                    }
+                );
+            }
+            await context.SaveChangesAsync();
+        }
+        var logger = new WarningLogger<AuditRetention>();
+        using AuditRetention retention = f.Retention(logger);
+
+        await retention.RetireDatabaseAsync(new(0));
+
+        Assert.Equal(201, logger.Warnings.Count);
+    }
+
+    [Fact]
+    public async Task TheKeptSwitchIncludesASwitchAtTheLimitAndOneAtTheSkewBeforeTheLatest()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        long first = f.Clock.GetUtcNow().UtcTicks;
+        long skew = ChainAuditCapturePolicy.ClockSkew.Ticks;
+        // Capture of "batch" turned on at 1, and again at 2 exactly the
+        // clock skew later.
+        await f.WriteAndSealAsync(
+            2,
+            3,
+            new Dictionary<int, (string, bool)>
+            {
+                [1] = ("batch", true),
+                [2] = ("batch", true),
+            },
+            (n, entry) =>
+            {
+                if (n == 2)
+                {
+                    entry.RecordedUtcTicks = first + skew;
+                }
+            }
+        );
+
+        // Both are the latest within the skew: the lower one is kept.
+        Assert.Equal(
+            1,
+            await f.Source.ReadKeptSwitchAsync(
+                AuditRetentionFixture.Chain,
+                first + TimeSpan.TicksPerDay,
+                default
+            )
+        );
+        // With the limit at the first switch, it is the latest the policy
+        // trusts and the second is dated past the limit.
+        Assert.Equal(
+            1,
+            await f.Source.ReadKeptSwitchAsync(
+                AuditRetentionFixture.Chain,
+                first - skew,
+                default
+            )
+        );
     }
 
     [Fact]
@@ -1736,6 +1946,53 @@ public sealed class AuditRetentionTests
             .OrderBy(row => row.Sequence)
             .Select(row => row.Sequence)
             .ToListAsync();
+    }
+
+    // Its timestamp moves only by the delays it times, each firing at once;
+    // the delay numbered sealOn seals the access chain first.
+    private sealed class DelayClock(
+        TimeProvider inner,
+        int sealOn,
+        Func<Task> seal
+    ) : TimeProvider
+    {
+        private long _timestamp;
+        private int _delays;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override DateTimeOffset GetUtcNow() => inner.GetUtcNow();
+
+        public override long GetTimestamp() => Interlocked.Read(ref _timestamp);
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        )
+        {
+            Interlocked.Add(ref _timestamp, dueTime.Ticks);
+            bool seals = Interlocked.Increment(ref _delays) == sealOn;
+            _ = Task.Run(async () =>
+            {
+                if (seals)
+                {
+                    await seal();
+                }
+                callback(state);
+            });
+            return new FiredTimer();
+        }
+
+        private sealed class FiredTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => false;
+
+            public void Dispose() { }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 }
 

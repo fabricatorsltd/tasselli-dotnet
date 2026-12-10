@@ -78,6 +78,29 @@ public sealed class AuditTenantExportTests
     }
 
     [Fact]
+    public async Task LegacyReachOpensDatabaseZeroAndNoNegativeIndex()
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            1
+        );
+        var services = new ServiceCollection();
+        services.AddSingleton(tenants.Router);
+        services.Configure<AuditPartitionOptions>(options =>
+            options.PrefixedPartitionsOnly = true
+        );
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        var sources = new TenantAuditChainSources(provider);
+
+        Assert.NotNull(
+            await sources.ForDatabaseAsync("Records:default", 0, default)
+        );
+        Assert.Null(
+            await sources.ForDatabaseAsync("Records:default", -1, default)
+        );
+    }
+
+    [Fact]
     public async Task AHostRouterOrTheOptInRoutesByThePrefix()
     {
         await using var router = new TestTenantRouter(false);
