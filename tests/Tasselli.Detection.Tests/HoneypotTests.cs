@@ -416,6 +416,31 @@ public sealed class HoneypotTests
         Assert.Equal(expected + " (Parameter 'options')", error.Message);
     }
 
+    [Theory]
+    [InlineData(1, 10_000, 60)]
+    [InlineData(1_000, 10_000, 60)]
+    [InlineData(3, 1, 60)]
+    [InlineData(3, 10_000, 24 * 60)]
+    public async Task TheBoundsOfEachOptionAreAccepted(
+        int threshold,
+        int maxTrackedSources,
+        int aggregateMinutes
+    )
+    {
+        await using Host host = await Host.StartAsync(
+            trusted: false,
+            configure: o =>
+            {
+                o.Threshold = threshold;
+                o.MaxTrackedSources = maxTrackedSources;
+                o.AggregateWindow = TimeSpan.FromMinutes(aggregateMinutes);
+            }
+        );
+
+        using HttpResponseMessage response = await host.GetAsync("/.env");
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
     [Fact]
     public async Task ATrustedAddressWithoutLoginNetworkKeysFailsAtStartup()
     {
@@ -559,6 +584,130 @@ public sealed class HoneypotTests
             "path=/abc" + string.Concat(Enumerable.Repeat(face, 97)),
             Assert.Single(signals.Signals).Detail
         );
+    }
+
+    [Fact]
+    public void ADetailOfExactlyFourHundredBytesIsKeptWhole()
+    {
+        var signals = new RecordingSignalWriter();
+        using var monitor = new HoneypotMonitor(
+            new HoneypotOptions
+            {
+                Threshold = 3,
+                Window = TimeSpan.FromMinutes(10),
+            },
+            DetectionTestTime.Clock(),
+            signals,
+            null,
+            NullLogger.Instance
+        );
+        // "path=" is 5 bytes and " hits=3 window=600s" 19.
+        string path = "/" + new string('a', 375);
+        for (int i = 0; i < 3; i++)
+        {
+            monitor.Record(path, null);
+        }
+
+        string detail = Assert.Single(signals.Signals).Detail!;
+        Assert.Equal(400, detail.Length);
+        Assert.Equal("path=" + path + " hits=3 window=600s", detail);
+    }
+
+    [Fact]
+    public void HitsSpanningExactlyTheWindowReachTheThreshold()
+    {
+        var signals = new RecordingSignalWriter();
+        TestClock clock = DetectionTestTime.Clock();
+        var options = new HoneypotOptions
+        {
+            TrustedClientAddress = true,
+            Threshold = 3,
+            Window = TimeSpan.FromMinutes(10),
+        };
+        using var monitor = new HoneypotMonitor(
+            options,
+            clock,
+            signals,
+            null,
+            NullLogger.Instance
+        );
+
+        monitor.Record("/.env", "ip:exact");
+        monitor.Record("/.env", "ip:late");
+        clock.Advance(TimeSpan.FromMinutes(5));
+        monitor.Record("/.env", "ip:exact");
+        monitor.Record("/.env", "ip:late");
+        clock.Advance(TimeSpan.FromMinutes(5));
+        monitor.Record("/.env", "ip:exact");
+        clock.Advance(TimeSpan.FromTicks(1));
+        monitor.Record("/.env", "ip:late");
+
+        Assert.Equal(
+            "ip:exact",
+            Assert.Single(signals.Signals).SourcePartition
+        );
+    }
+
+    [Fact]
+    public void AFlaggedSourceSignalsAgainExactlyOneAggregateWindowLater()
+    {
+        var signals = new RecordingSignalWriter();
+        TestClock clock = DetectionTestTime.Clock();
+        var options = new HoneypotOptions
+        {
+            TrustedClientAddress = true,
+            Threshold = 1,
+            AggregateWindow = TimeSpan.FromHours(1),
+        };
+        using var monitor = new HoneypotMonitor(
+            options,
+            clock,
+            signals,
+            null,
+            NullLogger.Instance
+        );
+
+        monitor.Record("/.env", "ip:a");
+        clock.Advance(options.AggregateWindow - TimeSpan.FromTicks(1));
+        monitor.Record("/.env", "ip:a");
+        Assert.Single(signals.Signals);
+        clock.Advance(TimeSpan.FromTicks(1));
+        monitor.Record("/.env", "ip:a");
+
+        Assert.Equal(2, signals.Signals.Count);
+    }
+
+    [Fact]
+    public async Task AFlaggedSourceSpendsAgainExactlyOneWindowLater()
+    {
+        var limiter = new RecordingLimiter();
+        await using ServiceProvider provider = LimiterServices(limiter);
+        TestClock clock = DetectionTestTime.Clock();
+        var options = new HoneypotOptions
+        {
+            TrustedClientAddress = true,
+            Threshold = 1,
+            Window = TimeSpan.FromMinutes(10),
+        };
+        using var monitor = new HoneypotMonitor(
+            options,
+            clock,
+            new RecordingSignalWriter(),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger.Instance
+        );
+
+        monitor.Record("/.env", "ip:a");
+        await limiter.NextAsync();
+        clock.Advance(options.Window - TimeSpan.FromTicks(1));
+        monitor.Record("/.env", "ip:a");
+        await Task.Delay(100);
+        Assert.Single(limiter.Calls);
+        clock.Advance(TimeSpan.FromTicks(1));
+        monitor.Record("/.env", "ip:a");
+
+        await limiter.NextAsync(2);
+        Assert.Equal(2, limiter.Calls.Count);
     }
 
     [Fact]

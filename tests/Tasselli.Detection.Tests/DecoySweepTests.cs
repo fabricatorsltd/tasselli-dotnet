@@ -196,6 +196,56 @@ public sealed class DecoySweepTests
     }
 
     [Fact]
+    public async Task RowsExactlyFiveSecondsApartAreOneAttempt()
+    {
+        await using var rig = new SweepRig(["a"]);
+        DateTimeOffset at = rig.Ago(TimeSpan.FromMinutes(10));
+        await rig.AddRowAsync("a", at);
+        await rig.AddRowAsync(
+            "a",
+            at + DecoySweep<SignalTestContext>.MatchWindow
+        );
+        await rig.AddRowAsync(
+            "a",
+            at
+                + DecoySweep<SignalTestContext>.MatchWindow
+                + TimeSpan.FromTicks(1)
+        );
+
+        Assert.Equal(2, await rig.RunAsync());
+    }
+
+    [Fact]
+    public async Task ARowExactlyAtTheSettleEdgeIsSwept()
+    {
+        await using var rig = new SweepRig(["a"]);
+        await rig.AddRowAsync(
+            "a",
+            rig.Ago(DecoySweep<SignalTestContext>.Settle)
+        );
+
+        Assert.Equal(1, await rig.RunAsync());
+    }
+
+    [Fact]
+    public async Task ASignalExactlyFiveSecondsEitherSideCoversTheRow()
+    {
+        await using var rig = new SweepRig(["a", "b", "c"]);
+        DateTimeOffset at = rig.Ago(TimeSpan.FromMinutes(10));
+        TimeSpan window = DecoySweep<SignalTestContext>.MatchWindow;
+        await rig.Fixture.WriteAsync(
+            rig.Live("a", at - window),
+            rig.Live("b", at + window)
+        );
+        await rig.AddRowAsync("a", at);
+        await rig.AddRowAsync("b", at);
+        // Nothing covers this one.
+        await rig.AddRowAsync("c", at);
+
+        Assert.Equal(1, await rig.RunAsync());
+    }
+
+    [Fact]
     public async Task AStaleDrillEntryWithNoDrillRegisteredIsRecoveredAsARealAlert()
     {
         await using var rig = new SweepRig(["a"], drill: "drill");
@@ -467,6 +517,21 @@ public sealed class DecoySweepTests
             rig.Live("a", boundary + TimeSpan.FromSeconds(1))
         );
         await rig.AddRowAsync("a", boundary - TimeSpan.FromSeconds(2));
+
+        Assert.Equal(0, await rig.RunAsync());
+    }
+
+    [Fact]
+    public async Task ASignalAtTheNextBucketStartCoversARowFiveSecondsBefore()
+    {
+        await using var rig = new SweepRig(["a"]);
+        rig.Fixture.Clock.Advance(TimeSpan.FromMinutes(90));
+        var boundary = new DateTimeOffset(rig.Fixture.Hour, TimeSpan.Zero);
+        await rig.Fixture.WriteAsync(rig.Live("a", boundary));
+        await rig.AddRowAsync(
+            "a",
+            boundary - DecoySweep<SignalTestContext>.MatchWindow
+        );
 
         Assert.Equal(0, await rig.RunAsync());
     }

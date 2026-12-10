@@ -526,10 +526,12 @@ public sealed class WebhookSinkTests
     }
 
     [Theory]
+    [InlineData(300)]
     [InlineData(301)]
     [InlineData(302)]
     [InlineData(307)]
     [InlineData(308)]
+    [InlineData(399)]
     [InlineData(400)]
     [InlineData(401)]
     [InlineData(403)]
@@ -562,6 +564,14 @@ public sealed class WebhookSinkTests
             "elsewhere",
             error.Message,
             StringComparison.Ordinal
+        );
+        Assert.Equal(
+            status is >= 300 and < 400
+                ? "The webhook endpoint answered a redirect, which is not followed."
+                : "The webhook endpoint refused the alert with status "
+                    + status
+                    + ".",
+            error.Message
         );
     }
 

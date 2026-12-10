@@ -501,6 +501,7 @@ public sealed class DetectionContractTests
         Assert.Throws<ArgumentException>(() =>
             builder.AddWebhookSink(new string('a', 65), WebhookSink)
         );
+        builder.AddWebhookSink(new string('a', 64), WebhookSink);
         Assert.Throws<ArgumentException>(() =>
             builder.AddMailSink("", MailSink)
         );

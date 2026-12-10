@@ -684,6 +684,146 @@ public sealed partial class AlertDispatcherTests
         Assert.NotNull(row.LeaseToken);
     }
 
+    [Fact]
+    public async Task AMarkThatKeepsFailingGivesUpAfterThreeAttempts()
+    {
+        await using var fixture = new DispatcherFixture();
+        // The claim and the renewal pass; every completion fails.
+        var updates = new FailingUpdates(n => n >= 3);
+        var sink = new ScriptedSink(fixture.SinkName);
+        using SecurityAlertDispatcher<DispatcherContext> dispatcher =
+            Dispatcher(
+                fixture,
+                new InterceptedFactory(fixture, updates),
+                sink,
+                fixture.Clock
+            );
+        Guid id = await fixture.AddAsync();
+
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+
+        Assert.Single(sink.Delivered);
+        Assert.Equal(5, updates.Times.Length);
+        // The lease runs out and the row is sent again.
+        Assert.Equal(
+            AlertDeliveryState.Leased,
+            (await fixture.ReadAsync(id)).State
+        );
+    }
+
+    [Fact]
+    public async Task AClaimTakesTwentyRowsAtMost()
+    {
+        await using var fixture = new DispatcherFixture();
+        var sink = new ScriptedSink(fixture.SinkName);
+        Node dispatcher = fixture.Node(sink);
+        for (int index = 0; index < 21; index++)
+        {
+            await fixture.AddAsync();
+        }
+
+        Assert.Equal(20, await dispatcher.DispatchOnceAsync());
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+        Assert.Equal(21, sink.Delivered.Count);
+    }
+
+    // The fifth row waits in the claimed batch until its lease ends exactly:
+    // the renewal refuses an ended lease, so the old node does not send it.
+    [Fact]
+    public async Task ALeaseEndingExactlyNowIsNotRenewed()
+    {
+        await using var fixture = new DispatcherFixture();
+        var gate = new TaskCompletionSource();
+        int inside = 0;
+        var allInside = new TaskCompletionSource();
+        var slow = new ScriptedSink(fixture.SinkName)
+        {
+            BehaviorAsync = async _ =>
+            {
+                if (Interlocked.Increment(ref inside) == 4)
+                {
+                    allInside.SetResult();
+                }
+                await gate.Task;
+            },
+        };
+        Node node = fixture.Node(slow);
+        for (int index = 0; index < 5; index++)
+        {
+            await fixture.AddAsync();
+        }
+
+        Task<int> running = node.DispatchOnceAsync();
+        await allInside.Task;
+        fixture.Clock.Advance(SecurityAlertDispatcher<DispatcherContext>.Lease);
+        gate.SetResult();
+
+        Assert.Equal(5, await running);
+        Assert.Equal(4, slow.Attempts.Count);
+        await using DispatcherContext context = fixture.CreateDbContext();
+        Assert.Equal(
+            1,
+            await context
+                .Set<SecurityAlertDeliveryRecord>()
+                .CountAsync(row => row.State == AlertDeliveryState.Leased)
+        );
+    }
+
+    // Another node took the row over while the sink worked: the completion
+    // changes nothing and records no lag.
+    [Fact]
+    public async Task ACompletionThatLostItsLeaseRecordsNoLag()
+    {
+        await using var fixture = new DispatcherFixture();
+        // A lag no other test produces.
+        var age = TimeSpan.FromSeconds(4321.25);
+        var lags = new ConcurrentQueue<double>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (
+                instrument.Meter.Name == "Tasselli.Detection"
+                && instrument.Name == "tasselli.detection.delivery_lag"
+            )
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<double>(
+            (_, value, _, _) => lags.Enqueue(value)
+        );
+        listener.Start();
+        Guid id = Guid.Empty;
+        var sink = new ScriptedSink(fixture.SinkName)
+        {
+            BehaviorAsync = async _ =>
+            {
+                await using DispatcherContext other = fixture.CreateDbContext();
+                await other
+                    .Set<SecurityAlertDeliveryRecord>()
+                    .Where(row => row.Id == id)
+                    .ExecuteUpdateAsync(update =>
+                        update.SetProperty(
+                            row => row.LeaseToken,
+                            Guid.NewGuid()
+                        )
+                    );
+            },
+        };
+        id = await fixture.AddAsync(firstSeen: fixture.Clock.GetUtcNow() - age);
+
+        Assert.Equal(1, await fixture.Node(sink).DispatchOnceAsync());
+
+        Assert.Single(sink.Delivered);
+        Assert.Equal(
+            AlertDeliveryState.Leased,
+            (await fixture.ReadAsync(id)).State
+        );
+        Assert.DoesNotContain(lags, lag =>
+            Math.Abs(lag - age.TotalSeconds) < 0.001
+        );
+    }
+
     private static SecurityAlertDispatcher<DispatcherContext> Dispatcher(
         DispatcherFixture fixture,
         IDbContextFactory<DispatcherContext> factory,

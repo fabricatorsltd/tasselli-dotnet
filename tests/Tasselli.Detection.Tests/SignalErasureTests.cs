@@ -479,6 +479,119 @@ public sealed class SignalErasureTests
         );
     }
 
+    // The second page starts after the last row of the first, so a row that
+    // stays (unreadable) is never read twice.
+    [Fact]
+    public async Task KeysetPagingReadsTheRowAtAPageEdgeOnce()
+    {
+        await using var fixture = new SignalFixture();
+        foreach (
+            SecuritySignal[] chunk in Enumerable
+                .Range(0, 201)
+                .Select(_ => fixture.Signal(subject: Key))
+                .Chunk(50)
+        )
+        {
+            await fixture.WriteAsync(chunk);
+        }
+        await using (SignalTestContext context = fixture.CreateDbContext())
+        {
+            await context
+                .Set<SecuritySignalRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.Sealed, new byte[64])
+                );
+        }
+
+        SecuritySignalErasure erased = await fixture.Eraser.EraseSubjectAsync(
+            Subject,
+            NoActors,
+            default
+        );
+
+        Assert.Equal(new SecuritySignalErasure(0, 0, 201), erased);
+    }
+
+    [Fact]
+    public async Task ADeliveryParkedAtTheMarkersExpiryIsRedacted()
+    {
+        await using var fixture = new SignalFixture();
+        await fixture.WriteAsync(
+            fixture.Signal(source: "ip:198.51.100.7", subject: Key, detail: "d")
+        );
+        SecurityAlertMarkerRecord marker = Assert.Single(
+            await fixture.MarkersAsync(),
+            item => item.AlertId is not null
+        );
+        await using (SignalTestContext context = fixture.CreateDbContext())
+        {
+            await context
+                .Set<SecurityAlertDeliveryRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(
+                        row => row.DueUtcTicks,
+                        marker.ExpiresBucket
+                    )
+                );
+        }
+
+        Assert.Equal(
+            new SecuritySignalErasure(1, 1, 0),
+            await fixture.Eraser.EraseSubjectAsync(Subject, NoActors, default)
+        );
+
+        SecurityAlert alert = Assert.Single(await fixture.AlertsAsync());
+        Assert.Null(alert.SourceAddress);
+        Assert.Null(alert.Detail);
+    }
+
+    [Fact]
+    public async Task MoreThanOnePageOfDeliveriesOfOneAlertAreAllRedacted()
+    {
+        await using var fixture = new SignalFixture();
+        await fixture.WriteAsync(
+            fixture.Signal(source: "ip:198.51.100.7", subject: Key, detail: "d")
+        );
+        await using (SignalTestContext context = fixture.CreateDbContext())
+        {
+            SecurityAlertDeliveryRecord first = await context
+                .Set<SecurityAlertDeliveryRecord>()
+                .AsNoTracking()
+                .SingleAsync();
+            byte[] alert = fixture.AlertCodec.Encode(fixture.Open(first));
+            for (int i = 0; i < 200; i++)
+            {
+                var id = Guid.NewGuid();
+                context.Add(
+                    new SecurityAlertDeliveryRecord
+                    {
+                        Id = id,
+                        AlertId = first.AlertId,
+                        Sink = first.Sink,
+                        State = first.State,
+                        DueUtcTicks = first.DueUtcTicks,
+                        Sealed = fixture.Crypto.Seal(
+                            DetectionTableNames.Deliveries,
+                            id,
+                            alert
+                        ),
+                        CreatedBucket = first.CreatedBucket,
+                    }
+                );
+            }
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(
+            new SecuritySignalErasure(1, 201, 0),
+            await fixture.Eraser.EraseSubjectAsync(Subject, NoActors, default)
+        );
+
+        List<SecurityAlert> alerts = await fixture.AlertsAsync();
+        Assert.Equal(201, alerts.Count);
+        Assert.All(alerts, item => Assert.Null(item.Detail));
+    }
+
     [Fact]
     public async Task ADecoySignalLosesWhicheverFieldItHasAndOneWithNoneIsLeftAlone()
     {

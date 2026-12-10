@@ -1098,6 +1098,62 @@ public sealed class DetectionCryptoTests
     }
 
     [Fact]
+    public void RegistryShardsStopAtSixtyThree()
+    {
+        using var cipher = new DecoyRegistryCipher(DecoyKey, []);
+        byte[] json = RegistryPlaintext.Encode(Entries());
+
+        Assert.Equal(
+            json,
+            cipher.Decrypt(
+                63,
+                cipher.CurrentKeyId,
+                3,
+                cipher.Encrypt(63, cipher.CurrentKeyId, 3, json)
+            )
+        );
+        Assert.Throws<ArgumentException>(() =>
+            cipher.Encrypt(64, cipher.CurrentKeyId, 3, json)
+        );
+        // Sealed by hand for shard 64: the tag verifies, the id is refused.
+        Assert.Equal(
+            json,
+            cipher.Decrypt(
+                63,
+                cipher.CurrentKeyId,
+                3,
+                SealShardByHand(63, cipher.CurrentKeyId, 3, json)
+            )
+        );
+        Assert.ThrowsAny<CryptographicException>(() =>
+            cipher.Decrypt(
+                64,
+                cipher.CurrentKeyId,
+                3,
+                SealShardByHand(64, cipher.CurrentKeyId, 3, json)
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4092)]
+    public void RegistryShardsRoundTripAtTheEdgesOfTheFirstBucket(int length)
+    {
+        using var cipher = new DecoyRegistryCipher(DecoyKey, []);
+        byte[] json = new byte[length];
+        Array.Fill(json, (byte)'x');
+
+        byte[] sealedValue = cipher.Encrypt(5, cipher.CurrentKeyId, 2, json);
+
+        Assert.Equal(4096 + 28, sealedValue.Length);
+        Assert.Equal(
+            json,
+            cipher.Decrypt(5, cipher.CurrentKeyId, 2, sealedValue)
+        );
+    }
+
+    [Fact]
     public void RetiredKeysStillDecrypt()
     {
         ImmutableArray<byte> next = DetectionTestTime.Key(0x80);
@@ -1373,6 +1429,96 @@ public sealed class DetectionCryptoTests
         );
     }
 
+    [Fact]
+    public void ASixteenByteSeedIsTheShortestAccepted()
+    {
+        using var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
+
+        Assert.Throws<ArgumentException>(() =>
+            values.CrackablePassword(new byte[15])
+        );
+        Assert.NotEmpty(values.CrackablePassword(new byte[16]));
+    }
+
+    // The first 64 candidates of this seed fail the policy and the 65th
+    // would pass: the search stops after 64.
+    [Fact]
+    public void TheCrackableSearchStopsAfterSixtyFourCandidates()
+    {
+        using var values = new DecoyValueGenerator(
+            DecoyKey,
+            new PasswordPolicy(16, 16) { MinimumCharacterClasses = 4 }
+        );
+
+        Assert.Equal(
+            DetectionErrors.CrackableUnavailable,
+            Assert
+                .Throws<InvalidOperationException>(() =>
+                    values.CrackablePassword(
+                        values.Seed("p", "account", 1, 140)
+                    )
+                )
+                .Message
+        );
+    }
+
+    // Words are appended only while the candidate is below the minimum, so
+    // a candidate can land exactly on it.
+    [Fact]
+    public void SomeCrackableCandidatesHaveExactlyThePolicyMinimum()
+    {
+        using var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
+        int minimum = DefaultPolicy().MinimumLength;
+
+        Assert.Contains(Enumerable.Range(0, 100), i =>
+            values
+                .CrackablePassword(values.Seed("tenant-a", "account", 1, i))
+                .Length == minimum
+        );
+    }
+
+    // A decoy's values must be reproducible from the key on every node and
+    // release, so the derivation is pinned: twelve words draw more than one
+    // HMAC block of choices.
+    [Fact]
+    public void ACrackableCandidateIsPinnedAcrossReleases()
+    {
+        using var values = new DecoyValueGenerator(
+            DecoyKey,
+            new PasswordPolicy(64, 128)
+        );
+
+        Assert.Equal(
+            "cANYONORGANWHEATSTOCKCATCHPLATEMINUTEEFFORTWINEMODERNDESKPROCESS$3",
+            values.CrackablePassword(values.Seed("p", "account", 1, 0))
+        );
+    }
+
+    // Four characters is the shortest length that holds every class. Each
+    // call draws 64 candidates and about 7 in 100 hold all four classes, so
+    // five calls all failing has odds near 1e-10.
+    [Fact]
+    public void APolicyMaximumOfFourCharactersAdmitsARandomPassword()
+    {
+        using var values = new DecoyValueGenerator(
+            DecoyKey,
+            new PasswordPolicy(4, 4) { MinimumCharacterClasses = 4 }
+        );
+        string? password = null;
+
+        for (int i = 0; i < 5 && password is null; i++)
+        {
+            try
+            {
+                password = values.RandomPassword();
+            }
+            catch (InvalidOperationException) { }
+        }
+
+        Assert.NotNull(password);
+        Assert.Equal(4, password.Length);
+    }
+
     [Theory]
     [InlineData(CredentialKind.PersonalAccessToken, "fpat_")]
     [InlineData(CredentialKind.MachineClientSecret, "fmcs_")]
@@ -1443,6 +1589,63 @@ public sealed class DetectionCryptoTests
                 StringComparison.OrdinalIgnoreCase
             );
         }
+    }
+
+    // A first-bucket shard sealed with the registry subkey of DecoyKey and
+    // the documented associated data, for any shard id.
+    private static byte[] SealShardByHand(
+        int shardId,
+        string keyId,
+        long version,
+        byte[] json
+    )
+    {
+        byte[] shard = new byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(shard, shardId);
+        byte[] number = new byte[8];
+        BinaryPrimitives.WriteInt64BigEndian(number, version);
+        byte[] aad =
+        [
+            0,
+            0,
+            0,
+            11,
+            .. "fab-decoy/1"u8,
+            0,
+            0,
+            0,
+            4,
+            .. shard,
+            0,
+            0,
+            0,
+            32,
+            .. Encoding.ASCII.GetBytes(keyId),
+            0,
+            0,
+            0,
+            8,
+            .. number,
+        ];
+        byte[] plaintext = new byte[4096];
+        BinaryPrimitives.WriteInt32BigEndian(plaintext, json.Length);
+        json.CopyTo(plaintext, 4);
+        byte[] sealedValue = new byte[12 + 4096 + 16];
+        RandomNumberGenerator.Fill(sealedValue.AsSpan(0, 12));
+        using var aes = new AesGcm(
+            Convert.FromHexString(
+                "5ce369da65463499673fbe2a3afa7595e12179982c546ef260741031c4931a5f"
+            ),
+            16
+        );
+        aes.Encrypt(
+            sealedValue.AsSpan(0, 12),
+            plaintext,
+            sealedValue.AsSpan(12, 4096),
+            sealedValue.AsSpan(12 + 4096),
+            aad
+        );
+        return sealedValue;
     }
 
     private static byte[] TableAad(string table) =>

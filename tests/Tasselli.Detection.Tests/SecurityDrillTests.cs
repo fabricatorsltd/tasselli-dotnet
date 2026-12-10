@@ -959,6 +959,27 @@ public sealed class SecurityDrillTests
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, second.StatusCode);
     }
 
+    [Fact]
+    public async Task ABodyOfExactlyTheLimitIsVerified()
+    {
+        await using DrillWebHost host = await DrillWebHost.StartAsync();
+        byte[] body = new byte[DrillMiddleware.MaximumBodyBytes];
+        // Not a drill request body: the route refuses it, but the token is
+        // verified and spent.
+        string token = host.Token(
+            "POST",
+            SecurityDrillRegistration.RoutePath,
+            body,
+            Guid.NewGuid()
+        );
+
+        using HttpResponseMessage first = await host.PostAsync(body, token);
+        using HttpResponseMessage replay = await host.PostAsync(body, token);
+
+        Assert.Equal(HttpStatusCode.BadRequest, first.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
+    }
+
     // A run over a fake store and signal writer: with no decoys only the
     // collision, honeypot and cap steps can fire, and a delivery timeout of
     // zero ends every wait at its first read.

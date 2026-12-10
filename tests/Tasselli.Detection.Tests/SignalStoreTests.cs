@@ -774,6 +774,262 @@ public sealed class SignalStoreTests
         Assert.Equal(0, await fixture.Store.CloseWindowsAsync(default));
     }
 
+    [Fact]
+    public async Task AWindowClosesExactlyItsGraceAfterItsEnd()
+    {
+        await using var fixture = new SignalFixture();
+        await fixture.WriteAsync(
+            fixture.Signal(source: "ip:198.51.100.7", placement: "t1"),
+            fixture.Signal(source: "ip:198.51.100.7", placement: "t1")
+        );
+        SecurityAlertMarkerRecord marker = Assert.Single(
+            await fixture.MarkersAsync(),
+            item => item.AlertId is not null
+        );
+        long close =
+            marker.WindowEndBucket
+            + EfSignalStore<SignalTestContext>.CloseGrace.Ticks;
+
+        fixture.Clock.Advance(
+            TimeSpan.FromTicks(close - fixture.Clock.GetUtcNow().UtcTicks - 1)
+        );
+        Assert.Equal(0, await fixture.Store.CloseWindowsAsync(default));
+        fixture.Clock.Advance(TimeSpan.FromTicks(1));
+
+        Assert.Equal(1, await fixture.Store.CloseWindowsAsync(default));
+        Assert.Equal(2, (await fixture.AlertsAsync()).Count);
+    }
+
+    // A full batch of windows that owe nothing, all ending earlier, is not
+    // read ahead of a window that owes its update.
+    [Fact]
+    public async Task SettledWindowsNeverCrowdOutOneThatOwesAnUpdate()
+    {
+        await using SignalFixture fixture = await OpenWindowAsync(null);
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+        await using (SignalTestContext context = fixture.CreateDbContext())
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                SecurityAlertMarkerRecord settled = Marker(
+                    "settled-" + (1_000 + i),
+                    now + TimeSpan.TicksPerHour
+                );
+                settled.AlertId = Guid.NewGuid();
+                settled.DeliveredCount = settled.Count;
+                context.Add(settled);
+            }
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(1, await fixture.Store.CloseWindowsAsync(default));
+        Assert.Equal(2, (await fixture.AlertsAsync()).Count);
+    }
+
+    // A retry can park the first alert's row at the window end or at the
+    // marker's expiry; both are still found as the basis of the update.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFirstAlertParkedAtTheWindowEdgesIsStillTheBasis(
+        bool atExpiry
+    )
+    {
+        await using SignalFixture fixture = await OpenWindowAsync(null);
+        SecurityAlertMarkerRecord marker = Assert.Single(
+            await fixture.MarkersAsync(),
+            item => item.AlertId is not null
+        );
+        long due = atExpiry ? marker.ExpiresBucket : marker.WindowEndBucket;
+        await using (SignalTestContext context = fixture.CreateDbContext())
+        {
+            await context
+                .Set<SecurityAlertDeliveryRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.DueUtcTicks, due)
+                );
+        }
+
+        Assert.Equal(1, await fixture.Store.CloseWindowsAsync(default));
+        Assert.Equal(2, (await fixture.AlertsAsync()).Count);
+    }
+
+    [Fact]
+    public async Task OnlyABatchWithAnUnencodableSignalCountsADrop()
+    {
+        var drops = new ConcurrentQueue<long>();
+        using var listener = new System.Diagnostics.Metrics.MeterListener();
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (instrument.Name == "tasselli.detection.signals_dropped")
+            {
+                meter.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, value, tags, _) =>
+            {
+                foreach (KeyValuePair<string, object?> tag in tags)
+                {
+                    if (tag is { Key: "reason", Value: "unencodable" })
+                    {
+                        drops.Enqueue(value);
+                    }
+                }
+            }
+        );
+        listener.Start();
+        await using var fixture = new SignalFixture();
+
+        await fixture.Store.WriteAsync(
+            [fixture.Signal(source: "ip:198.51.100.7")],
+            default
+        );
+        Assert.Empty(drops);
+        await fixture.Store.WriteAsync(
+            [
+                fixture.Signal(severity: (SecuritySeverity)99),
+                fixture.Signal(source: "ip:198.51.100.8"),
+            ],
+            default
+        );
+
+        Assert.Contains(1L, drops);
+        Assert.DoesNotContain(0L, drops);
+        Assert.Equal(2, (await fixture.SignalRowsAsync()).Count);
+    }
+
+    [Fact]
+    public async Task RetentionPurgesRowsWhoseLimitIsExactlyNow()
+    {
+        await using var fixture = new SignalFixture();
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+        long unfinished =
+            now - (fixture.Options.MaxDeliveryAge + AlertKeys.Window).Ticks;
+        await using (SignalTestContext context = fixture.CreateDbContext())
+        {
+            context.Add(Signal(expires: now));
+            context.Add(Signal(expires: now + 1));
+            context.Add(Marker("edge", now));
+            context.Add(Marker("next", now + 1));
+            context.Add(Delivery(AlertDeliveryState.Pending, unfinished));
+            context.Add(Delivery(AlertDeliveryState.Pending, unfinished + 1));
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(3, await fixture.Retention.PurgeOnceAsync());
+
+        Assert.Equal(
+            now + 1,
+            Assert.Single(await fixture.SignalRowsAsync()).ExpiresBucket
+        );
+        Assert.StartsWith(
+            "next",
+            Assert.Single(await fixture.MarkersAsync()).Key,
+            StringComparison.Ordinal
+        );
+        Assert.Equal(
+            unfinished + 1,
+            Assert.Single(await fixture.DeliveryRowsAsync()).CreatedBucket
+        );
+    }
+
+    [Fact]
+    public async Task RetentionStopsReadingAfterAShortBatch()
+    {
+        var reads = new SignalReadCounter();
+        await using var fixture = new SignalFixture(customize: builder =>
+            builder.AddInterceptors(reads)
+        );
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+        await using (SignalTestContext context = fixture.CreateDbContext())
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                context.Add(Signal(expires: now - 1 - i));
+            }
+            await context.SaveChangesAsync();
+        }
+        using var retentionService =
+            new SignalRetentionService<SignalTestContext>(
+                fixture,
+                Microsoft.Extensions.Options.Options.Create(fixture.Options),
+                fixture.Clock,
+                NullLogger<SignalRetentionService<SignalTestContext>>.Instance
+            )
+            {
+                BatchSize = 2,
+            };
+        int before = reads.Reads;
+
+        Assert.Equal(5, await retentionService.PurgeOnceAsync());
+
+        // Batches of 2, 2 and 1: the short one ends the purge.
+        Assert.Equal(3, reads.Reads - before);
+    }
+
+    [Fact]
+    public async Task StaleDrillRowsGoOnceTheirBucketIsBeforeTheCutoff()
+    {
+        await using var fixture = new SignalFixture();
+        var run = Guid.NewGuid();
+        await fixture.WriteAsync(
+            fixture.Signal(
+                source: "ip:198.51.100.7",
+                placement: "t1",
+                drill: true,
+                run: run
+            )
+        );
+        var store = new EfDrillStore<SignalTestContext>(
+            fixture,
+            fixture.Crypto,
+            fixture.AlertCodec
+        );
+        long signal = Assert.Single(await fixture.SignalRowsAsync()).HourBucket;
+        SecurityAlertDeliveryRecord delivery = Assert.Single(
+            await fixture.DeliveryRowsAsync()
+        );
+        Assert.Equal(run, delivery.DrillRunId);
+        long[] markers =
+        [
+            .. (await fixture.MarkersAsync())
+                .Where(marker => marker.DrillRunId == run)
+                .Select(marker => marker.WindowEndBucket),
+        ];
+        Assert.NotEmpty(markers);
+        long[] cutoffs =
+        [
+            .. markers
+                .Append(signal)
+                .Append(delivery.CreatedBucket)
+                .Distinct()
+                .Order(),
+        ];
+
+        // A row stays while the cutoff is its own bucket.
+        foreach (long cutoff in cutoffs)
+        {
+            var at = new DateTimeOffset(cutoff, TimeSpan.Zero);
+            Assert.Equal(cutoff, fixture.Crypto.Bucket(at));
+            await store.DeleteStaleAsync(at, default);
+            Assert.Equal(
+                signal >= cutoff ? 1 : 0,
+                (await fixture.SignalRowsAsync()).Count
+            );
+            Assert.Equal(
+                delivery.CreatedBucket >= cutoff ? 1 : 0,
+                (await fixture.DeliveryRowsAsync()).Count
+            );
+            Assert.Equal(
+                markers.Count(bucket => bucket >= cutoff),
+                (await fixture.MarkersAsync()).Count(marker =>
+                    marker.DrillRunId == run
+                )
+            );
+        }
+    }
+
     // Two signals of one alert, with the clock past the window's close.
     private static async Task<SignalFixture> OpenWindowAsync(
         TransactionHook? hook
@@ -1010,6 +1266,40 @@ public sealed class SignalStoreTests
                 Interlocked.Increment(ref _deletes);
             }
             return base.NonQueryExecutedAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+    }
+
+    // Counts the reads of security_signals.
+    private sealed class SignalReadCounter : DbCommandInterceptor
+    {
+        private int _reads;
+
+        public int Reads => Volatile.Read(ref _reads);
+
+        public override ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (
+                command.CommandText.Contains(
+                    "\"security_signals\"",
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                Interlocked.Increment(ref _reads);
+            }
+            return base.ReaderExecutingAsync(
                 command,
                 eventData,
                 result,

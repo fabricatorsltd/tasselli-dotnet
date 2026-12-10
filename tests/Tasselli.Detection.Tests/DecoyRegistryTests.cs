@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Diagnostics.Metrics;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Detection;
@@ -760,6 +762,58 @@ public sealed class DecoyRegistryTests
     }
 
     [Fact]
+    public async Task EnsureShardsGivesUpAfterFiveFailedInserts()
+    {
+        using var database = new FailingSavesDatabase();
+        using var cipher = new DecoyRegistryCipher(
+            DetectionTestTime.Key(40),
+            []
+        );
+        var store = new EfDecoyRegistryStore<RegistryContext>(
+            database,
+            cipher,
+            DetectionTestTime.Clock()
+        );
+
+        await Assert.ThrowsAsync<DbUpdateException>(() =>
+            store.EnsureShardsAsync(default)
+        );
+
+        Assert.Equal(5, database.Saves);
+    }
+
+    [Fact]
+    public async Task VersionsIgnoreARowOutsideTheSixtyFourShards()
+    {
+        await using var fixture = new RegistryFixture();
+        EfDecoyRegistryStore<RegistryContext> store = fixture.Store();
+        await store.EnsureShardsAsync(default);
+        await using (RegistryContext context = fixture.CreateDbContext())
+        {
+            DecoyRegistryShardRecord first = await context
+                .Set<DecoyRegistryShardRecord>()
+                .AsNoTracking()
+                .SingleAsync(row => row.ShardId == 0);
+            context.Add(
+                new DecoyRegistryShardRecord
+                {
+                    ShardId = 64,
+                    KeyId = first.KeyId,
+                    Ciphertext = first.Ciphertext,
+                    Version = 9,
+                    UpdatedUtcTicks = first.UpdatedUtcTicks,
+                }
+            );
+            await context.SaveChangesAsync();
+        }
+
+        ImmutableArray<long> versions = await store.ReadVersionsAsync(default);
+
+        Assert.Equal(64, versions.Length);
+        Assert.All(versions, version => Assert.Equal(0, version));
+    }
+
+    [Fact]
     public async Task StartFailsWithoutAnyConfiguredAuthority()
     {
         await using var fixture = new RegistryFixture();
@@ -998,6 +1052,46 @@ public sealed class DecoyRegistryTests
     {
         public RegistryContext CreateDbContext() =>
             throw new InvalidOperationException("No database.");
+    }
+
+    // An empty in-memory registry whose every save fails, counted.
+    private sealed class FailingSavesDatabase
+        : SaveChangesInterceptor,
+            IDbContextFactory<RegistryContext>,
+            IDisposable
+    {
+        private readonly SqliteConnection _connection = new(
+            "Data Source=:memory:"
+        );
+        private readonly DbContextOptions<RegistryContext> _options;
+        private int _saves;
+
+        public FailingSavesDatabase()
+        {
+            _connection.Open();
+            _options = new DbContextOptionsBuilder<RegistryContext>()
+                .UseSqlite(_connection)
+                .AddInterceptors(this)
+                .Options;
+            using RegistryContext context = CreateDbContext();
+            context.Database.EnsureCreated();
+        }
+
+        public int Saves => Volatile.Read(ref _saves);
+
+        public RegistryContext CreateDbContext() => new(_options);
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Interlocked.Increment(ref _saves);
+            throw new DbUpdateException("Simulated insert race.");
+        }
+
+        public void Dispose() => _connection.Dispose();
     }
 
     // A store whose version list and shard rows the test rewrites, and
