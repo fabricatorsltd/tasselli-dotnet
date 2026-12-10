@@ -227,6 +227,30 @@ public sealed class OidcTasselliReauthenticationTests
         );
     }
 
+    [Theory]
+    [InlineData("issuer")]
+    [InlineData("subject")]
+    public async Task ALinkWithABlankIssuerOrSubjectIsRefusedAtBegin(
+        string blank
+    )
+    {
+        await using Harness h = await Harness.StartAsync();
+        Browser browser = await h.SignedInAsync();
+        if (blank == "issuer")
+        {
+            h.Links.Issuer = () => "";
+        }
+        else
+        {
+            h.Links.ExternalSubject = "";
+        }
+        await ErrorAsync(
+            await h.BeginResponseAsync(browser),
+            HttpStatusCode.Forbidden,
+            "Authentication.ReauthenticationUnavailable"
+        );
+    }
+
     [Fact]
     public async Task AProviderWithoutReauthenticationIsRefusedAtBegin()
     {
@@ -288,6 +312,38 @@ public sealed class OidcTasselliReauthenticationTests
                 .GetProperty("assurance")
                 .GetString()
         );
+    }
+
+    [Fact]
+    public async Task AProofExactlyStepUpMaximumAgeOldStillRaises()
+    {
+        await using Harness h = await Harness.StartAsync(
+            stepUpMaximumAge: TimeSpan.FromMinutes(1)
+        );
+        // The proof keeps the provider's auth_time, in whole seconds.
+        h.Oidc.Clock.Now = DateTimeOffset.FromUnixTimeSeconds(
+            h.Oidc.Clock.Now.ToUnixTimeSeconds()
+        );
+        Browser browser = await h.SignedInAsync();
+        (await h.ReauthenticateAsync(browser)).Dispose();
+        JsonElement proof = await LoginHost.ValueAsync(
+            await browser.PostAsync(
+                Identity + "/reauthentication/external/complete",
+                new { }
+            )
+        );
+        JsonElement totp = await h.BeginTotpAsync(
+            browser,
+            proof.GetProperty("proof").GetString()
+        );
+        h.Oidc.Clock.Now += TimeSpan.FromMinutes(1);
+
+        JsonElement enrolled = await LoginHost.ValueAsync(
+            await h.CompleteTotpAsync(browser, totp, null)
+        );
+
+        Assert.False(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
+        Assert.True(enrolled.TryGetProperty("session", out _));
     }
 
     [Fact]
@@ -1033,6 +1089,26 @@ public sealed class OidcTasselliReauthenticationTests
         Assert.Equal("primary", proof.GetProperty("assurance").GetString());
     }
 
+    // The callback rechecks the stored binding: one that asks for a fresher
+    // proof than StepUpMaximumAge still completes.
+    [Fact]
+    public async Task ABindingNarrowerThanStepUpMaximumAgeCompletes()
+    {
+        await using Harness h = await Harness.StartAsync(
+            services: services =>
+                services.AddSingleton<IOidcLoginIntentStore>(
+                    new NarrowingIntentStore(TimeSpan.FromMinutes(5))
+                )
+        );
+        Browser browser = await h.SignedInAsync();
+
+        using HttpResponseMessage callback = await h.ReauthenticateAsync(
+            browser
+        );
+
+        Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
+    }
+
     [Fact]
     public async Task TheAuthorityRejectsAContextWithoutASubject()
     {
@@ -1598,6 +1674,46 @@ public sealed class OidcTasselliReauthenticationTests
                         ? new(Issuer(), ExternalSubject)
                         : null
                 );
+    }
+
+    private sealed class NarrowingIntentStore(TimeSpan age)
+        : IOidcLoginIntentStore
+    {
+        private readonly OidcMemoryStore _inner = new();
+
+        public Task CreateAsync(
+            OidcLoginIntent intent,
+            CancellationToken cancellationToken
+        ) => _inner.CreateAsync(intent, cancellationToken);
+
+        public async Task<OidcLoginIntent?> TryConsumeAsync(
+            string intentId,
+            string providerId,
+            string browserBindingHash,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        )
+        {
+            OidcLoginIntent? intent = await _inner.TryConsumeAsync(
+                intentId,
+                providerId,
+                browserBindingHash,
+                now,
+                cancellationToken
+            );
+            return intent?.Context.Reauthentication is { } binding
+                ? intent with
+                {
+                    Context = intent.Context with
+                    {
+                        Reauthentication = binding with
+                        {
+                            MaximumAuthenticationAge = age,
+                        },
+                    },
+                }
+                : intent;
+        }
     }
 
     // A links port from before FindLinkAsync.

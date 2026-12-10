@@ -1244,6 +1244,56 @@ public sealed class SubjectErasureTests
         Assert.Equal(0, await h.ChallengesOfAsync(h.A));
     }
 
+    // An access context row is keyed by an account key of at most 64
+    // characters; a longer actor key owns none.
+    [Fact]
+    public async Task AnActorKeyOfSixtyFourCharactersHasItsAccessContextErased()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        string longest = new('k', 64);
+        string longer = new('k', 65);
+        long now = h.F.Clock.GetUtcNow().UtcTicks;
+        await using (ErasureContext context = h.F.CreateDbContext())
+        {
+            foreach (string owner in new[] { longest, longer })
+            {
+                context.Add(
+                    new AuthenticationAccessContextRecord
+                    {
+                        AuditId = Guid.NewGuid(),
+                        AccountKey = owner,
+                        OccurredUtcTicks = now,
+                        ProtectedContext = "context",
+                        Commitment = new string('0', 64),
+                        ExpiresUtcTicks = now + TimeSpan.FromDays(1).Ticks,
+                    }
+                );
+            }
+            await context.SaveChangesAsync();
+        }
+
+        await h.Eraser()
+            .EraseAsync(
+                new(h.A, "staff-1") { ActorKeys = [longest, longer] },
+                default
+            );
+
+        await using ErasureContext after = h.F.CreateDbContext();
+        Assert.Equal(
+            longer,
+            Assert.Single(
+                await after
+                    .Set<AuthenticationAccessContextRecord>()
+                    .Where(row =>
+                        row.AccountKey == longest || row.AccountKey == longer
+                    )
+                    .Select(row => row.AccountKey)
+                    .ToArrayAsync()
+            )
+        );
+    }
+
     // A resolver answer that names no valid subject owns no account, so
     // the login belongs to someone else and keeps its limits.
     [Fact]

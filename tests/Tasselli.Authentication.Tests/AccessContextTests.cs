@@ -205,6 +205,79 @@ public sealed class AccessContextTests
     }
 
     [Fact]
+    public async Task AContextEndingNowIsHiddenAndPrunedInBatchesOfOneToAThousand()
+    {
+        await using AccessContextFixture f = await StartedAsync();
+        using (f.BeginRequest(Address, Agent))
+        {
+            await f.FailAsync(f.Subject);
+            await f.FailAsync(f.Subject);
+        }
+        long end = (await f.ContextRowsAsync()).Max(row => row.ExpiresUtcTicks);
+        f.Clock.Advance(
+            TimeSpan.FromTicks(end - f.Clock.GetUtcNow().UtcTicks - 1)
+        );
+        IReadOnlyList<AccessHistoryItem> before = await f.HistoryAsync();
+
+        f.Clock.Advance(TimeSpan.FromTicks(1));
+
+        Assert.Equal(2, before.Count);
+        Assert.All(before, item => Assert.NotNull(item.Client));
+        Assert.All(await f.HistoryAsync(), item => Assert.Null(item.Client));
+        Assert.Equal(
+            1,
+            await f.Store.PruneAccessContextAsync(f.Clock.GetUtcNow(), 1, default)
+        );
+        Assert.Equal(
+            1,
+            await f.Store.PruneAccessContextAsync(
+                f.Clock.GetUtcNow(),
+                1000,
+                default
+            )
+        );
+        Assert.Empty(await f.ContextRowsAsync());
+    }
+
+    // The field limits keep a real payload far below the column; a
+    // protector of another output size reaches it.
+    [Theory]
+    [InlineData(8192, 1)]
+    [InlineData(8193, 0)]
+    public async Task AProtectedContextOfExactlyTheColumnIsKept(
+        int length,
+        int rows
+    )
+    {
+        await using AccessContextFixture f = await StartedAsync();
+        var store = new EfStrongAuthenticationStore<AccessContextContext>(
+            f.Factory,
+            new SizedProtector(length),
+            new AccessContextAccessor(),
+            Options.Create(f.Options),
+            [],
+            f.Clock
+        );
+
+        using (f.BeginRequest(Address, Agent))
+        {
+            await store.RecordLoginFailureAsync(
+                f.Subject.Authority,
+                f.Subject,
+                "Authentication.EmailLinkRejected",
+                f.Clock.GetUtcNow(),
+                default
+            );
+        }
+
+        Assert.Equal(
+            1,
+            await f.AuditCountAsync("Authentication.EmailLinkRejected")
+        );
+        Assert.Equal(rows, (await f.ContextRowsAsync()).Count);
+    }
+
+    [Fact]
     public async Task AContextRowWhoseCommitmentDisagreesIsRefused()
     {
         await using AccessContextFixture f = await StartedAsync();
@@ -1084,6 +1157,16 @@ public sealed class AccessContextTests
             }
             Events.Add(accessEvent);
         }
+    }
+
+    private sealed class SizedProtector(int length)
+        : IAuthenticationStateProtector
+    {
+        public string Protect(string purpose, string plaintext) =>
+            new('p', length);
+
+        public string Unprotect(string purpose, string protectedValue) =>
+            throw new NotSupportedException();
     }
 }
 

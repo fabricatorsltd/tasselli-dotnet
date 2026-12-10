@@ -133,7 +133,10 @@ public sealed class OidcBridgeGuardTests
             32_768
         );
 
-        Assert.Equal(32_768, response.RequestMessage!.Content!.Headers.ContentLength);
+        Assert.Equal(
+            32_768,
+            response.RequestMessage!.Content!.Headers.ContentLength
+        );
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Single(f.Completion.Logins);
     }
@@ -357,6 +360,34 @@ public sealed class OidcBridgeGuardTests
         Assert.Equal(Rejected, await CodeAsync(response));
         Assert.Equal("Invalid OIDC client credential.", f.Failure);
         Assert.Equal(0, f.TokenRequests);
+        Assert.Empty(f.Completion.Logins);
+    }
+
+    [Fact]
+    public async Task AClientSecretOfTheMaximumLengthReachesTheTokenEndpoint()
+    {
+        string secret = new('s', 16_384);
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            services: (fixture, services) =>
+            {
+                services.AddSingleton<IOidcLoginCompletion>(fixture.Completion);
+                services.AddSingleton<IOidcClientSecretSource>(
+                    new FixedSecretSource(secret)
+                );
+            }
+        );
+        OidcBrowserStart start = await f.BeginAsync();
+        OidcCallback callback = await f.AuthorizeAsync(start);
+
+        using HttpResponseMessage response = await f.CallbackAsync(
+            start,
+            callback
+        );
+
+        // The fixture issuer takes only its own canary secret.
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(1, f.TokenRequests);
+        Assert.Equal(secret, f.LastSecret);
         Assert.Empty(f.Completion.Logins);
     }
 
@@ -681,6 +712,324 @@ public sealed class OidcBridgeGuardTests
         Assert.Equal(2048, longest.AbsoluteUri.Length);
         Assert.True(OidcBffOptions.ValidOrigins(primary, [longest]));
         Assert.False(OidcBffOptions.ValidOrigins(primary, [LongOrigin(56)]));
+    }
+
+    [Fact]
+    public void ProviderBoundsAreInclusive()
+    {
+        ImmutableArray<string> sixtyFour =
+        [
+            "openid",
+            .. Enumerable.Range(0, 63).Select(i => "s" + i),
+        ];
+        ImmutableArray<string> fullSum =
+        [
+            "openid",
+            .. Enumerable
+                .Range(0, 32)
+                .Select(i =>
+                    i.ToString("D2", CultureInfo.InvariantCulture)
+                    + new string('x', i < 26 ? 253 : 252)
+                ),
+        ];
+        ImmutableArray<OidcNativeClient> clients =
+        [
+            .. Enumerable
+                .Range(0, 33)
+                .Select(i => new OidcNativeClient(
+                    "c" + i.ToString(CultureInfo.InvariantCulture),
+                    ["native-client"]
+                )),
+        ];
+        OidcProvider valid = Provider("first");
+
+        Assert.Equal(
+            8192,
+            fullSum.Sum(scope => scope.Length) + fullSum.Length - 1
+        );
+        foreach (
+            OidcProvider accepted in new[]
+            {
+                valid with
+                {
+                    Id = new string('a', 64),
+                },
+                valid with
+                {
+                    Id = "az09-",
+                },
+                valid with
+                {
+                    ClientId = new string('c', 256),
+                },
+                valid with
+                {
+                    Scopes = sixtyFour,
+                },
+                valid with
+                {
+                    Scopes = ["openid", new string('s', 256)],
+                },
+                valid with
+                {
+                    Scopes = ["openid", "!#[]~"],
+                },
+                valid with
+                {
+                    Scopes = fullSum,
+                },
+                valid with
+                {
+                    NativeClients = clients.RemoveAt(32),
+                },
+            }
+        )
+        {
+            accepted.Validate();
+        }
+        foreach (
+            OidcProvider refused in new[]
+            {
+                valid with
+                {
+                    Id = new string('a', 65),
+                },
+                valid with
+                {
+                    Id = "a_",
+                },
+                valid with
+                {
+                    ClientId = new string('c', 257),
+                },
+                valid with
+                {
+                    Scopes = sixtyFour.Add("s63"),
+                },
+                valid with
+                {
+                    Scopes = ["openid", new string('s', 257)],
+                },
+                valid with
+                {
+                    Scopes = ["openid", "\\"],
+                },
+                valid with
+                {
+                    Scopes = fullSum.SetItem(32, fullSum[32] + "x"),
+                },
+                valid with
+                {
+                    NativeClients = clients,
+                },
+            }
+        )
+        {
+            Assert.Equal(
+                "Invalid OIDC provider configuration.",
+                Assert.Throws<ArgumentException>(refused.Validate).Message
+            );
+        }
+    }
+
+    [Fact]
+    public void NativeClientBoundsAreInclusive()
+    {
+        ImmutableArray<string> audiences =
+        [
+            .. Enumerable
+                .Range(0, 33)
+                .Select(i => "a" + i.ToString(CultureInfo.InvariantCulture)),
+        ];
+
+        foreach (
+            OidcNativeClient accepted in new OidcNativeClient[]
+            {
+                new(new string('m', 256), ["native-client"]),
+                new("mobile", [new string('n', 256)]),
+                new("mobile", audiences.RemoveAt(32)),
+            }
+        )
+        {
+            accepted.Validate();
+        }
+        foreach (
+            OidcNativeClient refused in new OidcNativeClient[]
+            {
+                new(new string('m', 257), ["native-client"]),
+                new("mobile", [new string('n', 257)]),
+                new("mobile", audiences),
+            }
+        )
+        {
+            Assert.Equal(
+                "Invalid native OIDC client profile.",
+                Assert.Throws<ArgumentException>(refused.Validate).Message
+            );
+        }
+    }
+
+    [Fact]
+    public void RegistrationAcceptsThirtyTwoProviders()
+    {
+        OidcProvider[] providers =
+        [
+            .. Enumerable
+                .Range(0, 32)
+                .Select(index =>
+                    Provider("p" + index.ToString(CultureInfo.InvariantCulture))
+                ),
+        ];
+
+        Assert.NotNull(new ServiceCollection().AddTasselliOidc(providers));
+    }
+
+    [Fact]
+    public async Task ACallbackCodeOfTheMaximumLengthReachesTheTokenEndpoint()
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync();
+        OidcBrowserStart start = await f.BeginAsync();
+        OidcCallback callback = await f.AuthorizeAsync(start);
+
+        using HttpResponseMessage response = await f.CallbackAsync(
+            start,
+            callback with
+            {
+                Code = callback.Code.PadRight(4096, 'c'),
+            }
+        );
+
+        // The issuer knows no such code; the message hook let it through.
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(1, f.TokenRequests);
+        Assert.Empty(f.Completion.Logins);
+    }
+
+    // The handler clears a state it decrypts before the message hook, so
+    // the hook bounds only one that does not decrypt.
+    [Theory]
+    [InlineData(16, false)]
+    [InlineData(16_384, false)]
+    [InlineData(16_385, true)]
+    public async Task OnlyAnUndecryptedStateAboveTheLimitFailsTheMessageHook(
+        int length,
+        bool hook
+    )
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync();
+        OidcBrowserStart start = await f.BeginAsync();
+        OidcCallback callback = await f.AuthorizeAsync(start);
+
+        using HttpResponseMessage response = await f.CallbackAsync(
+            start,
+            callback with
+            {
+                State = new string('s', length),
+            }
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.NotNull(f.Failure);
+        Assert.Equal(hook, f.Failure == Rejected);
+        Assert.Equal(0, f.TokenRequests);
+    }
+
+    [Theory]
+    [InlineData(32_768, true)]
+    [InlineData(32_769, false)]
+    public async Task NativeBeginReadsABodyOfExactlyTheLimit(
+        int length,
+        bool accepted
+    )
+    {
+        RecordingIntentStore store = new();
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            intentStore: store
+        );
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            "/native/start"
+        )
+        {
+            Content = new StringContent(
+                "{}".PadRight(length),
+                Encoding.UTF8,
+                "application/json"
+            ),
+        };
+
+        using HttpResponseMessage response = await f.Browser.SendAsync(request);
+
+        Assert.Equal(
+            length,
+            response.RequestMessage!.Content!.Headers.ContentLength
+        );
+        Assert.Equal(
+            accepted ? HttpStatusCode.OK : HttpStatusCode.Unauthorized,
+            response.StatusCode
+        );
+        Assert.Equal(accepted ? 1 : 0, store.Created);
+    }
+
+    [Fact]
+    public async Task ANativeExchangeAfterTheBeginInstantCompletes()
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync();
+        OidcNativeChallenge challenge = await f.BeginNativeAsync();
+        string token = f.NativeToken(challenge);
+        f.Clock.Now = f.Clock.Now.AddSeconds(1);
+
+        using HttpResponseMessage response = await f.ExchangeNativeAsync(
+            challenge,
+            token
+        );
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Single(f.Completion.Logins);
+    }
+
+    // A minute after the begin, the store hands back an intent that ends
+    // now, or one that ends a minute later.
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    public async Task NativeCompletionRefusesAnIntentEndingNow(
+        int minutes,
+        bool accepted
+    )
+    {
+        RecordingIntentStore store = new()
+        {
+            Alter = intent =>
+                intent with
+                {
+                    ExpiresAt = intent.CreatedAt.AddMinutes(minutes),
+                },
+        };
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            intentStore: store
+        );
+        OidcNativeChallenge challenge = await f.BeginNativeAsync();
+        string token = f.NativeToken(challenge);
+        f.Clock.Now = f.Clock.Now.AddMinutes(1);
+
+        using HttpResponseMessage response = await f.ExchangeNativeAsync(
+            challenge,
+            token
+        );
+
+        Assert.Equal(1, store.Lookups);
+        if (accepted)
+        {
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            Assert.Single(f.Completion.Logins);
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Equal(Rejected, await CodeAsync(response));
+            Assert.Empty(f.Completion.Logins);
+        }
     }
 
     private static Uri LongOrigin(int lastLabel) =>

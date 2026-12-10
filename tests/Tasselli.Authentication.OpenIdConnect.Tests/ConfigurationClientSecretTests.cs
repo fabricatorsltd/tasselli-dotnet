@@ -164,6 +164,13 @@ public sealed class ConfigurationClientSecretTests
         );
     }
 
+    [Fact]
+    public void ASecretOfTheMaximumLengthIsValid()
+    {
+        Assert.True(ClientSecretRegistration.Valid(new string('s', 16_384)));
+        Assert.False(ClientSecretRegistration.Valid(new string('s', 16_385)));
+    }
+
     private static ServiceProvider Services(
         Dictionary<string, string?> values,
         Action<IServiceCollection, IConfiguration> register

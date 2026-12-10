@@ -493,6 +493,79 @@ public sealed class OidcReauthenticationTests
         );
     }
 
+    [Theory]
+    // A fresh login exactly the skew before the begin.
+    [InlineData(0, 120, 0, -30)]
+    // That login exactly the binding's age old at the callback.
+    [InlineData(0, 120, 90, -120)]
+    // A recent session exactly the provider's age old.
+    [InlineData(5, 600, 0, -300)]
+    // A recent session exactly the binding's age old.
+    [InlineData(10, 300, 0, -300)]
+    // An auth_time exactly the skew ahead.
+    [InlineData(0, 120, 0, 30)]
+    public async Task AnAuthTimeOnEveryBoundCompletes(
+        int providerMinutes,
+        int bindingSeconds,
+        int callbackAfterSeconds,
+        int authTimeSeconds
+    )
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            reauthentication: true,
+            provider: providerMinutes > 0
+                ? Recent(TimeSpan.FromMinutes(providerMinutes))
+                : null
+        );
+        Configure(f, TimeSpan.FromSeconds(bindingSeconds));
+        // auth_time has whole seconds.
+        f.Clock.Now = DateTimeOffset.FromUnixTimeSeconds(
+            f.Clock.Now.ToUnixTimeSeconds()
+        );
+        OidcBrowserStart start = await f.BeginAsync();
+        OidcCallback callback = await f.AuthorizeAsync(start);
+        f.Clock.Now = f.Clock.Now.AddSeconds(callbackAfterSeconds);
+        f.AuthTimeOffset = TimeSpan.FromSeconds(authTimeSeconds);
+
+        using HttpResponseMessage response = await f.CallbackAsync(
+            start,
+            callback
+        );
+
+        Assert.True(response.StatusCode == HttpStatusCode.Redirect, f.Failure);
+        ValidatedOidcReauthentication proof = Assert.Single(
+            f.Reauthentication.Verifications
+        );
+        Assert.Equal(
+            authTimeSeconds > 0
+                ? f.Clock.Now
+                : f.Clock.Now.AddSeconds(authTimeSeconds),
+            proof.AuthenticatedAt
+        );
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(86_400, true)]
+    [InlineData(86_401, false)]
+    public async Task TheBindingAgeIsAboveZeroAndAtMostADay(
+        int maximumSeconds,
+        bool accepted
+    )
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            reauthentication: true
+        );
+        Configure(f, TimeSpan.FromSeconds(maximumSeconds));
+
+        using HttpResponseMessage response = await f.RequestStartAsync();
+
+        Assert.Equal(
+            accepted ? HttpStatusCode.Redirect : HttpStatusCode.Forbidden,
+            response.StatusCode
+        );
+    }
+
     private static OidcProvider Provider() =>
         new(
             "google",

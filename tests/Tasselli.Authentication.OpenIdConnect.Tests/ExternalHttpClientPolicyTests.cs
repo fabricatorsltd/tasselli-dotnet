@@ -122,6 +122,166 @@ public sealed class ExternalHttpClientPolicyTests
         AssertRejected(error);
     }
 
+    [Theory]
+    [InlineData("172.31.255.255", false)]
+    [InlineData("172.32.0.1", true)]
+    [InlineData("100.127.255.255", false)]
+    [InlineData("100.128.0.1", true)]
+    [InlineData("1fff::1", false)]
+    [InlineData("2001:4860:4860::8888", true)]
+    [InlineData("3f00::1", true)]
+    [InlineData("4000::1", false)]
+    public void PrivateAndGlobalRangesEndAtTheirExactBounds(
+        string address,
+        bool expected
+    ) =>
+        Assert.Equal(
+            expected,
+            ExternalHttpClientFactory.IsPublicAddress(IPAddress.Parse(address))
+        );
+
+    [Fact]
+    public void PolicyListsAndUrisAreBoundedInclusively()
+    {
+        var origin = new Uri("https://api.example.test");
+        Uri[] origins =
+        [
+            .. Enumerable
+                .Range(0, 33)
+                .Select(i => new Uri("https://s" + i + ".example.test")),
+        ];
+        Uri[] endpoints =
+        [
+            .. Enumerable
+                .Range(0, 65)
+                .Select(i => new Uri(origin, "e" + i)),
+        ];
+        var longest = new Uri(
+            "https://api.example.test/" + new string('p', 2023)
+        );
+        using var handler = new InspectHandler(_ =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK))
+        );
+        HttpClient Create(ExternalHttpClientPolicy policy) =>
+            ExternalHttpClientFactory.Create(policy, handler);
+
+        Assert.Equal(2048, longest.OriginalString.Length);
+        foreach (
+            ExternalHttpClientPolicy accepted in new[]
+            {
+                new ExternalHttpClientPolicy { AllowedOrigins = [.. origins[..32]] },
+                new ExternalHttpClientPolicy
+                {
+                    AllowedOrigins = [origin],
+                    PinnedEndpoints = [.. endpoints[..64]],
+                },
+                new ExternalHttpClientPolicy
+                {
+                    AllowedOrigins = [origin],
+                    PinnedEndpoints = [longest],
+                },
+            }
+        )
+        {
+            Create(accepted).Dispose();
+        }
+        foreach (
+            ExternalHttpClientPolicy refused in new[]
+            {
+                new ExternalHttpClientPolicy { AllowedOrigins = [.. origins] },
+                new ExternalHttpClientPolicy
+                {
+                    AllowedOrigins = [origin],
+                    PinnedEndpoints = [.. endpoints],
+                },
+                new ExternalHttpClientPolicy
+                {
+                    AllowedOrigins = [origin],
+                    PinnedEndpoints = [new Uri(longest.OriginalString + "p")],
+                },
+            }
+        )
+        {
+            Assert.Equal(
+                "Invalid external HTTP client policy.",
+                Assert.Throws<ArgumentException>(() => Create(refused)).Message
+            );
+        }
+    }
+
+    [Fact]
+    public async Task AnHttp2RequestIsSent()
+    {
+        int requests = 0;
+        using var handler = new InspectHandler(_ =>
+        {
+            requests++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        });
+        using HttpClient client = ExternalHttpClientFactory.Create(
+            new ExternalHttpClientPolicy
+            {
+                AllowedOrigins = [new Uri("https://api.example.test")],
+            },
+            handler
+        );
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            "https://api.example.test/self"
+        )
+        {
+            Version = HttpVersion.Version20,
+            VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+        };
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(1, requests);
+    }
+
+    [Theory]
+    [InlineData(299, false)]
+    [InlineData(300, true)]
+    [InlineData(399, true)]
+    [InlineData(400, false)]
+    public async Task OnlyARedirectStatusIsRefused(int status, bool refused)
+    {
+        using var handler = new InspectHandler(_ =>
+            Task.FromResult(new HttpResponseMessage((HttpStatusCode)status))
+        );
+        using HttpClient client = ExternalHttpClientFactory.Create(
+            new ExternalHttpClientPolicy
+            {
+                AllowedOrigins = [new Uri("https://api.example.test")],
+            },
+            handler
+        );
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            "https://api.example.test/self"
+        );
+
+        if (refused)
+        {
+            Assert.Equal(
+                Rejected,
+                (
+                    await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                        client.SendAsync(request)
+                    )
+                ).Message
+            );
+        }
+        else
+        {
+            using HttpResponseMessage response = await client.SendAsync(
+                request
+            );
+            Assert.Equal(status, (int)response.StatusCode);
+        }
+    }
+
     private static void AssertRejected(HttpRequestException error) =>
         Assert.True(
             error.InnerException

@@ -324,6 +324,42 @@ public sealed class OidcTests
     }
 
     [Fact]
+    public void AppleClientSecretBoundsAreInclusive()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        string Create(string teamId, TimeSpan lifetime) =>
+            AppleClientSecret.Create(
+                teamId,
+                "com.example.login",
+                "KEY1234567",
+                key,
+                now,
+                lifetime
+            );
+
+        Assert.NotEmpty(Create("TEAM123456", TimeSpan.FromMinutes(1)));
+        Assert.NotEmpty(Create("TEAM123456", TimeSpan.FromDays(1)));
+        Assert.NotEmpty(Create(new string('t', 256), TimeSpan.FromMinutes(10)));
+        foreach (
+            (string teamId, TimeSpan lifetime) in new[]
+            {
+                ("TEAM123456", TimeSpan.FromMinutes(1) - TimeSpan.FromTicks(1)),
+                ("TEAM123456", TimeSpan.FromDays(1) + TimeSpan.FromTicks(1)),
+                (new string('t', 257), TimeSpan.FromMinutes(10)),
+            }
+        )
+        {
+            Assert.Equal(
+                "Invalid Apple client credential configuration.",
+                Assert
+                    .Throws<ArgumentException>(() => Create(teamId, lifetime))
+                    .Message
+            );
+        }
+    }
+
+    [Fact]
     public async Task CrossSiteStartIsRejectedBeforeProviderIo()
     {
         await using OidcFixture fixture = await OidcFixture.StartAsync();

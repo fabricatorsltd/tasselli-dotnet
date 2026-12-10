@@ -437,6 +437,38 @@ public sealed class ExternalLoginHandlerGuardTests
         Assert.Equal(status, error.StatusCode);
     }
 
+    [Fact]
+    public async Task ProfileReaderLeavesAnAbsentOptionalFieldEmpty()
+    {
+        using var handler = new StatusJson(HttpStatusCode.OK, "{\"id\":\"1\"}");
+        using var client = new HttpClient(handler, disposeHandler: false);
+        var context = new ExternalOAuthIdentityContext(
+            new ExternalProviderDefinition(
+                new("tenant-a", "oauth"),
+                "oauth",
+                "client-tenant-a",
+                "1",
+                "oauth-client",
+                new Uri("https://api.example.test")
+            )
+            {
+                UserInfoEndpoint = new Uri("https://api.example.test/user"),
+            },
+            client,
+            "server-only-access-token"
+        );
+
+        ExternalLoginIdentity identity =
+            await new JsonOAuthIdentityReader().ReadAsync(
+                context,
+                CancellationToken.None
+            );
+
+        Assert.Equal("1", identity.Subject);
+        Assert.Null(identity.Email);
+        Assert.Null(identity.DisplayName);
+    }
+
     // An OAuth driver whose named list holds count entries.
     private static ExternalProviderDriver OAuthDriver(string list, int count)
     {
