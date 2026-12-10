@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
@@ -1464,6 +1467,466 @@ public sealed partial class AccessChainTests
         Assert.Equal(GoldenAccessHash, hash);
     }
 
+    [Fact]
+    public void ChainOptionsAcceptTheirBoundsAndRefuseTheNextValue()
+    {
+        var tick = TimeSpan.FromTicks(1);
+        foreach (
+            (Action<AccessChainOptions> configure, bool expected) in new (
+                Action<AccessChainOptions>,
+                bool
+            )[]
+            {
+                (
+                    options => options.BackfillMargin = TimeSpan.FromMinutes(1),
+                    true
+                ),
+                (
+                    options =>
+                        options.BackfillMargin = TimeSpan.FromMinutes(1) - tick,
+                    false
+                ),
+                (options => options.BackfillBatchSize = 1, true),
+                (options => options.BackfillBatchSize = 0, false),
+                (options => options.BackfillBatchSize = 5000, true),
+                (options => options.BackfillBatchSize = 5001, false),
+                (options => options.OrphanAge = TimeSpan.FromMinutes(1), true),
+                (
+                    options =>
+                        options.OrphanAge = TimeSpan.FromMinutes(1) - tick,
+                    false
+                ),
+                (
+                    options => options.OrphanWindow = options.OrphanAge + tick,
+                    true
+                ),
+                (options => options.OrphanWindow = options.OrphanAge, false),
+            }
+        )
+        {
+            var options = new AccessChainOptions();
+            configure(options);
+            Assert.Equal(expected, options.IsValid());
+        }
+    }
+
+    [Fact]
+    public async Task BackfillExcludesItsCutoffAndReadsPastFullPages()
+    {
+        await using var f = AccessChainFixture.WithContext(chain: options =>
+            options.BackfillBatchSize = 1
+        );
+        await f.InitializeAsync();
+        long cutoff = (
+            f.Clock.GetUtcNow() - f.ChainOptions.BackfillMargin
+        ).UtcTicks;
+        // Two rows at the same time fill two pages of one row each.
+        AuthenticationAuditRecord[] legacy =
+        [
+            LegacyAudit(cutoff - 1),
+            LegacyAudit(cutoff - 1),
+            LegacyAudit(cutoff),
+        ];
+        await using (AccessChainContext db = f.CreateDbContext())
+        {
+            db.AddRange(legacy);
+            await db.SaveChangesAsync();
+        }
+
+        AccessChainBackfillResult result =
+            await f.Maintenance.BackfillAccessChainAsync();
+        Assert.Equal(2, result.Chained);
+        var chained = new DateTimeOffset(cutoff - 1, TimeSpan.Zero);
+        Assert.Equal(chained, result.FromOccurred);
+        Assert.Equal(chained, result.ToOccurred);
+        await using (AccessChainContext db = f.CreateDbContext())
+        {
+            Assert.False(
+                await db.Set<AuthenticationAuditChainRecord>()
+                    .AnyAsync(row => row.AuditId == legacy[2].Id)
+            );
+        }
+
+        // A run that chains nothing records no run.
+        Assert.Equal(0, await f.BackfillAsync());
+        Assert.Equal(
+            1,
+            await f.CountAsync(
+                EfStrongAuthenticationStore<AccessChainContext>.AccessChainBackfilled
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ABackfillRowThatCannotBeChainedIsLeftToTheNextRun()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        long ticks = (f.Clock.GetUtcNow() - TimeSpan.FromHours(2)).UtcTicks;
+        await using (AccessChainContext db = f.CreateDbContext())
+        {
+            db.AddRange(LegacyAudit(ticks), LegacyAudit(ticks));
+            await db.SaveChangesAsync();
+        }
+        // The batched save and the single save of the first page are lost.
+        var maintenance = new AccessChainMaintenance<AccessChainContext>(
+            new LosingFactory(f.Path, 2),
+            f.StateProtector,
+            Microsoft.Extensions.Options.Options.Create(
+                new AccessChainOptions { BackfillBatchSize = 1 }
+            ),
+            f.Clock
+        );
+
+        Assert.Equal(1, (await maintenance.BackfillAccessChainAsync()).Chained);
+        Assert.Equal(1, await f.BackfillAsync());
+    }
+
+    [Fact]
+    public async Task InspectionsKeepDatabaseZeroAndBoundTheirKeys()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        var recorder = new EfAuditInspectionRecorder<AccessChainContext>(
+            f,
+            f.StateProtector,
+            f.Clock
+        );
+        string longest = new('o', 128);
+        await recorder.RecordAsync(
+            new AuditInspection(AuditInspection.Exported, "Records:t1", 1, 9)
+            {
+                Database = 0,
+                SubjectKey = longest,
+            },
+            default
+        );
+        await recorder.RecordAsync(
+            new AuditInspection(
+                AuditInspection.Verified,
+                "Access:default",
+                1,
+                0
+            )
+            {
+                SubjectKey = longest + "o",
+            },
+            default
+        );
+        await recorder.RecordAsync(
+            new AuditInspection(AuditInspection.Viewed, "Access:default", 1, 0)
+            {
+                SubjectKey = "",
+                OnBehalfOfKey = "",
+            },
+            default
+        );
+        await using (AccessChainContext db = f.CreateDbContext())
+        {
+            var rows = await db.Set<AuthenticationAuditRecord>()
+                .Join(
+                    db.Set<AuthenticationAuditInspectionRecord>(),
+                    audit => audit.Id,
+                    inspection => inspection.AuditId,
+                    (audit, inspection) =>
+                        new
+                        {
+                            audit.EventCode,
+                            audit.ActorKey,
+                            inspection.ChainId,
+                            inspection.PerformedByKey,
+                            inspection.OnBehalfOfKey,
+                        }
+                )
+                .ToDictionaryAsync(row => row.EventCode);
+            Assert.Equal(
+                "Records:t1@0",
+                rows[AuditInspection.Exported].ChainId
+            );
+            Assert.Equal(
+                longest,
+                rows[AuditInspection.Exported].PerformedByKey
+            );
+            Assert.Equal(longest, rows[AuditInspection.Exported].ActorKey);
+            Assert.Null(rows[AuditInspection.Verified].PerformedByKey);
+            Assert.Null(rows[AuditInspection.Verified].ActorKey);
+            Assert.Null(rows[AuditInspection.Viewed].PerformedByKey);
+            Assert.Null(rows[AuditInspection.Viewed].OnBehalfOfKey);
+        }
+
+        // Only a canonical index is split off the stored chain.
+        foreach (
+            (string stored, string chainId, short? database) in new (
+                string,
+                string,
+                short?
+            )[]
+            {
+                ("Records:t1@0", "Records:t1", 0),
+                ("Records:t1@10", "Records:t1", 10),
+                ("Records:t1@03", "Records:t1@03", null),
+            }
+        )
+        {
+            AccessInspectionDetails details =
+                EfStrongAuthenticationStore<AccessChainContext>.InspectionDetails(
+                    new AuthenticationAuditInspectionRecord
+                    {
+                        AuditId = Guid.NewGuid(),
+                        ChainId = stored,
+                        FromSequence = 1,
+                        ToSequence = 9,
+                    }
+                );
+            Assert.Equal(
+                (chainId, database),
+                (details.ChainId, details.Database)
+            );
+        }
+    }
+
+    [Fact]
+    public async Task UncheckpointedChainsSkipGenesisAndHeadsSignedAtTheirSequence()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        await using (AccessChainContext db = f.CreateDbContext())
+        {
+            // a: sealed, never signed; b: signed at its head; c: at genesis;
+            // d: signed below its head.
+            foreach (
+                (string chainId, long sequence) in new[]
+                {
+                    ("Access:a", 1L),
+                    ("Access:b", 5L),
+                    ("Access:c", 0L),
+                    ("Access:d", 5L),
+                }
+            )
+            {
+                db.Add(
+                    new AccessChainHeadRecord
+                    {
+                        ChainId = chainId,
+                        Sequence = sequence,
+                        ChainHash = AuditHashes.Genesis(chainId),
+                    }
+                );
+            }
+            foreach (
+                (string chainId, long sequence) in new[]
+                {
+                    ("Access:b", 5L),
+                    ("Access:d", 4L),
+                }
+            )
+            {
+                db.Add(
+                    new AccessCheckpointRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        ChainId = chainId,
+                        Sequence = sequence,
+                        ChainHash = new string('0', 64),
+                        KeyId = "k1",
+                        Algorithm = "ES256",
+                        Signature = "signature",
+                    }
+                );
+            }
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal(
+            ["Access:a", "Access:d"],
+            await f.Source.ListUncheckpointedChainsAsync(10, default)
+        );
+    }
+
+    [Fact]
+    public async Task ALeaseEndingNowIsFreeForAnotherSealer()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        long now = f.Clock.GetUtcNow().UtcTicks;
+        long until = now + TimeSpan.TicksPerMinute;
+        Assert.NotNull(
+            await f.Source.TryLeaseAsync(
+                "Access:default",
+                "sealer-a",
+                now,
+                until,
+                default
+            )
+        );
+        Assert.Null(
+            await f.Source.TryLeaseAsync(
+                "Access:default",
+                "sealer-b",
+                until - 1,
+                until + TimeSpan.TicksPerMinute,
+                default
+            )
+        );
+        Assert.NotNull(
+            await f.Source.TryLeaseAsync(
+                "Access:default",
+                "sealer-b",
+                until,
+                until + TimeSpan.TicksPerMinute,
+                default
+            )
+        );
+        Assert.Equal("sealer-b", await LeaseOwnerAsync(f));
+    }
+
+    [Fact]
+    public async Task AHeadInsertThatFailsIsTriedOnceMoreAndLeasedAtTheNextCall()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        var source = new EfAccessChainSource<AccessChainContext>(
+            new LosingFactory(f.Path, 1)
+        );
+        long now = f.Clock.GetUtcNow().UtcTicks;
+        long until = now + TimeSpan.TicksPerMinute;
+
+        Assert.Null(
+            await source.TryLeaseAsync(
+                "Access:default",
+                "sealer-a",
+                now,
+                until,
+                default
+            )
+        );
+        Assert.Null(await LeaseOwnerAsync(f));
+        Assert.NotNull(
+            await source.TryLeaseAsync(
+                "Access:default",
+                "sealer-a",
+                now,
+                until,
+                default
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ARequeueThatLosesTheRaceOnAPartialPageLeavesItToTheNextPass()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        await f.FailAsync();
+        await f.FailAsync();
+        await f.FailAsync();
+        await using (AccessChainContext db = f.CreateDbContext())
+        {
+            await db.Set<AccessPendingRecord>().ExecuteDeleteAsync();
+        }
+        f.Clock.Advance(TimeSpan.FromHours(2));
+        var maintenance = new AccessChainMaintenance<AccessChainContext>(
+            new LosingFactory(f.Path, 1),
+            f.StateProtector,
+            Microsoft.Extensions.Options.Options.Create(f.ChainOptions),
+            f.Clock
+        );
+
+        Assert.Equal(0, await maintenance.RequeueOrphansAsync());
+        Assert.Equal(3, await maintenance.RequeueOrphansAsync());
+    }
+
+    [Fact]
+    public async Task RequeueReadsOrphansPastAFullPage()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        long ticks = (f.Clock.GetUtcNow() - TimeSpan.FromHours(2)).UtcTicks;
+        await using (AccessChainContext db = f.CreateDbContext())
+        {
+            for (int index = 0; index < 501; index++)
+            {
+                AuthenticationAuditRecord audit = LegacyAudit(ticks - index);
+                db.AddRange(audit, ChainOf(audit));
+            }
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal(501, await f.Maintenance.RequeueOrphansAsync());
+        Assert.Equal(501, await f.PendingCountAsync());
+    }
+
+    // Both checks look at [now - OrphanWindow, now - OrphanAge).
+    [Fact]
+    public async Task OrphansAndPendingCleanupIncludeTheWindowStartAndExcludeTheAgeEnd()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        long now = f.Clock.GetUtcNow().UtcTicks;
+        long from = now - f.ChainOptions.OrphanWindow.Ticks;
+        long to = now - f.ChainOptions.OrphanAge.Ticks;
+        long[] recorded = [from - 1, from, to - 1, to];
+        await using (AccessChainContext db = f.CreateDbContext())
+        {
+            foreach (long ticks in recorded)
+            {
+                // A chained event with no pending row, and a pending row
+                // that matches no event.
+                AuthenticationAuditRecord audit = LegacyAudit(ticks);
+                db.AddRange(
+                    audit,
+                    ChainOf(audit),
+                    new AccessPendingRecord
+                    {
+                        AuditId = Guid.NewGuid(),
+                        ChainId = "Access:default",
+                        OccurredUtcTicks = ticks,
+                    }
+                );
+            }
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal(2, await f.Maintenance.CountOrphansAsync());
+        Assert.Equal(2, await f.Maintenance.CleanupPendingAsync());
+        await using AccessChainContext left = f.CreateDbContext();
+        Assert.Equal(
+            [from - 1, to],
+            await left.Set<AccessPendingRecord>()
+                .Select(row => row.OccurredUtcTicks)
+                .OrderBy(ticks => ticks)
+                .ToListAsync()
+        );
+    }
+
+    [Fact]
+    public async Task AMaintenancePassWithNothingToDoCountsNothing()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        var counted = new ConcurrentQueue<long>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (
+                instrument.Meter.Name == "Tasselli.Auditing"
+                && instrument.Name
+                    is "tasselli.audit.orphan_entries"
+                        or "tasselli.audit.pending_rejected"
+            )
+            {
+                meter.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, value, _, _) => counted.Enqueue(value)
+        );
+        listener.Start();
+
+        await f.Maintenance.MaintainAsync(default);
+        Assert.DoesNotContain(0L, counted);
+    }
+
     private static AuditCheckpoint Checkpoint(long sequence) =>
         new(
             Guid.NewGuid(),
@@ -1538,6 +2001,66 @@ public sealed partial class AccessChainTests
         Assert.Equal(audits.Count, offline.EntriesChecked);
         string text = Encoding.UTF8.GetString(bundle.ToArray());
         Assert.DoesNotContain("198.51.100.7", text);
+    }
+
+    private static AuthenticationAuditRecord LegacyAudit(long ticks) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            AuthorityHash = AuthenticationRules.Hash("cloud"),
+            EventCode = "Authentication.PasswordRejected",
+            OccurredUtcTicks = ticks,
+        };
+
+    private static AuthenticationAuditChainRecord ChainOf(
+        AuthenticationAuditRecord audit
+    ) =>
+        new()
+        {
+            AuditId = audit.Id,
+            ChainId = "Access:default",
+            OccurredUtcTicks = audit.OccurredUtcTicks,
+            ContentHash = new string('0', 64),
+        };
+
+    private static async Task<string?> LeaseOwnerAsync(
+        AccessChainFixture<AccessChainContext> f
+    )
+    {
+        await using AccessChainContext db = f.CreateDbContext();
+        return await db.Set<AccessChainHeadRecord>()
+            .Where(head => head.ChainId == "Access:default")
+            .Select(head => head.LeaseOwner)
+            .SingleAsync();
+    }
+
+    // Its first saves throw as a lost race would.
+    private sealed class LosingFactory(string path, int losses)
+        : IDbContextFactory<AccessChainContext>
+    {
+        private readonly DbContextOptions<AccessChainContext> _options =
+            new DbContextOptionsBuilder<AccessChainContext>()
+                .UseSqlite(
+                    "Data Source=" + path + ";Pooling=False;Default Timeout=30"
+                )
+                .AddInterceptors(new LostRace(losses))
+                .Options;
+
+        public AccessChainContext CreateDbContext() => new(_options);
+    }
+
+    private sealed class LostRace(int losses) : SaveChangesInterceptor
+    {
+        private int _saves;
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        ) =>
+            Interlocked.Increment(ref _saves) <= losses
+                ? throw new DbUpdateException("A concurrent writer won.")
+                : base.SavingChangesAsync(eventData, result, cancellationToken);
     }
 }
 
