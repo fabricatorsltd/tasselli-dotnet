@@ -51,7 +51,7 @@ public sealed class TenantDatabaseWorkHintInterceptor<TRow>(
         int result
     )
     {
-        if (Committed(eventData.Context, saved: true) is { } context)
+        if (Committed(eventData.Context, null) is { } context)
         {
             Hint(context);
         }
@@ -65,7 +65,7 @@ public sealed class TenantDatabaseWorkHintInterceptor<TRow>(
         CancellationToken cancellationToken = default
     )
     {
-        if (Committed(eventData.Context, saved: true) is { } context)
+        if (Committed(eventData.Context, null) is { } context)
         {
             await HintAsync(context, cancellationToken);
         }
@@ -92,7 +92,9 @@ public sealed class TenantDatabaseWorkHintInterceptor<TRow>(
         TransactionEndEventData eventData
     )
     {
-        if (Committed(eventData.Context, saved: false) is { } context)
+        if (
+            Committed(eventData.Context, eventData.TransactionId) is { } context
+        )
         {
             Hint(context);
         }
@@ -105,7 +107,9 @@ public sealed class TenantDatabaseWorkHintInterceptor<TRow>(
         CancellationToken cancellationToken = default
     )
     {
-        if (Committed(eventData.Context, saved: false) is { } context)
+        if (
+            Committed(eventData.Context, eventData.TransactionId) is { } context
+        )
         {
             await HintAsync(context, cancellationToken);
         }
@@ -156,19 +160,28 @@ public sealed class TenantDatabaseWorkHintInterceptor<TRow>(
                 )
         )
         {
-            _pending.GetOrCreateValue(context).Rows = true;
+            Pending pending = _pending.GetOrCreateValue(context);
+            pending.Rows = true;
+            pending.Transaction = context
+                .Database
+                .CurrentTransaction
+                ?.TransactionId;
         }
     }
 
     // The context to hint when its rows are now committed: after a save
-    // outside a transaction, or when the transaction that held them commits.
-    private DbContext? Committed(DbContext? context, bool saved)
+    // outside a transaction (transaction null), or when the transaction that
+    // held them commits. Rows of a transaction disposed without a commit,
+    // which raises no event, match neither and are never hinted.
+    private DbContext? Committed(DbContext? context, Guid? transaction)
     {
         if (
             context is null
             || !_pending.TryGetValue(context, out Pending? pending)
             || !pending.Rows
-            || saved && context.Database.CurrentTransaction is not null
+            || pending.Transaction != transaction
+            || transaction is null
+                && context.Database.CurrentTransaction is not null
         )
         {
             return null;
@@ -254,5 +267,7 @@ public sealed class TenantDatabaseWorkHintInterceptor<TRow>(
     private sealed class Pending
     {
         public bool Rows { get; set; }
+
+        public Guid? Transaction { get; set; }
     }
 }

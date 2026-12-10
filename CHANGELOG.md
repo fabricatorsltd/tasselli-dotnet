@@ -53,6 +53,13 @@
   `ArgumentOutOfRangeException` whose `ParamName` was `step`. It now names
   `digits`; a negative step still names `step`.
 
+- Fix `TenantDatabaseWorkHintInterceptor`: a transaction disposed without a
+  commit raises no rollback event, so its pending hint stayed and the next
+  save outside a transaction, or the next commit, on the same context hinted
+  for rows that were never committed. The hint now belongs to the
+  transaction that saved the rows and is sent only when that transaction
+  commits.
+
 ## 0.33.1 (2026-12-04)
 
 - Fix provider reauthentication's `returnPath`: it may carry a query, so a

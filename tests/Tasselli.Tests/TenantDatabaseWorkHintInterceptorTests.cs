@@ -177,6 +177,57 @@ public sealed class TenantDatabaseWorkHintInterceptorTests
     }
 
     [Fact]
+    public async Task A_transaction_disposed_without_a_commit_drops_the_hint()
+    {
+        await using HintDatabase database = await HintDatabase.CreateAsync();
+
+        await using (WorkContext context = database.Open())
+        {
+            await using (
+                IDbContextTransaction transaction =
+                    await context.Database.BeginTransactionAsync()
+            )
+            {
+                context.Add(new WorkRow());
+                await context.SaveChangesAsync();
+            }
+            context.ChangeTracker.Clear();
+            context.Add(new OtherRow());
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(0, await database.StartedAsync());
+        Assert.Equal(0, await database.CountAsync());
+    }
+
+    [Fact]
+    public async Task A_transaction_disposed_without_a_commit_leaves_no_hint_for_the_next_commit()
+    {
+        await using HintDatabase database = await HintDatabase.CreateAsync();
+
+        await using (WorkContext context = database.Open())
+        {
+            await using (
+                IDbContextTransaction transaction =
+                    await context.Database.BeginTransactionAsync()
+            )
+            {
+                context.Add(new WorkRow());
+                await context.SaveChangesAsync();
+            }
+            context.ChangeTracker.Clear();
+            await using IDbContextTransaction next =
+                await context.Database.BeginTransactionAsync();
+            context.Add(new OtherRow());
+            await context.SaveChangesAsync();
+            await next.CommitAsync();
+        }
+
+        Assert.Equal(0, await database.StartedAsync());
+        Assert.Equal(0, await database.CountAsync());
+    }
+
+    [Fact]
     public async Task A_failed_synchronous_commit_drops_the_hint()
     {
         await using HintDatabase database = await HintDatabase.CreateAsync();
