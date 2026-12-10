@@ -19,9 +19,10 @@ public static class Totp
         HashAlgorithmName algorithm = default
     )
     {
-        if (step < 0 || digits is < 6 or > 8)
+        ArgumentOutOfRangeException.ThrowIfNegative(step);
+        if (digits is < 6 or > 8)
         {
-            throw new ArgumentOutOfRangeException(nameof(step));
+            throw new ArgumentOutOfRangeException(nameof(digits));
         }
         if (algorithm == default)
         {
@@ -113,10 +114,6 @@ public static class Totp
                 bits -= 5;
                 result.Append(Alphabet[buffer >> bits & 31]);
             }
-        }
-        if (bits > 0)
-        {
-            result.Append(Alphabet[buffer << (5 - bits) & 31]);
         }
         return result.ToString();
     }

@@ -54,6 +54,23 @@ public sealed partial class StrongAuthenticationTests
         );
     }
 
+    [Theory]
+    [InlineData(0, 5, "digits")]
+    [InlineData(0, 9, "digits")]
+    [InlineData(-1, 6, "step")]
+    public void TotpNamesTheArgumentItRefuses(
+        long step,
+        int digits,
+        string parameter
+    )
+    {
+        ArgumentOutOfRangeException error =
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                Totp.Compute(VectorSecret, step, digits)
+            );
+        Assert.Equal(parameter, error.ParamName);
+    }
+
     [Fact]
     public void TotpVerifyAtTheEpochSkipsTheStepBeforeZero()
     {

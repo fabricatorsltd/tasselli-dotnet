@@ -49,6 +49,10 @@
   counts as a failed attempt and the challenge can be retried, as with a
   wrong TOTP code. A blank code is `InvalidProof` instead of `InvalidInput`.
 
+- Fix `Totp.Compute`: a `digits` value outside 6 to 8 threw an
+  `ArgumentOutOfRangeException` whose `ParamName` was `step`. It now names
+  `digits`; a negative step still names `step`.
+
 ## 0.33.1 (2026-12-04)
 
 - Fix provider reauthentication's `returnPath`: it may carry a query, so a
