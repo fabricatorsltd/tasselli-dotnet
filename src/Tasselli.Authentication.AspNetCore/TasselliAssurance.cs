@@ -406,10 +406,15 @@ public static class TasselliAssurance
             catch (StrongAuthenticationException error)
                 when (error.Code == ImpersonationRefusedError.DefaultCode)
             {
+                // A host may raise it without a client error.
                 await DenyAsync(
                     context,
                     options,
-                    error.ClientError!,
+                    error.ClientError
+                        ?? new ImpersonationRefusedError(
+                            ImpersonationActions.StepUp,
+                            null
+                        ),
                     StatusCodes.Status409Conflict
                 );
                 return;

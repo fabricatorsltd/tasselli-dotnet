@@ -3,8 +3,10 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.AspNetCore;
+using Tasselli.Kernel.Common;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -373,6 +375,52 @@ public sealed partial class SessionHttpTests
         Assert.Contains("AddTasselliAssurance", error.Message);
     }
 
+    // A host authority may raise the refusal itself, through the public
+    // constructor, which carries no client error: the default and a custom
+    // denial writer both get the impersonation refusal.
+    [Fact]
+    public async Task AnImpersonationRefusalTheHostRaisesIsAConflict()
+    {
+        await using var host = new HttpFixture();
+        await StartAssuranceAsync(host, more: Refusing(host));
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        Assert.Equal(
+            ImpersonationRefusedError.DefaultCode,
+            await EnvelopeAsync(
+                await caller.SendAsync("/assurance/primary", new { }),
+                HttpStatusCode.Conflict
+            )
+        );
+
+        await using var custom = new HttpFixture();
+        await StartAssuranceAsync(
+            custom,
+            options =>
+                options.WriteDenial = (http, error, status) =>
+                {
+                    http.Response.StatusCode = status;
+                    return http.Response.WriteAsJsonAsync(
+                        new { code = error.Code }
+                    );
+                },
+            Refusing(custom)
+        );
+        Caller other = await Caller.LoginAsync(custom, SessionProfile.Native);
+        using HttpResponseMessage response = await other.SendAsync(
+            "/assurance/primary",
+            new { }
+        );
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        using var json = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync()
+        );
+        Assert.Equal(
+            ImpersonationRefusedError.DefaultCode,
+            json.RootElement.GetProperty("code").GetString()
+        );
+    }
+
     [Fact]
     public void AssuranceOptionsRejectInvalidHeaders()
     {
@@ -406,6 +454,38 @@ public sealed partial class SessionHttpTests
             );
             return json.RootElement.GetProperty("stepUp").GetString();
         }
+    }
+
+    private static Action<IServiceCollection> Refusing(HttpFixture host) =>
+        services =>
+            services.AddSingleton<IStrongAuthenticationAuthority>(
+                new RefusingAuthority(host.State.Base.Authority)
+            );
+
+    // Refuses every step-up check as an impersonation refusal.
+    private sealed class RefusingAuthority(IStrongAuthenticationAuthority inner)
+        : IStrongAuthenticationAuthority
+    {
+        public Task<AuthenticationActor> GetActorAsync(
+            CancellationToken cancellationToken
+        ) => inner.GetActorAsync(cancellationToken);
+
+        public Task<AuthenticationPolicy> AuthorizeAsync(
+            AuthenticationActor actor,
+            AuthenticationSubject? subject,
+            AuthenticationOperation operation,
+            CancellationToken cancellationToken
+        ) =>
+            operation == AuthenticationOperation.StepUp
+                ? throw new StrongAuthenticationException(
+                    ImpersonationRefusedError.DefaultCode
+                )
+                : inner.AuthorizeAsync(
+                    actor,
+                    subject,
+                    operation,
+                    cancellationToken
+                );
     }
 
     private sealed class RouteGroupProbe : IEndpointConventionBuilder

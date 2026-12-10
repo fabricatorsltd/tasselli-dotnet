@@ -65,6 +65,12 @@
   started the login. It is now refused with `Authentication.InvalidInput`.
   The built-in OIDC login already refused it before the call.
 
+- Fix the assurance wrapper on an impersonation refusal that a host's
+  authority or store raises through the public `StrongAuthenticationException`
+  constructor: it answered 409 with no error object, and a custom
+  `WriteDenial` received `null` for the error. It now answers the same
+  `Impersonation.ActorRefused` denial as the wrapper's own refusal.
+
 ## 0.33.1 (2026-12-04)
 
 - Fix provider reauthentication's `returnPath`: it may carry a query, so a
