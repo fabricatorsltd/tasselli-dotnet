@@ -154,6 +154,85 @@ public sealed class AccessContextTests
     }
 
     [Fact]
+    public async Task PruneAndErasureOnAnUnmappedTableNameTheConfiguration()
+    {
+        await using var plain =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await plain.InitializeAsync();
+        DateTimeOffset now = plain.Clock.GetUtcNow();
+        const string missing =
+            "Apply AuthenticationAccessContextConfiguration to the context.";
+
+        InvalidOperationException prune =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                plain.Store.PruneAccessContextAsync(now, 10, default)
+            );
+        InvalidOperationException erase =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                plain.Store.EraseAccessContextAsync(
+                    plain.Subject,
+                    null,
+                    now,
+                    default
+                )
+            );
+
+        Assert.Equal(missing, prune.Message);
+        Assert.Equal(missing, erase.Message);
+    }
+
+    [Fact]
+    public async Task PruneRefusesABatchOutsideOneToAThousand()
+    {
+        await using AccessContextFixture f = await StartedAsync();
+        using (f.BeginRequest(Address, Agent))
+        {
+            await f.FailAsync(f.Subject);
+        }
+        f.Clock.Advance(f.Options.Retention + TimeSpan.FromDays(1));
+
+        foreach (int size in new[] { 0, 1001 })
+        {
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+                f.Store.PruneAccessContextAsync(
+                    f.Clock.GetUtcNow(),
+                    size,
+                    default
+                )
+            );
+        }
+        Assert.Single(await f.ContextRowsAsync());
+    }
+
+    [Fact]
+    public async Task AContextRowWhoseCommitmentDisagreesIsRefused()
+    {
+        await using AccessContextFixture f = await StartedAsync();
+        using (f.BeginRequest(Address, Agent))
+        {
+            await f.FailAsync(f.Subject);
+        }
+        Assert.Single(await f.ContextRowsAsync());
+        await using (AccessContextContext context = f.Factory.CreateDbContext())
+        {
+            await context
+                .Set<AuthenticationAccessContextRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(
+                        row => row.Commitment,
+                        new string('0', 64)
+                    )
+                );
+        }
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                f.HistoryAsync()
+            );
+        Assert.Equal("Authentication state is invalid.", error.Message);
+    }
+
+    [Fact]
     public async Task TheContextRowCommitsWithItsEventOrNotAtAll()
     {
         await using var f = new AccessContextFixture();

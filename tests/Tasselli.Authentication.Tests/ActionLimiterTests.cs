@@ -480,6 +480,84 @@ public sealed class ActionLimiterTests
         Assert.Equal(1, await db.Set<ActionLimitRecord>().CountAsync());
     }
 
+    [Fact]
+    public async Task AReleaseValidatesItsKeysAndSkipsAKeyWithoutARow()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        await using PrimitivesContext db = f.CreateDbContext();
+        await using IDbContextTransaction transaction =
+            await db.Database.BeginTransactionAsync();
+        var limiter = new EfActionLimiter<PrimitivesContext>(db, Options);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            limiter.ReleaseAsync([], Start, default)
+        );
+        await limiter.ReleaseAsync(
+            [new("a", "p", TimeSpan.FromHours(1), 3)],
+            Start,
+            default
+        );
+        Assert.Equal(0, await db.Set<ActionLimitRecord>().CountAsync());
+    }
+
+    // A release of an acquisition the row no longer holds leaves the row,
+    // and its expiry, as they are.
+    [Fact]
+    public async Task AReleaseOfAnAcquisitionNotHeldChangesNothing()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        ActionLimitKey key = new("a", "p", TimeSpan.FromHours(1), 3);
+        await AcquireAsync(f, Start, key);
+        await ReleaseAsync(f, Start, key);
+        await using (PrimitivesContext db = f.CreateDbContext())
+        {
+            ActionLimitRecord released = await db.Set<ActionLimitRecord>()
+                .AsNoTracking()
+                .SingleAsync();
+            Assert.Equal("", released.Events);
+            Assert.Equal(Start.UtcTicks, released.ExpiresUtcTicks);
+        }
+
+        await ReleaseAsync(f, Start.AddMinutes(5), key);
+
+        await using PrimitivesContext read = f.CreateDbContext();
+        Assert.Equal(
+            Start.UtcTicks,
+            (
+                await read.Set<ActionLimitRecord>().AsNoTracking().SingleAsync()
+            ).ExpiresUtcTicks
+        );
+    }
+
+    [Fact]
+    public async Task ARowThatCannotBeWrittenEndsTheAcquisition()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        await using PrimitivesContext db = f.CreateDbContext();
+        await db.Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER no_limit BEFORE INSERT ON action_limits "
+                + "BEGIN SELECT RAISE(ABORT, 'no row'); END"
+        );
+        await using IDbContextTransaction transaction =
+            await db.Database.BeginTransactionAsync();
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                new EfActionLimiter<PrimitivesContext>(
+                    db,
+                    Options
+                ).TryAcquireAsync(
+                    [new("a", "p", TimeSpan.FromHours(1), 3)],
+                    Start
+                )
+            );
+
+        Assert.Equal("Action limit row is unavailable.", error.Message);
+    }
+
     private static async Task ConcurrentAsync(bool postgres)
     {
         await using var f = new PrimitivesFixture(postgres);
@@ -522,6 +600,23 @@ public sealed class ActionLimiterTests
         ).TryAcquireAsync(keys, now);
         await transaction.CommitAsync();
         return result;
+    }
+
+    private static async Task ReleaseAsync(
+        PrimitivesFixture fixture,
+        DateTimeOffset acquiredAt,
+        params ActionLimitKey[] keys
+    )
+    {
+        await using PrimitivesContext db = fixture.CreateDbContext();
+        await using IDbContextTransaction transaction =
+            await db.Database.BeginTransactionAsync();
+        await new EfActionLimiter<PrimitivesContext>(db, Options).ReleaseAsync(
+            keys,
+            acquiredAt,
+            default
+        );
+        await transaction.CommitAsync();
     }
 
     private static async Task<int> CountAsync(

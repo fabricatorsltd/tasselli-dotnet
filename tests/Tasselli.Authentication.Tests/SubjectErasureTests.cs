@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,6 +13,7 @@ using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
 using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Kernel.Common;
 
@@ -1200,6 +1202,144 @@ public sealed class SubjectErasureTests
         Assert.Equal(0, await h.AccountRowsAsync(h.KeyA));
     }
 
+    // More rows than one scan page: every page after the first starts past
+    // the last key of the one before.
+    [Fact]
+    public async Task ChallengesBeyondTheFirstPageAreScanned()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        long now = h.F.Clock.GetUtcNow().UtcTicks;
+        await using (ErasureContext context = h.F.CreateDbContext())
+        {
+            for (int i = 0; i < 201; i++)
+            {
+                context.Add(
+                    new AuthenticationChallengeRecord
+                    {
+                        Key = AuthenticationRules.Hash("unreadable-" + i),
+                        CreatedUtcTicks = now,
+                        ExpiresUtcTicks = h
+                            .F.Clock.GetUtcNow()
+                            .AddMinutes(5)
+                            .UtcTicks,
+                        ProtectedPayload = "not a payload",
+                    }
+                );
+            }
+            await context.SaveChangesAsync();
+        }
+
+        SubjectErasureReport report = await h.Eraser()
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        Assert.Equal(
+            201,
+            report
+                .Stores.Single(store =>
+                    store.Store == "authentication_challenges"
+                )
+                .Unreadable
+        );
+        Assert.Equal(0, await h.ChallengesOfAsync(h.A));
+    }
+
+    // A resolver answer that names no valid subject owns no account, so
+    // the login belongs to someone else and keeps its limits.
+    [Fact]
+    public async Task ALoginResolvedToAnInvalidSubjectKeepsItsAttemptLimits()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        await h.AddLoginLimitsAsync("broken@example.invalid");
+        var resolver = new LoginOwners(
+            new() { ["broken@example.invalid"] = new("cloud", Guid.Empty) }
+        );
+        await using ServiceProvider services = new ServiceCollection()
+            .AddSingleton<IAuthenticationAccountResolver>(resolver)
+            .BuildServiceProvider();
+
+        SubjectErasureReport report = await h.Eraser(services: services)
+            .EraseAsync(
+                new(h.A, "staff-1") { Logins = ["broken@example.invalid"] },
+                default
+            );
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        Assert.Equal(1, report.LoginsSkipped);
+        Assert.NotEqual(
+            0,
+            await h.LoginLimitRowsAsync("broken@example.invalid")
+        );
+    }
+
+    // Under a case-insensitive collation the query also returns an intent
+    // of another spelling; only an ordinal match of both fields proves the
+    // legacy pair.
+    [Fact]
+    public async Task ALegacyIntentOfAnotherSpellingProvesNothing()
+    {
+        string path = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(),
+            "tasselli-nocase-" + Guid.NewGuid().ToString("N") + ".db"
+        );
+        var factory = new CaseInsensitiveFactory(
+            new DbContextOptionsBuilder<CaseInsensitiveContext>()
+                .UseSqlite("Data Source=" + path + ";Pooling=False")
+                .Options
+        );
+        try
+        {
+            await using (
+                CaseInsensitiveContext context = factory.CreateDbContext()
+            )
+            {
+                await context.Database.EnsureCreatedAsync();
+                context.Add(
+                    new OneTimeIntentRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        Purpose = "password-reset",
+                        Authority = "cloud",
+                        UserId = "legacy-user-1",
+                        TokenHash = AuthenticationRules.Hash("intent"),
+                        CreatedUtcTicks = 1,
+                        ExpiresUtcTicks = 2,
+                    }
+                );
+                await context.SaveChangesAsync();
+            }
+            var store = new EfStrongAuthenticationStore<CaseInsensitiveContext>(
+                factory,
+                new DataProtectionAuthenticationStateProtector(
+                    new EphemeralDataProtectionProvider()
+                )
+            );
+
+            LegacySubjectBinding exact = await store.BindLegacySubjectAsync(
+                "cloud",
+                "legacy-user-1",
+                AuthenticationRules.LegacySubjectKey("cloud", "legacy-user-1"),
+                null,
+                default
+            );
+            LegacySubjectBinding other = await store.BindLegacySubjectAsync(
+                "cloud",
+                "LEGACY-User-1",
+                AuthenticationRules.LegacySubjectKey("cloud", "LEGACY-User-1"),
+                null,
+                default
+            );
+
+            Assert.Equal(LegacySubjectProof.Proven, exact.Proof);
+            Assert.Equal(LegacySubjectProof.NothingFound, other.Proof);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void TheReportAndTheRequestAreRedacted()
     {
@@ -1892,5 +2032,32 @@ public sealed class SubjectErasureTests
             string? tenantPartition,
             CancellationToken cancellationToken
         ) => throw new NotSupportedException();
+    }
+
+    private sealed class CaseInsensitiveContext(
+        DbContextOptions<CaseInsensitiveContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAccountConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration());
+            modelBuilder
+                .Entity<OneTimeIntentRecord>()
+                .Property(row => row.UserId)
+                .UseCollation("NOCASE");
+        }
+    }
+
+    private sealed class CaseInsensitiveFactory(
+        DbContextOptions<CaseInsensitiveContext> options
+    ) : IDbContextFactory<CaseInsensitiveContext>
+    {
+        public CaseInsensitiveContext CreateDbContext() => new(options);
     }
 }

@@ -402,6 +402,119 @@ public sealed class OneTimeIntentTests
         );
     }
 
+    [Fact]
+    public async Task AnIntentTheStoreCannotKeepIsRefused()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        var store = new EfOneTimeIntentStore<PrimitivesContext>(f);
+        OneTimeIntent valid = Intent("recovery");
+        OneTimeIntent[] invalid =
+        [
+            valid with
+            {
+                TokenHash = valid.TokenHash[..63],
+            },
+            valid with
+            {
+                ExpiresAt = valid.CreatedAt,
+            },
+            valid with
+            {
+                ConsumedAt = valid.CreatedAt,
+            },
+            valid with
+            {
+                FinishedAt = valid.CreatedAt,
+            },
+            valid with
+            {
+                Login = "",
+            },
+        ];
+
+        foreach (OneTimeIntent intent in invalid)
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                store.AddAsync(intent, default)
+            );
+        }
+        await using PrimitivesContext db = f.CreateDbContext();
+        Assert.Equal(0, await db.Set<OneTimeIntentRecord>().CountAsync());
+    }
+
+    [Fact]
+    public async Task AReplacementOutsideItsPurposeFamilyIsRefused()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        var store = new EfOneTimeIntentStore<PrimitivesContext>(f);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            store.ReplaceForSubjectAsync(
+                Intent("recovery"),
+                "password-reset",
+                default
+            )
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            store.ReplaceForSubjectAsync(
+                Intent("recoveryx"),
+                "recovery",
+                default
+            )
+        );
+        await using PrimitivesContext db = f.CreateDbContext();
+        Assert.Equal(0, await db.Set<OneTimeIntentRecord>().CountAsync());
+    }
+
+    // Only a database error is retried: any other failure of an attempt
+    // reaches the caller at once.
+    [Fact]
+    public async Task AReplacementFailureThatIsNoDatabaseErrorIsNotRetried()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        var factory = new FailingFactory(f, failAt: 2);
+        var store = new EfOneTimeIntentStore<PrimitivesContext>(factory);
+        OneTimeIntent intent = Intent("recovery");
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                store.ReplaceForSubjectAsync(intent, "recovery", default)
+            );
+
+        Assert.Equal("attempt failed", error.Message);
+        Assert.Equal(2, factory.Created);
+        Assert.Null(await store.FindAsync(intent.Id, default));
+    }
+
+    [Fact]
+    public async Task ASlotRowThatCannotBeWrittenEndsTheReplacement()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        await using (PrimitivesContext db = f.CreateDbContext())
+        {
+            // Only a slot row is inserted consumed.
+            await db.Database.ExecuteSqlRawAsync(
+                "CREATE TRIGGER no_slot BEFORE INSERT ON one_time_intents "
+                    + "WHEN NEW.ConsumedUtcTicks IS NOT NULL "
+                    + "BEGIN SELECT RAISE(ABORT, 'no slot'); END"
+            );
+        }
+        var store = new EfOneTimeIntentStore<PrimitivesContext>(f);
+        OneTimeIntent intent = Intent("recovery");
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                store.ReplaceForSubjectAsync(intent, "recovery", default)
+            );
+
+        Assert.Equal("One-time intent slot row is unavailable.", error.Message);
+        Assert.Null(await store.FindAsync(intent.Id, default));
+    }
+
     // Sets an unused low bit of the character at index: the selector's last
     // character carries 4 unused bits and the secret's last one 2, so a
     // canonical character there is never the alphabet's last.
@@ -675,6 +788,20 @@ public sealed class OneTimeIntentTests
         );
     }
 
+    private static OneTimeIntent Intent(string purpose)
+    {
+        DateTimeOffset now = new ManualClock().Now;
+        return new(
+            Guid.NewGuid(),
+            purpose,
+            Subject,
+            1,
+            AuthenticationRules.Hash(AuthenticationRules.Token()),
+            now,
+            now.AddMinutes(10)
+        );
+    }
+
     private static int IndexOf(byte[] haystack, byte[] needle)
     {
         for (int i = 0; i <= haystack.Length - needle.Length; i++)
@@ -718,5 +845,19 @@ public sealed class OneTimeIntentTests
             DateTimeOffset expiredBefore,
             CancellationToken cancellationToken
         ) => Task.FromResult(0);
+    }
+
+    // Throws on the failAt-th context it creates, and only on that one.
+    private sealed class FailingFactory(
+        IDbContextFactory<PrimitivesContext> inner,
+        int failAt
+    ) : IDbContextFactory<PrimitivesContext>
+    {
+        public int Created { get; private set; }
+
+        public PrimitivesContext CreateDbContext() =>
+            ++Created == failAt
+                ? throw new InvalidOperationException("attempt failed")
+                : inner.CreateDbContext();
     }
 }

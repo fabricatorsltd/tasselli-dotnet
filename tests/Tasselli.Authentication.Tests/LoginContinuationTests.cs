@@ -65,6 +65,177 @@ public sealed class LoginContinuationTests
     }
 
     [Fact]
+    public async Task TheRegistrationWithABatchSizeBuildsTheStoreWithIt()
+    {
+        await using var f = new PasswordFixture();
+        await using ServiceProvider provider = new ServiceCollection()
+            .AddSingleton<IDbContextFactory<PasswordContext>>(f.Factory)
+            .AddSingleton(f.StateProtector)
+            .AddTasselliLoginContinuationStore<PasswordContext>(7)
+            .BuildServiceProvider();
+        await using AsyncServiceScope scope = provider.CreateAsyncScope();
+
+        Assert.Equal(
+            7,
+            Assert
+                .IsType<EfLoginContinuationStore<PasswordContext>>(
+                    scope.ServiceProvider.GetRequiredService<ILoginContinuationStore>()
+                )
+                .PurgeBatchSize
+        );
+    }
+
+    [Fact]
+    public async Task AnUnusableContinuationIsRefusedBeforeAnyWrite()
+    {
+        await using var f = new PasswordFixture();
+        await f.InitializeAsync();
+        var store = new EfLoginContinuationStore<PasswordContext>(
+            f.Factory,
+            f.StateProtector
+        );
+        DateTimeOffset now = f.Clock.GetUtcNow();
+        LoginContinuation valid = Continuation(f.Subject, now);
+        LoginContinuation[] invalid =
+        [
+            valid with
+            {
+                Id = Guid.Empty,
+            },
+            valid with
+            {
+                TokenHash = valid.TokenHash[..63],
+            },
+            valid with
+            {
+                BindingHash = valid.BindingHash[..63],
+            },
+            valid with
+            {
+                ConsumedAt = now,
+            },
+            valid with
+            {
+                Attempts = 1,
+            },
+            valid with
+            {
+                ExpiresAt = now,
+            },
+        ];
+
+        foreach (LoginContinuation continuation in invalid)
+        {
+            ArgumentException error =
+                await Assert.ThrowsAsync<ArgumentException>(() =>
+                    store.CreateAsync(continuation, default)
+                );
+            Assert.Equal("continuation", error.ParamName);
+        }
+        ArgumentException large = await Assert.ThrowsAsync<ArgumentException>(
+            () =>
+                store.CreateAsync(
+                    valid with
+                    {
+                        EmailLinkLogin = new string('a', 9000),
+                    },
+                    default
+                )
+        );
+        Assert.StartsWith(
+            "The login continuation is too large.",
+            large.Message
+        );
+        await using PasswordContext context = f.Factory.CreateDbContext();
+        Assert.Equal(
+            0,
+            await context.Set<LoginContinuationRecord>().CountAsync()
+        );
+    }
+
+    [Fact]
+    public async Task AContinuationRowMovedToAnotherAccountIsRefused()
+    {
+        await using var f = new PasswordFixture();
+        await f.InitializeAsync();
+        var store = new EfLoginContinuationStore<PasswordContext>(
+            f.Factory,
+            f.StateProtector
+        );
+        DateTimeOffset now = f.Clock.GetUtcNow();
+        AuthenticationSubject other = new("cloud", TestUserIds.Of("user-2"));
+        LoginContinuation mine = Continuation(f.Subject, now);
+        await store.CreateAsync(mine, default);
+        await store.CreateAsync(Continuation(other, now), default);
+        string key = AuthenticationRules.SubjectKey(other);
+        await using (PasswordContext context = f.Factory.CreateDbContext())
+        {
+            await context
+                .Set<LoginContinuationRecord>()
+                .Where(row => row.Id == mine.Id)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.AccountKey, key)
+                );
+        }
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                store.FindAsync(mine.Id, default)
+            );
+        Assert.Equal("Login continuation state is invalid.", error.Message);
+    }
+
+    [Fact]
+    public async Task AMalformedRequestDigestReservesAndConsumesNothing()
+    {
+        await using var f = new PasswordFixture();
+        await f.InitializeAsync();
+        var store = new EfLoginContinuationStore<PasswordContext>(
+            f.Factory,
+            f.StateProtector
+        );
+        DateTimeOffset now = f.Clock.GetUtcNow();
+        LoginContinuation created = Continuation(f.Subject, now);
+        await store.CreateAsync(created, default);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            store.TryReserveAttemptAsync(
+                created.Id,
+                0,
+                "challenge-1",
+                new string('a', 63),
+                now,
+                5,
+                default
+            )
+        );
+        Assert.Equal(0, (await store.FindAsync(created.Id, default))!.Attempts);
+        Assert.NotNull(
+            await store.TryReserveAttemptAsync(
+                created.Id,
+                0,
+                "challenge-1",
+                null,
+                now,
+                5,
+                default
+            )
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            store.TryConsumeAsync(
+                created.Id,
+                "challenge-1",
+                new string('b', 63),
+                "proof-value",
+                now.AddSeconds(30),
+                now,
+                default
+            )
+        );
+        Assert.Null((await store.FindAsync(created.Id, default))!.ConsumedAt);
+    }
+
+    [Fact]
     public async Task PrimaryOnlyPasswordLoginSignsInWithOneProof()
     {
         await using PasswordFixture f = await FixtureAsync();
