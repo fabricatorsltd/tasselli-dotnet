@@ -98,7 +98,13 @@ at a time: each run replaces the export of `HEAD` the other one is testing. `--l
 several GB per large project. To check new tests against one file, commit them and add `--mutate` with a path
 relative to the project, such as `./scripts/verify.sh mutation Tasselli.Kernel --mutate Common/Result.cs`; the
 reports go to `artifacts/mutation/<commit>-files` and are replaced by the next such run of the same project. A run
-whose paths match no mutant fails.
+whose paths match no mutant fails. A path can end in character spans, such as `Common/Result.cs{120..180}`.
+
+After a change, mutate only its lines: `./scripts/verify.sh mutation --since <commit>` takes the lines of `src` that
+changed since that commit, with three lines around each, and `--plan` prints them without running anything. Mutants
+outside those lines are not tested, nor are those of an expression or block that runs past them. Both `--since` and
+`--mutate` run only the test project named after the project, or the quicker ones that reach it when there is none;
+`--all-tests` runs every one, for a mutant that survives and that another project's tests should kill.
 
 CI runs lint on pull requests, not on pushes to `main`. Maintainers who push to `main` enable the hook that
 runs it first: `git config core.hooksPath "$(git rev-parse --show-toplevel)/.githooks"`.

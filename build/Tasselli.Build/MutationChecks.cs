@@ -21,6 +21,9 @@ internal static class MutationChecks
     public static async Task VerifyAsync(string[] options, string usage)
     {
         bool logs = false;
+        bool plan = false;
+        bool allTests = false;
+        string? since = null;
         List<string> names = [];
         List<string> files = [];
         for (int index = 0; index < options.Length; index++)
@@ -29,6 +32,15 @@ internal static class MutationChecks
             {
                 case "--logs":
                     logs = true;
+                    break;
+                case "--plan":
+                    plan = true;
+                    break;
+                case "--all-tests":
+                    allTests = true;
+                    break;
+                case "--since" when index + 1 < options.Length:
+                    since = options[++index];
                     break;
                 case "--mutate" when index + 1 < options.Length:
                     files.Add(options[++index]);
@@ -41,7 +53,12 @@ internal static class MutationChecks
             }
         }
         // A file pattern belongs to the project that compiles it.
-        if (files.Count > 0 && names.Count == 0)
+        bool partial = files.Count > 0 || since is not null;
+        if (
+            files.Count > 0 && (names.Count == 0 || since is not null)
+            || plan && since is null
+            || allTests && !partial
+        )
         {
             throw new ArgumentException(usage);
         }
@@ -79,23 +96,21 @@ internal static class MutationChecks
         // A run on some files is a check, not a result to resume from.
         string results = Path.Combine(
             output,
-            files.Count > 0 ? commit + "-files" : commit
+            partial ? commit + "-files" : commit
         );
-        if (files.Count > 0)
-        {
-            // Only the named projects, so checks of other projects at the
-            // same commit keep their reports.
-            foreach (string name in names)
-            {
-                Delete(Path.Combine(results, name));
-            }
-        }
-        string snapshot = Path.Combine(output, "snapshot");
+        MutationChanges? changes = since is null
+            ? null
+            : await MutationChanges.LoadAsync(since);
+        string snapshot = Path.Combine(output, plan ? "plan" : "snapshot");
         // The package check counts every packable project under the root,
         // so the export does not outlive the run.
         try
         {
-            await RunProjectsAsync(names, files, logs, results, snapshot);
+            await RunProjectsAsync(
+                new(names, files, logs, changes, allTests, plan),
+                results,
+                snapshot
+            );
         }
         finally
         {
@@ -104,28 +119,63 @@ internal static class MutationChecks
     }
 
     private static async Task RunProjectsAsync(
-        List<string> names,
-        List<string> files,
-        bool logs,
+        Run run,
         string results,
         string snapshot
     )
     {
+        List<string> names = run.Names;
+        List<string> files = run.Files;
         await ExportAsync(snapshot);
         (string Name, string[] Tests)[] plan = Plan(snapshot);
-        await Program.RunAsync(Program.Dotnet, ["tool", "restore"], snapshot);
-        Directory.CreateDirectory(results);
+        if (!run.Plan)
+        {
+            await Program.RunAsync(
+                Program.Dotnet,
+                ["tool", "restore"],
+                snapshot
+            );
+            Directory.CreateDirectory(results);
+        }
         List<string> failed = [];
-        foreach ((string name, string[] tests) in plan)
+        bool any = false;
+        foreach ((string name, string[] reaching) in plan)
         {
             string report = Report(results, name);
-            if (names.Count > 0 && !names.Contains(name) || Readable(report))
+            if (
+                names.Count > 0 && !names.Contains(name)
+                || files.Count == 0 && run.Changes is null && Readable(report)
+            )
             {
                 continue;
             }
+            List<string> globs = run.Changes?.Globs(snapshot, name) ?? files;
+            if (run.Changes is not null && globs.Count == 0)
+            {
+                continue;
+            }
+            any = true;
+            if (globs.Count > 0 && !run.Plan)
+            {
+                // Only this project's, so checks of other projects at the
+                // same commit keep their reports.
+                Delete(Path.Combine(results, name));
+            }
+            string[] tests =
+                globs.Count == 0 || run.AllTests
+                    ? reaching
+                    : Own(name, reaching);
             if (tests.Length == 0)
             {
                 Console.WriteLine($"{name}: no test project, skipped.");
+                continue;
+            }
+            if (run.Changes is not null)
+            {
+                Console.WriteLine($"{name}: mutate {string.Join(' ', globs)}");
+            }
+            if (run.Plan)
+            {
                 continue;
             }
             Console.WriteLine(
@@ -140,11 +190,11 @@ internal static class MutationChecks
                 "--output",
                 Path.Combine(results, name),
             ];
-            foreach (string file in files)
+            foreach (string file in globs)
             {
                 arguments.AddRange(["--mutate", file]);
             }
-            if (logs)
+            if (run.Logs)
             {
                 arguments.Add("--log-to-file");
             }
@@ -152,11 +202,35 @@ internal static class MutationChecks
             {
                 arguments.AddRange(["--test-project", test]);
             }
-            int code = await StrykerAsync(
-                arguments,
-                Path.Combine(snapshot, "src", name),
-                Path.Combine(results, name + ".log")
+            // Stryker kills test hosts, which then leave their databases
+            // behind. The path is short because Unix sockets need it to be.
+            string temp = Path.Combine(
+                OperatingSystem.IsWindows() ? Path.GetTempPath() : "/tmp",
+                "tasselli-" + Guid.NewGuid().ToString("N")[..8]
             );
+            Directory.CreateDirectory(temp);
+            int code;
+            try
+            {
+                code = await StrykerAsync(
+                    arguments,
+                    Path.Combine(snapshot, "src", name),
+                    Path.Combine(results, name + ".log"),
+                    temp
+                );
+            }
+            finally
+            {
+                try
+                {
+                    Delete(temp);
+                }
+                catch (Exception error)
+                    when (error is IOException or UnauthorizedAccessException)
+                {
+                    Console.WriteLine($"Not deleted: {temp}");
+                }
+            }
             if (code != 0 || !Readable(report))
             {
                 failed.Add(name);
@@ -173,6 +247,14 @@ internal static class MutationChecks
                 Delete(Path.Combine(results, name));
             }
         }
+        if (run.Changes is not null && !any)
+        {
+            await Console.Out.WriteLineAsync("No changed lines to mutate.");
+        }
+        if (run.Plan)
+        {
+            return;
+        }
         string scores = Scores(results);
         await File.WriteAllTextAsync(
             Path.Combine(results, "scores.txt"),
@@ -188,6 +270,38 @@ internal static class MutationChecks
                     + "; see their logs. A new run retries them."
             );
         }
+    }
+
+    // The test project named after the project or a parent of it, which kills
+    // nearly all its mutants. When none is, those that reach it but the two
+    // slowest suites, which add little.
+    private static string[] Own(string name, string[] reaching)
+    {
+        for (string stem = name; stem.Contains('.'); )
+        {
+            string[] own =
+            [
+                .. reaching.Where(test =>
+                    Path.GetFileNameWithoutExtension(test) == stem + ".Tests"
+                ),
+            ];
+            if (own.Length > 0)
+            {
+                return own;
+            }
+            stem = stem[..stem.LastIndexOf('.')];
+        }
+        string[] quick =
+        [
+            .. reaching.Where(test =>
+                Path.GetFileNameWithoutExtension(test)
+                    is not (
+                        "Tasselli.Authentication.Tests"
+                        or "Tasselli.Detection.Tests"
+                    )
+            ),
+        ];
+        return quick.Length > 0 ? quick : reaching;
     }
 
     private static bool Readable(string report)
@@ -361,7 +475,8 @@ internal static class MutationChecks
     private static async Task<int> StrykerAsync(
         IEnumerable<string> arguments,
         string directory,
-        string log
+        string log,
+        string temp
     )
     {
         var start = new ProcessStartInfo(Program.Dotnet)
@@ -376,6 +491,10 @@ internal static class MutationChecks
             start.ArgumentList.Add(argument);
         }
         start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
+        if (!OperatingSystem.IsWindows())
+        {
+            start.Environment["TMPDIR"] = temp;
+        }
         Console.WriteLine($"Log: {log}");
         await using FileStream file = File.Create(log);
         using Process process = Process.Start(start)
@@ -464,4 +583,13 @@ internal static class MutationChecks
                 cells
             )
         );
+
+    private sealed record Run(
+        List<string> Names,
+        List<string> Files,
+        bool Logs,
+        MutationChanges? Changes,
+        bool AllTests,
+        bool Plan
+    );
 }
