@@ -555,6 +555,43 @@ public sealed class OidcBridgeGuardTests
         Assert.NotNull(app.Build());
     }
 
+    [Fact]
+    public void BffBoundsThePrefixAndTheOriginsInclusively()
+    {
+        string prefix = "/" + new string('p', 127);
+        var primary = new Uri("https://login.example.test");
+        ImmutableArray<Uri> origins =
+        [
+            .. Enumerable
+                .Range(0, 31)
+                .Select(i => new Uri("https://s" + i + ".example.test")),
+        ];
+        Uri longest = LongOrigin(55);
+
+        Assert.True(OidcBffOptions.ValidPathBase(prefix));
+        Assert.False(OidcBffOptions.ValidPathBase(prefix + "p"));
+        Assert.True(OidcBffOptions.ValidOrigins(primary, origins));
+        Assert.False(
+            OidcBffOptions.ValidOrigins(
+                primary,
+                origins.Add(new Uri("https://s31.example.test"))
+            )
+        );
+        Assert.Equal(2048, longest.AbsoluteUri.Length);
+        Assert.True(OidcBffOptions.ValidOrigins(primary, [longest]));
+        Assert.False(OidcBffOptions.ValidOrigins(primary, [LongOrigin(56)]));
+    }
+
+    private static Uri LongOrigin(int lastLabel) =>
+        new(
+            "https://"
+                + string.Concat(
+                    Enumerable.Repeat(new string('a', 63) + ".", 31)
+                )
+                + new string('b', lastLabel)
+                + "/"
+        );
+
     private static IApplicationBuilder UseBff(OidcBffOptions options) =>
         new ApplicationBuilder(
             new ServiceCollection().BuildServiceProvider()

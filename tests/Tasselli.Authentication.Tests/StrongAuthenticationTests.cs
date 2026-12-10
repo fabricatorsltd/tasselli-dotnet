@@ -16,6 +16,73 @@ public sealed partial class StrongAuthenticationTests
 {
     private const string VectorSecret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
 
+    [Fact]
+    public void OptionsAcceptEveryExactBoundAndRefuseOneStepPast()
+    {
+        var tick = TimeSpan.FromTicks(1);
+        Action<StrongAuthenticationOptions>[] accepted =
+        [
+            options => options.Authority = new string('a', 128),
+            options => options.Issuer = new string('i', 100),
+            options => options.EnrollmentLifetime = TimeSpan.FromSeconds(30),
+            options => options.EnrollmentLifetime = TimeSpan.FromMinutes(10),
+            options => options.VerificationLifetime = TimeSpan.FromSeconds(30),
+            options => options.VerificationLifetime = TimeSpan.FromMinutes(10),
+            options => options.CompletionLifetime = TimeSpan.FromSeconds(10),
+            options => options.CompletionLifetime = TimeSpan.FromMinutes(5),
+            options => options.MaximumAttempts = 1,
+            options => options.MaximumAttempts = 10,
+            options => options.MaximumPasskeys = 1,
+            options => options.MaximumPasskeys = 20,
+            options => options.RecoveryCodeCount = 5,
+            options => options.RecoveryCodeCount = 20,
+        ];
+        Action<StrongAuthenticationOptions>[] refused =
+        [
+            options => options.Authority = new string('a', 129),
+            options => options.Issuer = new string('i', 101),
+            options =>
+                options.EnrollmentLifetime = TimeSpan.FromSeconds(30) - tick,
+            options =>
+                options.EnrollmentLifetime = TimeSpan.FromMinutes(10) + tick,
+            options =>
+                options.VerificationLifetime = TimeSpan.FromSeconds(30) - tick,
+            options =>
+                options.VerificationLifetime = TimeSpan.FromMinutes(10) + tick,
+            options =>
+                options.CompletionLifetime = TimeSpan.FromSeconds(10) - tick,
+            options =>
+                options.CompletionLifetime = TimeSpan.FromMinutes(5) + tick,
+            options => options.MaximumAttempts = 0,
+            options => options.MaximumAttempts = 11,
+            options => options.MaximumPasskeys = 0,
+            options => options.MaximumPasskeys = 21,
+            options => options.RecoveryCodeCount = 4,
+            options => options.RecoveryCodeCount = 21,
+        ];
+
+        foreach (Action<StrongAuthenticationOptions> configure in accepted)
+        {
+            var options = new StrongAuthenticationOptions
+            {
+                Authority = "cloud",
+                Issuer = "Test product",
+            };
+            configure(options);
+            Assert.True(options.IsValid());
+        }
+        foreach (Action<StrongAuthenticationOptions> configure in refused)
+        {
+            var options = new StrongAuthenticationOptions
+            {
+                Authority = "cloud",
+                Issuer = "Test product",
+            };
+            configure(options);
+            Assert.False(options.IsValid());
+        }
+    }
+
     [Theory]
     [InlineData(59L, "94287082")]
     [InlineData(1111111109L, "07081804")]

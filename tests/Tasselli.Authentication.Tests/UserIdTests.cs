@@ -53,6 +53,21 @@ public sealed class UserIdTests
     }
 
     [Fact]
+    public void TextAndActorKeysAcceptExactlyTheirMaximumLength()
+    {
+        string longest = new string('a', 128);
+
+        Assert.Same(longest, AuthenticationRules.Text(longest, 128));
+        Assert.Same(longest, AuthenticationRules.ActorKey(longest));
+        Assert.Throws<StrongAuthenticationException>(() =>
+            AuthenticationRules.Text(longest + "a", 128)
+        );
+        Assert.Throws<StrongAuthenticationException>(() =>
+            AuthenticationRules.ActorKey(longest + "a")
+        );
+    }
+
+    [Fact]
     public void AnUppercaseLegacyUserIdKeepsItsOwnOldKey()
     {
         string upper = Canonical.ToUpperInvariant();

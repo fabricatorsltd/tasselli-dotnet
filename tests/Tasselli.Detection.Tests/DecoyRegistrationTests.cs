@@ -208,6 +208,50 @@ public sealed class DecoyRegistrationTests
     }
 
     [Fact]
+    public void AcceptsEverySizeAndIntervalAtItsExactBound()
+    {
+        var tick = TimeSpan.FromTicks(1);
+        Action<DecoyOptions>[] accepted =
+        [
+            options => options.MaxPerPlacement = 1,
+            options => options.MaxPerPlacement = 64,
+            options => options.MaxGlobalExclusion = 1,
+            options => options.MaxGlobalExclusion = 1500,
+            options => options.RefreshInterval = TimeSpan.FromSeconds(1),
+            options => options.RefreshInterval = TimeSpan.FromHours(1),
+            options => options.ProvisionSpread = TimeSpan.Zero,
+            options => options.ProvisionSpread = TimeSpan.FromDays(365),
+        ];
+        Action<DecoyOptions>[] refused =
+        [
+            options => options.MaxPerPlacement = 0,
+            options => options.MaxGlobalExclusion = 0,
+            options => options.RefreshInterval = TimeSpan.FromSeconds(1) - tick,
+            options => options.RefreshInterval = TimeSpan.FromHours(1) + tick,
+            options => options.ProvisionSpread = -tick,
+            options => options.ProvisionSpread = TimeSpan.FromDays(365) + tick,
+        ];
+
+        foreach (Action<DecoyOptions> configure in accepted)
+        {
+            var options = new DecoyOptions();
+            Valid(options);
+            configure(options);
+            Assert.Null(DecoyOptionsValidation.Check(options));
+        }
+        foreach (Action<DecoyOptions> configure in refused)
+        {
+            var options = new DecoyOptions();
+            Valid(options);
+            configure(options);
+            Assert.StartsWith(
+                "Invalid decoy options: ",
+                DecoyOptionsValidation.Check(options)
+            );
+        }
+    }
+
+    [Fact]
     public void AcceptsCrackableAndTenantDomainOnceEveryNodeIsConfirmed()
     {
         ServiceCollection services = Marked();

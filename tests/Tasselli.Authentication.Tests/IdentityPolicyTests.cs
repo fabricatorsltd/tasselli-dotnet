@@ -1172,6 +1172,97 @@ public sealed class IdentityPolicyTests
     }
 
     [Fact]
+    public void IdentityOptionsAcceptEveryExactBoundAndRefuseOneStepPast()
+    {
+        var tick = TimeSpan.FromTicks(1);
+        Action<TasselliIdentityOptions>[] accepted =
+        [
+            options =>
+                options.Mfa.SetupSessionLifetime = TimeSpan.FromMinutes(1),
+            options => options.Mfa.SetupSessionLifetime = TimeSpan.FromDays(1),
+            options => options.Mfa.RequiredRoles = [new string('r', 128)],
+            options =>
+                options.Impersonation.MaximumLifetime = TimeSpan.FromMinutes(5),
+            options =>
+                options.Impersonation.MaximumLifetime = TimeSpan.FromHours(8),
+            options =>
+                options.Impersonation.StartFreshness = TimeSpan.FromMinutes(1),
+            options =>
+                options.Impersonation.StartFreshness = TimeSpan.FromMinutes(15),
+            options => options.EmailLink.Lifetime = TimeSpan.FromMinutes(5),
+            options => options.EmailLink.Lifetime = TimeSpan.FromHours(1),
+            options =>
+                options.EmailLink.MinimumDuration = TimeSpan.FromSeconds(2),
+            options =>
+                options.SessionMaximumAuthenticationAge = TimeSpan.FromMinutes(
+                    1
+                ),
+            options => options.StepUpMaximumAge = TimeSpan.FromDays(1),
+            options => options.ElevationLifetime = TimeSpan.FromMinutes(1),
+            options => options.ContinuationLifetime = TimeSpan.FromSeconds(30),
+            options =>
+                options.OidcRegistrationLifetime = TimeSpan.FromMinutes(1),
+            options =>
+                options.OidcRegistrationLifetime = TimeSpan.FromMinutes(30),
+        ];
+        Action<TasselliIdentityOptions>[] refused =
+        [
+            options =>
+                options.Mfa.SetupSessionLifetime =
+                    TimeSpan.FromMinutes(1) - tick,
+            options =>
+                options.Mfa.SetupSessionLifetime = TimeSpan.FromDays(1) + tick,
+            options => options.Mfa.RequiredRoles = [new string('r', 129)],
+            options =>
+                options.Impersonation.MaximumLifetime =
+                    TimeSpan.FromMinutes(5) - tick,
+            options =>
+                options.Impersonation.MaximumLifetime =
+                    TimeSpan.FromHours(8) + tick,
+            options =>
+                options.Impersonation.StartFreshness =
+                    TimeSpan.FromMinutes(1) - tick,
+            options =>
+                options.Impersonation.StartFreshness =
+                    TimeSpan.FromMinutes(15) + tick,
+            options =>
+                options.EmailLink.Lifetime = TimeSpan.FromMinutes(5) - tick,
+            options =>
+                options.EmailLink.Lifetime = TimeSpan.FromHours(1) + tick,
+            options =>
+                options.EmailLink.MinimumDuration =
+                    TimeSpan.FromSeconds(2) + tick,
+            options =>
+                options.SessionMaximumAuthenticationAge =
+                    TimeSpan.FromMinutes(1) - tick,
+            options => options.StepUpMaximumAge = TimeSpan.FromDays(1) + tick,
+            options =>
+                options.ElevationLifetime = TimeSpan.FromMinutes(1) - tick,
+            options =>
+                options.ContinuationLifetime = TimeSpan.FromSeconds(30) - tick,
+            options =>
+                options.OidcRegistrationLifetime =
+                    TimeSpan.FromMinutes(1) - tick,
+            options =>
+                options.OidcRegistrationLifetime =
+                    TimeSpan.FromMinutes(30) + tick,
+        ];
+
+        foreach (Action<TasselliIdentityOptions> configure in accepted)
+        {
+            var options = new TasselliIdentityOptions();
+            configure(options);
+            Assert.True(options.IsValid());
+        }
+        foreach (Action<TasselliIdentityOptions> configure in refused)
+        {
+            var options = new TasselliIdentityOptions();
+            configure(options);
+            Assert.False(options.IsValid());
+        }
+    }
+
+    [Fact]
     public async Task LabStyleAuthorityLogsInAndReauthenticatesAfterAddTasselliIdentity()
     {
         var facts = new IdentityFactsSource();

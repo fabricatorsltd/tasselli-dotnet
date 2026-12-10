@@ -214,6 +214,68 @@ public sealed partial class PasskeyTests
     }
 
     [Fact]
+    public void RelyingPartyIdAndOriginCountAreBoundedInclusively()
+    {
+        string longest = string.Join(
+            '.',
+            new string('a', 63),
+            new string('b', 63),
+            new string('c', 63),
+            new string('d', 61)
+        );
+        string tooLong = string.Join(
+            '.',
+            new string('a', 63),
+            new string('b', 63),
+            new string('c', 63),
+            new string('d', 62)
+        );
+        string[] ten =
+        [
+            .. Enumerable
+                .Range(0, 10)
+                .Select(i => "https://s" + i + ".example.test"),
+        ];
+
+        Assert.Equal(253, longest.Length);
+        Assert.True(
+            new NativePasskeyOptions
+            {
+                RelyingPartyId = longest,
+                Origins = ["https://" + longest],
+            }.IsValid()
+        );
+        Assert.False(
+            new NativePasskeyOptions
+            {
+                RelyingPartyId = tooLong,
+                Origins = ["https://" + tooLong],
+            }.IsValid()
+        );
+        Assert.True(
+            new NativePasskeyOptions
+            {
+                RelyingPartyId = "example.test",
+                Origins = ten,
+            }.IsValid()
+        );
+        Assert.False(
+            new NativePasskeyOptions
+            {
+                RelyingPartyId = "example.test",
+                Origins = [.. ten, "https://s10.example.test"],
+            }.IsValid()
+        );
+        Assert.False(
+            new NativePasskeyOptions
+            {
+                RelyingPartyId = "example.test",
+                Origins = [],
+            }.IsValid()
+        );
+    }
+
+    [Fact]
     public async Task RegistrationKeepsTheDefaultNamesWithoutAnEntitySource()
     {
         await using var fixture =

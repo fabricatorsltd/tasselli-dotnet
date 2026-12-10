@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -162,6 +164,125 @@ public sealed class ExternalLoginHandlerGuardTests
             );
 
         Assert.Equal(Rejected, error.Message);
+    }
+
+    [Fact]
+    public void RulesAcceptEveryLengthAtItsExactBound()
+    {
+        var issuer = new Uri(
+            "https://issuer.example.test/" + new string('p', 2020)
+        );
+
+        Assert.True(ExternalLoginRules.Text(new string('t', 256), 256));
+        Assert.False(ExternalLoginRules.Text(new string('t', 257), 256));
+        Assert.Equal(2048, issuer.OriginalString.Length);
+        Assert.True(ExternalLoginRules.Https(issuer));
+        Assert.False(
+            ExternalLoginRules.Https(new Uri(issuer.OriginalString + "p"))
+        );
+        ExternalLoginRules.ValidateKey(new(new string('t', 128), "google"));
+        Assert.Equal(
+            Rejected,
+            Assert
+                .Throws<InvalidOperationException>(() =>
+                    ExternalLoginRules.ValidateKey(
+                        new(new string('t', 129), "google")
+                    )
+                )
+                .Message
+        );
+    }
+
+    [Fact]
+    public void RulesAcceptEveryScopeAndAlgorithmBoundInclusively()
+    {
+        ImmutableArray<string> sixtyFour =
+        [
+            "openid",
+            .. Enumerable.Range(0, 63).Select(i => "s" + i),
+        ];
+        ImmutableArray<string> fullSum =
+        [
+            "openid",
+            .. Enumerable
+                .Range(0, 32)
+                .Select(i =>
+                    i.ToString("D2", CultureInfo.InvariantCulture)
+                    + new string('x', i < 25 ? 253 : 252)
+                ),
+        ];
+        ImmutableArray<string> algorithms =
+        [
+            "RS256",
+            "RS384",
+            "RS512",
+            "ES256",
+            "ES384",
+            "ES512",
+            "PS256",
+            "PS384",
+        ];
+
+        Assert.Equal(8192, fullSum.Sum(s => s.Length + 1));
+        foreach (
+            ExternalProviderDefinition accepted in new[]
+            {
+                Definition() with
+                {
+                    Scopes = sixtyFour,
+                },
+                Definition() with
+                {
+                    Scopes = ["openid", new string('s', 256)],
+                },
+                Definition() with
+                {
+                    Scopes = ["openid", "#[]~"],
+                },
+                Definition() with
+                {
+                    Scopes = fullSum,
+                },
+                Definition() with
+                {
+                    ValidAlgorithms = algorithms,
+                },
+            }
+        )
+        {
+            ExternalLoginRules.Validate(accepted, Driver());
+        }
+        foreach (
+            ExternalProviderDefinition refused in new[]
+            {
+                Definition() with
+                {
+                    Scopes = sixtyFour.Add("s63"),
+                },
+                Definition() with
+                {
+                    Scopes = ["openid", new string('s', 257)],
+                },
+                Definition() with
+                {
+                    Scopes = fullSum.SetItem(32, fullSum[32] + "x"),
+                },
+                Definition() with
+                {
+                    ValidAlgorithms = algorithms.Add("PS512"),
+                },
+            }
+        )
+        {
+            Assert.Equal(
+                Rejected,
+                Assert
+                    .Throws<InvalidOperationException>(() =>
+                        ExternalLoginRules.Validate(refused, Driver())
+                    )
+                    .Message
+            );
+        }
     }
 
     [Theory]

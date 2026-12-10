@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Diagnostics.Metrics;
 using System.Security.Cryptography;
 using System.Text;
@@ -284,6 +285,92 @@ public sealed class PasswordCredentialTests
         Assert.Equal(PasswordLoginStatus.Failed, result.Status);
         Assert.Equal(1, f.Hasher.Verifies);
         Assert.DoesNotContain(stored, f.Hasher.VerifiedHashes);
+    }
+
+    [Fact]
+    public async Task APasswordAtTheVerifyCeilingIsCheckedAgainstItsStoredHash()
+    {
+        var hasher = new SpyHasher(new FastPasswordHasher());
+        using var verifier = new PasswordVerifier(
+            hasher,
+            new PasswordCredentialOptions()
+        );
+        string password = new string(
+            'p',
+            PasswordCredentialOptions.VerifyMaximumLength
+        );
+        string stored = hasher.Hash(password);
+
+        Assert.Equal(
+            PasswordVerification.Success,
+            await verifier.VerifyAsync(password, stored, default)
+        );
+        Assert.Equal(stored, Assert.Single(hasher.VerifiedHashes));
+        Assert.Equal(
+            PasswordVerification.Failed,
+            await verifier.VerifyAsync(password + "p", stored, default)
+        );
+        Assert.Equal(2, hasher.Verifies);
+        Assert.NotEqual(stored, hasher.VerifiedHashes.Last());
+    }
+
+    [Fact]
+    public void OptionsAcceptEveryExactBoundAndRefuseOneStepPast()
+    {
+        var tick = TimeSpan.FromTicks(1);
+        ImmutableArray<AttemptLimit> four =
+        [
+            new(TimeSpan.FromMinutes(1), 10),
+            new(TimeSpan.FromHours(1), 10),
+            new(TimeSpan.FromDays(1), 10),
+            new(TimeSpan.FromDays(7), 10),
+        ];
+        Action<PasswordCredentialOptions>[] accepted =
+        [
+            options => options.MinimumLength = 64,
+            options => options.MaximumLength = options.MinimumLength,
+            options => options.MaximumLength = 256,
+            options => options.ChangeSessionLifetime = TimeSpan.FromDays(1),
+            options => options.MaximumConcurrentVerifications = 64,
+            options => options.DummyHash = new string('h', 2048),
+            options => options.ResetLifetime = TimeSpan.FromMinutes(5),
+            options => options.ResetLifetime = TimeSpan.FromHours(24),
+            options => options.ResetMinimumDuration = TimeSpan.FromSeconds(2),
+            options =>
+                options.NetworkLimit = new(ActionLimits.MaximumWindow, 1),
+            options => options.ResetAccountLimits = four,
+        ];
+        Action<PasswordCredentialOptions>[] refused =
+        [
+            options => options.MaximumLength = options.MinimumLength - 1,
+            options => options.DummyHash = new string('h', 2049),
+            options => options.ResetLifetime = TimeSpan.FromMinutes(5) - tick,
+            options => options.ResetLifetime = TimeSpan.FromHours(24) + tick,
+            options =>
+                options.ResetMinimumDuration = TimeSpan.FromSeconds(2) + tick,
+            options =>
+                options.NetworkLimit = new(
+                    ActionLimits.MaximumWindow + tick,
+                    1
+                ),
+            options =>
+                options.ResetAccountLimits = four.Add(
+                    new(TimeSpan.FromDays(30), 10)
+                ),
+        ];
+
+        foreach (Action<PasswordCredentialOptions> configure in accepted)
+        {
+            var options = new PasswordCredentialOptions();
+            configure(options);
+            Assert.True(options.IsValid());
+        }
+        foreach (Action<PasswordCredentialOptions> configure in refused)
+        {
+            var options = new PasswordCredentialOptions();
+            configure(options);
+            Assert.False(options.IsValid());
+        }
     }
 
     [Fact]

@@ -906,6 +906,61 @@ public sealed class SignalAdmissionTests
         );
     }
 
+    [Fact]
+    public void OptionsAtTheirExactBoundsAreAcceptedAndOneStepPastRefused()
+    {
+        var tick = TimeSpan.FromTicks(1);
+        Action<DetectionOptions>[] accepted =
+        [
+            options => options.BucketSize = TimeSpan.FromMinutes(5),
+            options => options.QueueCapacity = 1,
+            options => options.QueueCapacity = 100_000,
+            options => options.FlushInterval = TimeSpan.FromMilliseconds(50),
+            options => options.FlushInterval = TimeSpan.FromSeconds(30),
+            options =>
+            {
+                options.MaxAlertsPerSourcePerHour = 1;
+                options.MaxAlertsPerPlacementPerHour = 1;
+                options.MaxSourcesPerDecoyPerHour = 1;
+                options.MaxDrillAlertsPerRun = 1;
+            },
+            options => options.SignalRetention = TimeSpan.FromDays(7),
+            options => options.SignalRetention = TimeSpan.FromDays(730),
+            options => options.MaxDeliveryAge = options.BucketSize,
+        ];
+        Action<DetectionOptions>[] refused =
+        [
+            options =>
+                options.FlushInterval = TimeSpan.FromMilliseconds(50) - tick,
+            options => options.FlushInterval = TimeSpan.FromSeconds(30) + tick,
+            options => options.MaxAlertsPerPlacementPerHour = 0,
+            options => options.MaxSourcesPerDecoyPerHour = 0,
+            options => options.MaxDrillAlertsPerRun = 0,
+            options => options.SignalRetention = TimeSpan.FromDays(7) - tick,
+            options => options.SignalRetention = TimeSpan.FromDays(730) + tick,
+            options => options.MaxDeliveryAge = options.BucketSize - tick,
+        ];
+
+        foreach (Action<DetectionOptions> configure in accepted)
+        {
+            var options = new DetectionOptions
+            {
+                Key = DetectionTestTime.Key(1),
+            };
+            configure(options);
+            Assert.Null(DetectionOptionsRules.Check(options));
+        }
+        foreach (Action<DetectionOptions> configure in refused)
+        {
+            var options = new DetectionOptions
+            {
+                Key = DetectionTestTime.Key(1),
+            };
+            configure(options);
+            Assert.NotNull(DetectionOptionsRules.Check(options));
+        }
+    }
+
     private sealed class FixedRouter(string[]? names) : ISecurityAlertRouter
     {
         public ValueTask<ImmutableArray<string>> RouteAsync(
