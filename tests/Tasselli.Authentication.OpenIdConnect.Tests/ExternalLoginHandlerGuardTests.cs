@@ -351,6 +351,56 @@ public sealed class ExternalLoginHandlerGuardTests
         );
     }
 
+    [Fact]
+    public void RegistrationTakesAtMostThirtyTwoDrivers()
+    {
+        ExternalProviderDriver[] drivers =
+        [
+            .. Enumerable
+                .Range(0, 33)
+                .Select(index =>
+                    Driver("oidc-" + index.ToString(CultureInfo.InvariantCulture))
+                ),
+        ];
+        new ServiceCollection().AddTasselliExternalProviders(
+            new(new Uri("https://login.example.test")),
+            drivers[..32]
+        );
+
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            new ServiceCollection().AddTasselliExternalProviders(
+                new(new Uri("https://login.example.test")),
+                drivers
+            )
+        );
+
+        Assert.Equal(DuplicateDrivers, error.Message);
+    }
+
+    [Theory]
+    [InlineData("origins")]
+    [InlineData("authorization")]
+    [InlineData("token")]
+    [InlineData("user-info")]
+    public void RegistrationTakesAtMostThirtyTwoEntriesPerDriverList(
+        string list
+    )
+    {
+        new ServiceCollection().AddTasselliExternalProviders(
+            new(new Uri("https://login.example.test")),
+            OAuthDriver(list, 32)
+        );
+
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            new ServiceCollection().AddTasselliExternalProviders(
+                new(new Uri("https://login.example.test")),
+                OAuthDriver(list, 33)
+            )
+        );
+
+        Assert.Equal("Invalid external login driver policy.", error.Message);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.Unauthorized)]
     [InlineData(HttpStatusCode.InternalServerError)]
@@ -385,6 +435,32 @@ public sealed class ExternalLoginHandlerGuardTests
             );
 
         Assert.Equal(status, error.StatusCode);
+    }
+
+    // An OAuth driver whose named list holds count entries.
+    private static ExternalProviderDriver OAuthDriver(string list, int count)
+    {
+        var origin = new Uri("https://oauth.example.test");
+        ImmutableArray<Uri> origins = [origin];
+        ImmutableArray<Uri> many =
+        [
+            .. Enumerable.Repeat(
+                list == "origins" ? origin : new Uri(origin, "endpoint"),
+                count
+            ),
+        ];
+        ImmutableArray<Uri> endpoint = [new Uri(origin, "endpoint")];
+        return new("generic-oauth", ExternalLoginProtocol.OAuth2)
+        {
+            AuthorizationOrigins = list == "origins" ? many : origins,
+            TokenOrigins = origins,
+            UserInfoOrigins = origins,
+            MetadataOrigins = [],
+            KeyOrigins = [],
+            AuthorizationEndpoints = list == "authorization" ? many : endpoint,
+            TokenEndpoints = list == "token" ? many : endpoint,
+            UserInfoEndpoints = list == "user-info" ? many : endpoint,
+        };
     }
 
     private static ExternalProviderDriver Driver(string id = "generic-oidc") =>

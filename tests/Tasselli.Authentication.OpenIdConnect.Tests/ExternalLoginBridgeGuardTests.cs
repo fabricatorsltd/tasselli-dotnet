@@ -1,11 +1,14 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Primitives;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Authentication.OpenIdConnect;
 
@@ -183,6 +186,432 @@ public sealed class ExternalLoginBridgeGuardTests
         Assert.Equal(1, fixture.PendingIntents);
     }
 
+    // A frozen clock at a whole second: the state keeps its times to the
+    // second, so the callback runs at the very instant the flow started.
+    [Theory]
+    [InlineData(30, true)]
+    [InlineData(31, false)]
+    public async Task CallbackTakesAnAuthTimeUpToThirtySecondsAhead(
+        int offset,
+        bool accepted
+    )
+    {
+        await using ExternalRuntimeFixture fixture = await ClockedAsync();
+        fixture.ProfileClaims.Add(
+            "auth_time",
+            fixture.Clock.Now.ToUnixTimeSeconds() + offset
+        );
+        ExternalStart start = await fixture.BeginAsync("tenant-a", "same");
+
+        using HttpResponseMessage response = await fixture.CompleteAsync(start);
+
+        await AssertOutcomeAsync(fixture, response, accepted);
+    }
+
+    [Fact]
+    public async Task CallbackTakesAnAuthTimeOfZero()
+    {
+        await using ExternalRuntimeFixture fixture = await ClockedAsync();
+        fixture.ProfileClaims.Add("auth_time", 0L);
+        ExternalStart start = await fixture.BeginAsync("tenant-a", "same");
+
+        using HttpResponseMessage response = await fixture.CompleteAsync(start);
+
+        await AssertOutcomeAsync(fixture, response, true);
+    }
+
+    [Theory]
+    [InlineData("expires-now", false)]
+    [InlineData("expires-later", true)]
+    [InlineData("lifetime-shorter", true)]
+    [InlineData("lifetime-longer", false)]
+    [InlineData("binding-4096", true)]
+    [InlineData("binding-4097", false)]
+    public async Task CallbackBoundsTheTimesAndBindingTheStateCarries(
+        string shape,
+        bool accepted
+    )
+    {
+        await using ExternalRuntimeFixture fixture = await ClockedAsync();
+        ExternalStart start = await fixture.BeginAsync("tenant-a", "same");
+        ExternalCallback callback = await fixture.AuthorizeAsync(start);
+        ExternalLoginHost host =
+            fixture.Services.GetRequiredService<ExternalLoginHost>();
+        AuthenticationProperties properties = host.State.Unprotect(
+            callback.State
+        )!;
+        DateTimeOffset now = fixture.Clock.Now;
+        properties.IssuedUtc = now.AddMinutes(-1);
+        var lifetime = TimeSpan.FromMinutes(5);
+        switch (shape)
+        {
+            case "expires-now":
+                properties.ExpiresUtc = now;
+                break;
+            case "expires-later":
+                properties.ExpiresUtc = now.AddSeconds(1);
+                break;
+            case "lifetime-shorter":
+                properties.ExpiresUtc =
+                    properties.IssuedUtc + lifetime - TimeSpan.FromSeconds(1);
+                break;
+            case "lifetime-longer":
+                properties.ExpiresUtc =
+                    properties.IssuedUtc + lifetime + TimeSpan.FromSeconds(1);
+                break;
+            default:
+                properties.ExpiresUtc = now.AddMinutes(1);
+                string binding = properties.Items[
+                    "tasselli.external.provider"
+                ]!;
+                properties.Items["tasselli.external.provider"] = binding.PadRight(
+                    shape == "binding-4096" ? 4096 : 4097
+                );
+                break;
+        }
+
+        using HttpResponseMessage response = await fixture.CallbackAsync(
+            callback with
+            {
+                State = host.State.Protect(properties),
+            },
+            start.Cookies
+        );
+
+        await AssertOutcomeAsync(fixture, response, accepted);
+    }
+
+    [Theory]
+    [InlineData("count", 16, true)]
+    [InlineData("count", 17, false)]
+    [InlineData("value", 16_384, true)]
+    [InlineData("value", 16_385, false)]
+    [InlineData("length", 32_768, true)]
+    [InlineData("length", 32_769, false)]
+    public async Task CallbackBoundsTheQueryInclusively(
+        string shape,
+        int size,
+        bool accepted
+    )
+    {
+        await using ExternalRuntimeFixture fixture = await ClockedAsync();
+        ExternalStart start = await fixture.BeginAsync("tenant-a", "same");
+        ExternalCallback callback = await fixture.AuthorizeAsync(start);
+        string query =
+            "?code="
+            + callback.Code
+            + "&state="
+            + Uri.EscapeDataString(callback.State);
+        switch (shape)
+        {
+            case "count":
+                for (int index = 2; index < size; index++)
+                {
+                    query += "&p" + index.ToString(CultureInfo.InvariantCulture) + "=x";
+                }
+                break;
+            case "value":
+                query += "&p=" + new string('p', size);
+                break;
+            default:
+                int rest = size - query.Length - "&p=&q=".Length;
+                Assert.InRange(rest - 16_384, 1, 16_384);
+                query +=
+                    "&p="
+                    + new string('p', 16_384)
+                    + "&q="
+                    + new string('q', rest - 16_384);
+                Assert.Equal(size, query.Length);
+                break;
+        }
+
+        using HttpResponseMessage response = await SendCallbackAsync(
+            fixture,
+            start,
+            new HttpRequestMessage(
+                HttpMethod.Get,
+                new Uri(fixture.PublicOrigin, "/auth/external/callback" + query)
+            )
+        );
+
+        await AssertOutcomeAsync(fixture, response, accepted);
+    }
+
+    [Theory]
+    [InlineData("body", 32_768, true)]
+    [InlineData("body", 32_769, false)]
+    [InlineData("value", 16_384, true)]
+    [InlineData("value", 16_385, false)]
+    public async Task FormPostCallbackBoundsTheBodyInclusively(
+        string shape,
+        int size,
+        bool accepted
+    )
+    {
+        await using ExternalRuntimeFixture fixture = await ClockedAsync(
+            formPost: true
+        );
+        ExternalStart start = await fixture.BeginAsync("tenant-a", "same");
+        ExternalCallback callback = await fixture.AuthorizeAsync(start);
+        var values = new Dictionary<string, string>
+        {
+            ["code"] = callback.Code,
+            ["state"] = callback.State,
+        };
+        if (shape == "value")
+        {
+            values["p"] = new string('p', size);
+        }
+        else
+        {
+            values["p"] = new string('p', 16_384);
+            values["q"] = "";
+            int bare = await LengthAsync(values);
+            values["q"] = new string('q', size - bare);
+            Assert.InRange(size - bare, 1, 16_384);
+            Assert.Equal(size, await LengthAsync(values));
+        }
+
+        using HttpResponseMessage response = await SendCallbackAsync(
+            fixture,
+            start,
+            new HttpRequestMessage(
+                HttpMethod.Post,
+                new Uri(fixture.PublicOrigin, "/auth/external/callback")
+            )
+            {
+                Content = new FormUrlEncodedContent(values),
+            }
+        );
+
+        await AssertOutcomeAsync(fixture, response, accepted);
+    }
+
+    // A code of the limit reaches the token endpoint, which refuses it as
+    // unknown; one past the limit never leaves the bridge.
+    [Theory]
+    [InlineData(false, 4096, 1)]
+    [InlineData(false, 4097, 0)]
+    [InlineData(true, 4096, 1)]
+    [InlineData(true, 4097, 0)]
+    public async Task CallbackBoundsTheCodeInclusively(
+        bool formPost,
+        int length,
+        int tokenRequests
+    )
+    {
+        await using ExternalRuntimeFixture fixture = await ClockedAsync(
+            formPost: formPost
+        );
+        ExternalStart start = await fixture.BeginAsync("tenant-a", "same");
+        ExternalCallback callback = await fixture.AuthorizeAsync(start);
+
+        using HttpResponseMessage response = await fixture.CallbackAsync(
+            callback with
+            {
+                Code = new string('c', length),
+            },
+            start.Cookies
+        );
+
+        Assert.Equal(tokenRequests, fixture.TokenRequests);
+        await AssertOutcomeAsync(fixture, response, false);
+    }
+
+    [Theory]
+    [InlineData("X-Test-Content-Length", "0", true)]
+    [InlineData("X-Test-Content-Length", "5", false)]
+    [InlineData("X-Test-Transfer-Encoding", "chunked", false)]
+    public async Task QueryCallbackRefusesABody(
+        string header,
+        string value,
+        bool accepted
+    )
+    {
+        await using ExternalRuntimeFixture fixture = await ClockedAsync();
+        ExternalStart start = await fixture.BeginAsync("tenant-a", "same");
+        fixture.ProxyHeaders[header] = value;
+
+        using HttpResponseMessage response = await fixture.CompleteAsync(start);
+
+        await AssertOutcomeAsync(fixture, response, accepted);
+    }
+
+    // The store hands back the intent as it was created, ending at its
+    // creation, or living four minutes instead of five.
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(4, true)]
+    public async Task CallbackRefusesAnIntentEndingNowAndKeepsAShorterOne(
+        int minutes,
+        bool accepted
+    )
+    {
+        await using ExternalRuntimeFixture fixture = await ClockedAsync(
+            alter: intent =>
+                intent with
+                {
+                    ExpiresAt = intent.CreatedAt.AddMinutes(minutes),
+                }
+        );
+        ExternalStart start = await fixture.BeginAsync("tenant-a", "same");
+
+        using HttpResponseMessage response = await fixture.CompleteAsync(start);
+
+        await AssertOutcomeAsync(fixture, response, accepted);
+    }
+
+    // The flow started at this instant; the age bound comes from the stored
+    // intent and the auth_time from the provider.
+    [Theory]
+    [InlineData(0, 0, false)]
+    [InlineData(1, 0, true)]
+    [InlineData(86_400, 0, true)]
+    [InlineData(86_401, 0, false)]
+    [InlineData(300, -30, true)]
+    [InlineData(300, -31, false)]
+    [InlineData(300, 30, true)]
+    [InlineData(300, 31, false)]
+    [InlineData(10, -10, true)]
+    [InlineData(10, -11, false)]
+    public async Task ReauthenticationBoundsTheAuthTimeInclusively(
+        int maximumAgeSeconds,
+        int authTimeOffset,
+        bool accepted
+    )
+    {
+        await using ExternalRuntimeFixture fixture = await ClockedAsync(
+            reauthentication: true,
+            alter: intent =>
+                intent with
+                {
+                    Context = intent.Context with
+                    {
+                        Reauthentication =
+                            intent.Context.Reauthentication! with
+                            {
+                                MaximumAuthenticationAge = TimeSpan.FromSeconds(
+                                    maximumAgeSeconds
+                                ),
+                            },
+                    },
+                }
+        );
+        long now = fixture.Clock.Now.ToUnixTimeSeconds();
+        fixture.RawIdToken = (nonce, client) =>
+        {
+            Dictionary<string, object?> claims = fixture.Claims(nonce, client);
+            claims["auth_time"] = now + authTimeOffset;
+            return fixture.Sign(claims);
+        };
+        ExternalStart start = await fixture.BeginReauthenticationStartAsync(
+            "tenant-a",
+            "same"
+        );
+
+        using HttpResponseMessage response = await fixture.CompleteAsync(start);
+
+        Assert.Equal(
+            accepted ? HttpStatusCode.Redirect : HttpStatusCode.Forbidden,
+            response.StatusCode
+        );
+        Assert.Equal(accepted ? 1 : 0, fixture.Completion.Logins.Count);
+    }
+
+    private static async Task<ExternalRuntimeFixture> ClockedAsync(
+        bool formPost = false,
+        bool reauthentication = false,
+        Func<ExternalLoginIntent, ExternalLoginIntent>? alter = null
+    )
+    {
+        ExternalRuntimeFixture fixture = await ExternalRuntimeFixture.StartAsync(
+            oidcReauthentication: reauthentication,
+            oidcFormPost: formPost,
+            services: (f, services) =>
+            {
+                services.AddSingleton<TimeProvider>(f.Clock);
+                if (alter is not null)
+                {
+                    services.AddSingleton<IExternalLoginIntentStore>(
+                        new AlteringIntentStore(alter)
+                    );
+                }
+            },
+            pipeline: app =>
+                app.Use(
+                    async (http, next) =>
+                    {
+                        if (
+                            http.Request.Headers.TryGetValue(
+                                "X-Test-Content-Length",
+                                out StringValues length
+                            )
+                        )
+                        {
+                            http.Request.ContentLength = long.Parse(
+                                length.ToString(),
+                                CultureInfo.InvariantCulture
+                            );
+                        }
+                        if (
+                            http.Request.Headers.TryGetValue(
+                                "X-Test-Transfer-Encoding",
+                                out StringValues encoding
+                            )
+                        )
+                        {
+                            http.Request.Headers.TransferEncoding = encoding;
+                        }
+                        await next(http);
+                    }
+                )
+        );
+        fixture.Clock.Now = DateTimeOffset.FromUnixTimeSeconds(
+            fixture.Clock.Now.ToUnixTimeSeconds()
+        );
+        return fixture;
+    }
+
+    private static async Task AssertOutcomeAsync(
+        ExternalRuntimeFixture fixture,
+        HttpResponseMessage response,
+        bool accepted
+    )
+    {
+        if (accepted)
+        {
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            Assert.Single(fixture.Completion.Logins);
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Equal(Rejected, await CodeAsync(response));
+            Assert.Empty(fixture.Completion.Logins);
+        }
+    }
+
+    private static async Task<HttpResponseMessage> SendCallbackAsync(
+        ExternalRuntimeFixture fixture,
+        ExternalStart start,
+        HttpRequestMessage request
+    )
+    {
+        using (request)
+        {
+            request.Headers.Add("Cookie", start.Cookies);
+            return await fixture.Browser.SendAsync(request);
+        }
+    }
+
+    private static async Task<int> LengthAsync(
+        Dictionary<string, string> values
+    )
+    {
+        using var content = new FormUrlEncodedContent(values);
+        return (await content.ReadAsByteArrayAsync()).Length;
+    }
+
     private static Task<ExternalRuntimeFixture> StartAsync(BeginProbe probe) =>
         ExternalRuntimeFixture.StartAsync(
             services: (fixture, services) =>
@@ -260,6 +689,37 @@ internal sealed class RecordingProviderSource(RuntimeProviderSource inner)
     {
         _keys.Enqueue(key);
         return inner.GetAsync(key, cancellationToken);
+    }
+}
+
+/// <summary>A store that hands back the consumed intent as the test alters it.</summary>
+internal sealed class AlteringIntentStore(
+    Func<ExternalLoginIntent, ExternalLoginIntent> alter
+) : IExternalLoginIntentStore
+{
+    private readonly RuntimeIntentStore _inner = new();
+
+    public Task CreateAsync(
+        ExternalLoginIntent intent,
+        CancellationToken cancellationToken
+    ) => _inner.CreateAsync(intent, cancellationToken);
+
+    public async Task<ExternalLoginIntent?> TryConsumeAsync(
+        string intentId,
+        ExternalProviderBinding provider,
+        string browserBindingHash,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        ExternalLoginIntent? intent = await _inner.TryConsumeAsync(
+            intentId,
+            provider,
+            browserBindingHash,
+            now,
+            cancellationToken
+        );
+        return intent is null ? null : alter(intent);
     }
 }
 

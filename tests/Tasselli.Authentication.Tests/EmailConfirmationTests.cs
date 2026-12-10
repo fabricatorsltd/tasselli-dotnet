@@ -909,6 +909,33 @@ public sealed class EmailConfirmationTests
         );
     }
 
+    [Fact]
+    public void TheOptionBoundsAreInclusive()
+    {
+        foreach (
+            Action<TasselliEmailConfirmationOptions> change in new Action<TasselliEmailConfirmationOptions>[]
+            {
+                options => options.CodeLifetime = TimeSpan.FromMinutes(30),
+                options => options.LinkLifetime = TimeSpan.FromMinutes(5),
+                options => options.LinkLifetime = TimeSpan.FromDays(7),
+                options => options.MinimumDuration = TimeSpan.FromSeconds(2),
+            }
+        )
+        {
+            var options = new TasselliEmailConfirmationOptions();
+            change(options);
+            Assert.NotNull(
+                new EmailConfirmationService(
+                    new NoIntents(),
+                    new NoLimits(),
+                    new CapturingMailer(),
+                    Options.Create(options),
+                    TimeProvider.System
+                )
+            );
+        }
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(31)]

@@ -118,6 +118,107 @@ public sealed class OidcBridgeGuardTests
     }
 
     [Fact]
+    public async Task ACallbackBodyOfExactlyTheLimitIsRead()
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            OidcProviderProfile.Apple
+        );
+        OidcBrowserStart start = await f.BeginAsync();
+        OidcCallback callback = await f.AuthorizeAsync(start);
+
+        using HttpResponseMessage response = await PaddedCallbackAsync(
+            f,
+            start,
+            callback,
+            32_768
+        );
+
+        Assert.Equal(32_768, response.RequestMessage!.Content!.Headers.ContentLength);
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Single(f.Completion.Logins);
+    }
+
+    [Fact]
+    public async Task ACallbackAfterTheStartInstantCompletes()
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync();
+        OidcBrowserStart start = await f.BeginAsync();
+        f.Clock.Now = f.Clock.Now.AddSeconds(1);
+        OidcCallback callback = await f.AuthorizeAsync(start);
+
+        using HttpResponseMessage response = await f.CallbackAsync(
+            start,
+            callback
+        );
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Single(f.Completion.Logins);
+    }
+
+    // The store hands back an intent that ends now, or one that lives
+    // shorter than the bridge's lifetime.
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(4, true)]
+    public async Task CompletionRefusesAnIntentEndingNowAndKeepsAShorterOne(
+        int minutes,
+        bool accepted
+    )
+    {
+        RecordingIntentStore store = new()
+        {
+            Alter = intent =>
+                intent with
+                {
+                    ExpiresAt = intent.CreatedAt.AddMinutes(minutes),
+                },
+        };
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            intentStore: store
+        );
+        OidcBrowserStart start = await f.BeginAsync();
+        OidcCallback callback = await f.AuthorizeAsync(start);
+
+        using HttpResponseMessage response = await f.CallbackAsync(
+            start,
+            callback
+        );
+
+        Assert.Equal(1, store.Lookups);
+        if (accepted)
+        {
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            Assert.Single(f.Completion.Logins);
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Equal(Rejected, await CodeAsync(response));
+            Assert.Empty(f.Completion.Logins);
+        }
+    }
+
+    [Fact]
+    public async Task AContextIdOfTheMaximumLengthCompletes()
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync();
+        f.Context = f.Context with { ContextId = new string('c', 256) };
+        OidcBrowserStart start = await f.BeginAsync();
+        OidcCallback callback = await f.AuthorizeAsync(start);
+
+        using HttpResponseMessage response = await f.CallbackAsync(
+            start,
+            callback
+        );
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal(
+            new string('c', 256),
+            Assert.Single(f.Completion.Logins).Intent.Context.ContextId
+        );
+    }
+
+    [Fact]
     public async Task CompletionRechecksTheCallbackShapeWithoutTheMessageHook()
     {
         await using OidcFixture f = await OidcFixture.StartAsync(
@@ -600,9 +701,23 @@ public sealed class OidcBridgeGuardTests
     private static async Task<HttpResponseMessage> PaddedCallbackAsync(
         OidcFixture fixture,
         OidcBrowserStart start,
-        OidcCallback callback
+        OidcCallback callback,
+        int? total = null
     )
     {
+        int padding = 32_768;
+        if (total is { } length)
+        {
+            using var bare = new FormUrlEncodedContent(
+                new Dictionary<string, string>
+                {
+                    ["code"] = callback.Code,
+                    ["state"] = callback.State,
+                    ["padding"] = "",
+                }
+            );
+            padding = length - (await bare.ReadAsByteArrayAsync()).Length;
+        }
         using var request = new HttpRequestMessage(
             HttpMethod.Post,
             fixture.Provider.CallbackPath
@@ -613,7 +728,7 @@ public sealed class OidcBridgeGuardTests
                 {
                     ["code"] = callback.Code,
                     ["state"] = callback.State,
-                    ["padding"] = new string('p', 32_768),
+                    ["padding"] = new string('p', padding),
                 }
             ),
         };

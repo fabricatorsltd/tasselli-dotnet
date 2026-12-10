@@ -162,6 +162,187 @@ public sealed class CredentialServiceGuardTests
         );
     }
 
+    [Fact]
+    public async Task AnAccessGrantEndsAtTheAccessLifetimeOrTheClientExpiryWhicheverIsFirst()
+    {
+        var f = new Fixture();
+        IssuedCredential client = await f.IssueAsync(
+            CredentialKind.MachineClientSecret
+        );
+        Assert.Equal(
+            f.Now.AddMinutes(5),
+            (await f.ExchangeAsync(client, ["read"])).ExpiresAt
+        );
+        IssuedCredential shortLived = await f.IssueAsync(
+            CredentialKind.MachineClientSecret,
+            expiresAt: f.Now.AddMinutes(2)
+        );
+        Assert.Equal(
+            f.Now.AddMinutes(2),
+            (await f.ExchangeAsync(shortLived, ["read"])).ExpiresAt
+        );
+    }
+
+    [Fact]
+    public async Task ACredentialIsValidFromItsCreationUntilJustBeforeItsExpiry()
+    {
+        var f = new Fixture();
+        IssuedCredential issued = await f.IssueAsync();
+        DateTimeOffset issuedAt = f.Now;
+        f.Now = issuedAt.AddMinutes(1);
+        Assert.Equal(
+            issued.Id,
+            (
+                await f.Service.AuthenticateAsync(issued.Secret, "api", f.Ip)
+            ).CredentialId
+        );
+        f.Now = issued.ExpiresAt.AddTicks(-1);
+        Assert.Equal(
+            issued.Id,
+            (
+                await f.Service.AuthenticateAsync(issued.Secret, "api", f.Ip)
+            ).CredentialId
+        );
+        f.Now = issued.ExpiresAt;
+        CredentialException refused =
+            await Assert.ThrowsAsync<CredentialException>(() =>
+                f.Service.AuthenticateAsync(issued.Secret, "api", f.Ip)
+            );
+        Assert.Equal("Credentials.InvalidCredential", refused.Code);
+    }
+
+    [Fact]
+    public async Task AnExpiryMustBeAfterNowAndAtMostTheMaximumLifetimeAway()
+    {
+        var f = new Fixture();
+        CredentialException refused =
+            await Assert.ThrowsAsync<CredentialException>(() =>
+                f.IssueAsync(expiresAt: f.Now)
+            );
+        Assert.Equal("Credentials.InvalidInput", refused.Code);
+        Assert.NotNull(await f.IssueAsync(expiresAt: f.Now.AddTicks(1)));
+        Assert.NotNull(await f.IssueAsync(expiresAt: f.Now.AddDays(366)));
+        refused = await Assert.ThrowsAsync<CredentialException>(() =>
+            f.IssueAsync(expiresAt: f.Now.AddDays(366).AddTicks(1))
+        );
+        Assert.Equal("Credentials.InvalidInput", refused.Code);
+    }
+
+    [Fact]
+    public async Task ARequestCarriesAtMostSixtyFourScopes()
+    {
+        ImmutableArray<string> scopes =
+        [
+            .. Enumerable.Range(0, 65).Select(index => "scope" + index),
+        ];
+        var f = new Fixture { Admission = new(1, scopes) };
+        Assert.NotNull(await f.IssueAsync(scopes: scopes[..64]));
+        CredentialException refused =
+            await Assert.ThrowsAsync<CredentialException>(() =>
+                f.IssueAsync(scopes: scopes)
+            );
+        Assert.Equal("Credentials.InvalidInput", refused.Code);
+    }
+
+    [Fact]
+    public async Task ARequestTextIsBoundedInclusively()
+    {
+        var f = new Fixture();
+        Assert.NotNull(
+            await f.Service.IssueAsync(
+                f.Actor,
+                f.Request() with
+                {
+                    Name = new string('n', 128),
+                }
+            )
+        );
+        CredentialException refused =
+            await Assert.ThrowsAsync<CredentialException>(() =>
+                f.Service.IssueAsync(
+                    f.Actor,
+                    f.Request() with
+                    {
+                        Name = new string('n', 129),
+                    }
+                )
+            );
+        Assert.Equal("Credentials.InvalidInput", refused.Code);
+    }
+
+    [Fact]
+    public void TheOptionBoundsAreInclusive()
+    {
+        Assert.True(
+            OptionsAccepted(options => options.MaximumActivePerOwner = 1)
+        );
+        Assert.True(
+            OptionsAccepted(options => options.MaximumActivePerOwner = 1000)
+        );
+        Assert.False(
+            OptionsAccepted(options => options.MaximumActivePerOwner = 0)
+        );
+        Assert.False(
+            OptionsAccepted(options => options.MaximumActivePerOwner = 1001)
+        );
+        Assert.True(
+            OptionsAccepted(options =>
+                options.MaximumLifetime = TimeSpan.FromTicks(1)
+            )
+        );
+        Assert.True(
+            OptionsAccepted(options =>
+                options.MaximumLifetime = TimeSpan.FromDays(3660)
+            )
+        );
+        Assert.False(
+            OptionsAccepted(options => options.MaximumLifetime = TimeSpan.Zero)
+        );
+        Assert.False(
+            OptionsAccepted(options =>
+                options.MaximumLifetime = TimeSpan.FromDays(3660).Add(
+                    TimeSpan.FromTicks(1)
+                )
+            )
+        );
+        Assert.True(
+            OptionsAccepted(options =>
+                options.AccessLifetime = TimeSpan.FromTicks(1)
+            )
+        );
+        Assert.True(
+            OptionsAccepted(options =>
+                options.AccessLifetime = TimeSpan.FromMinutes(15)
+            )
+        );
+        Assert.False(
+            OptionsAccepted(options => options.AccessLifetime = TimeSpan.Zero)
+        );
+        Assert.False(
+            OptionsAccepted(options =>
+                options.AccessLifetime = TimeSpan.FromMinutes(15).Add(
+                    TimeSpan.FromTicks(1)
+                )
+            )
+        );
+    }
+
+    private static bool OptionsAccepted(Action<CredentialOptions> configure)
+    {
+        var services = new ServiceCollection();
+        services.AddTasselliCredentials(configure);
+        using ServiceProvider provider = services.BuildServiceProvider();
+        try
+        {
+            _ = provider.GetRequiredService<IOptions<CredentialOptions>>().Value;
+            return true;
+        }
+        catch (OptionsValidationException)
+        {
+            return false;
+        }
+    }
+
     private sealed class Fixture
         : TimeProvider,
             ICredentialAuthority,
@@ -173,7 +354,7 @@ public sealed class CredentialServiceGuardTests
             string,
             MachineAccessRecord
         > Access { get; } = new(StringComparer.Ordinal);
-        public DateTimeOffset Now { get; } = DateTimeOffset.UtcNow;
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
         public IPAddress Ip { get; } = IPAddress.Parse("192.0.2.17");
         public CredentialActor Actor { get; } =
             new("test", "admin", Guid.NewGuid());

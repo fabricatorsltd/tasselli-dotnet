@@ -323,6 +323,121 @@ public sealed class OidcNativeTests
         );
     }
 
+    // Times at whole seconds, each at the edge of its window: the 30 second
+    // skew for exp, nbf and iat, a minute ahead for auth_time, nbf before
+    // exp, and zero for iat and auth_time.
+    [Theory]
+    [InlineData("exp", -30, false)]
+    [InlineData("exp", -29, true)]
+    [InlineData("nbf", 30, true)]
+    [InlineData("nbf", 31, false)]
+    [InlineData("nbf-exp", 0, false)]
+    [InlineData("nbf-exp", -1, true)]
+    [InlineData("iat", 30, true)]
+    [InlineData("iat", 31, false)]
+    [InlineData("iat-zero", 0, true)]
+    [InlineData("auth_time", 60, true)]
+    [InlineData("auth_time", 61, false)]
+    [InlineData("auth_time-zero", 0, true)]
+    public async Task NativeTokenTimesAreBoundedInclusively(
+        string claim,
+        long offset,
+        bool accepted
+    )
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync();
+        f.Clock.Now = DateTimeOffset.FromUnixTimeSeconds(
+            f.Clock.Now.ToUnixTimeSeconds()
+        );
+        long now = f.Clock.Now.ToUnixTimeSeconds();
+        OidcNativeChallenge challenge = await f.BeginNativeAsync();
+        Dictionary<string, object?> claims = f.NativeClaims(challenge);
+        switch (claim)
+        {
+            case "nbf-exp":
+                claims["exp"] = now + 10;
+                claims["nbf"] = now + 10 + offset;
+                break;
+            case "iat-zero":
+                claims["iat"] = 0L;
+                break;
+            case "auth_time-zero":
+                claims["auth_time"] = 0L;
+                break;
+            default:
+                claims[claim] = now + offset;
+                break;
+        }
+
+        using HttpResponseMessage response = await f.ExchangeNativeAsync(
+            challenge,
+            f.Sign(claims)
+        );
+
+        if (accepted)
+        {
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            Assert.Single(f.Completion.Logins);
+        }
+        else
+        {
+            await RejectedAsync(response);
+            Assert.Empty(f.Completion.Logins);
+        }
+    }
+
+    // A client without configured parties still needs azp once a token
+    // names more than one audience.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task MultipleAudiencesNeedAzpEvenWithoutConfiguredParties(
+        bool withParty,
+        bool accepted
+    )
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync(
+            provider: provider =>
+                provider with
+                {
+                    NativeClients =
+                    [
+                        new(
+                            "open-mobile",
+                            ["native-client", "second-native-client"]
+                        ),
+                    ],
+                }
+        );
+        f.NativeClient = "open-mobile";
+        OidcNativeChallenge challenge = await f.BeginNativeAsync();
+        Dictionary<string, object?> claims = f.NativeClaims(challenge);
+        claims["aud"] = new[] { "native-client", "second-native-client" };
+        if (withParty)
+        {
+            claims["azp"] = "native-client";
+        }
+        else
+        {
+            claims.Remove("azp");
+        }
+
+        using HttpResponseMessage response = await f.ExchangeNativeAsync(
+            challenge,
+            f.Sign(claims)
+        );
+
+        if (accepted)
+        {
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+        else
+        {
+            await RejectedAsync(response);
+            Assert.Empty(f.Completion.Logins);
+        }
+    }
+
     private static async Task RejectedAsync(HttpResponseMessage response)
     {
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);

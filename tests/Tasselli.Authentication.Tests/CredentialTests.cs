@@ -53,6 +53,55 @@ public sealed class CredentialTests
         );
 
     [Fact]
+    public void APolicyHoldsAtMostSixtyFourNetworks()
+    {
+        CredentialNetworks.Validate(
+            new(CredentialNetworkMode.AllowList, [.. Enumerable.Repeat("192.0.2.1", 64)])
+        );
+        Assert.Equal(
+            "Credentials.InvalidNetworkPolicy",
+            Assert
+                .Throws<CredentialException>(() =>
+                    CredentialNetworks.Validate(
+                        new(
+                            CredentialNetworkMode.AllowList,
+                            [.. Enumerable.Repeat("192.0.2.1", 65)]
+                        )
+                    )
+                )
+                .Code
+        );
+    }
+
+    // The prefix length may carry leading zeros, so a valid network reaches
+    // any length.
+    [Fact]
+    public void ANetworkIsAtMostSixtyFourCharacters()
+    {
+        string longest = "0:0:0:0:0:0:0:1/" + "128".PadLeft(48, '0');
+        Assert.Equal(64, longest.Length);
+        Assert.True(
+            CredentialNetworks.Allows(
+                new(CredentialNetworkMode.AllowList, [longest]),
+                IPAddress.IPv6Loopback
+            )
+        );
+        Assert.Equal(
+            "Credentials.InvalidNetworkPolicy",
+            Assert
+                .Throws<CredentialException>(() =>
+                    CredentialNetworks.Validate(
+                        new(
+                            CredentialNetworkMode.AllowList,
+                            ["0:0:0:0:0:0:0:1/" + "128".PadLeft(49, '0')]
+                        )
+                    )
+                )
+                .Code
+        );
+    }
+
+    [Fact]
     public void AnUnrestrictedPolicyWithNetworksIsRefusedBeforeItAllows()
     {
         CredentialNetworkPolicy policy = new(
