@@ -793,6 +793,78 @@ public sealed class HoneypotTests
         );
     }
 
+    [Theory]
+    [InlineData("/", "//")]
+    [InlineData("/", "///")]
+    [InlineData("/.env", "//.env")]
+    [InlineData("/.env", "/.env//")]
+    [InlineData("/wp-admin/*", "//wp-admin/x")]
+    [InlineData("/wp-admin/*", "/wp-admin//x")]
+    [InlineData("/a//b", "/a/b")]
+    [InlineData("/a//b", "/a///b/")]
+    public void RepeatedSlashesCountAsOne(string configured, string request)
+    {
+        var paths = new HoneypotPaths([configured]);
+
+        Assert.Equal(configured, paths.Match(new PathString(request)));
+    }
+
+    [Theory]
+    [InlineData("/", "/x")]
+    [InlineData("/", "")]
+    [InlineData("/.env", "/.env/x")]
+    [InlineData("/wp-admin/*", "/wp-adminx")]
+    public void CollapsedSlashesMatchNothingElse(
+        string configured,
+        string request
+    )
+    {
+        var paths = new HoneypotPaths([configured]);
+
+        Assert.Null(paths.Match(new PathString(request)));
+    }
+
+    [Fact]
+    public void AConfiguredPathWithRepeatedSlashesConflictsWithItsMappedEndpoint()
+    {
+        var paths = new HoneypotPaths(["/api//x"]);
+
+        InvalidOperationException error =
+            Assert.Throws<InvalidOperationException>(() =>
+                paths.EnsureNoMappedEndpoint([
+                    new DefaultEndpointDataSource(
+                        new RouteEndpoint(
+                            _ => Task.CompletedTask,
+                            RoutePatternFactory.Parse("/api/x"),
+                            0,
+                            EndpointMetadataCollection.Empty,
+                            "x"
+                        )
+                    ),
+                ])
+            );
+        Assert.Contains("'/api//x'", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARequestWithRepeatedSlashesIsAHit()
+    {
+        await using Host host = await Host.StartAsync(
+            trusted: false,
+            configure: o =>
+            {
+                o.Paths = ["/wp-admin*", "/.env"];
+                o.Threshold = 2;
+            }
+        );
+        await host.GetAbsoluteAsync("http://localhost//.env");
+        Assert.Empty(host.Signals.Signals);
+
+        await host.GetAbsoluteAsync("http://localhost//wp-admin//setup.php");
+        SecuritySignal signal = Assert.Single(host.Signals.Signals);
+        Assert.Equal(SecurityRules.HoneypotHits, signal.Rule);
+    }
+
     private static ServiceProvider LimiterServices(RecordingLimiter limiter)
     {
         var services = new ServiceCollection();
@@ -913,6 +985,11 @@ public sealed class HoneypotTests
 
         public Task<HttpResponseMessage> GetAsync(string path) =>
             _client.GetAsync(new Uri(path, UriKind.Relative));
+
+        // A relative "//x" would name the host x; an absolute URI keeps the
+        // repeated slashes in the request path.
+        public Task<HttpResponseMessage> GetAbsoluteAsync(string uri) =>
+            _client.GetAsync(new Uri(uri, UriKind.Absolute));
 
         public async ValueTask DisposeAsync()
         {

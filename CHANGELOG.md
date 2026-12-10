@@ -75,6 +75,9 @@
   `tasselli.password_reset.overruns` now count only requests that took longer.
 - Pin the OpenID Connect dependency's `Microsoft.Bcl.Cryptography` transitive
   package to patched 10.0.16 (CVE-2026-128145).
+- Count a run of slashes as one in honeypot paths, so a probe such as `//.env`
+  or `//wp-admin/` is a hit. A configured path with repeated slashes is
+  normalized too: if it now names a mapped endpoint, startup fails.
 
 ## 0.33.1 (2026-12-04)
 

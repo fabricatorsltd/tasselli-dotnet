@@ -8,7 +8,8 @@ using Microsoft.AspNetCore.Routing.Template;
 namespace Tasselli.Detection.AspNetCore.Honeypots;
 
 // The configured paths: exact (trailing slash ignored) or a prefix ending in
-// "*", compared case-insensitively.
+// "*", compared case-insensitively. A run of slashes counts as one, in the
+// configured paths and in the request path alike.
 internal sealed class HoneypotPaths
 {
     private readonly Dictionary<string, string> _exact = new(
@@ -35,11 +36,11 @@ internal sealed class HoneypotPaths
             }
             if (path[^1] == '*')
             {
-                _prefixes.Add(path[..^1]);
+                _prefixes.Add(Collapse(path[..^1]));
             }
             else
             {
-                _exact[Trim(path)] = path;
+                _exact[Trim(Collapse(path))] = path;
             }
         }
     }
@@ -47,7 +48,7 @@ internal sealed class HoneypotPaths
     // The configured entry the request path matches, or null.
     public string? Match(PathString path)
     {
-        string value = path.Value ?? string.Empty;
+        string value = Collapse(path.Value ?? string.Empty);
         if (_exact.TryGetValue(Trim(value), out string? exact))
         {
             return exact;
@@ -227,4 +228,22 @@ internal sealed class HoneypotPaths
 
     private static string Trim(string path) =>
         path.Length > 1 ? path.TrimEnd('/') : path;
+
+    // Allocates only for a path that holds "//".
+    private static string Collapse(string path)
+    {
+        if (!path.Contains("//", StringComparison.Ordinal))
+        {
+            return path;
+        }
+        var collapsed = new StringBuilder(path.Length);
+        foreach (char c in path)
+        {
+            if (c != '/' || collapsed.Length == 0 || collapsed[^1] != '/')
+            {
+                collapsed.Append(c);
+            }
+        }
+        return collapsed.ToString();
+    }
 }
