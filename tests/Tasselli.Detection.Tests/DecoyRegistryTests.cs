@@ -546,6 +546,153 @@ public sealed class DecoyRegistryTests
     }
 
     [Fact]
+    public async Task AShortVersionListFailsStartOnTheShardItLeavesOut()
+    {
+        await using var fixture = new RegistryFixture();
+        var store = new RewritingStore(fixture.Store())
+        {
+            Versions = versions => versions.RemoveAt(versions.Length - 1),
+        };
+        using DecoyCatalog catalog = fixture.Catalog(store);
+
+        InvalidOperationException failure =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                catalog.InitializeAsync(default)
+            );
+
+        Assert.Equal(
+            "The decoy registry shard 63 could not be read with the configured decoy keys.",
+            failure.Message
+        );
+    }
+
+    [Fact]
+    public async Task AShardTheReadLeavesOutFailsStart()
+    {
+        await using var fixture = new RegistryFixture();
+        var store = new RewritingStore(fixture.Store())
+        {
+            Rows = rows => [.. rows.Where(row => row.ShardId != 5)],
+        };
+        using DecoyCatalog catalog = fixture.Catalog(store);
+
+        InvalidOperationException failure =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                catalog.InitializeAsync(default)
+            );
+
+        Assert.Equal(
+            "The decoy registry shard 5 could not be read with the configured decoy keys.",
+            failure.Message
+        );
+    }
+
+    [Fact]
+    public async Task AShardReadFailureKeepsTheSnapshotAndIsCounted()
+    {
+        await using var fixture = new RegistryFixture();
+        var store = new RewritingStore(fixture.Store());
+        using var reloads = new ReloadRecorder();
+        using DecoyCatalog catalog = fixture.Catalog(store);
+        await catalog.InitializeAsync(default);
+        DecoySnapshot before = catalog.Snapshot;
+        await fixture.AppendAsync(
+            "tenant-h",
+            RegistryFixture.Account("tenant-h", "u-10", "ten@example.test")
+        );
+        reloads.Clear();
+        store.FailShards = true;
+
+        InvalidOperationException failure =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                catalog.RefreshAsync(default)
+            );
+
+        Assert.Equal("Shard read failure.", failure.Message);
+        Assert.Same(before, catalog.Snapshot);
+        Assert.Equal(1, reloads.Count("failed"));
+    }
+
+    // Rows of a shard the refresh did not ask for, outside the 64 shards or
+    // read twice are passed over.
+    [Fact]
+    public async Task RowsTheRefreshDidNotAskForAreIgnored()
+    {
+        await using var fixture = new RegistryFixture();
+        var store = new RewritingStore(fixture.Store());
+        using var reloads = new ReloadRecorder();
+        using DecoyCatalog catalog = fixture.Catalog(store);
+        await catalog.InitializeAsync(default);
+        await fixture.AppendAsync(
+            "tenant-i",
+            RegistryFixture.Account("tenant-i", "u-11", "eleven@example.test")
+        );
+        int other = (fixture.Cipher.ShardOf("tenant-i") + 1) % 64;
+        RegistryShard stray = fixture.Seal(
+            other,
+            1,
+            [RegistryFixture.Account("tenant-j", "u-12", "stray@example.test")]
+        );
+        store.Rows = rows =>
+            [
+                stray,
+                .. rows,
+                .. rows,
+                stray with
+                {
+                    ShardId = 64,
+                },
+                stray with
+                {
+                    ShardId = -1,
+                },
+            ];
+        reloads.Clear();
+
+        await catalog.RefreshAsync(default);
+
+        Assert.True(catalog.IsDecoyLogin("eleven@example.test"));
+        Assert.False(catalog.IsDecoyLogin("stray@example.test"));
+        Assert.Equal(0, catalog.Snapshot.Shards[other].Version);
+        Assert.Equal(1, reloads.Count("reloaded"));
+        Assert.Equal(0, reloads.Count("failed"));
+    }
+
+    // The version list says newer but the row read is older than what this
+    // node holds: the fresh lookup answers Unavailable, not from that row.
+    [Fact]
+    public async Task ARowOlderThanTheSnapshotFailsTheFreshLookup()
+    {
+        await using var fixture = new RegistryFixture();
+        var store = new RewritingStore(fixture.Store());
+        await fixture.AppendAsync(
+            "tenant-k",
+            RegistryFixture.Account("tenant-k", "u-13")
+        );
+        int shardId = fixture.Cipher.ShardOf("tenant-k");
+        RegistryShard older = (
+            await fixture.Store().ReadShardsAsync([shardId], default)
+        ).Single();
+        await fixture.AppendAsync(
+            "tenant-k",
+            RegistryFixture.Account("tenant-k", "u-14")
+        );
+        using DecoyCatalog catalog = fixture.Catalog(store);
+        await catalog.InitializeAsync(default);
+        store.Versions = versions => versions.SetItem(shardId, 3);
+        store.Rows = rows =>
+            [.. rows.Select(row => row.ShardId == shardId ? older : row)];
+
+        DecoyLookup lookup = await catalog.FindAccountFreshAsync(
+            new(RegistryFixture.Authority, TestUserIds.Of("u-13")),
+            default
+        );
+
+        Assert.Equal(DecoyLookupResult.Unavailable, lookup.Result);
+        Assert.Equal(2, catalog.Snapshot.Shards[shardId].Version);
+    }
+
+    [Fact]
     public async Task EnsureShardsInsertsOnlyIntoAnEmptyTable()
     {
         await using var fixture = new RegistryFixture();
@@ -773,6 +920,59 @@ public sealed class DecoyRegistryTests
         {
             ShardReads.Enqueue([.. shardIds]);
             return inner.ReadShardsAsync(shardIds, cancellationToken);
+        }
+
+        public Task<bool> TryUpdateAsync(
+            RegistryShard shard,
+            long expectedVersion,
+            CancellationToken cancellationToken
+        ) => inner.TryUpdateAsync(shard, expectedVersion, cancellationToken);
+    }
+
+    // A store whose version list and shard rows the test rewrites, and
+    // whose shard read can be made to fail.
+    private sealed class RewritingStore(IDecoyRegistryStore inner)
+        : IDecoyRegistryStore
+    {
+        public Func<
+            ImmutableArray<long>,
+            ImmutableArray<long>
+        >? Versions { get; set; }
+
+        public Func<
+            ImmutableArray<RegistryShard>,
+            ImmutableArray<RegistryShard>
+        >? Rows { get; set; }
+
+        public bool FailShards { get; set; }
+
+        public Task EnsureShardsAsync(CancellationToken cancellationToken) =>
+            inner.EnsureShardsAsync(cancellationToken);
+
+        public async Task<ImmutableArray<long>> ReadVersionsAsync(
+            CancellationToken cancellationToken
+        )
+        {
+            ImmutableArray<long> versions = await inner.ReadVersionsAsync(
+                cancellationToken
+            );
+            return Versions is null ? versions : Versions(versions);
+        }
+
+        public async Task<ImmutableArray<RegistryShard>> ReadShardsAsync(
+            IReadOnlyCollection<int> shardIds,
+            CancellationToken cancellationToken
+        )
+        {
+            if (FailShards)
+            {
+                throw new InvalidOperationException("Shard read failure.");
+            }
+            ImmutableArray<RegistryShard> rows = await inner.ReadShardsAsync(
+                shardIds,
+                cancellationToken
+            );
+            return Rows is null ? rows : Rows(rows);
         }
 
         public Task<bool> TryUpdateAsync(

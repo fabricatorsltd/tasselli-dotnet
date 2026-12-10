@@ -300,6 +300,30 @@ public sealed class DecoyCatalogTests
     }
 
     [Fact]
+    public void ASnapshotNeedsEveryShard()
+    {
+        ImmutableArray<DecoySnapshot.Shard> shards = DecoySnapshot.Empty.Shards;
+
+        ImmutableArray<DecoySnapshot.Shard>[] wrongs =
+        [
+            shards.RemoveAt(63),
+            shards.Add(DecoySnapshot.Shard.Unread(64)),
+        ];
+        foreach (ImmutableArray<DecoySnapshot.Shard> wrong in wrongs)
+        {
+            ArgumentException refused = Assert.Throws<ArgumentException>(() =>
+                DecoySnapshot.Build(wrong, [Authority], 16, 1000, 1)
+            );
+            Assert.Equal("shards", refused.ParamName);
+            Assert.StartsWith(
+                "A snapshot holds every shard.",
+                refused.Message,
+                StringComparison.Ordinal
+            );
+        }
+    }
+
+    [Fact]
     public void TheGlobalBudgetCountsEachListAtItsPaddedSize()
     {
         DecoyEntry[] entries =

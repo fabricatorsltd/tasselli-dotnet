@@ -919,6 +919,67 @@ public sealed class DetectionCryptoTests
     }
 
     [Fact]
+    public void AFieldOverItsBoundOrNotUtf8IsMalformed()
+    {
+        var codec = new SignalPlaintextCodec();
+        byte[] plaintext = codec.Encode(MaximumSignal());
+        // Detail: its length at 581, its 400 bytes up to 983.
+        Assert.Equal(
+            400,
+            BinaryPrimitives.ReadUInt16BigEndian(plaintext.AsSpan(581))
+        );
+        byte[] longer = [.. plaintext];
+        BinaryPrimitives.WriteUInt16BigEndian(longer.AsSpan(581), 401);
+        longer[983] = (byte)'d';
+        byte[] invalid = [.. plaintext];
+        invalid[583] = 0xFF;
+
+        Assert.Throws<FormatException>(() => codec.Decode(longer));
+        Assert.Throws<FormatException>(() => codec.Decode(invalid));
+    }
+
+    // Past the end of the plaintext is malformed too, not an argument error.
+    [Fact]
+    public void AReadPastTheEndIsMalformed() =>
+        Assert.Throws<FormatException>(() =>
+            new PlaintextReader([1, 0, 0, 0], 4, 1).Int64()
+        );
+
+    [Fact]
+    public void AnAlertWithUnknownFlagsSeverityOrANegativeCountIsMalformed()
+    {
+        var codec = new AlertPlaintextCodec();
+        byte[] plaintext = codec.Encode(FullAlert());
+        Assert.Equal(FullAlert(), codec.Decode(plaintext));
+        byte[] flags = [.. plaintext];
+        flags[1] = 0x80;
+        byte[] severity = [.. plaintext];
+        severity[2] = 9;
+        byte[] count = [.. plaintext];
+        // Count follows the version, flags, severity, id and two instants.
+        BinaryPrimitives.WriteInt32BigEndian(count.AsSpan(35), -1);
+
+        Assert.Throws<FormatException>(() => codec.Decode(flags));
+        Assert.Throws<FormatException>(() => codec.Decode(severity));
+        Assert.Throws<FormatException>(() => codec.Decode(count));
+    }
+
+    [Fact]
+    public void AnAlertWithoutARuleIsRefused()
+    {
+        var codec = new AlertPlaintextCodec();
+
+        Assert.Equal(
+            "The alert has no rule.",
+            Assert
+                .Throws<ArgumentException>(() =>
+                    codec.Encode(FullAlert() with { Rule = "" })
+                )
+                .Message
+        );
+    }
+
+    [Fact]
     public void SealRefusesPlaintextsOutsideTheSizeClass()
     {
         using DetectionCrypto crypto = Crypto();

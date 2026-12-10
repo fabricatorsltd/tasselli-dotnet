@@ -1,0 +1,278 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Detection;
+using Tasselli.Detection.Sinks;
+
+namespace Tasselli.Integrations.Tests;
+
+// The mail sink's settings check, its digest memory and its timer, on a
+// clock whose timers fire only when the test says so.
+public sealed class MailAlertSinkTests
+{
+    [Fact]
+    public void ASenderDomainOutsideLettersDigitsDotsAndHyphensIsRefused()
+    {
+        ArgumentException refused = Assert.Throws<ArgumentException>(() =>
+            MailSinkSettings.From(
+                new MailSinkOptions
+                {
+                    Recipients = ["security@example.test"],
+                    Sender = "alerts@mail_relay.example.test",
+                }
+            )
+        );
+
+        Assert.Equal("options", refused.ParamName);
+        Assert.StartsWith(
+            "The mail sink sender domain must be ASCII letters, digits, dots and hyphens.",
+            refused.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    // The memory of a digested alert lasts its hour and the next one.
+    [Fact]
+    public async Task ADigestedAlertIsMailedAgainTwoHoursLater()
+    {
+        using var harness = new Harness();
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        await Hold(harness, Alert(2));
+        await harness.Sink.FlushDigestAsync(default);
+        Assert.Equal(2, harness.Transport.Sent.Count);
+
+        harness.Clock.Advance(TimeSpan.FromHours(1));
+        await harness.Sink.DeliverAsync(Alert(2), default);
+        Assert.Equal(2, harness.Transport.Sent.Count);
+
+        harness.Clock.Advance(TimeSpan.FromHours(1));
+        await harness.Sink.DeliverAsync(Alert(2), default);
+        Assert.Equal(3, harness.Transport.Sent.Count);
+        Assert.StartsWith(
+            "Security alert [High]",
+            harness.Transport.Sent.Last().Subject,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task TheTimerSendsTheDigest()
+    {
+        using var harness = new Harness();
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        await Hold(harness, Alert(2));
+        var digest = new TaskCompletionSource<OutgoingMail>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        harness.Transport.OnSubmit = mail =>
+        {
+            digest.TrySetResult(mail);
+            return Task.CompletedTask;
+        };
+
+        Assert.Equal(
+            TimeSpan.FromHours(1) + TimeSpan.FromSeconds(1),
+            Assert.Single(harness.Clock.Dues)
+        );
+        harness.Clock.Fire();
+
+        OutgoingMail sent = await digest.Task.WaitAsync(
+            TimeSpan.FromSeconds(10)
+        );
+        Assert.Equal("Security alerts digest: 1 alerts", sent.Subject);
+    }
+
+    // An alert held while the digest is being sent waits for the next one:
+    // the timer is armed again for the end of the hour.
+    [Fact]
+    public async Task AnAlertHeldDuringTheDigestArmsTheTimerAgain()
+    {
+        using var harness = new Harness();
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        await Hold(harness, Alert(2));
+        harness.Clock.Advance(TimeSpan.FromMinutes(20));
+        harness.Transport.OnSubmit = async _ =>
+        {
+            harness.Transport.OnSubmit = null;
+            await Hold(harness, Alert(3));
+        };
+
+        await harness.Sink.FlushDigestAsync(default);
+
+        Assert.Equal(
+            [
+                TimeSpan.FromHours(1) + TimeSpan.FromSeconds(1),
+                TimeSpan.FromMinutes(40) + TimeSpan.FromSeconds(1),
+            ],
+            harness.Clock.Dues.ToArray()
+        );
+        harness.Clock.Fire();
+        await WaitAsync(() => harness.Transport.Sent.Count == 3);
+        Assert.Equal(
+            "Security alerts digest: 1 alerts",
+            harness.Transport.Sent.Last().Subject
+        );
+    }
+
+    // The hour ends between the digest's two clock reads: the timer still
+    // waits a second, never less.
+    [Fact]
+    public async Task ADigestThatEndsPastTheHourArmsTheTimerForAtLeastASecond()
+    {
+        using var harness = new Harness();
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        await Hold(harness, Alert(2));
+        harness.Transport.OnSubmit = async _ =>
+        {
+            harness.Transport.OnSubmit = null;
+            await Hold(harness, Alert(3));
+            harness.Clock.Advance(
+                TimeSpan.FromHours(1) - TimeSpan.FromMilliseconds(500)
+            );
+            harness.Clock.Step = TimeSpan.FromSeconds(1);
+        };
+
+        await harness.Sink.FlushDigestAsync(default);
+
+        Assert.Equal(TimeSpan.FromSeconds(1), harness.Clock.Dues.Last());
+    }
+
+    private static Task<AlertDeliveryRetryException> Hold(
+        Harness harness,
+        SecurityAlert alert
+    ) =>
+        Assert.ThrowsAsync<AlertDeliveryRetryException>(() =>
+            harness.Sink.DeliverAsync(alert, default)
+        );
+
+    private static async Task WaitAsync(Func<bool> condition)
+    {
+        DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Timed out.");
+            await Task.Delay(10);
+        }
+    }
+
+    private static SecurityAlert Alert(int n) =>
+        new(
+            new Guid(n, 1, 2, [1, 2, 3, 4, 5, 6, 7, 8]),
+            "decoy.login.attempt",
+            SecuritySeverity.High,
+            DetectionTestTime.Start,
+            DetectionTestTime.Start.AddMinutes(5),
+            n
+        )
+        {
+            PlacementKey = "admin-panel",
+            Detail = "wrong password",
+        };
+
+    // One mail per hour, so the second alert of an hour is held.
+    private sealed class Harness : IDisposable
+    {
+        private readonly ServiceProvider _provider;
+
+        public HeldClock Clock { get; } = new(DetectionTestTime.Start);
+
+        public Transport Transport { get; } = new();
+
+        public MailAlertSink Sink { get; }
+
+        public Harness()
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton<IMailTransport>(Transport);
+            _provider = services.BuildServiceProvider();
+            Sink = new MailAlertSink(
+                "ops.mail",
+                MailSinkSettings.From(
+                    new MailSinkOptions
+                    {
+                        Recipients = ["security@example.test"],
+                        Sender = "alerts@example.test",
+                        MaxMailsPerHour = 1,
+                    }
+                ),
+                _provider.GetRequiredService<IServiceScopeFactory>(),
+                Clock
+            );
+        }
+
+        public void Dispose()
+        {
+            Sink.Dispose();
+            _provider.Dispose();
+        }
+    }
+
+    private sealed class Transport : IMailTransport
+    {
+        public ConcurrentQueue<OutgoingMail> Sent { get; } = new();
+
+        public Func<OutgoingMail, Task>? OnSubmit { get; set; }
+
+        public async Task<MailSubmission> SubmitAsync(
+            OutgoingMail message,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Sent.Enqueue(message);
+            if (OnSubmit is { } submit)
+            {
+                await submit(message);
+            }
+            return new(message.MessageId, DateTimeOffset.UnixEpoch);
+        }
+    }
+
+    // Each read returns the time, then moves it on by Step. Timers record
+    // every due time and fire on Fire only.
+    private sealed class HeldClock(DateTimeOffset start) : TimeProvider
+    {
+        private long _ticks = start.UtcTicks;
+        private Action? _fire;
+
+        public TimeSpan Step { get; set; }
+
+        public ConcurrentQueue<TimeSpan> Dues { get; } = new();
+
+        public override DateTimeOffset GetUtcNow() =>
+            new(
+                Interlocked.Add(ref _ticks, Step.Ticks) - Step.Ticks,
+                TimeSpan.Zero
+            );
+
+        public void Advance(TimeSpan by) =>
+            Interlocked.Add(ref _ticks, by.Ticks);
+
+        public void Fire() => _fire!();
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        )
+        {
+            Dues.Enqueue(dueTime);
+            _fire = () => callback(state);
+            return new HeldTimer(Dues);
+        }
+
+        private sealed class HeldTimer(ConcurrentQueue<TimeSpan> dues) : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                dues.Enqueue(dueTime);
+                return true;
+            }
+
+            public void Dispose() { }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+}

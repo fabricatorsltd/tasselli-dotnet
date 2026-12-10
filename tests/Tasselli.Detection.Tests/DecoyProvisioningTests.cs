@@ -611,6 +611,35 @@ public sealed class DecoyProvisioningTests
         );
     }
 
+    // The job runs the due pass on its own, and a stop during the pass ends
+    // it without a failure warning.
+    [Fact]
+    public async Task TheJobCreatesADueAccountAndAStopEndsItQuietly()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        DecoyEntry planned = Assert.Single(
+            await host.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+        );
+        DecoyProvisioningJob job =
+            host.Services.GetRequiredService<DecoyProvisioningJob>();
+        host.AdvanceTo(planned.CreatedAt);
+        host.Writer.OnCreate = () => _ = job.StopAsync(default);
+
+        await job.StartAsync(default);
+        await job.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.Equal(
+            planned.UserId,
+            Assert.Single(host.Writer.Created).Subject.UserId
+        );
+        Assert.DoesNotContain(host.Logs.Entries, entry =>
+            entry.Message.Contains(
+                "provisioning pass failed",
+                StringComparison.Ordinal
+            )
+        );
+    }
+
     // The host registers a version 7 generator for its users, not the
     // version 4 default: every decoy id comes from it, so neither version,
     // variant nor text form tells a decoy from a real account.

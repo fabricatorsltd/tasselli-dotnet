@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Net;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -1039,6 +1040,55 @@ public sealed class SecurityDrillTests
         Assert.True(harness.Signals.Flooded);
     }
 
+    // The drill network: a run keeps its host for Retention, then takes the
+    // next host in turn; a full network drops the runs whose time is over.
+
+    [Fact]
+    public void AnExpiredRunTakesTheNextHostAndKeepsItForTheRetention()
+    {
+        TestClock clock = DetectionTestTime.Clock();
+        var network = new DrillNetwork(clock);
+        var run = Guid.NewGuid();
+        byte host = Host(network, run);
+
+        for (int i = 0; i < 3; i++)
+        {
+            clock.Advance(DrillNetwork.Retention);
+            byte next = Host(network, run);
+            Assert.Equal(host % 253 + 1, next);
+            clock.Advance(DrillNetwork.Retention - TimeSpan.FromTicks(1));
+            Assert.Equal(next, Host(network, run));
+            host = next;
+        }
+    }
+
+    [Fact]
+    public void AFullNetworkDropsTheRunsWhoseRetentionEnded()
+    {
+        TestClock clock = DetectionTestTime.Clock();
+        var network = new DrillNetwork(clock);
+        for (int i = 0; i < 4_095; i++)
+        {
+            network.AddressFor(Guid.NewGuid());
+        }
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var live = Guid.NewGuid();
+        byte host = Host(network, live);
+        clock.Advance(DrillNetwork.Retention - TimeSpan.FromMinutes(1));
+
+        network.AddressFor(Guid.NewGuid());
+
+        var runs = (System.Collections.ICollection)
+            typeof(DrillNetwork)
+                .GetField(
+                    "_runs",
+                    BindingFlags.NonPublic | BindingFlags.Instance
+                )!
+                .GetValue(network)!;
+        Assert.Equal(2, runs.Count);
+        Assert.Equal(host, Host(network, live));
+    }
+
     // The decoy steps on hosts that refuse or offer what they call.
 
     [Fact]
@@ -1228,6 +1278,9 @@ public sealed class SecurityDrillTests
         Assert.Equal(DrillStepStatus.Failed, step.Status);
         return step.Reason;
     }
+
+    private static byte Host(DrillNetwork network, Guid run) =>
+        network.AddressFor(run).GetAddressBytes()[3];
 
     internal readonly record struct DrillResidue(int Rows)
     {
