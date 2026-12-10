@@ -371,6 +371,31 @@ public sealed class OidcTasselliLoginTests
         );
     }
 
+    // The callback outcome lasts five minutes: read one tick before, gone at.
+    [Fact]
+    public async Task TheCallbackOutcomeEndsExactlyAtItsLifetime()
+    {
+        await using Harness h = await Harness.StartAsync();
+        h.Links.Resolution = null;
+        OidcBrowser early = await h.BrowserAsync();
+        (await h.SignInAtProviderAsync(early)).Dispose();
+        h.Oidc.Clock.Now += TimeSpan.FromMinutes(5) - TimeSpan.FromTicks(1);
+        await ErrorAsync(
+            await early.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.Forbidden,
+            "Authentication.AccountNotLinked"
+        );
+
+        OidcBrowser late = await h.BrowserAsync();
+        (await h.SignInAtProviderAsync(late)).Dispose();
+        h.Oidc.Clock.Now += TimeSpan.FromMinutes(5);
+        await ErrorAsync(
+            await late.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+    }
+
     [Fact]
     public async Task AnUnlinkedRegistrationGetsNoSessionAndNoNewHandle()
     {

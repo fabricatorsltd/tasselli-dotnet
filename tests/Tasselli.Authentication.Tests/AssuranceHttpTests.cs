@@ -442,6 +442,23 @@ public sealed partial class SessionHttpTests
         );
     }
 
+    [Fact]
+    public void AssuranceOptionsAcceptAHeaderOfExactlySixtyFourCharacters()
+    {
+        Assert.True(
+            new TasselliAssuranceOptions
+            {
+                StepUpHeader = "X-" + new string('a', 62),
+            }.IsValid()
+        );
+        Assert.False(
+            new TasselliAssuranceOptions
+            {
+                StepUpHeader = "X-" + new string('a', 63),
+            }.IsValid()
+        );
+    }
+
     private static async Task<string?> StepUpSeenAsync(
         HttpResponseMessage response
     )

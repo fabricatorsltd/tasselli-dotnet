@@ -269,6 +269,49 @@ public sealed class ActionLimiterTests
         Assert.Equal(3, await CountAsync(f, actor, Start.AddHours(2.5)));
     }
 
+    // Two denied keys with the same wait: the first in digest order is named.
+    [Fact]
+    public async Task AnEqualWaitNamesTheFirstDeniedKeyInDigestOrder()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        ActionLimitKey left = new("limit.left", "p", TimeSpan.FromHours(1), 1);
+        ActionLimitKey right = new(
+            "limit.right",
+            "p",
+            TimeSpan.FromHours(1),
+            1
+        );
+        string first = new[] { left, right }
+            .OrderBy(
+                key =>
+                    ActionLimitDigest.KeyHash(
+                        Options.PartitionKey.AsSpan(),
+                        key.Name,
+                        key.Window.Ticks,
+                        key.Partition
+                    ),
+                StringComparer.Ordinal
+            )
+            .First()
+            .Name;
+
+        Assert.True((await AcquireAsync(f, Start, left, right)).IsSuccess);
+        Result denied = await AcquireAsync(
+            f,
+            Start.AddMinutes(30),
+            right,
+            left
+        );
+
+        RetryAfterError error = Assert.IsType<RetryAfterError>(denied.Error);
+        Assert.Equal(1800, error.RetryAfterSeconds);
+        Assert.Equal(
+            "Too many attempts for '" + first + "'.",
+            error.Description
+        );
+    }
+
     [Fact]
     public Task SqliteConcurrentAcquisitionsAdmitExactlyTheLimit() =>
         ConcurrentAsync(postgres: false);
@@ -556,6 +599,30 @@ public sealed class ActionLimiterTests
             );
 
         Assert.Equal("Action limit row is unavailable.", error.Message);
+    }
+
+    [Fact]
+    public async Task ARowThatCannotBeWrittenIsLockedExactlyThreeTimes()
+    {
+        var recorder = new LockRecorder();
+        await using var f = new PrimitivesFixture(false, recorder);
+        await f.InitializeAsync();
+        await using PrimitivesContext db = f.CreateDbContext();
+        await db.Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER no_limit BEFORE INSERT ON action_limits "
+                + "BEGIN SELECT RAISE(ABORT, 'no row'); END"
+        );
+        await using IDbContextTransaction transaction =
+            await db.Database.BeginTransactionAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new EfActionLimiter<PrimitivesContext>(db, Options).TryAcquireAsync(
+                [new("a", "p", TimeSpan.FromHours(1), 3)],
+                Start
+            )
+        );
+
+        Assert.Equal(3, recorder.Statements.Count);
     }
 
     // The attempt limiter refuses invalid keys before it opens a context or

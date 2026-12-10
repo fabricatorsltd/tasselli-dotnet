@@ -255,6 +255,27 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public void KeyBoundsAreInclusive()
+    {
+        using var p256 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        string pem = p256.ExportPkcs8PrivateKeyPem();
+        string padded = pem + new string('\n', 8192 - pem.Length);
+
+        Assert.Equal(8192, padded.Length);
+        Assert.True(KeysAccepted([new("k1", padded)]));
+        Assert.False(KeysAccepted([new("k1", padded + "\n")]));
+        Assert.True(KeysAccepted([Key("k", p256)]));
+        Assert.True(KeysAccepted([Key(new string('k', 64), p256)]));
+        Assert.False(KeysAccepted([Key(new string('k', 65), p256)]));
+        Assert.False(KeysAccepted([Key("", p256)]));
+        Assert.True(
+            KeysAccepted([
+                .. Enumerable.Range(0, 4).Select(index => Key("k" + index, p256)),
+            ])
+        );
+    }
+
+    [Fact]
     public async Task AnAssertionOverTheCookieCapIsNotIssuedAndTheLoginStillSucceeds()
     {
         await using var host = new HttpFixture();
@@ -850,6 +871,28 @@ public sealed partial class SessionHttpTests
 
     private static SessionAssertionKey Key(string id, ECDsa key) =>
         new(id, key.ExportPkcs8PrivateKeyPem());
+
+    // Only the key rules decide: the transport is registered, never built.
+    private static bool KeysAccepted(ImmutableArray<SessionAssertionKey> keys)
+    {
+        using ServiceProvider services = new ServiceCollection()
+            .AddSingleton<SessionHttpTransport>(_ =>
+                throw new InvalidOperationException("Not built.")
+            )
+            .AddTasselliSessionAssertions(options => options.Keys = keys)
+            .BuildServiceProvider();
+        try
+        {
+            _ = services
+                .GetRequiredService<IOptions<SessionAssertionOptions>>()
+                .Value;
+            return true;
+        }
+        catch (OptionsValidationException)
+        {
+            return false;
+        }
+    }
 
     private static async Task<AssertionClaims> StartAssertionsAsync(
         HttpFixture host,

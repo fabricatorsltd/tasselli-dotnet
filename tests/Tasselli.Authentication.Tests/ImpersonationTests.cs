@@ -651,6 +651,36 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task AStartKeepsAGrantShorterThanTheMaximum()
+    {
+        await using var host = new HttpFixture();
+        await StartImpersonationAsync(
+            host,
+            new Authorizer { Lifetime = TimeSpan.FromMinutes(3) }
+        );
+        using PasskeyTests.SoftwareAuthenticator device =
+            await StaffDeviceAsync(host);
+        Caller staff = await Caller.PasskeyLoginAsync(
+            host,
+            SessionProfile.Native,
+            device
+        );
+        DateTimeOffset started = host.State.Base.Clock.GetUtcNow();
+
+        JsonElement grant = await ValueAsync(
+            await staff.SendAsync(Impersonation + staff.Path, Start("user-2"))
+        );
+
+        Assert.Equal(
+            started + TimeSpan.FromMinutes(3),
+            grant
+                .GetProperty("session")
+                .GetProperty("absoluteExpiresAt")
+                .GetDateTimeOffset()
+        );
+    }
+
+    [Fact]
     public async Task ThePolicyProviderSeesTheActorOnlyInsideImpersonation()
     {
         await using var host = new HttpFixture();

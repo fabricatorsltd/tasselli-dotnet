@@ -951,6 +951,53 @@ public sealed partial class PasskeyTests
         );
     }
 
+    // An account-less assertion looks its credential ID up only within the
+    // credential and ID length bounds.
+    [Fact]
+    public async Task AnAssertionCandidateIsLookedUpOnlyWithinTheLengthBounds()
+    {
+        var store = new PasskeyLookups();
+        using ServiceProvider services =
+            new ServiceCollection().BuildServiceProvider();
+        var verifier = new NativePasskeyVerifier(
+            store,
+            Options.Create(
+                new NativePasskeyOptions
+                {
+                    RelyingPartyId = "example.test",
+                    Origins = ["https://login.example.test"],
+                }
+            ),
+            new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
+            services
+        );
+        string credential = "{\"id\":\"padded\"}";
+        string full = credential + new string(' ', 65536 - credential.Length);
+
+        foreach (
+            (string json, string? looked) in new[]
+            {
+                (full, "padded"),
+                (full + " ", null),
+                ("{\"id\":\"a\"}", "a"),
+                ("{\"id\":\"\"}", null),
+                (
+                    "{\"id\":\"" + new string('i', 2048) + "\"}",
+                    new string('i', 2048)
+                ),
+                ("{\"id\":\"" + new string('i', 2049) + "\"}", null),
+            }
+        )
+        {
+            store.Ids.Clear();
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                verifier.VerifyAssertionAsync("cloud", null, "state", json, default)
+            );
+            string[] expected = looked is null ? [] : [looked];
+            Assert.Equal(expected, store.Ids);
+        }
+    }
+
     internal static NativePasskeyVerifier Verifier(
         StrongAuthenticationTests.AuthenticationFixture fixture,
         IServiceProvider services,
@@ -1004,4 +1051,54 @@ public sealed partial class PasskeyTests
                 new FixedEntitySource(names)
             )
             .BuildServiceProvider();
+
+    // Records the credential IDs looked up; finds no account.
+    private sealed class PasskeyLookups : IStrongAuthenticationStore
+    {
+        public List<string> Ids { get; } = [];
+
+        public Task<AuthenticationAccount?> FindByPasskeyAsync(
+            string authority,
+            string credentialId,
+            CancellationToken cancellationToken
+        )
+        {
+            Ids.Add(credentialId);
+            return Task.FromResult<AuthenticationAccount?>(null);
+        }
+
+        public Task<AuthenticationAccount?> ReadAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task CreateChallengeAsync(
+            AuthenticationChallenge challenge,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<AuthenticationChallenge?> ReadChallengeAsync(
+            string challengeId,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<AuthenticationChallenge?> TryReserveAttemptAsync(
+            AuthenticationChallenge challenge,
+            DateTimeOffset now,
+            int maximumAttempts,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<bool> TryCommitAsync(
+            AuthenticationCommit commit,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task RegisterFailureAsync(
+            AuthenticationChallenge challenge,
+            DateTimeOffset now,
+            int maximumAttempts,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+    }
 }

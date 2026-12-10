@@ -435,6 +435,193 @@ public sealed class CredentialTests
         }
     }
 
+    [Fact]
+    public void TheAudienceIsBoundedInclusively()
+    {
+        Assert.True(AudienceAccepted(new string('a', 128)));
+        Assert.False(AudienceAccepted(new string('a', 129)));
+    }
+
+    // Each form value stays under its own limit; only the total varies.
+    [Theory]
+    [InlineData(8192, "unsupported_grant_type")]
+    [InlineData(8193, "invalid_request")]
+    public async Task AnExchangeBodyIsReadUpToEightKilobytes(
+        int length,
+        string error
+    )
+    {
+        var f = new Fixture();
+        await using WebApplication app = await HostAsync(
+            f,
+            CredentialClientIpSource.AuthenticatedBff
+        );
+        using HttpClient client = BffClient(app, f);
+        string value = new('x', 2037);
+        string body =
+            "grant_type="
+            + value
+            + "&scope="
+            + value
+            + "&client_id="
+            + value
+            + "&client_secret="
+            + value
+            + new string('x', length - 8192);
+        using var content = new StringContent(
+            body,
+            Encoding.ASCII,
+            "application/x-www-form-urlencoded"
+        );
+
+        using HttpResponseMessage response = await client.PostAsync(
+            "/oauth/token",
+            content
+        );
+
+        Assert.Equal(length, body.Length);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(
+            error,
+            (await response.Content.ReadFromJsonAsync<JsonElement>())
+                .GetProperty("error")
+                .GetString()
+        );
+    }
+
+    // Base64 skips whitespace, so spaces pad the header to an exact length.
+    [Theory]
+    [InlineData(1024, HttpStatusCode.OK)]
+    [InlineData(1025, HttpStatusCode.Unauthorized)]
+    public async Task HttpBasicIsReadUpToAKilobyte(
+        int length,
+        HttpStatusCode expected
+    )
+    {
+        var f = new Fixture();
+        IssuedCredential issued = await f.IssueAsync(
+            CredentialKind.MachineClientSecret
+        );
+        await using WebApplication app = await HostAsync(
+            f,
+            CredentialClientIpSource.AuthenticatedBff
+        );
+        using HttpClient client = BffClient(app, f);
+        string encoded = Convert.ToBase64String(
+            Encoding.UTF8.GetBytes(issued.Id + ":" + issued.Secret)
+        );
+        string header =
+            "Basic "
+            + encoded[..4]
+            + new string(' ', length - 6 - encoded.Length)
+            + encoded[4..];
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            "/oauth/token"
+        )
+        {
+            Content = new FormUrlEncodedContent(
+                [
+                    new KeyValuePair<string, string>(
+                        "grant_type",
+                        "client_credentials"
+                    ),
+                    new("scope", "read"),
+                ]
+            ),
+        };
+        Assert.True(
+            request.Headers.TryAddWithoutValidation("Authorization", header)
+        );
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+
+        Assert.Equal(length, header.Length);
+        Assert.Equal(expected, response.StatusCode);
+    }
+
+    // A one-character client_id is read and checked against the secret's
+    // credential; an empty one is refused before any lookup.
+    [Theory]
+    [InlineData("a", 1)]
+    [InlineData("", 0)]
+    public async Task HttpBasicReadsAClientIdOfOneCharacter(
+        string clientId,
+        int lookups
+    )
+    {
+        var f = new Fixture();
+        IssuedCredential issued = await f.IssueAsync(
+            CredentialKind.MachineClientSecret
+        );
+        await using WebApplication app = await HostAsync(
+            f,
+            CredentialClientIpSource.AuthenticatedBff
+        );
+        using HttpClient client = BffClient(app, f);
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue(
+                "Basic",
+                Convert.ToBase64String(
+                    Encoding.UTF8.GetBytes(clientId + ":" + issued.Secret)
+                )
+            );
+        int before = f.Lookups;
+
+        using HttpResponseMessage response = await PostAsync(
+            client,
+            "/oauth/token",
+            Form(
+                new Dictionary<string, string>
+                {
+                    ["grant_type"] = "client_credentials",
+                    ["scope"] = "read",
+                }
+            )
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(lookups, f.Lookups - before);
+    }
+
+    [Theory]
+    [InlineData(256, HttpStatusCode.OK)]
+    [InlineData(257, HttpStatusCode.Unauthorized)]
+    public async Task ABearerTokenIsReadUpToTwoHundredFiftySixCharacters(
+        int length,
+        HttpStatusCode expected
+    )
+    {
+        var f = new Fixture();
+        IssuedCredential issued = await f.IssueAsync(
+            CredentialKind.MachineClientSecret
+        );
+        await f.Service.ExchangeAsync(
+            issued.Id,
+            issued.Secret,
+            "api",
+            ["read"],
+            f.Ip
+        );
+        string token = "fmat_" + new string('t', length - 5);
+        MachineAccessRecord access = Assert.Single(f.Access.Values);
+        f.Access[AuthenticationRules.Hash(token)] = access with
+        {
+            TokenHash = AuthenticationRules.Hash(token),
+        };
+        await using WebApplication app = await HostAsync(
+            f,
+            CredentialClientIpSource.AuthenticatedBff
+        );
+        using HttpClient client = BffClient(app, f);
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", token);
+
+        using HttpResponseMessage response = await client.GetAsync("/private");
+
+        Assert.Equal(expected, response.StatusCode);
+    }
+
     [Theory]
     [InlineData(false, HttpStatusCode.OK)]
     [InlineData(true, HttpStatusCode.Unauthorized)]
@@ -458,6 +645,37 @@ public sealed class CredentialTests
             new AuthenticationHeaderValue("Bearer", issued.Secret);
         using HttpResponseMessage response = await client.GetAsync("/private");
         Assert.Equal(expected, response.StatusCode);
+    }
+
+    private static bool AudienceAccepted(string audience)
+    {
+        var services = new ServiceCollection();
+        services
+            .AddAuthentication()
+            .AddTasselliCredentialBearer(options =>
+                options.Audience = audience
+            );
+        using ServiceProvider provider = services.BuildServiceProvider();
+        try
+        {
+            _ = provider
+                .GetRequiredService<IOptionsMonitor<CredentialHttpOptions>>()
+                .Get(CredentialHttpDefaults.Scheme);
+            return true;
+        }
+        catch (OptionsValidationException)
+        {
+            return false;
+        }
+    }
+
+    private static HttpClient BffClient(WebApplication app, Fixture f)
+    {
+        HttpClient client = app.GetTestClient();
+        client.BaseAddress = new Uri("https://localhost");
+        client.DefaultRequestHeaders.Add("X-Bff-Secret", new string('s', 32));
+        client.DefaultRequestHeaders.Add("X-Bff-Client-IP", f.Ip.ToString());
+        return client;
     }
 
     private static KeyValuePair<string, string>[] Form(
@@ -548,6 +766,7 @@ public sealed class CredentialTests
         public CredentialAdmission? Admission { get; set; } = new(1, ["read"]);
         public bool CreationAllowed { get; set; } = true;
         public bool CommitAllowed { get; set; } = true;
+        public int Lookups { get; private set; }
         public CredentialService Service =>
             new(this, this, this, Options.Create(new CredentialOptions()));
 
@@ -596,7 +815,11 @@ public sealed class CredentialTests
         public Task<CredentialRecord?> FindAsync(
             string id,
             CancellationToken cancellationToken
-        ) => Task.FromResult(Records.GetValueOrDefault(id));
+        )
+        {
+            Lookups++;
+            return Task.FromResult(Records.GetValueOrDefault(id));
+        }
 
         public Task<bool> TryAddAccessAsync(
             MachineAccessRecord access,

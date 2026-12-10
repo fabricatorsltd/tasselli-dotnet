@@ -1046,6 +1046,30 @@ public sealed class TrustedIdentityTests
     }
 
     [Fact]
+    public async Task FactorSummaryBatchesAcceptOneAndAThousandRows()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+
+        Assert.Equal(0, await f.Store.BackfillFactorSummariesAsync(1, default));
+        Assert.Equal(
+            0,
+            await f.Store.BackfillFactorSummariesAsync(1000, default)
+        );
+        Assert.Equal(
+            new FactorKeyRingProbe(0, 0),
+            await f.Store.ProbeKeyRingAsync(1, default)
+        );
+        Assert.Null(
+            await f.Store.ClearFactorSummariesAsync(null, 1000, default)
+        );
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            f.Store.BackfillFactorSummariesAsync(1001, default)
+        );
+    }
+
+    [Fact]
     public async Task KeyRingProbeSamplesPayloadsAndAnEmptyTableReportsZero()
     {
         await using var f =

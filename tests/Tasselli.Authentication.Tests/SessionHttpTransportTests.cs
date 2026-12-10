@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -180,8 +183,249 @@ public sealed class SessionHttpTransportTests
         );
     }
 
+    [Fact]
+    public void OptionCountsAndLengthsAreBoundedInclusively()
+    {
+        string[] origins =
+        [
+            .. Enumerable.Range(0, 10).Select(i => "https://s" + i + ".test"),
+        ];
+        NativeSessionClient[] clients =
+        [
+            .. Enumerable.Range(0, 20).Select(i => Ios("c" + i)),
+        ];
+        string[] views =
+        [
+            .. Enumerable.Range(0, 10).Select(i => "https://v" + i + ".test"),
+        ];
+        string fingerprint = string.Join(':', Enumerable.Repeat("AB", 32));
+        string[] fingerprints = [.. Enumerable.Repeat(fingerprint, 5)];
+        string application = "com." + new string('a', 196);
+
+        Assert.True(Valid(options => options.BrowserOrigins = origins));
+        Assert.False(
+            Valid(options =>
+                options.BrowserOrigins = [.. origins, "https://s10.test"]
+            )
+        );
+        Assert.False(Valid(options => options.BrowserOrigins = []));
+        Assert.True(Valid(options => options.NativeClients = clients));
+        Assert.False(
+            Valid(options => options.NativeClients = [.. clients, Ios("c20")])
+        );
+        Assert.True(
+            Valid(options =>
+                options.NativeClients = [Ios(new string('i', 128))]
+            )
+        );
+        Assert.False(
+            Valid(options =>
+                options.NativeClients = [Ios(new string('i', 129))]
+            )
+        );
+        Assert.True(
+            Valid(options =>
+                options.NativeClients = [Ios("ios") with { WebViewOrigins = views }]
+            )
+        );
+        Assert.False(
+            Valid(options =>
+                options.NativeClients =
+                [
+                    Ios("ios") with
+                    {
+                        WebViewOrigins = [.. views, "https://v10.test"],
+                    },
+                ]
+            )
+        );
+        Assert.True(
+            Valid(options =>
+                options.NativeClients =
+                [
+                    Ios("ios") with
+                    {
+                        ApplicationId = application,
+                    },
+                ]
+            )
+        );
+        Assert.False(
+            Valid(options =>
+                options.NativeClients =
+                [
+                    Ios("ios") with
+                    {
+                        ApplicationId = application + "a",
+                    },
+                ]
+            )
+        );
+        Assert.True(
+            Valid(options => options.NativeClients = [Android(fingerprints)])
+        );
+        Assert.False(
+            Valid(options =>
+                options.NativeClients =
+                [
+                    Android([.. fingerprints, fingerprint]),
+                ]
+            )
+        );
+        Assert.False(
+            Valid(options => options.NativeClients = [Android([])])
+        );
+        Assert.True(Valid(options => options.CookiePrefix = "__Host-a"));
+        Assert.False(Valid(options => options.CookiePrefix = "__Host-"));
+        Assert.True(
+            Valid(options =>
+                options.CookiePrefix = "__Host-" + new string('a', 73)
+            )
+        );
+        Assert.False(
+            Valid(options =>
+                options.CookiePrefix = "__Host-" + new string('a', 74)
+            )
+        );
+    }
+
+    [Fact]
+    public void LifetimesAreBoundedInclusively()
+    {
+        var tick = TimeSpan.FromTicks(1);
+
+        Assert.True(
+            Valid(options => options.ContextLifetime = TimeSpan.FromMinutes(1))
+        );
+        Assert.False(
+            Valid(options =>
+                options.ContextLifetime = TimeSpan.FromMinutes(1) - tick
+            )
+        );
+        Assert.True(
+            Valid(options => options.ContextLifetime = TimeSpan.FromDays(90))
+        );
+        Assert.False(
+            Valid(options =>
+                options.ContextLifetime = TimeSpan.FromDays(90) + tick
+            )
+        );
+        Assert.True(
+            Valid(options => options.CsrfLifetime = TimeSpan.FromMinutes(1))
+        );
+        Assert.False(
+            Valid(options =>
+                options.CsrfLifetime = TimeSpan.FromMinutes(1) - tick
+            )
+        );
+        Assert.True(
+            Valid(options => options.CsrfLifetime = TimeSpan.FromHours(1))
+        );
+        Assert.False(
+            Valid(options => options.CsrfLifetime = TimeSpan.FromHours(1) + tick)
+        );
+    }
+
+    [Fact]
+    public void ACsrfTokenEndsExactlyAtItsLifetime()
+    {
+        var clock = new ManualClock();
+        SessionHttpTransport transport = Transport(clock: clock);
+        DefaultHttpContext http = BrowserRequest(transport);
+        http.Request.Headers.Origin = Allowed;
+        SessionClient client = transport.ReadClient(
+            http,
+            SessionProfile.Browser
+        );
+        http.Request.Headers[SessionHttpTransport.CsrfHeader] =
+            transport.CreateCsrf(client);
+
+        clock.Now += TimeSpan.FromMinutes(30) - TimeSpan.FromTicks(1);
+        transport.ValidateBrowserWrite(http, client);
+        clock.Now += TimeSpan.FromTicks(1);
+
+        Assert.Equal(
+            "Authentication.CsrfRejected",
+            Assert
+                .Throws<StrongAuthenticationException>(() =>
+                    transport.ValidateBrowserWrite(http, client)
+                )
+                .Code
+        );
+    }
+
+    // The user agent is read as sent; the login rules then cap it at 512.
+    [Theory]
+    [InlineData(0, "Authentication.ClientRejected")]
+    [InlineData(8192, "Authentication.InvalidLoginInformation")]
+    [InlineData(8193, "Authentication.ClientRejected")]
+    public void AHeaderIsReadFromOneToEightThousandCharacters(
+        int length,
+        string code
+    )
+    {
+        SessionHttpTransport transport = Transport(options =>
+            options.CaptureUserAgent = true
+        );
+        DefaultHttpContext http = Http();
+        http.Request.Headers.UserAgent = new string('u', length);
+
+        Assert.Equal(
+            code,
+            Assert
+                .Throws<StrongAuthenticationException>(() =>
+                    transport.ReadLoginInformation(http, null)
+                )
+                .Code
+        );
+    }
+
+    [Fact]
+    public void ASealedValueOfExactlyEightThousandCharactersIsRead()
+    {
+        SessionHttpTransport transport = Transport(
+            protector: new PlainProtector()
+        );
+        DefaultHttpContext http = BrowserRequest(transport);
+        http.Request.Headers.Origin = Allowed;
+        SessionClient client = transport.ReadClient(
+            http,
+            SessionProfile.Browser
+        );
+        string csrf = transport.CreateCsrf(client);
+        string longest = PlainProtector.Padded(csrf, 6144);
+
+        Assert.Equal(8192, longest.Length);
+        http.Request.Headers[SessionHttpTransport.CsrfHeader] = longest;
+        transport.ValidateBrowserWrite(http, client);
+        http.Request.Headers[SessionHttpTransport.CsrfHeader] =
+            PlainProtector.Padded(csrf, 6145);
+        Rejected(() => transport.ValidateBrowserWrite(http, client));
+    }
+
+    private static bool Valid(Action<SessionHttpOptions> configure)
+    {
+        var options = new SessionHttpOptions { BrowserOrigins = [Allowed] };
+        configure(options);
+        return options.IsValid();
+    }
+
+    private static NativeSessionClient Ios(string id) =>
+        new(id, NativePlatform.Ios, "TEAM123456.com.example.ios", [], []);
+
+    private static NativeSessionClient Android(string[] fingerprints) =>
+        new(
+            "android",
+            NativePlatform.Android,
+            "com.example.android",
+            fingerprints,
+            []
+        );
+
     private SessionHttpTransport Transport(
-        Action<SessionHttpOptions>? configure = null
+        Action<SessionHttpOptions>? configure = null,
+        TimeProvider? clock = null,
+        IAuthenticationStateProtector? protector = null
     )
     {
         var options = new SessionHttpOptions
@@ -200,9 +444,10 @@ public sealed class SessionHttpTransportTests
         };
         configure?.Invoke(options);
         return new SessionHttpTransport(
-            new DataProtectionAuthenticationStateProtector(
-                new EphemeralDataProtectionProvider()
-            ),
+            protector
+                ?? new DataProtectionAuthenticationStateProtector(
+                    new EphemeralDataProtectionProvider()
+                ),
             Options.Create(options),
             Options.Create(
                 new InteractiveSessionOptions
@@ -211,7 +456,7 @@ public sealed class SessionHttpTransportTests
                     ApplicationId = "test-product",
                 }
             ),
-            _clock
+            clock ?? _clock
         );
     }
 
@@ -257,4 +502,34 @@ public sealed class SessionHttpTransportTests
             "Authentication.InvalidLoginInformation",
             Assert.Throws<StrongAuthenticationException>(action).Code
         );
+
+    // Readable sealing, so a test can pad a sealed value to an exact length.
+    private sealed class PlainProtector : IAuthenticationStateProtector
+    {
+        public static string Padded(string value, int bytes)
+        {
+            byte[] decoded = WebEncoders.Base64UrlDecode(value);
+            return WebEncoders.Base64UrlEncode(
+                [
+                    .. decoded,
+                    .. Enumerable.Repeat((byte)' ', bytes - decoded.Length),
+                ]
+            );
+        }
+
+        public string Protect(string purpose, string plaintext) =>
+            WebEncoders.Base64UrlEncode(
+                Encoding.UTF8.GetBytes(purpose + "|" + plaintext)
+            );
+
+        public string Unprotect(string purpose, string protectedValue)
+        {
+            string text = Encoding.UTF8.GetString(
+                WebEncoders.Base64UrlDecode(protectedValue)
+            );
+            return text.StartsWith(purpose + "|", StringComparison.Ordinal)
+                ? text[(purpose.Length + 1)..]
+                : throw new CryptographicException("Another purpose.");
+        }
+    }
 }
