@@ -400,7 +400,7 @@ canonicalisation; only its size can, above `MaximumPayloadBytes` (400
 `MaximumBatchSize` targets is 400 `Authentication.InvalidInput`; `Resolve`
 returning a different number of target states than targets is a 500 with
 an error log naming the action. A `Resolve` result of null means "not
-found or not allowed": the endpoint answers 404 in the product's shape
+found or not allowed": the endpoint answers an empty 404 with `no-store`
 before any challenge, so an inaccessible resource is never named.
 
 ### Filter order
@@ -497,7 +497,7 @@ behind `TasselliDenials` included:
 | `Authentication.ActionConfirmationRequired` | `ActionConfirmationRequiredError`, `ErrorType.RequireAuthConfirmation` (5) | 403 |
 | `Authentication.ActionPhraseMismatch` | `ActionPhraseMismatchError`, Failure, `AttemptsLeft` | 400 |
 | `Authentication.ActionAlreadyCompleted` | `ActionAlreadyCompletedError`, Conflict, `ConfirmationId` (string), `ConsumedAt` (`DateTimeOffset`) | 409 |
-| `Authentication.ActionConfirmationUnavailable` | Forbidden | 403 |
+| `Authentication.ActionConfirmationUnavailable` | Forbidden; Failure when the store or the pipeline is unavailable | 403; 503 when the store or the pipeline is unavailable |
 | `Authentication.ActionChallengeExpired` | Conflict | 409 |
 | `Authentication.ActionConfirmationNotConfigured` | Failure | 400 |
 | `Authentication.InvalidInput` | Failure | 400 |
@@ -848,7 +848,9 @@ challenge:
    `Authentication.ActionConfirmationNotConfigured` before the handler runs
    when that header reaches an endpoint without
    `TasselliActionConfirmationMetadata`, and emits
-   `tasselli.action.not-configured`. On an endpoint with an action the
+   `tasselli.action.not-configured`; a request that matched no endpoint,
+   which is every request when the middleware runs before routing, gets the
+   same 400 without the signal. On an endpoint with an action the
    header is ignored. Hosts before 0.34 ignore it too, which the second
    guard covers.
 2. **Capability gate.** `AuthenticationStateV2` gains, as an additive
@@ -1023,7 +1025,7 @@ job of the assurance requirement and its fresh factor.
 | Lost response after consume | The person cannot tell whether the effect happened, or retries into a second effect | Consume and effect commit together; the filter recognises the consumed ticket by its request digest before resolving, answers `AlreadyCompleted` even when the resource is gone, and the Kit reads state instead of resending. A rollback leaves the ticket usable. |
 | Brute force of the phrase | Scripted guessing of a resource name | The name is shown, so guessing gains nothing; attempts, lock and cooldown still bound loops and keep metrics meaningful. |
 | Brute force of a password | Guessing through the confirmation flow | The verification endpoint takes no password. Passwords go to `/reauthentication/password` under its existing attempt limiter. |
-| Enumeration through challenge errors | Learning that a resource or another user's challenge exists | `Resolve` returning null answers the product's 404 before any challenge. Unknown, foreign, expired, verified and locked challenge ids share one 409 answer. |
+| Enumeration through challenge errors | Learning that a resource or another user's challenge exists | `Resolve` returning null answers an empty `no-store` 404 before any challenge. Unknown, foreign, expired, verified and locked challenge ids share one 409 answer. |
 | Ticket leak in logs | A logged ticket is used by someone else | Redacted `ToString()`, no Tasselli logging of the header, digest-only storage, no ticket in the browser with the Kit, and the session binding makes a leaked ticket useless elsewhere. |
 | Race with revocation | A session revoked during confirmation still acts | Session validation per request, a short ticket lifetime, and a consume that re-checks the session and security version when the identity tables share the transaction; otherwise the window is bounded by `TicketLifetime`. |
 | BFF retry loop | The Kit resends a write or prompts forever | The BFF never resends by itself, the ticket is sent at most once, the loop guard stops after two fresh challenges, and the server limits challenges. |

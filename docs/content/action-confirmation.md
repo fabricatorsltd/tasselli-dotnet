@@ -56,8 +56,10 @@ the admission and the business effect.
 `AddTasselliActionConfirmation` needs `AddStrongAuthentication`,
 `AddTasselliSessionHttp`, `AddTasselliAssurance` and `AddTasselliIdentity`;
 `AddTasselliIdentity` calls `AddTasselliAssurance` itself and requires the
-other two. Start fails naming the missing one, and fails when `TicketLifetime`
-exceeds `StepUpMaximumAge`.
+other two. Start fails naming the missing one, without an
+`IActionConfirmationStore`, when `TicketLifetime` exceeds `StepUpMaximumAge`,
+and when a configure of the store options sets other lifetimes or limits (see
+below).
 
 ```csharp
 using Microsoft.EntityFrameworkCore;
@@ -88,6 +90,8 @@ app.MapTasselliIdentity(); // maps POST /action-confirmations/verify too
 `UseTasselliActionConfirmation` goes after `UseRouting`. It checks that no two
 endpoints share an action name, sets the capability flag and runs the guard
 described in [guard confirmable clients](doc:action-confirmation#guard-confirmable-clients).
+Placed before `UseRouting`, it sees no endpoint on any request, so the guard
+refuses every first call of a confirmable client until you move it.
 The store is scoped. It needs the scoped context, the singleton factory and the
 state protector that `AddTasselliSessionHttp` registers; start fails when the
 context or its mappings are missing.
@@ -112,8 +116,12 @@ fails at start.
 
 The two header names must differ from each other and from
 `X-Tasselli-Action-Expected`. The store reads its lifetimes and limits from
-these options. Set them here and not in the delegate of
-`AddTasselliActionConfirmationStore`: for the same settings, these options win.
+these options. Set them here: when the delegate of
+`AddTasselliActionConfirmationStore`, or any other configure of
+`ActionConfirmationStoreOptions`, sets a value that differs, start fails. A
+host that registers only the store, such as a worker that purges, sets them in
+that delegate and must use the `Cooldown`, `ChallengeWindow` and `Retention`
+of the hosts that issue: shorter values delete rows their limits still read.
 `WriteDenial` does not apply to the verification route, which always writes the
 envelope.
 
@@ -274,6 +282,9 @@ throws `InvalidOperationException`.
   is disposed: the filter answers 409 `Authentication.ActionAlreadyCompleted`,
   a fresh challenge, or 404 when the resource is gone. A handler that catches
   the exception still gets that answer.
+- **A database error** in the consume leaves the handler the same way, so its
+  transaction rolls back and the ticket stays usable; the filter answers 503
+  `Authentication.ActionConfirmationUnavailable` with `no-store`.
 - **A forgotten consume.** When the handler returns without consuming and its
   result is not a status of 400 or more, Tasselli logs an error, raises
   `tasselli.action.unconsumed` and, in Development, throws. The filter sees the
@@ -291,6 +302,12 @@ rollback after the consume spends the ticket.
 The handler can read `http.Features.Get<IActionConfirmationFeature>()` for
 `Action`, `ConfirmationId` (to correlate with your records audit trail),
 `Targets`, `OperationKey` and `ConsumedAt`. The ticket is never exposed.
+
+`Describe` and `Resolve` receive the session principal the filter confirmed,
+in `ActionResolutionContext.User`. `http.User` in the handler is what the
+endpoint's authorization produced: on an endpoint that also accepts another
+scheme, such as an API key, the two can differ. Decide permissions in
+`Resolve`, which runs again inside the consume, and not from `http.User`.
 
 ## The challenge
 
@@ -360,6 +377,7 @@ Other answers it can give before or instead of a challenge:
 | 404, empty, `no-store` | `Resolve` returned null: nothing is written and no challenge names the resource |
 | 429 `Authentication.ActionConfirmationLimit` | In cooldown or over `ChallengesPerWindow`; `Retry-After` says when |
 | 500, empty | `Describe` or `Resolve` returned an invalid record |
+| 503 `Authentication.ActionConfirmationUnavailable`, `no-store` | The store failed with a database error while reading the ticket or issuing the challenge: nothing is issued and no effect runs |
 
 ## Verify the challenge
 
@@ -402,7 +420,8 @@ refuses a restricted session, an impersonation session (409
 `Impersonation.ActorRefused`) and a Recovery session (403
 `Authentication.ActionConfirmationUnavailable`). Without
 `UseTasselliActionConfirmation` in the pipeline it answers 503
-`Authentication.ActionConfirmationUnavailable` and logs an error. Put your HTTP
+`Authentication.ActionConfirmationUnavailable` and logs an error; a database
+error of the store answers the same 503 and issues no ticket. Put your HTTP
 rate limiter in front of it; the row limits below are in addition.
 
 ## The ticket
@@ -501,7 +520,9 @@ client that used to send a proof with a write to an endpoint that now has an
 action gets a challenge instead of the effect. `AllowElevation` lets an open
 [elevation window](doc:strong-authentication#session-elevation) meet the
 requirement at verification; the ticket then records the method `elevation` and
-the verification instant.
+the instant of the step-up that opened the window. The ticket ages from that
+instant, so its use answers reason `stale` once the step-up is older than the
+maximum age, even within `TicketLifetime`.
 
 ## Guard confirmable clients
 
@@ -513,7 +534,10 @@ cover it:
    first call. `UseTasselliActionConfirmation` answers 400
    `Authentication.ActionConfirmationNotConfigured` before the handler runs when
    the header reaches an endpoint without an action, and raises
-   `tasselli.action.not-configured`. On an action endpoint the header is ignored.
+   `tasselli.action.not-configured`. A request with the header that matched no
+   endpoint gets the same 400 without the signal; that is every request when
+   the middleware runs before `UseRouting`. On an action endpoint the header is
+   ignored.
 2. **Capability flag.** `GET /state` gains `features: { "actionConfirmation": true }`
    when `AddTasselliActionConfirmation` is registered and
    `UseTasselliActionConfirmation` is in the pipeline. The member is omitted

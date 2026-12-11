@@ -56,8 +56,10 @@ recente. Policy, ammissione ed effetto di business restano tuoi.
 `AddTasselliActionConfirmation` richiede `AddStrongAuthentication`,
 `AddTasselliSessionHttp`, `AddTasselliAssurance` e `AddTasselliIdentity`.
 `AddTasselliIdentity` chiama da sé `AddTasselliAssurance` e richiede gli altri
-due. L'avvio fallisce indicando quello mancante, e fallisce quando
-`TicketLifetime` supera `StepUpMaximumAge`.
+due. L'avvio fallisce indicando quello mancante, senza un
+`IActionConfirmationStore`, quando `TicketLifetime` supera `StepUpMaximumAge` e
+quando un configure delle opzioni dello store imposta durate o limiti diversi
+(vedi sotto).
 
 ```csharp
 using Microsoft.EntityFrameworkCore;
@@ -89,6 +91,9 @@ app.MapTasselliIdentity(); // mappa anche POST /action-confirmations/verify
 non condividano un nome d'azione, imposta il flag di capacità ed esegue la
 protezione descritta in
 [proteggi i client confermabili](doc:action-confirmation#guard-confirmable-clients).
+Messo prima di `UseRouting`, non vede l'endpoint di nessuna richiesta, quindi la
+protezione rifiuta ogni prima chiamata di un client confermabile finché non lo
+sposti.
 Lo store è scoped. Richiede il contesto scoped, la factory singleton e il
 protettore dello stato che registra `AddTasselliSessionHttp`; l'avvio fallisce se
 mancano il contesto o le sue mappature.
@@ -113,8 +118,12 @@ limiti fa fallire l'avvio.
 
 I due nomi di header devono essere diversi tra loro e da
 `X-Tasselli-Action-Expected`. Lo store legge durate e limiti da queste opzioni.
-Impostali qui e non nel delegato di `AddTasselliActionConfirmationStore`: per le
-stesse impostazioni prevalgono queste opzioni. `WriteDenial` non vale per la route
+Impostali qui: quando il delegato di `AddTasselliActionConfirmationStore`, o un
+altro configure di `ActionConfirmationStoreOptions`, imposta un valore diverso,
+l'avvio fallisce. Un host che registra solo lo store, come un worker che fa la
+pulizia, li imposta in quel delegato e deve usare `Cooldown`, `ChallengeWindow` e
+`Retention` degli host che emettono: valori più brevi cancellano righe che i loro
+limiti leggono ancora. `WriteDenial` non vale per la route
 di verifica, che scrive sempre l'envelope.
 
 ### Mappa le tabelle
@@ -278,6 +287,10 @@ e una seconda chiamata lancia `InvalidOperationException`.
   `Authentication.ActionAlreadyCompleted`, una nuova challenge, oppure 404 quando
   la risorsa non esiste più. Un handler che cattura l'eccezione riceve comunque
   quella risposta.
+- **Un errore del database** durante il consumo esce dall'handler allo stesso
+  modo, quindi la sua transazione fa rollback e il ticket resta utilizzabile; il
+  filtro risponde 503 `Authentication.ActionConfirmationUnavailable` con
+  `no-store`.
 - **Un consumo dimenticato.** Se l'handler termina senza consumare e il suo
   risultato non è uno stato 400 o superiore, Tasselli scrive un errore nel log,
   emette `tasselli.action.unconsumed` e, in Development, lancia un'eccezione. Il
@@ -295,6 +308,12 @@ che un rollback dopo il consumo consumi il ticket.
 L'handler può leggere `http.Features.Get<IActionConfirmationFeature>()` per
 `Action`, `ConfirmationId` (per correlarlo con l'audit trail dei record), `Targets`,
 `OperationKey` e `ConsumedAt`. Il ticket non viene mai esposto.
+
+`Describe` e `Resolve` ricevono il principal della sessione confermata dal filtro,
+in `ActionResolutionContext.User`. `http.User` nell'handler è ciò che ha prodotto
+l'autorizzazione dell'endpoint: su un endpoint che accetta anche un altro schema,
+come una chiave API, i due possono differire. Decidi i permessi in `Resolve`, che
+gira di nuovo dentro il consumo, e non da `http.User`.
 
 ## La challenge
 
@@ -365,6 +384,7 @@ suo posto:
 | 404, vuoto, `no-store` | `Resolve` ha restituito null: non viene scritto nulla e nessuna challenge nomina la risorsa |
 | 429 `Authentication.ActionConfirmationLimit` | In cooldown oppure oltre `ChallengesPerWindow`; `Retry-After` indica quando riprovare |
 | 500, vuoto | `Describe` o `Resolve` ha restituito un record non valido |
+| 503 `Authentication.ActionConfirmationUnavailable`, `no-store` | Lo store è fallito con un errore del database leggendo il ticket o emettendo la challenge: non viene emesso nulla e nessun effetto viene eseguito |
 
 ## Verifica la challenge
 
@@ -409,7 +429,9 @@ rifiuta una sessione limitata, una sessione di impersonificazione (409
 `Impersonation.ActorRefused`) e una sessione Recovery (403
 `Authentication.ActionConfirmationUnavailable`). Senza
 `UseTasselliActionConfirmation` nella pipeline risponde 503
-`Authentication.ActionConfirmationUnavailable` e scrive un errore nel log. Metti il
+`Authentication.ActionConfirmationUnavailable` e scrive un errore nel log; un
+errore del database dello store risponde con lo stesso 503 e non emette alcun
+ticket. Metti il
 tuo rate limiter HTTP davanti alla route; i limiti sulle righe qui sotto si
 aggiungono.
 
@@ -514,7 +536,9 @@ client che prima inviava una prova con una scrittura a un endpoint che ora ha
 un'azione riceve una challenge invece dell'effetto. `AllowElevation` lascia che una
 [elevazione della sessione](doc:strong-authentication#session-elevation) aperta
 soddisfi il requisito alla verifica; il ticket registra allora il metodo
-`elevation` e l'istante della verifica.
+`elevation` e l'istante della verifica rafforzata che ha aperto l'elevazione. Il
+ticket invecchia da quell'istante, quindi all'uso riceve il motivo `stale` quando
+la verifica rafforzata supera l'età massima, anche entro `TicketLifetime`.
 
 ## Proteggi i client confermabili
 
@@ -526,7 +550,9 @@ emettere una challenge. Due protezioni lo garantiscono:
    quella prima chiamata. `UseTasselliActionConfirmation` risponde 400
    `Authentication.ActionConfirmationNotConfigured` prima che l'handler giri, quando
    l'header raggiunge un endpoint senza azione, ed emette
-   `tasselli.action.not-configured`. Su un endpoint con azione l'header viene
+   `tasselli.action.not-configured`. Una richiesta con l'header che non trova
+   alcun endpoint riceve lo stesso 400 senza segnale; è ogni richiesta quando il
+   middleware gira prima di `UseRouting`. Su un endpoint con azione l'header viene
    ignorato.
 2. **Flag di capacità.** `GET /state` aggiunge `features: { "actionConfirmation": true }`
    quando `AddTasselliActionConfirmation` è registrato e
