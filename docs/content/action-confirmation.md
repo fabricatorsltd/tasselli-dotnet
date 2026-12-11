@@ -1,19 +1,607 @@
-# Reauthenticate before a sensitive action
+# Confirm a sensitive action and reauthenticate its user
 
-Available since **0.15.0**. Reauthenticate an OIDC-only user or request fresh
-factor proof without requiring a local password. The primitives in this guide
-are released; the product still owns the action policy and atomic business effect.
+Available since **0.34.0**. An endpoint can ask the person to confirm what it
+is about to do, and to authenticate again, before the request has any effect.
+You declare the action on the endpoint, Tasselli answers a challenge until the
+person confirms, and your handler spends a one-use ticket in the same
+transaction as its business change. The reauthentication primitives it builds
+on are older: see
+[OIDC-only users: dedicated reauthentication](doc:action-confirmation#oidc-only-users-dedicated-reauthentication).
 
-## Current source boundaries
+## What it is
 
-Tasselli contains `ConfirmationMode.Simple`, `ConfirmationMode.Password` and
-`RequireAuthConfirmationError` in `Tasselli.Kernel.Common`, plus its error
-serialization/status mapping. These are wire contracts, not enforcement.
-There is no generic action challenge issuer/store, endpoint requirement or
-confirmation interceptor shipped with them. StrongAuthentication supplies
-freshness/assurance checks and purpose-bound authentication proofs separately.
+A request to a marked endpoint without a valid ticket answers a no-store 403
+**challenge** and nothing runs. The client answers the challenge at
+`POST /action-confirmations/verify` under the identity prefix (`/auth/identity`
+by default), with the phrase the person typed and, when the action asks for it,
+a step-up proof. It receives a **ticket** and repeats the original request with
+the ticket in a header. The handler consumes the ticket next to its business
+effect.
 
-### OIDC-only users: dedicated reauthentication
+- **Action:** a stable, lower-case name you choose, such as `project.delete`.
+  It is never derived from the path.
+- **Challenge:** the 403 answer. It names the resource as the server resolved
+  it, the phrase to type and the authentication required.
+- **Ticket:** the one-use answer of the verification route, sent in
+  `X-Tasselli-Action-Ticket`.
+- **Operation key:** the request's `Idempotency-Key`, when it carries one.
+
+A ticket is bound to the user, the session, the selected context, the admitted
+tenant, the action, the targets and their versions, the payload and the
+operation key. Change any of them after the person confirmed and the request
+gets a fresh challenge instead of the effect.
+
+## The two requirements
+
+Each action chooses either requirement, both or neither:
+
+1. **Intent confirmation.** The person types the resource's display name
+   (`ActionPhrase.DisplayName`), a phrase your resolver supplies
+   (`ActionPhrase.Custom`), or only acknowledges (`ActionPhrase.None`). The
+   server resolves the phrase after authorization and stores only a digest. The
+   phrase reduces mistakes. It is not an authentication factor: the challenge
+   shows it, so it does nothing against someone who holds the session.
+2. **Recent authentication.** One assurance level and a maximum age, met
+   through the account's own methods: a password when it has one, a passkey,
+   TOTP or a linked identity provider. A password is never asked of a
+   passkey-only or SSO-only user, because the challenge lists only the methods
+   the account can use.
+
+A tenant deletion can need a typed name and phishing-resistant authentication
+within 5 minutes, an export only recent authentication. You own the policy,
+the admission and the business effect.
+
+## Register it
+
+`AddTasselliActionConfirmation` needs `AddStrongAuthentication`,
+`AddTasselliSessionHttp`, `AddTasselliAssurance` and `AddTasselliIdentity`;
+`AddTasselliIdentity` calls `AddTasselliAssurance` itself and requires the
+other two. Start fails naming the missing one, and fails when `TicketLifetime`
+exceeds `StepUpMaximumAge`.
+
+```csharp
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+
+// Issuance, verification and the ticket check use the singleton factory, which
+// the access chain needs too. The consume uses the scoped context.
+builder.Services.AddDbContextFactory<AppDbContext>(options =>
+    options.UseNpgsql(connectionString));
+builder.Services.AddScoped(provider =>
+    provider.GetRequiredService<IDbContextFactory<AppDbContext>>()
+        .CreateDbContext());
+
+builder.Services.AddTasselliActionConfirmation();
+builder.Services.AddTasselliActionConfirmationStore<AppDbContext>();
+
+app.UseRouting();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseTasselliActionConfirmation();
+app.MapTasselliSessions();
+app.MapTasselliIdentity(); // maps POST /action-confirmations/verify too
+```
+
+`UseTasselliActionConfirmation` goes after `UseRouting`. It checks that no two
+endpoints share an action name, sets the capability flag and runs the guard
+described in [guard confirmable clients](doc:action-confirmation#guard-confirmable-clients).
+The store is scoped. It needs the scoped context, the singleton factory and the
+state protector that `AddTasselliSessionHttp` registers; start fails when the
+context or its mappings are missing.
+
+`AddTasselliActionConfirmation` takes the options below. A value out of bounds
+fails at start.
+
+| Option | Default | Bounds | Meaning |
+| --- | --- | --- | --- |
+| `TicketHeader` | `X-Tasselli-Action-Ticket` | 1 to 64 of `[A-Za-z0-9-]` | Header that carries the ticket |
+| `OperationKeyHeader` | `Idempotency-Key` | as above | Header that carries the operation key |
+| `ChallengeLifetime` | 5 minutes | 1 to 15 minutes | How long a challenge can be verified; it must cover a provider redirect |
+| `TicketLifetime` | 2 minutes | 30 seconds to 10 minutes, at most `StepUpMaximumAge` | How long a ticket can be consumed |
+| `MaximumAttempts` | 5 | 1 to 10 | Phrase mismatches per challenge before it locks |
+| `ChallengesPerWindow` | 20 | 1 to 200 | Challenges per subject and action in `ChallengeWindow` |
+| `ChallengeWindow` | 15 minutes | 1 minute to 1 day | The window `ChallengesPerWindow` counts in |
+| `Cooldown` | 15 minutes | 1 minute to 1 day | How long a subject waits after a lock |
+| `MaximumBatchSize` | 100 | 1 to 100 | Targets one request may name |
+| `MaximumPayloadBytes` | 16384 | 1 KB to 64 KB | Canonical size of the request payload |
+| `Retention` | 1 day | 1 hour to 30 days | How long finished rows are kept |
+| `WriteDenial` | none | | Writes the denials of the filter and the guard; null writes the `ResultEnvelope` |
+
+The two header names must differ from each other and from
+`X-Tasselli-Action-Expected`. The store reads its lifetimes and limits from
+these options. Set them here and not in the delegate of
+`AddTasselliActionConfirmationStore`: for the same settings, these options win.
+`WriteDenial` does not apply to the verification route, which always writes the
+envelope.
+
+### Map the tables
+
+The context you pass to `AddTasselliActionConfirmationStore` maps, under one
+schema:
+
+```csharp
+modelBuilder.ApplyConfiguration(new ActionConfirmationConfiguration());
+modelBuilder.ApplyConfiguration(new AuthenticationAuditConfiguration());
+modelBuilder.ApplyConfiguration(new AuthenticationAuditActionConfiguration());
+// With the access chain on, also:
+modelBuilder.ApplyTasselliAccessChainTables();
+```
+
+When the access chain is on and its identity context is another one, that
+identity context (the one `AddTasselliAccessChain<TIdentity>` uses) maps
+`AuthenticationAuditActionConfiguration` too, so the sealer, the export and
+the verification recompute the hash the consume wrote. Start checks both
+contexts, without a connection, and fails naming the missing mapping, so a
+consume is never unaudited and a sealed confirmation never recomputes as
+tampered. When the identity tables already live in another context on the same
+database, map the audit and chain tables a second time in this context with
+`ExcludeFromMigrations()`, so only the identity context migrates them.
+
+Tasselli ships no migration: generate yours with your EF tooling. See
+[persistence and erasure](doc:action-confirmation#persistence-and-erasure).
+
+## Mark an endpoint
+
+`RequireTasselliActionConfirmation(action, configure)` declares the action on a
+minimal API endpoint:
+
+```csharp
+using System.Globalization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.ActionConfirmation;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Kernel.AspNetCore;
+
+app.MapDelete("/projects/{id:guid}", DeleteProjectAsync)
+    .RequireTasselliPermission("projects.delete")
+    .RequireTasselliActionConfirmation("project.delete", action =>
+    {
+        action.Phrase = ActionPhrase.DisplayName;
+        action.Assurance = new AssuranceRequirement(
+            AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(5));
+
+        // Names the targets and the payload from the bound arguments.
+        // Argument<T>(i) counts every handler parameter, services included.
+        action.Describe = context => new ActionRequest(
+            [new("project", context.Argument<Guid>(0).ToString())],
+            ActionPayload.Create().Add("purge", context.Argument<bool?>(1) ?? false));
+
+        // Reads the current state of the targets. Null means not found or not
+        // allowed.
+        action.Resolve = async (context, request, cancellationToken) =>
+        {
+            var db = context.Services.GetRequiredService<AppDbContext>();
+            Guid id = context.Argument<Guid>(0);
+            Project? project = await db.Projects.AsNoTracking()
+                .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+            if (project is null || !ProjectAccess.CanDelete(context.User, project))
+            {
+                return null;
+            }
+            return new ActionState([
+                new(project.Version.ToString(CultureInfo.InvariantCulture), project.Name),
+            ])
+            {
+                TenantId = project.TenantId,
+            };
+        };
+    });
+
+static async Task<IResult> DeleteProjectAsync(
+    Guid id, bool? purge, AppDbContext db, HttpContext http,
+    CancellationToken cancellationToken)
+{
+    await using var transaction =
+        await db.Database.BeginTransactionAsync(cancellationToken);
+    // Runs Resolve again in this transaction and spends the ticket there.
+    await http.ConsumeTasselliActionTicketAsync(cancellationToken);
+    Project project = await db.Projects
+        .SingleAsync(item => item.Id == id, cancellationToken);
+    db.Projects.Remove(project);
+    await db.SaveChangesAsync(cancellationToken);
+    await transaction.CommitAsync(cancellationToken);
+    return Results.NoContent();
+}
+```
+
+`Project` and `ProjectAccess` are your own types. Read with `AsNoTracking` in
+`Resolve`: it runs again inside the handler's transaction and must see the
+current row, not a tracked copy.
+
+### The policy
+
+| Member | Default | Meaning |
+| --- | --- | --- |
+| `Phrase` | `None` | `DisplayName` is the display name of the first target; `Custom` is `ActionState.Phrase`, which `Resolve` must then set; `None` asks for an acknowledgement only |
+| `PhraseCaseSensitive` | false | Compare the typed phrase with its case |
+| `Assurance` | null | Fresh authentication to require; null asks for none. Age 10 seconds to `StepUpMaximumAge` |
+| `AllowElevation` | false | Let an open elevation window stand in for fresh authentication |
+| `RequireOperationKey` | false | Refuse a request without an operation key |
+| `Describe` | required | Names the targets and the payload from the request alone. No I/O |
+| `Resolve` | required | Reads the state of the targets; null means not found or not allowed |
+
+`Describe` returns an `ActionRequest`: 1 to 100 targets (`Kind` 1 to 64 of
+`[a-z0-9.-]`, `Id` 1 to 128 characters) and an `ActionPayload`. Put in the
+payload every input that changes what the request does, the query string
+included. Tasselli never hashes the method, the path or the body bytes. The
+payload builder takes strings, booleans, `long`, `decimal`, `Guid`,
+`DateTimeOffset`, nested payloads and lists of them, and writes numbers as
+strings. `Add` throws `ArgumentException` for a duplicate name or an invalid
+string. A canonical payload above `MaximumPayloadBytes` answers 400
+`Authentication.InvalidInput`.
+
+`Resolve` returns an `ActionState`: one `ActionTargetState(Version,
+DisplayName)` per target, in the order of the request. `Version` is your
+concurrency token as text, 1 to 64 characters; `DisplayName` and `Phrase` are
+1 to 200 characters of plain text; `TenantId` is the admitted tenant, at most
+128. A renamed resource changes the state digest even when you forgot to bump
+the version. A result with the wrong number of targets or an invalid value
+answers an empty 500 and logs an error naming the action. With several
+targets, the phrase and the challenge's `resource` are those of the first.
+
+Checks at start: the action name is 1 to 64 of `[a-z0-9.-]`; `Describe` and
+`Resolve` are set; the assurance age is at most `StepUpMaximumAge`; the
+endpoint carries one action, is a minimal API endpoint (MVC fails to start in
+0.34) and neither it nor its groups use `AcceptTasselliStepUp`. Two endpoints
+that share an action name are found once every endpoint is mapped: the host
+logs a critical error and every request fails.
+
+### Consume the ticket in the handler
+
+`ConsumeTasselliActionTicketAsync` re-runs `Resolve` with `InTransaction` true,
+recomputes the state digest and spends the ticket with one conditional update.
+It also writes the audit row `Authentication.ActionTicketConsumed` and its
+detail row. Call it once, before the effect and before other changes on that
+context: it refuses pending changes, saves its own rows and a second call
+throws `InvalidOperationException`.
+
+- **Inside a transaction** (the normal case) it joins the transaction open on
+  the scoped context. A rollback rolls the consume back and the ticket stays
+  usable until it expires. Access observers are not called, since the consume
+  cannot know when you commit; the rows are still written and chained.
+- **Without a transaction**, for an export or another effect that is not a
+  database write, it opens and commits its own transaction before the effect
+  and then calls the access observers. A failure after it spends the ticket,
+  and the person confirms again.
+- **A refusal** throws `ActionAlreadyCompletedException` or
+  `ActionConfirmationException`. Let it leave the handler so its transaction
+  is disposed: the filter answers 409 `Authentication.ActionAlreadyCompleted`,
+  a fresh challenge, or 404 when the resource is gone. A handler that catches
+  the exception still gets that answer.
+- **A forgotten consume.** When the handler returns without consuming and its
+  result is not a status of 400 or more, Tasselli logs an error, raises
+  `tasselli.action.unconsumed` and, in Development, throws. The filter sees the
+  result before it executes, so a handler that streams or redirects must
+  consume before it returns its result.
+
+Tasselli does not lock your rows. `Resolve` in the transaction is the
+authoritative check of permission and resource state, and your own update keeps
+its optimistic version check. In a database per tenant, when the business
+tables live in a tenant database and the confirmation table in the host
+database, the consume cannot share the transaction: map the tables in the
+tenant context, or use the form without a transaction and accept that a
+rollback after the consume spends the ticket.
+
+The handler can read `http.Features.Get<IActionConfirmationFeature>()` for
+`Action`, `ConfirmationId` (to correlate with your records audit trail),
+`Targets`, `OperationKey` and `ConsumedAt`. The ticket is never exposed.
+
+## The challenge
+
+A request without a usable ticket gets 403 with `Cache-Control: no-store`.
+This is what the serializer writes for the endpoint above, for an account with
+an authenticator app. The members always come in this order, and the values
+here are invented:
+
+```json
+{
+  "isSuccess": false,
+  "value": null,
+  "error": {
+    "challengeId": "q3J0Q2xkYm9yZ2l4aWV6Yw",
+    "action": "project.delete",
+    "reason": "required",
+    "resource": { "kind": "project", "displayName": "Billing API" },
+    "count": 1,
+    "phrase": { "text": "Billing API", "caseSensitive": false },
+    "assurance": { "level": "multiFactor", "maximumAgeSeconds": 300 },
+    "methods": ["totp"],
+    "attemptsLeft": 5,
+    "expiresAt": "2026-12-04T10:05:00+00:00",
+    "code": "Authentication.ActionConfirmationRequired",
+    "description": "This action needs confirmation.",
+    "type": 5
+  },
+  "traceId": "..."
+}
+```
+
+`type` is 5, `ErrorType.RequireAuthConfirmation`, so a client that branches on
+`error.type` keeps working.
+
+| Member | Meaning |
+| --- | --- |
+| `challengeId` | 22 characters; send it back to the verification route |
+| `reason` | `required` (no usable ticket), `expired` (the ticket is expired, unknown, replayed or not yours), `changed` (the request or the state no longer matches) or `stale` (the authentication is older than the age at use) |
+| `resource`, `count` | The first target as resolved, and how many targets there are |
+| `phrase` | What to type, or null when none is required |
+| `assurance` | The effective requirement, or null; `level` is `primary`, `multiFactor` or `phishingResistant` |
+| `methods` | The step-up methods that meet that level for this account, in the vocabulary of `stepUp.methods` in `/state`: `passkey`, `totp`, `primary`. For `primary`, read the `reauthentication` block of `/state` for the password and providers. Empty when `assurance` is null |
+| `attemptsLeft` | Phrase mismatches left before the challenge locks |
+| `expiresAt` | When the challenge stops being accepted |
+
+`assurance` is what verification will demand: the policy folded with every
+`RequireTasselliAssurance` entry on the endpoint and its groups and with the
+host step-up policy, taking the strictest level and the shortest age. When the
+account has no passkey or TOTP and the level is above Primary, the answer is
+403 `Authentication.MfaSetupRequired` and no row is written. A state mismatch
+between challenge and use is an ordinary fresh challenge with reason
+`changed` and raises no signal.
+
+The filter runs after routing, authentication, authorization, the antiforgery
+gate and model binding, and before the handler, as the outermost filter of the
+endpoint, so group filters that read `IAssuranceVerifiedFeature` run inside it.
+Other answers it can give before or instead of a challenge:
+
+| Status and code | When |
+| --- | --- |
+| 401 `Authentication.Unauthorized` | No session and no other authenticated identity |
+| 401 `Authentication.InvalidSession` | The session is expired or revoked, or a browser write lacks its CSRF header |
+| 403 `Authentication.ActionConfirmationUnavailable` | Another authenticated scheme, such as an API key, or a Recovery session |
+| 403 `Authentication.SessionRestricted` | A restricted session, even where the endpoint admits one |
+| 409 `Impersonation.ActorRefused` | An impersonation session |
+| 400 `Authentication.InvalidInput` | More than one ticket or key header, an invalid or missing operation key, too many targets or a payload over the limit |
+| 404, empty, `no-store` | `Resolve` returned null: nothing is written and no challenge names the resource |
+| 429 `Authentication.ActionConfirmationLimit` | In cooldown or over `ChallengesPerWindow`; `Retry-After` says when |
+| 500, empty | `Describe` or `Resolve` returned an invalid record |
+
+## Verify the challenge
+
+`POST /auth/identity/action-confirmations/verify` takes a session and the
+body `{challengeId, phrase}`, at most 2 KB. Omit `phrase` for an
+acknowledgement-only challenge: sending one answers 400
+`Authentication.InvalidInput`. A step-up proof travels in `X-Tasselli-Step-Up`,
+never in the body; the route takes no password or code of its own. The client
+gets the proof from the existing routes: `/step-up/totp/complete`,
+`/step-up/passkey/complete`, `/reauthentication/password` or the provider
+reauthentication (see [the identity routes](doc:identity-http#routes)).
+
+The route runs these steps in order:
+
+1. Load the challenge for this subject and session. Unknown, foreign, expired,
+   verified or locked: one answer, 409 `Authentication.ActionChallengeExpired`.
+2. Refuse during the cooldown of the subject and action: 429
+   `Authentication.ActionConfirmationLimit` with `Retry-After`.
+3. Compare the phrase. Both sides are normalized to NFC and trimmed, and
+   upper-cased with the invariant culture unless `PhraseCaseSensitive`. A
+   mismatch spends an attempt and answers 400 `Authentication.ActionPhraseMismatch`
+   with `attemptsLeft`; the last one locks the challenge and starts the
+   cooldown (429). The proof is not redeemed on a mismatch.
+4. Check the assurance: the session's own authentication, an elevation window
+   when the challenge allows it, or the step-up proof, against the requirement
+   the challenge recorded. An unmet requirement answers as the assurance wrapper
+   does: 401 `Authentication.StepUpRequired` or
+   `Authentication.ReauthenticationRequired`, 400 `Authentication.InvalidProof`
+   or 409 `Authentication.Conflict`.
+5. Mark the challenge verified with one conditional update, write
+   `Authentication.ActionConfirmed` to the audit and return the ticket.
+
+```json
+{ "isSuccess": true, "value": { "ticket": "q3J0Q2xk...c3.2mZ0...Ok", "expiresAt": "2026-12-04T10:02:00+00:00" } }
+```
+
+The route needs the session's CSRF header or the native binding header (a
+browser write without it answers 401 `Authentication.InvalidSession`), and
+refuses a restricted session, an impersonation session (409
+`Impersonation.ActorRefused`) and a Recovery session (403
+`Authentication.ActionConfirmationUnavailable`). Without
+`UseTasselliActionConfirmation` in the pipeline it answers 503
+`Authentication.ActionConfirmationUnavailable` and logs an error. Put your HTTP
+rate limiter in front of it; the row limits below are in addition.
+
+## The ticket
+
+A ticket is 66 characters: the 22-character selector, which is also the
+challenge id, a dot and a 43-character secret. Tasselli stores only the
+SHA-256 of the secret, compares it in constant time and never logs the header.
+The ticket lives `TicketLifetime` and is good for one request: the same
+action, the same targets, payload and operation key, and the same state.
+
+The client repeats the original request with the ticket in `TicketHeader`.
+With an operation key, send the same `Idempotency-Key` on both calls: it is
+part of the request digest, so a different key is a different request. The key
+is 16 to 128 characters of `[A-Za-z0-9_-]`; another value answers 400
+`Authentication.InvalidInput`. A browser client that calls the API directly
+allows the ticket and key headers in the CORS policy of its product endpoints;
+the identity CORS policy already allows them on the identity routes. The ticket
+is not a CSRF token: the action endpoint keeps its own antiforgery gate.
+
+A ticket the server finds unusable gets a fresh challenge instead of the effect:
+one from another session or subject, one with the wrong secret, one for another
+request, an expired one, one whose resource or request changed, or one whose
+authentication is now older than the age (reason `stale`).
+
+## Lost responses and AlreadyCompleted
+
+One-use authentication is not exactly-once execution. When the handler
+committed and the answer got lost, the client resends the same request with the
+same ticket and key. Before it resolves anything, the filter looks the ticket
+up. When it was consumed by the same request, it answers 409
+`Authentication.ActionAlreadyCompleted` with `confirmationId` and `consumedAt`,
+whatever the resource looks like now, even when `Resolve` would return null or
+the version has moved on:
+
+```json
+{
+  "isSuccess": false,
+  "value": null,
+  "error": {
+    "confirmationId": "q3J0Q2xkYm9yZ2l4aWV6Yw",
+    "consumedAt": "2026-12-04T10:01:20+00:00",
+    "code": "Authentication.ActionAlreadyCompleted",
+    "description": "This action was already completed.",
+    "type": 4
+  },
+  "traceId": "..."
+}
+```
+
+Treat it as committed and read the state instead of resending. This works while
+the confirmation row exists: Tasselli keeps it for `Retention` after the ticket
+expires. A rollback leaves the ticket usable until it expires. A consumed ticket
+sent with another request, for example another operation key, is a replay: it
+raises `tasselli.action.ticket.replay` and the request gets a fresh challenge,
+or 404 when the resource is gone.
+
+## Limits
+
+The limits live on the confirmation rows, so they hold across nodes and
+restarts:
+
+- **Attempts and lock.** `MaximumAttempts` phrase mismatches per challenge. The
+  last one locks it.
+- **Cooldown.** After a lock the subject waits `Cooldown` for that action. It is
+  checked at issuance and at verification, so a replacement challenge does not
+  reset it.
+- **Challenge window.** At most `ChallengesPerWindow` challenges per subject and
+  action in `ChallengeWindow`. Concurrent requests can exceed the count by the
+  number in flight; attempts and the cooldown stay exact.
+
+All three answer 429 `Authentication.ActionConfirmationLimit` with
+`Retry-After`. The phrase is shown in the challenge, so guessing gains nothing;
+the limits bound loops and keep the metrics meaningful. Passwords keep
+`/reauthentication/password` and its own attempt limiter.
+
+## Impersonation, restricted sessions and recovery
+
+- **Impersonation** is refused by the filter and the verification route with
+  409 `Impersonation.ActorRefused` and the action
+  `ImpersonationActions.ActionConfirmation` (`tasselli.action-confirmation`),
+  whatever `AllowImpersonation()` says. The staff member ends the impersonation
+  and acts as themselves.
+- **Restricted sessions** get 403 `Authentication.SessionRestricted`, also on an
+  endpoint that calls `AllowRestrictedSession`.
+- **Recovery sessions** get 403 `Authentication.ActionConfirmationUnavailable`.
+  Recovery is not a fallback for sensitive actions.
+- **API keys and other schemes** get 403
+  `Authentication.ActionConfirmationUnavailable`. The filter authenticates the
+  interactive session scheme itself and the convention adds no authorization
+  policy.
+
+An action endpoint never redeems `X-Tasselli-Step-Up`; only the verification
+route does, for one challenge. The assurance wrapper stands aside on such an
+endpoint, and `AcceptTasselliStepUp` on it or its groups fails at start. A
+client that used to send a proof with a write to an endpoint that now has an
+action gets a challenge instead of the effect. `AllowElevation` lets an open
+[elevation window](doc:strong-authentication#session-elevation) meet the
+requirement at verification; the ticket then records the method `elevation` and
+the verification instant.
+
+## Guard confirmable clients
+
+A client that sends the write before the person confirms, as a confirmable
+dialog does, must fail closed when the endpoint cannot challenge. Two guards
+cover it:
+
+1. **Server guard.** The client sends `X-Tasselli-Action-Expected: 1` on that
+   first call. `UseTasselliActionConfirmation` answers 400
+   `Authentication.ActionConfirmationNotConfigured` before the handler runs when
+   the header reaches an endpoint without an action, and raises
+   `tasselli.action.not-configured`. On an action endpoint the header is ignored.
+2. **Capability flag.** `GET /state` gains `features: { "actionConfirmation": true }`
+   when `AddTasselliActionConfirmation` is registered and
+   `UseTasselliActionConfirmation` is in the pipeline. The member is omitted
+   otherwise. A client reads it before it relies on the challenge, so an older
+   host never receives an unconfirmed write.
+
+## Signals and metrics
+
+Tasselli raises these signals through `ISecuritySignalWriter`. The detail is the
+action name, except for `not-configured`, which carries the route pattern:
+
+| Rule | Severity | Raised when |
+| --- | --- | --- |
+| `tasselli.action.ticket.foreign` | High | A ticket with the right secret arrives from another session or subject |
+| `tasselli.action.ticket.replay` | High | A consumed ticket arrives with another request |
+| `tasselli.action.ticket.secret` | Medium | A known selector arrives with the wrong secret |
+| `tasselli.action.locked` | Medium | A challenge locks after phrase mismatches |
+| `tasselli.action.unconsumed` | High | A handler returned without consuming |
+| `tasselli.action.not-configured` | Medium | The expected header reached an endpoint without an action |
+| `tasselli.action.challenge.limit` | Low | A subject hit the challenge window; once an hour per subject and action on each node |
+
+The meter `Tasselli.Authentication` publishes three counters. The `action` tag
+is your action name:
+
+| Instrument | Other tag and values |
+| --- | --- |
+| `tasselli.action.challenges` | `reason`: `required`, `expired`, `changed`, `stale`, `limited` |
+| `tasselli.action.verifications` | `outcome`: `verified`, `mismatch`, `locked`, `limited`, `invalid`, `assurance`, `expired` |
+| `tasselli.action.consumptions` | `status`: `consumed`, `completed`, `changed`, `expired`, `stale`, `unconsumed` |
+
+The audit codes are `Authentication.ActionConfirmed`,
+`Authentication.ActionConfirmationLocked`, `Authentication.ActionTicketConsumed`
+and `Authentication.ActionTicketRejected` (a matching secret with a foreign
+session or subject). They enter the access chain. Challenges and mismatches go
+to the metrics only. The business change stays in your records audit trail,
+which you correlate with `ConfirmationId`.
+
+## Persistence and erasure
+
+Two tables, both holding digests and codes only. Every digest column is 64
+characters of lowercase hex (SHA-256 with a purpose prefix):
+
+- `authentication_action_confirmations`: one row per challenge, with the
+  subject key, session, context, tenant, action, request, state and phrase
+  digests, the required assurance, the state (open, verified, locked), the
+  attempts, the ticket secret digest, the authentication instant and the
+  expiry and consume instants.
+- `authentication_audit_action`: the detail row of an audit event (action,
+  resource kind, digests of the target ids, request, state and operation key,
+  method). It enters the chain hash only when it exists, so hashes and exports
+  sealed before 0.34.0 do not change.
+
+The phrase digest keeps resource names out of plain view, but a short or common
+name can be recovered by trying candidates. Treat the table as personal data:
+short retention and erasure.
+
+A hosted service purges finished rows every 15 minutes, with no run at start.
+A row goes `Retention` after the latest of its ticket expiry, its lock plus
+`Cooldown` and its creation plus `ChallengeWindow`, so no row a limit still
+reads is removed. Subject erasure deletes the subject's confirmation rows by
+account key. It keeps `authentication_audit` and `authentication_audit_action`
+rows, as it keeps the inspection detail rows: they hold digests and codes only,
+and redacting them would break the chain hash. See
+[erase a person's data](doc:subject-erasure).
+
+When the store cannot be reached, the filter, the verification route and the
+consume fail closed: nothing is confirmed and the handler's transaction rolls
+back. The failure surfaces as the unhandled error your host maps, not as a
+dedicated status.
+
+## Migrate from ConfirmationMode
+
+`ConfirmationMode` and `RequireAuthConfirmationError` are `[Obsolete]` since
+0.34.0 and removed in **0.36.0**. They described an `X-Auth-Confirmation` token
+bound to the method, path and body hash. Nothing in Tasselli issued or checked
+it, and it assumed a local password. Tasselli builds with warnings as errors,
+so a host that uses them and does the same fails to build on 0.34.0 until it
+migrates or suppresses CS0618.
+
+To migrate, declare the action with `RequireTasselliActionConfirmation` and
+stop returning `RequireAuthConfirmationError`. The error type
+`ErrorType.RequireAuthConfirmation` (5) stays and now carries
+`ActionConfirmationRequiredError`, so a client that branches on `error.type`
+keeps working. The code changes from `Auth.ConfirmationRequired` to
+`Authentication.ActionConfirmationRequired`, and the `actionToken`,
+`expiresInSeconds` and `mode` members give way to the challenge members above.
+
+## OIDC-only users: dedicated reauthentication
 
 Supplied in **0.15.0**; version 0.14.0 still has Login/Link only.
 `OidcLoginPurpose.Reauthenticate` uses a server-owned context binding the current
@@ -58,9 +646,11 @@ OidcReauthenticationFreshness.RecentSession` to the overload with
 `recentProviderSession` (0.33.2); the overload without it records a fresh-login
 proof. This mints an audited one-use StepUp
 proof, not a login proof, and cannot satisfy a stronger MFA policy. Redemption
-rechecks current freshness, assurance, methods and epochs. The host's atomic
-completion must still bind the operation hash and fence concurrent revocation;
-generic Tasselli proofs alone do not authorize arbitrary business operations.
+rechecks current freshness, assurance, methods and epochs. The action
+confirmation redeems such a proof at its verification route and binds the ticket
+to the operation. A host that wires its own enforcement must still bind the
+operation hash and fence concurrent revocation: generic Tasselli proofs alone do
+not authorize arbitrary business operations.
 
 An enrolled passkey/TOTP can also renew proof freshness from an older admitted
 session when `AuthenticationPolicy.AllowStepUpFromExistingSession` is explicitly
@@ -73,42 +663,41 @@ separate from controlled protocol/software-authenticator tests.
 
 ## Bind authentication to the actual action
 
-A trusted product chooses the required freshness and assurance, binds the proof
-to the current user/session and canonical operation, and rechecks live permission
-and resource state in its transaction. Account linking, registration and email
-equality cannot establish this authority. Cancelling or failing reauthentication
-must leave the current session intact and offer a supported method or a bounded
-unavailable result.
+A step-up proof binds the subject and the session, not the action. Account
+linking, registration and email equality cannot establish this authority
+either. The action confirmation above adds the binding where the action is
+known: the ticket carries the canonical request and state of one operation, and
+`Resolve` rechecks live permission and resource state in your transaction.
+Cancelling or failing reauthentication leaves the current session intact and
+offers a supported method or a bounded unavailable result.
 
-A typed resource name confirms intent; it is not an authentication factor. A product
-may require it in addition to recent authentication. Tasselli does not currently
-ship a generic typed-name challenge store, action ticket, verification endpoint or
-frontend interceptor. The legacy Simple/Password DTOs alone do not enforce one.
-Keep business confirmation in the product until an explicit reusable contract ships.
-
-From **0.24.0** a product can instead open a short
+From **0.24.0** a product can also open a short
 [session elevation](doc:strong-authentication#session-elevation) with one
 step-up proof, so the sensitive calls of the next few minutes pass
 RequireCurrentAssuranceAsync without a new prompt. An elevation proves recent
-authentication on that session only; it is not bound to an operation. Keep a
+authentication on that session only; it is not bound to an operation. An action
+meets its requirement through an elevation only with `AllowElevation`. Keep a
 per-operation proof redeemed with RedeemAsync, and call
-RequireCurrentAssuranceAsync(false), for actions such as an ownership transfer
-that must not ride an open window.
+RequireCurrentAssuranceAsync(false), for actions that must not ride an open
+window and need no typed phrase.
 
 From **0.25.0** an endpoint can declare the freshness and assurance it needs
 with RequireTasselliAssurance, and the client sends a step-up proof in the
 `X-Tasselli-Step-Up` header; Tasselli redeems it after authorization, once
 per request. See [combine permission and assurance](doc:authorization#combine-permission-and-assurance).
-Binding the proof to the canonical operation stays with the product.
+Use it for a gate without a typed phrase or a ticket; use the action
+confirmation when the request itself must be confirmed.
 
 ## Integration checks
 
 Test same-identity freshness, wrong identity with matching email, expired and future
 authentication, cancellation, revoked sessions and changed authority. Verify that
-a proof cannot cross users, sessions or operations, or weaken the selected MFA
-policy. Exercise rollback, concurrent revocation and lost-response recovery in the
-product transaction. No global session invalidation follows implicitly from
-confirming an action.
+a ticket cannot cross users, sessions, tenants or operations, and that a proof
+cannot weaken the selected MFA policy. Exercise a handler that rolls back after
+the consume (the ticket stays usable), a lost response (the same ticket and key
+answer `AlreadyCompleted`), a resource that changed between challenge and use, a
+concurrent revocation and a forgotten consume. No global session invalidation
+follows implicitly from confirming an action.
 
 Continue with [external login](doc:oidc-login), [strong authentication](doc:strong-authentication)
 and [request protection](doc:request-security).

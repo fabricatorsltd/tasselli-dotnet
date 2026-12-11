@@ -215,6 +215,13 @@ consumano mai. Entrambe le convenzioni richiedono `AddTasselliAssurance`, che
 `InvalidOperationException`. Il lato client, l'header e i codici di risposta
 sono nella [guida alle route di identità](doc:identity-http#send-a-step-up-proof-with-a-request).
 
+Un endpoint che dichiara `RequireTasselliActionConfirmation` (0.34.0) fa eccezione:
+il wrapper di assurance si fa da parte e il filtro dell'azione applica il requisito
+combinato della policy, di queste voci e della policy di verifica rafforzata dell'host, quindi la prova
+viene riscattata nella route di verifica e mai da `X-Tasselli-Step-Up`. `AcceptTasselliStepUp`
+su un endpoint così o sui suoi gruppi fa fallire l'avvio. Vedi
+[conferma un'azione sensibile](doc:action-confirmation).
+
 I rifiuti mantengono la forma attuale finché l'endpoint non aderisce.
 `WithTasselliDenials()` insieme ad `AddTasselliAuthorizationResults()`
 risponde ai challenge e ai forbid di quell'endpoint con un `ResultEnvelope`:

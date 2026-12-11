@@ -282,11 +282,12 @@ same check for code that holds a `SessionIdentity`.
 | POST `/step-up/totp/complete` | session | as above | `{proof, assurance, expiresAt}` |
 | POST `/step-up/passkey` | session | as above | `{challengeId, publicKey, expiresAt}` |
 | POST `/step-up/passkey/complete` | session | as above | `{proof, assurance, expiresAt}` |
+| POST `/action-confirmations/verify` (0.34.0) | session, only with `AddTasselliActionConfirmation` | no restricted, impersonation or Recovery session | `{ticket, expiresAt}`; see [confirm a sensitive action](doc:action-confirmation#verify-the-challenge) |
 | POST `/passkey-login/{browser,native}/begin` | anonymous | session client, method, limit | `{challengeId, publicKey, expiresAt}` |
 | POST `/passkey-login/{browser,native}/complete` | anonymous | as above | as `/auth/session/{profile}/login` |
 
 Request bodies are JSON: `{name}` for TOTP enrollment and a factor rename, `{challengeId, code}`
-for TOTP completion, `{challengeId, credential, name}` and
+for TOTP completion, `{challengeId, phrase}` for an action confirmation, `{challengeId, credential, name}` and
 `{challengeId, credential}` for passkeys, with `credential` the WebAuthn
 response object, `{password}` for password reauthentication, `{returnPath}`
 (browser) or `{clientId}` (native) for the provider reauthentication begin,
@@ -1071,6 +1072,11 @@ read through `GetTenantAsync`. `userId` and `actor.userId` are the lowercase
 `"D"` text of the [user id](doc:strong-authentication#user-ids). New members may
 be added to version 2; a breaking change becomes version 3.
 
+Since 0.34.0, `features`, `{ "actionConfirmation": true }`, appears when
+`AddTasselliActionConfirmation` is registered and `UseTasselliActionConfirmation` is in the
+pipeline, and is omitted otherwise: a client that sends a write before the person confirms
+checks it first (see [guard confirmable clients](doc:action-confirmation#guard-confirmable-clients)).
+
 Version 0.26.0 adds three members. `password` appears only when the password
 services are registered: `changeRequired` is true while the
 `RequireChangeAtLogin` marker is set, and `policy` is the policy of this subject.
@@ -1099,6 +1105,10 @@ host that keeps its own error shape.
 
 A product endpoint that accepts the header from a browser must allow it in its
 own CORS policy; the identity policy covers only the identity routes.
+
+An endpoint with `RequireTasselliActionConfirmation` never redeems the header: only
+`POST /action-confirmations/verify` does, for one challenge (see
+[confirm a sensitive action](doc:action-confirmation)).
 
 | Response | Proof consumed | Client action |
 | --- | --- | --- |

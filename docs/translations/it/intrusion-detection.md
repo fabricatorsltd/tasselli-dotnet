@@ -735,6 +735,13 @@ stessi limiti.
 | Hook di collisione del prodotto | La tua risposta normale | `decoy.collision` | High |
 | Cancellazione dell'interessato di un decoy | Come per un soggetto senza nulla da cancellare; nessuna riga del decoy cambia | `decoy.erasure.attempt` (dettaglio: l'`ErasureId`) | High |
 | Percorso honeypot | La risposta propria del tuo host | `honeypot.hits` | Low |
+| Ticket d'azione di un'altra sessione o di un altro soggetto (0.34.0) | Una nuova challenge, o 404 quando la risorsa non esiste più | `tasselli.action.ticket.foreign` | High |
+| Ticket d'azione già consumato inviato con un'altra richiesta | Una nuova challenge, o 404 quando la risorsa non esiste più | `tasselli.action.ticket.replay` | High |
+| Ticket d'azione con selettore noto e segreto sbagliato | Una nuova challenge | `tasselli.action.ticket.secret` | Medium |
+| Challenge d'azione bloccata da frasi errate | 429 `Authentication.ActionConfirmationLimit` | `tasselli.action.locked` | Medium |
+| Handler d'azione terminato senza consumare il ticket | La risposta propria dell'handler | `tasselli.action.unconsumed` | High |
+| `X-Tasselli-Action-Expected` su un endpoint senza azione | 400 `Authentication.ActionConfirmationNotConfigured` | `tasselli.action.not-configured` (dettaglio: il pattern della route) | Medium |
+| Finestra delle challenge raggiunta per un soggetto e un'azione | 429 `Authentication.ActionConfirmationLimit` | `tasselli.action.challenge.limit` | Low |
 
 Note:
 
@@ -758,6 +765,8 @@ Note:
   account reale.
 - `decoy.*`, `honeypot.*` e `fab.*` sono prefissi di regola riservati. Le tue
   regole usano altri prefissi, tranne `decoy.collision`.
+- Le righe `tasselli.action.*` sono emesse dalla [conferma delle azioni](doc:action-confirmation#signals-and-metrics),
+  non dai decoy, e portano il nome dell'azione come dettaglio.
 - Il punto di aggancio dei tentativi, `IAuthenticationAttemptObserver`, è
   pubblico. Nella 0.28 viene chiamato solo per le corrispondenze con i decoy.
   Un'implementazione gira sul percorso della richiesta, non deve fare I/O e deve
@@ -1334,7 +1343,10 @@ Il meter `Tasselli.Authentication` aggiunge
 nel catalogo che hanno lanciato un'eccezione) e
 `tasselli.authentication.decoy_revoke_failures` (sessioni decoy che il
 controllo di avvio non ha potuto revocare; il login è stato
-rifiutato comunque).
+rifiutato comunque). La conferma delle azioni aggiunge `tasselli.action.challenges`,
+`tasselli.action.verifications` e `tasselli.action.consumptions`, ciascuno con il tag
+dell'azione e, rispettivamente, del motivo, dell'esito e dello stato (vedi
+[conferma un'azione sensibile](doc:action-confirmation#signals-and-metrics)).
 
 Le metriche non portano mai un'origine, un login, un soggetto o una regola
 decoy: il tag della regola è `deception` per ogni regola `decoy.*`, quindi un

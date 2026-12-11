@@ -190,14 +190,17 @@
     },
     {
       "id": "action-confirmation",
-      "title": "Reauthenticate before a sensitive action",
-      "summary": "Use released OIDC reauthentication and fresh-factor proofs with product-owned action enforcement.",
+      "title": "Confirm a sensitive action and reauthenticate its user",
+      "summary": "Declare an action on an endpoint, answer a challenge with a typed phrase and fresh authentication, and spend a one-use ticket in the handler's transaction.",
       "group": "Security",
       "kind": "concept",
       "status": "released",
       "source": "docs/content/action-confirmation.md",
       "keywords": [
         "confirmation",
+        "action",
+        "ticket",
+        "challenge",
         "step-up",
         "reauthentication",
         "danger"

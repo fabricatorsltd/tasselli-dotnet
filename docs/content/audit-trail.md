@@ -775,6 +775,7 @@ them into the sealer:
 modelBuilder.ApplyConfiguration(new AuthenticationAuditConfiguration("security"));
 modelBuilder.ApplyTasselliAccessChainTables("security");
 modelBuilder.ApplyConfiguration(new AuthenticationAuditInspectionConfiguration("security"));
+modelBuilder.ApplyConfiguration(new AuthenticationAuditActionConfiguration("security")); // 0.34.0, for action confirmation
 ```
 
 The identity tables and the operation tables may live in different contexts.
@@ -819,6 +820,14 @@ builder.Services.AddTasselliAccessChain<IdentityDbContext>(
   The performer is kept as given (up to 128 characters), so it is recorded even
   when it is not a Tasselli subject key. A call to `AuditChainVerifier` from
   your own code records nothing.
+- Action confirmation (0.34.0) writes `Authentication.ActionConfirmed`,
+  `Authentication.ActionTicketConsumed` and the other action events with a detail row in
+  `authentication_audit_action`: the action, the resource kind and digests of the
+  targets, the request and the state. The row is part of the event's chain hash only when it
+  exists, so hashes and exports sealed before 0.34.0 do not change. Map
+  `AuthenticationAuditActionConfiguration` on the identity context of the access chain too, so
+  the sealer, the export and the verification recompute the same hash (see
+  [confirm a sensitive action](doc:action-confirmation#map-the-tables)).
 - The inspection recorder also accepts `Audit.Revealed`, `Audit.Viewed` and
   `Audit.Retired` (`AuditInspection.Revealed`, `Viewed`, `Retired`) with the same
   details, for the change-log reads and retention of this release; any other
@@ -2057,10 +2066,10 @@ convention. Columns keep their EF property names.
 
 | Principal | Tables | Rights |
 | --- | --- | --- |
-| Application | `audit_entries`, `audit_pending`, `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `authentication_access_context`, `access_pending` | `INSERT`, `SELECT` |
+| Application | `audit_entries`, `audit_pending`, `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `authentication_audit_action`, `authentication_access_context`, `access_pending` | `INSERT`, `SELECT` |
 | Application | `audit_seals`, `audit_chain_heads`, `audit_checkpoints`, `access_seals`, `access_chain_heads`, `access_checkpoints` | `SELECT` |
 | Application | `authentication_access_context` | also `DELETE`, for pruning and erasure |
-| Sealer | `audit_entries`, `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection` | `SELECT` |
+| Sealer | `audit_entries`, `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `authentication_audit_action` | `SELECT` |
 | Sealer | `audit_pending`, `access_pending` | `SELECT`, `DELETE` |
 | Sealer | `audit_seals`, `access_seals`, `audit_checkpoints`, `access_checkpoints` | `INSERT`, `SELECT` |
 | Sealer | `audit_chain_heads`, `access_chain_heads` | `SELECT`, `INSERT`, `UPDATE`: the sealer creates a head at genesis |
@@ -2069,7 +2078,7 @@ convention. Columns keep their EF property names.
 | Retention | `audit_entries`, `audit_seals`, `audit_pending`, `audit_checkpoints` | `SELECT`, `DELETE` |
 | Retention | `audit_chain_heads` | `SELECT` |
 | Retention | `audit_retirements` | `SELECT`, `INSERT`, and `UPDATE` on the `ExternalReceipt` column only |
-| Retention host, identity database | `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `access_pending`, `access_seals` | The application principal's rights above, never the sealer principal |
+| Retention host, identity database | `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `authentication_audit_action`, `access_pending`, `access_seals` | The application principal's rights above, never the sealer principal |
 
 No principal gets `UPDATE` on entries, seals or `authentication_audit`, and only
 the retention principal, which runs no request, gets `DELETE` on entries and
@@ -2093,16 +2102,16 @@ GRANT USAGE ON SCHEMA audit TO audit_retention;
 
 GRANT INSERT, SELECT ON audit.audit_entries, audit.audit_pending,
     security.authentication_audit, security.authentication_audit_chain,
-    security.authentication_audit_inspection, security.authentication_access_context,
-    security.access_pending TO audit_app;
+    security.authentication_audit_inspection, security.authentication_audit_action,
+    security.authentication_access_context, security.access_pending TO audit_app;
 GRANT SELECT ON audit.audit_seals, audit.audit_chain_heads, audit.audit_checkpoints,
     security.access_seals, security.access_chain_heads,
     security.access_checkpoints TO audit_app;
 GRANT DELETE ON security.authentication_access_context TO audit_app;
 
 GRANT SELECT ON audit.audit_entries, security.authentication_audit,
-    security.authentication_audit_chain, security.authentication_audit_inspection
-    TO audit_sealer;
+    security.authentication_audit_chain, security.authentication_audit_inspection,
+    security.authentication_audit_action TO audit_sealer;
 GRANT SELECT, DELETE ON audit.audit_pending, security.access_pending TO audit_sealer;
 GRANT INSERT, SELECT ON audit.audit_seals, security.access_seals,
     audit.audit_checkpoints, security.access_checkpoints TO audit_sealer;
@@ -2133,6 +2142,7 @@ GRANT INSERT, SELECT ON OBJECT::audit.audit_pending TO audit_app;
 GRANT INSERT, SELECT ON OBJECT::security.authentication_audit TO audit_app;
 GRANT INSERT, SELECT ON OBJECT::security.authentication_audit_chain TO audit_app;
 GRANT INSERT, SELECT ON OBJECT::security.authentication_audit_inspection TO audit_app;
+GRANT INSERT, SELECT ON OBJECT::security.authentication_audit_action TO audit_app;
 GRANT INSERT, SELECT ON OBJECT::security.authentication_access_context TO audit_app;
 GRANT INSERT, SELECT ON OBJECT::security.access_pending TO audit_app;
 GRANT SELECT ON OBJECT::audit.audit_seals TO audit_app;
@@ -2147,6 +2157,7 @@ GRANT SELECT ON OBJECT::audit.audit_entries TO audit_sealer;
 GRANT SELECT ON OBJECT::security.authentication_audit TO audit_sealer;
 GRANT SELECT ON OBJECT::security.authentication_audit_chain TO audit_sealer;
 GRANT SELECT ON OBJECT::security.authentication_audit_inspection TO audit_sealer;
+GRANT SELECT ON OBJECT::security.authentication_audit_action TO audit_sealer;
 GRANT SELECT, DELETE ON OBJECT::audit.audit_pending TO audit_sealer;
 GRANT SELECT, DELETE ON OBJECT::security.access_pending TO audit_sealer;
 GRANT INSERT, SELECT ON OBJECT::audit.audit_seals TO audit_sealer;

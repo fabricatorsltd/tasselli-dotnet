@@ -20,6 +20,35 @@
   una verifica rafforzata, null finché non lo fa dopo l'aggiornamento. Nessuna
   modifica allo schema. Finché girano ancora nodi della versione precedente, ogni
   loro scrittura su un account ne cancella gli istanti, e così fa un rollback.
+- Conferma delle azioni: `RequireTasselliActionConfirmation` su un endpoint minimal API
+  chiede alla persona di digitare una frase, di autenticarsi di nuovo o entrambe le
+  cose prima che la richiesta abbia effetto. Senza un ticket valido l'endpoint risponde
+  con una challenge 403 no-store (`ActionConfirmationRequiredError`,
+  `Authentication.ActionConfirmationRequired`, tipo di errore 5);
+  `POST /action-confirmations/verify` trasforma la challenge in un ticket monouso legato
+  a utente, sessione, contesto, tenant, azione, target, payload e chiave
+  dell'operazione; l'handler lo consuma con `ConsumeTasselliActionTicketAsync` nella
+  propria transazione, e una risposta persa viene riconosciuta come 409
+  `Authentication.ActionAlreadyCompleted`. Si registra con
+  `AddTasselliActionConfirmation` e `AddTasselliActionConfirmationStore<TContext>`,
+  si mette `UseTasselliActionConfirmation` dopo il routing e si mappano
+  `ActionConfirmationConfiguration`, `AuthenticationAuditConfiguration` e
+  `AuthenticationAuditActionConfiguration` nel tuo contesto (e l'ultima anche nel contesto di
+  identità della catena di accesso): l'host genera da sé la migrazione per due tabelle
+  nuove. Il wrapper di assurance si fa da parte su un endpoint così, che non riscatta mai
+  `X-Tasselli-Step-Up`, e `AcceptTasselliStepUp` su di esso fa fallire l'avvio. La policy
+  CORS di identità consente gli header del ticket e della chiave dell'operazione,
+  `GET /state` riporta `features.actionConfirmation` quando la pipeline è pronta,
+  l'impersonificazione viene rifiutata con il nuovo
+  `ImpersonationActions.ActionConfirmation`, e la cancellazione del soggetto elimina le
+  nuove righe di conferma. I nuovi codici di audit, sette segnali `tasselli.action.*`
+  e tre contatori `tasselli.action.*` sul meter `Tasselli.Authentication` sono elencati
+  nella guida. Gli hash e le esportazioni sigillati prima della 0.34.0 non cambiano.
+- `ConfirmationMode` e `RequireAuthConfirmationError` sono obsoleti e verranno
+  rimossi nella 0.36.0; in Tasselli nulla li emetteva o li controllava. Tasselli compila
+  con gli avvisi come errori, quindi un host che li usa e fa lo stesso non compila finché
+  non migra a `RequireTasselliActionConfirmation` o non sopprime CS0618.
+  `ErrorType.RequireAuthConfirmation` (5) resta e porta la nuova challenge.
 
 ## 0.33.3 (2026-12-11)
 

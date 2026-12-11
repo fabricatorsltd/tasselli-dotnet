@@ -222,6 +222,7 @@ of every slice: the erasure is complete when each part of it was.
 | Challenges | Each payload decrypted and matched; the subject's deleted |
 | One-time intents, consumed or not | Deleted; `Failed` with `Erasure.StoreUnreachable` when the registered intent store keeps them outside the identity context |
 | Attempt limits keyed by the subject or by a named login | Deleted for every window configured now; a login your resolver maps to another account now is skipped (since 0.33.0); `Failed` with `Erasure.StoreUnreachable` when the registered action limiter keeps them outside the identity context |
+| Action confirmation rows (`authentication_action_confirmations`) of the subject (since 0.34.0) | Deleted; `Failed` with `Erasure.StoreUnreachable` when the registered `IActionConfirmationStore` keeps them outside the identity context |
 | Attempt limits keyed by login or subject and network (`*.pair`) | Kept until they expire: the network is not known |
 | Access context rows of the subject and of its actor keys | Deleted, without a second event; `Failed` with `Erasure.StoreUnreachable` when the registered access context store is over another context |
 | Detection signals of the subject | Deleted after source and detail are removed from the deliveries of their alerts |
@@ -237,7 +238,7 @@ of every slice: the erasure is complete when each part of it was.
 | Notifications the subject wrote, that mention it or that name it as staff in their source key | Kept; author, mention and source key reference removed, `MailAddresses` and `PreviewTexts` replaced in titles and texts, parameters emptied, link kept; delivery address snapshots matching `MailAddresses` cleared |
 | The subject's notification reads, watermarks, preferences, digest settings, digests, recipient rows and unsubscribe targets | Deleted |
 | Legacy `RefreshSessions` and `UserSessionCounters` | Deleted for `LegacyTokenUserId` |
-| `authentication_audit`, access chain | Kept; one `Authentication.SubjectErased` event added |
+| `authentication_audit`, `authentication_audit_action`, access chain | Kept; one `Authentication.SubjectErased` event added. The action detail rows hold digests and codes only, and redacting them would break the chain hash |
 | Audit trail entries (change log) | Kept until their chain is retired; actor keys stay computable from the user id (see [the audit trail](doc:audit-trail#erasure-and-the-audit-trail)) |
 
 The `erased:<ErasureId>` token resolves to the erasure event, whose `Id` is the
@@ -330,7 +331,7 @@ answer `Completed`.
 | `RerunAfter` on the report | Signals still queued in memory on some node are written after the detection stage | Wait that long plus your longest node clock skew, then run once more with the same `ErasureId` |
 | `AccountRecreated` | The account row exists again after the identity stage: something still resolves the subject | Make the subject unknown to your resolver and principal source, then run again |
 | A store `Failed` with `Erasure.ParticipantFailed` | That stage threw | Run again; if it keeps failing, read your logs |
-| A store `Failed` with `Erasure.StoreUnreachable` | A registered intent store, action limiter or access context store keeps its rows outside the identity erasure context | Map those tables in that context, or register the Tasselli EF stores over it |
+| A store `Failed` with `Erasure.StoreUnreachable` | A registered intent store, action limiter, action confirmation store or access context store keeps its rows outside the identity erasure context | Map those tables in that context, or register the Tasselli EF stores over it |
 | A store `Failed` with `Erasure.StoreNotReported` | Your participant returned no entry for a store it declares | Fix the participant (see [your participants](doc:subject-erasure#your-participants)) |
 | A store `Skipped` with `Erasure.ParticipantNotRun` | `StopProductsAfterFailure` held back this participant after an earlier one failed | Fix the failure, then run again with the same `ErasureId` |
 | A store `Partial` | Some rows were left for a retry; `action_limits` is `Partial` when your resolver threw for a login | Run again |

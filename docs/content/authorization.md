@@ -196,6 +196,13 @@ calls; without it the request throws `InvalidOperationException`. The client
 side, the header and the response codes are in
 [the identity routes guide](doc:identity-http#send-a-step-up-proof-with-a-request).
 
+An endpoint that declares `RequireTasselliActionConfirmation` (0.34.0) is the exception:
+the assurance wrapper stands aside and the action's filter enforces the folded
+requirement of the policy, these entries and the host step-up policy, so the proof is
+redeemed at the verification route and never from `X-Tasselli-Step-Up`. `AcceptTasselliStepUp`
+on such an endpoint or its groups fails at start. See
+[confirm a sensitive action](doc:action-confirmation).
+
 Denials keep their current shape unless the endpoint opts in.
 `WithTasselliDenials()` together with `AddTasselliAuthorizationResults()`
 answers that endpoint's challenges and forbids with a `ResultEnvelope`:
