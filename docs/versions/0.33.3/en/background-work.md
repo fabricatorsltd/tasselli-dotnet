@@ -1,0 +1,398 @@
+# Schedule work and submit mail reliably
+
+Tasselli supplies calculation, rendering, transport adapters and, since
+0.24.0, a mail outbox with a dispatcher, a delivery log and redacted previews.
+Products own business recurrence, campaigns and recipient consent.
+
+## Calculate an occurrence
+
+CronScheduleCalculator.Next accepts a five-field cron expression, explicit system
+timezone and UTC reference instant. It returns the next UTC occurrence exclusively
+after that instant. Define handling for DST, timezone-data updates and month ends
+in the product's scheduling contract.
+
+Alternate weeks/months and invoice-draft lead time are business rules. A cron timer
+does not by itself preserve an invoice recurrence or prevent duplicate drafts.
+
+## Persist before delivery
+
+Write the domain change and the mail in one database transaction, then let a
+worker submit it outside that transaction. Since 0.24.0 Tasselli supplies that
+outbox; a product that keeps its own outbox follows the same rules: lease the
+item, recheck current rights, render, submit, persist the outcome and never hold
+the business transaction across SMTP or HTTP.
+
+### Map the outbox and register it
+
+The outbox lives in your `DbContext` and works on SQLite, PostgreSQL and SQL
+Server. Apply the configurations, then generate a migration; Tasselli ships
+none.
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.ApplyConfiguration(new MailTemplateConfiguration("mail"));
+    modelBuilder.ApplyConfiguration(new MailOutboxConfiguration("mail"));
+    modelBuilder.ApplyConfiguration(new MailOutboxMarkerConfiguration("mail"));
+    modelBuilder.ApplyConfiguration(new MailDeliveryLogConfiguration("mail"));
+    modelBuilder.ApplyConfiguration(new MailPreviewConfiguration("mail"));
+}
+```
+
+```csharp
+builder.Services.AddTasselliDataProtectionEf<AppDbContext>(environment, options =>
+{
+    options.ApplicationName = "app";
+    options.KeyEncryptionCertificate = certificate;
+});
+builder.Services.AddTasselliMailTemplates(options =>
+{
+    options.Locales.Add("en");
+    options.Locales.Add("it");
+    options.DefaultLocale = "en";
+});
+builder.Services.AddTasselliMailTemplateStore<AppDbContext>();
+builder.Services.AddTasselliGraphSystemMail(configureGraph);
+builder.Services.AddTasselliMailOutbox<AppDbContext>(options =>
+{
+    options.MessageIdDomain = "mail.example.com";
+    options.DefaultFrom = "Example <noreply@example.com>";
+});
+builder.Services.AddTasselliMailOutboxDispatcher<AppDbContext>();
+builder.Services.Configure<HostOptions>(options =>
+    options.ShutdownTimeout = TimeSpan.FromSeconds(120)
+);
+```
+
+- `AddTasselliMailOutbox` registers `IMailOutboxWriter`, `IMailOutbox`,
+  `IMailDeliveryLog`, `IMailPreviewReader`, the default renderer and the
+  default classifier. Payloads are encrypted with `IBinarySecretProtector`,
+  which `AddTasselliDataProtection` registers.
+- `AddTasselliMailOutboxDispatcher` adds the hosted dispatcher and requires
+  `DefaultFrom`. API-only hosts that only enqueue leave it out.
+- An item without `Sender` uses the system `IMailTransport`; an item with a
+  `Sender` uses `IConnectedMailTransport` with that connection id.
+- The dispatcher never cancels a submission when the host stops. Set
+  `HostOptions.ShutdownTimeout` to at least `SubmitTimeout` plus 30 seconds, the
+  time the dispatcher allows for recording the result. The .NET default is 30
+  seconds and `SubmitTimeout` defaults to 60. A stop during rendering releases
+  the item unchanged.
+
+### Enqueue inside your transaction
+
+`IMailOutboxWriter.EnqueueAsync` adds tracked rows to your context. Your own
+`SaveChanges` writes the mail with the business change, or rolls both back.
+Columns you add in the configuration's `customize` hook are shadow properties
+that you set on the returned record:
+
+```csharp
+MailOutboxEnqueueResult queued = await writer.EnqueueAsync(
+    new MailOutboxItem("app", "welcome", user.Email, model)
+    {
+        CorrelationKey = "signup:" + user.Id,
+        Context = contextJson,
+        Subject = new AuthenticationSubject(authority, user.Id),
+    },
+    db,
+    ct
+);
+if (queued.Record is { } record)
+{
+    db.Entry(record).Property("SendingTeamId").CurrentValue = teamId;
+}
+await db.SaveChangesAsync(ct);
+```
+
+`IMailOutbox.EnqueueAndSaveAsync` does the same in its own context. Each item
+gets the Message-ID `{id:N}@{MessageIdDomain}`, which every attempt reuses.
+`Context` holds at most 2000 characters of non-secret product data; it reaches
+`IMailOutboxLocaleResolver`, the renderer and the observer.
+
+Set `Subject` to the account the mail is for whenever you know it (since
+0.33.0): account mail such as password reset and email login links, and
+product mail to a user. The row stores only its account key, in the
+`SubjectKey` column, and the [subject erasure](/tasselli-dotnet/0.33.3/en/subject-erasure#before-you-call-it)
+then finds the mail by that key even when you no longer know the address, and
+never redacts it by spelling for another subject. Notification and digest
+mail set it already. An invalid subject (blank authority, empty user id) is
+refused with `ArgumentException`. Take `Subject` only from your own records of
+who the mail is for: a wrong `Subject` makes that other subject's erasure
+delete or redact the mail, while the real recipient's erasure leaves it alone
+and counts it `Protected`.
+
+Upgrading to 0.33.0 maps the new nullable `SubjectKey` column (64 characters)
+and its index: generate the migration, which holds one `AddColumn` and one
+`CreateIndex` on `mail_outbox`. A host that cannot add the column yet calls
+`Ignore(r => r.SubjectKey)` in the `customize` hook; it then stores no key
+and the erasure matches its mail by spelling only.
+
+### Deduplicate and supersede
+
+- **Deduplication.** An item with a `DeduplicationKey` also writes a marker. A
+  second item with the same key returns `Duplicate`. A marker can stand for
+  several mails: `AddMarkerAsync(key, db)` writes one without an item, and
+  `ExistingMarkersAsync(keys, db)` reads which keys already exist and returns
+  them as you spelled them, so a case-insensitive collation never makes a later
+  insert collide. Stored markers match by the column collation, and markers
+  added but not yet saved match without case. A
+  concurrent duplicate surfaces as a `DbUpdateException` from your
+  `SaveChanges`; on PostgreSQL that aborts your transaction, so retry the whole
+  transaction or use `EnqueueAndSaveAsync`, which reports the race as
+  `Duplicate`. Markers are never purged unless you set `MarkerRetention`.
+- **Supersede.** Items that share a `SupersedeKey` replace each other until one
+  is submitted. Exactly one survives: the newest by creation time, then by id in
+  the database's own Guid order. Enqueueing inside a transaction supersedes
+  older Pending items at once; the dispatcher checks again before it sends and
+  before it records any failure.
+
+### What the dispatcher does
+
+Each poll claims up to `BatchSize` due items with one conditional update per
+row, so several dispatchers on several nodes can share the table. For each item
+it renders once, stores the encrypted result, moves the item to `Submitting`
+and submits. Every later attempt sends the same content.
+
+| Result | Item state | Observer |
+| --- | --- | --- |
+| Accepted by the transport | `Accepted`; payloads are deleted | none |
+| Retry with attempts left | `Pending` after a back-off | none |
+| Fail, or Retry with no attempts left | `Failed` | `OnFailedAsync` |
+| Unknown outcome | `UnknownOutcome` | `OnUnknownOutcomeAsync` |
+| A newer item with the same supersede key | `Superseded` | none |
+
+The back-off doubles from `BackOffBase` up to `BackOffMax`, with 20% jitter,
+and honours a Retry-After up to `MaxRetryAfter`. A 429, an SMTP 421 or an
+explicit Retry-After pauses that sender on the node; other senders continue.
+Every submission attempt writes one delivery log row.
+
+### Classify failures
+
+`IMailFailureClassifier` sees every error with its stage (`Prepare`, `Render`
+or `Submit`) and decides `Retry`, `Fail` or `Unknown`. The default classifier
+retries database, timeout and I/O errors while rendering and a missing
+template, fails other render errors and unreadable payloads, keeps a transport
+`UnknownOutcome` unknown, fails `Rejected` and `MessageTooLarge`, and retries
+every other transport failure.
+
+After the item reached `Submitting`, the dispatcher accepts a `Retry` only for
+an error known to mean that nothing was sent:
+
+- a `MailSubmissionException` whose `Failure` is `Unavailable`,
+  `InvalidConfiguration`, `AuthenticationRequired`, `AccessDenied`,
+  `Throttled`, `Rejected` or `MessageTooLarge`.
+
+Any other verdict after submission started, a `Fail` or an invalid value
+included, becomes `Unknown`, so a custom classifier cannot weaken the no-resend
+default. A bare `OperationCanceledException` is unknown too: an HTTP timeout
+can fire after the message left. A transport that knows nothing was sent throws
+a `MailSubmissionException` with one of the failures above. A verdict with no
+reason, an undefined decision or a negative delay is replaced by the default
+classifier's verdict, and an unknown verdict's `RetryAfter` delays an automatic
+resend.
+
+### Handle unknown outcomes
+
+By default an unknown outcome is never resent. An operator can call
+`RequeueUnknownAsync(id)` to send it again with the same Message-ID, or
+`AbandonUnknownAsync(id)` to mark it `Failed`. A requeue after the payload aged
+out returns `PayloadPurged`.
+
+`ResendUnknownOutcome = true` resends automatically while attempts remain,
+with the same Message-ID and the same stored content. Each attempt still logs
+`UnknownOutcome`, and an item that runs out of attempts stays `UnknownOutcome`.
+An item that ever had an unknown attempt never ends `Failed`. The residual risk
+of this option:
+
+- A receiver may get the mail twice. Deduplication by Message-ID is not
+  guaranteed by any mailbox provider.
+- A node that is slow but alive can be outlived by its lease, and another node
+  may resend in parallel. `Lease` must be at least twice `SubmitTimeout` plus
+  `MaxClockSkew`, which makes this rare, not impossible.
+- Microsoft Graph keeps the caller's Message-ID on the wire (verified with a
+  live canary). The Gmail API path is not verified; the log stores the
+  provider message id either way.
+
+### Observe failures
+
+`IMailOutboxObserver` receives `Failed` and `UnknownOutcome` items inside the
+dispatcher's transaction. Add tracked changes to the given context; the
+dispatcher saves and commits them with the item's state and log row. If the
+observer throws, the state is committed without it and the call is delivered
+again during maintenance, so the observer runs at least once. After
+`MaxObserverAttempts` failed calls (10 by default) the call is dropped and only
+the item id is logged. A superseded item is never delivered, including one
+superseded between its claim and its submission.
+
+A custom `IMailOutboxRenderer` must take every secret from the model it
+receives. The preview leak check only knows the values in that model, so a
+value the renderer loads from elsewhere is never searched for.
+
+### Read and map the delivery log
+
+`IMailDeliveryLog` stores one row per attempt with `Accepted`, `Failed` or
+`UnknownOutcome`, and queries it newest first, 100 rows per page at most.
+`Transport` holds `MailTransportNames.Smtp`, `Graph` or `Gmail`, or the name a
+custom transport sets. Text is truncated to the lengths you map.
+
+An existing table can be mapped in place. Rename columns, convert ticks with
+`TicksAsDateTimeOffset` (SQL Server and PostgreSQL only) and `Ignore()` the
+optional columns you do not want; filtering on an ignored column throws.
+
+```csharp
+modelBuilder.ApplyConfiguration(new MailDeliveryLogConfiguration(
+    "mail", "EmailRows", optionalIndexes: false, customize: b =>
+    {
+        b.Property(r => r.Recipient).HasColumnName("ToEmail");
+        b.Property(r => r.TemplateKey).HasMaxLength(50);
+        b.Property(r => r.Locale).HasMaxLength(5);
+        b.Property(r => r.Status).HasConversion<byte>().HasColumnType("tinyint");
+        b.Property(r => r.AttemptedUtcTicks).HasColumnName("CreatedAt")
+            .HasConversion(MailDeliveryLogConfiguration.TicksAsDateTimeOffset);
+        b.HasIndex(r => r.AttemptedUtcTicks).HasDatabaseName("IX_EmailRows_CreatedAt");
+        b.Property(r => r.OutboxItemId).HasColumnName("OutboxMessageId");
+        b.Property(r => r.Transport).HasConversion(transportCode).HasColumnType("tinyint");
+        b.Ignore(r => r.AppId);
+        // Ignore the other optional columns the table does not have.
+    }));
+modelBuilder.ApplyConfiguration(new MailOutboxMarkerConfiguration(
+    "mail", "MailDeliveryKeys", b =>
+    {
+        b.Ignore(r => r.ItemId);
+        b.Ignore(r => r.ExpiresUtcTicks);
+        b.Property(r => r.CreatedUtcTicks).HasColumnName("CreatedAt")
+            .HasConversion(MailOutboxMarkerConfiguration.TicksAsDateTimeOffset);
+    }));
+```
+
+When the outbox and the log appear in one `UNION` query, map their tick
+columns with the same converter on both sides. A converted column on one side
+and a plain `bigint` on the other translates, but fails on the server.
+`DueUtcTicks` and `LeaseExpiresUtcTicks` must stay ticks on SQLite; otherwise
+the dispatcher throws before it claims anything.
+
+### Store redacted previews
+
+Previews are off by default. With `MailPreviewOptions.Enabled`, the dispatcher
+renders each accepted mail again with a masked model and stores the result
+encrypted for `RetentionDays`. `IMailPreviewReader.ReadAsync(itemId)` returns
+it. Masking fails closed:
+
+- every value under a property whose name contains one of `SecretNameParts`
+  (`url`, `link`, `href`, `token`, `code`, `secret`, `password`, `pass`,
+  `passcode`, `pin`, `key`, `otp`, `verification`, `reset`, `invite`). It
+  becomes `MaskedText` for the locale, `[redacted]` by default;
+- every string containing `://` or starting with `tel:`, `sms:`, `data:`,
+  `javascript:`, `mailto:` or `www.`, whole and wherever it is. Inside `href`
+  and `src` it becomes `MaskedLinkValue` (`#`); in visible text it becomes
+  `MaskedLinkText` for the locale.
+
+Other strings are kept. The preview is refused when a masked value, or a part
+of one, still appears in it. The parts come only from masked link values and
+secret-named values: each piece of 16 or more characters with a digit, split
+on `/`, `?`, `&`, `=`, `#`, `:` and whitespace. The search covers the raw,
+HTML-encoded, URL-encoded and JSON-escaped forms, and the HTML- and URL-decoded
+content, ignoring case. Mail addresses and `mailto:` values are masked but not
+searched for, because recipient addresses legitimately appear in bodies.
+
+The residual risk: a secret or a short code in a free-text member whose name
+matches no `SecretNameParts` entry is neither masked nor searched for, and a
+value derived from a secret, such as a substring, is not detected. Name such
+members accordingly, or add their names to `SecretNameParts`. The `pin` part
+also matches names such as `Shipping`; remove it if that masks too much.
+
+Personal data is masked too, by default since 0.29.0. With
+`MaskPersonalData` (true unless you set it false), every value under a
+property whose name contains one of `PersonalNameParts` (`name`, `email`,
+`phone`, `address`, `recipient`, `user`) becomes the masked text, and so does
+each such value and each of the item's own addresses (recipient, sender, Cc,
+Bcc, Reply-To, with their display names) wherever it still appears after
+rendering. Personal values never refuse a preview: names often occur in the
+template text too, so they are replaced, not searched for. Names typed into the
+template, values under a property that matches no part, and values derived
+from one (a first name split from a full name) are not masked. Narrow or extend
+`PersonalNameParts` instead of switching the feature off. A host that sets
+`MaskPersonalData = false` stores the addresses and personal values encrypted
+in new previews, as before 0.29.0; a [subject erasure](/tasselli-dotnet/0.33.3/en/subject-erasure)
+then has to anonymize them, with the gaps it lists, so state the choice in your
+records of processing. Previews written before the upgrade stay as stored until
+they expire. Retention is unchanged.
+
+### Erase a subject's mail
+
+`AddTasselliMailErasure<TContext>()` adds the outbox, the delivery log, the
+markers and the previews to the [subject erasure](/tasselli-dotnet/0.33.3/en/subject-erasure). Rows are
+found by the subject's account key and, when they carry no key, by the exact
+recipient spellings the request names; a row keyed to another subject is never
+touched and is counted in `Protected`. Unsent rows are
+deleted. Sent and possibly sent rows keep their retention: the recipient
+becomes `erased@erased.invalid`, both payloads go (so an `UnknownOutcome` row
+can never be sent again, and `RequeueUnknownAsync` answers `PayloadPurged`),
+the account key is cleared, and every non-null `LastError`, `Error` and
+`ProviderErrorCode` becomes `erased:<ErasureId>`. A completed row is never cancelled or abandoned, so its
+retention deadline does not move. Rows in flight are left for a retry after
+the lease. Queued mail of other recipients loses the subject's Cc, Bcc and
+Reply-To entries and is still sent. An observer redelivery of a redacted row
+sees the placeholder as recipient.
+
+### Options
+
+| Option | Default | Rule |
+| --- | --- | --- |
+| `MessageIdDomain` | required | host name |
+| `DefaultFrom` | required by the dispatcher | |
+| `BatchSize`, `Parallelism` | 10, 1 | 1-100, 1-16 |
+| `PollInterval`, `SubmitTimeout` | 5 s, 60 s | |
+| `Lease`, `MaxClockSkew` | 5 min, 30 s | `Lease` at least `2 * SubmitTimeout + MaxClockSkew` |
+| `MaxAttempts` | 6 | 1-50 |
+| `BackOffBase`, `BackOffMax`, `MaxRetryAfter` | 30 s, 1 h, 1 h | 24 h or less |
+| `ResendUnknownOutcome` | false | |
+| `CompletedRetention`, `UnknownPayloadRetention` | 30 d, 7 d | |
+| `MarkerRetention`, `DeliveryLogRetention` | null (never purge) | 1-3650 d when set |
+| `MaximumModelBytes`, `MaximumPayloadBytes` | 1 MiB, 12 MiB | payload 6-16 MiB |
+| `ProtectionAuthority` | `mail` | |
+| `MaintenanceInterval`, `PurgeBatchSize` | 5 min, 500 | `PurgeBatchSize` also sizes the erasure batches |
+| `MaxObserverAttempts` | 10 | 1-100 |
+
+An `UnknownOutcome` item keeps its payload for `UnknownPayloadRetention`, so it
+can be requeued, and is purged with the other completed items after
+`CompletedRetention`.
+
+### Isolation and connection pools
+
+Each claim and mark is one statement keyed by the item id and its lease token,
+so correctness does not depend on the isolation level. A pooled SQL Server
+connection left at `SERIALIZABLE` by other code keeps the statements correct
+but can hold range locks longer and cause deadlocks; the dispatcher treats a
+lost claim as skipped and retries a mark up to three times. Give the dispatcher
+its own connection pool: register it with a context type whose connection
+string differs, for example by `Application Name`.
+
+`ProbeKeyRingAsync(sampleSize)` decrypts stored payloads. Run it before you
+change the Data Protection application name, certificate or key storage; an
+unreadable payload fails its item with `PayloadUnreadable`.
+
+## Render reviewed templates
+
+ITemplateRenderer accepts reviewed Scriban text and JSON data. Unknown variables
+fail, HTML-mode strings are escaped and output/execution bounds apply. It does not
+expose arbitrary CLR services or filesystem includes. Reviewed HTML remains trusted
+content; this adapter is not a hostile-template sandbox.
+
+## Understand SMTP success
+
+IMailTransport.SubmitAsync reports SMTP acceptance, not inbox delivery. Required
+STARTTLS is the default; implicit TLS is explicit. Cleartext to a named trusted relay and relaxed certificate validation require
+separate explicit per-connection policies; neither is an automatic fallback.
+Keep strict validation for normal provider connections. See
+[SMTP trust and certificate policy](/tasselli-dotnet/0.33.3/en/connected-mail#smtp-certificate-policy)
+and [runtime configuration](/tasselli-dotnet/0.33.3/en/secret-protection).
+
+Use a stable MessageId for traceability, but do not promise exactly-once delivery
+from MessageId alone. A disconnect after server acceptance creates an uncertain
+outcome; the worker must preserve that uncertainty.
+
+For an end-to-end setup path, follow [outgoing mail](/tasselli-dotnet/0.33.3/en/mail-setup).
+
+Next: [Cronos API](/tasselli-dotnet/0.33.3/en/api.tasselli.scheduling.cronos),
+[MailKit API](/tasselli-dotnet/0.33.3/en/api.tasselli.mailing.mailkit) and
+[template API](/tasselli-dotnet/0.33.3/en/api.tasselli.templating.scriban).

@@ -1,7 +1,7 @@
 # Read the API reference
 
 The package pages in this section describe the compiled public API of version
-0.33.2. Use them alongside a task guide: signatures identify available contracts,
+0.33.3. Use them alongside a task guide: signatures identify available contracts,
 while guides explain ordering, authority, ownership and failure behavior.
 
 ## Find the right package
@@ -34,6 +34,6 @@ version routes when publishing a new portal version; a link to a previous contra
 must not silently open the newest one.
 
 The versioned catalog, API, search and example JSON downloads are available under
-`/tasselli/releases/0.33.2/`. They are public documentation data, not an
+`/tasselli/releases/0.33.3/`. They are public documentation data, not an
 application authorization endpoint. See [the export contract](doc:documentation)
 for schemas, hashes and renderer responsibilities.

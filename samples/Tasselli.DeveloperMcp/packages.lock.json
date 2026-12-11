@@ -282,7 +282,7 @@
         "type": "Project",
         "dependencies": {
           "ModelContextProtocol": "[2.4.0, )",
-          "Tasselli.Mcp.Contracts": "[0.33.2, )"
+          "Tasselli.Mcp.Contracts": "[0.33.3, )"
         }
       },
       "tasselli.mcp.contracts": {

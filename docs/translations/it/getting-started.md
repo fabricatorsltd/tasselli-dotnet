@@ -45,7 +45,7 @@ dagli argomenti dei comandi.
 
 ```sh
 dotnet new console --framework net10.0
-dotnet add package Tasselli.Caching.FusionCache --version 0.33.2
+dotnet add package Tasselli.Caching.FusionCache --version 0.33.3
 ```
 
 Sostituisci Program.cs con questo esempio completo. Il runner di verifica

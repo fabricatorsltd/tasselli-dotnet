@@ -22,7 +22,7 @@ replace authored tutorials or invent explanations for undocumented members.
 Build Release, then run from the checkout root:
 
 ```sh
-dotnet run --project tools/Tasselli.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.33.2
+dotnet run --project tools/Tasselli.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.33.3
 ```
 
 The destination must be new. The exporter validates all content first, writes a

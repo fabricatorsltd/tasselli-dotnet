@@ -1,6 +1,6 @@
 # Tasselli capability status
 
-Release candidate: **0.33.2**. Consumer upgrades and product deployment remain
+Release candidate: **0.33.3**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
 ## SQL Server verification
@@ -44,6 +44,13 @@ Other editions, case-sensitive collations and Azure SQL are not verified.
 CI status: the `sqlserver` job is configured but has not run. It runs on
 pushes to `main`, pull requests and manual dispatch, so a branch push alone
 does not start it; confirmation is the first successful run of that job.
+
+Version **0.33.3** adds `NativePasskeyOptions.BrowserAndroidOrigins`, an opt-in
+exact-match list of `android:apk-key-hash:` origins that browser and BFF
+sessions accept in passkey enrollment, sign-in, second factor and step-up, for
+an Android app that shows the site in a WebView. Empty by default. The client
+data was observed on an Android emulator, not on a physical phone. No schema
+change. See [the changelog](../CHANGELOG.md).
 
 Version **0.33.2** adds an opt-in per provider, `ReauthenticationFreshness =
 RecentSession` with `ReauthenticationMaximumSessionAge`, that accepts a recent

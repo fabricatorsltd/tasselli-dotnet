@@ -1,0 +1,78 @@
+# Scegli i pacchetti in base alle responsabilità
+
+Limita le dipendenze di ogni livello a quelle necessarie. La famiglia corrente
+è la 0.33.3. Indica esplicitamente la release e allinea le versioni dei pacchetti.
+L'host resta responsabile di configurare middleware, credenziali, dati, job e
+policy di accesso dopo l'installazione di ogni adattatore.
+
+Le release stabili sono disponibili su nuget.org. Per le prerelease usa il
+feed GitHub Packages di fabricators. Vedi [le origini dei pacchetti](/tasselli-dotnet/0.33.3/en/getting-started#configure-package-sources).
+
+## Parti dal ruolo del codice
+
+| Livello | Pacchetto | Responsabilità |
+| --- | --- | --- |
+| Dominio e valori condivisi | `Tasselli.Kernel` | Risultati, errori e primitive di identità, senza dipendenze da DI, EF o ASP.NET |
+| Casi d'uso e contratti | `Tasselli.Application` | CQRS e interfacce indipendenti dal provider. L'orchestrazione resta al prodotto |
+| Host HTTP | `Tasselli.Kernel.AspNetCore` | Integrazioni esplicite per la sicurezza HTTP e delle sessioni, endpoint, composizione dei moduli e presentazione |
+| Integrazione relazionale | `Tasselli.Infrastructure` | Repository, contributi al modello e factory EF, oltre agli adattatori di compatibilità esistenti |
+
+Per il primo host, segui [il tutorial dell'API](/tasselli-dotnet/0.33.3/en/first-api). Per
+integrare la cache in un'app console, parti [dall'applicazione indipendente](/tasselli-dotnet/0.33.3/en/getting-started).
+Aggiungi il provider EF solo al livello di integrazione che lo usa.
+
+## Aggiungi una funzionalità
+
+| Funzionalità | Pacchetti | Percorso di integrazione |
+| --- | --- | --- |
+| Autenticazione forte e sessioni locali | `Tasselli.Authentication`, `Tasselli.Authentication.AspNetCore`, `Tasselli.Authentication.EntityFrameworkCore` | [Scegli l'autenticazione](/tasselli-dotnet/0.33.3/en/authentication-paths) |
+| Accesso con Google, Apple o Microsoft | `Tasselli.Authentication.OpenIdConnect` | [BFF e OIDC](/tasselli-dotnet/0.33.3/en/bff-authentication) |
+| Audit trail delle operazioni (dalla 0.27.0) | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Riferimento](/tasselli-dotnet/0.33.3/en/api.tasselli.auditing) |
+| Database per tenant (dalla 0.32.0) | `Tasselli.Tenancy.EntityFrameworkCore` | [Database dei tenant](/tasselli-dotnet/0.33.3/en/tenant-databases) |
+| Route dell'inbox, hub e route di disiscrizione con un clic delle notifiche (dalla 0.32.0) | `Tasselli.Notifications.AspNetCore` | [Notifiche](/tasselli-dotnet/0.33.3/en/notifications#http-routes) |
+| Rilevamento delle intrusioni (dalla 0.28.0) | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoy e avvisi](/tasselli-dotnet/0.33.3/en/intrusion-detection) |
+| CLI dell'esercitazione di sicurezza (dalla 0.28.0) | `Tasselli.Detection.Drill.Tool` | [Esercitazione](/tasselli-dotnet/0.33.3/en/security-drill) |
+| CLI di verifica offline degli export di audit (dalla 0.29.0) | `Tasselli.Auditing.Tool` | [Verificare un'esportazione](/tasselli-dotnet/0.33.3/en/audit-trail#verify-an-export) |
+| Protezione dei segreti persistiti | `Tasselli.Security.DataProtection`, `Tasselli.Security.DataProtection.EntityFrameworkCore` | [Portachiavi e segreti di runtime](/tasselli-dotnet/0.33.3/en/secret-protection) |
+| Cache senza EF | `Tasselli.Caching.FusionCache` | [Ambiti e invalidazione](/tasselli-dotnet/0.33.3/en/caching) |
+| Log strutturati e OTLP | `Tasselli.Observability` | [Osservabilità](/tasselli-dotnet/0.33.3/en/observability) |
+| Misurazioni HTTP ed EF | `Tasselli.Observability.AspNetCore`, `Tasselli.Observability.EntityFrameworkCore` | [Autorizzazione a esporre la diagnostica](/tasselli-dotnet/0.33.3/en/authorization) |
+| OpenAPI e Scalar | `Tasselli.OpenApi` | [Prima API](/tasselli-dotnet/0.33.3/en/first-api) |
+| Trasporto in tempo reale | `Tasselli.Realtime.SignalR` | [Riferimento](/tasselli-dotnet/0.33.3/en/api.tasselli.realtime.signalr) |
+| Calcolo delle occorrenze cron | `Tasselli.Scheduling.Cronos` | [Attività in background](/tasselli-dotnet/0.33.3/en/background-work) |
+| Instradamento tramite connessione e invio SMTP o Graph | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit`, `Tasselli.Mailing.MicrosoftGraph` | [Posta in uscita](/tasselli-dotnet/0.33.3/en/mail-setup) |
+| Invio di sistema tramite API Gmail (dalla 0.22.0) | `Tasselli.Mailing.Google` | [Posta transazionale](/tasselli-dotnet/0.33.3/en/transactional-mail) |
+| Template revisionati con dati JSON | `Tasselli.Templating.Scriban` | [Composizione delle email](/tasselli-dotnet/0.33.3/en/connected-mail) |
+| Validatori e decoratori per gli handler | `Tasselli.Validation` | [Sviluppo](/tasselli-dotnet/0.33.3/en/authoring) |
+| Integrazione MCP progressiva nell'applicazione | `Tasselli.Mcp.Contracts`, `Tasselli.Mcp`, `Tasselli.Mcp.AspNetCore` | [Responsabilità dell'integrazione MCP](/tasselli-dotnet/0.33.3/en/mcp) |
+| Documentazione per sviluppatori via MCP | Strumento `Tasselli.DeveloperMcp` | [Configurazione MCP](/tasselli-dotnet/0.33.3/en/mcp) |
+| Convenzioni dei sorgenti | `Tasselli.Authoring`, `Tasselli.Authoring.Tool` | [Controlli per chi contribuisce](/tasselli-dotnet/0.33.3/en/authoring) |
+| Esportazione della documentazione | `Tasselli.Documentation`, `Tasselli.Documentation.Tool` | [Contratto dei contenuti](/tasselli-dotnet/0.33.3/en/documentation) |
+
+Consulta il [riferimento generato dagli assembly compilati](/tasselli-dotnet/0.33.3/en/api-reference)
+per i contratti pubblici esatti.
+
+## Responsabilità del prodotto
+
+La directory dei clienti, il modello Company/Party, la contabilità, le licenze,
+il provisioning dei tenant e le ricorrenze di business restano a carico del
+prodotto. Il prodotto integra tramite interfacce esplicite la registrazione
+degli utenti, il collegamento degli account, la conservazione e il rinnovo dei
+token OAuth della posta, l'orchestrazione dell'outbox e i permessi effettivi dei
+tenant.
+
+I contratti di lettura della posta in arrivo via Graph o IMAP richiedono un motore
+di polling o webhook separato. Il calcolo delle occorrenze cron richiede una
+pianificazione durevole separata. L'applicazione deve applicare i controlli
+sulle azioni distruttive anche quando usa i DTO generici di conferma. Aggiungere
+un pacchetto lascia queste responsabilità all'integrazione.
+
+## Aggiorna in modo controllato
+
+Leggi il changelog, aggiorna le versioni centralizzate e i lockfile, poi esegui la
+build dell'applicazione, i test con provider e database reali e le verifiche di
+accettazione a runtime. Conserva le migrazioni applicate e verifica se cambiano i
+byte dell'app o le ricevute dopo l'aggiornamento di una dipendenza. La
+[risoluzione dei problemi](/tasselli-dotnet/0.33.3/en/troubleshooting#upgrading-a-consumer)
+descrive la sequenza di verifica. Il riferimento API e le guide fanno riferimento
+alla release selezionata.

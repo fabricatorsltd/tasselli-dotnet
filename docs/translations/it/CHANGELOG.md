@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.33.3 (2026-12-11)
+
+- `NativePasskeyOptions.BrowserAndroidOrigins`: un elenco facoltativo, a
+  confronto esatto, di origini `android:apk-key-hash:` che anche le sessioni
+  browser e BFF accettano, per un'app Android che mostra il sito in una
+  WebView. Vale per accesso con passkey, secondo fattore, step-up e
+  registrazione. Vuoto per impostazione predefinita, e allora nulla cambia; una
+  voce malformata ferma l'host all'avvio.
+
 ## 0.33.2 (2026-12-11)
 
 - La riautenticazione con provider può accettare una sessione recente del

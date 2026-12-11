@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.33.3 (2026-12-11)
 
 - `NativePasskeyOptions.BrowserAndroidOrigins`: an opt-in, exact-match list of
   `android:apk-key-hash:` origins that browser and BFF sessions also accept, for

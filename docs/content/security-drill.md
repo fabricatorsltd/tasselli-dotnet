@@ -185,7 +185,7 @@ into an earlier run's alerts.
 `HttpClient` only:
 
 ```bash
-dotnet tool install --global Tasselli.Detection.Drill.Tool --version 0.33.2
+dotnet tool install --global Tasselli.Detection.Drill.Tool --version 0.33.3
 tasselli-drill run --url https://staging.example.com --key-file ./drill.key
 ```
 

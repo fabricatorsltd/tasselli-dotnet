@@ -11,20 +11,20 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.33.2, )"
+          "Tasselli.Kernel": "[0.33.3, )"
         }
       },
       "tasselli.authentication": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.33.2, )"
+          "Tasselli.Application": "[0.33.3, )"
         }
       },
       "tasselli.detection": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.33.2, )",
-          "Tasselli.Authentication": "[0.33.2, )"
+          "Tasselli.Application": "[0.33.3, )",
+          "Tasselli.Authentication": "[0.33.3, )"
         }
       },
       "tasselli.kernel": {
@@ -33,7 +33,7 @@
       "tasselli.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.33.2, )"
+          "Tasselli.Kernel": "[0.33.3, )"
         }
       }
     }

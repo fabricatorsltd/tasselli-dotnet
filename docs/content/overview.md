@@ -22,7 +22,11 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.33.2**. A provider that cannot force a fresh login,
+This bundle describes **0.33.3**. An Android app that shows the site in a
+WebView can use
+[the passkeys of its browser sessions](doc:strong-authentication#accept-passkeys-from-an-android-apps-webview),
+once its signing key is listed.
+In version 0.33.2 a provider that cannot force a fresh login,
 such as Google, may opt in to
 [reauthentication from a recent provider session](doc:identity-http#choose-the-freshness),
 a weaker guarantee whose proof and audit code say so. The padding of reset,

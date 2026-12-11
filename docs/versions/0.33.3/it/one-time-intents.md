@@ -1,0 +1,436 @@
+# Inviare link monouso per email
+
+Usa `OneTimeIntentService` per i link di recupero password, di accesso magico e
+di reset della sicurezza. Tasselli genera il token, salva solo il suo digest e
+lo consuma in modo atomico. Il prodotto decide comunque chi può richiedere un
+link, cosa fa il link una volta riscattato e come viene inviata la posta. Disponibile
+dalla **0.22.0**.
+
+## Registrare il servizio e lo store
+
+Referenzia `Tasselli.Authentication` e
+`Tasselli.Authentication.EntityFrameworkCore`, poi registra entrambe le parti:
+
+```csharp
+services.AddTasselliOneTimeIntents();
+services.AddTasselliOneTimeIntentStore<AppDbContext>();
+```
+
+Lo store usa l'`IDbContextFactory<AppDbContext>` dell'host. Applica
+`OneTimeIntentConfiguration` in `OnModelCreating` e genera la migrazione con il
+tuo tooling EF; Tasselli non distribuisce migrazioni.
+
+```csharp
+modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration("security"));
+```
+
+La tabella `one_time_intents` contiene ID, scopo, authority, ID utente,
+versione delle credenziali, digest del token e colonne in tick UTC per
+creazione, scadenza, consumo e completamento. È indicizzata per scadenza e per
+soggetto (autorità e ID utente). L'indice per soggetto è arrivato con la 0.29.0:
+genera una migrazione dopo l'aggiornamento. Su una tabella PostgreSQL grande,
+costruiscilo in modo concorrente modificando la migrazione generata, così le
+scritture sulla tabella non restano bloccate.
+
+## Emettere un link
+
+```csharp
+IssuedOneTimeIntent issued = await intents.IssueAsync(
+    "recovery",
+    new AuthenticationSubject("identity", userId),
+    user.CredentialVersion,
+    TimeSpan.FromMinutes(20)
+);
+string link = $"https://app.example/recover?token={issued.Token}";
+```
+
+- Lo scopo è un identificatore minuscolo di al massimo 64 caratteri.
+- La durata è compresa tra un minuto e 30 giorni.
+- La versione delle credenziali è il contatore del prodotto, per esempio l'epoca
+  che aumenta a ogni cambio di password o di fattore. Passa il valore corrente.
+- L'ID utente del soggetto è il Guid immutabile dell'[utente](/tasselli-dotnet/0.33.3/en/strong-authentication#user-ids);
+  l'autorità e il testo `"D"` minuscolo dell'ID vengono salvati in chiaro.
+- Inserisci il token solo nella mail. `IssuedOneTimeIntent.ToString()` è
+  oscurato, così il token non finisce nei log per errore.
+
+## Formato del token
+
+Un token è lungo 66 caratteri: un selettore base64url di 22 caratteri (l'ID
+dell'intento), un punto e la forma base64url di 43 caratteri di 32 byte casuali
+generati da `AuthenticationRules.Token()`. Il selettore trova la riga; il
+segreto viene confrontato in tempo costante con il digest SHA-256 salvato. Né il
+token né il segreto vengono mai scritti in chiaro nel database. `IsWellFormed`
+controlla il formato esatto senza accedere al database.
+
+## Riscattare un link
+
+```csharp
+OneTimeIntentRedemption result = await intents.ConsumeAsync(
+    token,
+    "recovery",
+    (subject, cancellationToken) => users.CredentialVersionAsync(
+        subject.UserId,
+        cancellationToken
+    )
+);
+if (result.Status != OneTimeIntentStatus.Redeemed)
+{
+    return Results.BadRequest();
+}
+```
+
+Quando il link è l'unico riferimento all'utente, passa una callback che legge la
+versione corrente delle credenziali del soggetto. Viene eseguita solo dopo che
+segreto e scopo corrispondono. Non restituire mai la versione salvata
+nell'intento: disattiverebbe il controllo. Quando il chiamante conosce già
+l'utente, per esempio in un reset di sicurezza con sessione attiva, passa
+invece la versione corrente come numero.
+
+Il consumo è un singolo `UPDATE` condizionale su PostgreSQL e SQLite. Riesce
+solo finché la riga non è consumata né scaduta e scopo e versione delle
+credenziali corrispondono. Con riscatti concorrenti esattamente un chiamante
+riceve `Redeemed`; gli altri ricevono `AlreadyUsed`.
+
+| Stato | Significato |
+| --- | --- |
+| `Redeemed` | Questa chiamata ha consumato l'intento; `Intent` è valorizzato |
+| `Invalid` | Token malformato, selettore sconosciuto, segreto o scopo errato |
+| `Expired` | Il segreto corrisponde ma l'intento è scaduto |
+| `AlreadyUsed` | Il segreto corrisponde ma l'intento era già stato consumato |
+| `CredentialChanged` | Il segreto corrisponde ma la versione delle credenziali è cambiata |
+
+Gli stati specifici compaiono solo dopo che il segreto corrisponde, quindi non
+rivelano nulla che il chiamante non possa sapere con il link. Una versione delle
+credenziali diversa non consuma la riga; poiché le versioni aumentano soltanto,
+quel link non potrà mai riuscire.
+
+## Completare il passaggio successivo
+
+Il consumo viene confermato da solo. Se il passaggio successivo avviene dopo,
+per esempio un modulo di password aperto dal link, chiama
+`FinishAsync(intent.Id)` quando termina. Un intento consumato senza
+`FinishedAt` indica un passaggio mai completato, che audit e strumenti di
+supporto possono segnalare. `FinishAsync` riesce una sola volta per ogni intento
+consumato.
+
+## Revocare i link aperti
+
+Disponibile dalla **0.27.0**. Revoca i link inviati per email ma non ancora
+usati, per esempio quando un account viene bloccato, quando il suo indirizzo
+email cambia o quando un link più recente li sostituisce:
+
+```csharp
+// Every unconsumed link of the subject, whatever its purpose.
+int revoked = await intents.RevokeForSubjectAsync(subject);
+
+// Self-service and staff reset links only.
+await intents.RevokeForSubjectAsync(subject, PasswordResetService.Purpose);
+
+// One link, by the ID from IssuedOneTimeIntent.Id.
+bool done = await intents.RevokeAsync(issued.Id);
+```
+
+Uno scopo revoca quello scopo e ogni scopo che inizia con esso seguito da un
+punto: `PasswordResetService.Purpose` copre i link
+`foundation.password-reset.staff.*`, ed `EmailLinkLoginService.Purpose` copre
+gli scopi per client che `EmailLink.SameClient` memorizza. Un intento revocato
+viene eliminato con una sola istruzione, quindi il suo token risponde `Invalid`
+e non può mai essere consumato; un riscatto concorrente lo ha consumato prima, e
+allora resta, oppure non trova nulla. Gli intenti consumati e il loro passaggio
+`FinishAsync` non vengono mai toccati, e `RevokeAsync` risponde false per essi.
+Le chiamate non richiedono modifiche allo schema proprie; l'indice per soggetto
+che usano dalla 0.29.0 richiede la migrazione descritta sopra.
+
+Passano per due membri predefiniti di `IOneTimeIntentStore`,
+`RevokeForSubjectAsync` e `TryRevokeAsync`, che lanciano
+`NotSupportedException` finché uno store di terze parti non li implementa. Lo
+store EF li implementa entrambi su SQLite, PostgreSQL e SQL Server.
+L'eliminazione per soggetto è pensata per usare l'indice per soggetto su
+`Authority` e `UserId`; su una tabella piccola SQL Server può invece fare una
+scansione.
+
+La conferma email richiede anche il membro predefinito
+`ReplaceForSubjectAsync`. Aggiunge il nuovo intento ed elimina quello aggiunto
+dalla sostituzione precedente per lo stesso soggetto e scopo, in un'unica
+transazione read committed, e le sostituzioni per lo stesso soggetto e scopo
+vengono eseguite una dopo l'altra. L'implementazione predefinita lancia
+`NotSupportedException`: revocare e aggiungere con due chiamate lascerebbe in
+silenzio due conferme aperte a richieste concorrenti. Lo store EF mette in coda
+le sostituzioni su una riga slot per soggetto e famiglia di scopi in
+`one_time_intents`, e ogni istruzione di una sostituzione passa dalla chiave
+primaria, così su PostgreSQL e SQL Server le sostituzioni di soggetti diversi
+non si attendono mai a vicenda; SQLite esegue comunque un solo scrittore alla
+volta. Lo slot non richiede modifiche allo schema. È
+salvato come consumato, quindi revoca e riscatto non lo vedono, non conserva
+indirizzi, scade con l'ultima conferma per `PurgeAsync`, e la cancellazione
+dell'interessato lo elimina e lo conta con le altre righe del soggetto. Un host
+con un isolamento predefinito di PostgreSQL più severo di read committed ottiene
+comunque read committed qui; le altre scritture degli intenti richiedono allora
+una strategia di esecuzione con nuovi tentativi.
+
+Su SQL Server con read committed a lock, un `RevokeForSubjectAsync` che scansiona
+la tabella può andare in deadlock con una sostituzione per lo stesso soggetto.
+Nulla resta a metà e non restano mai aperte due conferme. Senza una strategia
+di esecuzione con nuovi tentativi la sostituzione si ripete da sola fino a tre
+volte su un errore del provider; con una strategia, per esempio
+`EnableRetryOnFailure()`, ci pensa la strategia. Su SQL Server usa una
+strategia con nuovi tentativi, così viene ripetuta anche la revoca.
+
+## Pulizia
+
+Pianifica `IOneTimeIntentStore.PurgeAsync(cutoff)` da un job in background.
+Elimina gli intenti scaduti prima del limite indicato. Scegli un limite
+abbastanza lontano nel passato per le tue esigenze di audit.
+
+## Link di reimpostazione della password
+
+Dalla 0.25.0 `PasswordResetService` emette e riscatta i link di reimpostazione
+tramite questo servizio con lo scopo `foundation.password-reset`, la versione
+delle credenziali dell'autenticazione forte e `ResetLifetime`; consulta
+[reimpostare una password](/tasselli-dotnet/0.33.3/en/passwords#reset-a-password). Non emettere
+intenti con questo scopo dal codice del prodotto. Revocali con
+`RevokeForSubjectAsync(subject, PasswordResetService.Purpose)`, e i link di
+accesso via email con `EmailLinkLoginService.Purpose`.
+
+## Confermare un indirizzo email
+
+Disponibile dalla **0.30.0**. `EmailConfirmationService` dimostra che un
+soggetto controlla un indirizzo. Il link resta il comportamento predefinito: un
+link monouso con un token da 256 bit. La modalità Code va attivata
+esplicitamente e invia un codice di sei caratteri che la mail mostra in due
+gruppi da tre, per esempio `482 913` o `K7Q 2ZD`; una volta attivata, il
+formato è `Numeric` a meno che tu non scelga `Alphanumeric`. Il prodotto
+fornisce il soggetto e l'indirizzo e segna l'indirizzo come verificato quando
+la conferma riesce. I codici esistono solo per la conferma email: i link di
+accesso via email e di reimpostazione della password non cambiano e restano
+solo link.
+
+```csharp
+services.AddTasselliOneTimeIntentStore<AppDbContext>();
+services.AddTasselliPasswordStore<AppDbContext>(); // the attempt limiter
+services.AddScoped<IEmailConfirmationMailer, ConfirmationMailer>();
+services.AddTasselliEmailConfirmation(options =>
+{
+    options.Mode = EmailConfirmationMode.Code;
+    options.CodeFormat = OneTimeCodeFormat.Alphanumeric; // Numeric by default
+    options.CodeKey = [.. Convert.FromBase64String(codeKeyFromVault)];
+});
+```
+
+L'avvio fallisce se manca lo store degli intenti, il limitatore dei tentativi o
+il mailer e, in modalità Code, se `CodeKey` è più corta di 32 byte. Nessuna
+tabella o colonna viene aggiunta: le conferme sono righe di `one_time_intents`
+e i tentativi sono righe di `action_limits`.
+
+| Opzione | Predefinito | Intervallo |
+| --- | --- | --- |
+| `Mode` | `Link` | `Link` o `Code` |
+| `CodeFormat` | `Numeric` | `Numeric` (10^6 codici) o `Alphanumeric` (A-Z e 0-9, 36^6 codici); letto solo in modalità Code |
+| `CodeLifetime` | 10 minuti | da 2 a 30 minuti |
+| `LinkLifetime` | 1 giorno | da 5 minuti a 7 giorni |
+| `MaxAttempts` | 5 | da 1 a 10 tentativi di codice per sfida |
+| `AccountLimits` | 10 l'ora, 30 al giorno | chiave `email-confirmation.account`; vuoto lo disattiva |
+| `AddressLimits` | 5 l'ora, 10 al giorno | chiave `email-confirmation.address`, in aggiunta alla chiave dell'account; vuoto lo disattiva |
+| `MinimumDuration` | 400 ms | da 0 a 2 secondi per richiesta |
+| `CodeKey` | vuoto | segreto dell'host di almeno 32 byte; obbligatorio in modalità Code, ignorato in modalità Link |
+
+Leggi `CodeKey` dal tuo secret store, mai da file di configurazione sotto
+controllo di versione, e dai a ogni replica lo stesso valore. Cambiarla
+invalida i codici aperti.
+
+`MapTasselliEmailConfirmation` espone il servizio via HTTP per il soggetto
+della sessione; consulta [le route di identità](/tasselli-dotnet/0.33.3/en/identity-http#confirm-an-email-address).
+
+### Richiedere e riscattare un codice
+
+```csharp
+EmailConfirmationChallenge challenge = await confirmations.RequestAsync(
+    session.Subject,
+    pendingAddress
+);
+// Return challenge.ChallengeId only to this client, in the response body or
+// an HttpOnly cookie. The code travels only in the mail.
+
+EmailConfirmationResult result = await confirmations.ConfirmCodeAsync(
+    session.Subject,
+    challengeId,
+    typedCode
+);
+if (result.Status == EmailConfirmationStatus.Confirmed)
+{
+    await users.MarkEmailVerifiedAsync(result.Subject!.UserId, result.Address!);
+}
+```
+
+Un codice non è mai un bearer: si riscatta solo con l'id della sfida della sua
+richiesta, per lo stesso soggetto (autorità e ID utente) e lo scopo dei codici.
+Un altro soggetto, un'altra autorità, un token di link, un id di sfida
+contraffatto o sconosciuto rispondono tutti `Invalid` senza consumare tentativi.
+
+| Stato | Significato |
+| --- | --- |
+| `Confirmed` | Questa chiamata ha consumato la conferma; `Subject` e `Address` sono valorizzati |
+| `Invalid` | Input malformato, sfida sconosciuta, revocata o bruciata, altro soggetto o scopo |
+| `WrongCode` | La sfida corrisponde e il codice no; è stato consumato un tentativo |
+| `Expired` | La sfida corrisponde ma è scaduta |
+| `AlreadyUsed` | La sfida corrisponde ma era già stata consumata |
+| `Exhausted` | I tentativi sono finiti; questa chiamata ha eliminato la sfida |
+
+Con i valori predefiniti, cinque codici errati rispondono `WrongCode`, la sesta
+chiamata risponde `Exhausted` anche con il codice giusto e ogni chiamata
+successiva risponde `Invalid`. I tentativi sono contati in modo atomico in
+`action_limits`, quindi tentativi paralleli non superano mai `MaxAttempts`; con
+riscatti concorrenti del codice giusto un solo chiamante ottiene `Confirmed` e
+gli altri `AlreadyUsed`.
+
+L'input accetta ciò che una persona digita o incolla: `482913`, `482 913`,
+`482-913` e, per i codici alfanumerici, lettere minuscole. Spazi, tabulazioni,
+spazi non separabili, trattini, underscore e punti vengono scartati; qualsiasi
+altro carattere, comprese le cifre a larghezza piena e non latine, rende
+l'input `Invalid`. `OneTimeCodes.TryNormalize` e `OneTimeCodes.Display` danno
+le stesse regole al codice del prodotto.
+
+### Riscattare un link
+
+Apri la pagina di conferma con l'utente autenticato e passa il soggetto della
+sessione:
+
+```csharp
+EmailConfirmationResult result = await confirmations.ConfirmLinkAsync(
+    token,
+    session.Subject
+);
+```
+
+Un link che un altro account ha chiesto per l'indirizzo del lettore risponde
+allora `Invalid` e resta non consumato, così un lettore che apre un link che non
+ha chiesto non conferma mai l'account di qualcun altro. Il soggetto viene
+verificato prima dello stato, quindi un link scaduto o già consumato di un altro
+account risponde lo stesso `Invalid` e non rivela nulla al lettore.
+`ConfirmLinkAsync(token)` senza soggetto è l'eccezione per i prodotti che devono
+confermare su un altro dispositivo senza sessione: il token porta il soggetto,
+quindi chiunque apra il link conferma l'indirizzo per l'account che lo ha
+chiesto.
+
+### Inviare la mail
+
+`EmailConfirmationMessage` porta `Code` (`482913`) e `DisplayCode` (`482 913`)
+in modalità Code, e `Token` in modalità Link. Mostra `DisplayCode` sia nel testo
+semplice sia nel corpo HTML, ricava il tempo residuo da `ExpiresAt` e metti un
+token di link nel frammento dell'URL. Indica il nome del prodotto e chiedi a chi
+non ha fatto la richiesta di ignorare la mail; i codici possono essere carpiti
+al telefono o in chat, quindi scrivi che nessuno lo chiederà mai:
+
+```csharp
+public sealed class ConfirmationMailer(IMailOutbox outbox)
+    : IEmailConfirmationMailer
+{
+    public async Task SendAsync(EmailConfirmationMessage message, CancellationToken cancellationToken)
+    {
+        // Code mode: pass message.DisplayCode ("482 913") and message.ExpiresAt
+        // to the template. Link mode: put message.Token in the URL fragment.
+        // Enqueue only, never send inline, never log the code or token.
+    }
+}
+```
+
+```text
+Your Example confirmation code is {{ displayCode }}. It expires in {{ minutes }} minutes.
+Never share this code: we will never ask you for it.
+If you did not ask to confirm this address, ignore this mail.
+
+<p>Your Example confirmation code is <strong>{{ displayCode }}</strong>.
+It expires in {{ minutes }} minutes.</p>
+<p>Never share this code: we will never ask you for it.
+If you did not ask to confirm this address, ignore this mail.</p>
+```
+
+Il mailer gira dentro la finestra di durata minima della richiesta, quindi deve
+solo accodare. Un'eccezione viene ignorata e contata su
+`tasselli.email_confirmation.delivery_failures`.
+
+### Reinvio, limiti e risposte uniformi
+
+Una nuova richiesta revoca le conferme aperte del soggetto nella stessa
+transazione dello store che aggiunge la nuova, quindi dopo un reinvio il
+codice, l'id di sfida o il link precedenti rispondono `Invalid`. Le richieste
+inviate nello stesso momento vengono eseguite una dopo l'altra e lasciano aperta
+una sola conferma, quella della richiesta eseguita per ultima; ogni richiesta
+invia comunque la propria email. `RevokeAsync(subject)` revoca senza inviare,
+per esempio quando l'indirizzo cambia.
+
+Una chiave di account o di indirizzo piena chiude la richiesta in silenzio e
+viene contata su `tasselli.email_confirmation.limited`. Ogni sfida consente
+`MaxAttempts` tentativi, quindi le chiavi limitano quanti tentativi raggiungono
+i codici:
+
+| Limite, con i valori predefiniti | Tentativi al giorno | Numeric (10^6) | Alphanumeric (36^6) |
+| --- | --- | --- | --- |
+| Una sfida | 5 | 5,0e-6 | 2,3e-9 |
+| Un indirizzo bersaglio (chiave dell'indirizzo, 10 al giorno) | 50 | 5,0e-5 al giorno, circa 1,8% all'anno | 2,3e-8 al giorno |
+| Un account che distribuisce le richieste su molti indirizzi (chiave dell'account, 30 al giorno) | 150 | 1,5e-4 al giorno | 6,9e-8 al giorno |
+
+Le chiavi limitano i tentativi per account e per indirizzo. Non limitano un
+attaccante distribuito: 1.000 account rivolti a indirizzi distinti fanno
+150.000 tentativi al giorno, circa un codice numerico confermato a settimana
+(0,14 al giorno), contro 6,9e-5 al giorno per i codici alfanumerici. Dove un
+indirizzo o un dominio verificato conferisce fiducia, per esempio entrare in
+un'organizzazione in base al dominio di posta, usa `Alphanumeric` e aggiungi una
+chiave del prodotto per rete o per dominio con un
+[limite di azione](/tasselli-dotnet/0.33.3/en/action-limits).
+
+Ogni richiesta risponde con la stessa forma e dura almeno `MinimumDuration`,
+che la mail sia stata inviata, che una chiave fosse piena o che il mailer sia
+fallito. Termina a quel minimo e non su un tick di timer, a meno che il
+lavoro della richiesta duri di più. In modalità Code una richiesta che non ha inviato nulla restituisce
+comunque un id di sfida ben formato, che risponde `Invalid`. Un indirizzo vuoto,
+più lungo di 256 caratteri o con caratteri di controllo solleva
+`Authentication.InvalidInput`.
+
+### Archiviazione e audit
+
+Il codice e il segreto della sfida non vengono mai salvati. La riga conserva
+due digest da 128 bit: uno del segreto della sfida e un HMAC-SHA256 del codice
+con chiave il segreto della sfida da 256 bit combinato con `CodeKey`. Chi fa la
+richiesta possiede l'id della sfida, quindi senza una chiave del server
+chiunque possa leggere il database, una replica, un export o un backup fatto
+entro la durata del codice potrebbe provare ogni codice offline e aggirare i
+limiti dei tentativi; per questo `CodeKey` è obbligatoria in modalità Code.
+L'indirizzo resta nella riga fino al consumo, come per i link di accesso via
+email. La cancellazione del soggetto elimina le righe del soggetto e le chiavi
+di limite degli indirizzi che riceve: passa tra i login della cancellazione
+anche un indirizzo in attesa di conferma.
+
+Con un `IStrongAuthenticationStore` registrato, un riscatto scrive
+`Authentication.EmailConfirmed` e una sfida bruciata
+`Authentication.EmailConfirmationExhausted` tramite il nuovo membro predefinito
+`RecordSubjectEventAsync`; le righe portano la chiave dell'account e il codice
+dell'evento, mai l'indirizzo, il codice o l'id di sfida. Uno store di terze
+parti che non lo implementa non scrive nulla. Un'eccezione dopo `Confirmed`
+lascia la conferma consumata. Le sfide bruciate sono contate su
+`tasselli.email_confirmation.exhausted`.
+
+Non emettere intenti con gli scopi `EmailConfirmationService.Purpose`
+(`tasselli.email-confirmation`) o `EmailConfirmationService.CodePurpose` dal
+codice del prodotto. `RevokeForSubjectAsync(subject, EmailConfirmationService.Purpose)`
+li revoca entrambi; gli scopi dell'accesso via email e della reimpostazione non
+li coprono.
+
+## Cosa resta al prodotto
+
+- Limitazione delle richieste per indirizzo, attore e destinatario; usa un
+  [limite di azione](/tasselli-dotnet/0.33.3/en/action-limits).
+- Ricerca dell'account, risposte che non rivelano gli account e invio della posta.
+- Decidere quando revocare i link aperti: Tasselli non li revoca mai da sola,
+  né quando viene emesso un link nuovo né quando un account viene bloccato.
+  Chiama `RevokeForSubjectAsync`, oppure aumenta la versione delle credenziali,
+  che li invalida tutti.
+- Creazione o restrizione della sessione dopo il riscatto.
+
+Lo store usa solo operazioni EF indipendenti dal provider. Tasselli lo esegue
+su SQLite e PostgreSQL e verifica la DDL per SQL Server senza un server attivo.
+Non esiste uno store in memoria: Tasselli non distribuisce adattatori in
+memoria per i propri store di sicurezza.
+
+Avanti: [autenticazione forte](/tasselli-dotnet/0.33.3/en/strong-authentication) e
+[configurazione della posta](/tasselli-dotnet/0.33.3/en/mail-setup).
