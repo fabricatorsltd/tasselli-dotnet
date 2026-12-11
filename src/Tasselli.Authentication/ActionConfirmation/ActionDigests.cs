@@ -1,0 +1,134 @@
+using System.Collections.Immutable;
+using System.Text;
+
+namespace Tasselli.Authentication.ActionConfirmation;
+
+// The digests that bind a confirmation: SHA-256 as 64 lowercase hex over the
+// purpose prefix and the RFC 8785 canonical JSON text (UTF-8). Inputs are
+// assumed valid: the caller checks the records with ActionRules first.
+internal static class ActionDigests
+{
+    internal static string Request(
+        string authority,
+        string user,
+        string session,
+        string? context,
+        string action,
+        ImmutableArray<ActionTarget> targets,
+        ActionPayload payload,
+        string? operationKey
+    ) =>
+        AuthenticationRules.Hash(
+            "action-request:"
+                + RequestJson(
+                    authority,
+                    user,
+                    session,
+                    context,
+                    action,
+                    targets,
+                    payload,
+                    operationKey
+                )
+        );
+
+    internal static string RequestJson(
+        string authority,
+        string user,
+        string session,
+        string? context,
+        string action,
+        ImmutableArray<ActionTarget> targets,
+        ActionPayload payload,
+        string? operationKey
+    ) =>
+        CanonicalJson.Write(
+            new Dictionary<string, object?>
+            {
+                ["v"] = "1",
+                ["part"] = "request",
+                ["authority"] = authority,
+                ["user"] = user,
+                ["session"] = session,
+                ["context"] = context,
+                ["action"] = action,
+                ["targets"] = Sorted(targets)
+                    .Select(t =>
+                        (object?)
+                            new Dictionary<string, object?>
+                            {
+                                ["kind"] = t.Kind,
+                                ["id"] = t.Id,
+                            }
+                    )
+                    .ToList(),
+                ["payload"] = payload.ToNode(),
+                ["operation"] = operationKey is null
+                    ? null
+                    : AuthenticationRules.Hash(
+                        "action-operation:" + operationKey
+                    ),
+            }
+        );
+
+    // The phrase is the effective one: the display name under DisplayName,
+    // the product's text under Custom, null under None.
+    internal static string State(
+        ImmutableArray<ActionTarget> targets,
+        ActionState state,
+        string? phrase
+    ) =>
+        AuthenticationRules.Hash(
+            "action-state:" + StateJson(targets, state, phrase)
+        );
+
+    internal static string StateJson(
+        ImmutableArray<ActionTarget> targets,
+        ActionState state,
+        string? phrase
+    ) =>
+        CanonicalJson.Write(
+            new Dictionary<string, object?>
+            {
+                ["v"] = "1",
+                ["part"] = "state",
+                ["tenant"] = state.TenantId,
+                ["versions"] = targets
+                    .Select((t, i) => (Target: t, state.Targets[i].Version))
+                    .OrderBy(p => p.Target.Kind, StringComparer.Ordinal)
+                    .ThenBy(p => p.Target.Id, StringComparer.Ordinal)
+                    .Select(p => (object?)p.Version)
+                    .ToList(),
+                ["phrase"] = phrase,
+            }
+        );
+
+    internal static string PhraseDigest(
+        string challengeId,
+        string phrase,
+        bool caseSensitive
+    ) =>
+        AuthenticationRules.Hash(
+            "action-phrase:"
+                + challengeId
+                + "\n"
+                + NormalizePhrase(phrase, caseSensitive)
+        );
+
+    // NFC, trimmed and, unless case sensitive, folded with the invariant
+    // culture, on both sides of a comparison.
+    internal static string NormalizePhrase(string phrase, bool caseSensitive)
+    {
+        string text = phrase.Normalize(NormalizationForm.FormC).Trim();
+        return caseSensitive ? text : text.ToUpperInvariant();
+    }
+
+    internal static ImmutableArray<ActionTarget> Sorted(
+        ImmutableArray<ActionTarget> targets
+    ) =>
+        [
+            .. targets
+                .OrderBy(t => t.Kind, StringComparer.Ordinal)
+                .ThenBy(t => t.Id, StringComparer.Ordinal),
+        ];
+}
