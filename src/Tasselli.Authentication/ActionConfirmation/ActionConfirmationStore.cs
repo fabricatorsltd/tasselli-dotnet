@@ -356,7 +356,7 @@ public enum ActionTicketStatus
     /// <summary>A matching secret of another session or subject.</summary>
     Foreign = 2,
 
-    /// <summary>Never verified, locked, or its ticket expired.</summary>
+    /// <summary>Verified, but its ticket expired.</summary>
     Unusable = 3,
 
     /// <summary>Verified, unexpired and not consumed.</summary>

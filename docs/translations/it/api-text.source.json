@@ -666,7 +666,7 @@
   "Names the targets and payload of the request from its bound arguments. Required, and it must not do I/O.",
   "Neither the ASP.NET Core exception handler nor Tasselli logs the exception, including one thrown after the response started. See TasselliExceptionHandlerOptions.Logging for what stays outside.",
   "Network partitions never counted.",
-  "Never verified, locked, or its ticket expired.",
+  "Verified, but its ticket expired.",
   "Newest first, cursor-paged, at most MaximumLimit per page. Page is a cursor request from PaginationParser.Parse.",
   "NextPage continues a round; Checkpoint ends it. Commit imports before saving either cursor.",
   "No checkpoint signed by a trusted key covers the last sequence: an unsigned tail, no verified checkpoint, or (bundles) no trusted keys given. The range is consistent, but someone with database write access could have rewritten it and deleted the checkpoints that would show it; only checkpoints kept outside the database (anchors) bound that.",
