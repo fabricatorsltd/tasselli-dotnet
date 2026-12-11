@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using System.Reflection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -14,44 +13,10 @@ using Tasselli.Authentication.AspNetCore;
 namespace Tasselli.Integrations.Tests;
 
 // Options, registration prerequisites, the endpoint convention's checks and
-// the fold of the effective requirement. The filter itself is slice 5.
+// the fold of the effective requirement. The filter is tested over HTTP.
 public sealed class ActionConfirmationConventionTests
 {
     private static readonly TimeSpan Five = TimeSpan.FromMinutes(5);
-
-    [Fact]
-    public void DefaultsAreValidAndBoundsAreInclusive()
-    {
-        Assert.True(new TasselliActionConfirmationOptions().IsValid());
-        Assert.True(
-            new TasselliActionConfirmationOptions
-            {
-                ChallengeLifetime = TimeSpan.FromMinutes(1),
-                TicketLifetime = TimeSpan.FromSeconds(30),
-                MaximumAttempts = 1,
-                ChallengesPerWindow = 1,
-                ChallengeWindow = TimeSpan.FromMinutes(1),
-                Cooldown = TimeSpan.FromMinutes(1),
-                MaximumBatchSize = 1,
-                MaximumPayloadBytes = 1024,
-                Retention = TimeSpan.FromHours(1),
-            }.IsValid()
-        );
-        Assert.True(
-            new TasselliActionConfirmationOptions
-            {
-                ChallengeLifetime = TimeSpan.FromMinutes(15),
-                TicketLifetime = TimeSpan.FromMinutes(10),
-                MaximumAttempts = 10,
-                ChallengesPerWindow = 200,
-                ChallengeWindow = TimeSpan.FromDays(1),
-                Cooldown = TimeSpan.FromDays(1),
-                MaximumBatchSize = 100,
-                MaximumPayloadBytes = 64 * 1024,
-                Retention = TimeSpan.FromDays(30),
-            }.IsValid()
-        );
-    }
 
     public static TheoryData<
         string,
@@ -126,8 +91,42 @@ public sealed class ActionConfirmationConventionTests
             },
         };
 
+    [Fact]
+    public void DefaultsAreValidAndBoundsAreInclusive()
+    {
+        Assert.True(new TasselliActionConfirmationOptions().IsValid());
+        Assert.True(
+            new TasselliActionConfirmationOptions
+            {
+                ChallengeLifetime = TimeSpan.FromMinutes(1),
+                TicketLifetime = TimeSpan.FromSeconds(30),
+                MaximumAttempts = 1,
+                ChallengesPerWindow = 1,
+                ChallengeWindow = TimeSpan.FromMinutes(1),
+                Cooldown = TimeSpan.FromMinutes(1),
+                MaximumBatchSize = 1,
+                MaximumPayloadBytes = 1024,
+                Retention = TimeSpan.FromHours(1),
+            }.IsValid()
+        );
+        Assert.True(
+            new TasselliActionConfirmationOptions
+            {
+                ChallengeLifetime = TimeSpan.FromMinutes(15),
+                TicketLifetime = TimeSpan.FromMinutes(10),
+                MaximumAttempts = 10,
+                ChallengesPerWindow = 200,
+                ChallengeWindow = TimeSpan.FromDays(1),
+                Cooldown = TimeSpan.FromDays(1),
+                MaximumBatchSize = 100,
+                MaximumPayloadBytes = 64 * 1024,
+                Retention = TimeSpan.FromDays(30),
+            }.IsValid()
+        );
+    }
+
     [Theory]
-    [MemberData(nameof(OutOfBounds))]
+    [MemberData(nameof(OutOfBounds), DisableDiscoveryEnumeration = true)]
     public void AValueOutOfBoundsIsInvalid(
         string name,
         Action<TasselliActionConfirmationOptions> change
@@ -163,11 +162,14 @@ public sealed class ActionConfirmationConventionTests
         await using WebApplication none = Bare(services =>
             services.AddTasselliActionConfirmation()
         );
-        string[] failures = (
-            await Assert.ThrowsAsync<OptionsValidationException>(() =>
-                none.StartAsync()
-            )
-        ).Failures.ToArray();
+        string[] failures =
+        [
+            .. (
+                await Assert.ThrowsAsync<OptionsValidationException>(() =>
+                    none.StartAsync()
+                )
+            ).Failures,
+        ];
         foreach (
             string name in new[]
             {
@@ -730,7 +732,7 @@ public sealed class ActionConfirmationConventionTests
     internal static void Stubs(ActionConfirmationPolicy policy)
     {
         policy.Describe = _ => new ActionRequest(
-            ImmutableArray.Create(new ActionTarget("project", "1")),
+            [new ActionTarget("project", "1")],
             ActionPayload.Create()
         );
         policy.Resolve = (_, _, _) => ValueTask.FromResult<ActionState?>(null);
