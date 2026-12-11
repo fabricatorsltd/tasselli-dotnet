@@ -377,7 +377,7 @@ Other answers it can give before or instead of a challenge:
 | 404, empty, `no-store` | `Resolve` returned null: nothing is written and no challenge names the resource |
 | 429 `Authentication.ActionConfirmationLimit` | In cooldown or over `ChallengesPerWindow`; `Retry-After` says when |
 | 500, empty | `Describe` or `Resolve` returned an invalid record |
-| 503 `Authentication.ActionConfirmationUnavailable`, `no-store` | The store failed with a database error while reading the ticket or issuing the challenge: nothing is issued and no effect runs |
+| 503 `Authentication.ActionConfirmationUnavailable`, `no-store` | The store failed with a database error while reading the ticket or issuing the challenge: nothing is issued and no effect runs. A database error is a `DbException` or an exception that wraps one; a custom store that throws anything else answers 500. Tell it from the 403 with the same code by the status: 503 is worth a retry |
 
 ## Verify the challenge
 

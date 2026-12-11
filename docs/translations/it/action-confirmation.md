@@ -384,7 +384,7 @@ suo posto:
 | 404, vuoto, `no-store` | `Resolve` ha restituito null: non viene scritto nulla e nessuna challenge nomina la risorsa |
 | 429 `Authentication.ActionConfirmationLimit` | In cooldown oppure oltre `ChallengesPerWindow`; `Retry-After` indica quando riprovare |
 | 500, vuoto | `Describe` o `Resolve` ha restituito un record non valido |
-| 503 `Authentication.ActionConfirmationUnavailable`, `no-store` | Lo store è fallito con un errore del database leggendo il ticket o emettendo la challenge: non viene emesso nulla e nessun effetto viene eseguito |
+| 503 `Authentication.ActionConfirmationUnavailable`, `no-store` | Lo store è fallito con un errore del database leggendo il ticket o emettendo la challenge: non viene emesso nulla e nessun effetto viene eseguito. Un errore del database è una `DbException` o un'eccezione che ne contiene una; uno store personalizzato che lancia altro risponde 500. Distinguilo dal 403 con lo stesso codice tramite lo stato: il 503 merita un nuovo tentativo |
 
 ## Verifica la challenge
 

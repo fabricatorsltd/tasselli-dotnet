@@ -1981,12 +1981,17 @@ public sealed partial class SessionHttpTests
             error.Failures
         );
 
-        // The same values in both places start.
+        // The same values in both places start, and so does a value only
+        // the action options set.
         await using var same = new HttpFixture();
         await StartProjectsAsync(
             same,
             new Projects(),
-            options: options => options.MaximumAttempts = 3,
+            options: options =>
+            {
+                options.MaximumAttempts = 3;
+                options.Cooldown = TimeSpan.FromMinutes(30);
+            },
             more: services =>
                 services.Configure<ActionConfirmationStoreOptions>(options =>
                     options.MaximumAttempts = 3

@@ -373,8 +373,9 @@ public static class TasselliActionConfirmation
         }
     }
 
-    // What the store's own configures set, replayed on fresh options: with
-    // none there is nothing to override.
+    // What the store's own configures set, replayed on fresh options: a
+    // value they leave at its default is not compared, and with no configure
+    // there is nothing to override.
     private static bool SameStoreValues(
         TasselliActionConfirmationOptions options,
         IEnumerable<
@@ -383,12 +384,10 @@ public static class TasselliActionConfirmation
     )
     {
         var store = new ActionConfirmationStoreOptions();
-        bool any = false;
         foreach (
             IConfigureOptions<ActionConfirmationStoreOptions> item in configures
         )
         {
-            any = true;
             if (
                 item
                 is IConfigureNamedOptions<ActionConfirmationStoreOptions> named
@@ -401,15 +400,38 @@ public static class TasselliActionConfirmation
                 item.Configure(store);
             }
         }
-        return !any
-            || store.ChallengeLifetime == options.ChallengeLifetime
-                && store.TicketLifetime == options.TicketLifetime
-                && store.MaximumAttempts == options.MaximumAttempts
-                && store.ChallengesPerWindow == options.ChallengesPerWindow
-                && store.ChallengeWindow == options.ChallengeWindow
-                && store.Cooldown == options.Cooldown
-                && store.Retention == options.Retention;
+        var unset = new ActionConfirmationStoreOptions();
+        return Same(
+                store.ChallengeLifetime,
+                unset.ChallengeLifetime,
+                options.ChallengeLifetime
+            )
+            && Same(
+                store.TicketLifetime,
+                unset.TicketLifetime,
+                options.TicketLifetime
+            )
+            && Same(
+                store.MaximumAttempts,
+                unset.MaximumAttempts,
+                options.MaximumAttempts
+            )
+            && Same(
+                store.ChallengesPerWindow,
+                unset.ChallengesPerWindow,
+                options.ChallengesPerWindow
+            )
+            && Same(
+                store.ChallengeWindow,
+                unset.ChallengeWindow,
+                options.ChallengeWindow
+            )
+            && Same(store.Cooldown, unset.Cooldown, options.Cooldown)
+            && Same(store.Retention, unset.Retention, options.Retention);
     }
+
+    private static bool Same<T>(T store, T unset, T bound)
+        where T : IEquatable<T> => store.Equals(unset) || store.Equals(bound);
 
     private static IEnumerable<EndpointDataSource> DataSources(
         IApplicationBuilder app
