@@ -22,7 +22,25 @@ public static partial class IdentityEndpoints
             .MapPost(
                 "/action-confirmations/verify",
                 (Func<HttpContext, Task<IResult>>)(
-                    http => HandleAsync(http, () => VerifyActionAsync(http))
+                    http => HandleAsync(http, async () =>
+                        {
+                            try
+                            {
+                                return await VerifyActionAsync(http);
+                            }
+                            // Fail closed: no ticket without the store.
+                            catch (Exception error)
+                                when (ActionConfirmationFilter.IsDatabaseFailure(
+                                        error
+                                    )
+                                )
+                            {
+                                return ActionUnavailable(
+                                    http,
+                                    ActionConfirmationFilter.StoreFailure()
+                                );
+                            }
+                        })
                 )
             )
             .RequireAuthorization(SessionScheme)
@@ -42,20 +60,12 @@ public static partial class IdentityEndpoints
                     .GetRequiredService<ILoggerFactory>()
                     .CreateLogger(ActionConfirmationFilter.LoggerName)
             );
-            return Results.Json(
-                new ResultEnvelope<object>(
-                    false,
-                    null,
-                    Error.Failure(
-                        "Authentication.ActionConfirmationUnavailable",
-                        "Action confirmation is not set up on this host."
-                    )
+            return ActionUnavailable(
+                http,
+                Error.Failure(
+                    "Authentication.ActionConfirmationUnavailable",
+                    "Action confirmation is not set up on this host."
                 )
-                {
-                    TraceId = Kernel.AspNetCore.TasselliTraceId.Get(http),
-                },
-                Json,
-                statusCode: StatusCodes.Status503ServiceUnavailable
             );
         }
         SessionHttpIdentityFeature feature = Feature(http);
@@ -325,6 +335,16 @@ public static partial class IdentityEndpoints
                 Features = new(true),
             }
             : state;
+
+    private static IResult ActionUnavailable(HttpContext http, Error error) =>
+        Results.Json(
+            new ResultEnvelope<object>(false, null, error)
+            {
+                TraceId = Kernel.AspNetCore.TasselliTraceId.Get(http),
+            },
+            Json,
+            statusCode: StatusCodes.Status503ServiceUnavailable
+        );
 
     private static Error ChallengeExpired() =>
         Error.Conflict(

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Data.Common;
 using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Net;
@@ -12,9 +13,11 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.Internal;
+using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
@@ -1380,6 +1383,75 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task AnUnavailableStoreAnswers503AndTheConsumeRollsBack()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        var failing = new StoreFailures();
+        await StartProjectsAsync(host, projects, more: services =>
+        {
+            services.RemoveAll<IActionConfirmationStore>();
+            services.AddScoped<IActionConfirmationStore>(
+                provider => new FailingStore(
+                    provider.GetRequiredService<
+                        EfActionConfirmationStore<ActionConfirmationContext>
+                    >(),
+                    failing
+                )
+            );
+        });
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string path = "/projects/" + id + "/archive";
+
+        failing.Issue = true;
+        await UnavailableAsync(await caller.SendAsync(path, new { }));
+        failing.Issue = false;
+        JsonElement challenge = await ChallengeAsync(
+            await caller.SendAsync(path, new { })
+        );
+
+        failing.Verify = true;
+        await UnavailableAsync(
+            await caller.SendAsync(
+                Verify,
+                new
+                {
+                    challengeId = challenge
+                        .GetProperty("challengeId")
+                        .GetString(),
+                    phrase = (string?)null,
+                }
+            )
+        );
+        failing.Verify = false;
+        string ticket = await TicketAsync(caller, challenge, null);
+
+        failing.Find = true;
+        await UnavailableAsync(
+            await caller.SendAsync(path, new { }, (TicketHeader, ticket))
+        );
+        failing.Find = false;
+
+        // The store spends the ticket in the handler's transaction, then
+        // fails: the transaction rolls back and the ticket stays usable.
+        failing.Consume = true;
+        await UnavailableAsync(
+            await caller.SendAsync(path, new { }, (TicketHeader, ticket))
+        );
+        failing.Consume = false;
+        Assert.Equal(0, projects.Effects);
+
+        using HttpResponseMessage done = await caller.SendAsync(
+            path,
+            new { },
+            (TicketHeader, ticket)
+        );
+        Assert.Equal(HttpStatusCode.NoContent, done.StatusCode);
+        Assert.Equal(1, projects.Effects);
+    }
+
+    [Fact]
     public async Task AHandlerThatForgetsTheConsumeIsReported()
     {
         await using var host = new HttpFixture();
@@ -1558,6 +1630,21 @@ public sealed partial class SessionHttpTests
             signals.Signals.Select(signal => signal.Rule)
         );
         Assert.Equal("/plain-write", signals.Signals.Single().Detail);
+
+        // No endpoint, as for every request when the middleware runs before
+        // UseRouting: refused too, without a signal.
+        Assert.Equal(
+            "Authentication.ActionConfirmationNotConfigured",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    "/no-such-write",
+                    new { },
+                    (ExpectedHeader, "1")
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+        Assert.Single(signals.Signals);
 
         // Ignored where an action is declared.
         await ChallengeAsync(
@@ -1875,6 +1962,45 @@ public sealed partial class SessionHttpTests
         host.State.Base.Clock.Advance(TimeSpan.FromDays(2));
         Assert.Equal(1, await PurgeAsync());
         Assert.Equal(0, await RowsAsync(store));
+    }
+
+    [Fact]
+    public async Task AStoreConfigureThatDisagreesFailsAtStart()
+    {
+        await using var host = new HttpFixture();
+        OptionsValidationException error =
+            await Assert.ThrowsAsync<OptionsValidationException>(() =>
+                StartProjectsAsync(host, new Projects(), more: services =>
+                    services.Configure<ActionConfirmationStoreOptions>(
+                        options => options.MaximumAttempts = 3
+                    )
+                )
+            );
+        Assert.Contains(
+            "Set the action confirmation lifetimes and limits in AddTasselliActionConfirmation; the store's own configure sets different values.",
+            error.Failures
+        );
+
+        // The same values in both places start.
+        await using var same = new HttpFixture();
+        await StartProjectsAsync(
+            same,
+            new Projects(),
+            options: options => options.MaximumAttempts = 3,
+            more: services =>
+                services.Configure<ActionConfirmationStoreOptions>(options =>
+                    options.MaximumAttempts = 3
+                )
+        );
+    }
+
+    private static async Task UnavailableAsync(HttpResponseMessage response)
+    {
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        Assert.Equal(
+            "Authentication.ActionConfirmationUnavailable",
+            await EnvelopeAsync(response, HttpStatusCode.ServiceUnavailable)
+        );
     }
 
     private static Task StartProjectsAsync(
@@ -2201,6 +2327,124 @@ public sealed partial class SessionHttpTests
     private sealed record RenameInput(string Name);
 
     private sealed record Project(string Name, long Version, string? Tenant);
+
+    private sealed class StoreFailures
+    {
+        public bool Issue { get; set; }
+        public bool Verify { get; set; }
+        public bool Find { get; set; }
+        public bool Consume { get; set; }
+    }
+
+    private sealed class StoreDownException()
+        : DbException("The store is down.");
+
+    // The EF store with switches that fail a call as the provider would; the
+    // consume fails after the inner store spent the ticket.
+    private sealed class FailingStore(
+        IActionConfirmationStore inner,
+        StoreFailures failing
+    ) : IActionConfirmationStore
+    {
+        public Task<ActionIssueOutcome> IssueAsync(
+            ActionChallengeRequest request,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) =>
+            failing.Issue
+                ? throw new DbUpdateException(
+                    "wrapped",
+                    new StoreDownException()
+                )
+                : inner.IssueAsync(request, now, cancellationToken);
+
+        public Task<ActionChallenge?> FindChallengeAsync(
+            string challengeId,
+            AuthenticationSubject subject,
+            Guid sessionId,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) =>
+            inner.FindChallengeAsync(
+                challengeId,
+                subject,
+                sessionId,
+                now,
+                cancellationToken
+            );
+
+        public Task<ActionMismatchOutcome> RecordMismatchAsync(
+            ActionChallenge challenge,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) => inner.RecordMismatchAsync(challenge, now, cancellationToken);
+
+        public Task<ActionTicket?> VerifyAsync(
+            ActionChallenge challenge,
+            ActionVerification verification,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) =>
+            failing.Verify
+                ? throw new StoreDownException()
+                : inner.VerifyAsync(
+                    challenge,
+                    verification,
+                    now,
+                    cancellationToken
+                );
+
+        public Task<ActionTicketLookup> FindTicketAsync(
+            string ticket,
+            AuthenticationSubject subject,
+            Guid sessionId,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) =>
+            failing.Find
+                ? throw new StoreDownException()
+                : inner.FindTicketAsync(
+                    ticket,
+                    subject,
+                    sessionId,
+                    now,
+                    cancellationToken
+                );
+
+        public Task RecordRejectedTicketAsync(
+            ActionTicketLookup lookup,
+            AuthenticationSubject subject,
+            Guid sessionId,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) =>
+            inner.RecordRejectedTicketAsync(
+                lookup,
+                subject,
+                sessionId,
+                now,
+                cancellationToken
+            );
+
+        public async Task<ActionConsumption> ConsumeAsync(
+            ActionConsumeRequest request,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        )
+        {
+            ActionConsumption consumed = await inner.ConsumeAsync(
+                request,
+                now,
+                cancellationToken
+            );
+            return failing.Consume ? throw new StoreDownException() : consumed;
+        }
+
+        public Task<int> PurgeAsync(
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) => inner.PurgeAsync(now, cancellationToken);
+    }
 
     private sealed class Projects
     {

@@ -185,6 +185,10 @@ public sealed class ActionConfirmationConventionTests
                 failures
             );
         }
+        Assert.Contains(
+            "Register an IActionConfirmationStore, for example AddTasselliActionConfirmationStore, with AddTasselliActionConfirmation.",
+            failures
+        );
 
         // Each registration satisfies exactly its own message.
         await using WebApplication strong = Bare(services =>
@@ -496,6 +500,37 @@ public sealed class ActionConfirmationConventionTests
                 )
                 .Message
         );
+    }
+
+    [Fact]
+    public void TheLimitSignalMemoryStaysBoundedWithinAnHour()
+    {
+        Type type = typeof(TasselliActionConfirmation).Assembly.GetType(
+            "Tasselli.Authentication.AspNetCore.ActionConfirmationState",
+            throwOnError: true
+        )!;
+        object state = Activator.CreateInstance(type, nonPublic: true)!;
+        MethodInfo claim = type.GetMethod(
+            "TryClaimLimitSignal",
+            BindingFlags.NonPublic | BindingFlags.Instance
+        )!;
+        var limits = (System.Collections.ICollection)
+            type.GetField(
+                        "_limits",
+                        BindingFlags.NonPublic | BindingFlags.Instance
+                    )!
+                .GetValue(state)!;
+        var now = new DateTimeOffset(2026, 1, 1, 10, 0, 0, TimeSpan.Zero);
+        bool Claim(string subject) =>
+            (bool)claim.Invoke(state, [subject, "a", now])!;
+
+        Assert.True(Claim("subject-0"));
+        Assert.False(Claim("subject-0"));
+        for (int index = 1; index <= 10_500; index++)
+        {
+            Assert.True(Claim("subject-" + index));
+            Assert.True(limits.Count <= 10_000);
+        }
     }
 
     [Fact]

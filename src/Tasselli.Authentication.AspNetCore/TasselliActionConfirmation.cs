@@ -28,10 +28,11 @@ public static class TasselliActionConfirmation
     /// Registers the options of the action confirmation, binds
     /// ActionConfirmationStoreOptions to them and adds a hosted sweep that
     /// purges expired confirmations through IActionConfirmationStore. Requires
-    /// AddStrongAuthentication, AddTasselliSessionHttp, AddTasselliAssurance
-    /// and AddTasselliIdentity; start fails without them, and when
-    /// TicketLifetime exceeds StepUpMaximumAge. MapTasselliIdentity then maps
-    /// POST /action-confirmations/verify.
+    /// AddStrongAuthentication, AddTasselliSessionHttp, AddTasselliAssurance,
+    /// AddTasselliIdentity and an IActionConfirmationStore; start fails
+    /// without them, when TicketLifetime exceeds StepUpMaximumAge, and when
+    /// a configure of the store options sets other lifetimes or limits.
+    /// MapTasselliIdentity then maps POST /action-confirmations/verify.
     /// </summary>
     public static IServiceCollection AddTasselliActionConfirmation(
         this IServiceCollection services,
@@ -75,11 +76,23 @@ public static class TasselliActionConfirmation
                     options.TicketLifetime <= identity.Value.StepUpMaximumAge,
                 "TicketLifetime must not exceed StepUpMaximumAge."
             )
+            .Validate<IServiceProviderIsService>(
+                (_, registered) =>
+                    registered.IsService(typeof(IActionConfirmationStore)),
+                "Register an IActionConfirmationStore, for example AddTasselliActionConfirmationStore, with AddTasselliActionConfirmation."
+            )
+            .Validate<
+                IEnumerable<IConfigureOptions<ActionConfirmationStoreOptions>>
+            >(
+                (options, configures) => SameStoreValues(options, configures),
+                "Set the action confirmation lifetimes and limits in AddTasselliActionConfirmation; the store's own configure sets different values."
+            )
             .ValidateOnStart();
         // The store reads its lifetimes and limits from these options, so
-        // the two can never drift. They are built as the options factory
-        // builds them but without its validation, so an invalid value fails
-        // once, on these options.
+        // the two can never drift; a store configure that disagrees fails at
+        // start above. They are built as the options factory builds them but
+        // without its validation, so an invalid value fails once, on these
+        // options.
         services
             .AddOptions<ActionConfirmationStoreOptions>()
             .PostConfigure<
@@ -252,7 +265,8 @@ public static class TasselliActionConfirmation
     /// after UseRouting and before the endpoints run. It also answers 400
     /// Authentication.ActionConfirmationNotConfigured, before the handler, to
     /// a request with X-Tasselli-Action-Expected on an endpoint without an
-    /// action to confirm. Endpoints mapped after
+    /// action to confirm or with no endpoint, which before UseRouting is
+    /// every request. Endpoints mapped after
     /// this call are checked once every endpoint exists; a conflict, or an
     /// endpoint whose action is invalid, is logged as critical and fails
     /// every request.
@@ -359,6 +373,44 @@ public static class TasselliActionConfirmation
         }
     }
 
+    // What the store's own configures set, replayed on fresh options: with
+    // none there is nothing to override.
+    private static bool SameStoreValues(
+        TasselliActionConfirmationOptions options,
+        IEnumerable<
+            IConfigureOptions<ActionConfirmationStoreOptions>
+        > configures
+    )
+    {
+        var store = new ActionConfirmationStoreOptions();
+        bool any = false;
+        foreach (
+            IConfigureOptions<ActionConfirmationStoreOptions> item in configures
+        )
+        {
+            any = true;
+            if (
+                item
+                is IConfigureNamedOptions<ActionConfirmationStoreOptions> named
+            )
+            {
+                named.Configure(Options.DefaultName, store);
+            }
+            else
+            {
+                item.Configure(store);
+            }
+        }
+        return !any
+            || store.ChallengeLifetime == options.ChallengeLifetime
+                && store.TicketLifetime == options.TicketLifetime
+                && store.MaximumAttempts == options.MaximumAttempts
+                && store.ChallengesPerWindow == options.ChallengesPerWindow
+                && store.ChallengeWindow == options.ChallengeWindow
+                && store.Cooldown == options.Cooldown
+                && store.Retention == options.Retention;
+    }
+
     private static IEnumerable<EndpointDataSource> DataSources(
         IApplicationBuilder app
     )
@@ -403,15 +455,11 @@ internal sealed class ActionConfirmationState
     )
     {
         long hour = now.ToUnixTimeSeconds() / 3600;
+        // At the cap the whole set goes: a subject may signal twice in that
+        // hour, and the memory stays bounded without a scan per call.
         if (_limits.Count >= MaximumLimitEntries)
         {
-            foreach (KeyValuePair<(string, string), long> entry in _limits)
-            {
-                if (entry.Value < hour)
-                {
-                    _limits.TryRemove(entry);
-                }
-            }
+            _limits.Clear();
         }
         while (true)
         {
@@ -512,7 +560,7 @@ internal sealed class ActionNameGuard
 }
 
 // The action name check and the confirmable-mode guard: the expected header
-// on an endpoint without an action answers 400
+// on an endpoint without an action, or with no endpoint, answers 400
 // Authentication.ActionConfirmationNotConfigured before the handler runs.
 internal sealed class ActionConfirmationMiddleware(
     RequestDelegate next,
@@ -525,24 +573,30 @@ internal sealed class ActionConfirmationMiddleware(
         {
             throw new InvalidOperationException(failure.Message, failure);
         }
+        Endpoint? endpoint = context.GetEndpoint();
         if (
             context.Request.Headers.ContainsKey(
                 TasselliActionConfirmation.ExpectedHeader
             )
-            && context.GetEndpoint() is { } endpoint
-            && endpoint.Metadata.GetMetadata<TasselliActionConfirmationMetadata>()
+            && endpoint?.Metadata.GetMetadata<TasselliActionConfirmationMetadata>()
                 is null
         )
         {
-            ActionConfirmationFilter.Signal(
-                context,
-                SecurityRules.ActionNotConfigured,
-                SecuritySeverity.Medium,
-                context
-                    .Features.Get<SessionHttpIdentityFeature>()
-                    ?.Identity.Session.Authentication.Subject,
-                (endpoint as RouteEndpoint)?.RoutePattern.RawText
-            );
+            // No endpoint: no route matched, or this middleware runs before
+            // UseRouting, where an action endpoint cannot be told apart.
+            // Either way nothing confirms the write, so it is refused too.
+            if (endpoint is not null)
+            {
+                ActionConfirmationFilter.Signal(
+                    context,
+                    SecurityRules.ActionNotConfigured,
+                    SecuritySeverity.Medium,
+                    context
+                        .Features.Get<SessionHttpIdentityFeature>()
+                        ?.Identity.Session.Authentication.Subject,
+                    (endpoint as RouteEndpoint)?.RoutePattern.RawText
+                );
+            }
             return ActionConfirmationFilter
                 .Deny(
                     context

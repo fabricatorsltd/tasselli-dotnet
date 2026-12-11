@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Data.Common;
 using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Security.Claims;
@@ -210,71 +211,78 @@ internal sealed partial class ActionConfirmationFilter(
         // after the resource is gone.
         string reason = "required";
         ActionTicketLookup? usable = null;
-        if (ticket is not null)
+        try
         {
-            ActionTicketLookup lookup = await store.FindTicketAsync(
-                ticket,
-                subject,
-                session.Id,
-                clock.GetUtcNow(),
-                cancellationToken
-            );
-            switch (lookup.Status)
+            if (ticket is not null)
             {
-                case ActionTicketStatus.Consumed
-                    when lookup.RequestDigest == requestDigest:
-                    return Deny(
-                        options,
-                        new ActionAlreadyCompletedError(
-                            lookup.ConfirmationId!,
-                            lookup.ConsumedAt!.Value
-                        ),
-                        StatusCodes.Status409Conflict
-                    );
-                case ActionTicketStatus.Consumed:
-                    Signal(
-                        http,
-                        SecurityRules.ActionTicketReplay,
-                        SecuritySeverity.High,
-                        subject,
-                        action
-                    );
-                    reason = "expired";
-                    break;
-                case ActionTicketStatus.Foreign:
-                    await store.RecordRejectedTicketAsync(
-                        lookup,
-                        subject,
-                        session.Id,
-                        clock.GetUtcNow(),
-                        cancellationToken
-                    );
-                    Signal(
-                        http,
-                        SecurityRules.ActionTicketForeign,
-                        SecuritySeverity.High,
-                        subject,
-                        action
-                    );
-                    reason = "expired";
-                    break;
-                case ActionTicketStatus.WrongSecret:
-                    Signal(
-                        http,
-                        SecurityRules.ActionTicketSecret,
-                        SecuritySeverity.Medium,
-                        subject,
-                        action
-                    );
-                    reason = "expired";
-                    break;
-                case ActionTicketStatus.Usable:
-                    usable = lookup;
-                    break;
-                default:
-                    reason = "expired";
-                    break;
+                ActionTicketLookup lookup = await store.FindTicketAsync(
+                    ticket,
+                    subject,
+                    session.Id,
+                    clock.GetUtcNow(),
+                    cancellationToken
+                );
+                switch (lookup.Status)
+                {
+                    case ActionTicketStatus.Consumed
+                        when lookup.RequestDigest == requestDigest:
+                        return Deny(
+                            options,
+                            new ActionAlreadyCompletedError(
+                                lookup.ConfirmationId!,
+                                lookup.ConsumedAt!.Value
+                            ),
+                            StatusCodes.Status409Conflict
+                        );
+                    case ActionTicketStatus.Consumed:
+                        Signal(
+                            http,
+                            SecurityRules.ActionTicketReplay,
+                            SecuritySeverity.High,
+                            subject,
+                            action
+                        );
+                        reason = "expired";
+                        break;
+                    case ActionTicketStatus.Foreign:
+                        await store.RecordRejectedTicketAsync(
+                            lookup,
+                            subject,
+                            session.Id,
+                            clock.GetUtcNow(),
+                            cancellationToken
+                        );
+                        Signal(
+                            http,
+                            SecurityRules.ActionTicketForeign,
+                            SecuritySeverity.High,
+                            subject,
+                            action
+                        );
+                        reason = "expired";
+                        break;
+                    case ActionTicketStatus.WrongSecret:
+                        Signal(
+                            http,
+                            SecurityRules.ActionTicketSecret,
+                            SecuritySeverity.Medium,
+                            subject,
+                            action
+                        );
+                        reason = "expired";
+                        break;
+                    case ActionTicketStatus.Usable:
+                        usable = lookup;
+                        break;
+                    default:
+                        reason = "expired";
+                        break;
+                }
             }
+        }
+        catch (Exception error) when (IsDatabaseFailure(error))
+        {
+            return StoreUnavailable(options);
         }
 
         // 5. The state part.
@@ -433,6 +441,13 @@ internal sealed partial class ActionConfirmationFilter(
             ActionTelemetry.Consumed(feature.Action, Reason(error.Reason));
             throw;
         }
+        catch (Exception error) when (IsDatabaseFailure(error))
+        {
+            // Fail closed: the filter answers 503 once the handler's
+            // transaction is gone.
+            feature.Failure = error;
+            throw;
+        }
     }
 
     internal static void Signal(
@@ -476,6 +491,27 @@ internal sealed partial class ActionConfirmationFilter(
         }
     }
 
+    // A provider error, possibly wrapped by EF or by its execution strategy;
+    // never a programming error.
+    internal static bool IsDatabaseFailure(Exception? error)
+    {
+        for (; error is not null; error = error.InnerException)
+        {
+            if (error is DbException)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The store could not be reached: no challenge, ticket or effect.
+    internal static Error StoreFailure() =>
+        Error.Failure(
+            "Authentication.ActionConfirmationUnavailable",
+            "Action confirmation is unavailable; try again later."
+        );
+
     internal static Error Unavailable() =>
         Error.Forbidden(
             "Authentication.ActionConfirmationUnavailable",
@@ -498,6 +534,10 @@ internal sealed partial class ActionConfirmationFilter(
         Error error,
         int status
     ) => new ActionDenial(error, status, options.WriteDenial);
+
+    private static IResult StoreUnavailable(
+        TasselliActionConfirmationOptions options
+    ) => Deny(options, StoreFailure(), StatusCodes.Status503ServiceUnavailable);
 
     private static IResult Unauthenticated(
         HttpContext http,
@@ -615,10 +655,12 @@ internal sealed partial class ActionConfirmationFilter(
             result = await next(context);
         }
         catch (Exception error)
-            when (error
-                    is ActionAlreadyCompletedException
-                        or ActionConfirmationException
-                && !http.Response.HasStarted
+            when ((
+                    error
+                        is ActionAlreadyCompletedException
+                            or ActionConfirmationException
+                    || confirmed.Failure is not null && IsDatabaseFailure(error)
+                ) && !http.Response.HasStarted
             )
         {
             // The handler's transaction is disposed by now.
@@ -667,6 +709,10 @@ internal sealed partial class ActionConfirmationFilter(
         Exception error
     )
     {
+        if (IsDatabaseFailure(error))
+        {
+            return StoreUnavailable(run.Options);
+        }
         if (error is ActionAlreadyCompletedException completed)
         {
             return Deny(
@@ -692,6 +738,22 @@ internal sealed partial class ActionConfirmationFilter(
     }
 
     private async Task<IResult> ChallengeAsync(
+        ActionRun run,
+        ActionResolved resolved,
+        string reason
+    )
+    {
+        try
+        {
+            return await IssueAsync(run, resolved, reason);
+        }
+        catch (Exception error) when (IsDatabaseFailure(error))
+        {
+            return StoreUnavailable(run.Options);
+        }
+    }
+
+    private async Task<IResult> IssueAsync(
         ActionRun run,
         ActionResolved resolved,
         string reason

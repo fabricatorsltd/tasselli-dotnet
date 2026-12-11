@@ -1098,7 +1098,12 @@ public static class ActionConfirmationStoreRegistration
     /// AuthenticationAuditActionConfiguration; when the access chain is on
     /// (TContext maps it or AddTasselliAccessChain is registered), TContext
     /// maps the chain tables and every access chain context of this host
-    /// maps AuthenticationAuditActionConfiguration too.
+    /// maps AuthenticationAuditActionConfiguration too. With
+    /// AddTasselliActionConfirmation the store takes its lifetimes and limits
+    /// from those options, and a configure here that sets other values fails
+    /// at start; configure is for a host without it, such as a purge worker,
+    /// which must use the Cooldown, ChallengeWindow and Retention of the hosts
+    /// that issue.
     /// </summary>
     public static IServiceCollection AddTasselliActionConfirmationStore<TContext>(
         this IServiceCollection services,
@@ -1107,9 +1112,15 @@ public static class ActionConfirmationStoreRegistration
         where TContext : DbContext
     {
         ArgumentNullException.ThrowIfNull(services);
-        services
-            .AddOptions<ActionConfirmationStoreOptions>()
-            .Configure(configure ?? (_ => { }))
+        OptionsBuilder<ActionConfirmationStoreOptions> options =
+            services.AddOptions<ActionConfirmationStoreOptions>();
+        // Registered only when given, so AddTasselliActionConfirmation can
+        // tell a store configure that would be overridden from none.
+        if (configure is not null)
+        {
+            options.Configure(configure);
+        }
+        options
             .Validate(
                 options => options.IsValid(),
                 "Invalid action confirmation store configuration."
