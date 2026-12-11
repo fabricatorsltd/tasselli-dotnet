@@ -219,6 +219,72 @@ public static class TasselliAssurance
             passkeys
         );
 
+    internal static (AssuranceRequirement?, bool) Fold(
+        IReadOnlyList<TasselliAssuranceMetadata> metadata
+    ) =>
+        AssuranceFold.Fold(
+            metadata.Select(item => (item.Requirement, item.AllowElevation))
+        );
+
+    /// <summary>
+    /// What an action endpoint holds a request to: the action policy's
+    /// requirement folded with every RequireTasselliAssurance entry on the
+    /// endpoint and its groups and with the host step-up policy; null when
+    /// none of them asks for a fresh authentication. Elevation is allowed
+    /// only when every entry allows it.
+    /// </summary>
+    internal static (AssuranceRequirement?, bool) EffectiveRequirement(
+        Endpoint endpoint,
+        AuthenticationPolicy host
+    )
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+        TasselliActionConfirmationMetadata action =
+            endpoint.Metadata.GetMetadata<TasselliActionConfirmationMetadata>()
+            ?? throw new InvalidOperationException(
+                "The endpoint declares no action to confirm."
+            );
+        return AssuranceFold.Effective(
+            [
+                (action.Policy.Assurance, action.Policy.AllowElevation),
+                .. endpoint
+                    .Metadata.GetOrderedMetadata<TasselliAssuranceMetadata>()
+                    .Select(item => (item.Requirement, item.AllowElevation)),
+            ],
+            host
+        );
+    }
+
+    /// <summary>
+    /// EffectiveRequirement for the request's endpoint and session, with the
+    /// host step-up policy read from the authority as
+    /// StrongAuthenticationService.RequireCurrentAssuranceAsync reads it.
+    /// </summary>
+    internal static async Task<(
+        AssuranceRequirement?,
+        bool
+    )> EffectiveRequirementAsync(
+        HttpContext context,
+        SessionHttpIdentityFeature feature
+    )
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(feature);
+        Endpoint endpoint = context.GetEndpoint()
+            ?? throw new InvalidOperationException(
+                "The request has no endpoint."
+            );
+        AuthenticationPolicy host = await context
+            .RequestServices.GetRequiredService<IStrongAuthenticationAuthority>()
+            .AuthorizeAsync(
+                SessionActor(feature, context),
+                feature.Identity.Session.Authentication.Subject,
+                AuthenticationOperation.StepUp,
+                context.RequestAborted
+            );
+        return EffectiveRequirement(endpoint, host);
+    }
+
     private static TBuilder Protect<TBuilder>(
         TBuilder builder,
         TasselliAssuranceMetadata metadata
@@ -260,6 +326,18 @@ public static class TasselliAssurance
             throw new InvalidOperationException(
                 "Call AddTasselliAssurance to use RequireTasselliAssurance or AcceptTasselliStepUp."
             );
+        }
+        // The action confirmation filter owns enforcement, the step-up header
+        // and the impersonation refusal on its endpoints.
+        if (
+            context
+                .GetEndpoint()
+                ?.Metadata.GetMetadata<TasselliActionConfirmationMetadata>()
+            is not null
+        )
+        {
+            await next(context);
+            return;
         }
         TasselliAssuranceOptions options = services
             .GetRequiredService<IOptions<TasselliAssuranceOptions>>()
@@ -454,36 +532,6 @@ public static class TasselliAssurance
         }
     }
 
-    private static (AssuranceRequirement?, bool) Fold(
-        IReadOnlyList<TasselliAssuranceMetadata> metadata
-    )
-    {
-        TasselliAssuranceMetadata[] required =
-        [
-            .. metadata.Where(item => item.Requirement is not null),
-        ];
-        if (required.Length == 0)
-        {
-            return (null, false);
-        }
-        return (
-            new(
-                required.Select(item => item.Requirement!.Level).MaxBy(Rank),
-                required.Min(item => item.Requirement!.MaximumAge)
-            ),
-            required.All(item => item.AllowElevation)
-        );
-    }
-
-    // AssuranceRequirement admits only these three, which Meets orders.
-    private static int Rank(AuthenticationAssurance level) =>
-        level switch
-        {
-            AuthenticationAssurance.Primary => 1,
-            AuthenticationAssurance.MultiFactor => 2,
-            _ => 3,
-        };
-
     private static Task DenyAsync(
         HttpContext context,
         TasselliAssuranceOptions options,
@@ -510,7 +558,7 @@ public static class TasselliAssurance
             StatusCodes.Status403Forbidden
         );
 
-    private sealed class AssuranceRegistration;
+    internal sealed class AssuranceRegistration;
 
     private sealed class VerifiedAssurance(AssuranceRequirement requirement)
         : IAssuranceVerifiedFeature

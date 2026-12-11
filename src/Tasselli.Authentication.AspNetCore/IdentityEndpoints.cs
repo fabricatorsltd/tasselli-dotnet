@@ -1537,7 +1537,7 @@ public static partial class IdentityEndpoints
         Exception error
     );
 
-    private sealed record IdentityRegistration(bool Passwords);
+    internal sealed record IdentityRegistration(bool Passwords);
 
     private sealed record ImpersonationRefusal(string Action);
 
