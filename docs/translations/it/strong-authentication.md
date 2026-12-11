@@ -1237,6 +1237,7 @@ All'interno della sessione queste operazioni rispondono 409
 | Azione | Operazioni |
 | --- | --- |
 | `tasselli.step-up` | Avvio e completamento della verifica rafforzata, `/auth/session/{profile}/elevate` e qualsiasi controllo di garanzia senza `AllowImpersonation()` |
+| `tasselli.action-confirmation` | Una challenge d'azione e `POST /action-confirmations/verify` (0.34.0), qualunque cosa dica `AllowImpersonation()` |
 | `tasselli.factor-management` | Registrazione e rimozione dei fattori, codici di recupero |
 | `tasselli.password` | Riautenticazione e cambio della password |
 | `tasselli.session-revocation` | Revoke-all, revoke-others e revoca di un'altra sessione |

@@ -18,6 +18,33 @@
   does after the upgrade. No schema change. While nodes of the previous version
   still run, any account write they make drops the instants of that account, and
   so does a rollback.
+- Action confirmation: `RequireTasselliActionConfirmation` on a minimal API endpoint
+  asks the person to type a phrase, to authenticate again or both before the request
+  has any effect. Without a valid ticket the endpoint answers a no-store 403 challenge
+  (`ActionConfirmationRequiredError`, `Authentication.ActionConfirmationRequired`,
+  error type 5); `POST /action-confirmations/verify` turns the challenge into a
+  one-use ticket bound to the user, session, context, tenant, action, targets,
+  payload and operation key; the handler spends it with
+  `ConsumeTasselliActionTicketAsync` in its own transaction, and a lost answer is
+  recognised as 409 `Authentication.ActionAlreadyCompleted`. Register it with
+  `AddTasselliActionConfirmation` and `AddTasselliActionConfirmationStore<TContext>`,
+  place `UseTasselliActionConfirmation` after routing, and map
+  `ActionConfirmationConfiguration`, `AuthenticationAuditConfiguration` and
+  `AuthenticationAuditActionConfiguration` in your context (and the last one in the
+  access chain's identity context): the host generates its own migration for two new
+  tables. The assurance wrapper stands aside on such an endpoint, which never redeems
+  `X-Tasselli-Step-Up`, and `AcceptTasselliStepUp` on it fails at start. The identity
+  CORS policy allows the ticket and operation key headers, `GET /state` reports
+  `features.actionConfirmation` when the pipeline is ready, impersonation is
+  refused with the new `ImpersonationActions.ActionConfirmation`, and subject erasure
+  deletes the new confirmation rows. New audit codes, seven `tasselli.action.*`
+  signals and three `tasselli.action.*` counters on the `Tasselli.Authentication`
+  meter are listed in the guide. Hashes and exports sealed before 0.34.0 do not change.
+- `ConfirmationMode` and `RequireAuthConfirmationError` are obsolete and will be
+  removed in 0.36.0; nothing in Tasselli issued or checked them. Tasselli builds with
+  warnings as errors, so a host that uses them and does the same fails to build until
+  it migrates to `RequireTasselliActionConfirmation` or suppresses CS0618.
+  `ErrorType.RequireAuthConfirmation` (5) stays and carries the new challenge.
 
 ## 0.33.3 (2026-12-11)
 

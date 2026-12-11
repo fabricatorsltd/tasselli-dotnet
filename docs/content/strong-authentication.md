@@ -1125,6 +1125,7 @@ and the error names the action from `ImpersonationActions`:
 | Action | Operations |
 | --- | --- |
 | `tasselli.step-up` | Step-up begin and completion, `/auth/session/{profile}/elevate`, and any assurance gate without `AllowImpersonation()` |
+| `tasselli.action-confirmation` | An action challenge and `POST /action-confirmations/verify` (0.34.0), whatever `AllowImpersonation()` says |
 | `tasselli.factor-management` | Factor enrollment and removal, recovery codes |
 | `tasselli.password` | Password reauthentication and change |
 | `tasselli.session-revocation` | Revoke-all, revoke-others and revoking another session |

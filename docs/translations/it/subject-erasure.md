@@ -236,6 +236,7 @@ ogni blocco: la cancellazione è completa quando lo è ogni sua parte.
 | Challenge | Ogni payload decifrato e confrontato; quelli del soggetto eliminati |
 | Intent monouso, consumati o no | Eliminati; `Failed` con `Erasure.StoreUnreachable` quando lo store di intent registrato li tiene fuori dal contesto di identità |
 | Limiti di tentativi con chiave sul soggetto o su un login indicato | Eliminati per ogni finestra configurata ora; un login che il tuo resolver ora associa a un altro account viene saltato (dalla 0.33.0); `Failed` con `Erasure.StoreUnreachable` quando l'action limiter registrato li tiene fuori dal contesto di identità |
+| Righe di conferma delle azioni (`authentication_action_confirmations`) del soggetto (dalla 0.34.0) | Eliminate; `Failed` con `Erasure.StoreUnreachable` quando l'`IActionConfirmationStore` registrato le tiene fuori dal contesto di identità |
 | Limiti di tentativi con chiave su login o soggetto e rete (`*.pair`) | Conservati fino alla scadenza: la rete non è nota |
 | Righe di access context del soggetto e delle sue chiavi attore | Eliminate, senza un secondo evento; `Failed` con `Erasure.StoreUnreachable` quando lo store di access context registrato è su un altro contesto |
 | Segnali di detection del soggetto | Eliminati dopo aver tolto sorgente e dettaglio dalle consegne dei loro alert |
@@ -251,7 +252,7 @@ ogni blocco: la cancellazione è completa quando lo è ogni sua parte.
 | Notifiche scritte dal soggetto, che lo menzionano o che lo nominano come staff nella chiave sorgente | Conservate; autore, menzione e riferimento nella chiave sorgente rimossi, `MailAddresses` e `PreviewTexts` sostituiti in titoli e testi, parametri svuotati, link conservato; snapshot dell'indirizzo delle consegne uguali a `MailAddresses` rimossi |
 | Letture, watermark, preferenze, impostazioni del digest, digest, righe dei destinatari e target di disiscrizione delle notifiche del soggetto | Eliminati |
 | `RefreshSessions` e `UserSessionCounters` legacy | Eliminati per `LegacyTokenUserId` |
-| `authentication_audit`, catena di accesso | Conservati; viene aggiunto un evento `Authentication.SubjectErased` |
+| `authentication_audit`, `authentication_audit_action`, catena di accesso | Conservati; viene aggiunto un evento `Authentication.SubjectErased`. Le righe di dettaglio delle azioni contengono solo digest e codici, e oscurarle romperebbe l'hash della catena |
 | Voci dell'audit trail (registro delle modifiche) | Conservate fino al ritiro della loro chain; le chiavi attore restano calcolabili dall'id utente (vedi [l'audit trail](doc:audit-trail#erasure-and-the-audit-trail)) |
 
 Il token `erased:<ErasureId>` rimanda all'evento di cancellazione, il cui `Id`
@@ -352,7 +353,7 @@ un'esecuzione così poteva rispondere `Completed`.
 | `RerunAfter` sul report | I segnali ancora in coda in memoria su qualche nodo vengono scritti dopo la fase di detection | Attendi quel tempo più il massimo scarto di orologio tra i tuoi nodi, poi esegui ancora una volta con lo stesso `ErasureId` |
 | `AccountRecreated` | La riga dell'account esiste di nuovo dopo la fase di identità: qualcosa risolve ancora il soggetto | Rendi il soggetto sconosciuto al tuo resolver e alla sorgente di principal, poi esegui di nuovo |
 | Uno store `Failed` con `Erasure.ParticipantFailed` | Quella fase ha lanciato un'eccezione | Esegui di nuovo; se continua a fallire, leggi i tuoi log |
-| Uno store `Failed` con `Erasure.StoreUnreachable` | Uno store di intent, un action limiter o uno store di access context registrato tiene le sue righe fuori dal contesto della cancellazione di identità | Mappa quelle tabelle in quel contesto, oppure registra su di esso gli store EF di Tasselli |
+| Uno store `Failed` con `Erasure.StoreUnreachable` | Uno store di intent, un action limiter, uno store delle conferme d'azione o uno store di access context registrato tiene le sue righe fuori dal contesto della cancellazione di identità | Mappa quelle tabelle in quel contesto, oppure registra su di esso gli store EF di Tasselli |
 | Uno store `Failed` con `Erasure.StoreNotReported` | Il tuo partecipante non ha restituito una voce per uno store che dichiara | Correggi il partecipante (vedi [i tuoi partecipanti](doc:subject-erasure#your-participants)) |
 | Uno store `Skipped` con `Erasure.ParticipantNotRun` | `StopProductsAfterFailure` ha trattenuto questo partecipante dopo il fallimento di uno precedente | Risolvi l'errore, poi esegui di nuovo con lo stesso `ErasureId` |
 | Uno store `Partial` | Alcune righe sono rimaste per una ripetizione; `action_limits` è `Partial` quando il tuo resolver ha lanciato un'eccezione per un login | Esegui di nuovo |

@@ -701,6 +701,13 @@ status, body and limits.
 | Product collision hook | Your ordinary answer | `decoy.collision` | High |
 | Subject erasure of a decoy | As for a subject with nothing to erase; no decoy row changes | `decoy.erasure.attempt` (detail: the `ErasureId`) | High |
 | Honeypot path | Your host's own answer | `honeypot.hits` | Low |
+| Action ticket from another session or subject (0.34.0) | A fresh challenge, or 404 when the resource is gone | `tasselli.action.ticket.foreign` | High |
+| Consumed action ticket sent with another request | A fresh challenge, or 404 when the resource is gone | `tasselli.action.ticket.replay` | High |
+| Action ticket with a known selector and the wrong secret | A fresh challenge | `tasselli.action.ticket.secret` | Medium |
+| Action challenge locked by phrase mismatches | 429 `Authentication.ActionConfirmationLimit` | `tasselli.action.locked` | Medium |
+| Action handler returned without consuming its ticket | The handler's own answer | `tasselli.action.unconsumed` | High |
+| `X-Tasselli-Action-Expected` on an endpoint without an action | 400 `Authentication.ActionConfirmationNotConfigured` | `tasselli.action.not-configured` (detail: the route pattern) | Medium |
+| Challenge window reached for a subject and action | 429 `Authentication.ActionConfirmationLimit` | `tasselli.action.challenge.limit` | Low |
 
 Notes:
 
@@ -720,6 +727,8 @@ Notes:
 - Attempt limits are spent for a decoy exactly as for a real account.
 - `decoy.*` and `honeypot.*` and `fab.*` are reserved rule prefixes. Your own
   rules use other prefixes, except `decoy.collision`.
+- The `tasselli.action.*` rows are raised by [action confirmation](doc:action-confirmation#signals-and-metrics),
+  not by decoys, and carry the action name as their detail.
 - The attempt seam, `IAuthenticationAttemptObserver`, is public. In 0.28 it is
   called for decoy matches only. An implementation runs on the request path,
   must not perform I/O and must be a singleton. A durable alert goes through
@@ -1248,7 +1257,10 @@ The meter `Tasselli.Authentication` adds
 `tasselli.authentication.attempt_observer_failures` (observers and catalog
 lookups that threw) and `tasselli.authentication.decoy_revoke_failures`
 (decoy sessions the session start check could not revoke; the login was refused
-anyway).
+anyway). Action confirmation adds `tasselli.action.challenges`,
+`tasselli.action.verifications` and `tasselli.action.consumptions`, each tagged with the
+action and, respectively, the reason, the outcome and the status (see
+[confirm a sensitive action](doc:action-confirmation#signals-and-metrics)).
 
 The metrics never carry a source, a login, a subject or a decoy rule: the rule
 tag is `deception` for every `decoy.*` rule, so a metrics backend is not an

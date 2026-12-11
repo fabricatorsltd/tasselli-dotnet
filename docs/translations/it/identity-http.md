@@ -304,12 +304,14 @@ valori predefiniti di `RepairKinds` e `SetupKinds` sono in
 | POST `/step-up/totp/complete` | sessione | come sopra | `{proof, assurance, expiresAt}` |
 | POST `/step-up/passkey` | sessione | come sopra | `{challengeId, publicKey, expiresAt}` |
 | POST `/step-up/passkey/complete` | sessione | come sopra | `{proof, assurance, expiresAt}` |
+| POST `/action-confirmations/verify` (0.34.0) | sessione, solo con `AddTasselliActionConfirmation` | nessuna sessione limitata, di impersonificazione o Recovery | `{ticket, expiresAt}`; vedi [conferma un'azione sensibile](doc:action-confirmation#verify-the-challenge) |
 | POST `/passkey-login/{browser,native}/begin` | anonimo | client di sessione, metodo, limite | `{challengeId, publicKey, expiresAt}` |
 | POST `/passkey-login/{browser,native}/complete` | anonimo | come sopra | come `/auth/session/{profile}/login` |
 
 I corpi delle richieste sono JSON: `{name}` per la registrazione TOTP e per
 rinominare un fattore,
-`{challengeId, code}` per il completamento TOTP, `{challengeId, credential, name}`
+`{challengeId, code}` per il completamento TOTP, `{challengeId, phrase}` per la
+conferma di un'azione, `{challengeId, credential, name}`
 e `{challengeId, credential}` per le passkey, dove `credential` è l'oggetto di
 risposta WebAuthn, `{password}` per la riautenticazione con password,
 `{returnPath}` (browser) o `{clientId}` (nativa) per l'avvio della
@@ -1146,6 +1148,12 @@ testo `"D"` minuscolo dell'[id utente](doc:strong-authentication#user-ids). Alla
 versione 2 possono essere aggiunti nuovi membri; una modifica incompatibile
 diventa la versione 3.
 
+Dalla 0.34.0 compare `features`, `{ "actionConfirmation": true }`, quando
+`AddTasselliActionConfirmation` è registrato e `UseTasselliActionConfirmation` è nella
+pipeline; altrimenti è omesso: un client che invia una scrittura prima che la persona
+confermi lo controlla prima (vedi
+[proteggi i client confermabili](doc:action-confirmation#guard-confirmable-clients)).
+
 La versione 0.26.0 aggiunge tre membri. `password` compare solo quando i servizi
 per le password sono registrati: `changeRequired` è true finché il marcatore di
 `RequireChangeAtLogin` è impostato, e `policy` è la policy di questo soggetto.
@@ -1177,6 +1185,10 @@ proprio formato di errore.
 Un endpoint del prodotto che accetta l'header da un browser deve ammetterlo
 nella propria policy CORS; la policy di identità copre solo le route di
 identità.
+
+Un endpoint con `RequireTasselliActionConfirmation` non riscatta mai l'header: lo fa
+solo `POST /action-confirmations/verify`, per una challenge (vedi
+[conferma un'azione sensibile](doc:action-confirmation)).
 
 | Risposta | Prova consumata | Azione del client |
 | --- | --- | --- |
