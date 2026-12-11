@@ -177,7 +177,10 @@ public sealed partial class StrongAuthenticationService(
                 key.Name,
                 StrongAuthenticationMethods.Passkey,
                 key.CreatedAt
-            )),
+            )
+            {
+                LastUsedAt = key.LastUsedAt,
+            }),
             .. account.Totp is { } totp
                 ? new[]
                 {
@@ -186,7 +189,10 @@ public sealed partial class StrongAuthenticationService(
                         totp.Name,
                         StrongAuthenticationMethods.Totp,
                         totp.CreatedAt
-                    ),
+                    )
+                    {
+                        LastUsedAt = totp.LastUsedAt,
+                    },
                 }
                 : [],
         ];
@@ -591,6 +597,80 @@ public sealed partial class StrongAuthenticationService(
             cancellationToken
         );
         return codes;
+    }
+
+    /// <summary>
+    /// Gives a factor of the current subject another display name, 1 to 80
+    /// characters. A valid session is enough, without a step-up: the name
+    /// grants nothing. It moves no version and ends no session; an
+    /// impersonation is refused.
+    /// </summary>
+    public async Task RenameFactorAsync(
+        string factorId,
+        string name,
+        CancellationToken cancellationToken = default
+    )
+    {
+        AuthenticationActor actor = await ActorAsync(cancellationToken);
+        if (actor.Impersonator is not null)
+        {
+            throw StrongAuthenticationException.ImpersonationRefused(
+                ImpersonationActions.FactorManagement
+            );
+        }
+        AuthenticationSubject subject = RequireSubject(actor);
+        await PolicyAsync(
+            actor,
+            subject,
+            AuthenticationOperation.EnrollFactor,
+            cancellationToken
+        );
+        AuthenticationRules.Text(factorId, 2048);
+        AuthenticationRules.Text(name, 80);
+        AuthenticationAccount account = await AccountAsync(
+            subject,
+            cancellationToken
+        );
+        if (Named(account) is null)
+        {
+            return;
+        }
+        await CommitRetryingAsync(
+            account,
+            null,
+            "Authentication.FactorRenamed",
+            fresh => Named(fresh) ?? fresh,
+            cancellationToken
+        );
+
+        // The account with the new name, null when it has it already.
+        AuthenticationAccount? Named(AuthenticationAccount current)
+        {
+            if (current.Totp is { } totp && totp.Id == factorId)
+            {
+                return totp.Name == name
+                    ? null
+                    : current with
+                    {
+                        Totp = totp with { Name = name },
+                    };
+            }
+            PasskeyCredential key = current.Passkeys.FirstOrDefault(key =>
+                key.Id == factorId
+            ) ?? throw Error("Authentication.FactorUnavailable");
+            return key.Name == name
+                ? null
+                : current with
+                {
+                    Passkeys = current.Passkeys.Replace(
+                        key,
+                        key with
+                        {
+                            Name = name,
+                        }
+                    ),
+                };
+        }
     }
 
     public async Task RemoveFactorAsync(
@@ -1016,12 +1096,17 @@ public sealed partial class StrongAuthenticationService(
                 // On a retry the step must still be unused, so one code
                 // accepted concurrently leaves exactly one winner.
                 long accepted = step!.Value;
+                DateTimeOffset usedAt = clock.GetUtcNow();
                 apply = fresh =>
                     fresh.Totp is { } current
                     && current.LastAcceptedStep < accepted
                         ? fresh with
                         {
-                            Totp = current with { LastAcceptedStep = accepted },
+                            Totp = current with
+                            {
+                                LastAcceptedStep = accepted,
+                                LastUsedAt = mint ? usedAt : current.LastUsedAt,
+                            },
                         }
                         : throw Error("Authentication.InvalidProof");
                 achieved = AuthenticationAssurance.MultiFactor;
@@ -1362,6 +1447,25 @@ public sealed partial class StrongAuthenticationService(
             : AuthenticationAssurance.Primary;
         RequireAssurance(achieved, policy, challenge);
         PasskeyCredential asserted = verified.Credential;
+        DateTimeOffset usedAt = clock.GetUtcNow();
+        // The stored name stays, so a use never undoes a concurrent rename; a
+        // blocked subject's check is not a use.
+        AuthenticationAccount Used(AuthenticationAccount current) =>
+            current with
+            {
+                Passkeys =
+                [
+                    .. current.Passkeys.Select(key =>
+                        key.Id == asserted.Id
+                            ? asserted with
+                            {
+                                Name = key.Name,
+                                LastUsedAt = mint ? usedAt : key.LastUsedAt,
+                            }
+                            : key
+                    ),
+                ],
+            };
         // On a retry the stored counter must still be below the asserted one
         // (or both 0), so a cloned authenticator cannot ride a concurrent use.
         AuthenticationAccount Apply(AuthenticationAccount fresh) =>
@@ -1371,15 +1475,7 @@ public sealed partial class StrongAuthenticationService(
                 stored.SignCount < asserted.SignCount
                 || stored.SignCount == 0 && asserted.SignCount == 0
             )
-                ? fresh with
-                {
-                    Passkeys =
-                    [
-                        .. fresh.Passkeys.Select(key =>
-                            key.Id == asserted.Id ? asserted : key
-                        ),
-                    ],
-                }
+                ? Used(fresh)
                 : throw Error("Authentication.InvalidProof");
         if (!mint)
         {
@@ -1392,17 +1488,8 @@ public sealed partial class StrongAuthenticationService(
             );
             return null;
         }
-        AuthenticationAccount changed = verified.Account with
-        {
-            Passkeys =
-            [
-                .. verified.Account.Passkeys.Select(key =>
-                    key.Id == asserted.Id ? asserted : key
-                ),
-            ],
-        };
         return await TicketAsync(
-            changed,
+            Used(verified.Account),
             verified.Account.Version,
             actor,
             policy,
@@ -1502,7 +1589,7 @@ public sealed partial class StrongAuthenticationService(
     // change rebuilt (and its checks repeated) on each fresh read.
     private async Task CommitRetryingAsync(
         AuthenticationAccount read,
-        AuthenticationChallenge challenge,
+        AuthenticationChallenge? challenge,
         string eventCode,
         Func<AuthenticationAccount, AuthenticationAccount> rebuild,
         CancellationToken token,

@@ -269,11 +269,12 @@ same check for code that holds a `SessionIdentity`.
 | POST `/reauthentication/external/{providerId}/begin` | session, only with `AddTasselliIdentityOidcReauthentication` (0.33.0) | `AllowRestrictedSession(RepairKinds)` | `{authorizationUrl}` (browser) or `{challengeId, nonce, expiresAt}` (native) |
 | POST `/reauthentication/external/complete` | browser session, as above | as above | `{proof, assurance, expiresAt}` |
 | POST `/reauthentication/external/{providerId}/native/complete` | native session, as above, with the native delegates | as above | `{proof, assurance, expiresAt}` |
-| GET `/factors` | session | `AllowRestrictedSession(RepairKinds)` | `[{id, name, method, createdAt}]` |
+| GET `/factors` | session | `AllowRestrictedSession(RepairKinds)` | `[{id, name, method, createdAt, lastUsedAt}]`, `lastUsedAt` (0.34.0) null until the factor completes a sign-in or a step-up |
 | POST `/factors/totp/enrollment` | session | as above, `AcceptTasselliStepUp()` | `{challengeId, sharedSecret, provisioningUri, expiresAt}` |
 | POST `/factors/totp/enrollment/complete` | session | as above | `{signInAgainForMfa}`, with the login grant when raised |
 | POST `/factors/passkeys/enrollment` | session | as above | `{challengeId, publicKey, expiresAt}` |
 | POST `/factors/passkeys/enrollment/complete` | session | as above | `{signInAgainForMfa}`, with the login grant when raised |
+| PATCH `/factors/{factorId}` (0.34.0) | session | none | 204; renames the factor, 1 to 80 characters |
 | DELETE `/factors/{factorId}` | session | `AcceptTasselliStepUp()` | 204 |
 | POST `/factors/recovery-codes` | session | `AllowRestrictedSession(RepairKinds)`, `AcceptTasselliStepUp()` | `{codes}` |
 | POST `/step-up/totp` | session | `AllowRestrictedSession(SetupKinds)` | `{challengeId, expiresAt}` |
@@ -283,7 +284,7 @@ same check for code that holds a `SessionIdentity`.
 | POST `/passkey-login/{browser,native}/begin` | anonymous | session client, method, limit | `{challengeId, publicKey, expiresAt}` |
 | POST `/passkey-login/{browser,native}/complete` | anonymous | as above | as `/auth/session/{profile}/login` |
 
-Request bodies are JSON: `{name}` for TOTP enrollment, `{challengeId, code}`
+Request bodies are JSON: `{name}` for TOTP enrollment and a factor rename, `{challengeId, code}`
 for TOTP completion, `{challengeId, credential, name}` and
 `{challengeId, credential}` for passkeys, with `credential` the WebAuthn
 response object, `{password}` for password reauthentication, `{returnPath}`

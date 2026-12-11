@@ -2123,6 +2123,7 @@ public sealed partial class SessionHttpTests
                     "DELETE /auth/identity/factors/{factorId}",
                     "GET /auth/identity/factors",
                     "GET /auth/identity/state",
+                    "PATCH /auth/identity/factors/{factorId}",
                     "POST /auth/identity/factors/passkeys/enrollment",
                     "POST /auth/identity/factors/passkeys/enrollment/complete",
                     "POST /auth/identity/factors/recovery-codes",
@@ -2560,6 +2561,11 @@ public sealed partial class SessionHttpTests
             "x-tasselli-step-up",
             Header(browser, "Access-Control-Allow-Headers"),
             StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains(
+            "PATCH",
+            Header(browser, "Access-Control-Allow-Methods"),
+            StringComparison.Ordinal
         );
         Assert.Contains("Origin", Header(browser, "Vary"));
 

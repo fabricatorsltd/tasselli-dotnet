@@ -250,6 +250,38 @@ public sealed partial class SessionHttpTests
         );
 
         Assert.False(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
+
+        // Renamed over HTTP by the same session, without a proof.
+        JsonElement listed = (
+            await ValueAsync(await caller.SendAsync(Identity + "/factors"))
+        )
+            .EnumerateArray()
+            .Single();
+        Assert.Equal(
+            JsonValueKind.Null,
+            listed.GetProperty("lastUsedAt").ValueKind
+        );
+        string path = Identity + "/factors/" + listed.GetProperty("id");
+        using HttpResponseMessage renamed = await caller.PatchAsync(
+            path,
+            new { name = "Tablet" }
+        );
+        Assert.Equal(HttpStatusCode.NoContent, renamed.StatusCode);
+        Assert.Equal(
+            "Authentication.InvalidInput",
+            await EnvelopeAsync(
+                await caller.PatchAsync(path, new { name = "" }),
+                HttpStatusCode.BadRequest
+            )
+        );
+        Assert.Equal(
+            "Tablet",
+            (await ValueAsync(await caller.SendAsync(Identity + "/factors")))
+                .EnumerateArray()
+                .Single()
+                .GetProperty("name")
+                .GetString()
+        );
     }
 
     // The enrollment is committed before the raise: a raise that fails

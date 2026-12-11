@@ -132,7 +132,12 @@ public sealed record PasskeyCredential(
     bool IsBackedUp,
     string AttestationObject,
     string ClientDataJson
-);
+)
+{
+    /// <summary>When this factor last completed a sign-in or a step-up; null when never, or not since 0.34.0.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public DateTimeOffset? LastUsedAt { get; init; }
+}
 
 public sealed record TotpCredential(
     string Id,
@@ -142,6 +147,10 @@ public sealed record TotpCredential(
     DateTimeOffset CreatedAt
 )
 {
+    /// <summary>When this factor last completed a sign-in or a step-up; null when never, or not since 0.34.0.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public DateTimeOffset? LastUsedAt { get; init; }
+
     public override string ToString() => "[TOTP credential]";
 }
 
@@ -349,7 +358,11 @@ public sealed record AuthenticationFactor(
     string Name,
     StrongAuthenticationMethods Method,
     DateTimeOffset CreatedAt
-);
+)
+{
+    /// <summary>When this factor last completed a sign-in or a step-up; null when never, or not since 0.34.0.</summary>
+    public DateTimeOffset? LastUsedAt { get; init; }
+}
 
 /// <summary>Non-secret factor state for directory views, read from summary columns rather than the protected account payload.</summary>
 public sealed record AuthenticationFactorSummary(

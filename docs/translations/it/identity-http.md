@@ -291,11 +291,12 @@ valori predefiniti di `RepairKinds` e `SetupKinds` sono in
 | POST `/reauthentication/external/{providerId}/begin` | sessione, solo con `AddTasselliIdentityOidcReauthentication` (0.33.0) | `AllowRestrictedSession(RepairKinds)` | `{authorizationUrl}` (browser) o `{challengeId, nonce, expiresAt}` (nativa) |
 | POST `/reauthentication/external/complete` | sessione browser, come sopra | come sopra | `{proof, assurance, expiresAt}` |
 | POST `/reauthentication/external/{providerId}/native/complete` | sessione nativa, come sopra, con i delegati nativi | come sopra | `{proof, assurance, expiresAt}` |
-| GET `/factors` | sessione | `AllowRestrictedSession(RepairKinds)` | `[{id, name, method, createdAt}]` |
+| GET `/factors` | sessione | `AllowRestrictedSession(RepairKinds)` | `[{id, name, method, createdAt, lastUsedAt}]`, con `lastUsedAt` (0.34.0) null finché il fattore non completa un accesso o una verifica rafforzata |
 | POST `/factors/totp/enrollment` | sessione | come sopra, `AcceptTasselliStepUp()` | `{challengeId, sharedSecret, provisioningUri, expiresAt}` |
 | POST `/factors/totp/enrollment/complete` | sessione | come sopra | `{signInAgainForMfa}`, con il grant del login se innalzata |
 | POST `/factors/passkeys/enrollment` | sessione | come sopra | `{challengeId, publicKey, expiresAt}` |
 | POST `/factors/passkeys/enrollment/complete` | sessione | come sopra | `{signInAgainForMfa}`, con il grant del login se innalzata |
+| PATCH `/factors/{factorId}` (0.34.0) | sessione | nessuno | 204; rinomina il fattore, da 1 a 80 caratteri |
 | DELETE `/factors/{factorId}` | sessione | `AcceptTasselliStepUp()` | 204 |
 | POST `/factors/recovery-codes` | sessione | `AllowRestrictedSession(RepairKinds)`, `AcceptTasselliStepUp()` | `{codes}` |
 | POST `/step-up/totp` | sessione | `AllowRestrictedSession(SetupKinds)` | `{challengeId, expiresAt}` |

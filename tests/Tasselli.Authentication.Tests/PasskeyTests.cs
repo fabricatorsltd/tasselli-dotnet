@@ -2,11 +2,13 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -805,6 +807,186 @@ public sealed partial class PasskeyTests
             );
 
         Assert.Equal("Authentication.PrimaryRequired", error.Code);
+    }
+
+    [Fact]
+    public async Task AFactorIsRenamedWithoutAStepUpAndWithoutEndingAnything()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Totp
+                | StrongAuthenticationMethods.Passkey
+                | StrongAuthenticationMethods.Recovery,
+            Verifier(fixture, services)
+        );
+        using var device = new SoftwareAuthenticator();
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+        await service.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            device.Register(registration.PublicKeyJson),
+            "Phone"
+        );
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            Assurance = AuthenticationAssurance.MultiFactor,
+        };
+        await fixture.EnrollTotpAsync();
+        // An old password session: every other factor change asks for more.
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            Assurance = AuthenticationAssurance.Primary,
+            AuthenticatedAt = fixture.Clock.GetUtcNow().AddDays(-1),
+        };
+        AuthenticationAccount before = (
+            await fixture.Store.ReadAsync(fixture.Subject, default)
+        )!;
+        string passkey = before.Passkeys.Single().Id;
+        string totp = before.Totp!.Id;
+
+        await service.RenameFactorAsync(passkey, new string('x', 80));
+        await service.RenameFactorAsync(totp, "Tablet app");
+
+        AuthenticationAccount after = (
+            await fixture.Store.ReadAsync(fixture.Subject, default)
+        )!;
+        Assert.Equal(new string('x', 80), after.Passkeys.Single().Name);
+        Assert.Equal("Tablet app", after.Totp!.Name);
+        Assert.Equal(before.Version + 2, after.Version);
+        Assert.Equal(before.SecurityVersion, after.SecurityVersion);
+        Assert.Equal(before.SessionVersion, after.SessionVersion);
+        Assert.Equal(before.CredentialVersion, after.CredentialVersion);
+        Assert.Equal(2, await RenamesAsync());
+
+        // The same name again writes nothing.
+        await service.RenameFactorAsync(totp, "Tablet app");
+        Assert.Equal(2, await RenamesAsync());
+
+        foreach (
+            (string id, string name, string code) in new[]
+            {
+                (passkey, "", "Authentication.InvalidInput"),
+                (passkey, new string('x', 81), "Authentication.InvalidInput"),
+                ("", "Phone", "Authentication.InvalidInput"),
+                ("unknown", "Phone", "Authentication.FactorUnavailable"),
+            }
+        )
+        {
+            StrongAuthenticationException error =
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    service.RenameFactorAsync(id, name)
+                );
+            Assert.Equal(code, error.Code);
+        }
+
+        async Task<int> RenamesAsync()
+        {
+            await using StrongAuthenticationTests.AuthenticationContext context =
+                fixture.Factory.CreateDbContext();
+            return await context
+                .Set<AuthenticationAuditRecord>()
+                .CountAsync(row =>
+                    row.EventCode == "Authentication.FactorRenamed"
+                );
+        }
+    }
+
+    [Fact]
+    public async Task AFactorReportsItsLastUseOnlyOnceUsedAndKeepsItsNewName()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Totp
+                | StrongAuthenticationMethods.Passkey
+                | StrongAuthenticationMethods.Recovery,
+            Verifier(fixture, services)
+        );
+        using var device = new SoftwareAuthenticator();
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+        await service.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            device.Register(registration.PublicKeyJson),
+            "Phone"
+        );
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            Assurance = AuthenticationAssurance.MultiFactor,
+        };
+        TotpEnrollment enrollment = await fixture.EnrollTotpAsync();
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            SecurityVersion = (
+                await fixture.Store.ReadAsync(fixture.Subject, default)
+            )!.SecurityVersion,
+        };
+        Assert.All(await service.ListFactorsAsync(), factor =>
+            Assert.Null(factor.LastUsedAt)
+        );
+
+        fixture.Clock.Advance();
+        AuthenticationOptions stepUp = await service.BeginVerificationAsync(
+            StrongAuthenticationMethods.Passkey
+        );
+        string passkey = (await service.ListFactorsAsync())
+            .Single(factor =>
+                factor.Method == StrongAuthenticationMethods.Passkey
+            )
+            .Id;
+        await service.RenameFactorAsync(passkey, "Work phone");
+        await service.CompletePasskeyStepUpAsync(
+            stepUp.ChallengeId,
+            device.Assert(stepUp.PublicKeyJson)
+        );
+        DateTimeOffset passkeyUse = fixture.Clock.GetUtcNow();
+
+        AuthenticationFactor[] factors = [.. await service.ListFactorsAsync()];
+        Assert.Equal(("Work phone", passkeyUse), Use(Passkey()));
+        Assert.Null(
+            factors
+                .Single(factor =>
+                    factor.Method == StrongAuthenticationMethods.Totp
+                )
+                .LastUsedAt
+        );
+
+        fixture.Clock.Advance();
+        AuthenticationOptions challenge = await service.BeginVerificationAsync(
+            StrongAuthenticationMethods.Totp
+        );
+        await service.CompleteVerificationAsync(
+            challenge.ChallengeId,
+            fixture.Code(enrollment.SharedSecret)
+        );
+
+        factors = [.. await service.ListFactorsAsync()];
+        Assert.Equal(passkeyUse, Passkey().LastUsedAt);
+        Assert.Equal(
+            fixture.Clock.GetUtcNow(),
+            factors
+                .Single(factor =>
+                    factor.Method == StrongAuthenticationMethods.Totp
+                )
+                .LastUsedAt
+        );
+
+        AuthenticationFactor Passkey() =>
+            factors.Single(factor =>
+                factor.Method == StrongAuthenticationMethods.Passkey
+            );
+
+        static (string, DateTimeOffset?) Use(AuthenticationFactor factor) =>
+            (factor.Name, factor.LastUsedAt);
     }
 
     [Fact]

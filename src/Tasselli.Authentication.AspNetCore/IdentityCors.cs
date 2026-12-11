@@ -18,7 +18,13 @@ internal sealed class IdentityCorsPolicyProvider(
     IOptions<TasselliAssuranceOptions> assurance
 ) : ICorsPolicyProvider
 {
-    private static readonly string[] Methods = ["GET", "POST", "DELETE"];
+    private static readonly string[] Methods =
+    [
+        "GET",
+        "POST",
+        "PATCH",
+        "DELETE",
+    ];
 
     public Task<CorsPolicy?> GetPolicyAsync(
         HttpContext context,

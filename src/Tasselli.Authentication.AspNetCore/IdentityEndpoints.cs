@@ -490,6 +490,7 @@ public static partial class IdentityEndpoints
                                 factor.Name,
                                 method = Name(factor.Method),
                                 factor.CreatedAt,
+                                factor.LastUsedAt,
                             })
                         )
                 )
@@ -634,6 +635,24 @@ public static partial class IdentityEndpoints
             .RefuseImpersonation(ImpersonationActions.FactorManagement)
             .AllowRestrictedSessionKinds(routes.RepairKinds)
             .AcceptTasselliStepUp();
+        group
+            .MapPatch(
+                "/factors/{factorId}",
+                (HttpContext http, string factorId) =>
+                    SessionAsync(http, async (service, _) =>
+                    {
+                        NameInput input =
+                            await SessionEndpoints.ReadAsync<NameInput>(http);
+                        await service.RenameFactorAsync(
+                            factorId,
+                            input.Name,
+                            http.RequestAborted
+                        );
+                        return Results.NoContent();
+                    })
+            )
+            .RequireAuthorization(SessionScheme)
+            .RefuseImpersonation(ImpersonationActions.FactorManagement);
         group
             .MapDelete(
                 "/factors/{factorId}",

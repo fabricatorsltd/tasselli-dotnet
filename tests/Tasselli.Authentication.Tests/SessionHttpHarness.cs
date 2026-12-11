@@ -1278,6 +1278,17 @@ public sealed partial class SessionHttpTests
                     headers: headers
                 );
 
+        public Task<HttpResponseMessage> PatchAsync(string path, object body) =>
+            _browser is not null
+                ? _browser.SendAsync(path, body, method: HttpMethod.Patch)
+                : _host.SendAsync(
+                    path,
+                    body,
+                    _binding,
+                    _access,
+                    method: HttpMethod.Patch
+                );
+
         public Task<HttpResponseMessage> DeleteAsync(
             string path,
             params (string Name, string Value)[] headers

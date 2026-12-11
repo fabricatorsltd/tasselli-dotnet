@@ -454,6 +454,15 @@ public sealed partial class SessionHttpTests
                 await caller.DeleteAsync(Identity + "/factors/any")
             )
         );
+        Assert.Equal(
+            (HttpStatusCode.Conflict, ImpersonationActions.FactorManagement),
+            await RefusalAsync(
+                await caller.PatchAsync(
+                    Identity + "/factors/any",
+                    new { name = "Phone" }
+                )
+            )
+        );
         // The flat /auth/session shape.
         foreach (
             string route in new[]
