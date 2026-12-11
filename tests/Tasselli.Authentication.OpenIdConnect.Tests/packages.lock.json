@@ -305,7 +305,7 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.33.2, )"
+          "Tasselli.Kernel": "[0.33.3, )"
         }
       },
       "tasselli.authentication.openidconnect": {
@@ -313,7 +313,7 @@
         "dependencies": {
           "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[10.0.15, )",
           "Microsoft.IdentityModel.Validators": "[8.19.2, )",
-          "Tasselli.Application": "[0.33.2, )"
+          "Tasselli.Application": "[0.33.3, )"
         }
       },
       "tasselli.kernel": {

@@ -164,20 +164,34 @@ public sealed partial class PasskeyTests
             string challenge,
             string? failure,
             string origin
-        ) =>
-            JsonSerializer.SerializeToUtf8Bytes(
-                new
-                {
-                    type,
-                    challenge = failure == "challenge"
+        )
+        {
+            Dictionary<string, object> data = new()
+            {
+                ["type"] = type,
+                ["challenge"] =
+                    failure == "challenge"
                         ? WebEncoders.Base64UrlEncode(new byte[32])
                         : challenge,
-                    origin = failure == "origin"
-                        ? "https://other.example.test"
-                        : origin,
-                    crossOrigin = failure == "crossOrigin",
-                }
-            );
+                ["origin"] =
+                    failure == "origin" ? "https://other.example.test" : origin,
+            };
+            // Android signs for an app with the package name and without
+            // crossOrigin; a browser sends crossOrigin.
+            if (origin.StartsWith("android:", StringComparison.Ordinal))
+            {
+                data["androidPackageName"] = "com.example.android";
+            }
+            else
+            {
+                data["crossOrigin"] = false;
+            }
+            if (failure == "crossOrigin")
+            {
+                data["crossOrigin"] = true;
+            }
+            return JsonSerializer.SerializeToUtf8Bytes(data);
+        }
 
         private static byte[] AuthenticatorData(
             string? failure,
