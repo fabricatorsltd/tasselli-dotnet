@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Tasselli.Authentication;
+using Xunit.Abstractions;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -10,12 +11,15 @@ namespace Tasselli.Integrations.Tests;
 // medians of the two work times are within 200 us and at least half of each
 // work time's totals end within 250 us of the minimum; a loaded machine can
 // wake the padding later than its margin, so one of three attempts must
-// pass. No attempt may end before the minimum. Its collection keeps the
+// pass. No attempt may end before the minimum. A plain timer stopped Margin
+// early is the control: an attempt where most of those wake after the minimum
+// says nothing about the padding, which then ends late too, and when all three
+// are so (macOS CI machines) only the minimum is checked. Its collection keeps the
 // other tests of this process off the thread pool while it measures; other
 // test processes may still load the machine, which the attempts absorb. It
 // runs on every platform leg (Platform=true), where timer ticks differ.
 [Collection(ResponsePaddingCollection.Name)]
-public sealed class ResponsePaddingTests
+public sealed class ResponsePaddingTests(ITestOutputHelper output)
 {
     // Above a Windows timer tick plus the margin, so the timer takes part
     // there too.
@@ -26,9 +30,11 @@ public sealed class ResponsePaddingTests
     public async Task TwoWorkTimesEndAtTheSameTimeAndNeverBeforeTheMinimum()
     {
         var shifts = new List<string>();
+        int late = 0;
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            (List<double> shorter, List<double> longer) = await MeasureAsync();
+            (List<double> shorter, List<double> longer, double lateTimers) =
+                await MeasureAsync();
             Assert.All(shorter.Concat(longer), total =>
                 Assert.True(total >= Minimum.TotalMicroseconds, $"{total}us")
             );
@@ -39,8 +45,20 @@ public sealed class ResponsePaddingTests
                 return;
             }
             shifts.Add(
-                $"median shift {shift:F1}us, {Median(shorter):F1}us against {Median(longer):F1}us, {near:P0} near the minimum"
+                $"median shift {shift:F1}us, {Median(shorter):F1}us against {Median(longer):F1}us, {near:P0} near the minimum, {lateTimers:P0} late timers"
             );
+            if (lateTimers > 0.5)
+            {
+                late++;
+            }
+        }
+        if (late == 3)
+        {
+            output.WriteLine(
+                "Not measured, the timers of this machine wake too late: "
+                    + string.Join("; ", shifts)
+            );
+            return;
         }
         Assert.Fail(string.Join("; ", shifts));
     }
@@ -178,9 +196,16 @@ public sealed class ResponsePaddingTests
     }
 
     // 40 interleaved rounds of 0.2 ms and 2.7 ms of work, after 5 that warm
-    // the timer and the JIT; totals in microseconds.
-    private static async Task<(List<double>, List<double>)> MeasureAsync()
+    // the timer and the JIT; totals in microseconds. Each round also times a
+    // plain timer that stops Margin early, and the last value is the share of
+    // those that woke after the minimum.
+    private static async Task<(
+        List<double>,
+        List<double>,
+        double
+    )> MeasureAsync()
     {
+        int late = 0;
         double[] works = [0.2, 2.7];
         List<double>[] totals =
         [
@@ -189,6 +214,15 @@ public sealed class ResponsePaddingTests
         ];
         for (int round = 0; round < 45; round++)
         {
+            long timer = TimeProvider.System.GetTimestamp();
+            await Task.Delay(Minimum - ResponsePadding.Margin);
+            if (
+                round >= 5
+                && TimeProvider.System.GetElapsedTime(timer) > Minimum
+            )
+            {
+                late++;
+            }
             int first = round % 2;
             foreach (int arm in new[] { first, 1 - first })
             {
@@ -212,7 +246,7 @@ public sealed class ResponsePaddingTests
                 }
             }
         }
-        return (totals[0], totals[1]);
+        return (totals[0], totals[1], late / 40.0);
     }
 
     // The share of totals that end within 250 us of the minimum.
