@@ -119,6 +119,7 @@ esse nega con 403 `Authentication.AccessDenied`:
 | `ContinuationLifetime` | null (5 minuti) | Da 30 secondi a 15 minuti quando impostato; il valore effettivo è al massimo `StepUpMaximumAge` (0.26.0) |
 | `SecondFactorPairLimit` | 5 ogni 15 minuti | Tentativi del secondo fattore per soggetto e rete, chiave `mfa.login.pair` |
 | `SecondFactorSubjectLimits` | 10 ogni 15 minuti e 50 al giorno | Per soggetto da qualsiasi rete, chiave `mfa.login.subject`; da 1 a 4 finestre |
+| `FactorRenameLimit` | 20 all'ora | Rinomine di fattori per soggetto, chiave `factor.rename.subject`; conta ogni richiesta ammessa, compresi un nome non valido o un fattore sconosciuto; senza un `IAuthenticationAttemptLimiter` la route non viene mappata (0.34.0) |
 | `EmailLink` | vedi [link via email](doc:identity-http#sign-in-by-email-link) | Link di login via email |
 | `Impersonation` | disabilitata | Consulta [impersonificazione](doc:strong-authentication#impersonate-a-user-as-staff) |
 
@@ -296,7 +297,7 @@ valori predefiniti di `RepairKinds` e `SetupKinds` sono in
 | POST `/factors/totp/enrollment/complete` | sessione | come sopra | `{signInAgainForMfa}`, con il grant del login se innalzata |
 | POST `/factors/passkeys/enrollment` | sessione | come sopra | `{challengeId, publicKey, expiresAt}` |
 | POST `/factors/passkeys/enrollment/complete` | sessione | come sopra | `{signInAgainForMfa}`, con il grant del login se innalzata |
-| PATCH `/factors/{factorId}` (0.34.0) | sessione | nessuno | 204; rinomina il fattore, da 1 a 80 caratteri |
+| PATCH `/factors/{factorId}` (0.34.0) | sessione, solo con un `IAuthenticationAttemptLimiter` | nessuno | 204; rinomina il fattore, da 1 a 80 caratteri; 429 `Authentication.AttemptsExceeded` oltre `FactorRenameLimit` |
 | DELETE `/factors/{factorId}` | sessione | `AcceptTasselliStepUp()` | 204 |
 | POST `/factors/recovery-codes` | sessione | `AllowRestrictedSession(RepairKinds)`, `AcceptTasselliStepUp()` | `{codes}` |
 | POST `/step-up/totp` | sessione | `AllowRestrictedSession(SetupKinds)` | `{challengeId, expiresAt}` |

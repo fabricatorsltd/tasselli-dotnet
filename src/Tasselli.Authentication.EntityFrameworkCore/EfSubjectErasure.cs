@@ -837,6 +837,7 @@ internal static class ActionLimitDigest
             identity.SecondFactorSubjectLimits
         );
         Add("email-link.account", accountKey, identity.EmailLink.AccountLimits);
+        Add("factor.rename.subject", accountKey, [identity.FactorRenameLimit]);
         Add(
             "email-confirmation.account",
             accountKey,

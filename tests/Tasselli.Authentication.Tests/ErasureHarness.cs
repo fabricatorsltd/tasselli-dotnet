@@ -631,6 +631,12 @@ internal sealed class ErasureHarness : IAsyncDisposable
                     key
                 )
             ),
+            ActionLimitDigest.KeyHash(
+                secret,
+                "factor.rename.subject",
+                identity.FactorRenameLimit.Window.Ticks,
+                key
+            ),
             .. identity.EmailLink.AccountLimits.Select(l =>
                 ActionLimitDigest.KeyHash(
                     secret,

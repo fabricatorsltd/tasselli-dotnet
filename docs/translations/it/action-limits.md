@@ -140,7 +140,8 @@ limiti delle email per account (10 all'ora e 30 al giorno per impostazione
 predefinita). La versione 0.33.0 aggiunge `external.reauth` ed
 `external.network` per l'avvio della
 [riautenticazione tramite provider](doc:identity-http#reauthenticate-through-an-external-provider),
-con i limiti della riautenticazione con password.
+con i limiti della riautenticazione con password. La versione 0.34.0 aggiunge
+`factor.rename.subject`, le rinomine di fattori per soggetto via HTTP.
 
 ## Provider supportati
 

@@ -132,7 +132,8 @@ through `ReleaseAsync`) and `email-link.pair`, `email-link.login` and
 limits (10 per hour and 30 per day by default). Version 0.33.0 adds
 `external.reauth` and `external.network` for the begin of
 [provider reauthentication](doc:identity-http#reauthenticate-through-an-external-provider),
-with the limits of password reauthentication.
+with the limits of password reauthentication. Version 0.34.0 adds
+`factor.rename.subject`, the factor renames per subject over HTTP.
 
 ## Supported providers
 

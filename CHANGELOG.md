@@ -7,7 +7,12 @@
   without a step-up, because the name grants nothing; an impersonation is
   refused, and the route also refuses a restricted session. It writes the audit code
   `Authentication.FactorRenamed`, ends no session and notifies nobody. The
-  identity CORS policy now allows `PATCH`.
+  identity CORS policy now allows `PATCH`. The route is mapped only with an
+  `IAuthenticationAttemptLimiter` and allows `TasselliIdentityOptions.FactorRenameLimit`
+  renames per subject, 20 an hour by default, then answers 429
+  `Authentication.AttemptsExceeded`; without a limiter its `PATCH` answers 405.
+  `RenameFactorAsync` takes no limit: a host that calls it from its own
+  endpoint limits it itself. Subject erasure deletes the new limit rows.
 - `GET /factors` and `AuthenticationFactor` report `lastUsedAt`: when a passkey
   or the authenticator app last completed a sign-in or a step-up, null until it
   does after the upgrade. No schema change. While nodes of the previous version

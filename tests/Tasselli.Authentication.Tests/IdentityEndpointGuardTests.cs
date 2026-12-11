@@ -201,6 +201,90 @@ public sealed partial class SessionHttpTests
         );
     }
 
+    [Fact]
+    public async Task FactorRenamesAreLimitedPerSubject()
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync(
+            services: services =>
+            {
+                services.AddSingleton<IAuthenticationFactsSource>(
+                    new IdentityFactsSource()
+                );
+                services.Configure<StrongAuthenticationOptions>(options =>
+                    options.Methods |= StrongAuthenticationMethods.Totp
+                );
+                services.AddSingleton<IPasswordHasher>(new PlainHasher());
+                services.AddSingleton<IAuthenticationAttemptLimiter>(
+                    new MemoryLimiter()
+                );
+                services.AddSingleton<IPasswordCredentialStore>(
+                    new MemoryPasswords()
+                );
+                services.AddTasselliIdentity(options =>
+                    options.FactorRenameLimit = new(TimeSpan.FromHours(1), 2)
+                );
+            },
+            map: app => app.MapTasselliIdentity()
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        JsonElement totp = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment",
+                new { name = "Phone" }
+            )
+        );
+        await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment/complete",
+                new
+                {
+                    challengeId = totp.GetProperty("challengeId").GetString(),
+                    code = Tasselli.Authentication.Totp.Compute(
+                        totp.GetProperty("sharedSecret").GetString()!,
+                        host.State.Base.Clock.GetUtcNow().ToUnixTimeSeconds()
+                            / 30
+                    ),
+                }
+            )
+        );
+        string path =
+            Identity
+            + "/factors/"
+            + (await ValueAsync(await caller.SendAsync(Identity + "/factors")))
+                .EnumerateArray()
+                .Single()
+                .GetProperty("id")
+                .GetString();
+
+        foreach (string name in new[] { "Tablet", "Phone" })
+        {
+            using HttpResponseMessage renamed = await caller.PatchAsync(
+                path,
+                new { name }
+            );
+            Assert.Equal(HttpStatusCode.NoContent, renamed.StatusCode);
+        }
+        using HttpResponseMessage limited = await caller.PatchAsync(
+            path,
+            new { name = "Watch" }
+        );
+
+        Assert.NotNull(limited.Headers.RetryAfter);
+        Assert.Equal(
+            "Authentication.AttemptsExceeded",
+            await EnvelopeAsync(limited, HttpStatusCode.TooManyRequests)
+        );
+        Assert.Equal(
+            "Phone",
+            (await ValueAsync(await caller.SendAsync(Identity + "/factors")))
+                .EnumerateArray()
+                .Single()
+                .GetProperty("name")
+                .GetString()
+        );
+    }
+
     // With the host's own authority and principal source, the identity
     // facts are first read after the enrollment: a subject they do not admit
     // is not told to sign in again for MFA.

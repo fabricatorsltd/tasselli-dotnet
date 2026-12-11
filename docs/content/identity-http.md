@@ -112,6 +112,7 @@ denies with 403 `Authentication.AccessDenied`:
 | `ContinuationLifetime` | null (5 minutes) | 30 seconds to 15 minutes when set; effective value at most `StepUpMaximumAge` (0.26.0) |
 | `SecondFactorPairLimit` | 5 per 15 minutes | Second-factor attempts per subject and network, key `mfa.login.pair` |
 | `SecondFactorSubjectLimits` | 10 per 15 minutes and 50 per day | Per subject from any network, key `mfa.login.subject`; 1 to 4 windows |
+| `FactorRenameLimit` | 20 per hour | Factor renames per subject, key `factor.rename.subject`; every admitted request counts, an invalid name or unknown factor included; without an `IAuthenticationAttemptLimiter` the route is not mapped (0.34.0) |
 | `EmailLink` | see [email link](doc:identity-http#sign-in-by-email-link) | Email login links |
 | `Impersonation` | disabled | See [impersonation](doc:strong-authentication#impersonate-a-user-as-staff) |
 
@@ -274,7 +275,7 @@ same check for code that holds a `SessionIdentity`.
 | POST `/factors/totp/enrollment/complete` | session | as above | `{signInAgainForMfa}`, with the login grant when raised |
 | POST `/factors/passkeys/enrollment` | session | as above | `{challengeId, publicKey, expiresAt}` |
 | POST `/factors/passkeys/enrollment/complete` | session | as above | `{signInAgainForMfa}`, with the login grant when raised |
-| PATCH `/factors/{factorId}` (0.34.0) | session | none | 204; renames the factor, 1 to 80 characters |
+| PATCH `/factors/{factorId}` (0.34.0) | session, only with an `IAuthenticationAttemptLimiter` | none | 204; renames the factor, 1 to 80 characters; 429 `Authentication.AttemptsExceeded` past `FactorRenameLimit` |
 | DELETE `/factors/{factorId}` | session | `AcceptTasselliStepUp()` | 204 |
 | POST `/factors/recovery-codes` | session | `AllowRestrictedSession(RepairKinds)`, `AcceptTasselliStepUp()` | `{codes}` |
 | POST `/step-up/totp` | session | `AllowRestrictedSession(SetupKinds)` | `{challengeId, expiresAt}` |

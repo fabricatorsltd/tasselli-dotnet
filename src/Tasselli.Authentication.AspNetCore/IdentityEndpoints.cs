@@ -77,7 +77,8 @@ public static partial class IdentityEndpoints
     /// AddInteractiveSessions and AddTasselliSessionHttp; passwords also
     /// need the AddTasselliPasswords services, and start fails without an
     /// IPasswordCredentialStore or IAuthenticationAttemptLimiter. Passkey
-    /// login needs an IAuthenticationAttemptLimiter. Also registers
+    /// login needs an IAuthenticationAttemptLimiter; without one the factor
+    /// rename route is not mapped and its PATCH answers 405. Also registers
     /// LoginNetworkKeys.
     /// </summary>
     public static IServiceCollection AddTasselliIdentity(
@@ -635,24 +636,36 @@ public static partial class IdentityEndpoints
             .RefuseImpersonation(ImpersonationActions.FactorManagement)
             .AllowRestrictedSessionKinds(routes.RepairKinds)
             .AcceptTasselliStepUp();
-        group
-            .MapPatch(
-                "/factors/{factorId}",
-                (HttpContext http, string factorId) =>
-                    SessionAsync(http, async (service, _) =>
-                    {
-                        NameInput input =
-                            await SessionEndpoints.ReadAsync<NameInput>(http);
-                        await service.RenameFactorAsync(
-                            factorId,
-                            input.Name,
-                            http.RequestAborted
-                        );
-                        return Results.NoContent();
-                    })
-            )
-            .RequireAuthorization(SessionScheme)
-            .RefuseImpersonation(ImpersonationActions.FactorManagement);
+        // A rename needs no step-up, so a limit per subject keeps a stolen
+        // session from writing the account and its audit trail in a loop.
+        if (
+            ((IEndpointRouteBuilder)group)
+                .ServiceProvider.GetRequiredService<IServiceProviderIsService>()
+                .IsService(typeof(IAuthenticationAttemptLimiter))
+        )
+        {
+            group
+                .MapPatch(
+                    "/factors/{factorId}",
+                    (HttpContext http, string factorId) =>
+                        SessionAsync(http, async (service, feature) =>
+                        {
+                            NameInput input =
+                                await SessionEndpoints.ReadAsync<NameInput>(
+                                    http
+                                );
+                            await RenameAdmittedAsync(http, feature);
+                            await service.RenameFactorAsync(
+                                factorId,
+                                input.Name,
+                                http.RequestAborted
+                            );
+                            return Results.NoContent();
+                        })
+                )
+                .RequireAuthorization(SessionScheme)
+                .RefuseImpersonation(ImpersonationActions.FactorManagement);
+        }
         group
             .MapDelete(
                 "/factors/{factorId}",
@@ -974,6 +987,44 @@ public static partial class IdentityEndpoints
             };
         }
         return client;
+    }
+
+    private static async Task RenameAdmittedAsync(
+        HttpContext http,
+        SessionHttpIdentityFeature feature
+    )
+    {
+        IServiceProvider services = http.RequestServices;
+        AttemptLimit limit = services
+            .GetRequiredService<IOptions<TasselliIdentityOptions>>()
+            .Value.FactorRenameLimit;
+        Result admitted = await services
+            .GetRequiredService<IAuthenticationAttemptLimiter>()
+            .TryAcquireAsync(
+                [
+                    new(
+                        "factor.rename.subject",
+                        AuthenticationRules.SubjectKey(
+                            feature.Identity.Session.Authentication.Subject
+                        ),
+                        limit.Window,
+                        limit.Max
+                    ),
+                ],
+                services.GetRequiredService<TimeProvider>().GetUtcNow(),
+                http.RequestAborted
+            );
+        if (admitted.IsFailure)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.AttemptsExceeded"
+            )
+            {
+                RetryAfterSeconds = admitted.Error is RetryAfterError retry
+                    ? retry.RetryAfterSeconds
+                    : 1,
+            };
+        }
     }
 
     private static bool PasskeyLoginEnabled(IServiceProvider services) =>

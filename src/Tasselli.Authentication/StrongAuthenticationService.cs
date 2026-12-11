@@ -603,7 +603,9 @@ public sealed partial class StrongAuthenticationService(
     /// Gives a factor of the current subject another display name, 1 to 80
     /// characters. A valid session is enough, without a step-up: the name
     /// grants nothing. It moves no version and ends no session; an
-    /// impersonation is refused.
+    /// impersonation is refused. Only the HTTP route applies
+    /// FactorRenameLimit: a host that calls it from its own endpoint limits
+    /// it itself.
     /// </summary>
     public async Task RenameFactorAsync(
         string factorId,

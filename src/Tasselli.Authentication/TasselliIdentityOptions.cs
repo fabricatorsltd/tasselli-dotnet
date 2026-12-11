@@ -189,6 +189,10 @@ public sealed class TasselliIdentityOptions
     public ImmutableArray<AttemptLimit> SecondFactorSubjectLimits { get; set; } =
     [new(TimeSpan.FromMinutes(15), 10), new(TimeSpan.FromDays(1), 50)];
 
+    /// <summary>Factor renames per subject over HTTP (key factor.rename.subject): each admitted request counts, an invalid name or unknown factor included; the route is mapped only with an IAuthenticationAttemptLimiter.</summary>
+    public AttemptLimit FactorRenameLimit { get; set; } =
+        new(TimeSpan.FromHours(1), 20);
+
     /// <summary>Lifetime of the registration handle an OIDC login answers when no account is linked, 1 to 30 minutes; never later than StepUpMaximumAge after the provider login.</summary>
     public TimeSpan OidcRegistrationLifetime { get; set; } =
         TimeSpan.FromMinutes(10);
@@ -267,6 +271,7 @@ public sealed class TasselliIdentityOptions
         && OidcRegistrationLifetime <= TimeSpan.FromMinutes(30)
         && PasswordCredentialOptions.ValidLimit(SecondFactorPairLimit)
         && PasswordCredentialOptions.ValidLimits(SecondFactorSubjectLimits)
+        && PasswordCredentialOptions.ValidLimit(FactorRenameLimit)
         && EmailLink is not null
         && EmailLink.IsValid()
         && Impersonation is not null

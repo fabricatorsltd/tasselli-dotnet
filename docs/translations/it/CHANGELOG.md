@@ -8,7 +8,13 @@
   un'impersonificazione viene rifiutata, e la route rifiuta anche una sessione
   limitata. Scrive il
   codice di audit `Authentication.FactorRenamed`, non chiude sessioni e non
-  avvisa nessuno. La policy CORS di identità ora consente `PATCH`.
+  avvisa nessuno. La policy CORS di identità ora consente `PATCH`. La route viene mappata solo con un
+  `IAuthenticationAttemptLimiter` e consente `TasselliIdentityOptions.FactorRenameLimit`
+  rinomine per soggetto, 20 all'ora per impostazione predefinita, poi risponde 429
+  `Authentication.AttemptsExceeded`; senza un limitatore il suo `PATCH` risponde 405.
+  `RenameFactorAsync` non ha limiti: un host che lo chiama da un proprio
+  endpoint lo limita da sé. La cancellazione del soggetto elimina le nuove righe
+  del limite.
 - `GET /factors` e `AuthenticationFactor` riportano `lastUsedAt`: quando una
   passkey o l'app di autenticazione ha completato l'ultima volta un accesso o
   una verifica rafforzata, null finché non lo fa dopo l'aggiornamento. Nessuna
