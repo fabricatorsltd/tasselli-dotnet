@@ -990,6 +990,37 @@ mostrato alla registrazione. Null, il valore predefinito, mantiene l'RP ID come
 oggi; un valore che viola le stesse regole fa fallire la validazione delle
 opzioni all'avvio.
 
+### Accetta le passkey dalla WebView di un'app Android
+
+Un'app Android che mostra il sito in una WebView con
+`WEB_AUTHENTICATION_SUPPORT_FOR_APP` chiede le passkey come app: i dati del
+client contengono allora `android:apk-key-hash:<hash>` invece dell'origine HTTPS
+e Tasselli li rifiuta. `NativePasskeyOptions.BrowserAndroidOrigins` elenca le
+origini delle app che anche le sessioni browser, BFF compreso, accettano:
+
+```csharp
+options.BrowserAndroidOrigins =
+[
+    "android:apk-key-hash:ERERERERERERERERERERERERERERERERERERERERERE",
+];
+```
+
+L'hash è lo SHA-256 del certificato di firma dell'app (con Play App Signing, la
+chiave di Google) in base64url senza padding. L'elenco è vuoto per impostazione
+predefinita, contiene al massimo 10 voci confrontate esattamente, e una voce
+malformata ferma l'host all'avvio. Vale per accesso, secondo fattore, step-up e
+registrazione e richiede `AddTasselliSessionHttp`; RP ID, challenge e verifica
+dell'utente restano controllati. Le sessioni native lo ignorano e mantengono le
+impronte del proprio client.
+
+Elenca solo le app che pubblichi. L'hash prova quale app ha fatto la richiesta,
+non quale pagina: ogni pagina e frame aperti dalla WebView di quell'app sono
+considerati il tuo sito, e Tasselli può non vedere che un frame era di un'altra
+origine. Mantieni la WebView sulle tue origini. Tasselli non distingue una
+WebView da un browser, quindi un'origine elencata è accettata in qualsiasi
+sessione browser. L'app richiede anche i Digital Asset Links con
+`delegate_permission/common.get_login_creds` sul dominio dell'RP.
+
 ## Reagisci ai login e agli eventi di sicurezza
 
 Disponibile dalla **0.26.0**. Due porte permettono a un prodotto di reagire senza

@@ -398,6 +398,9 @@ public sealed class SessionHttpTransport(
             );
     }
 
+    internal bool IsBrowserSession(HttpContext context) =>
+        ReadCurrent(context).Profile == SessionProfile.Browser;
+
     // The assertion cookie follows the session's cookie mode; null deletes
     // it, so a BFF never keeps an older ctx or prd.
     internal void WriteContext(

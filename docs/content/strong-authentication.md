@@ -894,6 +894,35 @@ they stored for existing passkeys and TOTP entries.
 registration. Null, the default, keeps the RP ID as today; a value that breaks
 the same rules fails options validation at startup.
 
+### Accept passkeys from an Android app's WebView
+
+An Android app that shows the site in a WebView with
+`WEB_AUTHENTICATION_SUPPORT_FOR_APP` asks for passkeys as the app: the client
+data then carries `android:apk-key-hash:<hash>` instead of the HTTPS origin, and
+Tasselli refuses it. `NativePasskeyOptions.BrowserAndroidOrigins` lists the app
+origins that browser sessions, BFF included, also accept:
+
+```csharp
+options.BrowserAndroidOrigins =
+[
+    "android:apk-key-hash:ERERERERERERERERERERERERERERERERERERERERERE",
+];
+```
+
+The hash is the SHA-256 of the app's signing certificate (with Play App Signing,
+Google's key) in base64url without padding. The list is empty by default, holds
+at most 10 entries matched exactly, and a malformed entry stops the host at
+start. It covers sign-in, second factor, step-up and enrollment and needs
+`AddTasselliSessionHttp`; RP ID, challenge and user verification are still
+checked. Native sessions ignore it and keep the fingerprints of their own client.
+
+List only apps you publish. The hash proves which app asked, not which page:
+every page and frame that app's WebView opens is trusted as your site, and
+Tasselli may not see that a frame was cross-origin. Keep the WebView on your own
+origins. Tasselli cannot tell a WebView from a browser, so a listed origin is
+accepted on any browser session. The app also needs Digital Asset Links with
+`delegate_permission/common.get_login_creds` on the RP domain.
+
 ## React to logins and security events
 
 Available since **0.26.0**. Two ports let a product react without joining

@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -7,8 +8,13 @@ namespace Tasselli.Authentication.AspNetCore;
 
 public sealed class NativePasskeyOptions
 {
+    private const string AndroidOriginPrefix = "android:apk-key-hash:";
+
     public string RelyingPartyId { get; set; } = "";
     public string[] Origins { get; set; } = [];
+
+    /// <summary>Android app origins a browser session also accepts, for an app that shows the site in a WebView: "android:apk-key-hash:" and the unpadded base64url SHA-256 of its signing certificate. Matched exactly; empty (default) accepts only <see cref="Origins" />. At most 10.</summary>
+    public string[] BrowserAndroidOrigins { get; set; } = [];
 
     /// <summary>The relying-party name authenticators show at registration; null (default) keeps the RP ID. At most 64 UTF-8 bytes once trimmed, without control, format, private-use or unassigned characters.</summary>
     public string? RelyingPartyName { get; set; }
@@ -40,7 +46,27 @@ public sealed class NativePasskeyOptions
                     StringComparison.OrdinalIgnoreCase
                 )
             )
-        );
+        )
+        && BrowserAndroidOrigins is { Length: <= 10 }
+        && BrowserAndroidOrigins.All(IsAndroidOrigin);
+
+    // One spelling only: the last base64url character of a 32-byte hash holds
+    // unused bits, and a value with them set would never match.
+    private static bool IsAndroidOrigin(string origin)
+    {
+        if (
+            origin is null
+            || !origin.StartsWith(AndroidOriginPrefix, StringComparison.Ordinal)
+        )
+        {
+            return false;
+        }
+        string hash = origin[AndroidOriginPrefix.Length..];
+        return hash.Length == 43
+            && Base64Url.IsValid(hash)
+            && Base64Url.EncodeToString(Base64Url.DecodeFromChars(hash))
+                == hash;
+    }
 }
 
 public static class NativePasskeyRegistration
@@ -57,7 +83,7 @@ public static class NativePasskeyRegistration
             .Configure(configure)
             .Validate(
                 options => options.IsValid(),
-                "Configure an explicit WebAuthn RP ID, HTTPS origins and a valid relying-party name."
+                "Configure an explicit WebAuthn RP ID, HTTPS origins, well-formed Android origins and a valid relying-party name."
             )
             .ValidateOnStart();
         services.AddHttpContextAccessor();

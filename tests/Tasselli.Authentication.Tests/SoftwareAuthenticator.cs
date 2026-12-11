@@ -89,9 +89,12 @@ public sealed partial class PasskeyTests
 
         // The same key and credential with a counter of its own; without a
         // counter it reports 0 on every assertion, as some devices do.
-        public SoftwareAuthenticator Clone(bool counter)
+        public SoftwareAuthenticator Clone(
+            bool counter,
+            string? newOrigin = null
+        )
         {
-            var clone = new SoftwareAuthenticator(origin)
+            var clone = new SoftwareAuthenticator(newOrigin ?? origin)
             {
                 _userHandle = _userHandle,
                 _counter = counter,
@@ -172,7 +175,7 @@ public sealed partial class PasskeyTests
                     origin = failure == "origin"
                         ? "https://other.example.test"
                         : origin,
-                    crossOrigin = false,
+                    crossOrigin = failure == "crossOrigin",
                 }
             );
 

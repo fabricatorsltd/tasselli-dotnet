@@ -269,6 +269,13 @@ public sealed class NativePasskeyVerifier(
                                             context.Origin,
                                             origins
                                         )
+                                            || configured.BrowserAndroidOrigins.Contains(
+                                                context.Origin,
+                                                StringComparer.Ordinal
+                                            )
+                                                && sessionTransport.IsBrowserSession(
+                                                    context.HttpContext
+                                                )
                                 )
                         ),
                 }

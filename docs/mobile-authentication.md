@@ -373,6 +373,8 @@ SHA-256 signing-certificate fingerprints. Serve these over the real identity
 HTTPS domain; configure OS entitlements/associations and release certificate
 rotation consistently. Android origins must exactly match the approved
 `android:apk-key-hash:<base64url SHA256 certificate hash>` for the bound client.
+An app that shows the site in a WebView uses browser sessions instead: list its
+origin in `NativePasskeyOptions.BrowserAndroidOrigins`.
 iOS uses the reviewed HTTPS origin. No wildcard or implicit trust of Capacitor
 local schemes or tenant subdomains is granted. The binding is not device
 attestation and an app ID alone does not prove binary identity.
