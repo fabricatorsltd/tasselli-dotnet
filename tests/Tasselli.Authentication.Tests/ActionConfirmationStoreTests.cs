@@ -1425,7 +1425,9 @@ internal sealed class ActionConfirmationFixture
         var options = new DbContextOptionsBuilder<ActionConfirmationContext>();
         if (postgres)
         {
-            TestServer.Use(options, "actions", retry: true);
+            // No retrying strategy: the tests open the host's transaction
+            // themselves, as a product does around its business change.
+            TestServer.Use(options, "actions");
         }
         else
         {

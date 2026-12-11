@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -96,6 +95,14 @@ public sealed partial class AccessChainTests
     public Task PostgresAnActionEventIsSealedAndVerifiedThroughTheIdentityContext() =>
         ActionEventAsync(postgres: true);
 
+    [Fact]
+    public Task TheBackfillChainsAnActionEventWithItsDetail() =>
+        BackfillActionAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresTheBackfillChainsAnActionEventWithItsDetail() =>
+        BackfillActionAsync(postgres: true);
+
     private static async Task ActionEventAsync(bool postgres)
     {
         await using var f = new AccessChainFixture<ActionChainContext>(
@@ -149,26 +156,21 @@ public sealed partial class AccessChainTests
                 now
             )
         )!;
-        await using (
-            IDbContextTransaction transaction =
-                await scoped.Database.BeginTransactionAsync()
-        )
-        {
-            await store.ConsumeAsync(
-                new(
-                    ticket.Value,
-                    f.Subject,
-                    session,
-                    null,
-                    "project.delete",
-                    [new("project", "p-1")],
-                    request,
-                    state
-                ),
-                now
-            );
-            await transaction.CommitAsync();
-        }
+        // The consume's own transaction, which runs under the context's
+        // retrying strategy on PostgreSQL.
+        await store.ConsumeAsync(
+            new(
+                ticket.Value,
+                f.Subject,
+                session,
+                null,
+                "project.delete",
+                [new("project", "p-1")],
+                request,
+                state
+            ),
+            now
+        );
 
         await f.SealAsync();
         AuditVerificationReport report = await f.VerifyAsync();
@@ -228,6 +230,77 @@ public sealed partial class AccessChainTests
                 );
             Assert.False(tampered.IsValid);
         }
+    }
+
+    // An action event written before the chain tables were mapped is
+    // chained later by the backfill on the identity context.
+    private static async Task BackfillActionAsync(bool postgres)
+    {
+        await using var f = new AccessChainFixture<ActionChainContext>(
+            options => new(options),
+            postgres,
+            true,
+            null,
+            null
+        );
+        await f.InitializeAsync();
+        var id = Guid.NewGuid();
+        await using (ActionChainContext context = f.CreateDbContext())
+        {
+            context.AddRange(
+                new AuthenticationAuditRecord
+                {
+                    Id = id,
+                    AuthorityHash = new string('a', 64),
+                    AccountKey = new string('b', 64),
+                    EventCode = "Authentication.ActionTicketConsumed",
+                    OccurredUtcTicks = f
+                        .Clock.GetUtcNow()
+                        .AddHours(-2)
+                        .UtcTicks,
+                },
+                new AuthenticationAuditActionRecord
+                {
+                    AuditId = id,
+                    Action = "project.delete",
+                    ResourceKind = "project",
+                    TargetDigests = new string('c', 64),
+                    RequestDigest = new string('d', 64),
+                    StateDigest = new string('e', 64),
+                    Method = "totp",
+                }
+            );
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(1, await f.BackfillAsync());
+        AuthenticationAuditChainRecord chain = await f.ChainAsync(id);
+        AuthenticationAuditRecord audit = (await f.AuditsAsync()).Single(row =>
+            row.Id == id
+        );
+        await using (ActionChainContext context = f.CreateDbContext())
+        {
+            AuthenticationAuditActionRecord detail = await context
+                .Set<AuthenticationAuditActionRecord>()
+                .AsNoTracking()
+                .SingleAsync(row => row.AuditId == id);
+            Assert.Equal(
+                chain.ContentHash,
+                EfAccessChainSource<ActionChainContext>.Recompute(
+                    audit,
+                    chain,
+                    null,
+                    detail
+                )
+            );
+            Assert.NotEqual(
+                chain.ContentHash,
+                EfAccessChainSource<ActionChainContext>.Recompute(audit, chain)
+            );
+        }
+        await f.SealAsync();
+        AuditVerificationReport report = await f.VerifyAsync();
+        Assert.True(report.IsValid, string.Join(",", report.Issues));
     }
 
     private static AccessAuditContent PlainContent() =>

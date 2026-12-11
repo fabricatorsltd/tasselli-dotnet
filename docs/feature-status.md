@@ -16,7 +16,7 @@ OIDC native and external intents, the login intent stores and the primitive
 tables 8; subject erasure 5; operation audit trail 5; intrusion detection
 (decoy registry, signal store, alert dispatcher, retention and sweep) 22; mail
 outbox, templates and erasure 17; secret protection key rings and module
-persistence 4. The same 116 pass on PostgreSQL 16. The 14 action confirmation
+persistence 4. The same 116 pass on PostgreSQL 16. The 15 action confirmation
 store and audit detail tests added since have not yet run on SQL Server.
 
 Run them from a clean checkout with a locked restore and a disposable server:
