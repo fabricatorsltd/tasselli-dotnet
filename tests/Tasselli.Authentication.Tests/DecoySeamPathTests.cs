@@ -484,6 +484,10 @@ public sealed partial class DecoySeamPathTests
         Assert.Equal(HttpStatusCode.OK, signedIn.Status);
         Assert.Contains("signedIn", signedIn.Body);
         Assert.Empty(plain.Attempts.Attempts);
+        Assert.Equal(
+            baseline.F.Clock.GetUtcNow(),
+            await LastUseAsync(baseline)
+        );
 
         var detection = new Detection();
         await using LoginHost host = await PasskeyHostAsync(detection);
@@ -502,6 +506,14 @@ public sealed partial class DecoySeamPathTests
 
         Assert.Equal(failed, decoy);
         Assert.Equal(failedCodes, AsRejected(await AuditCodesAsync(host.F)));
+        // A check that mints no proof is not a use, and keeps the earlier one.
+        Assert.Null(await LastUseAsync(host));
+        DateTimeOffset? used = await LastUseAsync(baseline);
+        baseline.F.Clock.Advance();
+        await PasskeySecondFactorAsync(baseline, device, true, () =>
+            plain.Catalog.AddAccount(baseline.F.Subject, DecoyLogin)
+        );
+        Assert.Equal(used, await LastUseAsync(baseline));
         AssertDecoy(
             Single(detection),
             AuthenticationAttemptMethod.SecondFactor,
@@ -1039,6 +1051,9 @@ public sealed partial class DecoySeamPathTests
 
     // Logs in with the password, then answers the passkey second factor with
     // a right assertion or, when valid is false, a wrong one.
+    private static async Task<DateTimeOffset?> LastUseAsync(LoginHost host) =>
+        (await host.F.AccountAsync()).Passkeys.Single().LastUsedAt;
+
     private static async Task<Answer> PasskeySecondFactorAsync(
         LoginHost host,
         PasskeyTests.SoftwareAuthenticator device,

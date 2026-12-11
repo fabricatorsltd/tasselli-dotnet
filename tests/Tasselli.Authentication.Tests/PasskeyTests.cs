@@ -106,6 +106,12 @@ public sealed partial class PasskeyTests
             AuthenticationAssurance.PhishingResistant,
             ticket.Assurance
         );
+        Assert.Equal(
+            fixture.Clock.GetUtcNow(),
+            (await fixture.Store.ReadAsync(fixture.Subject, default))!
+                .Passkeys.Single()
+                .LastUsedAt
+        );
         VerifiedAuthentication proof = await service.RedeemAsync(
             ticket.Token,
             fixture.Subject,
@@ -987,6 +993,68 @@ public sealed partial class PasskeyTests
 
         static (string, DateTimeOffset?) Use(AuthenticationFactor factor) =>
             (factor.Name, factor.LastUsedAt);
+    }
+
+    [Fact]
+    public async Task APasskeyUseRacingARenameKeepsTheNewNameAndItsInstant()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        var spy = new LoginConflictTests.CommitSpy { Inner = fixture.Store };
+        var service = new StrongAuthenticationService(
+            spy,
+            fixture.Authority,
+            Options.Create(
+                new StrongAuthenticationOptions
+                {
+                    Authority = fixture.Subject.Authority,
+                    Issuer = "Test product",
+                    Methods = StrongAuthenticationMethods.Passkey,
+                }
+            ),
+            fixture.Clock,
+            Verifier(fixture, services)
+        );
+        using var device = new SoftwareAuthenticator();
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+        await service.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            device.Register(registration.PublicKeyJson),
+            "Phone"
+        );
+        AuthenticationAccount enrolled = (
+            await fixture.Store.ReadAsync(fixture.Subject, default)
+        )!;
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            SecurityVersion = enrolled.SecurityVersion,
+        };
+        AuthenticationOptions stepUp = await service.BeginVerificationAsync(
+            StrongAuthenticationMethods.Passkey
+        );
+        // Commits after the step-up read the account with the old name.
+        spy.Hook = () =>
+            service.RenameFactorAsync(
+                enrolled.Passkeys.Single().Id,
+                "Work phone"
+            );
+
+        await service.CompletePasskeyStepUpAsync(
+            stepUp.ChallengeId,
+            device.Assert(stepUp.PublicKeyJson)
+        );
+
+        Assert.Null(spy.Hook);
+        PasskeyCredential used = (
+            await fixture.Store.ReadAsync(fixture.Subject, default)
+        )!.Passkeys.Single();
+        Assert.Equal("Work phone", used.Name);
+        Assert.Equal(fixture.Clock.GetUtcNow(), used.LastUsedAt);
     }
 
     [Fact]

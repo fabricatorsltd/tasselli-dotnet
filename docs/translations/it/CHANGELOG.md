@@ -5,14 +5,15 @@
 - Rinominare un fattore: `PATCH /factors/{factorId}` con `{name}` e
   `StrongAuthenticationService.RenameFactorAsync`. Basta una sessione valida,
   senza verifica rafforzata, perché il nome non concede nulla;
-  un'impersonificazione o una sessione limitata vengono rifiutate. Scrive il
+  un'impersonificazione viene rifiutata, e la route rifiuta anche una sessione
+  limitata. Scrive il
   codice di audit `Authentication.FactorRenamed`, non chiude sessioni e non
   avvisa nessuno. La policy CORS di identità ora consente `PATCH`.
 - `GET /factors` e `AuthenticationFactor` riportano `lastUsedAt`: quando una
   passkey o l'app di autenticazione ha completato l'ultima volta un accesso o
   una verifica rafforzata, null finché non lo fa dopo l'aggiornamento. Nessuna
-  modifica allo schema. Finché girano ancora nodi della versione precedente, un
-  uso servito da loro cancella l'istante.
+  modifica allo schema. Finché girano ancora nodi della versione precedente, ogni
+  loro scrittura su un account ne cancella gli istanti, e così fa un rollback.
 
 ## 0.33.3 (2026-12-11)
 

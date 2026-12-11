@@ -133,6 +133,73 @@ public sealed class LoginConflictTests
     }
 
     [Fact]
+    public async Task ATotpUseRacingARenameKeepsTheNewNameAndItsInstant()
+    {
+        var spy = new CommitSpy();
+        await using PasswordFixture f = await FixtureAsync(spy);
+        string secret = await SeedFactorsAsync(f);
+        await PrimaryActorAsync(f);
+        using IServiceScope scope = f.NewScope();
+        using IServiceScope other = f.NewScope();
+        AuthenticationOptions challenge = await Service(scope)
+            .BeginVerificationAsync(
+                StrongAuthenticationMethods.Totp,
+                AuthenticationPurpose.Login
+            );
+        spy.Hook = () => Service(other).RenameFactorAsync("totp", "Tablet");
+
+        await Service(scope)
+            .CompleteVerificationAsync(
+                challenge.ChallengeId,
+                Code(f, secret),
+                AuthenticationPurpose.Login
+            );
+
+        TotpCredential totp = (await f.AccountAsync()).Totp!;
+        Assert.Equal("Tablet", totp.Name);
+        Assert.Equal(f.Clock.GetUtcNow(), totp.LastUsedAt);
+    }
+
+    [Fact]
+    public async Task ARenameRacingTheRemovalOfItsFactorIsAConflict()
+    {
+        var spy = new CommitSpy { Event = "Authentication.FactorRenamed" };
+        await using PasswordFixture f = await FixtureAsync(spy);
+        await SeedFactorsAsync(f);
+        await PrimaryActorAsync(f);
+        using IServiceScope scope = f.NewScope();
+        spy.Hook = async () =>
+        {
+            AuthenticationAccount account = await f.AccountAsync();
+            Assert.True(
+                await f.Store.TryCommitAsync(
+                    new(
+                        account with
+                        {
+                            Totp = null,
+                            SecurityVersion = account.SecurityVersion + 1,
+                        },
+                        account.Version,
+                        null,
+                        f.Clock.GetUtcNow(),
+                        1,
+                        "Test.Removed"
+                    ),
+                    default
+                )
+            );
+        };
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                Service(scope).RenameFactorAsync("totp", "Tablet")
+            );
+
+        Assert.Equal("Authentication.Conflict", error.Code);
+        Assert.Null((await f.AccountAsync()).Totp);
+    }
+
+    [Fact]
     public async Task OneTotpCodeOnTwoChallengesHasOneWinnerAndTheLoserGetsInvalidProof()
     {
         var spy = new CommitSpy();
@@ -718,7 +785,7 @@ public sealed class LoginConflictTests
 
     // Runs Hook once (or on every matching commit with Repeat) right before
     // the commit it intercepts reaches the store.
-    private sealed class CommitSpy : IStrongAuthenticationStore
+    internal sealed class CommitSpy : IStrongAuthenticationStore
     {
         private int _verified;
         private Func<Task>? _hook;

@@ -1284,7 +1284,7 @@ public sealed partial class StrongAuthenticationTests
     }
 
     [Fact]
-    public async Task AnImpersonationSessionCannotBeginAStepUp()
+    public async Task AnImpersonationSessionCannotBeginAStepUpOrRenameAFactor()
     {
         await using var fixture = new AuthenticationFixture();
         await fixture.InitializeAsync();
@@ -1306,6 +1306,13 @@ public sealed partial class StrongAuthenticationTests
 
         Assert.Equal(
             ImpersonationActions.StepUp,
+            Assert.IsType<ImpersonationRefusedError>(refused.ClientError).Action
+        );
+        refused = await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            fixture.Service.RenameFactorAsync("any", "Phone")
+        );
+        Assert.Equal(
+            ImpersonationActions.FactorManagement,
             Assert.IsType<ImpersonationRefusedError>(refused.ClientError).Action
         );
     }

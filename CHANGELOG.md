@@ -4,14 +4,15 @@
 
 - Rename a factor: `PATCH /factors/{factorId}` with `{name}` and
   `StrongAuthenticationService.RenameFactorAsync`. A valid session is enough,
-  without a step-up, because the name grants nothing; an impersonation or a
-  restricted session is refused. It writes the audit code
+  without a step-up, because the name grants nothing; an impersonation is
+  refused, and the route also refuses a restricted session. It writes the audit code
   `Authentication.FactorRenamed`, ends no session and notifies nobody. The
   identity CORS policy now allows `PATCH`.
 - `GET /factors` and `AuthenticationFactor` report `lastUsedAt`: when a passkey
   or the authenticator app last completed a sign-in or a step-up, null until it
   does after the upgrade. No schema change. While nodes of the previous version
-  still run, a use they serve drops the instant.
+  still run, any account write they make drops the instants of that account, and
+  so does a rollback.
 
 ## 0.33.3 (2026-12-11)
 
