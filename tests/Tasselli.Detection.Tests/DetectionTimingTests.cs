@@ -46,12 +46,18 @@ namespace Tasselli.Integrations.Tests;
 // drained between rounds, so the asynchronous flush is not in the measured
 // path. Opt-in through TASSELLI_TEST_TIMING=1; TASSELLI_TEST_TIMING_RUNS
 // overrides the 10,000 rounds. Each path also runs ungated as a smoke test:
-// one round per decoy state and the same status and attempt assertions.
+// one round per decoy state (more where the response is padded) and the
+// same status and attempt assertions.
 [Collection(DetectionTimingCollection.Name)]
 [Trait("Category", "Timing")]
 public sealed class DetectionTimingTests(ITestOutputHelper output)
 {
     private const int WarmUp = 500;
+
+    // A smoke run of a padded path: ten rounds in each decoy state, so a
+    // cold start or a pause is a minority of an arm's requests.
+    private const int PaddedSmokeRuns = 20;
+
     private const string DecoyLogin = "dana.decoy@example.com";
     private const string RealPassword = "correct horse battery";
     private const string DecoyPassword = "decoy horse battery 7";
@@ -191,7 +197,8 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         await RunAsync(
             host,
             new([decoy, on], [real, off], [(decoy, real)], (on, off)),
-            smoke
+            smoke,
+            PaddedSmokeRuns
         );
 
         Assert.Equal(
@@ -206,11 +213,11 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             )
         );
         Assert.Equal(decoy.Sent, host.AllAttempts);
-        Assert.InRange(
-            host.Overruns("tasselli.email_link.overruns"),
-            0,
-            // One cold first request (JIT, query compilation) may overrun.
-            Math.Max(1, host.Sent / 100)
+        AssertPadded(
+            host,
+            "tasselli.email_link.overruns",
+            smoke,
+            [decoy, real, on, off]
         );
     }
 
@@ -227,7 +234,8 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         await RunAsync(
             host,
             new([decoy, on], [real, off], [(decoy, real)], (on, off)),
-            smoke
+            smoke,
+            PaddedSmokeRuns
         );
 
         Assert.Equal(
@@ -242,11 +250,11 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             )
         );
         Assert.Equal(decoy.Sent, host.AllAttempts);
-        Assert.InRange(
-            host.Overruns("tasselli.password_reset.overruns"),
-            0,
-            // One cold first request (JIT, query compilation) may overrun.
-            Math.Max(1, host.Sent / 100)
+        AssertPadded(
+            host,
+            "tasselli.password_reset.overruns",
+            smoke,
+            [decoy, real, on, off]
         );
     }
 
@@ -314,6 +322,33 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         Assert.Equal(decoy.Sent, host.AllAttempts);
     }
 
+    // A few smoke requests say nothing about a 1% tail: there the padding
+    // must cover the median request of every arm, which work that always
+    // outlasts it fails, in one arm too, and a cold start or a pause does not.
+    private static void AssertPadded(
+        TimingHost host,
+        string instrument,
+        bool smoke,
+        Arm[] arms
+    )
+    {
+        if (!smoke)
+        {
+            Assert.InRange(
+                host.Overruns(instrument),
+                0,
+                Math.Max(1, host.Sent / 100)
+            );
+            return;
+        }
+        Assert.All(arms, arm =>
+            Assert.True(
+                arm.Overruns * 2 < arm.Sent,
+                $"{arm.Name}: {arm.Overruns} overruns in {arm.Sent} requests"
+            )
+        );
+    }
+
     private static object Password(string login, string password) =>
         new
         {
@@ -332,12 +367,17 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
 
     // Interleaved rounds, a coin per round for the decoy state, then the
     // control check and one effect-size check per comparison. A smoke run
-    // sends one round in each state and measures nothing. Every arm of a
-    // path must get one and the same status, or the arms differ in more
-    // than time.
-    private async Task RunAsync(TimingHost host, Plan plan, bool smoke)
+    // alternates the states, smokeRuns rounds in all, and measures nothing.
+    // Every arm of a path must get one and the same status, or the arms
+    // differ in more than time.
+    private async Task RunAsync(
+        TimingHost host,
+        Plan plan,
+        bool smoke,
+        int smokeRuns = 2
+    )
     {
-        int runs = smoke ? 2 : Runs;
+        int runs = smoke ? smokeRuns : Runs;
         long started = Stopwatch.GetTimestamp();
         int warmUp = 0;
         int measured = 0;
@@ -352,7 +392,7 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
                 || warmUp >= WarmUp
                     && Stopwatch.GetElapsedTime(started) >= MinimumWarmUp;
             bool on = smoke
-                ? round == 0
+                ? round % 2 == 0
                 : RandomNumberGenerator.GetInt32(2) == 0;
             host.DecoyOn = on;
             Arm[] order = [.. on ? plan.On : plan.Off];
@@ -588,6 +628,7 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         public List<double> Samples { get; } = [];
         public HashSet<HttpStatusCode> Statuses { get; } = [];
         public int Sent { get; set; }
+        public int Overruns { get; set; }
 
         // Requests of this arm per round, in the shuffled order.
         public int PerRound { get; set; } = 1;
@@ -847,10 +888,12 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         public async Task SendAsync(Arm arm, bool record)
         {
             using HttpRequestMessage request = arm.Build();
+            int overruns = _overruns.Values.Sum();
             long started = Stopwatch.GetTimestamp();
             using HttpResponseMessage response = await _http.SendAsync(request);
             long elapsed = Stopwatch.GetTimestamp() - started;
             arm.Sent++;
+            arm.Overruns += _overruns.Values.Sum() - overruns;
             Sent++;
             arm.Statuses.Add(response.StatusCode);
             _cookies.Take(response);
