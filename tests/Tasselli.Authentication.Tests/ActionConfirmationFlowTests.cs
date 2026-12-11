@@ -247,6 +247,43 @@ public sealed partial class SessionHttpTests
         Assert.Equal(22, error.GetProperty("challengeId").GetString()!.Length);
     }
 
+    // The old metadata returned the copy the filter reads, so these writes
+    // dropped the phrase and the assurance and broke Resolve.
+    [Fact]
+    public async Task ChangingThePolicyOnTheMetadataAfterStartChangesNothing()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        await EnrollTotpAsync(caller, host);
+        TasselliActionConfirmationMetadata metadata = host
+            .App.Services.GetRequiredService<EndpointDataSource>()
+            .Endpoints.Select(endpoint =>
+                endpoint.Metadata.GetMetadata<TasselliActionConfirmationMetadata>()
+            )
+            .Single(item => item?.Action == "project.delete")!;
+        ActionConfirmationPolicy policy = metadata.Policy;
+        policy.Phrase = ActionPhrase.None;
+        policy.Assurance = null;
+        policy.Resolve = null;
+        Assert.NotSame(policy, metadata.Policy);
+        Assert.Equal(ActionPhrase.DisplayName, metadata.Policy.Phrase);
+
+        JsonElement challenge = await ChallengeAsync(
+            await caller.SendAsync("/projects/" + id + "/delete", new { })
+        );
+        Assert.Equal(
+            "Billing API",
+            challenge.GetProperty("phrase").GetProperty("text").GetString()
+        );
+        Assert.Equal(
+            "multiFactor",
+            challenge.GetProperty("assurance").GetProperty("level").GetString()
+        );
+    }
+
     [Fact]
     public async Task APasskeyOnlyAccountVerifiesWithAPasskeyProof()
     {

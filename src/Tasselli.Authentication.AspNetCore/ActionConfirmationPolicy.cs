@@ -118,8 +118,12 @@ public sealed class TasselliActionConfirmationMetadata
     /// <summary>The action name, 1 to 64 of [a-z0-9.-], unique per host.</summary>
     public string Action { get; }
 
-    /// <summary>The policy the endpoint declared.</summary>
-    public ActionConfirmationPolicy Policy { get; }
+    /// <summary>The policy the endpoint declared, as a new copy on every read: changing it does not change what the filter enforces.</summary>
+    public ActionConfirmationPolicy Policy => Enforced.Clone();
+
+    // The copy the convention took; only the filter and the start checks
+    // read it, so nothing outside the assembly can change it after start.
+    internal ActionConfirmationPolicy Enforced { get; }
 
     // Only the convention creates it, so the metadata never appears without
     // the filter that enforces it.
@@ -129,6 +133,6 @@ public sealed class TasselliActionConfirmationMetadata
     )
     {
         Action = action;
-        Policy = policy;
+        Enforced = policy;
     }
 }

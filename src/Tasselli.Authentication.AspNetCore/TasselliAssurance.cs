@@ -297,7 +297,7 @@ public static class TasselliAssurance
             );
         return
         [
-            (action.Policy.Assurance, action.Policy.AllowElevation),
+            (action.Enforced.Assurance, action.Enforced.AllowElevation),
             .. endpoint
                 .Metadata.GetOrderedMetadata<TasselliAssuranceMetadata>()
                 .Select(item => (item.Requirement, item.AllowElevation)),

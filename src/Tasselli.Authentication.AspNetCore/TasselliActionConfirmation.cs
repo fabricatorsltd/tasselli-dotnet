@@ -360,7 +360,7 @@ public static class TasselliActionConfirmation
             );
         }
         if (
-            metadata.Policy.Assurance is { } requirement
+            metadata.Enforced.Assurance is { } requirement
             && requirement.MaximumAge
                 > services
                     .GetRequiredService<IOptions<TasselliIdentityOptions>>()

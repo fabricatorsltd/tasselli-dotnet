@@ -99,7 +99,7 @@ internal sealed partial class ActionConfirmationFilter(
             .Value;
         CancellationToken cancellationToken = http.RequestAborted;
         string action = Metadata.Action;
-        ActionConfirmationPolicy policy = Metadata.Policy;
+        ActionConfirmationPolicy policy = Metadata.Enforced;
 
         // 1. The session, authenticated here: the convention adds no policy.
         AuthenticateResult authentication = await http.AuthenticateAsync(
@@ -588,7 +588,7 @@ internal sealed partial class ActionConfirmationFilter(
         CancellationToken cancellationToken
     )
     {
-        ActionState? state = await Metadata.Policy.Resolve!(
+        ActionState? state = await Metadata.Enforced.Resolve!(
             resolution,
             request,
             cancellationToken
@@ -599,7 +599,7 @@ internal sealed partial class ActionConfirmationFilter(
             // without a row.
             return new(new NoStoreStatus(StatusCodes.Status404NotFound));
         }
-        if (!ValidState(Metadata.Policy, request, state))
+        if (!ValidState(Metadata.Enforced, request, state))
         {
             LogInvalidState(
                 Logger(resolution.Http.RequestServices),
@@ -612,8 +612,8 @@ internal sealed partial class ActionConfirmationFilter(
         return new(null)
         {
             State = state,
-            Phrase = Phrase(Metadata.Policy, state),
-            Digest = StateDigest(Metadata.Policy, request, state),
+            Phrase = Phrase(Metadata.Enforced, state),
+            Digest = StateDigest(Metadata.Enforced, request, state),
         };
     }
 
@@ -633,7 +633,7 @@ internal sealed partial class ActionConfirmationFilter(
             Action = Metadata.Action,
             ConfirmationId = confirmationId,
             OperationKey = run.OperationKey,
-            Policy = Metadata.Policy,
+            Policy = Metadata.Enforced,
             Arguments = resolution.Arguments,
             User = resolution.User,
             Request = run.Request,
@@ -803,7 +803,7 @@ internal sealed partial class ActionConfirmationFilter(
             {
                 TenantId = state.TenantId,
                 Phrase = resolved.Phrase,
-                PhraseCaseSensitive = Metadata.Policy.PhraseCaseSensitive,
+                PhraseCaseSensitive = Metadata.Enforced.PhraseCaseSensitive,
                 Assurance = run.Requirement,
                 AllowElevation = run.AllowElevation,
                 SecurityVersion = login.SecurityVersion,
@@ -854,7 +854,7 @@ internal sealed partial class ActionConfirmationFilter(
                 resolved.Phrase is { } phrase
                     ? new ActionConfirmationPhrase(
                         phrase,
-                        Metadata.Policy.PhraseCaseSensitive
+                        Metadata.Enforced.PhraseCaseSensitive
                     )
                     : null,
                 run.Requirement is { } shown
