@@ -1351,9 +1351,29 @@ public sealed partial class SessionHttpTests
         await StartProjectsAsync(
             host,
             projects,
-            options: options => options.MaximumBatchSize = 1,
+            options: options =>
+            {
+                options.MaximumBatchSize = 1;
+                options.MaximumPayloadBytes = 1024;
+            },
             map: app =>
             {
+                app.MapPost("/large", () => Results.Ok())
+                    .RequireTasselliActionConfirmation(
+                        "project.large",
+                        action =>
+                        {
+                            action.Describe = _ =>
+                                new(
+                                    [new("project", "a")],
+                                    ActionPayload
+                                        .Create()
+                                        .Add("blob", new string('a', 1024))
+                                );
+                            action.Resolve = (_, _, _) =>
+                                ValueTask.FromResult<ActionState?>(null);
+                        }
+                    );
                 app.MapPost("/batch", () => Results.Ok())
                     .RequireTasselliActionConfirmation(
                         "project.batch",
@@ -1414,13 +1434,16 @@ public sealed partial class SessionHttpTests
                 )
             );
         }
-        Assert.Equal(
-            "Authentication.InvalidInput",
-            await EnvelopeAsync(
-                await caller.SendAsync("/batch", new { }),
-                HttpStatusCode.BadRequest
-            )
-        );
+        foreach (string path in new[] { "/batch", "/large" })
+        {
+            Assert.Equal(
+                "Authentication.InvalidInput",
+                await EnvelopeAsync(
+                    await caller.SendAsync(path, new { }),
+                    HttpStatusCode.BadRequest
+                )
+            );
+        }
         using HttpResponseMessage miscounted = await caller.SendAsync(
             "/miscounted",
             new { }
