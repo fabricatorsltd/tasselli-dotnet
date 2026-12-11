@@ -1013,13 +1013,16 @@ registrazione e richiede `AddTasselliSessionHttp`; RP ID, challenge e verifica
 dell'utente restano controllati. Le sessioni native lo ignorano e mantengono le
 impronte del proprio client.
 
-Elenca solo le app che pubblichi. L'hash prova quale app ha fatto la richiesta,
-non quale pagina: ogni pagina e frame aperti dalla WebView di quell'app sono
+Elenca solo le chiavi che firmano le tue app, mai una chiave di debug in
+produzione. L'hash prova quale chiave firma l'app, non quale pagina ha fatto la
+richiesta: ogni pagina e frame aperti dalla WebView di quell'app sono
 considerati il tuo sito, e Tasselli può non vedere che un frame era di un'altra
 origine. Mantieni la WebView sulle tue origini. Tasselli non distingue una
 WebView da un browser, quindi un'origine elencata è accettata in qualsiasi
 sessione browser. L'app richiede anche i Digital Asset Links con
 `delegate_permission/common.get_login_creds` sul dominio dell'RP.
+`MapTasselliAppAssociations` elenca solo le voci Android di `NativeClients`,
+quindi pubblica tu `assetlinks.json` per un'app senza sessioni native.
 
 ## Reagisci ai login e agli eventi di sicurezza
 

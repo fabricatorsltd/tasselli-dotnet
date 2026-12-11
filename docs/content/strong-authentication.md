@@ -916,12 +916,14 @@ start. It covers sign-in, second factor, step-up and enrollment and needs
 `AddTasselliSessionHttp`; RP ID, challenge and user verification are still
 checked. Native sessions ignore it and keep the fingerprints of their own client.
 
-List only apps you publish. The hash proves which app asked, not which page:
-every page and frame that app's WebView opens is trusted as your site, and
+List only keys that sign your own apps, never a debug key in production. The
+hash proves which signing key the app has, not which page asked: every page and frame that app's WebView opens is trusted as your site, and
 Tasselli may not see that a frame was cross-origin. Keep the WebView on your own
 origins. Tasselli cannot tell a WebView from a browser, so a listed origin is
 accepted on any browser session. The app also needs Digital Asset Links with
 `delegate_permission/common.get_login_creds` on the RP domain.
+`MapTasselliAppAssociations` lists only the Android entries of `NativeClients`,
+so serve `assetlinks.json` yourself for an app that has no native sessions.
 
 ## React to logins and security events
 
