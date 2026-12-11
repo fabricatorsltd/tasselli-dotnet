@@ -82,11 +82,14 @@ authentication. Products own the policy, admission and business effect.
 ### Mark an endpoint
 
 ```csharp
-builder.Services.AddDbContextFactory<AppDbContext>(configure, ServiceLifetime.Scoped);
+builder.Services.AddDbContext<AppDbContext>(configure);        // scoped, for the consume
+builder.Services.AddDbContextFactory<AppDbContext>(configure); // singleton, as the access chain needs
 builder.Services.AddTasselliActionConfirmation();
 builder.Services.AddTasselliActionConfirmationStore<AppDbContext>();
 // OnModelCreating: see "Required mappings" below.
 
+app.UseRouting();
+app.UseTasselliActionConfirmation(); // guard, capability flag, action name check
 app.MapTasselliIdentity(); // maps POST /action-confirmations/verify too
 
 app.MapDelete("/projects/{id:guid}", DeleteProjectAsync)
@@ -150,24 +153,53 @@ four-eyes or out-of-band confirmation and machine credentials (see
   `src/Tasselli.Kernel.AspNetCore/ErrorHttpStatus.cs` and listed as a
   `JsonDerivedType` on `Error` (`Error.cs`). Nothing in `src/` issues or
   checks them; the Kit mirrors the numeric value in its testing helpers.
+- Error codes: `Authentication.*` codes are string literals in
+  `StrongAuthenticationException.ClientError` (Application) and
+  `IdentityEndpoints.Describe`, not Kernel constants. `ErrorHttpStatus`
+  maps by subtype, then by `ErrorType`. The serializer behind
+  `TasselliDenials` has no `AddErrorPolymorphism()`, so a denial written
+  outside the identity routes can carry only a subtype listed as a
+  `JsonDerivedType` on `Error`. Derived members serialize before `code`,
+  `description` and `type`, and `DateTimeOffset` as `+00:00`
+  (`ErrorWireShapeTests`).
+- Packages: `Tasselli.Authentication.AspNetCore` and
+  `Tasselli.Authentication.EntityFrameworkCore` do not reference each other;
+  both reference `Tasselli.Authentication`. The EF package has no hosting
+  dependency, no Authentication package hosts a background service, and the
+  AspNetCore package has no `InternalsVisibleTo`.
 - Assurance: `StrongAuthenticationService` redeems purpose-bound, one-use
   StepUp proofs (`RedeemStepUpAsync`) and checks the session with
   `RequireCurrentAssuranceAsync` against `StepUpMaximumAge`
   (`src/Tasselli.Authentication/TasselliIdentityOptions.cs`, default 10
-  minutes, 30 seconds to 1 day). Proofs live `CompletionLifetime` (1 minute).
+  minutes, 30 seconds to 1 day), registered by `AddTasselliIdentity`. Both
+  also apply the host step-up policy (`StepUpAssurance`), so the effective
+  requirement can exceed the endpoint's. Proofs live `CompletionLifetime`
+  (1 minute).
 - `RequireTasselliAssurance` and `AcceptTasselliStepUp`
-  (`src/Tasselli.Authentication.AspNetCore/TasselliAssurance.cs`) wrap the
-  request delegate, redeem `X-Tasselli-Step-Up` after authorization, fold
-  `TasselliAssuranceMetadata` entries (strictest level, shortest age) and
-  answer 401 `Authentication.StepUpRequired` when unmet. Impersonation is
-  refused unless `AllowImpersonation()`; a proof is never accepted inside it.
+  (`src/Tasselli.Authentication.AspNetCore/TasselliAssurance.cs`) replace
+  the endpoint's request delegate, so they run before model binding and
+  every endpoint filter. They redeem `X-Tasselli-Step-Up` after
+  authorization, fold `TasselliAssuranceMetadata` entries (strictest level,
+  shortest age, in a private `Fold`) and answer 401
+  `Authentication.StepUpRequired` or `Authentication.ReauthenticationRequired`
+  when unmet. Impersonation is refused with `ImpersonationActions.StepUp`
+  unless `AllowImpersonation()`; a proof is never accepted inside it.
 - Proof sources (`docs/content/identity-http.md`): `/step-up/totp`,
   `/step-up/passkey`, `/reauthentication/password` and, since 0.33.0,
   `/reauthentication/external/*` (`TasselliOidcReauthentication`), each
   under its own limits. Elevation (`ElevationLifetime`) is off by default.
-- One-use tokens: `OneTimeIntentService` stores a SHA-256 digest of a
-  66-character selector and secret and consumes with one conditional update,
-  on its own connection, as factor and session operations do.
+- Step-up methods: `/state` lists them in `stepUp.methods` as `passkey`,
+  `totp`, `recovery` and `primary`; for `primary` the `reauthentication`
+  block says whether a password exists and which providers reauthenticate
+  (`AuthenticationStateService.cs`).
+- One-use tokens: an `OneTimeIntentService` token is 66 characters: the row
+  Guid as base64url (22, the selector), a dot and a 43-character secret
+  from `AuthenticationRules.Token()`. Only the secret is stored, as
+  `AuthenticationRules.Hash("one-time-intent:" + secret)`, 64-character
+  lowercase hex SHA-256 like every digest column; the internal `TryParse`
+  checks the format and the comparison is constant-time. It consumes with
+  one conditional update, on its own connection, as factor and session
+  operations do.
   `EfActionLimiter<TContext>` instead runs on the host's scoped context,
   requires the caller's transaction and refuses pending changes
   (`EfActionLimiter.cs`). `IActionLimiter` has no check-only operation: a
@@ -175,9 +207,19 @@ four-eyes or out-of-band confirmation and machine credentials (see
 - Idempotency: Tasselli .NET has no server-side idempotency receipt. The
   Kit transport sends `Idempotency-Key` only on routes marked idempotent,
   and `retry: 'idempotent'` excludes step-up writes (`ceremonies.ts`).
-- Audit and detection: `authentication_audit` rows with `Authentication.*`
-  codes, chained with the access chain; `ISecuritySignalWriter` with the
-  reserved prefixes `tasselli.`, `fab.`, `decoy.` and `honeypot.`
+- Audit: `authentication_audit` rows with `Authentication.*` codes, written
+  by the private `AddAuditAsync` of `EfStrongAuthenticationStore<TContext>`
+  and chained with the access chain. The chain partition comes from a
+  tracked session row, and access observers are called only after the
+  context's writes commit. The sealer, export and verify recompute content
+  hashes on the identity context of `AddTasselliAccessChain<TIdentity>`.
+  `AccessAuditContent.ComputeHash` adds the inspection digest only when a
+  detail row exists, so older hashes stay valid. Subject erasure keeps
+  audit and inspection detail rows unchanged. `AddTasselliAccessChain`
+  registers singletons that need a singleton `IDbContextFactory<TContext>`.
+- Detection: `ISecuritySignalWriter` with the reserved prefixes `tasselli.`,
+  `fab.`, `decoy.` and `honeypot.`; a rule matches
+  `[a-z0-9]+(\.[a-z0-9-]+)+`, so an underscore makes the writer drop it
   (`src/Tasselli.Application/Security/Detection/SecurityRules.cs`).
 - Kit 0.4.3: `ConfirmDialog` and `confirm.ts` (`typed` phrase supplied by
   the page and checked only in the browser, `runAction` catching a step-up
@@ -206,6 +248,41 @@ Settled during review, so no longer open:
   `ChallengeLifetime` and treated as personal data in the context store.
 - The challenge window stays approximate; attempts and cooldown are exact.
 
+Settled when the design was mapped onto the code:
+
+- Digests are 64-character lowercase hex SHA-256 (`AuthenticationRules.Hash`)
+  with a purpose prefix per input; canonical JSON has no numbers, so the
+  version is the string `"v": "1"`.
+- The ticket reuses the one-time intent format, parser and constant-time
+  check; only its secret is hashed, under `action-ticket:`.
+- An unmet assurance at verification answers as the assurance wrapper does.
+- `AddTasselliIdentity` is a prerequisite too.
+- Three Kernel subtypes carry extra members; every other code is a plain
+  error, and `ErrorHttpStatus` gains no entry.
+- The challenge sample is what the existing serializer writes.
+- Erasure deletes confirmation rows and keeps audit and detail rows.
+- `methods` uses the `/state` vocabulary.
+- The sweep is a hosted service in the AspNetCore package over the store
+  port; the EF package gains no hosting dependency.
+- The host registers a scoped context and a singleton factory.
+- The signal is `tasselli.action.not-configured`.
+- The assurance wrapper skips action endpoints; the filter enforces the
+  fold of the policy, the endpoint and group metadata and the host step-up
+  policy.
+- The convention adds no authorization policy; the filter authenticates the
+  session scheme itself.
+- Product records and the store port live in `Tasselli.Authentication`, the
+  filter and the consume in the AspNetCore package, the store in the EF
+  package.
+- The consume reuses the handler arguments kept in the feature.
+- The consume writes its audit through the existing store code and calls
+  access observers only when it owns the transaction.
+- The identity context maps the action detail table when the access chain
+  is on, and the action digest enters hashes and exports only when present.
+- The action filter runs outermost among the endpoint's filters.
+- Action names are checked for uniqueness when the app starts.
+- The guide gets an Italian copy.
+
 ### Options
 
 ```csharp
@@ -230,9 +307,19 @@ Header names follow `TasselliAssuranceOptions`; an operation key follows
 the Kit pattern (`[A-Za-z0-9_-]`, 16 to 128) or answers 400
 `Authentication.InvalidInput`. Values out of bounds fail at start, and so
 does `AddTasselliActionConfirmation` without `AddStrongAuthentication`,
+`AddTasselliIdentity` (for `StepUpMaximumAge` and the verification route),
 `AddTasselliSessionHttp` and `AddTasselliAssurance`.
 
 ### Endpoint convention and policy
+
+Layering: `ActionTarget`, `ActionRequest`, `ActionTargetState`,
+`ActionState`, `ActionPayload`, the JCS writer, the digest functions and
+the store port `IActionConfirmationStore` live in `Tasselli.Authentication`,
+namespace `Tasselli.Authentication.ActionConfirmation`, with no ASP.NET
+dependency. `Tasselli.Authentication.EntityFrameworkCore` implements the
+port. The options, policy, `ActionResolutionContext`, metadata, filter,
+guard middleware and consume extension live in
+`Tasselli.Authentication.AspNetCore`.
 
 ```csharp
 public enum ActionPhrase { None = 0, DisplayName = 1, Custom = 2 }
@@ -257,7 +344,7 @@ public sealed class ActionResolutionContext
     public ClaimsPrincipal User { get; }
     public IServiceProvider Services { get; }
     public bool InTransaction { get; }   // true when called by the consume
-    public T Argument<T>(int index);     // bound handler arguments
+    public T Argument<T>(int index);     // bound handler arguments, kept by the filter
 }
 
 public sealed record ActionTarget(string Kind, string Id);
@@ -292,11 +379,14 @@ public static Task ConsumeTasselliActionTicketAsync(
     this HttpContext http, CancellationToken cancellationToken = default);
 ```
 
-Validation at start: `action` 1 to 64 of `[a-z0-9.-]`, unique per host;
-`Describe` and `Resolve` set; `Assurance` age at most `StepUpMaximumAge`;
-one action per endpoint; the endpoint has a minimal API handler (MVC fails
-in 0.34); and no `AcceptTasselliStepUp` on the endpoint or any of its
-groups.
+Validation at start: `action` 1 to 64 of `[a-z0-9.-]`; `Describe` and
+`Resolve` set; `Assurance` age at most `StepUpMaximumAge`; one action per
+endpoint; the endpoint has a minimal API handler (MVC fails in 0.34); and
+no `AcceptTasselliStepUp` on the endpoint or any of its groups. Action names
+are unique per host: `UseTasselliActionConfirmation()` reads the endpoint
+data sources once every endpoint is mapped (`ApplicationStarted`, or the
+first request before it), as `HoneypotGuard` does; a duplicate is logged as
+critical and every request fails.
 
 Values: `Kind` 1 to 64 of `[a-z0-9.-]`, `Id` 1 to 128 characters, 1 to 100
 targets, `Version` 1 to 64 (the product's concurrency token as text),
@@ -315,14 +405,22 @@ before any challenge, so an inaccessible resource is never named.
 
 ### Filter order
 
-The convention adds an endpoint filter, so it runs after routing,
-authentication, authorization, the antiforgery gate and model binding, and
-before the handler:
+The convention adds an endpoint filter factory and no authorization policy
+of its own. The filter runs after routing, authentication, authorization,
+the antiforgery gate and model binding, and before the handler. The
+convention inserts it first among the endpoint's filters, so it is the
+outermost filter, and group filters that read `IAssuranceVerifiedFeature`, such as
+the audit reveal guard, run inside it. Where ASP.NET Core cannot place it
+first, startup refuses an action on an endpoint that also has group
+filters. The assurance wrapper in `TasselliAssurance.cs` sees
+`TasselliActionConfirmationMetadata` and calls the next delegate at once,
+so the steps below own enforcement, the step-up header and impersonation.
 
-1. Require a TasselliSession, otherwise 401 `Authentication.Unauthorized`;
-   an API key or another scheme answers 403
-   `Authentication.ActionConfirmationUnavailable`. Refuse impersonation
-   (see [Composition](#composition)).
+1. Authenticate `InteractiveSessionDefaults.Scheme` in the filter. No
+   session and no other authenticated identity answers 401
+   `Authentication.Unauthorized`; an identity from another scheme, such as
+   an API key, answers 403 `Authentication.ActionConfirmationUnavailable`.
+   Refuse impersonation (see [Composition](#composition)).
 2. Read at most one ticket and one operation key (the key required with
    `RequireOperationKey`), otherwise 400 `Authentication.InvalidInput`.
 3. Run `Describe` and compute the request digest.
@@ -337,8 +435,9 @@ before the handler:
 6. Without a usable ticket, issue a challenge. With one, check both digests,
    the session and the assurance age; a state mismatch answers a fresh
    challenge with reason `changed`, and no signal. On success set
-   `IActionConfirmationFeature` and `IAssuranceVerifiedFeature` and call
-   the handler.
+   `IActionConfirmationFeature`, which keeps the handler arguments for the
+   consume, and `IAssuranceVerifiedFeature` with the folded requirement,
+   call the handler and clear both afterwards.
 7. After the handler returns without an exception and without a consume,
    unless its result, unwrapped through `INestedHttpResult` (as
    `Results<T1, T2>` needs), reports a status of 400 or more through
@@ -350,20 +449,23 @@ before the handler:
 
 ### Binding canonicalisation
 
-Both digests are SHA-256 over RFC 8785 (JCS) canonical JSON. .NET has no
-JCS serializer; the typed payload keeps the input to strings, booleans,
-null, objects and arrays, with no numbers, so Tasselli implements the
-subset itself with no new dependency.
+Both digests are `AuthenticationRules.Hash` (64-character lowercase hex
+SHA-256) over a purpose prefix and RFC 8785 (JCS) canonical JSON:
+`action-request:` and `action-state:`. .NET has no JCS serializer; the
+typed payload keeps the input to strings, booleans, null, objects and
+arrays, and the version member is the string `"1"`, so the documents hold
+no number and Tasselli implements the subset itself with no new
+dependency.
 
 ```json
-{ "v": 1, "part": "request",
+{ "v": "1", "part": "request",
   "authority": "identity", "user": "8d3f...", "session": "5b1e...",
   "context": "team-7", "action": "project.delete",
   "targets": [{ "kind": "project", "id": "4f2a..." }],
   "payload": { "purge": true },
-  "operation": "base64url SHA-256 of the operation key, or null" }
+  "operation": "Hash(\"action-operation:\" + key), or null" }
 
-{ "v": 1, "part": "state",
+{ "v": "1", "part": "state",
   "tenant": "acme", "versions": ["17"], "phrase": "Billing API" }
 ```
 
@@ -379,20 +481,45 @@ subset itself with no new dependency.
   bump its version.
 - Targets are sorted by kind and id before hashing, and the versions follow
   that order.
+- Other digests use the same function and their own prefix: the phrase is
+  `Hash("action-phrase:" + challengeId + "\n" + normalizedPhrase)`, a target
+  id in the audit detail row `Hash("action-target:" + id)`, and the ticket
+  secret `Hash("action-ticket:" + secret)`.
+
+### Errors
+
+The three errors that carry members are Kernel records, each a
+`JsonDerivedType` on `Error`, so every serializer writes them, the one
+behind `TasselliDenials` included:
+
+| Code | Carrier | Status |
+| --- | --- | --- |
+| `Authentication.ActionConfirmationRequired` | `ActionConfirmationRequiredError`, `ErrorType.RequireAuthConfirmation` (5) | 403 |
+| `Authentication.ActionPhraseMismatch` | `ActionPhraseMismatchError`, Failure, `AttemptsLeft` | 400 |
+| `Authentication.ActionAlreadyCompleted` | `ActionAlreadyCompletedError`, Conflict, `ConfirmationId` (string), `ConsumedAt` (`DateTimeOffset`) | 409 |
+| `Authentication.ActionConfirmationUnavailable` | Forbidden | 403 |
+| `Authentication.ActionChallengeExpired` | Conflict | 409 |
+| `Authentication.ActionConfirmationNotConfigured` | Failure | 400 |
+| `Authentication.InvalidInput` | Failure | 400 |
+| `Authentication.ActionConfirmationLimit` | `RetryAfterError` | 429 |
+
+`ErrorHttpStatus` needs no new entry. Codes stay string literals where the
+repository keeps the other `Authentication.*` codes; only the three records
+declare theirs as `DefaultCode`.
 
 ### The challenge
 
 A request without a usable ticket answers 403 with `Cache-Control: no-store`
 and a `ResultEnvelope` whose error is the new `ActionConfirmationRequiredError`
-(`ErrorType.RequireAuthConfirmation`, value 5, reused):
+(`ErrorType.RequireAuthConfirmation`, value 5, reused). The sample is what
+the existing serializer writes: derived members before `code`,
+`description` and `type`, enums as camel-case strings (the repository's
+`Name<TEnum>` helper) and instants as `DateTimeOffset` with `+00:00`:
 
 ```json
 {
   "isSuccess": false,
   "error": {
-    "code": "Authentication.ActionConfirmationRequired",
-    "description": "This action needs confirmation.",
-    "type": 5,
     "challengeId": "q3J0Q2xkYm9yZ2l4aWV6Yw",
     "action": "project.delete",
     "reason": "required",
@@ -402,7 +529,10 @@ and a `ResultEnvelope` whose error is the new `ActionConfirmationRequiredError`
     "assurance": { "level": "multiFactor", "maximumAgeSeconds": 300 },
     "methods": ["passkey", "totp"],
     "attemptsLeft": 5,
-    "expiresAt": "2026-12-04T10:05:00Z"
+    "expiresAt": "2026-12-04T10:05:00+00:00",
+    "code": "Authentication.ActionConfirmationRequired",
+    "description": "This action needs confirmation.",
+    "type": 5
   },
   "traceId": "..."
 }
@@ -411,10 +541,16 @@ and a `ResultEnvelope` whose error is the new `ActionConfirmationRequiredError`
 - `phrase` and `assurance` are null when not required. `reason` is
   `required`, `expired` (ticket expired or unknown), `changed` (state no
   longer matches) or `stale` (authentication older than the age at use).
-- `methods` lists the step-up methods that meet the level for this account:
-  `password` only when one exists, `externalProvider` only for linked
-  providers with `SupportsReauthentication`. A MultiFactor level without an
-  enrolled factor answers the existing 403 `Authentication.MfaSetupRequired`.
+- `assurance` is the effective requirement: the policy folded with every
+  `TasselliAssuranceMetadata` on the endpoint and its groups and with the
+  host step-up policy (`StepUpAssurance`), so it is what verification will
+  demand.
+- `methods` lists the step-up methods that meet that level for this
+  account, in the vocabulary of `stepUp.methods` in `/state`: `primary`,
+  `totp` and `passkey`. For `primary` the client reads the state's
+  `reauthentication` block (password, providers). A level the account
+  cannot meet with an enrolled factor answers the existing 403
+  `Authentication.MfaSetupRequired`.
 - `count` is the number of targets; a batch shows the first one only.
 - Limits are read from the confirmation rows themselves (see
   [Limits and transactions](#limits-and-transactions)); in cooldown or over
@@ -447,9 +583,11 @@ code or credential of its own. Steps, in order:
    locks the challenge and starts the cooldown (429). The proof is not
    redeemed on a mismatch.
 4. Assurance: the session's own authentication, the elevation window with
-   `AllowElevation`, or the proof through `RedeemStepUpAsync`. Otherwise 401
-   `Authentication.StepUpRequired`, 400 `Authentication.InvalidProof` or 409
-   `Authentication.Conflict`, as on the assurance wrapper.
+   `AllowElevation`, or the proof through `RedeemStepUpAsync`, against the
+   effective requirement. Otherwise 401 `Authentication.StepUpRequired` or
+   `Authentication.ReauthenticationRequired`, 400
+   `Authentication.InvalidProof` or 409 `Authentication.Conflict`, as on the
+   assurance wrapper.
 5. One conditional update (Open, unexpired, attempts left) marks it
    verified with the ticket digest and the authentication instant and level,
    and writes `Authentication.ActionConfirmed`.
@@ -459,30 +597,45 @@ CORS, CSRF or binding header); no restricted or Recovery session passes.
 
 ### The ticket
 
-The ticket has the one-time intent format: the 22-character challenge id, a
-dot and a 43-character secret from `AuthenticationRules.Token()`, stored as
-a SHA-256 digest and valid for `TicketLifetime`. Its `ToString()` is
-redacted, Tasselli never logs the header, and the BFF never forwards it to
-the browser.
+The ticket has the one-time intent format: the selector, which is the row
+Guid as base64url (22 characters) and also the challenge id, a dot and a
+43-character secret from `AuthenticationRules.Token()`. Only the secret is
+stored, as `Hash("action-ticket:" + secret)`, valid for `TicketLifetime`.
+The filter parses it with the internal `OneTimeIntentService.TryParse` and
+compares digests in constant time, as `OneTimeIntentService` does. Its
+`ToString()` is redacted, Tasselli never logs the header, and the BFF never
+forwards it to the browser.
 
 ### Consume
 
 `ConsumeTasselliActionTicketAsync` re-runs `Resolve` with
-`InTransaction = true`, recomputes the state digest and executes one
-conditional update: row id, secret digest, subject, session, both digests,
-state Verified, ticket not expired, not consumed. It sets the consumed
-instant and adds the `Authentication.ActionTicketConsumed` audit row and its
-detail row on the same context. When the identity tables share that
-database, the update also requires the session unrevoked and the account
-security version stored at verification.
+`InTransaction = true` and the handler arguments kept in
+`IActionConfirmationFeature`, so `ActionResolutionContext.Argument<T>`
+returns what the filter saw. It recomputes the state digest and, through
+`IActionConfirmationStore`, executes one conditional update: row id, secret
+digest, subject, session, both digests, state Verified, ticket not expired,
+not consumed. It sets the consumed instant and adds the
+`Authentication.ActionTicketConsumed` audit row and its detail row on the
+same context. When the identity tables share that database, the update also
+requires the session unrevoked and the account security version stored at
+verification.
+
+The audit goes through a new partial of `EfStrongAuthenticationStore<TContext>`
+that reuses the private `AddAuditAsync` and passes the session's
+`ContextId` as the chain partition input, since the consume tracks no
+session row. The consume refuses pending changes on the context, then saves
+its own audit and chain rows there, so they never flush with the product's
+save.
 
 - **Inside a transaction** (the normal case): the consume joins the
-  transaction open on the scoped context and refuses pending changes, as
-  `EfActionLimiter` does. A rollback rolls the consume back and the ticket
-  stays usable until it expires.
+  transaction open on the scoped context, as `EfActionLimiter` does. A
+  rollback rolls the consume back and the ticket stays usable until it
+  expires. Access observers are not called: the consume cannot know when
+  the host commits. The rows are still written and chained.
 - **Without a transaction** (allowed, for exports and other effects that are
-  not database writes): the consume commits on its own before the effect.
-  A failure after it spends the ticket, and the person confirms again.
+  not database writes): the consume opens and commits its own transaction
+  before the effect, then calls the access observers. A failure after it
+  spends the ticket, and the person confirms again.
 - **Lost race:** when the conditional update matches no row, the consume
   re-reads it. Consumed with the same request digest: it throws
   `ActionAlreadyCompletedException`, which the filter answers as 409
@@ -525,16 +678,20 @@ Contexts:
 | Filter ticket check | a new `TContext` from the factory | none, read only |
 | Consume | the scoped `TContext` | the caller's, or its own when none is open |
 
-The host therefore registers both the scoped `TContext` and
-`IDbContextFactory<TContext>`.
+The host therefore registers both: `AddDbContext<TContext>` for the scoped
+context of the consume, and `AddDbContextFactory<TContext>` with its
+default singleton lifetime, which the access chain singletons also need.
 
 ### Composition
 
 - **Assurance and step-up.** The policy's `Assurance` is folded with every
-  `RequireTasselliAssurance` entry on the endpoint and its groups (strictest
-  level, shortest age, elevation only when every entry allows it). On an
-  endpoint with an action, the assurance wrapper in `TasselliAssurance.cs` no
-  longer enforces on its own: the challenge lists the folded requirement, the
+  `RequireTasselliAssurance` entry on the endpoint and its groups and with
+  the host step-up policy (`StepUpAssurance`): strictest level, shortest
+  age, elevation only when every entry allows it. `Fold` in
+  `TasselliAssurance.cs` becomes internal and the filter reuses it. On an
+  endpoint with `TasselliActionConfirmationMetadata`, the assurance wrapper
+  neither enforces, redeems the step-up header nor refuses impersonation;
+  the filter owns all three. The challenge lists the folded requirement, the
   ticket records the authentication instant used at verification, and the filter
   and the consume check that instant against the folded age. A step-up header
   sent to such an endpoint is never redeemed: without a usable ticket the answer
@@ -547,9 +704,10 @@ The host therefore registers both the scoped `TContext` and
   requirement accepts a provider reauthentication proof, and
   `ChallengeLifetime` covers the redirect round trip. MultiFactor and above
   need an enrolled factor; provider `amr` and `acr` never raise the level.
-- **Impersonation.** Refused with 409 `Impersonation.ActorRefused` and a new
-  constant `ImpersonationActions.ActionConfirmation`
-  (`tasselli.action-confirmation`), whatever `AllowImpersonation()` says.
+- **Impersonation.** Refused by the filter and the verification route with
+  409 `Impersonation.ActorRefused` and a new constant
+  `ImpersonationActions.ActionConfirmation` (`tasselli.action-confirmation`),
+  never `ImpersonationActions.StepUp`, whatever `AllowImpersonation()` says.
   The staff member ends the impersonation and acts as themselves.
 - **Tenant context.** The request digest carries the selected context and
   the state digest the tenant `Resolve` admitted, so a context switch or a
@@ -571,11 +729,17 @@ The host therefore registers both the scoped `TContext` and
   session or subject). A detail row in `authentication_audit_action`
   (action, resource kind, digests of target ids, request, state and
   operation key, method) enters the chain hash, as
-  `authentication_audit_inspection` does. `AuthenticationAuditConfiguration`
-  and the detail configuration must be mapped on `TContext`; startup fails
-  otherwise, so the consume is never unaudited. Challenges and mismatches
-  go to metrics only. The business change stays in the records audit trail,
-  correlated with the confirmation id.
+  `authentication_audit_inspection` does: `AccessAuditContent.ComputeHash`
+  appends the action digest only when the row exists, and `ToJson` writes
+  `"action"` only then, so existing sealed hashes and exports stay
+  byte-identical. `AuthenticationAuditConfiguration` and the detail
+  configuration must be mapped on `TContext`, and with the access chain on
+  also on the identity context (see [Required mappings](#required-mappings));
+  startup fails otherwise, so the consume is never unaudited and a sealed
+  confirmation event never recomputes as tampered. Access observers see a
+  consume only when it owns its transaction (see [Consume](#consume)).
+  Challenges and mismatches go to metrics only. The business change stays
+  in the records audit trail, correlated with the confirmation id.
 - **Detection signals** (`ISecuritySignalWriter`, reserved prefix):
 
 | Rule | Severity |
@@ -585,7 +749,7 @@ The host therefore registers both the scoped `TContext` and
 | `tasselli.action.ticket.secret` (known selector, wrong secret) | Medium |
 | `tasselli.action.locked` (a challenge locked by phrase mismatches) | Medium |
 | `tasselli.action.unconsumed` (handler returned without consuming, see the filter order) | High |
-| `tasselli.action.not_configured` (the expected header reached an endpoint without an action) | Medium |
+| `tasselli.action.not-configured` (the expected header reached an endpoint without an action) | Medium |
 | `tasselli.action.challenge.limit` (one per subject and action per hour at the limit) | Low |
 
 A state mismatch (a version or name changed between challenge and use) is
@@ -601,12 +765,16 @@ Metrics: `tasselli.action.challenges{action,reason}`,
 0.34.0 with a pointer to this contract. Tasselli builds with
 `TreatWarningsAsErrors`, so `Error.cs` keeps its `JsonDerivedType` entry for
 the old type under a `#pragma warning disable CS0618` with a comment, and
-adds one for `ActionConfirmationRequiredError`. Hosts that use the old
-types and treat warnings as errors will fail to build on 0.34.0 until they
-migrate or suppress CS0618; the changelog says so. Removal:
+adds one each for `ActionConfirmationRequiredError`,
+`ActionPhraseMismatchError` and `ActionAlreadyCompletedError`. Hosts that
+use the old types and treat warnings as errors will fail to build on 0.34.0
+until they migrate or suppress CS0618; the changelog says so. Removal:
 0.36.0. `ErrorType.RequireAuthConfirmation` (5) stays and carries the new
 error, so clients that branch on `error.type` keep working.
-`docs/content/action-confirmation.md` is rewritten around the new contract.
+`docs/content/action-confirmation.md` is rewritten around the new contract
+and keeps the heading "OIDC-only users: dedicated reauthentication", whose
+anchor four pages link to. An Italian copy is created at
+`docs/translations/it/action-confirmation.md`; none exists today.
 
 ### Required mappings
 
@@ -614,8 +782,11 @@ error, so clients that branch on `error.type` keep working.
 `ActionConfirmationConfiguration`, `AuthenticationAuditConfiguration`,
 `AuthenticationAuditActionConfiguration` and, when the access chain is on,
 `ApplyTasselliAccessChainTables` (which includes
-`AuthenticationAuditChainConfiguration`). Startup fails when one is
-missing. When the identity tables already live in another context on the
+`AuthenticationAuditChainConfiguration`). When the access chain is on, the
+identity context that `AddTasselliAccessChain<TIdentity>` uses maps
+`AuthenticationAuditActionConfiguration` too, so the sealer, export and
+verify recompute the same hash as the consume wrote. Startup checks both
+contexts and fails when one mapping is missing. When the identity tables already live in another context on the
 same database, `TContext` maps the audit and chain tables a second time
 with `ExcludeFromMigrations()`, so only the identity context migrates them.
 Under a database per tenant with the tables in the tenant context, consume
@@ -625,16 +796,18 @@ events go to the access chain of that tenant database, in the partition an
 
 ### Persistence
 
-New mappings in `Tasselli.Authentication.EntityFrameworkCore`; the host
-applies them and generates its own migrations with its EF tooling. Tasselli
-ships none and uses no SQL text (`docs/engineering/persistence-rules.md`).
+New mappings and the `IActionConfirmationStore` implementation in
+`Tasselli.Authentication.EntityFrameworkCore`; the host applies them and
+generates its own migrations with its EF tooling. Tasselli ships none and
+uses no SQL text (`docs/engineering/persistence-rules.md`). Every digest
+column is 64 characters of lowercase hex.
 
 - `authentication_action_confirmations`: id (Guid, the selector), authority
-  hash, account key (64), session id, context id (128, empty for none),
-  tenant id (128, empty for none), action (64), request digest (44), state
-  digest (44), phrase digest (44, empty for none), assurance level and
+  hash (64), account key (64), session id, context id (128, empty for none),
+  tenant id (128, empty for none), action (64), request digest (64), state
+  digest (64), phrase digest (64, empty for none), assurance level and
   maximum age ticks, allow elevation, security version, state (Open,
-  Verified, Locked), attempts, locked at, secret digest (44, empty until
+  Verified, Locked), attempts, locked at, secret digest (64, empty until
   verified), authenticated at, consumed at, created, challenge expiry and
   ticket expiry, all instants as UTC ticks, and a concurrency version.
   Indexes: primary key on id; (account key, action, created) for limits and
@@ -644,14 +817,21 @@ ships none and uses no SQL text (`docs/engineering/persistence-rules.md`).
   action, resource kind, digests of target ids, request, state and
   operation key, method.
 
-The phrase digest is SHA-256 over the challenge id and the normalized phrase. It
-keeps resource names out of plain view, but a short or common name can be
-recovered by trying candidates, so the table is treated as personal data: short
-retention and erasure. A new hosted sweep deletes a row `Retention` after the
-latest of its ticket expiry, its `locked at` plus `Cooldown` and its creation
-plus `ChallengeWindow`, with a batched `ExecuteDelete`, so no row that a limit
-still reads is removed. Subject erasure deletes rows by account key and redacts
-detail rows as it does audit rows. Store tests run on SQLite and PostgreSQL
+The phrase digest is `Hash("action-phrase:" + challengeId + "\n" +
+normalizedPhrase)`. It keeps resource names out of plain view, but a short
+or common name can be recovered by trying candidates, so the table is
+treated as personal data: short retention and erasure. The store port has a
+public `PurgeAsync(now)` that deletes a row `Retention` after the latest of
+its ticket expiry, its `locked at` plus `Cooldown` and its creation plus
+`ChallengeWindow`, with a batched `ExecuteDelete` as `SignalRetentionService`
+does, so no row that a limit still reads is removed. A hosted service in
+`Tasselli.Authentication.AspNetCore`, where hosting comes with the ASP.NET
+Core framework reference, calls it on a timer; the EF package gains no
+hosting dependency. Subject erasure deletes
+`authentication_action_confirmations` rows by account key. It keeps
+`authentication_audit` and `authentication_audit_action` rows, as it keeps
+inspection detail rows: they hold digests and codes only, and redacting them
+would break the chain hash. Store tests run on SQLite and PostgreSQL
 (concurrent consumes on PostgreSQL); DDL and the conditional updates run live on
 SQL Server 2022, with a row in the persistence rules table. No existing table
 changes.
@@ -668,7 +848,7 @@ challenge:
    `Authentication.ActionConfirmationNotConfigured` before the handler runs
    when that header reaches an endpoint without
    `TasselliActionConfirmationMetadata`, and emits
-   `tasselli.action.not_configured`. On an endpoint with an action the
+   `tasselli.action.not-configured`. On an endpoint with an action the
    header is ignored. Hosts before 0.34 ignore it too, which the second
    guard covers.
 2. **Capability gate.** `AuthenticationStateV2` gains, as an additive
@@ -771,18 +951,25 @@ These carry over from the earlier draft and bind the implementation:
 
 ### Test plan
 
-- Unit: option bounds; policy validation (duplicate actions,
-  `AcceptTasselliStepUp` on the endpoint or a group, MVC endpoint, age above
-  `StepUpMaximumAge`); RFC 8785 test vectors, payload builder output for
-  decimals, dates and Guids, target order, payload size; assurance fold
-  with group metadata; phrase normalization and case folding.
-- HTTP through the real pipeline: challenge shape and `no-store`; `Resolve`
+- Unit, in `Tasselli.Authentication`: option bounds; RFC 8785 test
+  vectors, payload builder output for decimals, dates and Guids, target
+  order, payload size, digest prefixes and widths; phrase normalization and
+  case folding.
+- The filter, policy and fold are tested over HTTP only, since the
+  AspNetCore package has no `InternalsVisibleTo`: policy validation
+  (duplicate actions at start, `AcceptTasselliStepUp` on the endpoint or a
+  group, MVC endpoint, age above `StepUpMaximumAge`); assurance fold with
+  group metadata and the host step-up policy; filter order with a group
+  filter that reads `IAssuranceVerifiedFeature`.
+- HTTP through the real pipeline: challenge shape against a golden string,
+  and `no-store`; `Resolve`
   null with no row written; phrase mismatch, lock and cooldown at issuance
   and verification across a replacement challenge; wrong, cancelled,
   expired and insufficient proofs; a step-up header on the action endpoint
   left unredeemed; password, TOTP, passkey and provider proofs;
   passkey-only and SSO-only accounts; `MfaSetupRequired`; impersonation,
-  restricted and recovery sessions; API keys; missing CSRF.
+  restricted and recovery sessions; API keys and no session; missing
+  CSRF.
 - Binding: version or name change (state, no signal), foreign session,
   subject and tenant, context switch, changed body, query or operation key
   (request), expired ticket, stale authentication at use.
@@ -793,8 +980,11 @@ These carry over from the earlier draft and bind the implementation:
   `AlreadyCompleted`), rollback leaving the ticket usable, the
   no-transaction form, pending changes refused, the unconsumed check, a
   permission change or revocation before the consume, startup failure
-  without the audit mappings. Stores on SQLite, PostgreSQL and live SQL
-  Server 2022; sweep, erasure, audit chain hashes, signals and metrics.
+  without the audit mappings on either context, observers called only
+  when the consume owns its transaction. Stores on SQLite, PostgreSQL and
+  live SQL Server 2022; sweep, erasure keeping audit and detail rows, audit
+  chain hashes (existing hashes and exports unchanged, an action event
+  sealed and verified through the identity context), signals and metrics.
 - Kit: malformed challenges, no resend before confirmation, no terminal
   receipt for the challenge, minted key carried to the resume, ticket never
   in a browser answer, receipt or log, `confirm` refused with `stepUp`,
@@ -812,7 +1002,7 @@ These carry over from the earlier draft and bind the implementation:
 ### Delivery plan
 
 - **Tasselli 0.34.0**, in one phase: every piece above, the `[Obsolete]`
-  marks and the rewritten guide.
+  marks and the rewritten guide with its Italian copy.
 - **Kit minor after 0.4.3**, once 0.34.0 is published for its contract
   tests: every Kit piece above.
 - Later, not scheduled: see [Future possibilities](#future-possibilities).
@@ -847,6 +1037,8 @@ An unauthenticated caller learns nothing: every route needs a session.
 ## Drawbacks
 
 - One extra round trip and a dialog on every protected action.
+- Access observers miss a consume made inside the host's transaction; the
+  audit and chain rows are still written.
 - Handlers must call the consume; the after-check sees a forgotten call
   only after the handler ran, and only by its code path.
 - Two delegates per action (`Describe` and `Resolve`), and `Resolve` runs
