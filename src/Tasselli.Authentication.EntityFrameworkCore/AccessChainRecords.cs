@@ -54,6 +54,36 @@ public sealed class AuthenticationAuditInspectionRecord
         "[authentication audit inspection record]";
 }
 
+/// <summary>
+/// What an action confirmation event (Authentication.ActionConfirmed,
+/// Authentication.ActionConfirmationLocked,
+/// Authentication.ActionTicketConsumed, Authentication.ActionTicketRejected)
+/// confirmed; written with its authentication_audit row and committed into
+/// the event's content hash. Codes and lowercase hex digests only.
+/// Insert-only, and kept with its event by subject erasure.
+/// </summary>
+public sealed class AuthenticationAuditActionRecord
+{
+    public Guid AuditId { get; set; }
+    public string Action { get; set; } = "";
+
+    /// <summary>The kind of the first target in ordinal order; null when the event carries no targets.</summary>
+    public string? ResourceKind { get; set; }
+
+    /// <summary>SHA-256 of "action-target:" and each target id, in ordinal target order, comma-separated.</summary>
+    public string? TargetDigests { get; set; }
+    public string RequestDigest { get; set; } = "";
+    public string StateDigest { get; set; } = "";
+
+    /// <summary>SHA-256 of "action-operation:" and the operation key; null without one.</summary>
+    public string? OperationDigest { get; set; }
+
+    /// <summary>The step-up method used at verification; null when the session's own authentication met the requirement.</summary>
+    public string? Method { get; set; }
+
+    public override string ToString() => "[authentication audit action record]";
+}
+
 /// <summary>Sealer queue row of the access stream; no evidentiary value.</summary>
 public sealed class AccessPendingRecord
 {
@@ -264,6 +294,33 @@ public sealed class AuthenticationAuditInspectionConfiguration(
         builder.Property(row => row.Format).HasMaxLength(80);
         builder.Property(row => row.PerformedByKey).HasMaxLength(128);
         builder.Property(row => row.OnBehalfOfKey).HasMaxLength(128);
+    }
+}
+
+/// <summary>Maps authentication_audit_action. No FK, matching authentication_audit.</summary>
+public sealed class AuthenticationAuditActionConfiguration(
+    string? schema = null
+) : IEntityTypeConfiguration<AuthenticationAuditActionRecord>
+{
+    public void Configure(
+        EntityTypeBuilder<AuthenticationAuditActionRecord> builder
+    )
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.ToTable("authentication_audit_action", schema);
+        builder.HasKey(row => row.AuditId);
+        builder.Property(row => row.AuditId).ValueGeneratedNever();
+        builder.Property(row => row.Action).IsRequired().HasMaxLength(64);
+        builder.Property(row => row.ResourceKind).HasMaxLength(64);
+        // At most 100 digests of 64 characters and their commas.
+        builder.Property(row => row.TargetDigests).HasMaxLength(6499);
+        builder
+            .Property(row => row.RequestDigest)
+            .IsRequired()
+            .HasMaxLength(64);
+        builder.Property(row => row.StateDigest).IsRequired().HasMaxLength(64);
+        builder.Property(row => row.OperationDigest).HasMaxLength(64);
+        builder.Property(row => row.Method).HasMaxLength(32);
     }
 }
 

@@ -83,6 +83,59 @@ public sealed class SqlServerStoreTests
     }
 
     [Fact]
+    public void SqlServerMigrationCreatesTheActionConfirmationTables()
+    {
+        using var context = new ActionContext(
+            new DbContextOptionsBuilder<ActionContext>()
+                .UseSqlServer(
+                    "Server=sqlserver.invalid;Database=tasselli;Encrypt=True"
+                )
+                .Options
+        );
+        IModel model = context.GetService<IDesignTimeModel>().Model;
+        string sql = string.Join(
+            "\n",
+            context
+                .GetService<IMigrationsSqlGenerator>()
+                .Generate(
+                    context
+                        .GetService<IMigrationsModelDiffer>()
+                        .GetDifferences(null, model.GetRelationalModel()),
+                    model
+                )
+                .Select(command => command.CommandText)
+        );
+
+        foreach (
+            string expected in new[]
+            {
+                "CREATE TABLE [security].[authentication_action_confirmations]",
+                "[AccountKey] nvarchar(64) NOT NULL",
+                "[ContextId] nvarchar(128) NOT NULL",
+                "[TenantId] nvarchar(128) NOT NULL",
+                "[Action] nvarchar(64) NOT NULL",
+                "[RequestDigest] nvarchar(64) NOT NULL",
+                "[PhraseDigest] nvarchar(64) NOT NULL",
+                "[SecretDigest] nvarchar(64) NOT NULL",
+                "[Method] nvarchar(32) NOT NULL",
+                "[ConsumedUtcTicks] bigint NULL",
+                "CONSTRAINT [PK_authentication_action_confirmations] PRIMARY KEY ([Id])",
+                "CREATE INDEX [IX_authentication_action_confirmations_AccountKey_Action_CreatedUtcTicks] ON [security].[authentication_action_confirmations] ([AccountKey], [Action], [CreatedUtcTicks]);",
+                "CREATE INDEX [IX_authentication_action_confirmations_ChallengeExpiresUtcTicks] ON [security].[authentication_action_confirmations] ([ChallengeExpiresUtcTicks]);",
+                "CREATE TABLE [security].[authentication_audit_action]",
+                "[TargetDigests] nvarchar(max) NULL",
+                "[OperationDigest] nvarchar(64) NULL",
+                "CONSTRAINT [PK_authentication_audit_action] PRIMARY KEY ([AuditId])",
+            }
+        )
+        {
+            Assert.Contains(expected, sql, StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain("WHERE", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("FOREIGN KEY", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task SqlServerStoreOperationsUsePlainParameters()
     {
         var recorder = new SuppressedCommands();
@@ -313,6 +366,20 @@ public sealed class SqlServerStoreTests
             );
             modelBuilder.ApplyConfiguration(
                 new ActionLimitConfiguration("security")
+            );
+        }
+    }
+
+    private sealed class ActionContext(DbContextOptions<ActionContext> options)
+        : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(
+                new ActionConfirmationConfiguration("security")
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditActionConfiguration("security")
             );
         }
     }

@@ -61,6 +61,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     private readonly AccessChainOptions _chainOptions = new();
     private bool? _accessChainMapped;
     private bool? _inspectionMapped;
+    private bool? _actionMapped;
 
     /// <summary>
     /// Writes one Audit.Exported, Audit.Verified, Audit.Revealed,
@@ -309,6 +310,17 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                             cancellationToken
                         )
                     : [];
+            Dictionary<Guid, AuthenticationAuditActionRecord> actions =
+                ActionMapped(context)
+                    ? await context
+                        .Set<AuthenticationAuditActionRecord>()
+                        .AsNoTracking()
+                        .Where(row => pageIds.Contains(row.AuditId))
+                        .ToDictionaryAsync(
+                            row => row.AuditId,
+                            cancellationToken
+                        )
+                    : [];
             Dictionary<Guid, AuthenticationAccessContextRecord> contexts = [];
             if (AccessContextMapped(context))
             {
@@ -337,6 +349,9 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                             ? InspectionDetails(details)
                             : null,
                         null,
+                        actions.GetValueOrDefault(audit.Id) is { } action
+                            ? ActionDetails(action)
+                            : null,
                         cancellationToken
                     )
                 );
@@ -466,6 +481,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         string? commitment,
         AccessInspectionDetails? inspection,
         string? partition,
+        AccessActionDetails? action,
+        string? selectedContext,
         CancellationToken cancellationToken
     )
     {
@@ -473,17 +490,22 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         {
             return;
         }
-        // The session's selected context, when the session row is tracked in
-        // this save; the resolver may map it to a tenant partition.
-        string? selected =
-            sessionId is { } id
-            && context.Model.FindEntityType(typeof(InteractiveSessionRecord))
-                is not null
-                ? context
-                    .Set<InteractiveSessionRecord>()
-                    .Local.FirstOrDefault(row => row.Id == id)
-                    ?.ContextKey
-                : null;
+        // The session's selected context, given by a caller that tracks no
+        // session row or taken from the session row tracked in this save; the
+        // resolver may map it to a tenant partition.
+        string? selected = selectedContext
+            ?? (
+                sessionId is { } id
+                && context.Model.FindEntityType(
+                    typeof(InteractiveSessionRecord)
+                )
+                    is not null
+                    ? context
+                        .Set<InteractiveSessionRecord>()
+                        .Local.FirstOrDefault(row => row.Id == id)
+                        ?.ContextKey
+                    : null
+            );
         (AuthenticationAuditChainRecord chain, AccessPendingRecord pending) =
             await ChainRowsAsync(
                 audit,
@@ -492,6 +514,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 selected,
                 inspection,
                 partition,
+                action,
                 cancellationToken
             );
         context.AddRange(chain, pending);
@@ -507,6 +530,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         string? selectedContext,
         AccessInspectionDetails? inspection,
         string? partition,
+        AccessActionDetails? action,
         CancellationToken cancellationToken
     )
     {
@@ -554,6 +578,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         )
         {
             Inspection = inspection,
+            Action = action,
         }.ComputeHash();
         return (
             new AuthenticationAuditChainRecord
@@ -605,6 +630,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             );
         }
     }
+
+    private bool ActionMapped(TContext context) =>
+        _actionMapped ??=
+            context.Model.FindEntityType(
+                typeof(AuthenticationAuditActionRecord)
+            )
+                is not null;
 
     private bool InspectionMapped(TContext context) =>
         _inspectionMapped ??=

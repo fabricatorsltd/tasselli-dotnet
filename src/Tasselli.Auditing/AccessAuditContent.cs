@@ -26,12 +26,17 @@ public sealed record AccessAuditContent(
     /// <summary>Audit.Exported and Audit.Verified events: what was inspected, by whom.</summary>
     public AccessInspectionDetails? Inspection { get; init; }
 
+    /// <summary>Action confirmation events: what was confirmed or consumed; null for every other event, whose hash and JSON then stay as before.</summary>
+    public AccessActionDetails? Action { get; init; }
+
     /// <summary>
     /// SHA-256(prefix "access" || uuid Id || string ChainId || int64
     /// OccurredUtcTicks || string AuthorityHash || string AccountKey ||
     /// string EventCode || string ActorKey || nullable uuid SessionId ||
-    /// nullable raw Commitment || nullable raw Inspection digest). Column values are strings, so a value edited
-    /// by hand still hashes; only the commitment is a raw hash.
+    /// nullable raw Commitment || nullable raw Inspection digest, then
+    /// 0x01 and the raw Action digest only when set). Column values are
+    /// strings, so a value edited by hand still hashes; only the commitment
+    /// is a raw hash.
     /// </summary>
     public string ComputeHash()
     {
@@ -44,10 +49,11 @@ public sealed record AccessAuditContent(
             .Text(EventCode)
             .Text(ActorKey)
             .NullableUuid(SessionId);
-        return writer
-            .NullableHash(Commitment)
-            .NullableHash(Inspection?.Digest())
-            .Sha256();
+        writer.NullableHash(Commitment).NullableHash(Inspection?.Digest());
+        // Appended only when present, so every older hash stays valid.
+        return (
+            Action is { } action ? writer.NullableHash(action.Digest()) : writer
+        ).Sha256();
     }
 
     /// <summary>The export form: every hashed column, plus the stored hash.</summary>
@@ -82,6 +88,11 @@ public sealed record AccessAuditContent(
             {
                 writer.WriteNull("inspection");
             }
+            if (Action is { } action)
+            {
+                writer.WritePropertyName("action");
+                action.Write(writer);
+            }
             writer.WriteString("contentHash", storedContentHash);
             writer.WriteEndObject();
         }
@@ -112,9 +123,76 @@ public sealed record AccessAuditContent(
                 && inspection.ValueKind == JsonValueKind.Object
                     ? AccessInspectionDetails.Read(inspection)
                     : null,
+            Action =
+                content.TryGetProperty("action", out JsonElement action)
+                && action.ValueKind == JsonValueKind.Object
+                    ? AccessActionDetails.Read(action)
+                    : null,
         };
 
     public override string ToString() => "[access audit content]";
+}
+
+/// <summary>
+/// What an action confirmation event confirmed, committed into the event's
+/// content hash through Digest. Every value is a code or a lowercase hex
+/// digest; no resource name or id is kept.
+/// </summary>
+public sealed record AccessActionDetails(
+    string Action,
+    string? ResourceKind,
+    string? TargetDigests,
+    string RequestDigest,
+    string StateDigest,
+    string? OperationDigest,
+    string? Method
+)
+{
+    /// <summary>
+    /// SHA-256(prefix "access-action" || string Action || string
+    /// ResourceKind || string TargetDigests || string RequestDigest ||
+    /// string StateDigest || string OperationDigest || string Method),
+    /// lowercase hex.
+    /// </summary>
+    public string Digest() =>
+        new AuditCanonicalWriter("access-action")
+            .Text(Action)
+            .Text(ResourceKind)
+            .Text(TargetDigests)
+            .Text(RequestDigest)
+            .Text(StateDigest)
+            .Text(OperationDigest)
+            .Text(Method)
+            .Sha256();
+
+    /// <summary>Writes the details as a JSON object.</summary>
+    public void Write(Utf8JsonWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.WriteStartObject();
+        writer.WriteString("action", Action);
+        writer.WriteString("resourceKind", ResourceKind);
+        writer.WriteString("targetDigests", TargetDigests);
+        writer.WriteString("requestDigest", RequestDigest);
+        writer.WriteString("stateDigest", StateDigest);
+        writer.WriteString("operationDigest", OperationDigest);
+        writer.WriteString("method", Method);
+        writer.WriteEndObject();
+    }
+
+    /// <summary>Reads the details from the JSON object Write produced.</summary>
+    public static AccessActionDetails Read(JsonElement value) =>
+        new(
+            value.GetProperty("action").GetString()!,
+            value.GetProperty("resourceKind").GetString(),
+            value.GetProperty("targetDigests").GetString(),
+            value.GetProperty("requestDigest").GetString()!,
+            value.GetProperty("stateDigest").GetString()!,
+            value.GetProperty("operationDigest").GetString(),
+            value.GetProperty("method").GetString()
+        );
+
+    public override string ToString() => "[access action details]";
 }
 
 /// <summary>
