@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
-using Tasselli.Authentication;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Kernel.AspNetCore;
 
