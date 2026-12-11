@@ -7,6 +7,9 @@ namespace Tasselli.Kernel.Common;
 /// <c>X-Auth-Confirmation</c> header; the BE binds the token to user + method +
 /// path + body-hash so it can't be reused across requests.
 /// </summary>
+[Obsolete(
+    "Use ActionConfirmationRequiredError and RequireTasselliActionConfirmation. Removed in 0.36.0."
+)]
 public sealed record RequireAuthConfirmationError : Error
 {
     public const string DefaultCode = "Auth.ConfirmationRequired";
@@ -14,11 +17,13 @@ public sealed record RequireAuthConfirmationError : Error
     public RequireAuthConfirmationError(
         string actionToken,
         int expiresInSeconds,
-        ConfirmationMode mode = ConfirmationMode.Simple)
+        ConfirmationMode mode = ConfirmationMode.Simple
+    )
         : base(
             DefaultCode,
             "Action requires explicit confirmation.",
-            ErrorType.RequireAuthConfirmation)
+            ErrorType.RequireAuthConfirmation
+        )
     {
         ActionToken = actionToken;
         ExpiresInSeconds = expiresInSeconds;
