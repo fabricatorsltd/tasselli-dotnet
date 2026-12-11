@@ -2,9 +2,12 @@ using System.Reflection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.ActionConfirmation;
@@ -185,6 +188,10 @@ public sealed class ActionConfirmationConventionTests
                 failures
             );
         }
+        Assert.Contains(
+            "Register an IActionConfirmationStore, for example AddTasselliActionConfirmationStore, with AddTasselliActionConfirmation.",
+            failures
+        );
 
         // Each registration satisfies exactly its own message.
         await using WebApplication strong = Bare(services =>
@@ -408,6 +415,58 @@ public sealed class ActionConfirmationConventionTests
     }
 
     [Fact]
+    public void AnEndpointThatAnswersASafeMethodIsRefused()
+    {
+        // A safe method carries no CSRF header, so a page of a sibling site
+        // could spend the person's challenge window.
+        foreach (
+            Action<WebApplication> map in new Action<WebApplication>[]
+            {
+                app => app.MapGet("/a", () => "ok").Confirm("a"),
+                app => app.MapMethods("/a", ["HEAD"], () => "ok").Confirm("a"),
+                app =>
+                    app.MapMethods("/a", ["post", "get"], () => "ok")
+                        .Confirm("a"),
+                app => app.Map("/a", () => "ok").Confirm("a"),
+            }
+        )
+        {
+            WebApplication app = Builder();
+            map(app);
+            Assert.Contains(
+                "GET",
+                Assert
+                    .Throws<InvalidOperationException>(() => Endpoints(app))
+                    .Message
+            );
+        }
+        WebApplication unsafeMethods = Builder();
+        unsafeMethods
+            .MapMethods("/a", ["POST", "PUT"], () => "ok")
+            .Confirm("a");
+        Assert.Single(Endpoints(unsafeMethods));
+    }
+
+    [Fact]
+    public void AnEndpointWhoseDataSourceSkipsTheFiltersIsRefused()
+    {
+        // The metadata would land and make the assurance wrapper stand aside
+        // with no filter to enforce anything.
+        WebApplication app = Builder();
+        var source = new BareDataSource(app.Services);
+        ((IEndpointRouteBuilder)app).DataSources.Add(source);
+        source
+            .Confirm("bare")
+            .RequireTasselliAssurance(AuthenticationAssurance.Primary, Five);
+        Assert.Contains(
+            "endpoint filters",
+            Assert
+                .Throws<InvalidOperationException>(() => Endpoints(app))
+                .Message
+        );
+    }
+
+    [Fact]
     public void ThePolicyAgeIsAtMostStepUpMaximumAge()
     {
         foreach (
@@ -496,6 +555,37 @@ public sealed class ActionConfirmationConventionTests
                 )
                 .Message
         );
+    }
+
+    [Fact]
+    public void TheLimitSignalMemoryStaysBoundedWithinAnHour()
+    {
+        Type type = typeof(TasselliActionConfirmation).Assembly.GetType(
+            "Tasselli.Authentication.AspNetCore.ActionConfirmationState",
+            throwOnError: true
+        )!;
+        object state = Activator.CreateInstance(type, nonPublic: true)!;
+        MethodInfo claim = type.GetMethod(
+            "TryClaimLimitSignal",
+            BindingFlags.NonPublic | BindingFlags.Instance
+        )!;
+        var limits = (System.Collections.ICollection)
+            type.GetField(
+                        "_limits",
+                        BindingFlags.NonPublic | BindingFlags.Instance
+                    )!
+                .GetValue(state)!;
+        var now = new DateTimeOffset(2026, 1, 1, 10, 0, 0, TimeSpan.Zero);
+        bool Claim(string subject) =>
+            (bool)claim.Invoke(state, [subject, "a", now])!;
+
+        Assert.True(Claim("subject-0"));
+        Assert.False(Claim("subject-0"));
+        for (int index = 1; index <= 10_500; index++)
+        {
+            Assert.True(Claim("subject-" + index));
+            Assert.True(limits.Count <= 10_000);
+        }
     }
 
     [Fact]
@@ -783,6 +873,57 @@ public sealed class ActionConfirmationConventionTests
                     BindingFlags.NonPublic | BindingFlags.Static
                 )!
                 .Invoke(null, [endpoint, host])!;
+
+    // Runs the conventions but builds the endpoint without its filters.
+    private sealed class BareDataSource(IServiceProvider services)
+        : EndpointDataSource,
+            IEndpointConventionBuilder
+    {
+        private readonly List<Action<EndpointBuilder>> _conventions = [];
+        private readonly List<Action<EndpointBuilder>> _finally = [];
+
+        public override IReadOnlyList<Endpoint> Endpoints
+        {
+            get
+            {
+                var builder = new RouteEndpointBuilder(
+                    context => context.Response.WriteAsync("effect"),
+                    RoutePatternFactory.Parse("/bare"),
+                    0
+                )
+                {
+                    ApplicationServices = services,
+                };
+                builder.Metadata.Add(
+                    typeof(BareDataSource).GetMethod(
+                        nameof(Handle),
+                        BindingFlags.NonPublic | BindingFlags.Static
+                    )!
+                );
+                builder.Metadata.Add(new HttpMethodMetadata(["POST"]));
+                foreach (Action<EndpointBuilder> convention in _conventions)
+                {
+                    convention(builder);
+                }
+                foreach (Action<EndpointBuilder> convention in _finally)
+                {
+                    convention(builder);
+                }
+                return [builder.Build()];
+            }
+        }
+
+        public void Add(Action<EndpointBuilder> convention) =>
+            _conventions.Add(convention);
+
+        public void Finally(Action<EndpointBuilder> finallyConvention) =>
+            _finally.Add(finallyConvention);
+
+        public override IChangeToken GetChangeToken() =>
+            NullChangeToken.Singleton;
+
+        private static string Handle() => "effect";
+    }
 }
 
 internal static class ActionConfirmationConventions

@@ -132,7 +132,9 @@ public static partial class IdentityEndpoints
     /// <summary>
     /// Maps the Tasselli identity routes under prefix: the authentication
     /// state, password reauthentication (only with AddTasselliIdentity
-    /// passwords), factor management, step-up and discoverable passkey login.
+    /// passwords), action confirmation (only with
+    /// AddTasselliActionConfirmation), factor management, step-up and
+    /// discoverable passkey login.
     /// Responses are a ResultEnvelope with Cache-Control: no-store and
     /// Vary: Origin; the group uses the InteractiveSessionDefaults.IdentityCors
     /// policy and WithTasselliDenials. Requires AddTasselliIdentity.
@@ -186,14 +188,17 @@ public static partial class IdentityEndpoints
                 ) =>
                     HandleAsync(http, async () =>
                         Ok(
-                            WithoutUnsupportedProviders(
+                            WithFeatures(
                                 http,
-                                await state.ReadAsync(
-                                    Feature(http).Identity,
-                                    string.IsNullOrEmpty(tenantId)
-                                        ? null
-                                        : tenantId,
-                                    http.RequestAborted
+                                WithoutUnsupportedProviders(
+                                    http,
+                                    await state.ReadAsync(
+                                        Feature(http).Identity,
+                                        string.IsNullOrEmpty(tenantId)
+                                            ? null
+                                            : tenantId,
+                                        http.RequestAborted
+                                    )
                                 )
                             )
                         )
@@ -240,6 +245,13 @@ public static partial class IdentityEndpoints
         )
         {
             MapProviderReauthentication(group, routes);
+        }
+        if (
+            endpoints.ServiceProvider.GetService<ActionConfirmationRegistration>()
+            is not null
+        )
+        {
+            MapActionConfirmation(group);
         }
         MapFactors(group, routes);
         MapStepUp(group, routes);

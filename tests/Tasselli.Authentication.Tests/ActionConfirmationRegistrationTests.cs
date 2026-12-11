@@ -67,6 +67,23 @@ public sealed class ActionConfirmationRegistrationTests
     }
 
     [Fact]
+    public async Task WithoutTheActionOptionsTheStoreKeepsItsOwnValues()
+    {
+        // A purge host: the store alone, with the issuers' limits.
+        ServiceCollection services = Services<FullContext>(options =>
+            options.Cooldown = TimeSpan.FromHours(2)
+        );
+        await using ServiceProvider provider = services.BuildServiceProvider();
+
+        Assert.Equal(
+            TimeSpan.FromHours(2),
+            provider
+                .GetRequiredService<IOptions<ActionConfirmationStoreOptions>>()
+                .Value.Cooldown
+        );
+    }
+
+    [Fact]
     public async Task WithTheChainOnTheIdentityContextMustMapTheDetail()
     {
         ServiceCollection missing = Services<ChainedContext>();

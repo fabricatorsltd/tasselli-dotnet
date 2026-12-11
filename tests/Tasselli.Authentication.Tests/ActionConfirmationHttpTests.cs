@@ -2,23 +2,23 @@ using System.Net;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.ActionConfirmation;
 using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
 
 namespace Tasselli.Integrations.Tests;
 
-// The convention over HTTP. The action filter is slice 5: until then it
-// refuses every request with the exception these tests use as the sign that
-// the request reached it and nothing else answered first.
+// The convention over HTTP. The stub action resolves nothing, so a request
+// that reaches the filter with a session answers 404 and one without a
+// session 401, and nothing else answered first.
 public sealed partial class SessionHttpTests
 {
-    private const string FilterStub =
-        "Action confirmation filter not implemented";
-
     [Fact]
     public async Task TheAssuranceWrapperStandsAsideOnAnActionEndpoint()
     {
@@ -35,14 +35,11 @@ public sealed partial class SessionHttpTests
             )
         );
         // On the action endpoint the request reaches the filter.
-        Assert.Equal(
-            FilterStub,
-            (
-                await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                    caller.SendAsync("/ac/action", new { })
-                )
-            ).Message
+        using HttpResponseMessage action = await caller.SendAsync(
+            "/ac/action",
+            new { }
         );
+        Assert.Equal(HttpStatusCode.NotFound, action.StatusCode);
     }
 
     [Fact]
@@ -53,9 +50,16 @@ public sealed partial class SessionHttpTests
         Caller caller = await OldSessionAsync(host, SessionProfile.Native);
         string proof = await PasswordProofAsync(caller);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            caller.SendAsync("/ac/action", new { }, (StepUpHeader, proof))
-        );
+        using (
+            HttpResponseMessage action = await caller.SendAsync(
+                "/ac/action",
+                new { },
+                (StepUpHeader, proof)
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.NotFound, action.StatusCode);
+        }
 
         // The proof is still redeemable, once, where the wrapper enforces.
         Assert.Equal(
@@ -82,13 +86,18 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
-    public async Task AnActionEndpointDoesNotRefuseImpersonationInTheWrapper()
+    public async Task AnActionEndpointRefusesImpersonationInTheFilter()
     {
         await using var host = new HttpFixture();
+
         await StartImpersonationAsync(
             host,
             new Authorizer(),
-            more: services => services.AddTasselliActionConfirmation(),
+            more: services =>
+            {
+                services.AddTasselliActionConfirmation();
+                AddActionStore(services);
+            },
             map: MapActionFixtures
         );
         using PasskeyTests.SoftwareAuthenticator device =
@@ -103,15 +112,19 @@ public sealed partial class SessionHttpTests
             (HttpStatusCode.Conflict, ImpersonationActions.StepUp),
             await RefusalAsync(await caller.SendAsync("/ac/plain", new { }))
         );
-        // With and without a proof, the wrapper does not answer first.
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            caller.SendAsync("/ac/action", new { })
+        // With and without a proof, the filter refuses it for the action.
+        Assert.Equal(
+            (HttpStatusCode.Conflict, ImpersonationActions.ActionConfirmation),
+            await RefusalAsync(await caller.SendAsync("/ac/action", new { }))
         );
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            caller.SendAsync(
-                "/ac/action",
-                new { },
-                (StepUpHeader, new string('a', 43))
+        Assert.Equal(
+            (HttpStatusCode.Conflict, ImpersonationActions.ActionConfirmation),
+            await RefusalAsync(
+                await caller.SendAsync(
+                    "/ac/action",
+                    new { },
+                    (StepUpHeader, new string('a', 43))
+                )
             )
         );
     }
@@ -203,16 +216,46 @@ public sealed partial class SessionHttpTests
         )
         {
             Assert.Equal(
-                FilterStub,
-                (
-                    await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                        host.SendAsync(path, new { })
-                    )
-                ).Message
+                "Authentication.Unauthorized",
+                await EnvelopeAsync(
+                    await host.SendAsync(path, new { }),
+                    HttpStatusCode.Unauthorized
+                )
             );
         }
         // None of the filters inside it ran.
         Assert.Empty(hits);
+    }
+
+    [Fact]
+    public async Task APreflightThatReachesAnActionIsRefusedBeforeTheSession()
+    {
+        await using var host = new HttpFixture();
+        await StartActionAsync(host, app =>
+        {
+            app.UseTasselliActionConfirmation();
+            // A preflight the routing admits, with no CORS middleware to
+            // answer it.
+            app.MapPost("/preflight", () => "ok")
+                .WithMetadata(new HttpMethodMetadata(["POST"], true))
+                .RequireTasselliActionConfirmation(
+                    "preflight",
+                    ActionConfirmationConventionTests.Stubs
+                );
+        });
+        using var request = new HttpRequestMessage(
+            HttpMethod.Options,
+            "https://example.test/preflight"
+        );
+        request.Headers.Add("Origin", "https://example.test");
+        request.Headers.Add("Access-Control-Request-Method", "POST");
+        using HttpResponseMessage response = await host.Client.SendAsync(
+            request
+        );
+        Assert.Equal(
+            "Authentication.InvalidInput",
+            await EnvelopeAsync(response, HttpStatusCode.MethodNotAllowed)
+        );
     }
 
     [Fact]
@@ -298,12 +341,11 @@ public sealed partial class SessionHttpTests
             plain.EnsureSuccessStatusCode();
         }
         Assert.Equal(
-            FilterStub,
-            (
-                await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                    host.SendAsync("/u/two", new { })
-                )
-            ).Message
+            "Authentication.Unauthorized",
+            await EnvelopeAsync(
+                await host.SendAsync("/u/two", new { }),
+                HttpStatusCode.Unauthorized
+            )
         );
     }
 
@@ -333,6 +375,79 @@ public sealed partial class SessionHttpTests
                 options.StepUpMaximumAge = TimeSpan.FromMinutes(1),
             options: options => options.TicketLifetime = TimeSpan.FromMinutes(1)
         );
+    }
+
+    // A session signed in with a recovery code reaches neither an action
+    // nor the verification route.
+    [Fact]
+    public async Task ARecoverySessionIsRefusedAtTheActionAndTheVerification()
+    {
+        await using LoginHost host = await LoginHost.StartAsync(
+            services: services =>
+            {
+                services.AddTasselliAssurance();
+                services.AddTasselliActionConfirmation();
+                AddActionStore(services);
+            },
+            map: app =>
+            {
+                app.UseTasselliActionConfirmation();
+                app.MapPost("/recovered", () => Results.Ok())
+                    .RequireTasselliActionConfirmation(
+                        "project.recovered",
+                        action =>
+                        {
+                            action.Describe = _ =>
+                                new(
+                                    [new("project", "a")],
+                                    ActionPayload.Create()
+                                );
+                            action.Resolve = (_, _, _) =>
+                                ValueTask.FromResult<ActionState?>(
+                                    new ActionState([new("1", "a")])
+                                );
+                        }
+                    );
+            }
+        );
+        await host.SeedFactorsAsync();
+        LoginClient client = await host.ClientAsync(SessionProfile.Native);
+        string continuation = (
+            await LoginHost.ValueAsync(await client.LoginAsync())
+        )
+            .GetProperty("continuation")
+            .GetString()!;
+        client.Remember(
+            await LoginHost.ValueAsync(
+                await client.SecondFactorAsync(
+                    "recovery",
+                    continuation,
+                    "0123456789ABCDEF0123456789ABCDEF",
+                    InteractiveSessionService.NewRequestId()
+                )
+            )
+        );
+
+        foreach (
+            (string path, object body) in new (string, object)[]
+            {
+                ("/recovered", new { }),
+                (Verify, new { challengeId = new string('a', 22) }),
+            }
+        )
+        {
+            Assert.Equal(
+                "Authentication.ActionConfirmationUnavailable",
+                (
+                    await LoginHost.ErrorAsync(
+                        await client.PostAsync(path, body),
+                        HttpStatusCode.Forbidden
+                    )
+                )
+                    .GetProperty("code")
+                    .GetString()
+            );
+        }
     }
 
     [Fact]
@@ -369,24 +484,66 @@ public sealed partial class SessionHttpTests
         HttpFixture host,
         Action<WebApplication> map,
         Action<TasselliIdentityOptions>? identity = null,
-        Action<TasselliActionConfirmationOptions>? options = null
-    ) =>
-        StartIdentityAsync(
+        Action<TasselliActionConfirmationOptions>? options = null,
+        IAuthenticationFactsSource? facts = null,
+        Action<IServiceCollection>? more = null,
+        bool password = true
+    )
+    {
+        return StartIdentityAsync(
             host,
-            Admitted(host),
+            facts ?? Admitted(host),
             identity,
             more: services =>
             {
                 var passwords = new MemoryPasswords();
-                passwords.Set(host.State.Base.Subject, StoredPassword);
+                if (password)
+                {
+                    passwords.Set(host.State.Base.Subject, StoredPassword);
+                }
                 services.AddSingleton<IPasswordCredentialStore>(passwords);
                 services.AddTasselliActionConfirmation(options);
+                AddActionStore(services);
+                more?.Invoke(services);
             },
             map: map
         );
+    }
+
+    // The confirmation tables in their own SQLite file, as a host whose
+    // identity tables live in another database maps them. The container
+    // disposes the fixture, which deletes the file, with the host.
+    private static void AddActionStore(IServiceCollection services)
+    {
+        services.AddSingleton<IDbContextFactory<ActionConfirmationContext>>(_ =>
+        {
+            var store = new ActionConfirmationFixture(
+                postgres: false,
+                identity: false
+            );
+            using ActionConfirmationContext context = store.CreateDbContext();
+            context.Database.EnsureCreated();
+            return store;
+        });
+        services.AddScoped(provider =>
+            provider
+                .GetRequiredService<
+                    IDbContextFactory<ActionConfirmationContext>
+                >()
+                .CreateDbContext()
+        );
+        services.AddTasselliActionConfirmationStore<ActionConfirmationContext>();
+    }
+
+    private static ActionConfirmationFixture ActionStore(HttpFixture host) =>
+        (ActionConfirmationFixture)
+            host.App.Services.GetRequiredService<
+                IDbContextFactory<ActionConfirmationContext>
+            >();
 
     private static void MapActionFixtures(WebApplication app)
     {
+        app.UseTasselliActionConfirmation();
         RouteGroupBuilder group = app.MapGroup("/ac")
             .RequireTasselliAssurance(
                 AuthenticationAssurance.Primary,

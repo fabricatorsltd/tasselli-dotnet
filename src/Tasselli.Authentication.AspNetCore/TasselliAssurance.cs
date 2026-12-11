@@ -239,30 +239,20 @@ public static class TasselliAssurance
     )
     {
         ArgumentNullException.ThrowIfNull(endpoint);
-        TasselliActionConfirmationMetadata action =
-            endpoint.Metadata.GetMetadata<TasselliActionConfirmationMetadata>()
-            ?? throw new InvalidOperationException(
-                "The endpoint declares no action to confirm."
-            );
-        return AssuranceFold.Effective(
-            [
-                (action.Policy.Assurance, action.Policy.AllowElevation),
-                .. endpoint
-                    .Metadata.GetOrderedMetadata<TasselliAssuranceMetadata>()
-                    .Select(item => (item.Requirement, item.AllowElevation)),
-            ],
-            host
-        );
+        return AssuranceFold.Effective(Declared(endpoint), host);
     }
 
     /// <summary>
     /// EffectiveRequirement for the request's endpoint and session, with the
     /// host step-up policy read from the authority as
-    /// StrongAuthenticationService.RequireCurrentAssuranceAsync reads it.
+    /// StrongAuthenticationService.RequireCurrentAssuranceAsync reads it. The
+    /// policy is returned too, for the methods a challenge lists. Without a
+    /// declared requirement the authority is not consulted and Host is null.
     /// </summary>
     internal static async Task<(
-        AssuranceRequirement?,
-        bool
+        AssuranceRequirement? Requirement,
+        bool AllowElevation,
+        AuthenticationPolicy? Host
     )> EffectiveRequirementAsync(
         HttpContext context,
         SessionHttpIdentityFeature feature
@@ -274,6 +264,12 @@ public static class TasselliAssurance
             ?? throw new InvalidOperationException(
                 "The request has no endpoint."
             );
+        (AssuranceRequirement? Requirement, bool AllowElevation)[] declared =
+            Declared(endpoint);
+        if (declared.All(item => item.Requirement is null))
+        {
+            return (null, false, null);
+        }
         AuthenticationPolicy host = await context
             .RequestServices.GetRequiredService<IStrongAuthenticationAuthority>()
             .AuthorizeAsync(
@@ -282,7 +278,30 @@ public static class TasselliAssurance
                 AuthenticationOperation.StepUp,
                 context.RequestAborted
             );
-        return EffectiveRequirement(endpoint, host);
+        (AssuranceRequirement? requirement, bool allowElevation) =
+            AssuranceFold.Effective(declared, host);
+        return (requirement, allowElevation, host);
+    }
+
+    // The action policy's entry and every RequireTasselliAssurance entry on
+    // the endpoint and its groups.
+    private static (
+        AssuranceRequirement? Requirement,
+        bool AllowElevation
+    )[] Declared(Endpoint endpoint)
+    {
+        TasselliActionConfirmationMetadata action =
+            endpoint.Metadata.GetMetadata<TasselliActionConfirmationMetadata>()
+            ?? throw new InvalidOperationException(
+                "The endpoint declares no action to confirm."
+            );
+        return
+        [
+            (action.Enforced.Assurance, action.Enforced.AllowElevation),
+            .. endpoint
+                .Metadata.GetOrderedMetadata<TasselliAssuranceMetadata>()
+                .Select(item => (item.Requirement, item.AllowElevation)),
+        ];
     }
 
     private static TBuilder Protect<TBuilder>(
