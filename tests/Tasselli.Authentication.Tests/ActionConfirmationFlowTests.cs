@@ -636,6 +636,64 @@ public sealed partial class SessionHttpTests
         Assert.Equal(1, projects.Effects);
     }
 
+    // The old filter asked the authority before the fold on every action
+    // request, so the refusing host answered the rename 403 AccessDenied
+    // instead of a challenge.
+    [Fact]
+    public async Task OnlyAnActionThatAsksForAssuranceConsultsTheHostPolicy()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        var authority = new StepUpAuthority(host.State.Base.Authority);
+        await StartProjectsAsync(host, projects, more: services =>
+            services.AddSingleton<IStrongAuthenticationAuthority>(authority)
+        );
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        await EnrollTotpAsync(caller, host);
+        string export = "/projects/" + id + "/export";
+        string rename = "/projects/" + id + "/rename";
+
+        // A stricter host policy still folds into a Primary action.
+        authority.Level = AuthenticationAssurance.MultiFactor;
+        JsonElement challenge = await ChallengeAsync(
+            await caller.SendAsync(export, new { }, (KeyHeader, OperationKey))
+        );
+        Assert.Equal(
+            "multiFactor",
+            challenge.GetProperty("assurance").GetProperty("level").GetString()
+        );
+        Assert.Equal(["totp"], Strings(challenge.GetProperty("methods")));
+
+        // A host that refuses step-up denies the assured action only.
+        authority.Refuse = true;
+        Assert.Equal(
+            "Authentication.AccessDenied",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    export,
+                    new { },
+                    (KeyHeader, OperationKey)
+                ),
+                HttpStatusCode.Forbidden
+            )
+        );
+        string ticket = await TicketAsync(
+            caller,
+            await ChallengeAsync(
+                await caller.SendAsync(rename, new { name = "New" })
+            ),
+            null
+        );
+        using HttpResponseMessage done = await caller.SendAsync(
+            rename,
+            new { name = "New" },
+            (TicketHeader, ticket)
+        );
+        Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+        Assert.Equal(1, projects.Effects);
+    }
+
     [Fact]
     public async Task TheVerificationRouteRefusesImpersonation()
     {
@@ -2332,6 +2390,51 @@ public sealed partial class SessionHttpTests
     private sealed record RenameInput(string Name);
 
     private sealed record Project(string Name, long Version, string? Tenant);
+
+    // The test authority, with a step-up level the test raises and a switch
+    // that refuses step-up for every subject.
+    private sealed class StepUpAuthority(IStrongAuthenticationAuthority inner)
+        : IStrongAuthenticationAuthority
+    {
+        public AuthenticationAssurance? Level { get; set; }
+
+        public bool Refuse { get; set; }
+
+        public Task<AuthenticationActor> GetActorAsync(
+            CancellationToken cancellationToken
+        ) => inner.GetActorAsync(cancellationToken);
+
+        public async Task<AuthenticationPolicy> AuthorizeAsync(
+            AuthenticationActor actor,
+            AuthenticationSubject? subject,
+            AuthenticationOperation operation,
+            CancellationToken cancellationToken
+        )
+        {
+            AuthenticationPolicy policy = await inner.AuthorizeAsync(
+                actor,
+                subject,
+                operation,
+                cancellationToken
+            );
+            if (operation != AuthenticationOperation.StepUp)
+            {
+                return policy;
+            }
+            if (Refuse)
+            {
+                throw new StrongAuthenticationException(
+                    "Authentication.AccessDenied"
+                );
+            }
+            return Level is { } level
+                ? policy with
+                {
+                    RequiredAssurance = level,
+                }
+                : policy;
+        }
+    }
 
     private sealed class StoreFailures
     {

@@ -299,7 +299,7 @@ internal sealed partial class ActionConfirmationFilter(
         // 6. A challenge, or the handler with the confirmed ticket.
         AssuranceRequirement? requirement;
         bool allowElevation;
-        AuthenticationPolicy host;
+        AuthenticationPolicy? host;
         try
         {
             (requirement, allowElevation, host) =
@@ -771,7 +771,7 @@ internal sealed partial class ActionConfirmationFilter(
             AuthenticationFactorState factors = await services
                 .GetRequiredService<AuthenticationPolicyEvaluator>()
                 .FactorsAsync(login.Subject, cancellationToken);
-            methods = Methods(requirement.Level, run.Host.Methods, factors);
+            methods = Methods(requirement.Level, run.Host!.Methods, factors);
             // A level above Primary needs an enrolled factor; none is
             // answered before any row is written.
             if (
@@ -1058,7 +1058,7 @@ internal sealed partial class ActionConfirmationFilter(
         string? OperationKey,
         AssuranceRequirement? Requirement,
         bool AllowElevation,
-        AuthenticationPolicy Host
+        AuthenticationPolicy? Host
     );
 
     private sealed class VerifiedAssurance(AssuranceRequirement requirement)
