@@ -245,11 +245,11 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
-    public async Task APasskeyAccountVerifiesWithAPasskeyProof()
+    public async Task APasskeyOnlyAccountVerifiesWithAPasskeyProof()
     {
         await using var host = new HttpFixture();
         var projects = new Projects();
-        await StartProjectsAsync(host, projects);
+        await StartProjectsAsync(host, projects, password: false);
         Guid id = projects.Add("Billing API");
         Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
         using var device = new PasskeyTests.SoftwareAuthenticator(
@@ -958,6 +958,235 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task AnotherSubjectsTicketIsRejected()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        var signals = new RecordingSignalWriter();
+        await StartProjectsAsync(host, projects, signals);
+        ActionConfirmationFixture store = ActionStore(host);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        (_, ActionTicket foreign) = await store.VerifiedAsync(
+            store.Ask() with
+            {
+                Subject = Target,
+            }
+        );
+
+        Assert.Equal(
+            "expired",
+            (
+                await ChallengeAsync(
+                    await caller.SendAsync(
+                        "/projects/" + id + "/rename",
+                        new { name = "New" },
+                        (TicketHeader, foreign.Value)
+                    )
+                )
+            )
+                .GetProperty("reason")
+                .GetString()
+        );
+        Assert.Equal(
+            [SecurityRules.ActionTicketForeign],
+            signals.Signals.Select(signal => signal.Rule)
+        );
+        Assert.Equal(
+            1,
+            await store.EventsAsync("Authentication.ActionTicketRejected")
+        );
+        Assert.Equal(0, projects.Effects);
+    }
+
+    [Fact]
+    public async Task AContextSwitchAnswersAFreshChallenge()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        var signals = new RecordingSignalWriter();
+        await StartProjectsAsync(host, projects, signals, map: app =>
+            app.MapPost(
+                    "/fixture/select-context",
+                    async (
+                        HttpContext http,
+                        InteractiveSessionService sessions,
+                        SessionHttpTransport transport
+                    ) =>
+                    {
+                        SessionClient client = transport.ReadCurrent(http);
+                        await sessions.SelectContextAsync(
+                            transport.AccessToken(http, client),
+                            client,
+                            "team-7"
+                        );
+                        return Results.Ok();
+                    }
+                )
+                .RequireAuthorization()
+        );
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string path = "/projects/" + id + "/rename";
+        string ticket = await TicketAsync(
+            caller,
+            await ChallengeAsync(
+                await caller.SendAsync(path, new { name = "New" })
+            ),
+            null
+        );
+        using (
+            HttpResponseMessage selected = await caller.SendAsync(
+                "/fixture/select-context",
+                new { }
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.OK, selected.StatusCode);
+        }
+
+        Assert.Equal(
+            "changed",
+            (
+                await ChallengeAsync(
+                    await caller.SendAsync(
+                        path,
+                        new { name = "New" },
+                        (TicketHeader, ticket)
+                    )
+                )
+            )
+                .GetProperty("reason")
+                .GetString()
+        );
+        Assert.Empty(signals.Signals);
+        Assert.Equal(0, projects.Effects);
+    }
+
+    [Fact]
+    public async Task BrowserWritesNeedTheSessionCsrf()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects);
+        Guid id = projects.Add("Billing API");
+        var browser = new Browser(host);
+        await browser.BeginAsync();
+        await browser.JsonAsync(
+            "/auth/session/browser/login",
+            new
+            {
+                userId = TestUserIds.Text("user-1"),
+                proof = await browser.PrimaryProofAsync(),
+                requestId = InteractiveSessionService.NewRequestId(),
+            }
+        );
+        string path = "/projects/" + id + "/rename";
+
+        foreach (
+            (string target, object body) in new (string, object)[]
+            {
+                (path, new { name = "New" }),
+                (Verify, new { challengeId = new string('a', 22) }),
+            }
+        )
+        {
+            Assert.Equal(
+                "Authentication.InvalidSession",
+                await EnvelopeAsync(
+                    await browser.SendAsync(target, body, csrf: false),
+                    HttpStatusCode.Unauthorized
+                )
+            );
+        }
+        await ChallengeAsync(
+            await browser.SendAsync(path, new { name = "New" })
+        );
+    }
+
+    [Fact]
+    public async Task AnElevationWindowMeetsOnlyAnActionThatAllowsIt()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(
+            host,
+            projects,
+            identity: options =>
+                options.ElevationLifetime = TimeSpan.FromMinutes(5),
+            map: app =>
+                app.MapPost(
+                        "/elevated/{id:guid}",
+                        async (Guid id, HttpContext http) =>
+                        {
+                            await http.ConsumeTasselliActionTicketAsync();
+                            projects.Effect();
+                            return Results.Ok();
+                        }
+                    )
+                    .RequireTasselliActionConfirmation(
+                        "project.elevated",
+                        action =>
+                        {
+                            Acknowledge(action, projects);
+                            action.Assurance = new(
+                                AuthenticationAssurance.MultiFactor,
+                                TimeSpan.FromMinutes(5)
+                            );
+                            action.AllowElevation = true;
+                        }
+                    )
+        );
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string secret = await EnrollTotpAsync(caller, host);
+        host.State.Base.Clock.Advance();
+        await ElevateAsync(caller, await TotpStepUpAsync(caller, host, secret));
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        // The Primary session meets MultiFactor only through its window.
+        string ticket = await TicketAsync(
+            caller,
+            await ChallengeAsync(
+                await caller.SendAsync("/elevated/" + id, new { })
+            ),
+            null
+        );
+        using (
+            HttpResponseMessage done = await caller.SendAsync(
+                "/elevated/" + id,
+                new { },
+                (TicketHeader, ticket)
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+        }
+        Assert.Equal(1, projects.Effects);
+
+        // Without AllowElevation the same session needs a proof.
+        JsonElement challenge = await ChallengeAsync(
+            await caller.SendAsync("/projects/" + id + "/delete", new { })
+        );
+        Assert.Equal(
+            "Authentication.StepUpRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Verify,
+                    new
+                    {
+                        challengeId = challenge
+                            .GetProperty("challengeId")
+                            .GetString(),
+                        phrase = "Billing API",
+                    }
+                ),
+                HttpStatusCode.Unauthorized
+            )
+        );
+    }
+
+    [Fact]
     public async Task AnAuthenticationOlderThanTheAgeAtUseIsStale()
     {
         await using var host = new HttpFixture();
@@ -1587,7 +1816,8 @@ public sealed partial class SessionHttpTests
         Action<WebApplication>? map = null,
         IAuthenticationFactsSource? facts = null,
         bool pipeline = true,
-        bool password = true
+        bool password = true,
+        Action<TasselliIdentityOptions>? identity = null
     ) =>
         StartActionAsync(
             host,
@@ -1600,6 +1830,7 @@ public sealed partial class SessionHttpTests
                 MapProjects(app, projects);
                 map?.Invoke(app);
             },
+            identity: identity,
             options: options,
             facts: facts,
             more: services =>
