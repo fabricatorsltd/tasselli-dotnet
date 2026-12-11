@@ -68,6 +68,47 @@ public sealed class ErrorWireShapeTests
                 new ImpersonationRefusedError("Consent", null),
                 """{"action":"Consent","subjectAllowed":null,"code":"Impersonation.ActorRefused","description":"Not available while impersonating: the user has to do this from their own account.","type":4}"""
             },
+            {
+                new ActionConfirmationRequiredError(
+                    "q3J0Q2xkYm9yZ2l4aWV6Yw",
+                    "project.delete",
+                    "required",
+                    new ActionConfirmationResource("project", "Billing API"),
+                    1,
+                    new ActionConfirmationPhrase("Billing API", false),
+                    new ActionConfirmationAssurance("multiFactor", 300),
+                    ["passkey", "totp"],
+                    5,
+                    new DateTimeOffset(2026, 12, 4, 10, 5, 0, TimeSpan.Zero)
+                ),
+                """{"challengeId":"q3J0Q2xkYm9yZ2l4aWV6Yw","action":"project.delete","reason":"required","resource":{"kind":"project","displayName":"Billing API"},"count":1,"phrase":{"text":"Billing API","caseSensitive":false},"assurance":{"level":"multiFactor","maximumAgeSeconds":300},"methods":["passkey","totp"],"attemptsLeft":5,"expiresAt":"2026-12-04T10:05:00+00:00","code":"Authentication.ActionConfirmationRequired","description":"This action needs confirmation.","type":5}"""
+            },
+            {
+                new ActionConfirmationRequiredError(
+                    "q3J0Q2xkYm9yZ2l4aWV6Yw",
+                    "project.archive",
+                    "changed",
+                    new ActionConfirmationResource("project", "Billing API"),
+                    3,
+                    null,
+                    null,
+                    [],
+                    5,
+                    new DateTimeOffset(2026, 12, 4, 10, 5, 0, TimeSpan.Zero)
+                ),
+                """{"challengeId":"q3J0Q2xkYm9yZ2l4aWV6Yw","action":"project.archive","reason":"changed","resource":{"kind":"project","displayName":"Billing API"},"count":3,"phrase":null,"assurance":null,"methods":[],"attemptsLeft":5,"expiresAt":"2026-12-04T10:05:00+00:00","code":"Authentication.ActionConfirmationRequired","description":"This action needs confirmation.","type":5}"""
+            },
+            {
+                new ActionPhraseMismatchError(4),
+                """{"attemptsLeft":4,"code":"Authentication.ActionPhraseMismatch","description":"The phrase does not match.","type":0}"""
+            },
+            {
+                new ActionAlreadyCompletedError(
+                    "q3J0Q2xkYm9yZ2l4aWV6Yw",
+                    new DateTimeOffset(2026, 12, 4, 10, 6, 0, TimeSpan.Zero)
+                ),
+                """{"confirmationId":"q3J0Q2xkYm9yZ2l4aWV6Yw","consumedAt":"2026-12-04T10:06:00+00:00","code":"Authentication.ActionAlreadyCompleted","description":"This action was already completed.","type":4}"""
+            },
         };
 
     [Theory]
@@ -106,6 +147,33 @@ public sealed class ErrorWireShapeTests
         Assert.Equal(
             429,
             ErrorHttpStatus.Resolve(new RetryAfterError("x", "y", 5))
+        );
+        Assert.Equal(
+            403,
+            ErrorHttpStatus.Resolve(
+                new ActionConfirmationRequiredError(
+                    "c",
+                    "a",
+                    "required",
+                    new ActionConfirmationResource("k", "n"),
+                    1,
+                    null,
+                    null,
+                    [],
+                    5,
+                    DateTimeOffset.UnixEpoch
+                )
+            )
+        );
+        Assert.Equal(
+            400,
+            ErrorHttpStatus.Resolve(new ActionPhraseMismatchError(2))
+        );
+        Assert.Equal(
+            409,
+            ErrorHttpStatus.Resolve(
+                new ActionAlreadyCompletedError("c", DateTimeOffset.UnixEpoch)
+            )
         );
     }
 
