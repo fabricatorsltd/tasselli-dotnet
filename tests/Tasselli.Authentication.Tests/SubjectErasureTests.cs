@@ -13,6 +13,7 @@ using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.ActionConfirmation;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Kernel.Common;
@@ -792,6 +793,9 @@ public sealed class SubjectErasureTests
                 new EfOidcLoginIntentStore<DbContext>(null!)
             )
             .AddSingleton<IExternalLoginIntentStore>(new OtherIntentStore())
+            .AddSingleton<IActionConfirmationStore>(
+                new OtherConfirmationStore()
+            )
             .BuildServiceProvider();
 
         SubjectErasureReport report = await h.Eraser(services: elsewhere)
@@ -805,6 +809,7 @@ public sealed class SubjectErasureTests
                 "action_limits",
                 "authentication_oidc_login_intents",
                 "authentication_external_login_intents",
+                "authentication_action_confirmations",
             }
         )
         {
@@ -826,7 +831,16 @@ public sealed class SubjectErasureTests
                 .Outcome
         );
 
+        await using ErasureContext scoped = h.F.CreateDbContext();
         await using ServiceProvider own = new ServiceCollection()
+            .AddSingleton<IActionConfirmationStore>(
+                new EfActionConfirmationStore<ErasureContext>(
+                    h.F,
+                    scoped,
+                    Options.Create(new ActionConfirmationStoreOptions()),
+                    h.F.StateProtector
+                )
+            )
             .AddSingleton<IOneTimeIntentStore>(
                 new EfOneTimeIntentStore<ErasureContext>(null!)
             )
@@ -1736,6 +1750,10 @@ public sealed class SubjectErasureTests
         Assert.Equal(2, Deleted("one_time_intents"));
         Assert.Equal(seed.Limits, Deleted("action_limits"));
         Assert.Equal(
+            seed.ActionConfirmations,
+            Deleted("authentication_action_confirmations")
+        );
+        Assert.Equal(
             seed.AccessContext,
             Deleted("authentication_access_context")
         );
@@ -1750,6 +1768,8 @@ public sealed class SubjectErasureTests
         await h.AssertNothingOfAAsync();
         Assert.Equal(other, await h.OtherSubjectSnapshotAsync());
         Assert.True(await h.PairRowExistsAsync());
+        // Audit detail rows stay with their kept events.
+        Assert.Equal(1, await h.ActionDetailRowsAsync(h.KeyA));
 
         AuthenticationAuditRecord erased = await h.EventAsync(report.ErasureId);
         Assert.Equal("Authentication.SubjectErased", erased.EventCode);
@@ -1907,6 +1927,63 @@ public sealed class SubjectErasureTests
             DateTimeOffset now,
             CancellationToken cancellationToken
         ) => Task.FromResult<ExternalLoginIntent?>(null);
+    }
+
+    private sealed class OtherConfirmationStore : IActionConfirmationStore
+    {
+        public Task<ActionIssueOutcome> IssueAsync(
+            ActionChallengeRequest request,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<ActionChallenge?> FindChallengeAsync(
+            string challengeId,
+            AuthenticationSubject subject,
+            Guid sessionId,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<ActionMismatchOutcome> RecordMismatchAsync(
+            ActionChallenge challenge,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<ActionTicket?> VerifyAsync(
+            ActionChallenge challenge,
+            ActionVerification verification,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<ActionTicketLookup> FindTicketAsync(
+            string ticket,
+            AuthenticationSubject subject,
+            Guid sessionId,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task RecordRejectedTicketAsync(
+            ActionTicketLookup lookup,
+            AuthenticationSubject subject,
+            Guid sessionId,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<ActionConsumption> ConsumeAsync(
+            ActionConsumeRequest request,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<int> PurgeAsync(
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
     }
 
     private sealed class OtherLimiter : IActionLimiter
