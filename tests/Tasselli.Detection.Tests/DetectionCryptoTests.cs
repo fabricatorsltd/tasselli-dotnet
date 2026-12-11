@@ -942,7 +942,7 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void AReadPastTheEndIsMalformed() =>
         Assert.Throws<FormatException>(() =>
-            new PlaintextReader([1, 0, 0, 0], 4, 1).Int64()
+            new PlaintextReader([1, 0, 0, 0, 0, 0, 0, 0], 8, 1).Int64()
         );
 
     [Fact]
@@ -1171,6 +1171,24 @@ public sealed class DetectionCryptoTests
         );
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(4093)]
+    [InlineData(4100)]
+    public void AShardLengthOutsideItsBucketIsRejected(int length)
+    {
+        using var cipher = new DecoyRegistryCipher(DecoyKey, []);
+
+        Assert.Throws<CryptographicException>(() =>
+            cipher.Decrypt(
+                7,
+                cipher.CurrentKeyId,
+                3,
+                SealShardByHand(7, cipher.CurrentKeyId, 3, [], length)
+            )
+        );
+    }
+
     [Fact]
     public void RetiredKeysStillDecrypt()
     {
@@ -1393,6 +1411,28 @@ public sealed class DetectionCryptoTests
         Assert.Equal(
             values.CrackablePassword(seed),
             values.CrackablePassword(seed)
+        );
+    }
+
+    [Fact]
+    public void ACrackablePasswordHasNoWordMoreThanTheMinimumNeeds()
+    {
+        const int Minimum = 20;
+        int longest = Wordlist.Words.Max(word => word.Length);
+        using var values = new DecoyValueGenerator(
+            DecoyKey,
+            new PasswordPolicy(Minimum, 128)
+        );
+
+        // Without its last word the password is under the minimum.
+        Assert.All(
+            Enumerable
+                .Range(0, 2000)
+                .Select(i =>
+                    values.CrackablePassword(values.Seed("p", "account", 1, i))
+                ),
+            password =>
+                Assert.InRange(password.Length, Minimum, Minimum - 1 + longest)
         );
     }
 
@@ -1633,7 +1673,8 @@ public sealed class DetectionCryptoTests
         int shardId,
         string keyId,
         long version,
-        byte[] json
+        byte[] json,
+        int? length = null
     )
     {
         byte[] shard = new byte[4];
@@ -1664,7 +1705,7 @@ public sealed class DetectionCryptoTests
             .. number,
         ];
         byte[] plaintext = new byte[4096];
-        BinaryPrimitives.WriteInt32BigEndian(plaintext, json.Length);
+        BinaryPrimitives.WriteInt32BigEndian(plaintext, length ?? json.Length);
         json.CopyTo(plaintext, 4);
         byte[] sealedValue = new byte[12 + 4096 + 16];
         RandomNumberGenerator.Fill(sealedValue.AsSpan(0, 12));

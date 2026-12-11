@@ -198,21 +198,18 @@ public sealed class DecoySweepTests
     [Fact]
     public async Task RowsExactlyFiveSecondsApartAreOneAttempt()
     {
-        await using var rig = new SweepRig(["a"]);
+        // One account each: a third row would be matched against whichever
+        // row was recovered last and hide the difference.
+        await using var rig = new SweepRig(["a", "b"]);
         DateTimeOffset at = rig.Ago(TimeSpan.FromMinutes(10));
+        TimeSpan window = DecoySweep<SignalTestContext>.MatchWindow;
         await rig.AddRowAsync("a", at);
-        await rig.AddRowAsync(
-            "a",
-            at + DecoySweep<SignalTestContext>.MatchWindow
-        );
-        await rig.AddRowAsync(
-            "a",
-            at
-                + DecoySweep<SignalTestContext>.MatchWindow
-                + TimeSpan.FromTicks(1)
-        );
+        await rig.AddRowAsync("a", at + window);
+        await rig.AddRowAsync("b", at);
+        await rig.AddRowAsync("b", at + window + TimeSpan.FromTicks(1));
 
-        Assert.Equal(2, await rig.RunAsync());
+        // One for a, two for b.
+        Assert.Equal(3, await rig.RunAsync());
     }
 
     [Fact]

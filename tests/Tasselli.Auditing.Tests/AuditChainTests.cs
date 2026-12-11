@@ -2672,6 +2672,81 @@ public sealed class AuditChainTests
     }
 
     [Fact]
+    public async Task OnlyTheExactLeaseClosesItsOwnChain()
+    {
+        const string Other = "Records:other";
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        long now = f.Clock.GetUtcNow().UtcTicks;
+        long until = now + TimeSpan.TicksPerMinute;
+        AuditChainHead lease = (
+            await f.Source.TryLeaseAsync(Chain, "sealer-a", now, until, default)
+        )!;
+        // Same owner, version and sequence on another chain.
+        AuditChainHead other = (
+            await f.Source.TryLeaseAsync(Other, "sealer-a", now, until, default)
+        )!;
+        Assert.Equal(lease.Version, other.Version);
+        Assert.Equal(lease.Sequence, other.Sequence);
+
+        foreach (
+            (AuditChainHead stale, string owner) in new[]
+            {
+                (lease with { Version = lease.Version - 1 }, "sealer-a"),
+                (lease with { Sequence = lease.Sequence + 1 }, "sealer-a"),
+                (lease with { ChainId = "Records:none" }, "sealer-a"),
+                (lease, "sealer-b"),
+            }
+        )
+        {
+            Assert.False(
+                await f.Source.CloseAsync(
+                    stale,
+                    owner,
+                    "tasselli:closed:s1",
+                    default
+                )
+            );
+            Assert.Equal(
+                [
+                    (Chain, "sealer-a", lease.Version),
+                    (Other, "sealer-a", other.Version),
+                ],
+                await HeadsAsync()
+            );
+        }
+
+        Assert.True(
+            await f.Source.CloseAsync(
+                lease,
+                "sealer-a",
+                "tasselli:closed:s1",
+                default
+            )
+        );
+        Assert.Equal(
+            [
+                (Chain, "tasselli:closed:s1", lease.Version + 1),
+                (Other, "sealer-a", other.Version),
+            ],
+            await HeadsAsync()
+        );
+
+        async Task<(string, string?, long)[]> HeadsAsync()
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            return
+            [
+                .. (
+                    await db.Set<AuditChainHeadRecord>()
+                        .OrderBy(head => head.ChainId)
+                        .ToArrayAsync()
+                ).Select(head => (head.ChainId, head.LeaseOwner, head.Version)),
+            ];
+        }
+    }
+
+    [Fact]
     public async Task RetiredRowsAndSealCountsIncludeTheirBound()
     {
         await using var f = new AuditFixture();
