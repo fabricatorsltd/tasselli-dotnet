@@ -169,7 +169,7 @@ public sealed class DetectionContractTests
                 .Where(field => field.IsLiteral)
                 .Select(field => (string)field.GetRawConstantValue()!),
         ];
-        Assert.Equal(21, rules.Length);
+        Assert.Equal(28, rules.Length);
         Assert.Equal(rules.Length, rules.Distinct().Count());
         foreach (string rule in rules)
         {

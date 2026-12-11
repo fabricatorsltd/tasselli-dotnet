@@ -74,6 +74,28 @@ public static class SecurityRules
     /// <summary>The drill's own cap rule. Low, drill only.</summary>
     public const string DrillCap = "tasselli.drill.cap";
 
+    /// <summary>An action ticket with a matching secret came from another session or subject. High.</summary>
+    public const string ActionTicketForeign = "tasselli.action.ticket.foreign";
+
+    /// <summary>A consumed action ticket came back with another request digest. High.</summary>
+    public const string ActionTicketReplay = "tasselli.action.ticket.replay";
+
+    /// <summary>An action ticket named a known challenge with a wrong secret. Medium.</summary>
+    public const string ActionTicketSecret = "tasselli.action.ticket.secret";
+
+    /// <summary>Phrase mismatches locked an action challenge. Medium.</summary>
+    public const string ActionLocked = "tasselli.action.locked";
+
+    /// <summary>A confirmed action's handler returned without consuming its ticket. High.</summary>
+    public const string ActionUnconsumed = "tasselli.action.unconsumed";
+
+    /// <summary>The action-expected header reached an endpoint without an action to confirm. Medium.</summary>
+    public const string ActionNotConfigured = "tasselli.action.not-configured";
+
+    /// <summary>A subject reached the challenge limit of an action; at most one per subject and action per hour. Low.</summary>
+    public const string ActionChallengeLimit =
+        "tasselli.action.challenge.limit";
+
     /// <summary>True for [a-z0-9]+(\.[a-z0-9-]+)+ of at most 64 characters.</summary>
     public static bool IsValid(string rule)
     {

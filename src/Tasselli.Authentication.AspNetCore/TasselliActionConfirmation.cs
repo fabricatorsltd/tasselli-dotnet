@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -8,8 +9,9 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Authentication.ActionConfirmation;
+using Tasselli.Kernel.Common;
 
 namespace Tasselli.Authentication.AspNetCore;
 
@@ -17,16 +19,19 @@ namespace Tasselli.Authentication.AspNetCore;
 public static class TasselliActionConfirmation
 {
     // What a confirmable first call sends so that an endpoint without an
-    // action can refuse it (the guard middleware, slice 5).
+    // action can refuse it (the guard middleware).
     internal const string ExpectedHeader = "X-Tasselli-Action-Expected";
 
     private const string GlobalRouteBuilder = "__GlobalEndpointRouteBuilder";
 
     /// <summary>
-    /// Registers the options of the action confirmation. Requires
+    /// Registers the options of the action confirmation, binds
+    /// ActionConfirmationStoreOptions to them and adds a hosted sweep that
+    /// purges expired confirmations through IActionConfirmationStore. Requires
     /// AddStrongAuthentication, AddTasselliSessionHttp, AddTasselliAssurance
     /// and AddTasselliIdentity; start fails without them, and when
-    /// TicketLifetime exceeds StepUpMaximumAge.
+    /// TicketLifetime exceeds StepUpMaximumAge. MapTasselliIdentity then maps
+    /// POST /action-confirmations/verify.
     /// </summary>
     public static IServiceCollection AddTasselliActionConfirmation(
         this IServiceCollection services,
@@ -71,6 +76,68 @@ public static class TasselliActionConfirmation
                 "TicketLifetime must not exceed StepUpMaximumAge."
             )
             .ValidateOnStart();
+        // The store reads its lifetimes and limits from these options, so
+        // the two can never drift. They are built as the options factory
+        // builds them but without its validation, so an invalid value fails
+        // once, on these options.
+        services
+            .AddOptions<ActionConfirmationStoreOptions>()
+            .PostConfigure<
+                IEnumerable<
+                    IConfigureOptions<TasselliActionConfirmationOptions>
+                >,
+                IEnumerable<
+                    IPostConfigureOptions<TasselliActionConfirmationOptions>
+                >
+            >(
+                (store, configures, posts) =>
+                {
+                    var value = new TasselliActionConfirmationOptions();
+                    foreach (
+                        IConfigureOptions<TasselliActionConfirmationOptions> item in configures
+                    )
+                    {
+                        if (
+                            item
+                            is IConfigureNamedOptions<TasselliActionConfirmationOptions> named
+                        )
+                        {
+                            named.Configure(Options.DefaultName, value);
+                        }
+                        else
+                        {
+                            item.Configure(value);
+                        }
+                    }
+                    foreach (
+                        IPostConfigureOptions<TasselliActionConfirmationOptions> item in posts
+                    )
+                    {
+                        item.PostConfigure(Options.DefaultName, value);
+                    }
+                    store.ChallengeLifetime = value.ChallengeLifetime;
+                    store.TicketLifetime = value.TicketLifetime;
+                    store.MaximumAttempts = value.MaximumAttempts;
+                    store.ChallengesPerWindow = value.ChallengesPerWindow;
+                    store.ChallengeWindow = value.ChallengeWindow;
+                    store.Cooldown = value.Cooldown;
+                    store.Retention = value.Retention;
+                }
+            );
+        if (
+            !services.Any(item =>
+                item.ServiceType == typeof(ActionConfirmationRegistration)
+            )
+        )
+        {
+            services.AddHostedService(provider => new ActionConfirmationSweep(
+                provider.GetRequiredService<IServiceScopeFactory>(),
+                provider.GetService<TimeProvider>() ?? TimeProvider.System,
+                provider
+                    .GetRequiredService<ILoggerFactory>()
+                    .CreateLogger(ActionConfirmationFilter.LoggerName)
+            ));
+        }
         services.TryAddSingleton<ActionConfirmationRegistration>();
         services.TryAddSingleton<ActionConfirmationState>();
         return services;
@@ -148,9 +215,44 @@ public static class TasselliActionConfirmation
     }
 
     /// <summary>
+    /// Spends the request's action ticket next to the handler's business
+    /// change: Resolve runs again with InTransaction true and the arguments
+    /// the filter kept, and the store consumes the ticket with one
+    /// conditional update in the transaction open on its scoped context, or
+    /// in one of its own when none is open. Call it once, before the effect
+    /// and before other changes on that context. A refusal throws
+    /// ActionAlreadyCompletedException or ActionConfirmationException; let it
+    /// leave the handler, so its transaction is disposed, and the filter
+    /// answers 409 Authentication.ActionAlreadyCompleted, a fresh challenge
+    /// or, when the resource is gone, 404. Throws InvalidOperationException
+    /// outside a confirmed action or on a second call.
+    /// </summary>
+    public static Task ConsumeTasselliActionTicketAsync(
+        this HttpContext http,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        return
+            http.Features.Get<IActionConfirmationFeature>()
+                is ActionConfirmationFeature feature
+            ? ActionConfirmationFilter.ConsumeAsync(
+                http,
+                feature,
+                cancellationToken
+            )
+            : throw new InvalidOperationException(
+                "No confirmed action in this request: call ConsumeTasselliActionTicketAsync from the handler of an endpoint with RequireTasselliActionConfirmation."
+            );
+    }
+
+    /// <summary>
     /// Refuses two endpoints with one action name, and raises the capability
     /// flag the verification route and the authentication state read. Place it
-    /// after UseRouting and before the endpoints run. Endpoints mapped after
+    /// after UseRouting and before the endpoints run. It also answers 400
+    /// Authentication.ActionConfirmationNotConfigured, before the handler, to
+    /// a request with X-Tasselli-Action-Expected on an endpoint without an
+    /// action to confirm. Endpoints mapped after
     /// this call are checked once every endpoint exists; a conflict, or an
     /// endpoint whose action is invalid, is logged as critical and fails
     /// every request.
@@ -275,17 +377,62 @@ public static class TasselliActionConfirmation
 // The private marker of AddTasselliActionConfirmation.
 internal sealed class ActionConfirmationRegistration;
 
-// What slice 5 reads: whether UseTasselliActionConfirmation is in the
-// pipeline. The verification route answers 503 and the authentication state
-// omits the capability while it is not.
+// Whether UseTasselliActionConfirmation is in the pipeline: the verification
+// route answers 503 and the authentication state omits the capability while
+// it is not. Also the hour each subject and action last signalled its
+// challenge limit.
 internal sealed class ActionConfirmationState
 {
+    private const int MaximumLimitEntries = 10_000;
+
+    private readonly ConcurrentDictionary<(string, string), long> _limits =
+        new();
+
     private int _pipeline;
 
     internal bool PipelineReady => Volatile.Read(ref _pipeline) == 1;
 
     internal bool TryMarkPipeline() =>
         Interlocked.CompareExchange(ref _pipeline, 1, 0) == 0;
+
+    // True at most once per subject, action and clock hour.
+    internal bool TryClaimLimitSignal(
+        string subjectKey,
+        string action,
+        DateTimeOffset now
+    )
+    {
+        long hour = now.ToUnixTimeSeconds() / 3600;
+        if (_limits.Count >= MaximumLimitEntries)
+        {
+            foreach (KeyValuePair<(string, string), long> entry in _limits)
+            {
+                if (entry.Value < hour)
+                {
+                    _limits.TryRemove(entry);
+                }
+            }
+        }
+        while (true)
+        {
+            if (_limits.TryAdd((subjectKey, action), hour))
+            {
+                return true;
+            }
+            if (!_limits.TryGetValue((subjectKey, action), out long seen))
+            {
+                continue;
+            }
+            if (seen >= hour)
+            {
+                return false;
+            }
+            if (_limits.TryUpdate((subjectKey, action), hour, seen))
+            {
+                return true;
+            }
+        }
+    }
 }
 
 // Runs the endpoint checks once, after every endpoint is mapped
@@ -364,8 +511,9 @@ internal sealed class ActionNameGuard
     }
 }
 
-// Slice 5 adds the header guard here: the expected header on an endpoint
-// without an action answers 400 Authentication.ActionConfirmationNotConfigured.
+// The action name check and the confirmable-mode guard: the expected header
+// on an endpoint without an action answers 400
+// Authentication.ActionConfirmationNotConfigured before the handler runs.
 internal sealed class ActionConfirmationMiddleware(
     RequestDelegate next,
     ActionNameGuard guard
@@ -377,29 +525,96 @@ internal sealed class ActionConfirmationMiddleware(
         {
             throw new InvalidOperationException(failure.Message, failure);
         }
+        if (
+            context.Request.Headers.ContainsKey(
+                TasselliActionConfirmation.ExpectedHeader
+            )
+            && context.GetEndpoint() is { } endpoint
+            && endpoint.Metadata.GetMetadata<TasselliActionConfirmationMetadata>()
+                is null
+        )
+        {
+            ActionConfirmationFilter.Signal(
+                context,
+                SecurityRules.ActionNotConfigured,
+                SecuritySeverity.Medium,
+                context
+                    .Features.Get<SessionHttpIdentityFeature>()
+                    ?.Identity.Session.Authentication.Subject,
+                (endpoint as RouteEndpoint)?.RoutePattern.RawText
+            );
+            return ActionConfirmationFilter
+                .Deny(
+                    context
+                        .RequestServices.GetRequiredService<
+                            IOptions<TasselliActionConfirmationOptions>
+                        >()
+                        .Value,
+                    Error.Failure(
+                        "Authentication.ActionConfirmationNotConfigured",
+                        "This endpoint does not confirm actions."
+                    ),
+                    StatusCodes.Status400BadRequest
+                )
+                .ExecuteAsync(context);
+        }
         return next(context);
     }
 }
 
-// The outermost filter of an action endpoint. Slice 5 writes InvokeAsync:
-// authenticate, describe, resolve, challenge or ticket, then the handler. Until
-// then it refuses every request, so an endpoint whose assurance wrapper now
-// stands aside is never served without confirmation.
-internal sealed class ActionConfirmationFilter(
-    TasselliActionConfirmationMetadata metadata
-)
+// Purges finished confirmations on a timer, in a new scope per tick since the
+// store is scoped. No tick at start; a host without a store skips.
+internal sealed partial class ActionConfirmationSweep(
+    IServiceScopeFactory scopes,
+    TimeProvider clock,
+    ILogger logger
+) : BackgroundService
 {
-    internal TasselliActionConfirmationMetadata Metadata { get; } = metadata;
+    internal static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
 
-    internal ValueTask<object?> InvokeAsync(
-        EndpointFilterInvocationContext context,
-        EndpointFilterDelegate next
-    )
+    internal async Task<int> PurgeOnceAsync(CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(context);
-        ArgumentNullException.ThrowIfNull(next);
-        throw new InvalidOperationException(
-            "Action confirmation filter not implemented"
-        );
+        await using AsyncServiceScope scope = scopes.CreateAsyncScope();
+        return
+            scope.ServiceProvider.GetService<IActionConfirmationStore>()
+                is { } store
+            ? await store.PurgeAsync(clock.GetUtcNow(), cancellationToken)
+            : 0;
     }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using PeriodicTimer timer = new(Interval, clock);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stoppingToken))
+            {
+                try
+                {
+                    await PurgeOnceAsync(stoppingToken);
+                }
+                catch (Exception error)
+                    when (error is not OperationCanceledException
+                        || !stoppingToken.IsCancellationRequested
+                    )
+                {
+                    LogPurgeFailed(logger, error.GetType().Name);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+            when (stoppingToken.IsCancellationRequested)
+        {
+            // Normal host shutdown.
+        }
+    }
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "The action confirmation purge failed with {ErrorType}."
+    )]
+    private static partial void LogPurgeFailed(
+        ILogger logger,
+        string errorType
+    );
 }

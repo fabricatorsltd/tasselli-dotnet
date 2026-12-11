@@ -258,11 +258,13 @@ public static class TasselliAssurance
     /// <summary>
     /// EffectiveRequirement for the request's endpoint and session, with the
     /// host step-up policy read from the authority as
-    /// StrongAuthenticationService.RequireCurrentAssuranceAsync reads it.
+    /// StrongAuthenticationService.RequireCurrentAssuranceAsync reads it. The
+    /// policy is returned too, for the methods a challenge lists.
     /// </summary>
     internal static async Task<(
-        AssuranceRequirement?,
-        bool
+        AssuranceRequirement? Requirement,
+        bool AllowElevation,
+        AuthenticationPolicy Host
     )> EffectiveRequirementAsync(
         HttpContext context,
         SessionHttpIdentityFeature feature
@@ -282,7 +284,9 @@ public static class TasselliAssurance
                 AuthenticationOperation.StepUp,
                 context.RequestAborted
             );
-        return EffectiveRequirement(endpoint, host);
+        (AssuranceRequirement? requirement, bool allowElevation) =
+            EffectiveRequirement(endpoint, host);
+        return (requirement, allowElevation, host);
     }
 
     private static TBuilder Protect<TBuilder>(

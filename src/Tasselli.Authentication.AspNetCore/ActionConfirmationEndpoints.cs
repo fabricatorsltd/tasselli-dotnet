@@ -1,0 +1,344 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.ActionConfirmation;
+using Tasselli.Kernel.Common;
+
+namespace Tasselli.Authentication.AspNetCore;
+
+// POST /action-confirmations/verify (RFC 0001, "The verification endpoint").
+public static partial class IdentityEndpoints
+{
+    private const int ActionVerifyBodyBytes = 2 * 1024;
+
+    private static void MapActionConfirmation(RouteGroupBuilder group) =>
+        group
+            .MapPost(
+                "/action-confirmations/verify",
+                (Func<HttpContext, Task<IResult>>)(
+                    http => HandleAsync(http, () => VerifyActionAsync(http))
+                )
+            )
+            .RequireAuthorization(SessionScheme)
+            .RefuseImpersonation(ImpersonationActions.ActionConfirmation);
+
+    private static async Task<IResult> VerifyActionAsync(HttpContext http)
+    {
+        IServiceProvider services = http.RequestServices;
+        if (
+            !services
+                .GetRequiredService<ActionConfirmationState>()
+                .PipelineReady
+        )
+        {
+            LogActionPipelineMissing(
+                services
+                    .GetRequiredService<ILoggerFactory>()
+                    .CreateLogger(ActionConfirmationFilter.LoggerName)
+            );
+            return Results.Json(
+                new ResultEnvelope<object>(
+                    false,
+                    null,
+                    Error.Failure(
+                        "Authentication.ActionConfirmationUnavailable",
+                        "Action confirmation is not set up on this host."
+                    )
+                )
+                {
+                    TraceId = Kernel.AspNetCore.TasselliTraceId.Get(http),
+                },
+                Json,
+                statusCode: StatusCodes.Status503ServiceUnavailable
+            );
+        }
+        SessionHttpIdentityFeature feature = Feature(http);
+        RefuseImpersonation(http, feature);
+        SessionState session = feature.Identity.Session;
+        SessionAuthentication login = session.Authentication;
+        // The session handler refuses restricted sessions on this route; a
+        // Recovery session is not a restriction and is refused here.
+        if (
+            session.Restriction is not null
+            || login.Assurance == AuthenticationAssurance.Recovery
+        )
+        {
+            return Failure(http, ActionConfirmationFilter.Unavailable());
+        }
+        ActionVerifyInput input =
+            await SessionEndpoints.ReadAsync<ActionVerifyInput>(
+                http,
+                ActionVerifyBodyBytes
+            );
+        if (input.ChallengeId is not { Length: > 0 } challengeId)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidInput"
+            );
+        }
+        IActionConfirmationStore store =
+            services.GetRequiredService<IActionConfirmationStore>();
+        TimeProvider clock = services.GetService<TimeProvider>()
+            ?? TimeProvider.System;
+        CancellationToken cancellationToken = http.RequestAborted;
+
+        // 1. One answer for unknown, foreign, expired, verified or locked.
+        ActionChallenge? challenge = await store.FindChallengeAsync(
+            challengeId,
+            login.Subject,
+            session.Id,
+            clock.GetUtcNow(),
+            cancellationToken
+        );
+        if (challenge is null)
+        {
+            return Failure(http, ChallengeExpired());
+        }
+        string action = challenge.Action;
+
+        // 2. The cooldown of the subject and action, before the phrase.
+        if (challenge.CooldownRemaining is { } wait)
+        {
+            ActionTelemetry.Verified(action, "limited");
+            return Failure(http, ActionConfirmationFilter.Limit(wait));
+        }
+
+        // 3. The phrase; the proof is not redeemed on a mismatch.
+        if (!challenge.PhraseRequired)
+        {
+            if (!string.IsNullOrEmpty(input.Phrase))
+            {
+                ActionTelemetry.Verified(action, "invalid");
+                throw new StrongAuthenticationException(
+                    "Authentication.InvalidInput"
+                );
+            }
+        }
+        else if (!challenge.PhraseMatches(input.Phrase))
+        {
+            ActionMismatchOutcome mismatch = await store.RecordMismatchAsync(
+                challenge,
+                clock.GetUtcNow(),
+                cancellationToken
+            );
+            switch (mismatch.Status)
+            {
+                case ActionMismatchStatus.Mismatch:
+                    ActionTelemetry.Verified(action, "mismatch");
+                    return Failure(
+                        http,
+                        new ActionPhraseMismatchError(mismatch.AttemptsLeft)
+                    );
+                case ActionMismatchStatus.Locked:
+                    ActionTelemetry.Verified(action, "locked");
+                    ActionConfirmationFilter.Signal(
+                        http,
+                        SecurityRules.ActionLocked,
+                        SecuritySeverity.Medium,
+                        login.Subject,
+                        action
+                    );
+                    return Failure(
+                        http,
+                        ActionConfirmationFilter.Limit(mismatch.RetryAfter)
+                    );
+                default:
+                    ActionTelemetry.Verified(action, "expired");
+                    return Failure(http, ChallengeExpired());
+            }
+        }
+
+        // 4. The assurance the challenge recorded.
+        ActionVerification verification;
+        try
+        {
+            verification = await ActionAssuranceAsync(
+                http,
+                feature,
+                challenge,
+                clock.GetUtcNow()
+            );
+        }
+        catch (StrongAuthenticationException)
+        {
+            ActionTelemetry.Verified(action, "assurance");
+            throw;
+        }
+
+        // 5. One conditional update, and the ticket.
+        ActionTicket? ticket = await store.VerifyAsync(
+            challenge,
+            verification,
+            clock.GetUtcNow(),
+            cancellationToken
+        );
+        if (ticket is null)
+        {
+            ActionTelemetry.Verified(action, "expired");
+            return Failure(http, ChallengeExpired());
+        }
+        ActionTelemetry.Verified(action, "verified");
+        return Ok(new { ticket = ticket.Value, ticket.ExpiresAt });
+    }
+
+    // The session's own authentication, the elevation window when the
+    // challenge allows it, or a step-up proof from X-Tasselli-Step-Up,
+    // against the requirement and the host step-up policy, as the assurance
+    // wrapper checks them. Returns the instant and level the ticket records.
+    private static async Task<ActionVerification> ActionAssuranceAsync(
+        HttpContext http,
+        SessionHttpIdentityFeature feature,
+        ActionChallenge challenge,
+        DateTimeOffset now
+    )
+    {
+        SessionAuthentication login = feature.Identity.Session.Authentication;
+        if (challenge.Assurance is not { } requirement)
+        {
+            return new(
+                login.AuthenticatedAt,
+                login.Assurance,
+                login.SecurityVersion
+            );
+        }
+        IServiceProvider services = http.RequestServices;
+        StringValues header = http.Request.Headers[
+            services
+                .GetRequiredService<IOptions<TasselliAssuranceOptions>>()
+                .Value.StepUpHeader
+        ];
+        if (header.Count > 1)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidInput"
+            );
+        }
+        AuthenticationActor actor = TasselliAssurance.SessionActor(
+            feature,
+            http
+        );
+        AuthenticationActorScope scope = Scope(http);
+        StrongAuthenticationService authentication = TasselliAssurance.Service(
+            services,
+            null
+        );
+        CancellationToken cancellationToken = http.RequestAborted;
+        VerifiedAuthentication? proof = null;
+        if (header.Count == 1)
+        {
+            try
+            {
+                proof = await scope.RunAsAsync(actor, () =>
+                    authentication.RedeemStepUpAsync(
+                        header[0]!,
+                        login.Subject,
+                        requirement,
+                        login.Assurance,
+                        cancellationToken
+                    )
+                );
+            }
+            // As the assurance wrapper answers them.
+            catch (StrongAuthenticationException error)
+                when (error.Code
+                        is "Authentication.MethodUnavailable"
+                            or "Authentication.AssuranceInsufficient"
+                )
+            {
+                throw new StrongAuthenticationException(
+                    "Authentication.InvalidProof"
+                );
+            }
+            scope.SetStepUp(proof, login.Assurance, feature.Client.Binding);
+        }
+        await scope.RunAsAsync(actor, () =>
+            authentication.RequireCurrentAssuranceAsync(
+                requirement,
+                challenge.AllowElevation,
+                cancellationToken
+            )
+        );
+        if (proof is not null)
+        {
+            return new(
+                proof.AuthenticatedAt,
+                proof.Assurance,
+                login.SecurityVersion
+            )
+            {
+                Method = MethodName(proof.Method),
+            };
+        }
+        if (
+            AuthenticationRules.Meets(login.Assurance, requirement.Level)
+            && now - login.AuthenticatedAt <= requirement.MaximumAge
+        )
+        {
+            return new(
+                login.AuthenticatedAt,
+                login.Assurance,
+                login.SecurityVersion
+            );
+        }
+        // Only the elevation window met it. The window has no authentication
+        // instant of its own, so the ticket records this verification: the
+        // window was current now, and the ticket lives at most
+        // StepUpMaximumAge.
+        return new(
+            now,
+            feature.Identity.Session.Elevation?.Assurance ?? login.Assurance,
+            login.SecurityVersion
+        )
+        {
+            Method = "elevation",
+        };
+    }
+
+    private static string? MethodName(StrongAuthenticationMethods method) =>
+        method switch
+        {
+            StrongAuthenticationMethods.Primary => "primary",
+            StrongAuthenticationMethods.Totp => "totp",
+            StrongAuthenticationMethods.Passkey => "passkey",
+            StrongAuthenticationMethods.Recovery => "recovery",
+            _ => null,
+        };
+
+    // The capability a confirmable client checks: only with the services
+    // registered and the guard middleware in the pipeline.
+    private static AuthenticationStateV2 WithFeatures(
+        HttpContext http,
+        AuthenticationStateV2 state
+    ) =>
+        http.RequestServices.GetService<ActionConfirmationRegistration>()
+            is not null
+        && http.RequestServices.GetRequiredService<ActionConfirmationState>().PipelineReady
+            ? state with
+            {
+                Features = new(true),
+            }
+            : state;
+
+    private static Error ChallengeExpired() =>
+        Error.Conflict(
+            "Authentication.ActionChallengeExpired",
+            "The confirmation is no longer open; ask again."
+        );
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "An action confirmation was verified without UseTasselliActionConfirmation in the pipeline; call it after UseRouting."
+    )]
+    private static partial void LogActionPipelineMissing(ILogger logger);
+
+    private sealed record ActionVerifyInput(string? ChallengeId, string? Phrase)
+    {
+        public override string ToString() => "[action verification input]";
+    }
+}

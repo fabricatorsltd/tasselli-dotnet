@@ -1,0 +1,1936 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Diagnostics.Metrics;
+using System.Globalization;
+using System.Net;
+using System.Reflection;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.Internal;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.ActionConfirmation;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+
+namespace Tasselli.Integrations.Tests;
+
+// RFC 0001 over HTTP: challenge, verification, resume, consume, and the
+// guards of confirmable mode, against a product whose projects live in
+// memory and whose confirmation tables live in their own SQLite file.
+public sealed partial class SessionHttpTests
+{
+    private const string Verify = Identity + "/action-confirmations/verify";
+    private const string TicketHeader = "X-Tasselli-Action-Ticket";
+    private const string KeyHeader = "Idempotency-Key";
+    private const string ExpectedHeader = "X-Tasselli-Action-Expected";
+    private const string OperationKey = "operation-key-0001";
+    private const string OtherKey = "operation-key-0002";
+
+    [Fact]
+    public async Task AConfirmedDeleteRunsOnceAndALostAnswerIsRecognised()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        var signals = new RecordingSignalWriter();
+        await StartProjectsAsync(host, projects, signals);
+        ActionConfirmationFixture store = ActionStore(host);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string secret = await EnrollTotpAsync(caller, host);
+        string path = "/projects/" + id + "/delete?purge=true";
+
+        JsonElement challenge = await ChallengeAsync(
+            await caller.SendAsync(path, new { }, (KeyHeader, OperationKey))
+        );
+        Assert.Equal("required", challenge.GetProperty("reason").GetString());
+        Assert.Equal(["totp"], Strings(challenge.GetProperty("methods")));
+        Assert.Equal(0, projects.Effects);
+
+        host.State.Base.Clock.Advance();
+        string ticket = await TicketAsync(
+            caller,
+            challenge,
+            "billing api",
+            (StepUpHeader, await TotpStepUpAsync(caller, host, secret))
+        );
+        using (
+            HttpResponseMessage done = await caller.SendAsync(
+                path,
+                new { },
+                (KeyHeader, OperationKey),
+                (TicketHeader, ticket)
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.NoContent, done.StatusCode);
+        }
+        Assert.Equal(1, projects.Effects);
+        Assert.False(projects.Items.ContainsKey(id));
+        Assert.Contains(true, projects.InTransaction);
+        Assert.Equal(
+            1,
+            await store.EventsAsync("Authentication.ActionTicketConsumed")
+        );
+
+        // The answer was lost: the same ticket and key say it is done,
+        // although Resolve now finds nothing.
+        using (
+            HttpResponseMessage again = await caller.SendAsync(
+                path,
+                new { },
+                (KeyHeader, OperationKey),
+                (TicketHeader, ticket)
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+            using var json = JsonDocument.Parse(
+                await again.Content.ReadAsStringAsync()
+            );
+            JsonElement error = json.RootElement.GetProperty("error");
+            Assert.Equal(
+                "Authentication.ActionAlreadyCompleted",
+                error.GetProperty("code").GetString()
+            );
+            Assert.Equal(
+                challenge.GetProperty("challengeId").GetString(),
+                error.GetProperty("confirmationId").GetString()
+            );
+        }
+        Assert.Empty(signals.Signals);
+
+        // Another key is another request: a replay, and the resource is gone.
+        using (
+            HttpResponseMessage replay = await caller.SendAsync(
+                path,
+                new { },
+                (KeyHeader, OtherKey),
+                (TicketHeader, ticket)
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.NotFound, replay.StatusCode);
+        }
+        Assert.Equal(
+            [SecurityRules.ActionTicketReplay],
+            signals.Signals.Select(signal => signal.Rule)
+        );
+        Assert.Equal(1, projects.Effects);
+    }
+
+    [Fact]
+    public async Task ALostAnswerIsRecognisedAfterTheVersionChanged()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string path = "/projects/" + id + "/rename";
+        string ticket = await TicketAsync(
+            caller,
+            await ChallengeAsync(
+                await caller.SendAsync(path, new { name = "New" })
+            ),
+            null
+        );
+        using (
+            HttpResponseMessage done = await caller.SendAsync(
+                path,
+                new { name = "New" },
+                (TicketHeader, ticket)
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+        }
+
+        // The rename bumped the version; the resend is still recognised.
+        Assert.Equal(
+            "Authentication.ActionAlreadyCompleted",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    path,
+                    new { name = "New" },
+                    (TicketHeader, ticket)
+                ),
+                HttpStatusCode.Conflict
+            )
+        );
+        Assert.Equal(1, projects.Effects);
+    }
+
+    [Fact]
+    public async Task TheChallengeLimitIsSignalledOncePerHour()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        var signals = new RecordingSignalWriter();
+        await StartProjectsAsync(host, projects, signals, options: options =>
+            options.ChallengesPerWindow = 1
+        );
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string path = "/projects/" + id + "/rename";
+
+        await ChallengeAsync(
+            await caller.SendAsync(path, new { name = "New" })
+        );
+        for (int round = 0; round < 2; round++)
+        {
+            using HttpResponseMessage limited = await caller.SendAsync(
+                path,
+                new { name = "New" }
+            );
+            Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+            Assert.Equal("900", Header(limited, "Retry-After"));
+        }
+        Assert.Equal(
+            [SecurityRules.ActionChallengeLimit],
+            signals.Signals.Select(signal => signal.Rule)
+        );
+    }
+
+    [Fact]
+    public async Task AChallengeHasTheDocumentedShape()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        await EnrollTotpAsync(caller, host);
+
+        using HttpResponseMessage response = await caller.SendAsync(
+            "/projects/" + id + "/delete",
+            new { }
+        );
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        string body = await response.Content.ReadAsStringAsync();
+        using var json = JsonDocument.Parse(body);
+        JsonElement error = json.RootElement.GetProperty("error");
+        string expected =
+            "{\"isSuccess\":false,\"value\":null,\"error\":{"
+            + "\"challengeId\":\""
+            + error.GetProperty("challengeId").GetString()
+            + "\",\"action\":\"project.delete\",\"reason\":\"required\","
+            + "\"resource\":{\"kind\":\"project\",\"displayName\":\"Billing API\"},"
+            + "\"count\":1,"
+            + "\"phrase\":{\"text\":\"Billing API\",\"caseSensitive\":false},"
+            + "\"assurance\":{\"level\":\"multiFactor\",\"maximumAgeSeconds\":300},"
+            + "\"methods\":[\"totp\"],\"attemptsLeft\":5,"
+            + "\"expiresAt\":\""
+            + (
+                host.State.Base.Clock.GetUtcNow() + TimeSpan.FromMinutes(5)
+            ).ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture)
+            + "+00:00\","
+            + "\"code\":\"Authentication.ActionConfirmationRequired\","
+            + "\"description\":\"This action needs confirmation.\",\"type\":5},"
+            + "\"traceId\":\""
+            + json.RootElement.GetProperty("traceId").GetString()
+            + "\"}";
+        Assert.Equal(expected, body);
+        Assert.Equal(22, error.GetProperty("challengeId").GetString()!.Length);
+    }
+
+    [Fact]
+    public async Task APasskeyAccountVerifiesWithAPasskeyProof()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        using var device = new PasskeyTests.SoftwareAuthenticator(
+            "https://example.test"
+        );
+        await EnrollPasskeyAsync(caller, device);
+        string path = "/projects/" + id + "/delete";
+
+        JsonElement challenge = await ChallengeAsync(
+            await caller.SendAsync(path, new { })
+        );
+        Assert.Equal(["passkey"], Strings(challenge.GetProperty("methods")));
+        host.State.Base.Clock.Advance();
+        string ticket = await TicketAsync(
+            caller,
+            challenge,
+            "Billing API",
+            (StepUpHeader, await PasskeyProofAsync(caller, device))
+        );
+        using HttpResponseMessage done = await caller.SendAsync(
+            path,
+            new { },
+            (TicketHeader, ticket)
+        );
+        Assert.Equal(HttpStatusCode.NoContent, done.StatusCode);
+        Assert.Equal(1, projects.Effects);
+    }
+
+    [Fact]
+    public async Task WithoutAFactorALevelAbovePrimaryAnswersMfaSetupRequired()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        // An SSO-only account: no password and no factor.
+        await StartProjectsAsync(host, projects, password: false);
+        ActionConfirmationFixture store = ActionStore(host);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        Assert.Equal(
+            "Authentication.MfaSetupRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync("/projects/" + id + "/delete", new { }),
+                HttpStatusCode.Forbidden
+            )
+        );
+        Assert.Equal(0, await RowsAsync(store));
+
+        // Primary is met through the state's reauthentication block.
+        JsonElement challenge = await ChallengeAsync(
+            await caller.SendAsync(
+                "/projects/" + id + "/export",
+                new { },
+                (KeyHeader, OperationKey)
+            )
+        );
+        Assert.Equal(["primary"], Strings(challenge.GetProperty("methods")));
+        Assert.Equal(
+            "primary",
+            challenge.GetProperty("assurance").GetProperty("level").GetString()
+        );
+    }
+
+    [Fact]
+    public async Task AnUnknownResourceAnswersNotFoundBeforeAnyChallenge()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects);
+        ActionConfirmationFixture store = ActionStore(host);
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        using HttpResponseMessage response = await caller.SendAsync(
+            "/projects/" + Guid.NewGuid() + "/rename",
+            new { name = "New" }
+        );
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        Assert.Equal("", await response.Content.ReadAsStringAsync());
+        Assert.Equal(0, await RowsAsync(store));
+    }
+
+    [Fact]
+    public async Task PhraseMismatchesLockAndTheCooldownSpansAReplacement()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        var signals = new RecordingSignalWriter();
+        await StartProjectsAsync(host, projects, signals, options: options =>
+            options.MaximumAttempts = 2
+        );
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string path = "/projects/" + id + "/export";
+
+        JsonElement first = await ChallengeAsync(
+            await caller.SendAsync(path, new { }, (KeyHeader, OperationKey))
+        );
+        JsonElement second = await ChallengeAsync(
+            await caller.SendAsync(path, new { }, (KeyHeader, OperationKey))
+        );
+        // The custom phrase is case sensitive.
+        using (
+            HttpResponseMessage miss = await caller.SendAsync(
+                Verify,
+                new
+                {
+                    challengeId = first.GetProperty("challengeId").GetString(),
+                    phrase = "export billing api",
+                }
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, miss.StatusCode);
+            using var json = JsonDocument.Parse(
+                await miss.Content.ReadAsStringAsync()
+            );
+            JsonElement error = json.RootElement.GetProperty("error");
+            Assert.Equal(
+                "Authentication.ActionPhraseMismatch",
+                error.GetProperty("code").GetString()
+            );
+            Assert.Equal(1, error.GetProperty("attemptsLeft").GetInt32());
+        }
+        using (
+            HttpResponseMessage locked = await caller.SendAsync(
+                Verify,
+                new
+                {
+                    challengeId = first.GetProperty("challengeId").GetString(),
+                    phrase = "wrong",
+                }
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.TooManyRequests, locked.StatusCode);
+            Assert.Equal("900", Header(locked, "Retry-After"));
+        }
+        Assert.Equal(
+            [SecurityRules.ActionLocked],
+            signals.Signals.Select(signal => signal.Rule)
+        );
+
+        // The open replacement is refused before its phrase is compared, and
+        // no new challenge is issued while the cooldown runs.
+        Assert.Equal(
+            "Authentication.ActionConfirmationLimit",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Verify,
+                    new
+                    {
+                        challengeId = second
+                            .GetProperty("challengeId")
+                            .GetString(),
+                        phrase = "EXPORT Billing API",
+                    }
+                ),
+                HttpStatusCode.TooManyRequests
+            )
+        );
+        using HttpResponseMessage refused = await caller.SendAsync(
+            path,
+            new { },
+            (KeyHeader, OperationKey)
+        );
+        Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+        Assert.Equal("no-store", refused.Headers.CacheControl?.ToString());
+        Assert.NotNull(Header(refused, "Retry-After"));
+        // The locked challenge itself is gone.
+        Assert.Equal(
+            "Authentication.ActionChallengeExpired",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Verify,
+                    new
+                    {
+                        challengeId = first
+                            .GetProperty("challengeId")
+                            .GetString(),
+                        phrase = "EXPORT Billing API",
+                    }
+                ),
+                HttpStatusCode.Conflict
+            )
+        );
+    }
+
+    [Fact]
+    public async Task AnAcknowledgementWithAPhraseIsInvalidAndSpendsNothing()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects, options: options =>
+            options.MaximumAttempts = 1
+        );
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        JsonElement challenge = await ChallengeAsync(
+            await caller.SendAsync(
+                "/projects/" + id + "/rename",
+                new { name = "New" }
+            )
+        );
+        Assert.Equal(
+            JsonValueKind.Null,
+            challenge.GetProperty("phrase").ValueKind
+        );
+        Assert.Equal(
+            JsonValueKind.Null,
+            challenge.GetProperty("assurance").ValueKind
+        );
+        Assert.Equal(
+            "Authentication.InvalidInput",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Verify,
+                    new
+                    {
+                        challengeId = challenge
+                            .GetProperty("challengeId")
+                            .GetString(),
+                        phrase = "Billing API",
+                    }
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+        // With one attempt, a spent attempt would have locked it.
+        await TicketAsync(caller, challenge, null);
+    }
+
+    [Fact]
+    public async Task ProofsAreJudgedAsTheAssuranceWrapperJudgesThem()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string secret = await EnrollTotpAsync(caller, host);
+        string path = "/projects/" + id + "/delete";
+        host.State.Base.Clock.Advance();
+        string proof = await TotpStepUpAsync(caller, host, secret);
+
+        // A proof sent to the action endpoint is never redeemed there.
+        JsonElement challenge = await ChallengeAsync(
+            await caller.SendAsync(path, new { }, (StepUpHeader, proof))
+        );
+        object body = new
+        {
+            challengeId = challenge.GetProperty("challengeId").GetString(),
+            phrase = "Billing API",
+        };
+        Assert.Equal(
+            "Authentication.StepUpRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync(Verify, body),
+                HttpStatusCode.Unauthorized
+            )
+        );
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Verify,
+                    body,
+                    (StepUpHeader, "x." + new string('a', 43))
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+        Assert.Equal(
+            "Authentication.InvalidInput",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Verify,
+                    body,
+                    (StepUpHeader, proof),
+                    (StepUpHeader, proof)
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+        string ticket = (
+            await ValueAsync(
+                await caller.SendAsync(Verify, body, (StepUpHeader, proof))
+            )
+        )
+            .GetProperty("ticket")
+            .GetString()!;
+        Assert.Equal(66, ticket.Length);
+        // Verified once: the challenge is no longer open.
+        Assert.Equal(
+            "Authentication.ActionChallengeExpired",
+            await EnvelopeAsync(
+                await caller.SendAsync(Verify, body),
+                HttpStatusCode.Conflict
+            )
+        );
+
+        // An expired proof.
+        JsonElement next = await ChallengeAsync(
+            await caller.SendAsync(path, new { })
+        );
+        host.State.Base.Clock.Advance();
+        string late = await TotpStepUpAsync(caller, host, secret);
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Verify,
+                    new
+                    {
+                        challengeId = next.GetProperty("challengeId")
+                            .GetString(),
+                        phrase = "Billing API",
+                    },
+                    (StepUpHeader, late)
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+    }
+
+    [Fact]
+    public async Task APrimaryActionTakesAPasswordProofOnAnOldSession()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await OldSessionAsync(host, SessionProfile.Native);
+        string path = "/projects/" + id + "/export";
+
+        JsonElement challenge = await ChallengeAsync(
+            await caller.SendAsync(path, new { }, (KeyHeader, OperationKey))
+        );
+        Assert.Equal(
+            "EXPORT Billing API",
+            challenge.GetProperty("phrase").GetProperty("text").GetString()
+        );
+        Assert.True(
+            challenge
+                .GetProperty("phrase")
+                .GetProperty("caseSensitive")
+                .GetBoolean()
+        );
+        object body = new
+        {
+            challengeId = challenge.GetProperty("challengeId").GetString(),
+            phrase = " EXPORT Billing API ",
+        };
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync(Verify, body),
+                HttpStatusCode.Unauthorized
+            )
+        );
+        string ticket = (
+            await ValueAsync(
+                await caller.SendAsync(
+                    Verify,
+                    body,
+                    (StepUpHeader, await PasswordProofAsync(caller))
+                )
+            )
+        )
+            .GetProperty("ticket")
+            .GetString()!;
+        using HttpResponseMessage done = await caller.SendAsync(
+            path,
+            new { },
+            (KeyHeader, OperationKey),
+            (TicketHeader, ticket)
+        );
+        Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+        Assert.Equal(1, projects.Effects);
+    }
+
+    [Fact]
+    public async Task TheVerificationRouteRefusesImpersonation()
+    {
+        await using var host = new HttpFixture();
+        await StartImpersonationAsync(
+            host,
+            new Authorizer(),
+            more: services =>
+            {
+                services.AddTasselliActionConfirmation();
+                AddActionStore(services);
+            },
+            map: app => app.UseTasselliActionConfirmation()
+        );
+        using PasskeyTests.SoftwareAuthenticator device =
+            await StaffDeviceAsync(host);
+        Caller caller = await ImpersonatingAsync(
+            host,
+            SessionProfile.Native,
+            device
+        );
+
+        Assert.Equal(
+            (HttpStatusCode.Conflict, ImpersonationActions.ActionConfirmation),
+            await RefusalAsync(
+                await caller.SendAsync(
+                    Verify,
+                    new { challengeId = new string('a', 22) }
+                )
+            )
+        );
+    }
+
+    [Fact]
+    public async Task OtherSchemesAndAnonymousCallersAreRefused()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(
+            host,
+            projects,
+            more: services =>
+                services
+                    .AddAuthentication()
+                    .AddScheme<AuthenticationSchemeOptions, OtherScheme>(
+                        OtherScheme.Name,
+                        _ => { }
+                    ),
+            map: app =>
+                app.MapPost("/keyed/{id:guid}", (Guid id) => Results.Ok())
+                    .RequireAuthorization(policy =>
+                        policy
+                            .AddAuthenticationSchemes(OtherScheme.Name)
+                            .RequireAuthenticatedUser()
+                    )
+                    .RequireTasselliActionConfirmation(
+                        "project.keyed",
+                        action => Acknowledge(action, projects)
+                    )
+        );
+        Guid id = projects.Add("Billing API");
+
+        Assert.Equal(
+            "Authentication.ActionConfirmationUnavailable",
+            await EnvelopeAsync(
+                await host.SendAsync(
+                    "/keyed/" + id,
+                    new { },
+                    headers: [(OtherScheme.Header, "machine")]
+                ),
+                HttpStatusCode.Forbidden
+            )
+        );
+        Assert.Equal(
+            "Authentication.Unauthorized",
+            await EnvelopeAsync(
+                await host.SendAsync(
+                    "/projects/" + id + "/rename",
+                    new { name = "New" }
+                ),
+                HttpStatusCode.Unauthorized
+            )
+        );
+        Assert.Equal(0, projects.Effects);
+    }
+
+    [Fact]
+    public async Task RestrictedSessionsAreRefusedEvenWhereTheEndpointAdmitsThem()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        var facts = new IdentityFactsSource();
+        facts.Principals[host.State.Base.Subject] = new(
+            host.State.Base.Subject,
+            []
+        )
+        {
+            Restriction = EnrollmentOnly,
+        };
+        await StartProjectsAsync(host, projects, facts: facts, map: app =>
+            app.MapPost("/admitted/{id:guid}", (Guid id) => Results.Ok())
+                .AllowRestrictedSession(SessionRestrictionKind.EnrollmentOnly)
+                .RequireTasselliActionConfirmation("project.admitted", action =>
+                    Acknowledge(action, projects)
+                )
+        );
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        foreach (
+            string path in new[]
+            {
+                "/admitted/" + id,
+                "/projects/" + id + "/rename",
+            }
+        )
+        {
+            Assert.Equal(
+                "Authentication.SessionRestricted",
+                await EnvelopeAsync(
+                    await caller.SendAsync(path, new { name = "New" }),
+                    HttpStatusCode.Forbidden
+                )
+            );
+        }
+        using HttpResponseMessage verify = await caller.SendAsync(
+            Verify,
+            new { challengeId = new string('a', 22) }
+        );
+        Assert.Equal(HttpStatusCode.Forbidden, verify.StatusCode);
+    }
+
+    [Fact]
+    public async Task AChangedBindingAnswersAFreshChallenge()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        var signals = new RecordingSignalWriter();
+        await StartProjectsAsync(host, projects, signals);
+        Guid id = projects.Add("Billing API", "acme");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string path = "/projects/" + id + "/rename";
+
+        async Task<string> ReasonAsync(
+            Action change,
+            string sentPath,
+            object sentBody,
+            string? key = null,
+            string? sentKey = null
+        )
+        {
+            (string, string)[] keyed = key is null ? [] : [(KeyHeader, key)];
+            string ticket = await TicketAsync(
+                caller,
+                await ChallengeAsync(
+                    await caller.SendAsync(path, new { name = "New" }, keyed)
+                ),
+                null
+            );
+            change();
+            (string, string)[] resumed =
+            [
+                (TicketHeader, ticket),
+                .. sentKey is null ? [] : new[] { (KeyHeader, sentKey) },
+            ];
+            return (
+                await ChallengeAsync(
+                    await caller.SendAsync(sentPath, sentBody, resumed)
+                )
+            )
+                .GetProperty("reason")
+                .GetString()!;
+        }
+
+        // The state: the version, the name, the admitted tenant.
+        Assert.Equal(
+            "changed",
+            await ReasonAsync(
+                () => projects.Bump(id),
+                path,
+                new { name = "New" }
+            )
+        );
+        Assert.Equal(
+            "changed",
+            await ReasonAsync(
+                () =>
+                    projects.Items[id] = projects.Items[id] with
+                    {
+                        Tenant = "other",
+                    },
+                path,
+                new { name = "New" }
+            )
+        );
+        // The request: the body, the query, the operation key.
+        Assert.Equal(
+            "changed",
+            await ReasonAsync(() => { }, path, new { name = "Other" })
+        );
+        Assert.Equal(
+            "changed",
+            await ReasonAsync(() => { }, path + "?note=x", new { name = "New" })
+        );
+        Assert.Equal(
+            "changed",
+            await ReasonAsync(
+                () => { },
+                path,
+                new { name = "New" },
+                OperationKey,
+                OtherKey
+            )
+        );
+        // An expired ticket.
+        Assert.Equal(
+            "expired",
+            await ReasonAsync(
+                () => host.State.Base.Clock.Advance(TimeSpan.FromMinutes(3)),
+                path,
+                new { name = "New" }
+            )
+        );
+        // A renamed resource under a phrase drawn from its name, with the
+        // same version.
+        await caller.RefreshAsync();
+        string export = "/projects/" + id + "/export";
+        string ticket = await TicketAsync(
+            caller,
+            await ChallengeAsync(
+                await caller.SendAsync(
+                    export,
+                    new { },
+                    (KeyHeader, OperationKey)
+                )
+            ),
+            "EXPORT Billing API"
+        );
+        projects.Items[id] = projects.Items[id] with { Name = "Billing" };
+        Assert.Equal(
+            "changed",
+            (
+                await ChallengeAsync(
+                    await caller.SendAsync(
+                        export,
+                        new { },
+                        (KeyHeader, OperationKey),
+                        (TicketHeader, ticket)
+                    )
+                )
+            )
+                .GetProperty("reason")
+                .GetString()
+        );
+        // None of it is suspicious.
+        Assert.Empty(signals.Signals);
+        Assert.Equal(0, projects.Effects);
+    }
+
+    [Fact]
+    public async Task AnotherSessionCannotUseTheTicket()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        var signals = new RecordingSignalWriter();
+        await StartProjectsAsync(host, projects, signals);
+        ActionConfirmationFixture store = ActionStore(host);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        Caller other = await Caller.LoginAsync(host, SessionProfile.Native);
+        string path = "/projects/" + id + "/rename";
+        string ticket = await TicketAsync(
+            caller,
+            await ChallengeAsync(
+                await caller.SendAsync(path, new { name = "New" })
+            ),
+            null
+        );
+
+        Assert.Equal(
+            "expired",
+            (
+                await ChallengeAsync(
+                    await other.SendAsync(
+                        path,
+                        new { name = "New" },
+                        (TicketHeader, ticket)
+                    )
+                )
+            )
+                .GetProperty("reason")
+                .GetString()
+        );
+        Assert.Equal(
+            [SecurityRules.ActionTicketForeign],
+            signals.Signals.Select(signal => signal.Rule)
+        );
+        Assert.Equal(
+            1,
+            await store.EventsAsync("Authentication.ActionTicketRejected")
+        );
+        // A wrong secret on a known selector.
+        await ChallengeAsync(
+            await caller.SendAsync(
+                path,
+                new { name = "New" },
+                (TicketHeader, ticket[..23] + new string('A', 43))
+            )
+        );
+        Assert.Equal(
+            SecurityRules.ActionTicketSecret,
+            signals.Signals.Last().Rule
+        );
+
+        // The owner still uses it.
+        using HttpResponseMessage done = await caller.SendAsync(
+            path,
+            new { name = "New" },
+            (TicketHeader, ticket)
+        );
+        Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+        Assert.Equal("New", projects.Items[id].Name);
+    }
+
+    [Fact]
+    public async Task AnAuthenticationOlderThanTheAgeAtUseIsStale()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(4));
+        // A refresh keeps the authentication instant.
+        await caller.RefreshAsync();
+        string path = "/projects/" + id + "/export";
+
+        // The session's own authentication meets five minutes at verification.
+        string ticket = await TicketAsync(
+            caller,
+            await ChallengeAsync(
+                await caller.SendAsync(path, new { }, (KeyHeader, OperationKey))
+            ),
+            "EXPORT Billing API"
+        );
+        host.State.Base.Clock.Advance(TimeSpan.FromSeconds(90));
+        Assert.Equal(
+            "stale",
+            (
+                await ChallengeAsync(
+                    await caller.SendAsync(
+                        path,
+                        new { },
+                        (KeyHeader, OperationKey),
+                        (TicketHeader, ticket)
+                    )
+                )
+            )
+                .GetProperty("reason")
+                .GetString()
+        );
+        Assert.Equal(0, projects.Effects);
+    }
+
+    [Fact]
+    public async Task TheConsumeSharesTheHandlersTransaction()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string path = "/projects/" + id + "/archive";
+        string ticket = await TicketAsync(
+            caller,
+            await ChallengeAsync(await caller.SendAsync(path, new { })),
+            null
+        );
+
+        // A rollback after the consume leaves the ticket usable.
+        projects.FailAfterConsume = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            caller.SendAsync(path, new { }, (TicketHeader, ticket))
+        );
+        projects.FailAfterConsume = false;
+
+        // A permission lost before the consume: no effect, a fresh challenge.
+        projects.DenyInTransaction = true;
+        Assert.Equal(
+            "changed",
+            (
+                await ChallengeAsync(
+                    await caller.SendAsync(
+                        path,
+                        new { },
+                        (TicketHeader, ticket)
+                    )
+                )
+            )
+                .GetProperty("reason")
+                .GetString()
+        );
+        projects.DenyInTransaction = false;
+        Assert.Equal(0, projects.Effects);
+
+        using HttpResponseMessage done = await caller.SendAsync(
+            path,
+            new { },
+            (TicketHeader, ticket)
+        );
+        Assert.Equal(HttpStatusCode.NoContent, done.StatusCode);
+        Assert.Equal(1, projects.Effects);
+    }
+
+    [Fact]
+    public async Task ARefusedConsumeIsAnsweredEvenWhenTheHandlerCatchesIt()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string path = "/projects/" + id + "/swallow";
+        string ticket = await TicketAsync(
+            caller,
+            await ChallengeAsync(await caller.SendAsync(path, new { })),
+            null
+        );
+        projects.DenyInTransaction = true;
+
+        Assert.Equal(
+            "changed",
+            (
+                await ChallengeAsync(
+                    await caller.SendAsync(
+                        path,
+                        new { },
+                        (TicketHeader, ticket)
+                    )
+                )
+            )
+                .GetProperty("reason")
+                .GetString()
+        );
+        Assert.Equal(0, projects.Effects);
+    }
+
+    [Fact]
+    public async Task AHandlerThatForgetsTheConsumeIsReported()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        var signals = new RecordingSignalWriter();
+        await StartProjectsAsync(host, projects, signals);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        foreach (
+            (string path, HttpStatusCode status) in new[]
+            {
+                ("/projects/" + id + "/decline", HttpStatusCode.BadRequest),
+                ("/projects/" + id + "/forget", HttpStatusCode.OK),
+            }
+        )
+        {
+            string ticket = await TicketAsync(
+                caller,
+                await ChallengeAsync(await caller.SendAsync(path, new { })),
+                null
+            );
+            using HttpResponseMessage response = await caller.SendAsync(
+                path,
+                new { },
+                (TicketHeader, ticket)
+            );
+            Assert.Equal(status, response.StatusCode);
+        }
+        // Only the handler that claimed success without a consume.
+        Assert.Equal(
+            [SecurityRules.ActionUnconsumed],
+            signals.Signals.Select(signal => signal.Rule)
+        );
+        Assert.Equal("project.forget", signals.Signals.Single().Detail);
+    }
+
+    [Fact]
+    public async Task InDevelopmentAForgottenConsumeThrows()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects, more: services =>
+            services.AddSingleton<IHostEnvironment>(
+                new HostingEnvironment
+                {
+                    EnvironmentName = Environments.Development,
+                    ApplicationName = "tests",
+                    ContentRootPath = AppContext.BaseDirectory,
+                    ContentRootFileProvider = new NullFileProvider(),
+                }
+            )
+        );
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string path = "/projects/" + id + "/forget";
+        string ticket = await TicketAsync(
+            caller,
+            await ChallengeAsync(await caller.SendAsync(path, new { })),
+            null
+        );
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                caller.SendAsync(path, new { }, (TicketHeader, ticket))
+            );
+        Assert.Contains("ConsumeTasselliActionTicketAsync", error.Message);
+    }
+
+    [Fact]
+    public async Task GroupFiltersRunInsideTheActionAndSeeTheFoldedRequirement()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        var seen = new List<AssuranceRequirement?>();
+        await StartProjectsAsync(host, projects, map: app =>
+        {
+            RouteGroupBuilder reveal = app.MapGroup("/reveal")
+                .RequireTasselliAssurance(
+                    AuthenticationAssurance.Primary,
+                    TimeSpan.FromMinutes(3)
+                )
+                .AddEndpointFilter(
+                    async (context, next) =>
+                    {
+                        seen.Add(
+                            context
+                                .HttpContext.Features.Get<IAssuranceVerifiedFeature>()
+                                ?.Requirement
+                        );
+                        return await next(context);
+                    }
+                );
+            reveal
+                .MapPost("/{id:guid}", async (Guid id, HttpContext http) =>
+                {
+                    await http.ConsumeTasselliActionTicketAsync();
+                    return Results.Ok();
+                })
+                .RequireTasselliActionConfirmation("project.reveal", action =>
+                {
+                    Acknowledge(action, projects);
+                    action.Assurance = new(
+                        AuthenticationAssurance.Primary,
+                        TimeSpan.FromMinutes(5)
+                    );
+                });
+        });
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        JsonElement challenge = await ChallengeAsync(
+            await caller.SendAsync("/reveal/" + id, new { })
+        );
+        Assert.Equal(
+            180,
+            challenge
+                .GetProperty("assurance")
+                .GetProperty("maximumAgeSeconds")
+                .GetInt32()
+        );
+        Assert.Empty(seen);
+        string ticket = await TicketAsync(caller, challenge, null);
+        using HttpResponseMessage done = await caller.SendAsync(
+            "/reveal/" + id,
+            new { },
+            (TicketHeader, ticket)
+        );
+        Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+        Assert.Equal(
+            [
+                new AssuranceRequirement(
+                    AuthenticationAssurance.Primary,
+                    TimeSpan.FromMinutes(3)
+                ),
+            ],
+            seen
+        );
+    }
+
+    [Fact]
+    public async Task TheExpectedHeaderIsRefusedWhereNothingConfirmsIt()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        var signals = new RecordingSignalWriter();
+        int plain = 0;
+        await StartProjectsAsync(host, projects, signals, map: app =>
+            app.MapPost("/plain-write", () =>
+                {
+                    plain++;
+                    return Results.Ok();
+                })
+                .RequireAuthorization()
+        );
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        using (
+            HttpResponseMessage refused = await caller.SendAsync(
+                "/plain-write",
+                new { },
+                (ExpectedHeader, "1")
+            )
+        )
+        {
+            Assert.Equal("no-store", refused.Headers.CacheControl?.ToString());
+            Assert.Equal(
+                "Authentication.ActionConfirmationNotConfigured",
+                await EnvelopeAsync(refused, HttpStatusCode.BadRequest)
+            );
+        }
+        Assert.Equal(0, plain);
+        Assert.Equal(
+            [SecurityRules.ActionNotConfigured],
+            signals.Signals.Select(signal => signal.Rule)
+        );
+        Assert.Equal("/plain-write", signals.Signals.Single().Detail);
+
+        // Ignored where an action is declared.
+        await ChallengeAsync(
+            await caller.SendAsync(
+                "/projects/" + id + "/rename",
+                new { name = "New" },
+                (ExpectedHeader, "1")
+            )
+        );
+        using HttpResponseMessage allowed = await caller.SendAsync(
+            "/plain-write",
+            new { }
+        );
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.Equal(1, plain);
+    }
+
+    [Fact]
+    public async Task TheCapabilityNeedsTheMiddleware()
+    {
+        await using var host = new HttpFixture();
+        await StartProjectsAsync(host, new Projects());
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        JsonElement state = await ValueAsync(
+            await caller.SendAsync(Identity + "/state")
+        );
+        Assert.True(
+            state
+                .GetProperty("features")
+                .GetProperty("actionConfirmation")
+                .GetBoolean()
+        );
+
+        await using var without = new HttpFixture();
+        await StartProjectsAsync(without, new Projects(), pipeline: false);
+        Caller other = await Caller.LoginAsync(without, SessionProfile.Native);
+        Assert.False(
+            (
+                await ValueAsync(await other.SendAsync(Identity + "/state"))
+            ).TryGetProperty("features", out _)
+        );
+        using HttpResponseMessage verify = await other.SendAsync(
+            Verify,
+            new { challengeId = new string('a', 22) }
+        );
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, verify.StatusCode);
+        Assert.Equal("no-store", verify.Headers.CacheControl?.ToString());
+
+        // Without the registration there is neither the route nor the member.
+        await using var none = new HttpFixture();
+        await StartIdentityAsync(none, Admitted(none));
+        Caller plain = await Caller.LoginAsync(none, SessionProfile.Native);
+        Assert.False(
+            (
+                await ValueAsync(await plain.SendAsync(Identity + "/state"))
+            ).TryGetProperty("features", out _)
+        );
+        using HttpResponseMessage unmapped = await plain.SendAsync(
+            Verify,
+            new { challengeId = new string('a', 22) }
+        );
+        Assert.Equal(HttpStatusCode.NotFound, unmapped.StatusCode);
+    }
+
+    [Fact]
+    public async Task TheIdentityCorsPolicyAllowsTheTicketAndKeyHeaders()
+    {
+        await using var host = new HttpFixture();
+        await StartProjectsAsync(host, new Projects());
+
+        using HttpResponseMessage preflight = await PreflightAsync(
+            host,
+            "https://example.test",
+            TicketHeader + "," + KeyHeader
+        );
+        string allowed = Header(preflight, "Access-Control-Allow-Headers")!;
+        Assert.Contains(
+            TicketHeader,
+            allowed,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains(KeyHeader, allowed, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task InvalidRequestsAndProductRecordsAreRefused()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(
+            host,
+            projects,
+            options: options => options.MaximumBatchSize = 1,
+            map: app =>
+            {
+                app.MapPost("/batch", () => Results.Ok())
+                    .RequireTasselliActionConfirmation(
+                        "project.batch",
+                        action =>
+                        {
+                            action.Describe = _ =>
+                                new(
+                                    [new("project", "a"), new("project", "b")],
+                                    ActionPayload.Create()
+                                );
+                            action.Resolve = (_, _, _) =>
+                                ValueTask.FromResult<ActionState?>(null);
+                        }
+                    );
+                app.MapPost("/miscounted", () => Results.Ok())
+                    .RequireTasselliActionConfirmation(
+                        "project.miscounted",
+                        action =>
+                        {
+                            action.Describe = _ =>
+                                new(
+                                    [new("project", "a")],
+                                    ActionPayload.Create()
+                                );
+                            action.Resolve = (_, _, _) =>
+                                ValueTask.FromResult<ActionState?>(
+                                    new ActionState([])
+                                );
+                        }
+                    );
+            }
+        );
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string export = "/projects/" + id + "/export";
+
+        foreach (
+            (string Name, string Value)[] headers in new[]
+            {
+                // The export requires an operation key.
+                Array.Empty<(string, string)>(),
+                [(KeyHeader, "short")],
+                [(KeyHeader, OperationKey + "!")],
+                [(KeyHeader, OperationKey), (KeyHeader, OtherKey)],
+                [
+                    (KeyHeader, OperationKey),
+                    (TicketHeader, "a"),
+                    (TicketHeader, "b"),
+                ],
+            }
+        )
+        {
+            Assert.Equal(
+                "Authentication.InvalidInput",
+                await EnvelopeAsync(
+                    await caller.SendAsync(export, new { }, headers),
+                    HttpStatusCode.BadRequest
+                )
+            );
+        }
+        Assert.Equal(
+            "Authentication.InvalidInput",
+            await EnvelopeAsync(
+                await caller.SendAsync("/batch", new { }),
+                HttpStatusCode.BadRequest
+            )
+        );
+        using HttpResponseMessage miscounted = await caller.SendAsync(
+            "/miscounted",
+            new { }
+        );
+        Assert.Equal(HttpStatusCode.InternalServerError, miscounted.StatusCode);
+    }
+
+    [Fact]
+    public async Task ConfirmationsAreCountedOnTheAuthenticationMeter()
+    {
+        var seen = new ConcurrentQueue<(string, string)>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meters) =>
+        {
+            if (
+                instrument.Meter.Name == "Tasselli.Authentication"
+                && instrument.Name.StartsWith(
+                    "tasselli.action.",
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                meters.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (instrument, _, tags, _) =>
+            {
+                Dictionary<string, string?> values = [];
+                foreach (KeyValuePair<string, object?> tag in tags)
+                {
+                    values[tag.Key] = tag.Value?.ToString();
+                }
+                if (values.GetValueOrDefault("action") == "project.metered")
+                {
+                    seen.Enqueue(
+                        (
+                            instrument.Name,
+                            values.GetValueOrDefault("reason")
+                                ?? values.GetValueOrDefault("outcome")
+                                ?? values.GetValueOrDefault("status")
+                                ?? ""
+                        )
+                    );
+                }
+            }
+        );
+        listener.Start();
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects, map: app =>
+            app.MapPost(
+                    "/metered/{id:guid}",
+                    async (Guid id, HttpContext http) =>
+                    {
+                        await http.ConsumeTasselliActionTicketAsync();
+                        return Results.Ok();
+                    }
+                )
+                .RequireTasselliActionConfirmation("project.metered", action =>
+                    Acknowledge(action, projects)
+                )
+        );
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string ticket = await TicketAsync(
+            caller,
+            await ChallengeAsync(
+                await caller.SendAsync("/metered/" + id, new { })
+            ),
+            null
+        );
+        using HttpResponseMessage done = await caller.SendAsync(
+            "/metered/" + id,
+            new { },
+            (TicketHeader, ticket)
+        );
+        Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+
+        Assert.Equal(
+            [
+                ("tasselli.action.challenges", "required"),
+                ("tasselli.action.verifications", "verified"),
+                ("tasselli.action.consumptions", "consumed"),
+            ],
+            seen
+        );
+    }
+
+    [Fact]
+    public async Task TheSweepPurgesWithTheLifetimesOfTheOptions()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects, options: options =>
+            options.ChallengeLifetime = TimeSpan.FromMinutes(2)
+        );
+        ActionConfirmationFixture store = ActionStore(host);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        JsonElement challenge = await ChallengeAsync(
+            await caller.SendAsync(
+                "/projects/" + id + "/rename",
+                new { name = "New" }
+            )
+        );
+        // The store issued with the lifetime set on the action options.
+        Assert.Equal(
+            host.State.Base.Clock.GetUtcNow() + TimeSpan.FromMinutes(2),
+            challenge.GetProperty("expiresAt").GetDateTimeOffset()
+        );
+
+        object sweep = host
+            .App.Services.GetServices<IHostedService>()
+            .Single(service =>
+                service.GetType().Name == "ActionConfirmationSweep"
+            );
+        Task<int> PurgeAsync() =>
+            (Task<int>)
+                sweep
+                    .GetType()
+                    .GetMethod(
+                        "PurgeOnceAsync",
+                        BindingFlags.NonPublic | BindingFlags.Instance
+                    )!
+                    .Invoke(sweep, [CancellationToken.None])!;
+
+        Assert.Equal(0, await PurgeAsync());
+        Assert.Equal(1, await RowsAsync(store));
+        host.State.Base.Clock.Advance(TimeSpan.FromDays(2));
+        Assert.Equal(1, await PurgeAsync());
+        Assert.Equal(0, await RowsAsync(store));
+    }
+
+    private static Task StartProjectsAsync(
+        HttpFixture host,
+        Projects projects,
+        RecordingSignalWriter? signals = null,
+        Action<TasselliActionConfirmationOptions>? options = null,
+        Action<IServiceCollection>? more = null,
+        Action<WebApplication>? map = null,
+        IAuthenticationFactsSource? facts = null,
+        bool pipeline = true,
+        bool password = true
+    ) =>
+        StartActionAsync(
+            host,
+            app =>
+            {
+                if (pipeline)
+                {
+                    app.UseTasselliActionConfirmation();
+                }
+                MapProjects(app, projects);
+                map?.Invoke(app);
+            },
+            options: options,
+            facts: facts,
+            more: services =>
+            {
+                if (signals is not null)
+                {
+                    services.AddSingleton<ISecuritySignalWriter>(signals);
+                }
+                more?.Invoke(services);
+            },
+            password: password
+        );
+
+    // The product: delete in a transaction with a typed name and a second
+    // factor, rename without one and without a phrase, export with a custom
+    // phrase, Primary and an operation key, and handlers that roll back,
+    // catch the refusal, fail or forget the consume.
+    private static void MapProjects(WebApplication app, Projects projects)
+    {
+        RouteGroupBuilder group = app.MapGroup("/projects/{id:guid}");
+        group
+            .MapPost(
+                "/delete",
+                async (
+                    Guid id,
+                    bool? purge,
+                    ActionConfirmationContext db,
+                    HttpContext http,
+                    CancellationToken cancellationToken
+                ) =>
+                {
+                    await using IDbContextTransaction transaction =
+                        await db.Database.BeginTransactionAsync(
+                            cancellationToken
+                        );
+                    await http.ConsumeTasselliActionTicketAsync(
+                        cancellationToken
+                    );
+                    projects.Items.TryRemove(id, out _);
+                    projects.Effect();
+                    await transaction.CommitAsync(cancellationToken);
+                    return Results.NoContent();
+                }
+            )
+            .RequireTasselliActionConfirmation("project.delete", action =>
+            {
+                action.Phrase = ActionPhrase.DisplayName;
+                action.Assurance = new(
+                    AuthenticationAssurance.MultiFactor,
+                    TimeSpan.FromMinutes(5)
+                );
+                action.Describe = context =>
+                    new(
+                        [new("project", context.Argument<Guid>(0).ToString())],
+                        ActionPayload
+                            .Create()
+                            .Add("purge", context.Argument<bool?>(1) ?? false)
+                    );
+                action.Resolve = projects.ResolveAsync;
+            });
+        group
+            .MapPost(
+                "/rename",
+                async (
+                    Guid id,
+                    string? note,
+                    RenameInput body,
+                    HttpContext http
+                ) =>
+                {
+                    await http.ConsumeTasselliActionTicketAsync();
+                    projects.Items[id] = projects.Items[id] with
+                    {
+                        Name = body.Name,
+                        Version = projects.Items[id].Version + 1,
+                    };
+                    projects.Effect();
+                    return Results.Ok();
+                }
+            )
+            .RequireTasselliActionConfirmation("project.rename", action =>
+            {
+                action.Describe = context =>
+                    new(
+                        [new("project", context.Argument<Guid>(0).ToString())],
+                        ActionPayload
+                            .Create()
+                            .Add("name", context.Argument<RenameInput>(2).Name)
+                            .Add("note", context.Argument<string?>(1))
+                    );
+                action.Resolve = projects.ResolveAsync;
+            });
+        group
+            .MapPost("/export", async (Guid id, HttpContext http) =>
+            {
+                await http.ConsumeTasselliActionTicketAsync();
+                projects.Effect();
+                return Results.Ok();
+            })
+            .RequireTasselliActionConfirmation("project.export", action =>
+            {
+                Acknowledge(action, projects);
+                action.Phrase = ActionPhrase.Custom;
+                action.PhraseCaseSensitive = true;
+                action.RequireOperationKey = true;
+                action.Assurance = new(
+                    AuthenticationAssurance.Primary,
+                    TimeSpan.FromMinutes(5)
+                );
+                action.Resolve = async (context, request, cancellationToken) =>
+                    await projects.ResolveAsync(
+                        context,
+                        request,
+                        cancellationToken
+                    )
+                        is { } state
+                        ? state with
+                        {
+                            Phrase = "EXPORT " + state.Targets[0].DisplayName,
+                        }
+                        : null;
+            });
+        group
+            .MapPost(
+                "/archive",
+                async (
+                    Guid id,
+                    ActionConfirmationContext db,
+                    HttpContext http
+                ) =>
+                {
+                    await using IDbContextTransaction transaction =
+                        await db.Database.BeginTransactionAsync();
+                    await http.ConsumeTasselliActionTicketAsync();
+                    if (projects.FailAfterConsume)
+                    {
+                        throw new InvalidOperationException(
+                            "The product change failed."
+                        );
+                    }
+                    projects.Effect();
+                    await transaction.CommitAsync();
+                    return Results.NoContent();
+                }
+            )
+            .RequireTasselliActionConfirmation("project.archive", action =>
+                Acknowledge(action, projects)
+            );
+        group
+            .MapPost("/swallow", async (Guid id, HttpContext http) =>
+            {
+                try
+                {
+                    await http.ConsumeTasselliActionTicketAsync();
+                }
+                catch (ActionConfirmationException)
+                {
+                    return Results.Ok("swallowed");
+                }
+                projects.Effect();
+                return Results.Ok();
+            })
+            .RequireTasselliActionConfirmation("project.swallow", action =>
+                Acknowledge(action, projects)
+            );
+        group
+            .MapPost("/forget", (Guid id) => Results.Ok())
+            .RequireTasselliActionConfirmation("project.forget", action =>
+                Acknowledge(action, projects)
+            );
+        group
+            .MapPost("/decline", (Guid id) => Results.BadRequest())
+            .RequireTasselliActionConfirmation("project.decline", action =>
+                Acknowledge(action, projects)
+            );
+    }
+
+    // An acknowledgement-only action on the project named by argument 0.
+    private static void Acknowledge(
+        ActionConfirmationPolicy action,
+        Projects projects
+    )
+    {
+        action.Describe = context =>
+            new(
+                [new("project", context.Argument<Guid>(0).ToString())],
+                ActionPayload.Create()
+            );
+        action.Resolve = projects.ResolveAsync;
+    }
+
+    private static async Task<JsonElement> ChallengeAsync(
+        HttpResponseMessage response
+    )
+    {
+        using (response)
+        {
+            string body = await response.Content.ReadAsStringAsync();
+            Assert.True(
+                response.StatusCode == HttpStatusCode.Forbidden,
+                response.StatusCode + " " + body
+            );
+            Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+            using var json = JsonDocument.Parse(body);
+            JsonElement error = json.RootElement.GetProperty("error");
+            Assert.Equal(
+                "Authentication.ActionConfirmationRequired",
+                error.GetProperty("code").GetString()
+            );
+            return error.Clone();
+        }
+    }
+
+    private static async Task<string> TicketAsync(
+        Caller caller,
+        JsonElement challenge,
+        string? phrase,
+        params (string Name, string Value)[] headers
+    ) =>
+        (
+            await ValueAsync(
+                await caller.SendAsync(
+                    Verify,
+                    new
+                    {
+                        challengeId = challenge
+                            .GetProperty("challengeId")
+                            .GetString(),
+                        phrase,
+                    },
+                    headers
+                )
+            )
+        )
+            .GetProperty("ticket")
+            .GetString()!;
+
+    private static async Task<string> EnrollTotpAsync(
+        Caller caller,
+        HttpFixture host
+    )
+    {
+        JsonElement totp = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment",
+                new { name = "Phone" }
+            )
+        );
+        string secret = totp.GetProperty("sharedSecret").GetString()!;
+        await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment/complete",
+                new
+                {
+                    challengeId = totp.GetProperty("challengeId").GetString(),
+                    code = host.State.Base.Code(secret),
+                }
+            )
+        );
+        return secret;
+    }
+
+    private static async Task<string> PasskeyProofAsync(
+        Caller caller,
+        PasskeyTests.SoftwareAuthenticator device
+    )
+    {
+        JsonElement options = await ValueAsync(
+            await caller.SendAsync(Identity + "/step-up/passkey", new { })
+        );
+        using var assertion = JsonDocument.Parse(
+            device.Assert(options.GetProperty("publicKey").GetRawText())
+        );
+        return (
+            await ValueAsync(
+                await caller.SendAsync(
+                    Identity + "/step-up/passkey/complete",
+                    new
+                    {
+                        challengeId = options
+                            .GetProperty("challengeId")
+                            .GetString(),
+                        credential = assertion.RootElement.Clone(),
+                    }
+                )
+            )
+        )
+            .GetProperty("proof")
+            .GetString()!;
+    }
+
+    private static async Task<int> RowsAsync(ActionConfirmationFixture store)
+    {
+        await using ActionConfirmationContext context = store.CreateDbContext();
+        return await context.Set<ActionConfirmationRecord>().CountAsync();
+    }
+
+    private sealed record RenameInput(string Name);
+
+    private sealed record Project(string Name, long Version, string? Tenant);
+
+    private sealed class Projects
+    {
+        private int _effects;
+
+        public ConcurrentDictionary<Guid, Project> Items { get; } = new();
+
+        public ConcurrentQueue<bool> InTransaction { get; } = new();
+
+        public int Effects => Volatile.Read(ref _effects);
+
+        public bool FailAfterConsume { get; set; }
+
+        // Resolve inside the consume's transaction finds the project no
+        // longer allowed; outside it, still allowed.
+        public bool DenyInTransaction { get; set; }
+
+        public Guid Add(string name, string? tenant = null)
+        {
+            var id = Guid.NewGuid();
+            Items[id] = new(name, 1, tenant);
+            return id;
+        }
+
+        public void Bump(Guid id) =>
+            Items[id] = Items[id] with { Version = Items[id].Version + 1 };
+
+        public void Effect() => Interlocked.Increment(ref _effects);
+
+        public ValueTask<ActionState?> ResolveAsync(
+            ActionResolutionContext context,
+            ActionRequest request,
+            CancellationToken cancellationToken
+        )
+        {
+            InTransaction.Enqueue(context.InTransaction);
+            return ValueTask.FromResult<ActionState?>(
+                Items.TryGetValue(
+                    context.Argument<Guid>(0),
+                    out Project? project
+                ) && !(context.InTransaction && DenyInTransaction)
+                    ? new ActionState([
+                        new(
+                            project.Version.ToString(
+                                CultureInfo.InvariantCulture
+                            ),
+                            project.Name
+                        ),
+                    ])
+                    {
+                        TenantId = project.Tenant,
+                    }
+                    : null
+            );
+        }
+    }
+}

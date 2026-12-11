@@ -56,8 +56,6 @@ public sealed class ActionConfirmationPolicy
 /// <summary>What Describe and Resolve see of the request.</summary>
 public sealed class ActionResolutionContext
 {
-    private readonly IReadOnlyList<object?> _arguments;
-
     /// <summary>The request.</summary>
     public HttpContext Http { get; }
 
@@ -69,6 +67,9 @@ public sealed class ActionResolutionContext
 
     /// <summary>True when the consume calls Resolve inside the handler's transaction.</summary>
     public bool InTransaction { get; }
+
+    // The bound handler arguments the filter kept.
+    internal IReadOnlyList<object?> Arguments { get; }
 
     // Only the filter and the consume create it, from the arguments the
     // filter kept.
@@ -84,18 +85,18 @@ public sealed class ActionResolutionContext
         ArgumentNullException.ThrowIfNull(arguments);
         Http = http;
         User = user;
-        _arguments = arguments;
+        Arguments = arguments;
         InTransaction = inTransaction;
     }
 
     /// <summary>The bound handler argument at index, in the order of the handler's parameters.</summary>
     public T Argument<T>(int index)
     {
-        if (index < 0 || index >= _arguments.Count)
+        if (index < 0 || index >= Arguments.Count)
         {
             throw new ArgumentOutOfRangeException(nameof(index));
         }
-        object? value = _arguments[index];
+        object? value = Arguments[index];
         if (value is T typed)
         {
             return typed;

@@ -15,7 +15,8 @@ namespace Tasselli.Authentication.AspNetCore;
 internal sealed class IdentityCorsPolicyProvider(
     ICorsPolicyProvider inner,
     IOptions<SessionHttpOptions> sessions,
-    IOptions<TasselliAssuranceOptions> assurance
+    IOptions<TasselliAssuranceOptions> assurance,
+    IOptions<TasselliActionConfirmationOptions>? actions = null
 ) : ICorsPolicyProvider
 {
     private static readonly string[] Methods =
@@ -63,7 +64,7 @@ internal sealed class IdentityCorsPolicyProvider(
             {
                 policy.Methods.Add(method);
             }
-            foreach (string header in Headers(assurance.Value))
+            foreach (string header in Headers(assurance.Value, actions?.Value))
             {
                 policy.Headers.Add(header);
             }
@@ -73,13 +74,21 @@ internal sealed class IdentityCorsPolicyProvider(
         return Task.FromResult<CorsPolicy?>(policy);
     }
 
-    private static IEnumerable<string> Headers(TasselliAssuranceOptions options)
+    private static IEnumerable<string> Headers(
+        TasselliAssuranceOptions options,
+        TasselliActionConfirmationOptions? actions
+    )
     {
         yield return HeaderNames.ContentType;
         yield return HeaderNames.Authorization;
         yield return SessionHttpTransport.CsrfHeader;
         yield return SessionHttpTransport.BindingHeader;
         yield return options.StepUpHeader;
+        if (actions is not null)
+        {
+            yield return actions.TicketHeader;
+            yield return actions.OperationKeyHeader;
+        }
     }
 }
 
@@ -105,7 +114,12 @@ internal static class IdentityCors
                 provider.GetRequiredService<IOptions<SessionHttpOptions>>(),
                 provider.GetRequiredService<
                     IOptions<TasselliAssuranceOptions>
-                >()
+                >(),
+                provider.GetService<ActionConfirmationRegistration>() is null
+                    ? null
+                    : provider.GetRequiredService<
+                        IOptions<TasselliActionConfirmationOptions>
+                    >()
             ),
             wrapped.Lifetime
         );

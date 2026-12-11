@@ -1,0 +1,1096 @@
+using System.Collections.Immutable;
+using System.Diagnostics.Metrics;
+using System.Globalization;
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.ActionConfirmation;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
+
+namespace Tasselli.Authentication.AspNetCore;
+
+/// <summary>
+/// The confirmed action of the current request, set by the action
+/// confirmation filter before the handler runs and cleared after it. The
+/// ticket itself is never exposed.
+/// </summary>
+public interface IActionConfirmationFeature
+{
+    /// <summary>The action name.</summary>
+    string Action { get; }
+
+    /// <summary>The challenge id of the confirmation, for correlation with the records audit trail.</summary>
+    string ConfirmationId { get; }
+
+    /// <summary>The targets Describe returned, in its order.</summary>
+    ImmutableArray<ActionTarget> Targets { get; }
+
+    /// <summary>The operation key of the request; null when it carried none.</summary>
+    string? OperationKey { get; }
+
+    /// <summary>When ConsumeTasselliActionTicketAsync spent the ticket; null until then.</summary>
+    DateTimeOffset? ConsumedAt { get; }
+}
+
+// What the filter keeps for the consume: the handler arguments, the request
+// and both digests, the ticket and the session it arrived in.
+internal sealed class ActionConfirmationFeature : IActionConfirmationFeature
+{
+    public required string Action { get; init; }
+    public required string ConfirmationId { get; init; }
+    public ImmutableArray<ActionTarget> Targets => Request.Targets;
+    public string? OperationKey { get; init; }
+    public DateTimeOffset? ConsumedAt { get; set; }
+
+    internal required ActionConfirmationPolicy Policy { get; init; }
+    internal required IReadOnlyList<object?> Arguments { get; init; }
+    internal required ClaimsPrincipal User { get; init; }
+    internal required ActionRequest Request { get; init; }
+    internal required string Ticket { get; init; }
+    internal required SessionState Session { get; init; }
+    internal required string RequestDigest { get; init; }
+    internal required string StateDigest { get; init; }
+
+    // Set once the consume started, and to its refusal when it threw, so the
+    // filter answers the refusal even when the handler swallowed it.
+    internal bool Consuming { get; set; }
+    internal Exception? Failure { get; set; }
+
+    public override string ToString() => "[action confirmation]";
+}
+
+// The outermost filter of an action endpoint (RFC 0001, "Filter order").
+internal sealed partial class ActionConfirmationFilter(
+    TasselliActionConfirmationMetadata metadata
+)
+{
+    internal const string LoggerName =
+        "Tasselli.Authentication.ActionConfirmation";
+
+    internal TasselliActionConfirmationMetadata Metadata { get; } = metadata;
+
+    internal async ValueTask<object?> InvokeAsync(
+        EndpointFilterInvocationContext context,
+        EndpointFilterDelegate next
+    )
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
+        HttpContext http = context.HttpContext;
+        IServiceProvider services = http.RequestServices;
+        if (services.GetService<ActionConfirmationRegistration>() is null)
+        {
+            throw new InvalidOperationException(
+                "Call AddTasselliActionConfirmation to use RequireTasselliActionConfirmation."
+            );
+        }
+        TasselliActionConfirmationOptions options = services
+            .GetRequiredService<IOptions<TasselliActionConfirmationOptions>>()
+            .Value;
+        CancellationToken cancellationToken = http.RequestAborted;
+        string action = Metadata.Action;
+        ActionConfirmationPolicy policy = Metadata.Policy;
+
+        // 1. The session, authenticated here: the convention adds no policy.
+        AuthenticateResult authentication = await http.AuthenticateAsync(
+            InteractiveSessionDefaults.Scheme
+        );
+        if (
+            !authentication.Succeeded
+            || http.Features.Get<SessionHttpIdentityFeature>()
+                is not { } feature
+        )
+        {
+            return Unauthenticated(http, authentication, options);
+        }
+        SessionState session = feature.Identity.Session;
+        if (session.Restriction is not null)
+        {
+            return Deny(
+                options,
+                Error.Forbidden(
+                    "Authentication.SessionRestricted",
+                    "The session is restricted."
+                ),
+                StatusCodes.Status403Forbidden
+            );
+        }
+        if (session.Actor is not null)
+        {
+            return Deny(
+                options,
+                new ImpersonationRefusedError(
+                    ImpersonationActions.ActionConfirmation,
+                    null
+                ),
+                StatusCodes.Status409Conflict
+            );
+        }
+        if (
+            session.Authentication.Assurance == AuthenticationAssurance.Recovery
+        )
+        {
+            return Deny(options, Unavailable(), StatusCodes.Status403Forbidden);
+        }
+        IActionConfirmationStore store =
+            services.GetService<IActionConfirmationStore>()
+            ?? throw new InvalidOperationException(
+                "Register an IActionConfirmationStore, for example AddTasselliActionConfirmationStore."
+            );
+
+        // 2. At most one ticket and one operation key.
+        StringValues tickets = http.Request.Headers[options.TicketHeader];
+        StringValues keys = http.Request.Headers[options.OperationKeyHeader];
+        string? key = keys.Count == 1 ? keys[0] : null;
+        if (
+            tickets.Count > 1
+            || keys.Count > 1
+            || key is not null && !ValidOperationKey(key)
+            || key is null && policy.RequireOperationKey
+        )
+        {
+            return Deny(
+                options,
+                InvalidInput(
+                    "Send at most one action ticket and one valid operation key."
+                ),
+                StatusCodes.Status400BadRequest
+            );
+        }
+        string? ticket = tickets.Count == 1 ? tickets[0] : null;
+
+        // 3. The request part.
+        IReadOnlyList<object?> arguments = [.. context.Arguments];
+        var resolution = new ActionResolutionContext(
+            http,
+            authentication.Principal!,
+            arguments,
+            false
+        );
+        ActionRequest request = policy.Describe!(resolution);
+        if (
+            request is { Targets.IsDefault: false }
+            && request.Targets.Length > options.MaximumBatchSize
+        )
+        {
+            return Deny(
+                options,
+                InvalidInput("The request names too many targets."),
+                StatusCodes.Status400BadRequest
+            );
+        }
+        if (!ActionRules.IsValid(request))
+        {
+            LogInvalidRequest(Logger(services), action);
+            return new NoStoreStatus(StatusCodes.Status500InternalServerError);
+        }
+        if (request.Payload.CanonicalByteCount() > options.MaximumPayloadBytes)
+        {
+            return Deny(
+                options,
+                InvalidInput("The request payload is too large."),
+                StatusCodes.Status400BadRequest
+            );
+        }
+        string requestDigest = RequestDigest(session, action, request, key);
+        TimeProvider clock = services.GetService<TimeProvider>()
+            ?? TimeProvider.System;
+        AuthenticationSubject subject = session.Authentication.Subject;
+
+        // 4. The ticket, read before Resolve so a lost answer is recognised
+        // after the resource is gone.
+        string reason = "required";
+        ActionTicketLookup? usable = null;
+        if (ticket is not null)
+        {
+            ActionTicketLookup lookup = await store.FindTicketAsync(
+                ticket,
+                subject,
+                session.Id,
+                clock.GetUtcNow(),
+                cancellationToken
+            );
+            switch (lookup.Status)
+            {
+                case ActionTicketStatus.Consumed
+                    when lookup.RequestDigest == requestDigest:
+                    return Deny(
+                        options,
+                        new ActionAlreadyCompletedError(
+                            lookup.ConfirmationId!,
+                            lookup.ConsumedAt!.Value
+                        ),
+                        StatusCodes.Status409Conflict
+                    );
+                case ActionTicketStatus.Consumed:
+                    Signal(
+                        http,
+                        SecurityRules.ActionTicketReplay,
+                        SecuritySeverity.High,
+                        subject,
+                        action
+                    );
+                    reason = "expired";
+                    break;
+                case ActionTicketStatus.Foreign:
+                    await store.RecordRejectedTicketAsync(
+                        lookup,
+                        subject,
+                        session.Id,
+                        clock.GetUtcNow(),
+                        cancellationToken
+                    );
+                    Signal(
+                        http,
+                        SecurityRules.ActionTicketForeign,
+                        SecuritySeverity.High,
+                        subject,
+                        action
+                    );
+                    reason = "expired";
+                    break;
+                case ActionTicketStatus.WrongSecret:
+                    Signal(
+                        http,
+                        SecurityRules.ActionTicketSecret,
+                        SecuritySeverity.Medium,
+                        subject,
+                        action
+                    );
+                    reason = "expired";
+                    break;
+                case ActionTicketStatus.Usable:
+                    usable = lookup;
+                    break;
+                default:
+                    reason = "expired";
+                    break;
+            }
+        }
+
+        // 5. The state part.
+        ActionResolved resolved = await ResolveAsync(
+            resolution,
+            request,
+            cancellationToken
+        );
+        if (resolved.Answer is { } answer)
+        {
+            return answer;
+        }
+
+        // 6. A challenge, or the handler with the confirmed ticket.
+        AssuranceRequirement? requirement;
+        bool allowElevation;
+        AuthenticationPolicy host;
+        try
+        {
+            (requirement, allowElevation, host) =
+                await TasselliAssurance.EffectiveRequirementAsync(
+                    http,
+                    feature
+                );
+        }
+        catch (StrongAuthenticationException error)
+            when (error.Code == "Authentication.AccessDenied")
+        {
+            // A host authority that denies the actor or subject, answered as
+            // the assurance wrapper answers it.
+            return Deny(
+                options,
+                Error.Forbidden(
+                    "Authentication.AccessDenied",
+                    "The request is not allowed."
+                ),
+                StatusCodes.Status403Forbidden
+            );
+        }
+        var run = new ActionRun(
+            http,
+            options,
+            store,
+            feature,
+            request,
+            requestDigest,
+            key,
+            requirement,
+            allowElevation,
+            host
+        );
+        if (usable is not null)
+        {
+            if (
+                usable.Action != action
+                || usable.RequestDigest != requestDigest
+                || usable.StateDigest != resolved.Digest
+            )
+            {
+                reason = "changed";
+            }
+            else if (Stale(usable, requirement, clock.GetUtcNow()))
+            {
+                reason = "stale";
+            }
+            else
+            {
+                return await RunAsync(
+                    context,
+                    next,
+                    run,
+                    resolution,
+                    ticket!,
+                    usable.ConfirmationId!,
+                    resolved.Digest!
+                );
+            }
+        }
+        return await ChallengeAsync(run, resolved, reason);
+    }
+
+    // The consume: Resolve again inside the handler's transaction, then the
+    // store's conditional update. A refusal is recorded on the feature and
+    // thrown; the filter answers it once the handler's transaction is gone.
+    internal static async Task ConsumeAsync(
+        HttpContext http,
+        ActionConfirmationFeature feature,
+        CancellationToken cancellationToken
+    )
+    {
+        if (feature.Consuming)
+        {
+            throw new InvalidOperationException(
+                "The action ticket is consumed once per request."
+            );
+        }
+        feature.Consuming = true;
+        IServiceProvider services = http.RequestServices;
+        IActionConfirmationStore store =
+            services.GetRequiredService<IActionConfirmationStore>();
+        TimeProvider clock = services.GetService<TimeProvider>()
+            ?? TimeProvider.System;
+        try
+        {
+            // Null is gone or no longer allowed: the filter resolves again
+            // and answers 404.
+            ActionState state = await feature.Policy.Resolve!(
+                new ActionResolutionContext(
+                    http,
+                    feature.User,
+                    feature.Arguments,
+                    true
+                ),
+                feature.Request,
+                cancellationToken
+            )
+                ?? throw new ActionConfirmationException(
+                    ActionConfirmationReason.Changed
+                );
+            if (!ValidState(feature.Policy, feature.Request, state))
+            {
+                LogInvalidState(Logger(services), feature.Action);
+                throw new InvalidOperationException(
+                    $"Resolve returned an invalid state for action {feature.Action}."
+                );
+            }
+            ActionConsumption consumed = await store.ConsumeAsync(
+                new ActionConsumeRequest(
+                    feature.Ticket,
+                    feature.Session.Authentication.Subject,
+                    feature.Session.Id,
+                    feature.Session.ContextId,
+                    feature.Action,
+                    feature.Request.Targets,
+                    feature.RequestDigest,
+                    StateDigest(feature.Policy, feature.Request, state)
+                )
+                {
+                    OperationKey = feature.OperationKey,
+                },
+                clock.GetUtcNow(),
+                cancellationToken
+            );
+            feature.ConsumedAt = consumed.ConsumedAt;
+            ActionTelemetry.Consumed(feature.Action, "consumed");
+        }
+        catch (ActionAlreadyCompletedException error)
+        {
+            feature.Failure = error;
+            ActionTelemetry.Consumed(feature.Action, "completed");
+            throw;
+        }
+        catch (ActionConfirmationException error)
+        {
+            feature.Failure = error;
+            ActionTelemetry.Consumed(feature.Action, Reason(error.Reason));
+            throw;
+        }
+    }
+
+    internal static void Signal(
+        HttpContext http,
+        string rule,
+        SecuritySeverity severity,
+        AuthenticationSubject? subject,
+        string? detail
+    )
+    {
+        IServiceProvider services = http.RequestServices;
+        if (services.GetService<ISecuritySignalWriter>() is not { } writer)
+        {
+            return;
+        }
+        try
+        {
+            writer.TryWrite(
+                new SecuritySignal(
+                    Guid.NewGuid(),
+                    rule,
+                    severity,
+                    (
+                        services.GetService<TimeProvider>()
+                        ?? TimeProvider.System
+                    ).GetUtcNow()
+                )
+                {
+                    SubjectKey = subject is null
+                        ? null
+                        : AuthenticationRules.SubjectKey(subject),
+                    SourcePartition = http.GetClientIpPartition(),
+                    Detail = detail,
+                }
+            );
+        }
+        catch (Exception)
+        {
+            // A broken writer never changes the answer; the writer counts
+            // what it refuses.
+        }
+    }
+
+    internal static Error Unavailable() =>
+        Error.Forbidden(
+            "Authentication.ActionConfirmationUnavailable",
+            "This action can be confirmed only in an interactive session."
+        );
+
+    internal static RetryAfterError Limit(TimeSpan? wait) =>
+        new(
+            "Authentication.ActionConfirmationLimit",
+            "Too many confirmations of this action; try again later.",
+            (int)
+                Math.Max(
+                    1,
+                    Math.Ceiling((wait ?? TimeSpan.FromSeconds(1)).TotalSeconds)
+                )
+        );
+
+    internal static IResult Deny(
+        TasselliActionConfirmationOptions options,
+        Error error,
+        int status
+    ) => new ActionDenial(error, status, options.WriteDenial);
+
+    private static IResult Unauthenticated(
+        HttpContext http,
+        AuthenticateResult authentication,
+        TasselliActionConfirmationOptions options
+    )
+    {
+        // A session the scheme refused (restricted, expired, a browser write
+        // without its CSRF header) answers as the session routes do.
+        if (
+            authentication.Failure is not null
+            && http.Features.Get<ITasselliAuthenticationFailureFeature>()
+                is { } failure
+            && failure.Scheme == InteractiveSessionDefaults.Scheme
+        )
+        {
+            return Deny(
+                options,
+                failure.Status == StatusCodes.Status403Forbidden
+                    ? Error.Forbidden(
+                        failure.Code,
+                        "The session is restricted."
+                    )
+                    : Error.Unauthorized(
+                        failure.Code,
+                        "The session is missing, expired or revoked."
+                    ),
+                failure.Status
+            );
+        }
+        if (http.User.Identities.Any(identity => identity.IsAuthenticated))
+        {
+            return Deny(options, Unavailable(), StatusCodes.Status403Forbidden);
+        }
+        return Deny(
+            options,
+            Error.Unauthorized(
+                "Authentication.Unauthorized",
+                "A Tasselli session is required."
+            ),
+            StatusCodes.Status401Unauthorized
+        );
+    }
+
+    private async Task<ActionResolved> ResolveAsync(
+        ActionResolutionContext resolution,
+        ActionRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        ActionState? state = await Metadata.Policy.Resolve!(
+            resolution,
+            request,
+            cancellationToken
+        );
+        if (state is null)
+        {
+            // The product's answer to an unknown id, before any challenge and
+            // without a row.
+            return new(new NoStoreStatus(StatusCodes.Status404NotFound));
+        }
+        if (!ValidState(Metadata.Policy, request, state))
+        {
+            LogInvalidState(
+                Logger(resolution.Http.RequestServices),
+                Metadata.Action
+            );
+            return new(
+                new NoStoreStatus(StatusCodes.Status500InternalServerError)
+            );
+        }
+        return new(null)
+        {
+            State = state,
+            Phrase = Phrase(Metadata.Policy, state),
+            Digest = StateDigest(Metadata.Policy, request, state),
+        };
+    }
+
+    private async Task<object?> RunAsync(
+        EndpointFilterInvocationContext context,
+        EndpointFilterDelegate next,
+        ActionRun run,
+        ActionResolutionContext resolution,
+        string ticket,
+        string confirmationId,
+        string stateDigest
+    )
+    {
+        HttpContext http = run.Http;
+        var confirmed = new ActionConfirmationFeature
+        {
+            Action = Metadata.Action,
+            ConfirmationId = confirmationId,
+            OperationKey = run.OperationKey,
+            Policy = Metadata.Policy,
+            Arguments = resolution.Arguments,
+            User = resolution.User,
+            Request = run.Request,
+            Ticket = ticket,
+            Session = run.Feature.Identity.Session,
+            RequestDigest = run.RequestDigest,
+            StateDigest = stateDigest,
+        };
+        http.Features.Set<IActionConfirmationFeature>(confirmed);
+        if (run.Requirement is { } requirement)
+        {
+            http.Features.Set<IAssuranceVerifiedFeature>(
+                new VerifiedAssurance(requirement)
+            );
+        }
+        object? result;
+        try
+        {
+            result = await next(context);
+        }
+        catch (Exception error)
+            when (error
+                    is ActionAlreadyCompletedException
+                        or ActionConfirmationException
+                && !http.Response.HasStarted
+            )
+        {
+            // The handler's transaction is disposed by now.
+            return await RefusedAsync(run, resolution, error);
+        }
+        finally
+        {
+            // Only for this endpoint: an error handler re-executes the
+            // pipeline on the same features.
+            http.Features.Set<IActionConfirmationFeature>(null);
+            http.Features.Set<IAssuranceVerifiedFeature>(null);
+        }
+        if (confirmed.Failure is { } failure && !http.Response.HasStarted)
+        {
+            // The handler caught the refusal; the answer is still the
+            // refusal, never an effect claimed without a consume.
+            return await RefusedAsync(run, resolution, failure);
+        }
+        if (confirmed.ConsumedAt is null && !Failed(result))
+        {
+            IServiceProvider services = http.RequestServices;
+            LogUnconsumed(Logger(services), Metadata.Action);
+            Signal(
+                http,
+                SecurityRules.ActionUnconsumed,
+                SecuritySeverity.High,
+                run.Feature.Identity.Session.Authentication.Subject,
+                Metadata.Action
+            );
+            ActionTelemetry.Consumed(Metadata.Action, "unconsumed");
+            if (
+                services.GetService<IHostEnvironment>()?.IsDevelopment() == true
+            )
+            {
+                throw new InvalidOperationException(
+                    $"The handler of action {Metadata.Action} returned without calling ConsumeTasselliActionTicketAsync."
+                );
+            }
+        }
+        return result;
+    }
+
+    private async Task<object?> RefusedAsync(
+        ActionRun run,
+        ActionResolutionContext resolution,
+        Exception error
+    )
+    {
+        if (error is ActionAlreadyCompletedException completed)
+        {
+            return Deny(
+                run.Options,
+                new ActionAlreadyCompletedError(
+                    completed.ConfirmationId,
+                    completed.ConsumedAt
+                ),
+                StatusCodes.Status409Conflict
+            );
+        }
+        ActionResolved resolved = await ResolveAsync(
+            resolution,
+            run.Request,
+            run.Http.RequestAborted
+        );
+        return resolved.Answer
+            ?? await ChallengeAsync(
+                run,
+                resolved,
+                Reason(((ActionConfirmationException)error).Reason)
+            );
+    }
+
+    private async Task<IResult> ChallengeAsync(
+        ActionRun run,
+        ActionResolved resolved,
+        string reason
+    )
+    {
+        HttpContext http = run.Http;
+        IServiceProvider services = http.RequestServices;
+        CancellationToken cancellationToken = http.RequestAborted;
+        SessionState session = run.Feature.Identity.Session;
+        SessionAuthentication login = session.Authentication;
+        ActionState state = resolved.State!;
+        ImmutableArray<string> methods = [];
+        if (run.Requirement is { } requirement)
+        {
+            AuthenticationFactorState factors = await services
+                .GetRequiredService<AuthenticationPolicyEvaluator>()
+                .FactorsAsync(login.Subject, cancellationToken);
+            methods = Methods(requirement.Level, run.Host.Methods, factors);
+            // A level above Primary needs an enrolled factor; none is
+            // answered before any row is written.
+            if (
+                requirement.Level != AuthenticationAssurance.Primary
+                && !methods.Any(method => method is "passkey" or "totp")
+            )
+            {
+                return Deny(
+                    run.Options,
+                    Error.Forbidden(
+                        "Authentication.MfaSetupRequired",
+                        "A second factor must be set up."
+                    ),
+                    StatusCodes.Status403Forbidden
+                );
+            }
+        }
+        TimeProvider clock = services.GetService<TimeProvider>()
+            ?? TimeProvider.System;
+        ActionIssueOutcome issued = await run.Store.IssueAsync(
+            new ActionChallengeRequest(
+                login.Subject,
+                session.Id,
+                session.ContextId,
+                Metadata.Action,
+                run.RequestDigest,
+                resolved.Digest!
+            )
+            {
+                TenantId = state.TenantId,
+                Phrase = resolved.Phrase,
+                PhraseCaseSensitive = Metadata.Policy.PhraseCaseSensitive,
+                Assurance = run.Requirement,
+                AllowElevation = run.AllowElevation,
+                SecurityVersion = login.SecurityVersion,
+            },
+            clock.GetUtcNow(),
+            cancellationToken
+        );
+        if (issued.Status != ActionIssueStatus.Issued)
+        {
+            if (
+                issued.Status == ActionIssueStatus.WindowExceeded
+                && services
+                    .GetRequiredService<ActionConfirmationState>()
+                    .TryClaimLimitSignal(
+                        AuthenticationRules.SubjectKey(login.Subject),
+                        Metadata.Action,
+                        clock.GetUtcNow()
+                    )
+            )
+            {
+                Signal(
+                    http,
+                    SecurityRules.ActionChallengeLimit,
+                    SecuritySeverity.Low,
+                    login.Subject,
+                    Metadata.Action
+                );
+            }
+            ActionTelemetry.Challenged(Metadata.Action, "limited");
+            return Deny(
+                run.Options,
+                Limit(issued.RetryAfter),
+                StatusCodes.Status429TooManyRequests
+            );
+        }
+        ActionTelemetry.Challenged(Metadata.Action, reason);
+        return Deny(
+            run.Options,
+            new ActionConfirmationRequiredError(
+                issued.ChallengeId!,
+                Metadata.Action,
+                reason,
+                new ActionConfirmationResource(
+                    run.Request.Targets[0].Kind,
+                    state.Targets[0].DisplayName
+                ),
+                run.Request.Targets.Length,
+                resolved.Phrase is { } phrase
+                    ? new ActionConfirmationPhrase(
+                        phrase,
+                        Metadata.Policy.PhraseCaseSensitive
+                    )
+                    : null,
+                run.Requirement is { } shown
+                    ? new ActionConfirmationAssurance(
+                        Name(shown.Level),
+                        (int)Math.Ceiling(shown.MaximumAge.TotalSeconds)
+                    )
+                    : null,
+                methods,
+                issued.AttemptsLeft,
+                issued.ExpiresAt!.Value
+            ),
+            StatusCodes.Status403Forbidden
+        );
+    }
+
+    // The request digest from the validated session: the filter and the
+    // consume both read it here.
+    private static string RequestDigest(
+        SessionState session,
+        string action,
+        ActionRequest request,
+        string? operationKey
+    ) =>
+        ActionDigests.Request(
+            session.Authentication.Subject.Authority,
+            AuthenticationRules.UserId(session.Authentication.Subject.UserId),
+            session.Id.ToString("D"),
+            session.ContextId,
+            action,
+            request.Targets,
+            request.Payload,
+            operationKey
+        );
+
+    private static string StateDigest(
+        ActionConfirmationPolicy policy,
+        ActionRequest request,
+        ActionState state
+    ) => ActionDigests.State(request.Targets, state, Phrase(policy, state));
+
+    // The effective phrase: the display name of the (first) target, the
+    // product's own text, or none.
+    private static string? Phrase(
+        ActionConfirmationPolicy policy,
+        ActionState state
+    ) =>
+        policy.Phrase switch
+        {
+            ActionPhrase.DisplayName => state.Targets[0].DisplayName,
+            ActionPhrase.Custom => state.Phrase,
+            _ => null,
+        };
+
+    private static bool ValidState(
+        ActionConfirmationPolicy policy,
+        ActionRequest request,
+        ActionState state
+    ) =>
+        ActionRules.IsValid(state, request.Targets.Length)
+        && (policy.Phrase != ActionPhrase.Custom || state.Phrase is not null);
+
+    // The authentication recorded at verification, against the requirement
+    // the endpoint folds now: a stricter level or a shorter age than at
+    // verification makes the ticket stale too.
+    private static bool Stale(
+        ActionTicketLookup lookup,
+        AssuranceRequirement? requirement,
+        DateTimeOffset now
+    )
+    {
+        if (requirement is null)
+        {
+            return lookup.Assurance is { } recorded
+                && (
+                    lookup.AuthenticatedAt is not { } instant
+                    || now - instant > recorded.MaximumAge
+                );
+        }
+        if (
+            lookup.Assurance is not { } verified
+            || !AuthenticationRules.Meets(verified.Level, requirement.Level)
+            || lookup.AuthenticatedAt is not { } at
+        )
+        {
+            return true;
+        }
+        TimeSpan age =
+            verified.MaximumAge < requirement.MaximumAge
+                ? verified.MaximumAge
+                : requirement.MaximumAge;
+        return now - at > age;
+    }
+
+    // The step-up methods of the host policy that meet level with what the
+    // account has enrolled, in the order of the state's stepUp.methods.
+    private static ImmutableArray<string> Methods(
+        AuthenticationAssurance level,
+        StrongAuthenticationMethods allowed,
+        AuthenticationFactorState factors
+    )
+    {
+        ImmutableArray<string>.Builder methods =
+            ImmutableArray.CreateBuilder<string>();
+        if (
+            allowed.HasFlag(StrongAuthenticationMethods.Passkey)
+            && factors.PasskeyCount > 0
+        )
+        {
+            methods.Add("passkey");
+        }
+        if (
+            allowed.HasFlag(StrongAuthenticationMethods.Totp)
+            && factors.HasTotp
+            && level != AuthenticationAssurance.PhishingResistant
+        )
+        {
+            methods.Add("totp");
+        }
+        if (
+            allowed.HasFlag(StrongAuthenticationMethods.Primary)
+            && level == AuthenticationAssurance.Primary
+        )
+        {
+            methods.Add("primary");
+        }
+        return methods.ToImmutable();
+    }
+
+    // The Kit pattern: 16 to 128 of [A-Za-z0-9_-].
+    private static bool ValidOperationKey(string value) =>
+        value.Length is >= 16 and <= 128
+        && value.All(item =>
+            char.IsAsciiLetterOrDigit(item) || item is '_' or '-'
+        );
+
+    // A result that reports a failure through its status, unwrapped as
+    // Results<T1, T2> needs.
+    private static bool Failed(object? result)
+    {
+        while (result is INestedHttpResult nested)
+        {
+            result = nested.Result;
+        }
+        return result is IStatusCodeHttpResult { StatusCode: >= 400 };
+    }
+
+    private static string Reason(ActionConfirmationReason reason) =>
+        reason switch
+        {
+            ActionConfirmationReason.Changed => "changed",
+            ActionConfirmationReason.Stale => "stale",
+            _ => "expired",
+        };
+
+    private static Error InvalidInput(string description) =>
+        Error.Failure("Authentication.InvalidInput", description);
+
+    private static string Name<TEnum>(TEnum value)
+        where TEnum : struct, Enum =>
+        JsonNamingPolicy.CamelCase.ConvertName(value.ToString());
+
+    private static ILogger Logger(IServiceProvider services) =>
+        services.GetRequiredService<ILoggerFactory>().CreateLogger(LoggerName);
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "Describe of action {Action} returned an invalid request."
+    )]
+    private static partial void LogInvalidRequest(
+        ILogger logger,
+        string action
+    );
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "Resolve of action {Action} returned an invalid state: one entry per target, valid values and, for a custom phrase, the phrase."
+    )]
+    private static partial void LogInvalidState(ILogger logger, string action);
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "The handler of action {Action} returned without consuming its ticket."
+    )]
+    private static partial void LogUnconsumed(ILogger logger, string action);
+
+    private sealed record ActionResolved(IResult? Answer)
+    {
+        public ActionState? State { get; init; }
+        public string? Phrase { get; init; }
+        public string? Digest { get; init; }
+    }
+
+    private sealed record ActionRun(
+        HttpContext Http,
+        TasselliActionConfirmationOptions Options,
+        IActionConfirmationStore Store,
+        SessionHttpIdentityFeature Feature,
+        ActionRequest Request,
+        string RequestDigest,
+        string? OperationKey,
+        AssuranceRequirement? Requirement,
+        bool AllowElevation,
+        AuthenticationPolicy Host
+    );
+
+    private sealed class VerifiedAssurance(AssuranceRequirement requirement)
+        : IAssuranceVerifiedFeature
+    {
+        public AssuranceRequirement Requirement { get; } = requirement;
+    }
+}
+
+// A denial written with no-store, and Retry-After for a limit, through the
+// host's writer or the ResultEnvelope.
+internal sealed class ActionDenial(
+    Error error,
+    int status,
+    Func<HttpContext, Error, int, Task>? write
+) : IResult, IStatusCodeHttpResult
+{
+    public int? StatusCode => status;
+
+    public Task ExecuteAsync(HttpContext httpContext)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+        httpContext.Response.Headers.CacheControl = "no-store";
+        if (
+            error is RetryAfterError retry
+            && status == StatusCodes.Status429TooManyRequests
+        )
+        {
+            httpContext.Response.Headers.RetryAfter =
+                retry.RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+        }
+        return write is not null
+            ? write(httpContext, error, status)
+            : TasselliDenials.WriteAsync(httpContext, error, status);
+    }
+}
+
+// An empty answer with a status and no-store: the 404 of Resolve null and
+// the 500 of an invalid product record.
+internal sealed class NoStoreStatus(int status) : IResult, IStatusCodeHttpResult
+{
+    public int? StatusCode => status;
+
+    public Task ExecuteAsync(HttpContext httpContext)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+        httpContext.Response.StatusCode = status;
+        httpContext.Response.Headers.CacheControl = "no-store";
+        return Task.CompletedTask;
+    }
+}
+
+// The Authentication packages have no logging dependency for these; operators
+// read the confirmations through the Tasselli.Authentication meter.
+internal static class ActionTelemetry
+{
+    private static readonly Meter Telemetry = new("Tasselli.Authentication");
+
+    private static readonly Counter<long> Challenges =
+        Telemetry.CreateCounter<long>(
+            "tasselli.action.challenges",
+            description: "Action confirmation challenges answered, by action and reason (required, expired, changed, stale, limited)."
+        );
+
+    private static readonly Counter<long> Verifications =
+        Telemetry.CreateCounter<long>(
+            "tasselli.action.verifications",
+            description: "Action confirmation verifications, by action and outcome."
+        );
+
+    private static readonly Counter<long> Consumptions =
+        Telemetry.CreateCounter<long>(
+            "tasselli.action.consumptions",
+            description: "Action ticket consumes, by action and status (consumed, completed, changed, expired, stale, unconsumed)."
+        );
+
+    internal static void Challenged(string action, string reason) =>
+        Challenges.Add(
+            1,
+            new KeyValuePair<string, object?>("action", action),
+            new KeyValuePair<string, object?>("reason", reason)
+        );
+
+    internal static void Verified(string action, string outcome) =>
+        Verifications.Add(
+            1,
+            new KeyValuePair<string, object?>("action", action),
+            new KeyValuePair<string, object?>("outcome", outcome)
+        );
+
+    internal static void Consumed(string action, string status) =>
+        Consumptions.Add(
+            1,
+            new KeyValuePair<string, object?>("action", action),
+            new KeyValuePair<string, object?>("status", status)
+        );
+}

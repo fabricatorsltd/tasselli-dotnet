@@ -38,9 +38,16 @@ public sealed record AuthenticationStateV2(
     /// <summary>The staff actor; present only in an impersonation session.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AuthenticationActorStateV2? Actor { get; init; }
+
+    /// <summary>Capabilities the host advertises; omitted when it advertises none. Set by the identity routes, never by ReadAsync.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AuthenticationFeaturesStateV2? Features { get; init; }
 }
 
 public sealed record AuthenticationActorStateV2(Guid UserId);
+
+/// <summary>Host capabilities a client checks before it relies on them. ActionConfirmation is true when AddTasselliActionConfirmation is registered and UseTasselliActionConfirmation is in the pipeline, so a confirmable write may be sent before the person confirms.</summary>
+public sealed record AuthenticationFeaturesStateV2(bool ActionConfirmation);
 
 public sealed record AuthenticationSessionStateV2(
     Guid Id,
