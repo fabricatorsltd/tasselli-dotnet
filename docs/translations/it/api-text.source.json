@@ -1212,7 +1212,7 @@
   "The selected product context (team) id; a selection, never proof of membership.",
   "The selected product context (team); null when none.",
   "The sendMail mailbox: a user principal name or object ID.",
-  "The sender address, as OutgoingMail requires.",
+  "The sender address, as OutgoingMail requires; its domain is at most 180 ASCII letters, digits, dots and hyphens.",
   "The service account's client_email.",
   "The session a session assertion is issued for.",
   "The session assertion never authorizes an API call: every API request is still authenticated by the opaque access token and the session row, and authorized by the product inside the API. A BFF may use the assertion for routing, rendering and early rejection only.",

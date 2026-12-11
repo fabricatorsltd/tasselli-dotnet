@@ -1229,7 +1229,7 @@
   "The selected product context (team) id; a selection, never proof of membership.": "L'id del contesto del prodotto selezionato (team); una selezione, mai una prova di appartenenza.",
   "The selected product context (team); null when none.": "Il contesto del prodotto selezionato (team); null quando non ce n'è.",
   "The sendMail mailbox: a user principal name or object ID.": "La casella di sendMail: un user principal name o un object ID.",
-  "The sender address, as OutgoingMail requires.": "L'indirizzo del mittente, come richiesto da OutgoingMail.",
+  "The sender address, as OutgoingMail requires; its domain is at most 180 ASCII letters, digits, dots and hyphens.": "L'indirizzo del mittente, come richiesto da OutgoingMail; il suo dominio ha al massimo 180 lettere ASCII, cifre, punti e trattini.",
   "The service account's client_email.": "Il client_email del service account.",
   "The session a session assertion is issued for.": "La sessione per cui viene emessa un'asserzione di sessione.",
   "The session assertion never authorizes an API call: every API request is still authenticated by the opaque access token and the session row, and authorized by the product inside the API. A BFF may use the assertion for routing, rendering and early rejection only.": "L'asserzione di sessione non autorizza mai una chiamata API: ogni richiesta API viene comunque autenticata dal token di accesso opaco e dalla riga della sessione, e autorizzata dal prodotto all'interno dell'API. Un BFF può usare l'asserzione solo per instradamento, rendering e rifiuto anticipato.",
