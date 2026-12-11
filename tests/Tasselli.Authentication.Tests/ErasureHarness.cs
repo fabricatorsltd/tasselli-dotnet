@@ -41,7 +41,10 @@ internal sealed record ErasureSeed(
     int Limits,
     int AccessContext,
     int AuditRows
-);
+)
+{
+    public int ActionConfirmations { get; init; }
+}
 
 // Every identity table the erasure touches, the access chain and the
 // tables it must keep.
@@ -78,6 +81,10 @@ internal sealed class ErasureContext(DbContextOptions<ErasureContext> options)
         modelBuilder.ApplyTasselliAccessChainTables();
         modelBuilder.ApplyConfiguration(
             new AuthenticationAuditInspectionConfiguration()
+        );
+        modelBuilder.ApplyConfiguration(new ActionConfirmationConfiguration());
+        modelBuilder.ApplyConfiguration(
+            new AuthenticationAuditActionConfiguration()
         );
     }
 }
@@ -276,6 +283,29 @@ internal sealed class ErasureHarness : IAsyncDisposable
                 context.Add(Limit(digest, later));
             }
             context.Add(Limit(PairDigest(), later));
+            foreach (string key in new[] { KeyA, KeyA, KeyB })
+            {
+                context.Add(Confirmation(key, now, later));
+            }
+            // An action event of A and its detail row, which the erasure keeps.
+            var actionEvent = Guid.NewGuid();
+            context.AddRange(
+                new AuthenticationAuditRecord
+                {
+                    Id = actionEvent,
+                    AuthorityHash = AuthenticationRules.Hash("cloud"),
+                    AccountKey = KeyA,
+                    EventCode = "Authentication.ActionConfirmed",
+                    OccurredUtcTicks = now,
+                },
+                new AuthenticationAuditActionRecord
+                {
+                    AuditId = actionEvent,
+                    Action = "project.delete",
+                    RequestDigest = new string('1', 64),
+                    StateDigest = new string('2', 64),
+                }
+            );
             foreach (string owner in new[] { "staff-a", "staff-b" })
             {
                 context.Add(
@@ -316,7 +346,39 @@ internal sealed class ErasureHarness : IAsyncDisposable
                     row.AccountKey == KeyA || row.AccountKey == "staff-a"
                 ),
             await AuditRowsAsync(KeyA)
-        );
+        )
+        {
+            ActionConfirmations = 2,
+        };
+    }
+
+    public static ActionConfirmationRecord Confirmation(
+        string key,
+        long now,
+        long later
+    ) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            AuthorityHash = AuthenticationRules.Hash("cloud"),
+            AccountKey = key,
+            SessionId = Guid.NewGuid(),
+            Action = "project.delete",
+            RequestDigest = new string('1', 64),
+            StateDigest = new string('2', 64),
+            CreatedUtcTicks = now,
+            ChallengeExpiresUtcTicks = later,
+        };
+
+    public async Task<int> ActionDetailRowsAsync(string key)
+    {
+        await using ErasureContext context = F.CreateDbContext();
+        IQueryable<AuthenticationAuditRecord> audits = context
+            .Set<AuthenticationAuditRecord>()
+            .Where(row => row.AccountKey == key);
+        return await context
+            .Set<AuthenticationAuditActionRecord>()
+            .CountAsync(row => audits.Any(audit => audit.Id == row.AuditId));
     }
 
     public async Task AddAccountAsync(string key)
@@ -380,6 +442,11 @@ internal sealed class ErasureHarness : IAsyncDisposable
                 .AnyAsync(row =>
                     row.AccountKey == KeyA || row.AccountKey == "staff-a"
                 )
+        );
+        Assert.False(
+            await context
+                .Set<ActionConfirmationRecord>()
+                .AnyAsync(row => row.AccountKey == KeyA)
         );
         Assert.Equal(0, await ChallengesOfAsync(A));
     }
@@ -448,6 +515,12 @@ internal sealed class ErasureHarness : IAsyncDisposable
                 .Where(row => row.AccountKey == "staff-b")
                 .ToListAsync(),
             await context
+                .Set<ActionConfirmationRecord>()
+                .AsNoTracking()
+                .Where(row => row.AccountKey == KeyB)
+                .OrderBy(row => row.Id)
+                .ToListAsync(),
+            await context
                 .Set<AuthenticationAuditRecord>()
                 .AsNoTracking()
                 .Where(row => row.AccountKey == KeyB)
@@ -480,6 +553,7 @@ internal sealed class ErasureHarness : IAsyncDisposable
             await All<AuthenticationAccessContextRecord>(context, row =>
                 row.AuditId
             ),
+            await All<ActionConfirmationRecord>(context, row => row.Id),
         ];
         if (withAudit)
         {
@@ -488,6 +562,11 @@ internal sealed class ErasureHarness : IAsyncDisposable
             );
             rows.Add(
                 await All<AuthenticationAuditChainRecord>(context, row =>
+                    row.AuditId
+                )
+            );
+            rows.Add(
+                await All<AuthenticationAuditActionRecord>(context, row =>
                     row.AuditId
                 )
             );

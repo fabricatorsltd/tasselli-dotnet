@@ -14,6 +14,7 @@ using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Auditing;
+using Tasselli.Authentication.ActionConfirmation;
 
 namespace Tasselli.Authentication.EntityFrameworkCore;
 
@@ -204,6 +205,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     "action_limits",
                     map.Limits && !limitDigests.IsDefault,
                     counts.Limits
+                ),
+                Report(
+                    "authentication_action_confirmations",
+                    map.ActionConfirmations,
+                    counts.ActionConfirmations
                 ),
                 Report(
                     "authentication_access_context",
@@ -504,6 +510,15 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 .Where(row => digests.Contains(row.KeyHash))
                 .ExecuteDeleteAsync(cancellationToken);
         }
+        if (map.ActionConfirmations && !scope.Probe)
+        {
+            // Audit and audit detail rows of the confirmations are kept: they
+            // hold codes and digests only, and are part of the chain hash.
+            counts.ActionConfirmations = await context
+                .Set<ActionConfirmationRecord>()
+                .Where(row => row.AccountKey == key)
+                .ExecuteDeleteAsync(cancellationToken);
+        }
         if (map.AccessContext && !scope.Probe)
         {
             string[] owners =
@@ -743,6 +758,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         public List<string> UnreadableChallenges { get; set; } = [];
         public int Intents { get; set; }
         public int Limits { get; set; }
+        public int ActionConfirmations { get; set; }
         public int AccessContext { get; set; }
         public int Accounts { get; set; }
         public bool EventWritten { get; set; }
@@ -769,6 +785,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         public bool Intents { get; } =
             Maps(context, typeof(OneTimeIntentRecord));
         public bool Limits { get; } = Maps(context, typeof(ActionLimitRecord));
+        public bool ActionConfirmations { get; } =
+            Maps(context, typeof(ActionConfirmationRecord));
         public bool AccessContext { get; } =
             Maps(context, typeof(AuthenticationAccessContextRecord));
 
@@ -1079,6 +1097,12 @@ internal sealed class EfIdentityErasure<TContext>(
                 IActionLimiter? limiter = services.GetService<IActionLimiter>();
                 registered = limiter is not null;
                 own = limiter is EfActionLimiter<TContext>;
+                break;
+            case "authentication_action_confirmations":
+                IActionConfirmationStore? confirmations =
+                    services.GetService<IActionConfirmationStore>();
+                registered = confirmations is not null;
+                own = confirmations is EfActionConfirmationStore<TContext>;
                 break;
             case "authentication_access_context":
                 IAccessContextStore? access =

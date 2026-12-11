@@ -404,6 +404,7 @@ public sealed class LegacySubjectErasureTests
         Assert.Equal(1, Deleted("authentication_passwords"));
         Assert.Equal(1, Deleted("interactive_sessions"));
         Assert.Equal(1, Deleted("one_time_intents"));
+        Assert.Equal(1, Deleted("authentication_action_confirmations"));
         Assert.Equal(1, Deleted("authentication_challenges"));
         Assert.Equal(1, Deleted("authentication_access_context"));
         await using ErasureContext context = h.F.CreateDbContext();
@@ -510,6 +511,7 @@ public sealed class LegacySubjectErasureTests
                 ExpiresUtcTicks = later,
             }
         );
+        context.Add(ErasureHarness.Confirmation(key, now, later));
         context.Add(
             new AuthenticationAuditRecord
             {
