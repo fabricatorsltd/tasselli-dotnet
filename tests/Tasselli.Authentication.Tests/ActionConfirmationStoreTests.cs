@@ -397,6 +397,25 @@ public sealed class ActionConfirmationStoreTests
         );
         Assert.Null(challenge.CooldownRemaining);
         Assert.True(challenge.PhraseMatches("billing api"));
+        // Another session or subject never sees it.
+        Assert.Null(
+            await f.Store()
+                .FindChallengeAsync(
+                    issued.ChallengeId,
+                    f.Subject,
+                    Guid.NewGuid(),
+                    Start.AddSeconds(10)
+                )
+        );
+        Assert.Null(
+            await f.Store()
+                .FindChallengeAsync(
+                    issued.ChallengeId,
+                    new("cloud", TestUserIds.Of("user-2")),
+                    f.Session,
+                    Start.AddSeconds(10)
+                )
+        );
 
         ActionTicket ticket = (
             await f.Store()
@@ -817,6 +836,22 @@ public sealed class ActionConfirmationStoreTests
                 row.ActorKey == AuthenticationRules.SubjectKey(otherSubject)
             );
             Assert.Contains(rejected, row => row.ActorKey is null);
+            // The owner's other session is named; another subject's is not.
+            Guid sameSubject = rejected.Single(row => row.ActorKey is null).Id;
+            Guid otherOne = rejected.Single(row => row.ActorKey is not null).Id;
+            Assert.Equal(
+                otherSession,
+                (
+                    await read.Set<AuthenticationAuditChainRecord>()
+                        .SingleAsync(row => row.AuditId == sameSubject)
+                ).SessionId
+            );
+            Assert.Null(
+                (
+                    await read.Set<AuthenticationAuditChainRecord>()
+                        .SingleAsync(row => row.AuditId == otherOne)
+                ).SessionId
+            );
         }
         ActionTicketLookup wrong = await f.Store()
             .FindTicketAsync(

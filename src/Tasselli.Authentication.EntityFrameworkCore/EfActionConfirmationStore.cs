@@ -606,6 +606,7 @@ public sealed class EfActionConfirmationStore<TContext>
         return RejectAsync(
             lookup,
             AuthenticationRules.SubjectKey(subject),
+            sessionId,
             now,
             cancellationToken
         );
@@ -931,13 +932,17 @@ public sealed class EfActionConfirmationStore<TContext>
     private async Task RejectAsync(
         ActionTicketLookup lookup,
         string presenterKey,
+        Guid presenterSession,
         DateTimeOffset now,
         CancellationToken cancellationToken
     )
     {
-        // The event belongs to the ticket's owner; a presenter of another
+        // The event belongs to the ticket's owner. Another session of the
+        // owner is named as the event's session; a presenter of another
         // subject is named as the actor, so its client data is keyed to it.
-        string? actor = presenterKey == lookup.OwnerKey ? null : presenterKey;
+        bool owner = presenterKey == lookup.OwnerKey;
+        string? actor = owner ? null : presenterKey;
+        Guid? session = owner ? presenterSession : null;
         EfStrongAuthenticationStore<TContext> audit = _audit(true);
         await audit.ActionTransactionAsync(
             async context =>
@@ -948,7 +953,7 @@ public sealed class EfActionConfirmationStore<TContext>
                     lookup.OwnerKey,
                     EfStrongAuthenticationStore<TContext>.ActionTicketRejected,
                     now,
-                    null,
+                    session,
                     actor,
                     null,
                     new AccessActionDetails(
