@@ -286,17 +286,18 @@ public static partial class IdentityEndpoints
                 login.SecurityVersion
             );
         }
-        // Only the elevation window met it. The window has no authentication
-        // instant of its own, so the ticket records this verification: the
-        // window was current now, and the ticket lives at most
-        // StepUpMaximumAge.
+        // Only the elevation window met it: the ticket records the step-up
+        // that opened the window, so the filter and the consume measure the
+        // age from it. With no window it records the session's own
+        // authentication, never this verification's instant.
+        SessionElevation? elevation = feature.Identity.Session.Elevation;
         return new(
-            now,
-            feature.Identity.Session.Elevation?.Assurance ?? login.Assurance,
+            elevation?.AuthenticatedAt ?? login.AuthenticatedAt,
+            elevation?.Assurance ?? login.Assurance,
             login.SecurityVersion
         )
         {
-            Method = "elevation",
+            Method = elevation is null ? null : "elevation",
         };
     }
 

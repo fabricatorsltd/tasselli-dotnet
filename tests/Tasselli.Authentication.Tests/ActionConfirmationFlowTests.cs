@@ -1187,6 +1187,76 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task AnElevatedTicketAgesFromTheStepUpThatOpenedTheWindow()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(
+            host,
+            projects,
+            identity: options =>
+                options.ElevationLifetime = TimeSpan.FromMinutes(5),
+            map: app =>
+                app.MapPost(
+                        "/elevated/{id:guid}",
+                        async (Guid id, HttpContext http) =>
+                        {
+                            await http.ConsumeTasselliActionTicketAsync();
+                            projects.Effect();
+                            return Results.Ok();
+                        }
+                    )
+                    .RequireTasselliActionConfirmation(
+                        "project.elevated",
+                        action =>
+                        {
+                            Acknowledge(action, projects);
+                            action.Assurance = new(
+                                AuthenticationAssurance.MultiFactor,
+                                TimeSpan.FromMinutes(5)
+                            );
+                            action.AllowElevation = true;
+                        }
+                    )
+        );
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string secret = await EnrollTotpAsync(caller, host);
+        host.State.Base.Clock.Advance();
+        await ElevateAsync(caller, await TotpStepUpAsync(caller, host, secret));
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(4));
+        // A refresh keeps the authentication instant and the window.
+        await caller.RefreshAsync();
+
+        // The window still meets five minutes at verification; 90 seconds
+        // later the step-up is five and a half minutes old, though the
+        // verification is not.
+        string ticket = await TicketAsync(
+            caller,
+            await ChallengeAsync(
+                await caller.SendAsync("/elevated/" + id, new { })
+            ),
+            null
+        );
+        host.State.Base.Clock.Advance(TimeSpan.FromSeconds(90));
+        Assert.Equal(
+            "stale",
+            (
+                await ChallengeAsync(
+                    await caller.SendAsync(
+                        "/elevated/" + id,
+                        new { },
+                        (TicketHeader, ticket)
+                    )
+                )
+            )
+                .GetProperty("reason")
+                .GetString()
+        );
+        Assert.Equal(0, projects.Effects);
+    }
+
+    [Fact]
     public async Task AnAuthenticationOlderThanTheAgeAtUseIsStale()
     {
         await using var host = new HttpFixture();
