@@ -306,7 +306,8 @@ valori predefiniti di `RepairKinds` e `SetupKinds` sono in
 | POST `/passkey-login/{browser,native}/begin` | anonimo | client di sessione, metodo, limite | `{challengeId, publicKey, expiresAt}` |
 | POST `/passkey-login/{browser,native}/complete` | anonimo | come sopra | come `/auth/session/{profile}/login` |
 
-I corpi delle richieste sono JSON: `{name}` per la registrazione TOTP,
+I corpi delle richieste sono JSON: `{name}` per la registrazione TOTP e per
+rinominare un fattore,
 `{challengeId, code}` per il completamento TOTP, `{challengeId, credential, name}`
 e `{challengeId, credential}` per le passkey, dove `credential` è l'oggetto di
 risposta WebAuthn, `{password}` per la riautenticazione con password,
