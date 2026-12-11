@@ -249,9 +249,11 @@ valida. Un payload canonico oltre `MaximumPayloadBytes` risponde 400
 `Resolve` restituisce un `ActionState`: un `ActionTargetState(Version,
 DisplayName)` per target, nell'ordine della richiesta. `Version` è il tuo token di
 concorrenza come testo, da 1 a 64 caratteri; `DisplayName` e `Phrase` sono testo
-semplice da 1 a 200 caratteri; `TenantId` è il tenant ammesso, al massimo 128. Una
-risorsa rinominata cambia il digest dello stato anche se hai dimenticato di
-incrementare la versione. Un risultato con un numero di target errato o un valore
+semplice da 1 a 200 caratteri; `TenantId` è il tenant ammesso, al massimo 128. Con
+`ActionPhrase.DisplayName` una risorsa rinominata cambia il digest dello stato anche
+se hai dimenticato di incrementare la versione; con `None` e `Custom` il nome
+visualizzato non entra nell'hash, quindi incrementa `Version` alla rinomina quando
+il nome conta. Un risultato con un numero di target errato o un valore
 non valido risponde 500 vuoto e scrive un errore nel log con il nome dell'azione.
 Con più target, la frase e la `resource` della challenge sono quelle del primo.
 
@@ -619,10 +621,11 @@ elimina le sue righe di conferma per chiave dell'account. Conserva le righe di
 dettaglio delle ispezioni: contengono solo digest e codici, e oscurarle romperebbe
 l'hash della catena. Vedi [cancella i dati di una persona](doc:subject-erasure).
 
-Quando lo store non è raggiungibile, il filtro, la route di verifica e il consumo
-falliscono in modo sicuro: nulla viene confermato e la transazione dell'handler fa
-rollback. Il fallimento emerge come l'errore non gestito che il tuo host mappa, non
-come uno stato dedicato.
+Quando lo store fallisce con un errore di database (una `DbException` o
+un'eccezione che ne contiene una), il filtro, la route di verifica e il consumo
+rispondono 503 `Authentication.ActionConfirmationUnavailable` con `no-store`: nulla
+viene confermato e la transazione dell'handler fa rollback; uno store personalizzato
+che lancia qualsiasi altra eccezione risponde 500.
 
 ## Migra da ConfirmationMode
 

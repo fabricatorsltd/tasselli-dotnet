@@ -248,8 +248,10 @@ string. A canonical payload above `MaximumPayloadBytes` answers 400
 DisplayName)` per target, in the order of the request. `Version` is your
 concurrency token as text, 1 to 64 characters; `DisplayName` and `Phrase` are
 1 to 200 characters of plain text; `TenantId` is the admitted tenant, at most
-128. A renamed resource changes the state digest even when you forgot to bump
-the version. A result with the wrong number of targets or an invalid value
+128. Under `ActionPhrase.DisplayName` a renamed resource changes the state
+digest even when you forgot to bump the version; under `None` and `Custom` the
+display name is not hashed, so bump `Version` on rename when the name matters.
+A result with the wrong number of targets or an invalid value
 answers an empty 500 and logs an error naming the action. With several
 targets, the phrase and the challenge's `resource` are those of the first.
 
@@ -603,10 +605,11 @@ rows, as it keeps the inspection detail rows: they hold digests and codes only,
 and redacting them would break the chain hash. See
 [erase a person's data](doc:subject-erasure).
 
-When the store cannot be reached, the filter, the verification route and the
-consume fail closed: nothing is confirmed and the handler's transaction rolls
-back. The failure surfaces as the unhandled error your host maps, not as a
-dedicated status.
+When the store fails with a database error (a `DbException` or an exception
+that wraps one), the filter, the verification route and the consume answer 503
+`Authentication.ActionConfirmationUnavailable` with `no-store`: nothing is
+confirmed and the handler's transaction rolls back; a custom store that throws
+anything else answers 500.
 
 ## Migrate from ConfirmationMode
 
