@@ -302,6 +302,44 @@ public sealed partial class SessionHttpTests
         await OkAsync(caller);
     }
 
+    private static async Task<string> PasskeyStepUpAsync(
+        Caller caller,
+        PasskeyTests.SoftwareAuthenticator device
+    )
+    {
+        JsonElement options = await ValueAsync(
+            await caller.SendAsync(Identity + "/step-up/passkey", new { })
+        );
+        using var assertion = JsonDocument.Parse(
+            device.Assert(options.GetProperty("publicKey").GetRawText())
+        );
+        return (
+            await ValueAsync(
+                await caller.SendAsync(
+                    Identity + "/step-up/passkey/complete",
+                    new
+                    {
+                        challengeId = options
+                            .GetProperty("challengeId")
+                            .GetString(),
+                        credential = assertion.RootElement.Clone(),
+                    }
+                )
+            )
+        )
+            .GetProperty("proof")
+            .GetString()!;
+    }
+
+    private static async Task ElevateAsync(Caller caller, string proof)
+    {
+        using HttpResponseMessage elevated = await caller.SendAsync(
+            "/auth/session/" + caller.Path + "/elevate",
+            new { proof }
+        );
+        elevated.EnsureSuccessStatusCode();
+    }
+
     // Forwards every call to the store and fails the assurance raise.
     // Not sealed: DispatchProxy derives from it.
     public class RaiseFailingStore : DispatchProxy
@@ -341,44 +379,6 @@ public sealed partial class SessionHttpTests
                 throw error.InnerException;
             }
         }
-    }
-
-    private static async Task<string> PasskeyStepUpAsync(
-        Caller caller,
-        PasskeyTests.SoftwareAuthenticator device
-    )
-    {
-        JsonElement options = await ValueAsync(
-            await caller.SendAsync(Identity + "/step-up/passkey", new { })
-        );
-        using var assertion = JsonDocument.Parse(
-            device.Assert(options.GetProperty("publicKey").GetRawText())
-        );
-        return (
-            await ValueAsync(
-                await caller.SendAsync(
-                    Identity + "/step-up/passkey/complete",
-                    new
-                    {
-                        challengeId = options
-                            .GetProperty("challengeId")
-                            .GetString(),
-                        credential = assertion.RootElement.Clone(),
-                    }
-                )
-            )
-        )
-            .GetProperty("proof")
-            .GetString()!;
-    }
-
-    private static async Task ElevateAsync(Caller caller, string proof)
-    {
-        using HttpResponseMessage elevated = await caller.SendAsync(
-            "/auth/session/" + caller.Path + "/elevate",
-            new { proof }
-        );
-        elevated.EnsureSuccessStatusCode();
     }
 
     // Records the messages of the warnings logged.

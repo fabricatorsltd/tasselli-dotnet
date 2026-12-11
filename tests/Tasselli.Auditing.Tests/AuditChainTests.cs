@@ -20,6 +20,10 @@ namespace Tasselli.Integrations.Tests;
 
 public sealed class AuditChainTests
 {
+    private const string Chain = "Records:default";
+
+    private static readonly string Genesis = AuditHashes.Genesis(Chain);
+
     private static readonly AsyncLocal<bool> CountsFailures = new();
 
     [Fact]
@@ -2805,10 +2809,6 @@ public sealed class AuditChainTests
             await f.Source.HasRetiredRowsAsync("Records:y", 4, default)
         );
     }
-
-    private const string Chain = "Records:default";
-
-    private static readonly string Genesis = AuditHashes.Genesis(Chain);
 
     private static AuditChainItem Item(long sequence, string previous)
     {

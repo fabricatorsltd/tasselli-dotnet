@@ -10,6 +10,12 @@ namespace Tasselli.Integrations.Tests;
 // principal source is asked, and the refusals a later read adds.
 public sealed class InteractiveSessionGuardTests
 {
+    private static readonly SessionPolicy Policy = new(
+        AuthenticationAssurance.Primary,
+        StrongAuthenticationMethods.Primary,
+        TimeSpan.FromHours(1)
+    );
+
     [Fact]
     public async Task AnInvalidClientOrTokenIsRefusedBeforeTheStoreIsRead()
     {
@@ -607,12 +613,6 @@ public sealed class InteractiveSessionGuardTests
             await Assert.ThrowsAsync<StrongAuthenticationException>(call);
         Assert.Equal("Authentication.InvalidSession", error.Code);
     }
-
-    private static readonly SessionPolicy Policy = new(
-        AuthenticationAssurance.Primary,
-        StrongAuthenticationMethods.Primary,
-        TimeSpan.FromHours(1)
-    );
 
     private static SessionAuthentication Proof(DateTimeOffset at) =>
         new(

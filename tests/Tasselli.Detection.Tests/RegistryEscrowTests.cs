@@ -725,6 +725,21 @@ public sealed class RegistryEscrowTests
         return [4, .. q.X!, .. q.Y!];
     }
 
+    private static ECDiffieHellman ScalarKey(byte[] scalar)
+    {
+        // Derive the public point with a throwaway ECDSA import when the
+        // platform needs Q; ECDH and ECDSA share the curve arithmetic.
+        using var signer = ECDsa.Create(
+            new ECParameters
+            {
+                Curve = ECCurve.NamedCurves.nistP256,
+                D = scalar,
+            }
+        );
+        ECParameters parameters = signer.ExportParameters(true);
+        return ECDiffieHellman.Create(parameters);
+    }
+
     // A P-256 key that reports its curve under another OID and the given
     // friendly name.
     private sealed class RenamedCurveKey : ECDiffieHellman
@@ -732,14 +747,14 @@ public sealed class RegistryEscrowTests
         private readonly ECDiffieHellman _inner;
         private readonly string _name;
 
+        public override ECDiffieHellmanPublicKey PublicKey => _inner.PublicKey;
+
         public RenamedCurveKey(ECParameters parameters, string name)
         {
             _inner = ECDiffieHellman.Create(parameters);
             _name = name;
             KeySizeValue = 256;
         }
-
-        public override ECDiffieHellmanPublicKey PublicKey => _inner.PublicKey;
 
         public override ECParameters ExportParameters(
             bool includePrivateParameters
@@ -764,20 +779,5 @@ public sealed class RegistryEscrowTests
             }
             base.Dispose(disposing);
         }
-    }
-
-    private static ECDiffieHellman ScalarKey(byte[] scalar)
-    {
-        // Derive the public point with a throwaway ECDSA import when the
-        // platform needs Q; ECDH and ECDSA share the curve arithmetic.
-        using var signer = ECDsa.Create(
-            new ECParameters
-            {
-                Curve = ECCurve.NamedCurves.nistP256,
-                D = scalar,
-            }
-        );
-        ECParameters parameters = signer.ExportParameters(true);
-        return ECDiffieHellman.Create(parameters);
     }
 }

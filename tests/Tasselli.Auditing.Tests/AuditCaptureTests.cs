@@ -2131,6 +2131,39 @@ public sealed class AuditCaptureTests
             )
             .Options;
 
+    private static async Task<AuditCounter> AddCounterAsync(AuditFixture f)
+    {
+        var counter = new AuditCounter { Tenant = "t2", Name = "C-1" };
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            await using IDbContextTransaction transaction =
+                await db.Database.BeginTransactionAsync();
+            db.Add(counter);
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        return counter;
+    }
+
+    private static async Task<AuditBatch> StubAsync(AuditFixture f, Guid id)
+    {
+        await using AuditTestContext db = f.CreateDbContext();
+        Guid version = await db.Set<AuditBatch>()
+            .Where(row => row.Id == id)
+            .Select(row => row.Version)
+            .SingleAsync();
+        return new AuditBatch
+        {
+            Id = id,
+            Name = "",
+            Version = version,
+        };
+    }
+
+    private static string? OldName(AuditEntryRecord entry) =>
+        Fields(entry)["Name"].GetProperty("old").GetString();
+
     private sealed class CaptureOff : IAuditCapturePolicy
     {
         public ValueTask<bool> IsEnabledAsync(
@@ -2176,39 +2209,6 @@ public sealed class AuditCaptureTests
                 ? throw Error
                 : result;
     }
-
-    private static async Task<AuditCounter> AddCounterAsync(AuditFixture f)
-    {
-        var counter = new AuditCounter { Tenant = "t2", Name = "C-1" };
-        using (f.Scope.RunAs(AuditFixture.Staff))
-        {
-            await using AuditTestContext db = f.CreateDbContext();
-            await using IDbContextTransaction transaction =
-                await db.Database.BeginTransactionAsync();
-            db.Add(counter);
-            await db.SaveChangesAsync();
-            await transaction.CommitAsync();
-        }
-        return counter;
-    }
-
-    private static async Task<AuditBatch> StubAsync(AuditFixture f, Guid id)
-    {
-        await using AuditTestContext db = f.CreateDbContext();
-        Guid version = await db.Set<AuditBatch>()
-            .Where(row => row.Id == id)
-            .Select(row => row.Version)
-            .SingleAsync();
-        return new AuditBatch
-        {
-            Id = id,
-            Name = "",
-            Version = version,
-        };
-    }
-
-    private static string? OldName(AuditEntryRecord entry) =>
-        Fields(entry)["Name"].GetProperty("old").GetString();
 }
 
 [AuditedRecord]

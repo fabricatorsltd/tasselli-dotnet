@@ -683,6 +683,17 @@ public sealed class PasswordComplianceTests
         return secret;
     }
 
+    private static Action<IServiceCollection> FailingMarkers(Action fail) =>
+        services =>
+            services.AddScoped<IPasswordCredentialStore>(
+                provider => new FailingMarkerPasswords(
+                    provider.GetRequiredService<IStrongAuthenticationStore>()
+                        as IPasswordCredentialStore
+                        ?? throw new InvalidOperationException(),
+                    fail
+                )
+            );
+
     private sealed class MutablePolicy : IIdentityPolicyProvider
     {
         public int MinimumLength { get; set; } = 12;
@@ -726,17 +737,6 @@ public sealed class PasswordComplianceTests
             CancellationToken cancellationToken
         ) => throw new OperationCanceledException();
     }
-
-    private static Action<IServiceCollection> FailingMarkers(Action fail) =>
-        services =>
-            services.AddScoped<IPasswordCredentialStore>(
-                provider => new FailingMarkerPasswords(
-                    provider.GetRequiredService<IStrongAuthenticationStore>()
-                        as IPasswordCredentialStore
-                        ?? throw new InvalidOperationException(),
-                    fail
-                )
-            );
 
     // The store of the fixture, with a compliance marker write that fails.
     private sealed class FailingMarkerPasswords(

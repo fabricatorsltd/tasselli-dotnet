@@ -1127,6 +1127,8 @@ public sealed class DecoyRegistryTests
         private readonly DbContextOptions<RegistryContext> _options;
         private int _saves;
 
+        public int Saves => Volatile.Read(ref _saves);
+
         public FailingSavesDatabase()
         {
             _connection.Open();
@@ -1137,8 +1139,6 @@ public sealed class DecoyRegistryTests
             using RegistryContext context = CreateDbContext();
             context.Database.EnsureCreated();
         }
-
-        public int Saves => Volatile.Read(ref _saves);
 
         public RegistryContext CreateDbContext() => new(_options);
 
