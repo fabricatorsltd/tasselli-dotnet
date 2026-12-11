@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.33.2 (2026-12-05)
+## 0.33.2 (2026-12-11)
 
 - La riautenticazione con provider può accettare una sessione recente del
   provider, per provider e solo su scelta esplicita:

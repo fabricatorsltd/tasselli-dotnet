@@ -261,7 +261,7 @@ mail would otherwise sit next to the data a thief can dump.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `Recipients` | none | At least one bare mailbox |
-| `Sender` | none | A bare mailbox |
+| `Sender` | none | A bare mailbox; its domain is at most 180 characters |
 | `MaxMailsPerHour` | 10 | Mails per hour **and node**, then one digest per hour |
 | `IncludeSourceAddress` | `false` | Puts the client address in the mail |
 | `Culture` | `en` | The packaged template, `en` or `it` |
@@ -745,7 +745,7 @@ Place it after the middleware that resolves the client address
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `Paths` | see below | Exact paths, or prefixes ending in `*`, case-insensitive |
+| `Paths` | see below | Exact paths, or prefixes ending in `*`, case-insensitive; repeated and trailing slashes are ignored, and `%2F` counts as a slash |
 | `TrustedClientAddress` | `false` | You confirm the client address is the real client's |
 | `MaxTrackedSources` | 10,000 | Sources tracked per node, least recently used evicted |
 | `Window` | 10 minutes | The sliding window of the threshold |

@@ -270,7 +270,7 @@ un ladro può scaricare con un dump.
 | Opzione | Predefinito | Significato |
 | --- | --- | --- |
 | `Recipients` | nessuno | Almeno una casella semplice |
-| `Sender` | nessuno | Una casella semplice |
+| `Sender` | nessuno | Una casella semplice; il dominio ha al massimo 180 caratteri |
 | `MaxMailsPerHour` | 10 | Email all'ora **e per nodo**, poi un solo digest all'ora |
 | `IncludeSourceAddress` | `false` | Inserisce l'indirizzo del client nell'email |
 | `Culture` | `en` | Il template incluso, `en` o `it` |
@@ -785,7 +785,7 @@ Mettilo dopo il middleware che risolve l'indirizzo del client
 
 | Opzione | Predefinito | Significato |
 | --- | --- | --- |
-| `Paths` | vedi sotto | Percorsi esatti, o prefissi che terminano con `*`, senza distinzione tra maiuscole e minuscole |
+| `Paths` | vedi sotto | Percorsi esatti, o prefissi che terminano con `*`, senza distinzione tra maiuscole e minuscole; le barre ripetute e finali sono ignorate, e `%2F` conta come una barra |
 | `TrustedClientAddress` | `false` | Confermi che l'indirizzo del client è quello del client reale |
 | `MaxTrackedSources` | 10.000 | Origini tracciate per nodo, la meno recente viene eliminata |
 | `Window` | 10 minuti | La finestra scorrevole della soglia |

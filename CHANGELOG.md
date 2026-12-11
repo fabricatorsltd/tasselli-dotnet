@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.33.2 (2026-12-05)
+## 0.33.2 (2026-12-11)
 
 - Provider reauthentication can accept a recent provider session, per
   provider and only on opt-in: `OidcProvider.ReauthenticationFreshness =
