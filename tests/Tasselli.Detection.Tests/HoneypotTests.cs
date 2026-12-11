@@ -777,7 +777,7 @@ public sealed class HoneypotTests
         var paths = new HoneypotPaths(["/.env", "/wp-admin*"]);
 
         Assert.Throws<InvalidOperationException>(() =>
-            paths.EnsureNoMappedEndpoint([Source(new RouteValueDictionary())])
+            paths.EnsureNoMappedEndpoint([Source([])])
         );
         Assert.Null(
             Record.Exception(() =>
@@ -807,7 +807,10 @@ public sealed class HoneypotTests
     [InlineData("/.env", "/%2f.env%2f%2F")]
     [InlineData("/wp-admin/*", "/wp-admin%2Fsetup.php")]
     [InlineData("/a//b", "/a%2F%2Fb")]
-    public void RepeatedOrEncodedSlashesCountAsOne(string configured, string request)
+    public void RepeatedOrEncodedSlashesCountAsOne(
+        string configured,
+        string request
+    )
     {
         var paths = new HoneypotPaths([configured]);
 

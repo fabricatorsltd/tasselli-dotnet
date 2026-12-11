@@ -225,13 +225,17 @@ public sealed class SessionHttpTransportTests
         );
         Assert.True(
             Valid(options =>
-                options.NativeClients = [Ios("ios") with { WebViewOrigins = views }]
+                options.NativeClients = [
+                    Ios("ios") with
+                    {
+                        WebViewOrigins = views,
+                    },
+                ]
             )
         );
         Assert.False(
             Valid(options =>
-                options.NativeClients =
-                [
+                options.NativeClients = [
                     Ios("ios") with
                     {
                         WebViewOrigins = [.. views, "https://v10.test"],
@@ -241,8 +245,7 @@ public sealed class SessionHttpTransportTests
         );
         Assert.True(
             Valid(options =>
-                options.NativeClients =
-                [
+                options.NativeClients = [
                     Ios("ios") with
                     {
                         ApplicationId = application,
@@ -252,8 +255,7 @@ public sealed class SessionHttpTransportTests
         );
         Assert.False(
             Valid(options =>
-                options.NativeClients =
-                [
+                options.NativeClients = [
                     Ios("ios") with
                     {
                         ApplicationId = application + "a",
@@ -266,15 +268,12 @@ public sealed class SessionHttpTransportTests
         );
         Assert.False(
             Valid(options =>
-                options.NativeClients =
-                [
+                options.NativeClients = [
                     Android([.. fingerprints, fingerprint]),
                 ]
             )
         );
-        Assert.False(
-            Valid(options => options.NativeClients = [Android([])])
-        );
+        Assert.False(Valid(options => options.NativeClients = [Android([])]));
         Assert.True(Valid(options => options.CookiePrefix = "__Host-a"));
         Assert.False(Valid(options => options.CookiePrefix = "__Host-"));
         Assert.True(
@@ -322,7 +321,9 @@ public sealed class SessionHttpTransportTests
             Valid(options => options.CsrfLifetime = TimeSpan.FromHours(1))
         );
         Assert.False(
-            Valid(options => options.CsrfLifetime = TimeSpan.FromHours(1) + tick)
+            Valid(options =>
+                options.CsrfLifetime = TimeSpan.FromHours(1) + tick
+            )
         );
     }
 
@@ -509,12 +510,10 @@ public sealed class SessionHttpTransportTests
         public static string Padded(string value, int bytes)
         {
             byte[] decoded = WebEncoders.Base64UrlDecode(value);
-            return WebEncoders.Base64UrlEncode(
-                [
-                    .. decoded,
-                    .. Enumerable.Repeat((byte)' ', bytes - decoded.Length),
-                ]
-            );
+            return WebEncoders.Base64UrlEncode([
+                .. decoded,
+                .. Enumerable.Repeat((byte)' ', bytes - decoded.Length),
+            ]);
         }
 
         public string Protect(string purpose, string plaintext) =>

@@ -55,7 +55,7 @@ public sealed class UserIdTests
     [Fact]
     public void TextAndActorKeysAcceptExactlyTheirMaximumLength()
     {
-        string longest = new string('a', 128);
+        string longest = new('a', 128);
 
         Assert.Same(longest, AuthenticationRules.Text(longest, 128));
         Assert.Same(longest, AuthenticationRules.ActorKey(longest));

@@ -295,7 +295,7 @@ public sealed class PasswordCredentialTests
             hasher,
             new PasswordCredentialOptions()
         );
-        string password = new string(
+        string password = new(
             'p',
             PasswordCredentialOptions.VerifyMaximumLength
         );

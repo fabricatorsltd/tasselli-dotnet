@@ -56,7 +56,10 @@ public sealed class CredentialTests
     public void APolicyHoldsAtMostSixtyFourNetworks()
     {
         CredentialNetworks.Validate(
-            new(CredentialNetworkMode.AllowList, [.. Enumerable.Repeat("192.0.2.1", 64)])
+            new(
+                CredentialNetworkMode.AllowList,
+                [.. Enumerable.Repeat("192.0.2.1", 64)]
+            )
         );
         Assert.Equal(
             "Credentials.InvalidNetworkPolicy",
@@ -569,15 +572,13 @@ public sealed class CredentialTests
             "/oauth/token"
         )
         {
-            Content = new FormUrlEncodedContent(
-                [
-                    new KeyValuePair<string, string>(
-                        "grant_type",
-                        "client_credentials"
-                    ),
-                    new("scope", "read"),
-                ]
-            ),
+            Content = new FormUrlEncodedContent([
+                new KeyValuePair<string, string>(
+                    "grant_type",
+                    "client_credentials"
+                ),
+                new("scope", "read"),
+            ]),
         };
         Assert.True(
             request.Headers.TryAddWithoutValidation("Authorization", header)

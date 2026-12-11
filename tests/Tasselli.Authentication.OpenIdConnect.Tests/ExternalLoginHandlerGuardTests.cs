@@ -359,7 +359,9 @@ public sealed class ExternalLoginHandlerGuardTests
             .. Enumerable
                 .Range(0, 33)
                 .Select(index =>
-                    Driver("oidc-" + index.ToString(CultureInfo.InvariantCulture))
+                    Driver(
+                        "oidc-" + index.ToString(CultureInfo.InvariantCulture)
+                    )
                 ),
         ];
         new ServiceCollection().AddTasselliExternalProviders(

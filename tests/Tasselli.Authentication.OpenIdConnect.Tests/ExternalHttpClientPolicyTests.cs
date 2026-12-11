@@ -152,9 +152,7 @@ public sealed class ExternalHttpClientPolicyTests
         ];
         Uri[] endpoints =
         [
-            .. Enumerable
-                .Range(0, 65)
-                .Select(i => new Uri(origin, "e" + i)),
+            .. Enumerable.Range(0, 65).Select(i => new Uri(origin, "e" + i)),
         ];
         var longest = new Uri(
             "https://api.example.test/" + new string('p', 2023)
@@ -169,7 +167,10 @@ public sealed class ExternalHttpClientPolicyTests
         foreach (
             ExternalHttpClientPolicy accepted in new[]
             {
-                new ExternalHttpClientPolicy { AllowedOrigins = [.. origins[..32]] },
+                new ExternalHttpClientPolicy
+                {
+                    AllowedOrigins = [.. origins[..32]],
+                },
                 new ExternalHttpClientPolicy
                 {
                     AllowedOrigins = [origin],

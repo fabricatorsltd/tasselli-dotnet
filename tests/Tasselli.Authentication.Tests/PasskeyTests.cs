@@ -1032,7 +1032,13 @@ public sealed partial class PasskeyTests
         {
             store.Ids.Clear();
             await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
-                verifier.VerifyAssertionAsync("cloud", null, "state", json, default)
+                verifier.VerifyAssertionAsync(
+                    "cloud",
+                    null,
+                    "state",
+                    json,
+                    default
+                )
             );
             string[] expected = looked is null ? [] : [looked];
             Assert.Equal(expected, store.Ids);

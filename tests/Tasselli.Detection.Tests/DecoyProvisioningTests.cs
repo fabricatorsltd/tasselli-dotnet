@@ -953,15 +953,15 @@ public sealed class DecoyProvisioningTests
         );
         int shardId = host.Cipher.ShardOf(Placement);
         int left = changes;
-        Func<Task>? change = null;
-        change = () =>
+        Task change()
         {
             if (--left > 0)
             {
                 racing.BeforeNextUpdate = change;
             }
             return RewriteShardAsync(host, shardId, entries => entries);
-        };
+        }
+
         racing.BeforeNextUpdate = change;
 
         Exception? refused = await Record.ExceptionAsync(() =>
@@ -1492,8 +1492,7 @@ public sealed class DecoyProvisioningTests
         rotated.Clock.Advance(rotated.Options.RefreshInterval);
         // A node still writing under the old key after each rekey write.
         int written = 0;
-        Func<Task>? lag = null;
-        lag = async () =>
+        async Task lag()
         {
             racing.AfterNextUpdate = lag;
             await lagging.Provisioner.IssueCredentialAsync(
@@ -1502,7 +1501,8 @@ public sealed class DecoyProvisioningTests
                 "lagging node",
                 default
             );
-        };
+        }
+
         racing.AfterNextUpdate = lag;
 
         InvalidOperationException refused =
@@ -1821,12 +1821,12 @@ public sealed class DecoyProvisioningTests
         );
         int shardId = host.Cipher.ShardOf(Placement);
         // Another writer changes the shard before every swap.
-        Func<Task>? change = null;
-        change = () =>
+        Task change()
         {
             racing.BeforeNextUpdate = change;
             return RewriteShardAsync(host, shardId, entries => entries);
-        };
+        }
+
         racing.BeforeNextUpdate = change;
 
         InvalidOperationException refused =

@@ -1094,11 +1094,10 @@ public sealed class OidcTasselliReauthenticationTests
     [Fact]
     public async Task ABindingNarrowerThanStepUpMaximumAgeCompletes()
     {
-        await using Harness h = await Harness.StartAsync(
-            services: services =>
-                services.AddSingleton<IOidcLoginIntentStore>(
-                    new NarrowingIntentStore(TimeSpan.FromMinutes(5))
-                )
+        await using Harness h = await Harness.StartAsync(services: services =>
+            services.AddSingleton<IOidcLoginIntentStore>(
+                new NarrowingIntentStore(TimeSpan.FromMinutes(5))
+            )
         );
         Browser browser = await h.SignedInAsync();
 

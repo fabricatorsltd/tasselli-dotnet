@@ -254,7 +254,7 @@ public sealed class MailAlertSinkTests
                 TimeSpan.FromHours(1) + TimeSpan.FromSeconds(1),
                 TimeSpan.FromMinutes(40) + TimeSpan.FromSeconds(1),
             ],
-            harness.Clock.Dues.ToArray()
+            [.. harness.Clock.Dues]
         );
         harness.Clock.Fire();
         await WaitAsync(() => harness.Transport.Sent.Count == 3);

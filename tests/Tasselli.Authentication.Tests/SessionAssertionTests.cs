@@ -270,7 +270,9 @@ public sealed partial class SessionHttpTests
         Assert.False(KeysAccepted([Key("", p256)]));
         Assert.True(
             KeysAccepted([
-                .. Enumerable.Range(0, 4).Select(index => Key("k" + index, p256)),
+                .. Enumerable
+                    .Range(0, 4)
+                    .Select(index => Key("k" + index, p256)),
             ])
         );
     }

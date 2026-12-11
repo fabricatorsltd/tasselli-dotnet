@@ -264,9 +264,8 @@ public sealed class ExternalLoginBridgeGuardTests
                 string binding = properties.Items[
                     "tasselli.external.provider"
                 ]!;
-                properties.Items["tasselli.external.provider"] = binding.PadRight(
-                    shape == "binding-4096" ? 4096 : 4097
-                );
+                properties.Items["tasselli.external.provider"] =
+                    binding.PadRight(shape == "binding-4096" ? 4096 : 4097);
                 break;
         }
 
@@ -307,7 +306,10 @@ public sealed class ExternalLoginBridgeGuardTests
             case "count":
                 for (int index = 2; index < size; index++)
                 {
-                    query += "&p" + index.ToString(CultureInfo.InvariantCulture) + "=x";
+                    query +=
+                        "&p"
+                        + index.ToString(CultureInfo.InvariantCulture)
+                        + "=x";
                 }
                 break;
             case "value":
@@ -487,13 +489,12 @@ public sealed class ExternalLoginBridgeGuardTests
                 {
                     Context = intent.Context with
                     {
-                        Reauthentication =
-                            intent.Context.Reauthentication! with
-                            {
-                                MaximumAuthenticationAge = TimeSpan.FromSeconds(
-                                    maximumAgeSeconds
-                                ),
-                            },
+                        Reauthentication = intent.Context.Reauthentication! with
+                        {
+                            MaximumAuthenticationAge = TimeSpan.FromSeconds(
+                                maximumAgeSeconds
+                            ),
+                        },
                     },
                 }
         );
@@ -524,48 +525,50 @@ public sealed class ExternalLoginBridgeGuardTests
         Func<ExternalLoginIntent, ExternalLoginIntent>? alter = null
     )
     {
-        ExternalRuntimeFixture fixture = await ExternalRuntimeFixture.StartAsync(
-            oidcReauthentication: reauthentication,
-            oidcFormPost: formPost,
-            services: (f, services) =>
-            {
-                services.AddSingleton<TimeProvider>(f.Clock);
-                if (alter is not null)
+        ExternalRuntimeFixture fixture =
+            await ExternalRuntimeFixture.StartAsync(
+                oidcReauthentication: reauthentication,
+                oidcFormPost: formPost,
+                services: (f, services) =>
                 {
-                    services.AddSingleton<IExternalLoginIntentStore>(
-                        new AlteringIntentStore(alter)
-                    );
-                }
-            },
-            pipeline: app =>
-                app.Use(
-                    async (http, next) =>
+                    services.AddSingleton<TimeProvider>(f.Clock);
+                    if (alter is not null)
                     {
-                        if (
-                            http.Request.Headers.TryGetValue(
-                                "X-Test-Content-Length",
-                                out StringValues length
-                            )
-                        )
-                        {
-                            http.Request.ContentLength = long.Parse(
-                                length.ToString(),
-                                CultureInfo.InvariantCulture
-                            );
-                        }
-                        if (
-                            http.Request.Headers.TryGetValue(
-                                "X-Test-Transfer-Encoding",
-                                out StringValues encoding
-                            )
-                        )
-                        {
-                            http.Request.Headers.TransferEncoding = encoding;
-                        }
-                        await next(http);
+                        services.AddSingleton<IExternalLoginIntentStore>(
+                            new AlteringIntentStore(alter)
+                        );
                     }
-                )
-        );
+                },
+                pipeline: app =>
+                    app.Use(
+                        async (http, next) =>
+                        {
+                            if (
+                                http.Request.Headers.TryGetValue(
+                                    "X-Test-Content-Length",
+                                    out StringValues length
+                                )
+                            )
+                            {
+                                http.Request.ContentLength = long.Parse(
+                                    length.ToString(),
+                                    CultureInfo.InvariantCulture
+                                );
+                            }
+                            if (
+                                http.Request.Headers.TryGetValue(
+                                    "X-Test-Transfer-Encoding",
+                                    out StringValues encoding
+                                )
+                            )
+                            {
+                                http.Request.Headers.TransferEncoding =
+                                    encoding;
+                            }
+                            await next(http);
+                        }
+                    )
+            );
         fixture.Clock.Now = DateTimeOffset.FromUnixTimeSeconds(
             fixture.Clock.Now.ToUnixTimeSeconds()
         );

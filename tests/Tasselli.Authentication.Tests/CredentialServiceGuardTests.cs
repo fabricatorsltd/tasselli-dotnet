@@ -300,9 +300,9 @@ public sealed class CredentialServiceGuardTests
         );
         Assert.False(
             OptionsAccepted(options =>
-                options.MaximumLifetime = TimeSpan.FromDays(3660).Add(
-                    TimeSpan.FromTicks(1)
-                )
+                options.MaximumLifetime = TimeSpan
+                    .FromDays(3660)
+                    .Add(TimeSpan.FromTicks(1))
             )
         );
         Assert.True(
@@ -320,9 +320,9 @@ public sealed class CredentialServiceGuardTests
         );
         Assert.False(
             OptionsAccepted(options =>
-                options.AccessLifetime = TimeSpan.FromMinutes(15).Add(
-                    TimeSpan.FromTicks(1)
-                )
+                options.AccessLifetime = TimeSpan
+                    .FromMinutes(15)
+                    .Add(TimeSpan.FromTicks(1))
             )
         );
     }
@@ -334,7 +334,9 @@ public sealed class CredentialServiceGuardTests
         using ServiceProvider provider = services.BuildServiceProvider();
         try
         {
-            _ = provider.GetRequiredService<IOptions<CredentialOptions>>().Value;
+            _ = provider
+                .GetRequiredService<IOptions<CredentialOptions>>()
+                .Value;
             return true;
         }
         catch (OptionsValidationException)
