@@ -19,12 +19,19 @@ namespace Tasselli.Authentication.EntityFrameworkCore;
 /// </summary>
 public sealed class EfAccessChainSource<TContext>(
     IDbContextFactory<TContext> factory
-) : IAuditChainSource
+) : IAuditChainSource, IAccessChainProbe
     where TContext : DbContext
 {
     private const int PageSize = 500;
 
     public AuditStream Stream => AuditStream.Access;
+
+    // Reads the model only; no connection is opened.
+    bool IAccessChainProbe.MapsActionDetails()
+    {
+        using TContext context = factory.CreateDbContext();
+        return MapsActionDetails(context);
+    }
 
     public async Task<IReadOnlyList<string>> ListPendingChainsAsync(
         int limit,
@@ -234,12 +241,11 @@ public sealed class EfAccessChainSource<TContext>(
             .Take(batchSize)
             .AsNoTracking()
             .ToListAsync(cancellationToken);
+        Guid[] ids = [.. rows.Select(row => row.audit.Id)];
         Dictionary<Guid, AuthenticationAuditInspectionRecord> inspections =
-            await InspectionsAsync(
-                context,
-                [.. rows.Select(row => row.audit.Id)],
-                cancellationToken
-            );
+            await InspectionsAsync(context, ids, cancellationToken);
+        Dictionary<Guid, AuthenticationAuditActionRecord> actions =
+            await ActionsAsync(context, ids, cancellationToken);
         return
         [
             .. rows.Select(row => new AuditChainCandidate(
@@ -249,7 +255,8 @@ public sealed class EfAccessChainSource<TContext>(
                 Recompute(
                     row.audit,
                     row.chain,
-                    inspections.GetValueOrDefault(row.audit.Id)
+                    inspections.GetValueOrDefault(row.audit.Id),
+                    actions.GetValueOrDefault(row.audit.Id)
                 )
             )),
         ];
@@ -491,17 +498,18 @@ public sealed class EfAccessChainSource<TContext>(
                 )
                 .OrderBy(row => row.seal.Sequence)
                 .ToListAsync(cancellationToken);
+            Guid[] ids = [.. page.Select(row => row.seal.AuditId)];
             Dictionary<Guid, AuthenticationAuditInspectionRecord> inspections =
-                await InspectionsAsync(
-                    context,
-                    [.. page.Select(row => row.seal.AuditId)],
-                    cancellationToken
-                );
+                await InspectionsAsync(context, ids, cancellationToken);
+            Dictionary<Guid, AuthenticationAuditActionRecord> actions =
+                await ActionsAsync(context, ids, cancellationToken);
             foreach (var row in page)
             {
                 AuditSeal seal = row.seal.ToSeal();
                 AuthenticationAuditInspectionRecord? inspection =
                     inspections.GetValueOrDefault(row.seal.AuditId);
+                AuthenticationAuditActionRecord? action =
+                    actions.GetValueOrDefault(row.seal.AuditId);
                 if (row.audit is null || row.chain is null)
                 {
                     yield return new AuditChainItem(seal);
@@ -513,10 +521,11 @@ public sealed class EfAccessChainSource<TContext>(
                     RecomputedContentHash = Recompute(
                         row.audit,
                         row.chain,
-                        inspection
+                        inspection,
+                        action
                     ),
                     RecordedUtcTicks = row.audit.OccurredUtcTicks,
-                    Content = Content(row.audit, row.chain, inspection)
+                    Content = Content(row.audit, row.chain, inspection, action)
                         .ToJson(row.chain.ContentHash),
                 };
             }
@@ -637,10 +646,15 @@ public sealed class EfAccessChainSource<TContext>(
         return (first[0], last);
     }
 
+    internal static bool MapsActionDetails(DbContext context) =>
+        context.Model.FindEntityType(typeof(AuthenticationAuditActionRecord))
+            is not null;
+
     internal static AccessAuditContent Content(
         AuthenticationAuditRecord audit,
         AuthenticationAuditChainRecord chain,
-        AuthenticationAuditInspectionRecord? inspection = null
+        AuthenticationAuditInspectionRecord? inspection = null,
+        AuthenticationAuditActionRecord? action = null
     ) =>
         new(
             audit.Id,
@@ -659,6 +673,9 @@ public sealed class EfAccessChainSource<TContext>(
                 : EfStrongAuthenticationStore<TContext>.InspectionDetails(
                     inspection
                 ),
+            Action = action is null
+                ? null
+                : EfStrongAuthenticationStore<TContext>.ActionDetails(action),
         };
 
     // A row whose values no longer encode (a NUL or a non-hex commitment
@@ -666,12 +683,13 @@ public sealed class EfAccessChainSource<TContext>(
     internal static string Recompute(
         AuthenticationAuditRecord audit,
         AuthenticationAuditChainRecord chain,
-        AuthenticationAuditInspectionRecord? inspection = null
+        AuthenticationAuditInspectionRecord? inspection = null,
+        AuthenticationAuditActionRecord? action = null
     )
     {
         try
         {
-            return Content(audit, chain, inspection).ComputeHash();
+            return Content(audit, chain, inspection, action).ComputeHash();
         }
         catch (AuditException)
         {
@@ -700,6 +718,23 @@ public sealed class EfAccessChainSource<TContext>(
                 .Where(row => ids.Contains(row.AuditId))
                 .ToDictionaryAsync(row => row.AuditId, cancellationToken);
 
+    // Action details are part of an action confirmation event's content, as
+    // inspection details are of an inspection event's.
+    private static async Task<
+        Dictionary<Guid, AuthenticationAuditActionRecord>
+    > ActionsAsync(
+        TContext context,
+        Guid[] ids,
+        CancellationToken cancellationToken
+    ) =>
+        ids.Length == 0 || !MapsActionDetails(context)
+            ? []
+            : await context
+                .Set<AuthenticationAuditActionRecord>()
+                .AsNoTracking()
+                .Where(row => ids.Contains(row.AuditId))
+                .ToDictionaryAsync(row => row.AuditId, cancellationToken);
+
     private static async Task<AuditChainHead?> ReadHeadAsync(
         TContext context,
         string chainId,
@@ -722,6 +757,13 @@ public sealed class EfAccessChainSource<TContext>(
                 head.Version
             );
     }
+}
+
+// Lets a registration check the model of an access chain context whose type
+// it does not know.
+internal interface IAccessChainProbe
+{
+    bool MapsActionDetails();
 }
 
 /// <summary>The access sealer's own context factory (sealer database principal).</summary>

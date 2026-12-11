@@ -337,6 +337,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         bool withClient = true,
         AccessInspectionDetails? inspection = null,
         string? partition = null,
+        AccessActionDetails? action = null,
+        string? selectedContext = null,
         CancellationToken cancellationToken = default
     )
     {
@@ -371,6 +373,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 row?.Commitment,
                 inspection,
                 partition,
+                action,
+                selectedContext,
                 cancellationToken
             );
         }
