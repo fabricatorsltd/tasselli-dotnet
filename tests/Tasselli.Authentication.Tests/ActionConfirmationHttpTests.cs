@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.ActionConfirmation;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Authentication.EntityFrameworkCore;
 
@@ -343,6 +344,79 @@ public sealed partial class SessionHttpTests
                 options.StepUpMaximumAge = TimeSpan.FromMinutes(1),
             options: options => options.TicketLifetime = TimeSpan.FromMinutes(1)
         );
+    }
+
+    // A session signed in with a recovery code reaches neither an action
+    // nor the verification route.
+    [Fact]
+    public async Task ARecoverySessionIsRefusedAtTheActionAndTheVerification()
+    {
+        await using LoginHost host = await LoginHost.StartAsync(
+            services: services =>
+            {
+                services.AddTasselliAssurance();
+                services.AddTasselliActionConfirmation();
+                AddActionStore(services);
+            },
+            map: app =>
+            {
+                app.UseTasselliActionConfirmation();
+                app.MapPost("/recovered", () => Results.Ok())
+                    .RequireTasselliActionConfirmation(
+                        "project.recovered",
+                        action =>
+                        {
+                            action.Describe = _ =>
+                                new(
+                                    [new("project", "a")],
+                                    ActionPayload.Create()
+                                );
+                            action.Resolve = (_, _, _) =>
+                                ValueTask.FromResult<ActionState?>(
+                                    new ActionState([new("1", "a")])
+                                );
+                        }
+                    );
+            }
+        );
+        await host.SeedFactorsAsync();
+        LoginClient client = await host.ClientAsync(SessionProfile.Native);
+        string continuation = (
+            await LoginHost.ValueAsync(await client.LoginAsync())
+        )
+            .GetProperty("continuation")
+            .GetString()!;
+        client.Remember(
+            await LoginHost.ValueAsync(
+                await client.SecondFactorAsync(
+                    "recovery",
+                    continuation,
+                    "0123456789ABCDEF0123456789ABCDEF",
+                    InteractiveSessionService.NewRequestId()
+                )
+            )
+        );
+
+        foreach (
+            (string path, object body) in new (string, object)[]
+            {
+                ("/recovered", new { }),
+                (Verify, new { challengeId = new string('a', 22) }),
+            }
+        )
+        {
+            Assert.Equal(
+                "Authentication.ActionConfirmationUnavailable",
+                (
+                    await LoginHost.ErrorAsync(
+                        await client.PostAsync(path, body),
+                        HttpStatusCode.Forbidden
+                    )
+                )
+                    .GetProperty("code")
+                    .GetString()
+            );
+        }
     }
 
     [Fact]

@@ -731,6 +731,70 @@ public sealed partial class SessionHttpTests
         Assert.Equal(1, projects.Effects);
     }
 
+    // The host policy is asked again at use: a level or an age stricter than
+    // at verification makes the ticket stale.
+    [Fact]
+    public async Task AHostPolicyStricterAtUseMakesTheTicketStale()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        var authority = new StepUpAuthority(host.State.Base.Authority);
+        await StartProjectsAsync(host, projects, more: services =>
+            services.AddSingleton<IStrongAuthenticationAuthority>(authority)
+        );
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        await EnrollTotpAsync(caller, host);
+        string export = "/projects/" + id + "/export";
+
+        async Task<string> ReasonAsync(Action stricter, TimeSpan later)
+        {
+            authority.Level = null;
+            authority.MaximumAge = null;
+            string ticket = await TicketAsync(
+                caller,
+                await ChallengeAsync(
+                    await caller.SendAsync(
+                        export,
+                        new { },
+                        (KeyHeader, OperationKey)
+                    )
+                ),
+                "EXPORT Billing API"
+            );
+            stricter();
+            host.State.Base.Clock.Advance(later);
+            return (
+                await ChallengeAsync(
+                    await caller.SendAsync(
+                        export,
+                        new { },
+                        (KeyHeader, OperationKey),
+                        (TicketHeader, ticket)
+                    )
+                )
+            )
+                .GetProperty("reason")
+                .GetString()!;
+        }
+
+        Assert.Equal(
+            "stale",
+            await ReasonAsync(
+                () => authority.Level = AuthenticationAssurance.MultiFactor,
+                TimeSpan.Zero
+            )
+        );
+        Assert.Equal(
+            "stale",
+            await ReasonAsync(
+                () => authority.MaximumAge = TimeSpan.FromMinutes(1),
+                TimeSpan.FromSeconds(90)
+            )
+        );
+        Assert.Equal(0, projects.Effects);
+    }
+
     [Fact]
     public async Task TheVerificationRouteRefusesImpersonation()
     {
@@ -985,8 +1049,9 @@ public sealed partial class SessionHttpTests
                 .GetProperty("reason")
                 .GetString()
         );
-        // None of it is suspicious.
+        // None of it is suspicious, and no handler was entered.
         Assert.Empty(signals.Signals);
+        Assert.DoesNotContain(true, projects.InTransaction);
         Assert.Equal(0, projects.Effects);
     }
 
@@ -1351,6 +1416,7 @@ public sealed partial class SessionHttpTests
                 .GetProperty("reason")
                 .GetString()
         );
+        Assert.DoesNotContain(true, projects.InTransaction);
         Assert.Equal(0, projects.Effects);
     }
 
@@ -1391,6 +1457,7 @@ public sealed partial class SessionHttpTests
                 .GetProperty("reason")
                 .GetString()
         );
+        Assert.DoesNotContain(true, projects.InTransaction);
         Assert.Equal(0, projects.Effects);
     }
 
@@ -1614,6 +1681,38 @@ public sealed partial class SessionHttpTests
                 caller.SendAsync(path, new { }, (TicketHeader, ticket))
             );
         Assert.Contains("ConsumeTasselliActionTicketAsync", error.Message);
+    }
+
+    [Fact]
+    public async Task ASecondConsumeInTheSameRequestThrows()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects, map: app =>
+            app.MapPost("/twice/{id:guid}", async (Guid id, HttpContext http) =>
+                {
+                    await http.ConsumeTasselliActionTicketAsync();
+                    await http.ConsumeTasselliActionTicketAsync();
+                    return Results.Ok();
+                })
+                .RequireTasselliActionConfirmation("project.twice", action =>
+                    Acknowledge(action, projects)
+                )
+        );
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string path = "/twice/" + id;
+        string ticket = await TicketAsync(
+            caller,
+            await ChallengeAsync(await caller.SendAsync(path, new { })),
+            null
+        );
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                caller.SendAsync(path, new { }, (TicketHeader, ticket))
+            );
+        Assert.Contains("once per request", error.Message);
     }
 
     [Fact]
@@ -1869,6 +1968,23 @@ public sealed partial class SessionHttpTests
                                 ValueTask.FromResult<ActionState?>(null);
                         }
                     );
+                app.MapPost("/unphrased", () => Results.Ok())
+                    .RequireTasselliActionConfirmation(
+                        "project.unphrased",
+                        action =>
+                        {
+                            action.Phrase = ActionPhrase.Custom;
+                            action.Describe = _ =>
+                                new(
+                                    [new("project", "a")],
+                                    ActionPayload.Create()
+                                );
+                            action.Resolve = (_, _, _) =>
+                                ValueTask.FromResult<ActionState?>(
+                                    new ActionState([new("1", "a")])
+                                );
+                        }
+                    );
                 app.MapPost("/miscounted", () => Results.Ok())
                     .RequireTasselliActionConfirmation(
                         "project.miscounted",
@@ -1925,11 +2041,18 @@ public sealed partial class SessionHttpTests
                 )
             );
         }
-        using HttpResponseMessage miscounted = await caller.SendAsync(
-            "/miscounted",
-            new { }
-        );
-        Assert.Equal(HttpStatusCode.InternalServerError, miscounted.StatusCode);
+        // Resolve answers the wrong number of targets, or no custom phrase.
+        foreach (string path in new[] { "/miscounted", "/unphrased" })
+        {
+            using HttpResponseMessage invalid = await caller.SendAsync(
+                path,
+                new { }
+            );
+            Assert.Equal(
+                HttpStatusCode.InternalServerError,
+                invalid.StatusCode
+            );
+        }
     }
 
     [Fact]
@@ -2435,6 +2558,8 @@ public sealed partial class SessionHttpTests
     {
         public AuthenticationAssurance? Level { get; set; }
 
+        public TimeSpan? MaximumAge { get; set; }
+
         public bool Refuse { get; set; }
 
         public Task<AuthenticationActor> GetActorAsync(
@@ -2464,12 +2589,12 @@ public sealed partial class SessionHttpTests
                     "Authentication.AccessDenied"
                 );
             }
-            return Level is { } level
-                ? policy with
-                {
-                    RequiredAssurance = level,
-                }
-                : policy;
+            return policy with
+            {
+                RequiredAssurance = Level ?? policy.RequiredAssurance,
+                MaximumAuthenticationAge = MaximumAge
+                    ?? policy.MaximumAuthenticationAge,
+            };
         }
     }
 

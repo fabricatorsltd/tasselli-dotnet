@@ -939,6 +939,18 @@ public sealed class ActionConfirmationStoreTests
             ).Reason
         );
         Assert.Equal(
+            ActionConfirmationReason.Changed,
+            (
+                await Assert.ThrowsAsync<ActionConfirmationException>(() =>
+                    f.ConsumeAsync(
+                        changed,
+                        Start.AddMinutes(1),
+                        action: "project.archive"
+                    )
+                )
+            ).Reason
+        );
+        Assert.Equal(
             ActionConfirmationReason.Expired,
             (
                 await Assert.ThrowsAsync<ActionConfirmationException>(() =>
@@ -1567,14 +1579,15 @@ internal sealed class ActionConfirmationFixture
         AuthenticationSubject? subject = null,
         Guid? session = null,
         string? request = null,
-        string? state = null
+        string? state = null,
+        string? action = null
     ) =>
         new(
             ticket.Value,
             subject ?? Subject,
             session ?? Session,
             Context,
-            "project.delete",
+            action ?? "project.delete",
             [new("project", "p-2"), new("project", "p-1")],
             request ?? new('a', 64),
             state ?? new('b', 64)
@@ -1586,8 +1599,18 @@ internal sealed class ActionConfirmationFixture
         AuthenticationSubject? subject = null,
         Guid? session = null,
         string? request = null,
-        string? state = null
-    ) => ConsumeAsync(ticket.Value, now, subject, session, request, state);
+        string? state = null,
+        string? action = null
+    ) =>
+        ConsumeAsync(
+            ticket.Value,
+            now,
+            subject,
+            session,
+            request,
+            state,
+            action
+        );
 
     public async Task ConsumeAsync(
         string ticket,
@@ -1595,7 +1618,8 @@ internal sealed class ActionConfirmationFixture
         AuthenticationSubject? subject = null,
         Guid? session = null,
         string? request = null,
-        string? state = null
+        string? state = null,
+        string? action = null
     )
     {
         await using ActionConfirmationContext context = CreateDbContext();
@@ -1603,7 +1627,14 @@ internal sealed class ActionConfirmationFixture
             await context.Database.BeginTransactionAsync();
         await Store(context)
             .ConsumeAsync(
-                Consume(new(ticket, now), subject, session, request, state),
+                Consume(
+                    new(ticket, now),
+                    subject,
+                    session,
+                    request,
+                    state,
+                    action
+                ),
                 now
             );
         await transaction.CommitAsync();
