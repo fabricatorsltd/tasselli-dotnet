@@ -316,8 +316,14 @@ Settled when the design was mapped onto the code:
   every tenant route and `AuthorizeHostAdmin` for host data; mapping fails
   at start without the one a route needs.
 - The gate resolves the address and the pre-session decision and refuses
-  nothing; each route consults the decision before it reads its body. The
-  gate and its feature exist whenever `AddTasselliAccess` is registered.
+  nothing; each route consults the decision before it reads its body, and
+  `/refresh` consults only blocks there. The result can be `Unavailable`
+  (503). Host rules at `Anonymous` may only `Deny`. The gate and its
+  feature exist whenever `AddTasselliAccess` is registered.
+- Host zones are invisible to tenants unless marked `TenantReferable`; the
+  tenant test route is rate limited by `ZoneTestLimit`.
+- The policy types and the evaluator live in `Tasselli.Authentication`; the
+  options, gate and routes in the AspNetCore package.
 - Challenge issuance and verification of action confirmation are `StepUp`
   points; the access age is one more entry in the assurance fold; the
   ticket check and the consume do not evaluate again. `ActionChallenge`
@@ -327,7 +333,15 @@ Settled when the design was mapped onto the code:
 - The tenant of a `StepUp` point is the explicit tenant of
   `RequireTasselliAssurance` or `RequireTasselliTenantMfaAsync`, the action's
   admitted tenant, and only otherwise the selected session context.
-  Membership is checked before any tenant store read.
+  Membership is checked before any tenant store read. One tenant delegate
+  per endpoint, a null result falling back to the context.
+  `RequireTasselliTenantMfaAsync` redeems a step-up proof itself on an
+  endpoint without the assurance conventions.
+- Impersonation start is a `StepUp` point; `AccessRequest` carries the
+  staff's roles in `ActorRoles`.
+- Refresh is decided in a callback inside `RefreshAsync`, after the
+  principal read and before rotation; `/elevate` likewise inside
+  `ElevateAsync`, before the proof is consumed.
 - At refresh only host outcomes end or refuse a session: a host Deny answers
   401 `Authentication.InvalidSession`, writes
   `Authentication.SessionRevoked` and ends with
@@ -354,10 +368,16 @@ Settled when the design was mapped onto the code:
 - `IAccessZoneSource` snapshots are validated like the store, keep the last
   good snapshot for 5 minutes, and are audited once per change across
   nodes; the tenant zone routes are not mapped with a source.
-- A host country list fails closed on a failed resolution only at login and
-  on routes without a session; at refresh and tenant entry it answers 503.
-- An Unrestricted personal access token is refused for a subject that a
-  host Deny rule covers.
+- Under `AllowOnlyCountries`, a failed country resolution answers 503
+  `Authentication.AccessPolicyUnavailable` at every point and revokes
+  nothing; no country is a Deny.
+- A personal access token for a subject that a zone-based host Deny rule
+  covers needs an `AllowList` inside the zones that rule admits.
+- A host `RequireMultiFactor` at refresh revokes the session family before
+  it answers `MfaLoginRequired`.
+- Audit rows of refusals without a subject hash only the block or country,
+  the hour, the hit count and the overflow; source partitions are in an
+  unhashed side table.
 - The session `/login` route is a `Login` point.
 - New tables take plural names and a configuration class each, as the
   existing ones do; periodic work runs in a hosted service in the AspNetCore
@@ -378,6 +398,7 @@ public sealed class TasselliAccessOptions
     public BffClientIpOptions? BffClientIp { get; set; }            // null: bound from the Network section
     public Func<HttpContext, string, CancellationToken, ValueTask<bool>>? AuthorizeTenantAdmin { get; set; } // caller administers tenantId
     public Func<HttpContext, CancellationToken, ValueTask<bool>>? AuthorizeHostAdmin { get; set; }           // caller administers host data
+    public AttemptLimit ZoneTestLimit { get; set; } = new(TimeSpan.FromMinutes(1), 30); // POST /access/zones/test
     public bool AllowPrivateRanges { get; set; }                    // off
     public bool AllowWideZones { get; set; }                        // off
     public ImmutableArray<NetworkZone> HostZones { get; set; } = []; // host-global
@@ -405,6 +426,25 @@ public interface ICountryResolver           // host supplied; no GeoIP is bundle
 Members marked 0.35.0 do not exist in 0.34.0; the 0.34.0 options class
 has no relaxation member.
 
+Packages. `CredentialService` and `LoginFlowService` live in
+`Tasselli.Authentication`, which has no ASP.NET Core reference, while the
+options above hold `HttpContext` delegates and `BffClientIpOptions`. So:
+
+- `Tasselli.Authentication` holds the policy itself: `NetworkZone`,
+  `TenantNetworkZone`, `AccessRule`, the enums, `AccessDecision`,
+  `AccessRequest`, `SourceBlock`, `StandingBlock`, `CountryConditions`,
+  `ICountryResolver`, `IAccessZoneSource`, `IAccessPolicyEvaluator` and
+  its implementation, and the store port. The evaluator reads an
+  `AccessPolicySnapshot` (host zones, rules, blocks, countries) that the
+  AspNetCore registration builds from the options.
+- `Tasselli.Authentication.AspNetCore` holds `TasselliAccessOptions`,
+  `AddTasselliAccess`, the address resolution, the gate, the routes and the
+  admin predicates.
+- `Tasselli.Authentication.EntityFrameworkCore` implements the store.
+- `CredentialService` gains an optional `IAccessPolicyEvaluator` through an
+  additional constructor, as its decoy constructor was added, so existing
+  callers keep compiling; without it the token check is skipped.
+
 `ResolveAccessAddress(HttpContext)` returns `IPAddress?`: `BffAuthenticated`
 returns `BffClientIpFeature.AuthenticatedAddress`, never the peer, and only when
 the TCP peer that presented the proof is in `BffPeers`. The middleware
@@ -429,20 +469,37 @@ and the identity prefix is configurable, so the routes refuse, not the
 gate:
 
 ```csharp
+public enum PreSessionStatus { Allow = 0, Deny = 1, Unavailable = 2 }
+
+public sealed record PreSessionResult(PreSessionStatus Status, AccessDecision? Decision);
+
 public sealed class AccessGateFeature
 {
     public IPAddress? Address { get; }        // ResolveAccessAddress result
-    public string? BlockId { get; }           // matching runtime or standing block
-    // Host country conditions, resolved on first call and kept for the request.
-    public ValueTask<AccessDecision> PreSessionAsync(CancellationToken ct);
+    // Blocks only: no country resolution, no rule.
+    public PreSessionResult Blocks { get; }
+    // Blocks, host country conditions and host rules at this point; memoized per point.
+    public ValueTask<PreSessionResult> PreSessionAsync(AccessPoint point, CancellationToken ct);
 }
 ```
 
-The block match is an in-memory lookup over the snapshot. The host country
-check calls `ICountryResolver` only when a route asks for
-`PreSessionAsync`, so product requests never resolve a country. Every
-route without a session, and `/refresh`, consults the feature first, before
-it reads its body, an account or an attempt window.
+`Blocks` is an in-memory lookup over the block snapshot, computed by the gate;
+it is `Unavailable` once the runtime block snapshot is older than 5 minutes (see
+[Country conditions, deny only (0.34)](#country-conditions-deny-only-034)).
+`PreSessionAsync(point)` folds the block result, the host country conditions and
+the host rules that name that point and have no `SubjectRoles`; it calls
+`ICountryResolver` only when a route asks, so product requests never resolve a
+country. `Unavailable` answers 503 `Authentication.AccessPolicyUnavailable` on
+every route. Every route without a session, the login routes included, consults
+`PreSessionAsync(AccessPoint.Anonymous)` before it reads its body, an account or
+an attempt window; `Login` rules run later, in the login flow, so a Deny for a
+subject with a factor still comes after the factor. `/refresh` consults only
+`Blocks` before its body; the host country conditions and rules at refresh run
+later, at the `Refresh` point inside `RefreshAsync` (see [Session behavior when
+the address changes](#session-behavior-when-the-address-changes)). Validation
+refuses a host rule whose `Points` include `Anonymous` with an outcome other
+than `Deny` (`Authentication.InvalidAccessRule`): a request without a session
+has no factor to ask for.
 
 - Default order. When `AddTasselliAccess` is registered, it adds an
   `IStartupFilter`, as `CorrelationStartupFilter` (`RequestCorrelation.cs`,
@@ -462,6 +519,13 @@ it reads its body, an account or an attempt window.
   that also calls `UseBffClientIp(options)` with other options gets the
   gate's. The guide says to pass the same options to both, or to set
   `BffClientIp` and drop the host's own call.
+- Under `SocketPeer` the gate runs before any host `UseBffClientIp`, so it
+  never sees a feature that middleware adds later. Startup fails under
+  `SocketPeer` when the bound `Network` options enable forwarding, and an
+  evaluation point that finds a `BffClientIpFeature` with
+  `ForwardingEnabled` under `SocketPeer` logs an error and emits
+  `tasselli.access.gate.late` once per process, as a late gate does, and
+  treats the address as null.
 - `AutoInstallGate = false` lets a host place `UseTasselliAccessGate()` itself.
 - Late detection, for that case: on each request the gate checks whether
   routing ran (`GetEndpoint() != null`), authentication ran
@@ -475,9 +539,10 @@ it reads its body, an account or an attempt window.
   under `/login/browser/oidc`), `/passkey-login/*`, the password reset
   routes (`/password-reset/{profile}/*`), the session `/login`, `/refresh`
   and `/elevate`, the step-up and reauthentication routes,
-  `/session-context`, the assurance wrapper, the action confirmation filter
-  and `POST /action-confirmations/verify`, and
-  `RequireTasselliTenantMfaAsync`. Without the feature they answer 503
+  `/session-context`, impersonation start (`POST /impersonation/{profile}`),
+  the assurance wrapper, the action confirmation filter and
+  `POST /action-confirmations/verify`, and `RequireTasselliTenantMfaAsync`.
+  Without the feature they answer 503
   `Authentication.AccessPolicyUnavailable`, log an error once per process and
   emit `tasselli.access.gate.missing` once per process; they never proceed
   unchecked. A host that does not register `AddTasselliAccess` keeps today's
@@ -486,21 +551,23 @@ it reads its body, an account or an attempt window.
 These refusals leave through four different writers, and each must produce
 the same status:
 
-- The identity routes (the login, passkey login and password reset routes,
-  the step-up and reauthentication routes, `/session-context` and the admin
-  routes) go through `IdentityEndpoints.HandleAsync`, whose `Describe`
-  already maps `Authentication.AccessDenied` to 403 and lets unmapped codes
-  reach the host exception handler. `Describe` gains
+- The identity routes (the login, passkey login and password reset routes, the
+  step-up and reauthentication routes, `/session-context`, impersonation start
+  and the admin routes) go through `IdentityEndpoints.HandleAsync`, whose
+  `Describe` already maps `Authentication.AccessDenied` to 403 and lets unmapped
+  codes reach the host exception handler. `Describe` gains
   `Authentication.AccessPolicyUnavailable` (503),
   `Authentication.InvalidNetworkZone` (400) and
-  `Authentication.InvalidAccessRule` (400), so admin input errors never
-  become 500.
+  `Authentication.InvalidAccessRule` (400), so admin input errors never become
+  500.
 - The session routes (`/login`, `/refresh`, `/elevate`) go through
   `SessionEndpoints.HandleAsync`, which answers `{ code, traceId }`, takes
   per-route code lists for 400 and 409, and maps every other unlisted code
   to 401. It gains a per-route forbidden list and lists
   `AccessPolicyUnavailable` as 503. `/elevate` and the session `/login` list
-  `Authentication.AccessDenied` as 403; `/refresh` does not, because other
+  `Authentication.AccessDenied` as 403, and the session `/login` also lists
+  `Authentication.MfaSetupRequired` as 403, as every other route answers it;
+  `/refresh` does not, because other
   refusals already reach it as 401, and a Deny at refresh answers 401
   `Authentication.InvalidSession`.
 - The assurance wrapper and the action confirmation filter write through
@@ -509,17 +576,18 @@ the same status:
   (`TasselliAssurance.cs`, lines 553-562; `ActionConfirmationFilter.cs`,
   line 572). They pass 403 for `AccessDenied` and 503 for
   `AccessPolicyUnavailable`.
-- `RequireTasselliTenantMfaAsync` throws into product code, whose status
-  comes from `TasselliExceptionHandler` and
-  `ErrorHttpStatus.Resolve(ClientError)`. `ErrorHttpStatus` maps by subtype
-  and then by `ErrorType`, and no type maps to 503, so the code gets a
-  Kernel record, `AccessPolicyUnavailableError`, listed as a
-  `JsonDerivedType` on `Error` and mapped to 503 by subtype: the one new
-  `ErrorHttpStatus` entry. `StrongAuthenticationException.ClientError`
-  returns it for the code, and `Authentication.AccessDenied` keeps its
-  existing 403 there. A product override installed with
-  `ErrorHttpStatus.Configure` runs first and can change it; that is the
-  product's choice.
+- `RequireTasselliTenantMfaAsync` throws into product code, whose status comes
+  from `TasselliExceptionHandler` and `ErrorHttpStatus.Resolve(ClientError)`.
+  `ErrorHttpStatus` maps by subtype and then by `ErrorType`, and no type maps to
+  503, so the code gets a Kernel record, `AccessPolicyUnavailableError`, listed
+  as a `JsonDerivedType` on `Error` and mapped to 503 by subtype: the one new
+  `ErrorHttpStatus` entry. `StrongAuthenticationException.ClientError` returns
+  it for the code. An access `Deny` thrown from there carries `MappedError =
+  Error.Forbidden("Authentication.AccessDenied", ...)`, as the tenant check's
+  own `AccessDenied` does (`AuthenticationModels.cs`, lines 395-398), because
+  `ClientError` returns null for `AccessDenied` otherwise and the answer would
+  be 500. A product override installed with `ErrorHttpStatus.Configure` runs
+  first and can change it; that is the product's choice.
 
 Limits. ASP.NET Core does not expose the built pipeline, so late detection
 happens on the first request, not at startup. The gate refuses nothing, so
@@ -542,7 +610,10 @@ marker is registered after it.
 #### Zones
 
 ```csharp
-public sealed record NetworkZone(string Id, string DisplayName, ImmutableArray<string> Networks);
+public sealed record NetworkZone(string Id, string DisplayName, ImmutableArray<string> Networks)
+{
+    public bool TenantReferable { get; init; }   // host zones only; false: invisible to tenants
+}
 ```
 
 Zone references have two namespaces. A host zone is referenced by its bare
@@ -551,8 +622,12 @@ two never collide, and a tenant admin cannot create or rename a zone into a
 host reference. A tenant id may contain `:`, so a tenant reference is split
 at its last colon. `RememberedFactor.Zones`, `ZoneStepUpMaximumAge` and host
 rules accept host zone references only, so no tenant-written zone can ever
-unlock a relaxation. Tenant rules may reference host zones and their own
-tenant's zones, never another tenant's.
+unlock a relaxation. Tenant rules may reference their own tenant's zones
+and the host zones marked `TenantReferable`, never another tenant's zones
+and never an unmarked host zone. A reference to an unknown id and to an
+unmarked host zone get the same `Authentication.InvalidAccessRule`, so a
+tenant admin cannot probe which host zones exist. `TenantReferable` set on
+a tenant zone is invalid.
 
 Validation (code `Authentication.InvalidNetworkZone`, 400 on admin routes,
 `OptionsValidationException` for options): `Id` 1 to 64 of `[a-z0-9-]`;
@@ -597,11 +672,14 @@ logs the reason. A tenant with no good snapshot yet fails closed at once.
 
 Changes are audited once, not once per node or restart: the SHA-256 of the
 last audited snapshot of each tenant is stored in `authentication_access_rules`
-(kind `source-hash`). A node whose snapshot hash differs writes
-`Authentication.NetworkZoneChanged` with author `source`, the previous hash
-and the new values only if its conditional update of that row succeeds, and the
-`tasselli.access.zone.widened` rule applies to it, so a change made outside
-Tasselli is still audited and detected.
+under the reserved rule id `:source-hash`. A node whose snapshot hash
+differs from the one it last read updates that row with
+`WHERE hash = <the hash this node last read>`, and in the same transaction
+writes `Authentication.NetworkZoneChanged` with author `source`, the
+previous hash and the new values; when the update matches no row, another
+node already audited the change, and this node only rereads the row. The
+`tasselli.access.zone.widened` rule applies to the change, so a change made
+outside Tasselli is still audited and detected.
 
 #### Rules and outcomes
 
@@ -640,6 +718,7 @@ public sealed record AccessRequest(
     public string? TenantId { get; init; }   // see "Tenant of a point" below
     public ImmutableArray<string> TenantRoles { get; init; } = [];
     public AuthenticationSubject? Actor { get; init; } // impersonation staff
+    public ImmutableArray<string> ActorRoles { get; init; } = []; // the staff's roles
 }
 
 public interface IAccessPolicyEvaluator
@@ -686,10 +765,12 @@ request at each step and calls `IAccessPolicyEvaluator`; `LoginFlowService`
 stores on the continuation the strictest decision so far and the host zone every
 step was inside (null once any step was outside or the steps disagree).
 Evaluation runs at the primary step and again at factor completion; the
-strictest result applies. Discoverable passkey login gets `Primary` before the
-subject is known (line 614), so the access check runs after the assertion
-resolves the subject and before the session is created. The final requirement is
-the stricter of `AuthorizeAsync` and the access decision:
+strictest result applies. A continuation stored before the upgrade has no
+decision and no zone: its factor step is evaluated alone, and in 0.35.0 it can
+never issue a remembered factor. Discoverable passkey login gets `Primary`
+before the subject is known (line 614), so the access check runs after the
+assertion resolves the subject and before the session is created. The final
+requirement is the stricter of `AuthorizeAsync` and the access decision:
 
 - Login, subject with a factor: unchanged (second factor). `Deny` refuses
   after the factor. `RequireFreshStepUp` at login has no extra meaning and
@@ -720,12 +801,23 @@ the stricter of `AuthorizeAsync` and the access decision:
   - `RequireTasselliAssurance` gains an overload with a tenant,
     `RequireTasselliAssurance(level, maximumAge, allowElevation,
     Func<HttpContext, string?> tenant)`; the wrapper evaluates that tenant's
-    `StepUp` rules.
+    `StepUp` rules. Startup fails when more than one tenant delegate
+    applies to one endpoint, from the endpoint or its groups, so there is no
+    fold to define. A delegate that returns null falls back to the selected
+    context, as below.
   - `RequireTasselliTenantMfaAsync(tenantId)` evaluates the tenant's
     `TenantEntry` and `StepUp` rules. A `StepUp` age is checked against the
-    request's assurance (the proof the wrapper redeemed, otherwise the
-    session) as the wrapper checks it, and an unmet one answers 401
-    `Authentication.StepUpRequired`.
+    request's assurance, as the wrapper checks it, and an unmet one answers
+    401 `Authentication.StepUpRequired`. The request's assurance is the
+    proof the wrapper already redeemed; on an endpoint without
+    `RequireTasselliAssurance` or `AcceptTasselliStepUp`, the call redeems
+    an `X-Tasselli-Step-Up` proof itself when one is present and a tenant
+    `StepUp` rule matched, once per request, after its membership check, and
+    otherwise uses the session. A
+    client that gets `StepUpRequired` there can therefore always retry with
+    a proof. This widens the rule in `docs/content/identity-http.md` that
+    only the two conventions read the header; the guide changes with it,
+    and a proof is spent there only when such a rule matched.
   - Action confirmation uses the tenant the action's `Resolve` admitted.
   - Only where none of these gives a tenant (the minting routes,
     `/elevate`, the wrapper without the overload, an action without a
@@ -790,17 +882,26 @@ the stricter of `AuthorizeAsync` and the access decision:
   passkey is the factor.
 - Email link: the redeeming request's address is evaluated, not the
   requesting one. A `Deny` for a subject without a factor answers
-  `Authentication.InvalidProof`, as a rejected link does
-  (`EmailLinkLoginService.cs`, lines 513-529), and the link is spent.
+  `Authentication.InvalidProof` with the body of a rejected link, and the
+  link is spent, but it does not go through `RejectedAsync`
+  (`EmailLinkLoginService.cs`, lines 513-529), which calls
+  `RecordLoginFailureAsync`: a zone Deny never writes persistent
+  failed-login state, as the Deny response rule says.
 - Native clients: `AddressSource = SocketPeer` only when the API is reached
   directly; behind a load balancer the host must use a BFF or accept that
   every native request is outside all zones. This is documented, not guessed.
 - Impersonation: the staff actor's own address is evaluated at impersonation
   start, at refresh, at tenant entry and at every assurance check an
-  `AllowImpersonation()` endpoint makes. `AccessRequest.Subject` is the
-  target and `Actor` the staff: host rules match on the staff's roles and on
-  the target's roles, tenant rules on the target's tenant roles, and the
-  strictest outcome applies, so target rules never relax staff. A step-up
+  `AllowImpersonation()` endpoint makes. Impersonation start
+  (`POST /impersonation/{profile}`) is a `StepUp` point, evaluated before
+  the impersonation session is created; a `Deny` answers 403
+  `Authentication.AccessDenied` through the identity writer.
+  `AccessRequest.Subject` is the target with its roles in `SubjectRoles`,
+  and `Actor` the staff with its roles in `ActorRoles`, read through the
+  staff principal read that impersonation already does. A host rule is
+  matched once against each role set and the strictest outcome applies;
+  tenant rules match the target's tenant roles. Target rules never relax
+  staff. A step-up
   proof and action confirmation are refused inside impersonation already,
   and relaxations never apply there. The admin routes and
   `DELETE /remembered-factors` refuse impersonation with 409
@@ -810,17 +911,33 @@ the stricter of `AuthorizeAsync` and the access decision:
 - Recovery sessions: relaxations never apply; Deny applies.
 - API credentials: excluded from evaluation. `CredentialNetworkPolicy`
   remains their network control; mixing both would give two sources of
-  truth. One check joins them: `CredentialService.IssueAsync` refuses a
-  personal access token for a user owner with
-  `CredentialNetworkMode.Unrestricted` when a host rule with outcome `Deny`
-  and a zone condition other than `Any` covers that subject (its
-  `SubjectRoles` are empty or intersect the owner's roles from
-  `GetPrincipalAsync`). The check runs after `ValidateRequest` and before
+  truth. One check joins them, in `CredentialService.IssueAsync`, for a
+  personal access token whose owner is a user:
+  - Coverage. A host rule covers the owner when its outcome is `Deny`, its
+    `Points` include `Login`, `Refresh` or `StepUp`, its zone condition is
+    `OutsideAll` or `OutsideZone`, and its `SubjectRoles` are empty or
+    intersect the owner's roles from `GetPrincipalAsync`. Rules that deny
+    inside a zone do not count: they keep people out of a network, which a
+    token does not change.
+  - Admitted networks. `OutsideAll` admits every host zone, `OutsideZone z`
+    admits `z`; with several covering rules, a network must be admitted by
+    each of them.
+  - Refusal. For a covered owner, `CredentialNetworkMode.Unrestricted` is
+    refused, and so is an `AllowList` with any network that does not lie
+    inside an admitted host zone, which also refuses `0.0.0.0/0` and
+    `::/0`, since `CredentialNetworks` accepts them on their own.
+  - Owner identity. `CredentialOwner.SubjectId` is text of up to 256
+    characters; the check needs `AuthenticationSubject(Authority, Guid)`. An
+    owner whose authority is not `InteractiveSessionOptions.Authority`,
+    whose `SubjectId` is not a Guid, or whose principal facts are null is
+    refused the same way, fail closed, but only while some host rule could
+    cover anyone; without such a rule the check is skipped.
+  The check runs after `ValidateRequest` and before
   `ICredentialAuthority.AuthorizeCreationAsync`, and throws the existing
   `CredentialException("Credentials.InvalidNetworkPolicy")`; the product
-  then asks for an `AllowList` policy. Null principal facts refuse the
-  same way. Tokens issued before the rule existed keep working until they
-  expire or are revoked.
+  then asks for an `AllowList` inside the office networks. Workload owners
+  are not checked. Tokens issued before the rule existed keep working until
+  they expire or are revoked.
 - MCP: `MapTasselliMcp(route, authorizationPolicy)` authorizes through the
   host's authentication and a host policy (`McpHttpRegistration.cs`, lines
   27-36; `docs/content/mcp.md`), so access rules never run on MCP requests.
@@ -910,11 +1027,16 @@ resolution is not cached.
 - `DenyCountries` matches only a known country in the list: no country and
   a failed resolution do not match, and the request continues.
 - `AllowOnlyCountries` denies every country outside the list, and denies no
-  country (fail closed). A failed resolution is denied at login and on
-  routes without a session. At refresh, tenant entry and step-up it answers
-  503 `Authentication.AccessPolicyUnavailable` without revoking anything, as
-  an unavailable store does, so a resolver outage never revokes every
-  session that refreshes.
+  country (fail closed). A failed resolution answers 503
+  `Authentication.AccessPolicyUnavailable` at every point, login and routes
+  without a session included, and revokes nothing. That still fails closed,
+  says nothing about the credential, and keeps a resolver outage from
+  revoking every session that refreshes or looking like a wrong password.
+
+The audit and the signals name a country by its code, no country as
+`unknown` and a failed resolution as `unresolved`: the hourly audit row is
+keyed by that value, and the signal's `PlacementKey` is
+`country:{code|unknown|unresolved}:{host or tenant id}`.
 
 The two fail in opposite directions on purpose: a deny list is a noise filter
 whose gaps leave the other controls in place, while an allow list is a claim
@@ -959,16 +1081,16 @@ passkey login, are in
 Other codes: `Authentication.InvalidNetworkZone` (400) and
 `Authentication.InvalidAccessRule` (400) for admin input;
 `Authentication.AccessPolicyUnavailable` (503) when the tenant zone store or the
-`IAccessZoneSource` cannot be read, when a country resolution fails outside
-login, or when the gate feature is missing. Login evaluates only host zones and
-rules, which live in options, so it never depends on the store. Tenant entry and
-step-up refuse with 503. Refresh with an unavailable store refuses the refresh
-with 503 and does not revoke the session family; the client retries. Runtime
-blocks are the one store read on anonymous routes: the last good snapshot stays
-in force for up to 5 minutes, after which those routes answer 503
-`Authentication.AccessPolicyUnavailable` (fail closed). The block table shares
-the database with the identity tables, so an outage that long already fails
-login.
+`IAccessZoneSource` cannot be read, when a country resolution fails under
+`AllowOnlyCountries`, or when the gate feature is missing. Login evaluates only
+host zones and rules, which live in options, so it never depends on the store.
+Tenant entry and step-up refuse with 503. Refresh with an unavailable store
+refuses the refresh with 503 and does not revoke the session family; the client
+retries. Runtime blocks are the one store read on anonymous routes: the last
+good snapshot stays in force for up to 5 minutes, after which those routes
+answer 503 `Authentication.AccessPolicyUnavailable` (fail closed). The block
+table shares the database with the identity tables, so an outage that long
+already fails login.
 
 ### The remembered factor inside a zone
 
@@ -1069,7 +1191,25 @@ There is no per-request address check. The policy is re-evaluated on
 refresh (`ReevaluateOnRefresh`, on by default) and at every step-up and
 tenant entry. Refresh re-evaluation is the only check that bounds a stolen
 remembered or Deny-covered session outside the zone, so turning it off is
-a host choice that the guide marks as weaker. At refresh:
+a host choice that the guide marks as weaker.
+
+The refresh seam. `InteractiveSessionService.RefreshAsync(token, requestId,
+client, ct)` has no address, and it reads the principal (line 417) between
+`ReadSessionAsync` and the rotation in `RefreshSessionAsync` (line 424). An
+evaluation after the rotation, where the context re-check of
+`SessionAssertions.CurrentAsync` runs, would leave a rotated token behind a
+refusal and send the client's retry into replay handling. So
+`RefreshAsync` gains an overload with a
+`Func<RefreshAccessContext, CancellationToken, ValueTask<RefreshAccessOutcome>>`
+callback, which the `/refresh` route passes with the resolved address. It
+runs after `PrincipalAsync` and before `RefreshSessionAsync`, with the
+session, its selected context and the principal's roles, and every refresh
+outcome is decided there, before anything rotates:
+`Continue`, `ClearContext` (the store's refresh request gains
+`ClearContext`, applied in the same write as the rotation), `Revoke`,
+`RequireMultiFactor` and `Unavailable`. `/elevate` uses the same kind of
+callback in `ElevateAsync`, after its `PrincipalAsync` and before
+`ElevateSessionAsync` consumes the proof. At refresh:
 
 - A host `Deny` revokes the session family. The refresh answers 401
   `Authentication.InvalidSession`, as for any revoked session; the
@@ -1084,15 +1224,18 @@ a host choice that the guide marks as weaker. At refresh:
   may refuse a refresh, so one tenant never ends a session that other
   tenants use.
 - A host `RequireMultiFactor` on a session below MultiFactor, or (0.35.0)
-  admitted by a remembered factor, ends the refresh with 401
-  `Authentication.MfaLoginRequired`, with no reason; the session routes'
+  admitted by a remembered factor, revokes the session family, publishes
+  `SessionEndReasons.AccessPolicy`, and answers 401
+  `Authentication.MfaLoginRequired`, with no reason, so the client signs in
+  again with a factor and no refresh token stays usable; the session routes'
   `HandleAsync` already maps it to 401. A host `RequireFreshStepUp` has no
   meaning at refresh and folds to `RequireMultiFactor`.
 - A block answers 401 `Authentication.InvalidSession` before the token is
   read, and revokes nothing (see
   [Manual source blocking (0.34)](#manual-source-blocking-034)).
-- A failed country resolution, an unavailable store or source answers 503
-  and revokes nothing.
+- A failed country resolution, an unavailable store or source answers 503;
+  nothing rotates and nothing is revoked, so the client retries with the
+  same token.
 - `Allow` changes nothing.
 
 The access token lifetime therefore bounds how long a stolen cookie works
@@ -1108,9 +1251,17 @@ Authentication audit events (in `authentication_audit`, with access context
 when enabled). An audit row holds only its code, so the detail of each event
 below goes in a new detail table, `authentication_audit_access`, written
 through a new partial of `EfStrongAuthenticationStore<TContext>` that reuses
-`AddAuditAsync`, as `authentication_audit_action` is. `ComputeHash` appends
-it after the optional action digest, under its own tag byte (`0x02`, then
-the raw access digest) and only when a detail row exists, so an access
+`AddAuditAsync`, as `authentication_audit_action` is. Its columns: audit
+row id (key), event kind, access point, outcome, reason, rule id, zone id,
+tenant id, block id, country value, hour start and end (UTC ticks), hit
+count, overflow count, and a change JSON for the change events (old and new
+values, author, previous hash). Its digest is an `AuditCanonicalWriter`
+with the prefix `access-detail`, writing those values in that order after
+the row id: strings with `Text` (null allowed), ticks and counts with
+`Number64`, absent numbers as `Text(null)`, the change JSON as `Text` of
+its canonical (JCS) form. `ComputeHash` appends it after the optional
+action digest, under its own tag byte (`0x02`, then the raw access digest)
+and only when a detail row exists, so an access
 detail can never be read as an action digest, and `ToJson` writes
 `"access"` only then. Hashes and exports sealed before 0.34.0 stay
 byte-identical.
@@ -1119,19 +1270,27 @@ byte-identical.
   whose outcome is not `Allow`, plus every `Allow` that used a relaxation.
   A plain `Allow` is never audited; metrics count every decision.
   Detail: outcome, rule id, zone id or `unknown`, reason, access point.
-- Blocks and host country denials on routes without a session have no
-  subject. Each node counts them in memory per block or country and hour,
-  and its hosted service writes one `AccessEvaluated` row per block or
-  country when the hour closes, with a null account key. The detail holds
-  the hit count, the ten source partitions (`GetClientIpPartition`) with the
-  most hits and their counts, and an overflow count. The counter keeps at
-  most 1,000 partitions per block or country and hour; hits from further
-  partitions only raise the overflow count. A row is written once and never
-  updated, as the hash chain requires. Counters are per node, so a host with
-  several nodes gets one row per node, and a node that stops loses its
-  current hour (metrics still have it).
+- Blocks and host country denials on routes without a session have no subject.
+  Each node counts them in memory per block or country and hour, and its hosted
+  service writes one `AccessEvaluated` row per block or country when the hour
+  closes, and flushes the open hour in `StopAsync`. A row is written once and
+  never updated, as the hash chain requires. Its chain fields: `AuthorityHash`
+  from `InteractiveSessionOptions.Authority`, a null account key and actor key,
+  `OccurredUtcTicks` the write instant (the hour bounds are in the detail), no
+  access-context row (`withClient: false`), and the partition from
+  `IAuditPartitionResolver` with a null subject key. The hashed detail holds
+  only the block id or the country value, the hour start and end, the hit count
+  and an overflow count. Client data never enters the hash, as
+  `AccessAuditContent` requires: the ten source partitions
+  (`GetClientIpPartition`) with the most hits and their counts go in a side
+  table, `authentication_audit_access_sources`, outside the hash, deleted after
+  30 days. The counter keeps at most 1,000 partitions per block or country and
+  hour; hits from further partitions only raise the overflow count. Counters are
+  per node, so a host with several nodes gets one row per node, and a node that
+  stops without `StopAsync` loses its open hour (metrics still have it).
 - Tenant-entry decisions are not written per request; a non-`Allow` outcome is
-  written once per session and tenant per hour, and counted in metrics always.
+  written once per session and tenant per hour, a throttle kept in memory on
+  each node, and counted in metrics always.
 - `Authentication.NetworkZoneChanged` and `Authentication.AccessRuleChanged`:
   actor, tenant or host, old and new values in full.
 - `Authentication.SourceBlockAdded`, `.Removed` and
@@ -1153,7 +1312,7 @@ Tasselli's own rules and products cannot forge them:
 | `tasselli.access.block.hit` (one signal per block per hour, on its first hit; `PlacementKey` `b:{id}`, no source partition) | Low |
 | `tasselli.access.block.standing` (daily count and list hash of standing blocks) | Low |
 | `tasselli.access.block.permanent` (weekly list of `Permanent` runtime blocks for review) | Low |
-| `tasselli.access.country.denied` (one signal per country and level per hour, on its first denial; `PlacementKey` `country:{code}:{host or tenant id}`, no source partition) | Low |
+| `tasselli.access.country.denied` (one signal per country and level per hour, on its first denial; `PlacementKey` `country:{code|unknown|unresolved}:{host or tenant id}`, no source partition) | Low |
 | `tasselli.access.gate.late` (gate ran after routing, authentication or a started response; once per process) | Medium |
 | `tasselli.access.gate.missing` (an evaluation point saw no gate feature; once per process) | High |
 
@@ -1225,9 +1384,14 @@ the host's predicates:
   `AuthorizeHostAdmin(http, ct)`; mapping fails at start when it is null.
   Tenant admin rights never reach host data.
 - `POST /access/zones/test?tenantId=` reports, for the tenant admin, the
-  matching zones and rules of that tenant only; host zones its rules
-  reference show as matched or not, by id. Without `tenantId` it needs
-  `AuthorizeHostAdmin` and reports host zones, host rules and blocks.
+  matching zones and rules of that tenant only, and the `TenantReferable`
+  host zones by id; no other host zone is evaluated. Without `tenantId` it
+  needs `AuthorizeHostAdmin` and reports host zones, host rules and blocks.
+  The route allows `ZoneTestLimit` (an `AttemptLimit`, 30 a minute by
+  default) per caller and tenant through `IAuthenticationAttemptLimiter`,
+  as `FactorRenameLimit` does, and answers 429
+  `Authentication.AttemptsExceeded` above it, so it cannot sweep the
+  address space; without a limiter it is not mapped.
 
 | Route | Body |
 | --- | --- |
@@ -1280,10 +1444,12 @@ the host, migrations generated by the host (Tasselli ships none):
   characters), version, updated at (UTC ticks). Unique (authority, tenant
   id, zone id).
 - `authentication_access_rules` (`AccessRuleConfiguration`): same keys plus
-  kind, rule JSON and version. With an `IAccessZoneSource`, the last
-  audited snapshot hash of each tenant is one row of kind `source-hash`. A
-  tenant's `acceptRelaxations` setting is one row of kind `settings` per
-  tenant (0.35.0).
+  kind, rule JSON and version. Unique (authority, tenant id, rule id); the
+  two kinds that are not rules use reserved rule ids that contain `:`,
+  which a rule id cannot, so they never collide with one. With an
+  `IAccessZoneSource`, the last audited snapshot hash of each tenant is the
+  row `:source-hash`. A tenant's `acceptRelaxations` setting is the row
+  `:settings` (0.35.0).
 - Runtime blocks use `authentication_network_zones` with kind `block` and the
   extra columns reason, author key, nullable expires at and permanent; expired
   rows are deleted 30 days after expiry (the audit keeps the history). Tenant
@@ -1293,6 +1459,9 @@ the host, migrations generated by the host (Tasselli ships none):
   0.35.0): as in
   [The remembered factor inside a zone](#the-remembered-factor-inside-a-zone);
   index (account key, expires at) and unique secret hash.
+- `authentication_audit_access_sources`
+  (`AuthenticationAuditAccessSourceConfiguration`): audit row id, source
+  partition, hit count; outside the hash, deleted 30 days after the hour.
 - `authentication_audit_access` (`AuthenticationAuditAccessConfiguration`):
   one detail row per access audit event, keyed by the audit row id, as
   `authentication_audit_action` is. With the access chain on, it must also
@@ -1302,7 +1471,11 @@ the host, migrations generated by the host (Tasselli ships none):
 Each configuration takes the optional schema, as the existing ones do.
 
 Host zones and rules stay in options. Tenant zones are cached per tenant with
-a 30-second refresh and an optimistic version; a read failure fails closed.
+a 30-second refresh and an optimistic version; a read failure of the
+Tasselli store fails closed at once, while a source keeps its last good
+snapshot for 5 minutes. The difference is intended: the store shares the
+identity database, whose outage already fails login, while a source is a
+product dependency with its own outages.
 With an `IAccessZoneSource` the store holds no tenant zones; the source's
 snapshots are cached and validated the same way (see [Zones](#zones)).
 Under a database per tenant (`Tasselli.Tenancy.EntityFrameworkCore`) the
@@ -1332,6 +1505,11 @@ the action confirmation sweep does.
   source; a tenant id containing `:` parsed at the last colon; `Methods`
   refused outside `Login`, a role rule never matching without a subject;
   NAT64 and 6to4 refused without `AllowPrivateRanges`.
+- Host zone privacy: a tenant rule naming an unknown and an unmarked host
+  zone getting the same error, the tenant test route reporting only
+  `TenantReferable` host zones and answering 429 above `ZoneTestLimit`.
+- Impersonation start as a `StepUp` point with `ActorRoles`, refused without
+  the gate feature.
 - Admin routes: a tenant admin of A refused on every route for B with the
   same 403 as an unknown tenant; mapping failing at start without
   `AuthorizeTenantAdmin` or `AuthorizeHostAdmin`; the test route scoped to
@@ -1348,19 +1526,31 @@ the action confirmation sweep does.
   email link (`InvalidProof`); the session `/login` route answering 403
   `AccessDenied`.
 - Tenant of a point: the overload's tenant and `RequireTasselliTenantMfaAsync`
-  applying that tenant's `StepUp` rules, the selected context used only
-  without them, membership checked before the store so a non-member gets
-  403 even while the store is down.
+  applying that tenant's `StepUp` rules, the latter redeeming a header proof on
+  an endpoint without the assurance conventions, two tenant delegates failing
+  startup, a null delegate result falling back to the context, the selected
+  context used only without them, membership checked before the store so a
+  non-member gets 403 even while the store is down.
 - Personal access tokens: an Unrestricted token refused with
   `Credentials.InvalidNetworkPolicy` for a subject a zone-based host Deny
-  rule covers, accepted with an `AllowList`, and unaffected for workload
-  owners.
+  rule covers; an `AllowList` accepted inside an admitted zone and refused
+  with `0.0.0.0/0`, `::/0` or any network outside it; a non-Guid subject
+  id or foreign authority refused; workload owners and hosts without a
+  covering rule unaffected; `CredentialService` built without the
+  evaluator skipping the check.
 - Remembered factor (0.35.0): issue conditions, every rejection reason, each
   epoch bump, zone edit, eviction at the cap, outside-zone use, session time
   equals the older instant, explicit `maximumAge` still asks, a factor rename
   keeping the grants, `lastUsedAt` unchanged by a remembered login; tenant
   opt-in: refused without `AllowTenantRelaxation`, a remembered session below
   MultiFactor in a tenant that did not opt in and accepted in one that did.
+- The refresh callback running after the principal read and before rotation:
+  a refused, unavailable or `MfaLoginRequired` refresh leaving no rotated
+  token, `MfaLoginRequired` revoking the family, `ClearContext` written with
+  the rotation; `/elevate` refusing before the proof is consumed; an access
+  `Deny` from `RequireTasselliTenantMfaAsync` answering 403, not 500; the
+  session `/login` answering `MfaSetupRequired` as 403; a continuation from
+  before the upgrade.
 - Refresh and step-up re-evaluation, a host Deny at refresh answering 401
   `Authentication.InvalidSession` with `SessionEndReasons.AccessPolicy`, a
   refresh answering 503 without revocation when the store is down or a country
@@ -1404,8 +1594,9 @@ the action confirmation sweep does.
   exception handler); `gate.missing` once per process; no feature check without
   `AddTasselliAccess`.
 - Countries: missing resolver fails startup; deny list lets unknown through,
-  allow list denies no country, a failed resolution denied at login and
-  answering 503 without revocation at refresh, the IPv6 cache keyed per
+  allow list denies no country, a failed resolution answering 503 at login,
+  on anonymous routes and at refresh without revocation, `/refresh` reading
+  only blocks before its body, the IPv6 cache keyed per
   `/64`, cache TTL, tenant lists absent at login, a country never lifting a
   factor, no reason before a session, `country.denied` with its
   `PlacementKey`.
@@ -1415,6 +1606,13 @@ the action confirmation sweep does.
   stricter outcome at verification than at issuance is enforced; a ticket
   minted before a zone change is consumed unchanged; `ZoneStepUpMaximumAge`
   never lengthens an action age or `TicketLifetime`.
+- Hourly refusal rows: the hash covering only block or country, hour bounds,
+  hit and overflow counts; partitions only in the side table and pruned; the
+  open hour flushed in `StopAsync`; sealing and verification of a row with a
+  null account key; `country:unknown` and `country:unresolved` keys.
+- Email link: a zone Deny writing no persistent failed-login state.
+- `SocketPeer`: startup failing when the `Network` options enable
+  forwarding, and a later forwarding feature logged and signalled once.
 - Audit detail: the access detail row enters the chain hash under tag `0x02` and
   the export only when present, an action-only row and an access-only row never
   hashing alike, older sealed hashes unchanged, startup failing without the
@@ -1476,7 +1674,8 @@ bounded and audited options; a network never replaces an enrolled factor with
 | Product zone source returns bad data | A tenant zone wider than the limits, or another tenant's zone | Every `IAccessZoneSource` snapshot is validated with the store's rules; the source returns bare ids and Tasselli adds the tenant prefix; an invalid one keeps the last good snapshot for 5 minutes and then fails that tenant closed, and a change is audited once and checked by `tasselli.access.zone.widened`. |
 | Audit or alert flood from a blocked source | Millions of audit rows or alerts from a credential-stuffing run, or one per rotated IPv6 address | Blocks and host country denials on routes without a session write one audit row per block or country and hour per node, with a capped partition counter, and one signal per block or country and hour with no source partition; metrics count every hit. |
 | Step-up rules of a tenant avoided | A user clears the selected context, or selects a lenient tenant, before a sensitive request | Endpoints that know their tenant pass it to `RequireTasselliAssurance` or call `RequireTasselliTenantMfaAsync`, which apply that tenant's `StepUp` rules whatever the context. The selected context is only a fallback for points with no explicit tenant, a limit stated in [Drawbacks](#drawbacks). |
-| Personal access token minted in the zone, used outside it | A user whom a host Deny rule keeps in the office takes an Unrestricted token home | Issuance refuses `CredentialNetworkMode.Unrestricted` for a subject a zone-based host Deny rule covers (`Credentials.InvalidNetworkPolicy`), so the token carries an `AllowList`, which `CredentialNetworkPolicy` enforces on every use. |
+| Personal access token minted in the zone, used outside it | A user whom a host Deny rule keeps in the office takes an Unrestricted token home | Issuance refuses `CredentialNetworkMode.Unrestricted`, and any `AllowList` network outside the zones the rule admits (`0.0.0.0/0` included), for a subject a zone-based host Deny rule covers (`Credentials.InvalidNetworkPolicy`), so the token's `AllowList`, which `CredentialNetworkPolicy` enforces on every use, stays inside the office networks. |
+| Tenant admin probing host zones | A tenant admin learns the host's office networks through rule validation or the test route | Host zones are invisible to tenants unless marked `TenantReferable`; an unknown and an unmarked id give the same error; the test route evaluates only the tenant's zones and marked host zones, under `ZoneTestLimit`. |
 | MCP endpoint used from outside the zone | Tools reached with a token the access policy never sees | MCP authorizes through the host's authentication and policy, and access rules do not run there; Tasselli API credentials keep their network policy and the token refusal above, and a host that admits other tokens applies its own network control. |
 | Country spoofing through a VPN or proxy | Country conditions bypassed trivially | Countries only deny, as a noise filter: a country never grants `Allow`, never skips a factor and never relaxes anything. |
 
@@ -1536,9 +1735,9 @@ bounded and audited options; a network never replaces an enrolled factor with
 - Only non-`Allow` and relaxed `Allow` decisions are audited; auditing every
   `Allow` would write a row per login and refresh with no security value,
   and metrics still count them.
-- The remembered factor lasts 7 days by default and 30 at most. Microsoft's
-  equivalent allows up to 365 days, which is too weak for a security-first
-  default.
+- The remembered factor lasts 7 days by default and 30 at most. Comparable
+  hosted identity services allow up to 365 days, which is too weak for a
+  security-first default.
 - Zone widths stay at IPv4 `/16` and IPv6 `/48` at least, because a wider
   zone mostly covers networks the administrator does not control; the two
   host-only escapes keep the unusual case possible and visible.
