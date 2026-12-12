@@ -379,8 +379,9 @@ Settled when the design was mapped onto the code:
 - Audit rows of refusals without a subject hash only the block or country,
   the hour, the hit count and the overflow; source partitions are in an
   unhashed side table, written only with IP capture on.
-- Where a session exists, roles come from the session principal; the facts
-  source only where none exists.
+- Where a session exists, subject roles come from the session principal;
+  the facts source only where none exists. Tenant roles come from
+  `GetTenantAsync`.
 - `AddTasselliAccess` replaces the `CredentialService` registration with a
   factory, so the token check cannot be skipped by constructor choice.
 - Tenant country lists have their own route and reserved row; a dangling
@@ -453,7 +454,8 @@ options above hold `HttpContext` delegates and `BffClientIpOptions`. So:
   `IAuthenticationFactsSource`. Its operation is
   `ImmutableArray<NetworkZone>? CoveringZones(ImmutableArray<string> roles)`:
   null when no host rule covers those roles, otherwise the host zones that
-  every covering rule admits (see the token bullet in
+  every covering rule admits; and `bool AnyCoverage`, true when at least
+  one host rule could cover some owner (see the token bullet in
   [Composition with existing policy](#composition-with-existing-policy)).
   `AddTasselliCredentials` registers `CredentialService` with
   `AddScoped<CredentialService>()` (`CredentialService.cs`, line 456), and
@@ -983,8 +985,8 @@ requirement is the stricter of `AuthorizeAsync` and the access decision:
     characters; the check needs `AuthenticationSubject(Authority, Guid)`. An
     owner whose authority is not `InteractiveSessionOptions.Authority`,
     whose `SubjectId` is not a Guid, or whose principal facts are null is
-    refused the same way, fail closed, but only while some host rule could
-    cover anyone; without such a rule the check is skipped.
+    refused the same way, fail closed, but only while
+    `IAccessCoverage.AnyCoverage` is true; otherwise the check is skipped.
   The check runs after `ValidateRequest` and before
   `ICredentialAuthority.AuthorizeCreationAsync`, and throws the existing
   `CredentialException("Credentials.InvalidNetworkPolicy")`; the product
@@ -1275,15 +1277,19 @@ the staff actor and its roles (`ActorRoles`). Tenant roles for the selected
 context come from `GetTenantAsync` after the `CanSelectContextAsync`
 membership check. Every refresh outcome is decided there, before anything
 rotates: `Continue`, `ClearContext`, `Revoke`, `RequireMultiFactor` and
-`Unavailable`. `ClearContext` does not rely on the store:
-`SessionRefresh` is a public record that a third-party store may not
-extend, so after the rotation, when `grant.Session.ContextId` is still set,
-the service calls its existing `ClearContextAsync`, as it already guards
-`AbsoluteLimit` against a store that ignores it (lines 452-456).
+`Unavailable`. The public `SessionRefresh` record gains no `ClearContext`
+member: on `ClearContext` the service always clears after the rotation,
+through its existing `ClearContextAsync`, as it already guards
+`AbsoluteLimit` after the store call (lines 453-457). `ClearContextAsync`
+returns a bare `Task`, so the service then returns the grant with
+`Session = grant.Session with { ContextId = null }`, as
+`SessionAssertionIssuer.CurrentAsync` does when it clears a context; the
+`/refresh` route therefore issues no context assertion for the cleared
+tenant.
 
 `/elevate` uses the same kind of callback in `ElevateAsync`, after its
 `PrincipalAsync` and before `ElevateSessionAsync` consumes the proof. The
-`ElevationLifetime` null check (lines 544-549) runs before the callback, so
+`ElevationLifetime` null check (lines 543-548) runs before the callback, so
 a host with elevation off answers 403 `Authentication.ElevationUnavailable`
 to everyone, Deny or not, which reveals nothing. At refresh:
 
@@ -1330,7 +1336,10 @@ through a new partial of `EfStrongAuthenticationStore<TContext>` that reuses
 `AddAuditAsync`, as `authentication_audit_action` is. Its event kind is
 one of `evaluated`, `refused-hour` (the hourly row of refusals without a
 subject), `zone-changed`, `rule-changed`, `block-added`, `block-removed`
-and `standing-snapshot`. Its columns: audit row id (key), event kind,
+and `standing-snapshot`, and in 0.35.0 `remembered-issued`,
+`remembered-used`, `remembered-rejected` and `remembered-revoked`: the
+remembered-factor events write a detail row too, with the zone id and, for
+a rejection, the reason. Its columns: audit row id (key), event kind,
 access point, outcome, reason, rule id, zone id,
 tenant id, block id, country value, hour start and end (UTC ticks), hit
 count, overflow count, and a change JSON for the change events (old and new
@@ -1611,8 +1620,9 @@ the action confirmation sweep does.
   holding the coverage whether or not decoys are registered, and the start
   check failing when a host registration drops it.
 - Refresh in impersonation: the callback running after `ReauthorizeAsync`
-  with the staff's roles; `ClearContextAsync` called after the rotation
-  when a store ignored `ClearContext`.
+  with the staff's roles; on `ClearContext`, `ClearContextAsync` always
+  called after the rotation, the returned session's `ContextId` null, and
+  no context assertion issued on that refresh.
 - Zone source hash: two nodes seeing a tenant first, one insert and one
   audit row; a later change audited once under the version guard.
 - Tenant countries: `/access/countries` round trip, reserved rows absent
@@ -1661,13 +1671,13 @@ the action confirmation sweep does.
   keeping the grants, `lastUsedAt` unchanged by a remembered login; tenant
   opt-in: refused without `AllowTenantRelaxation`, a remembered session below
   MultiFactor in a tenant that did not opt in and accepted in one that did.
-- The refresh callback running after the principal read and before rotation:
-  a refused, unavailable or `MfaLoginRequired` refresh leaving no rotated
-  token, `MfaLoginRequired` revoking the family, `ClearContext` written with
-  the rotation; `/elevate` refusing before the proof is consumed; an access
-  `Deny` from `RequireTasselliTenantMfaAsync` answering 403, not 500; the
-  session `/login` answering `MfaSetupRequired` as 403; a continuation from
-  before the upgrade.
+- The refresh callback running after the principal read and before rotation: a
+  refused, unavailable or `MfaLoginRequired` refresh leaving no rotated token,
+  `MfaLoginRequired` revoking the family, `ClearContext` applied after the
+  rotation with `SessionRefresh` unchanged; `/elevate` refusing before the proof
+  is consumed; an access `Deny` from `RequireTasselliTenantMfaAsync` answering
+  403, not 500; the session `/login` answering `MfaSetupRequired` as 403; a
+  continuation from before the upgrade.
 - Refresh and step-up re-evaluation, a host Deny at refresh answering 401
   `Authentication.InvalidSession` with `SessionEndReasons.AccessPolicy`, a
   refresh answering 503 without revocation when the store is down or a country
