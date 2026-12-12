@@ -545,6 +545,29 @@ public sealed partial class SessionHttpTests
             challengeId = challenge.GetProperty("challengeId").GetString(),
             phrase = "Billing API",
         };
+        // An empty challenge id, or a body over 2 KB, is invalid input.
+        foreach (
+            object invalid in new object[]
+            {
+                new { challengeId = "", phrase = "Billing API" },
+                new
+                {
+                    challengeId = challenge
+                        .GetProperty("challengeId")
+                        .GetString(),
+                    phrase = new string('a', 2100),
+                },
+            }
+        )
+        {
+            Assert.Equal(
+                "Authentication.InvalidInput",
+                await EnvelopeAsync(
+                    await caller.SendAsync(Verify, invalid),
+                    HttpStatusCode.BadRequest
+                )
+            );
+        }
         Assert.Equal(
             "Authentication.StepUpRequired",
             await EnvelopeAsync(
@@ -583,6 +606,20 @@ public sealed partial class SessionHttpTests
             .GetProperty("ticket")
             .GetString()!;
         Assert.Equal(66, ticket.Length);
+        await using (
+            ActionConfirmationContext context = ActionStore(host)
+                .CreateDbContext()
+        )
+        {
+            Assert.Equal(
+                ["totp"],
+                await context
+                    .Set<ActionConfirmationRecord>()
+                    .Where(row => row.Method != "")
+                    .Select(row => row.Method)
+                    .ToListAsync()
+            );
+        }
         // Verified once: the challenge is no longer open.
         Assert.Equal(
             "Authentication.ActionChallengeExpired",
@@ -1354,42 +1391,84 @@ public sealed partial class SessionHttpTests
     {
         await using var host = new HttpFixture();
         var projects = new Projects();
+        // The host asks no more than Primary, so the Primary action is met
+        // by the sign-in's level and only its age falls short.
+        var authority = new StepUpAuthority(host.State.Base.Authority)
+        {
+            Level = AuthenticationAssurance.Primary,
+        };
         await StartProjectsAsync(
             host,
             projects,
+            more: services =>
+                services.AddSingleton<IStrongAuthenticationAuthority>(
+                    authority
+                ),
             identity: options =>
                 options.ElevationLifetime = TimeSpan.FromMinutes(5),
             map: app =>
-                app.MapPost(
-                        "/elevated/{id:guid}",
-                        async (Guid id, HttpContext http) =>
-                        {
-                            await http.ConsumeTasselliActionTicketAsync();
-                            projects.Effect();
-                            return Results.Ok();
-                        }
-                    )
-                    .RequireTasselliActionConfirmation(
-                        "project.elevated",
-                        action =>
-                        {
-                            Acknowledge(action, projects);
-                            action.Assurance = new(
-                                AuthenticationAssurance.MultiFactor,
-                                TimeSpan.FromMinutes(5)
-                            );
-                            action.AllowElevation = true;
-                        }
-                    )
+            {
+                foreach (
+                    (string name, AuthenticationAssurance level) in new[]
+                    {
+                        ("elevated", AuthenticationAssurance.MultiFactor),
+                        ("elevated-primary", AuthenticationAssurance.Primary),
+                    }
+                )
+                {
+                    app.MapPost(
+                            "/" + name + "/{id:guid}",
+                            async (Guid id, HttpContext http) =>
+                            {
+                                await http.ConsumeTasselliActionTicketAsync();
+                                projects.Effect();
+                                return Results.Ok();
+                            }
+                        )
+                        .RequireTasselliActionConfirmation(
+                            "project." + name,
+                            action =>
+                            {
+                                Acknowledge(action, projects);
+                                action.Assurance = new(
+                                    level,
+                                    TimeSpan.FromMinutes(5)
+                                );
+                                action.AllowElevation = true;
+                            }
+                        );
+                }
+            }
         );
         Guid id = projects.Add("Billing API");
         Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
         string secret = await EnrollTotpAsync(caller, host);
-        host.State.Base.Clock.Advance();
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(2));
         await ElevateAsync(caller, await TotpStepUpAsync(caller, host, secret));
         host.State.Base.Clock.Advance(TimeSpan.FromMinutes(4));
         // A refresh keeps the authentication instant and the window.
         await caller.RefreshAsync();
+
+        // The sign-in is six minutes old and the step-up four: the ticket
+        // records the step-up, both where the session's level falls short
+        // and where only its age does.
+        foreach (string name in new[] { "elevated", "elevated-primary" })
+        {
+            string usable = await TicketAsync(
+                caller,
+                await ChallengeAsync(
+                    await caller.SendAsync("/" + name + "/" + id, new { })
+                ),
+                null
+            );
+            using HttpResponseMessage done = await caller.SendAsync(
+                "/" + name + "/" + id,
+                new { },
+                (TicketHeader, usable)
+            );
+            Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+        }
+        projects.InTransaction.Clear();
 
         // The window still meets five minutes at verification; 90 seconds
         // later the step-up is five and a half minutes old, though the
@@ -1417,7 +1496,7 @@ public sealed partial class SessionHttpTests
                 .GetString()
         );
         Assert.DoesNotContain(true, projects.InTransaction);
-        Assert.Equal(0, projects.Effects);
+        Assert.Equal(2, projects.Effects);
     }
 
     [Fact]

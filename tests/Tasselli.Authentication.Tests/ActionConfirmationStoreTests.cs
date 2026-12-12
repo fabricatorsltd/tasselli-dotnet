@@ -237,6 +237,7 @@ public sealed class ActionConfirmationStoreTests
         Assert.True(folded.PhraseMatches("Billing API"));
         Assert.False(folded.PhraseMatches("Billing"));
         Assert.False(folded.PhraseMatches(null));
+        Assert.False(folded.PhraseMatches("Billing API\uD800"));
         ActionChallenge exact = await f.ChallengeAsync(
             f.Ask() with
             {
