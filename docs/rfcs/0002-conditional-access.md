@@ -1,10 +1,10 @@
 # RFC 0002: Conditional access with network zones
 
-- Status: Proposed
+- Status: Accepted
 - Target version: 0.34.0
 - Created: 2026-12-04
 - Discussion: None (moved from docs/engineering)
-- Tracking issue: None
+- Tracking issue: [#3](https://github.com/fabricatorsltd/tasselli-dotnet/issues/3)
 - Supersedes: None
 - Superseded by: None
 
