@@ -195,6 +195,33 @@ allow-list, see below).
 - No server-issued device token exists; `SessionLoginInformation` device
   labels are client-reported and untrusted.
 
+### Decisions
+
+Settled during review, so no longer open:
+
+- Tenant zones live in a Tasselli store, so validation and audit are the
+  same for every host; `IAccessZoneSource` lets a product that already owns
+  the data supply it instead (see [Zones](#zones)).
+- A host relaxation never applies in a tenant that did not opt in; tenant
+  rules only add friction to host relaxations (see
+  [The remembered factor inside a zone](#the-remembered-factor-inside-a-zone)).
+- Audit records non-`Allow` decisions and `Allow` decisions that used a
+  relaxation; metrics count every decision.
+- Refresh re-evaluation is on by default.
+- Zone prefixes stay at least IPv4 `/16` and IPv6 `/48`; `AllowWideZones`
+  and `AllowPrivateRanges` are the host-only escapes.
+- A remembered factor lasts 7 days by default and 30 days at most.
+- Relaxations ship in 0.35.0, not 0.34.0.
+- A Deny before a session is the generic `Authentication.AccessDenied` or
+  the route's wrong-credential answer; `access.reason` in `/state` is set
+  only for a session refused at tenant entry.
+- A block raises a detection signal only on its first hit in an hour; the
+  hourly `tasselli.access.block.hit` signal carries the count.
+- A tenant may set `AllowOnlyCountries`, audited and visible in the
+  tenant's own admin view.
+- Standing blocks have no hard cap; startup warns above 100,000 entries and
+  reports the build time.
+
 ### Model and public API
 
 #### Address source
@@ -212,7 +239,7 @@ public sealed class TasselliAccessOptions
     public ImmutableArray<NetworkZone> HostZones { get; set; } = []; // host-global
     public ImmutableArray<AccessRule> HostRules { get; set; } = [];
     public bool AllowTenantZones { get; set; }                      // off
-    public bool AllowTenantRelaxation { get; set; }                 // off
+    public bool AllowTenantRelaxation { get; set; }                 // off: no tenant can opt in
     public bool ReevaluateOnRefresh { get; set; } = true;
     public RememberedFactorOptions? RememberedFactor { get; set; }  // null: off
     public TimeSpan? ZoneStepUpMaximumAge { get; set; }             // null: off
@@ -306,8 +333,37 @@ parsed with the `CredentialNetworks` rules plus: no `/0`; IPv4 prefix at
 least `/16` and IPv6 at least `/48`, down to `/8` and `/32` only with
 `AllowWideZones` (host option, never settable by a tenant); RFC 1918,
 `100.64.0.0/10`, loopback, link-local and `fc00::/7` only with
-`AllowPrivateRanges`; no overlap with `InfrastructureNetworks`. At most 32 host zones and 16 zones per
-tenant. Matching is pure in-memory prefix comparison over a snapshot.
+`AllowPrivateRanges`; no overlap with `InfrastructureNetworks`. At most 32
+host zones and 16 zones per tenant. Matching is pure in-memory prefix
+comparison over a snapshot.
+
+Tenant zones live in the Tasselli zone store by default, written through
+the admin routes (see [HTTP and wire changes](#http-and-wire-changes)), so
+every host gets the same validation and audit. A product that already owns
+its tenants' network data registers a source instead:
+
+```csharp
+public sealed record TenantNetworkZone(NetworkZone Zone, bool Deny);
+
+public interface IAccessZoneSource   // optional; replaces the store for tenant zones
+{
+    // Null: unavailable (fails closed). Empty: the tenant has no zones.
+    ValueTask<ImmutableArray<TenantNetworkZone>?> GetZonesAsync(
+        string tenantId, CancellationToken ct);
+}
+```
+
+With a source, the tenant zone routes are not mapped; tenant rules and
+tenant country lists stay in the Tasselli store. Tasselli reads the source
+through the same per-tenant cache as the store (30-second refresh) and
+validates every snapshot with the rules above, the tenant namespace
+included. A snapshot with one invalid zone, a null answer, an exception or
+a timeout fails that tenant closed with 503
+`Authentication.AccessPolicyUnavailable`, as an unreadable store does, and
+logs the reason. A snapshot whose content differs from the previous one
+writes `Authentication.NetworkZoneChanged` with author `source` and the old
+and new values, and the `tasselli.access.zone.widened` rule applies to it,
+so a change made outside Tasselli is still audited and detected.
 
 #### Rules and outcomes
 
@@ -399,10 +455,12 @@ and before the session is created. The final requirement is the stricter of
 - Tenant entry: evaluated inside `RequireTasselliTenantMfaAsync` and at
   session context selection, with the tenant's rules and tenant roles; a
   `RequireMultiFactor` on a Primary session answers the existing
-  `Authentication.MfaLoginRequired` (401) with reason `OutsideZone`. A
-  session admitted by a remembered factor counts as below MultiFactor for
-  `RequireTasselliTenantMfaAsync` unless `AllowTenantRelaxation` is on, so a
-  tenant that did not opt in never accepts a remembered login as MFA.
+  `Authentication.MfaLoginRequired` (401), with no reason in the body; the
+  client reads it from `access.reason` in `/state`. A session admitted by a remembered factor counts as below MultiFactor for
+  `RequireTasselliTenantMfaAsync` in every tenant that has not opted in to
+  relaxations (see
+  [The remembered factor inside a zone](#the-remembered-factor-inside-a-zone)),
+  so a tenant that did not opt in never accepts a remembered login as MFA.
 - OIDC login: the zone is evaluated on the callback request (the user's
   browser through the BFF), never on the provider's address. Provider `amr`
   still does not count as local MFA. OIDC reauthentication is a Primary
@@ -463,10 +521,12 @@ and `InfrastructureNetworks`); one invalid entry fails startup. Startup merges
 them per address family into sorted, coalesced ranges searched by binary
 search: building is O(n log n) once (about 20 ms for 10,000 entries), lookup is
 O(log n) per request, memory about 32 bytes per IPv6 range. Overlap checks run
-over the merged ranges. At startup and every 24 hours an
-`Authentication.StandingBlocksSnapshot` audit and a
-`tasselli.access.block.standing` signal record the count and the SHA-256 of
-the canonical sorted list, so a silent change shows up.
+over the merged ranges. There is no hard cap on the count: startup logs the
+entry count and the build time, and logs a warning above 100,000 entries. At
+startup and every 24 hours an `Authentication.StandingBlocksSnapshot` audit
+and a `tasselli.access.block.standing` signal record the count, the build
+time and the SHA-256 of the canonical sorted list, so a silent change shows
+up.
 
 #### Tenant deny zones (0.34)
 
@@ -501,6 +561,13 @@ tenant entry and step-up. Tenant lists apply only at tenant entry, step-up and
 refresh in that tenant. A country match only ever produces `Deny`, answered by
 the Deny response rule; it never grants `Allow`, never skips a factor and never
 enables a relaxation.
+
+A tenant may set `AllowOnlyCountries`. It shuts out the tenant's travelling
+users and anyone whose address does not resolve, but only inside that
+tenant, so it is allowed: every change is audited as
+`Authentication.AccessRuleChanged` with the old and new lists, and the
+active lists are shown in the tenant's own admin view
+(`GET /access/rules?tenantId=`).
 
 Deny response rule (the only statement of it): there is no distinct deny
 code. At login, a subject with a factor gets Deny after the factor step as the
@@ -577,7 +644,19 @@ with an explicit `maximumAge`, factor management and the 0.32 raise still ask
 for a live factor. Remembrance never satisfies a step-up proof.
 
 `ExpiresAt` is `FactorVerifiedAt + Lifetime`, not sliding; use does not
-extend it.
+extend it. `Lifetime` defaults to 7 days and is at most 30.
+
+Tenants. A host relaxation never applies in a tenant that did not opt in.
+`AllowTenantRelaxation` (host option, off) only allows tenants to opt in;
+each tenant then opts in through its own setting,
+`PUT /access/tenant-settings?tenantId=` with `{ acceptRelaxations: true }`,
+audited as `Authentication.AccessRuleChanged` and raising
+`tasselli.access.zone.widened`. In a tenant that has not opted in, a session
+admitted by a remembered factor counts as below MultiFactor for that
+tenant's MFA, and `ZoneStepUpMaximumAge` does not apply to a step-up in that
+tenant. A tenant that opted in still only adds friction: its rules fold with
+the host rules, and any non-`Allow` outcome voids the relaxation. No tenant
+setting or rule can create a relaxation or name a zone for one.
 
 Revocation: any `SecurityVersion` or `CredentialVersion` bump (password
 change or reset, factor enroll or remove, factor reset by staff, revoke-all)
@@ -599,17 +678,16 @@ outside the zone where the proof was minted.
 
 ### Session behavior when the address changes
 
-Options: per request, at refresh, or at step-up and tenant entry only.
-
-Recommendation: no per-request address check (it would break mobile and
-roaming users and add a store read to every request). Re-evaluate on refresh
-(`ReevaluateOnRefresh`, default true) and at every step-up and tenant entry.
-At refresh: a host `Deny` revokes the session family with
+There is no per-request address check. The policy is re-evaluated on
+refresh (`ReevaluateOnRefresh`, on by default) and at every step-up and
+tenant entry. Refresh re-evaluation is the only check that bounds a stolen
+remembered or Deny-covered session outside the zone, so turning it off is
+a host choice that the guide marks as weaker. At refresh: a host `Deny` revokes the session family with
 `Authentication.SessionRevoked` reason `AccessPolicy`; a tenant `Deny` drops
 that tenant from the session's selected context (see
 [Tenant deny zones (0.34)](#tenant-deny-zones-034)); `RequireMultiFactor`
 on a session admitted by `RememberedFactor` or below MultiFactor ends the
-refresh with 401 `Authentication.MfaLoginRequired` reason `OutsideZone`;
+refresh with 401 `Authentication.MfaLoginRequired`, with no reason;
 `Allow` changes nothing. The access token lifetime therefore bounds how long a
 stolen cookie works outside the zone only in two cases: a rule that answers
 Deny at refresh, and a session admitted by a remembered factor (marked so the
@@ -624,6 +702,7 @@ when enabled):
 
 - `Authentication.AccessEvaluated`: every login, refresh and step-up decision
   whose outcome is not `Allow`, plus every `Allow` that used a relaxation.
+  A plain `Allow` is never audited; metrics count every decision.
   Detail: outcome, rule id, zone id or `unknown`, reason, access point.
 - Tenant-entry decisions are not written per request; a non-`Allow` outcome is
   written once per session and tenant per hour, and counted in metrics always.
@@ -642,7 +721,7 @@ Tasselli's own rules and products cannot forge them:
 | `tasselli.access.address.unknown` (share of null addresses above 5% over 10 minutes) | High |
 | `tasselli.access.address.dominant` (one address carries more than 50% of distinct subjects over 10 minutes, with at least 20 subjects: a proxy collapsing every client into its own address) | High |
 | `tasselli.access.remembered.outside` (a grant presented outside its zone) | Medium |
-| `tasselli.access.block.hit` (one signal per block per hour, carrying the hit count) | Low |
+| `tasselli.access.block.hit` (written on the first hit of a block in each hour, the only alert a block raises; it carries the block's hit count of the hour before) | Low |
 | `tasselli.access.block.standing` (daily count and list hash of standing blocks) | Low |
 | `tasselli.access.block.permanent` (weekly list of `Permanent` runtime blocks for review) | Low |
 | `tasselli.access.country.denied` (one signal per country and level per hour, carrying the count) | Low |
@@ -670,15 +749,20 @@ registered:
 }
 ```
 
-`zone` is null outside every zone; `reason` is `none`, `outsideZone`,
-`unknownAddress`, `rule`, `block` or `country`; before a session exists
-every reason stays `policy`. No zone network is ever on the wire.
+`zone` is null outside every zone. No zone network is ever on the wire.
+`reason` is null unless the session is refused at tenant entry; then it is
+`outsideZone`, `unknownAddress`, `rule`, `block` or `country`. That is the
+only place a reason reaches a client: every refusal answer, before or after
+a session exists, carries its code and no reason.
 
-The second-factor login answer gains `reason`, whose only value before a
-session exists is `policy` (never `outsideZone`, which would tell an
-unauthenticated caller where the zones are), and, when the client may ask for
-it, `rememberFactorOffered: true`. No zone name before the session exists. Second-factor completion accepts
-`rememberFactor: boolean`.
+Before a session exists a Deny is the generic `Authentication.AccessDenied`
+or the route's wrong-credential answer (see the Deny response rule in
+[Country conditions, deny only (0.34)](#country-conditions-deny-only-034)).
+The second-factor login answer gains `reason`, whose only value is `policy`
+(never `outsideZone`, which would tell an unauthenticated caller where the
+zones are), and, when the client may ask for it,
+`rememberFactorOffered: true`. No zone name before the session exists.
+Second-factor completion accepts `rememberFactor: boolean`.
 
 Admin routes, all `RequireTasselliAssurance(MultiFactor, 5 minutes)` and a
 product permission the host names (Tasselli does not decide who is a tenant
@@ -689,7 +773,9 @@ admin):
 | `GET /access/zones?tenantId=` | list |
 | `PUT /access/zones/{id}?tenantId=` | `{ displayName, networks }` |
 | `DELETE /access/zones/{id}?tenantId=` | |
+| `GET /access/rules?tenantId=` | list, with the tenant's country lists |
 | `GET`, `PUT`, `DELETE /access/rules/{id}?tenantId=` | `AccessRule` JSON |
+| `GET`, `PUT /access/tenant-settings?tenantId=` | `{ acceptRelaxations }`; only with `AllowTenantRelaxation` |
 | `POST /access/zones/test` | `{ address }`: which zones and rules match, for the admin's own check |
 | `DELETE /remembered-factors` | the user's own grants |
 | `GET /access/blocks`, `PUT`, `DELETE /access/blocks/{id}` | `{ networks, reason, expiresAt }` or `{ networks, reason, permanent: true }`; host only, with a host permission distinct from tenant admin |
@@ -699,10 +785,9 @@ not editable over HTTP; runtime blocks are the one host-scoped write. A tenant
 deny zone is `PUT /access/zones/{id}?tenantId=` with `kind: "deny"`; tenant
 country lists go through `/access/rules`. Block writes audit
 `Authentication.SourceBlockAdded` and `.Removed` with author, reason, networks
-and expiry; before a session exists a blocked caller sees reason `policy` only. Tenant routes
-exist only with `AllowTenantZones`. No tenant rule can unlock a relaxation;
-`AllowTenantRelaxation` only lets tenant MFA accept a session admitted by a
-remembered factor.
+and expiry; a blocked caller sees no reason. Tenant routes exist only with
+`AllowTenantZones`. No tenant rule can unlock a relaxation; a tenant's
+`acceptRelaxations` only lets host relaxations apply in that tenant.
 
 Kit (sketch): `parseState` gains an optional `access` member validated with the
 same helpers (`text(displayName, 80)`, `name(reason)`); absent stays absent.
@@ -729,7 +814,9 @@ the host, migrations generated by the host (Tasselli ships none):
   so the unique index needs no filter), zone id, display name, networks as a
   JSON text column (at most 64 x 64 characters), version, updated at (UTC
   ticks). Unique (authority, tenant id, zone id).
-- `authentication_access_rule`: same keys plus rule JSON and version.
+- `authentication_access_rule`: same keys plus rule JSON and version. A
+  tenant's `acceptRelaxations` setting is one row of kind `settings` per
+  tenant (0.35.0).
 - Runtime blocks use `authentication_network_zone` with kind `block` and the
   extra columns reason, author key, nullable expires at and permanent; expired
   rows are deleted 30 days after expiry (the audit keeps the history). Tenant
@@ -741,6 +828,8 @@ the host, migrations generated by the host (Tasselli ships none):
 
 Host zones and rules stay in options. Tenant zones are cached per tenant with
 a 30-second refresh and an optimistic version; a read failure fails closed.
+With an `IAccessZoneSource` the store holds no tenant zones; the source's
+snapshots are cached and validated the same way (see [Zones](#zones)).
 Under a database per tenant (`Tasselli.Tenancy.EntityFrameworkCore`) the
 tables live with the identity tables in the host database, not the tenant one,
 because login and refresh run before a tenant is routed. Subject erasure and
@@ -826,8 +915,8 @@ bounded and audited options; a network never replaces an enrolled factor with
 | Misconfigured proxy or Kit on Node without `ADDRESS_HEADER` | Every user shares the proxy's private address; a zone containing it admits everyone | Private, loopback, link-local, ULA and CGNAT ranges are refused in zones unless `AllowPrivateRanges` is set. Declared infrastructure networks never match a zone. Start check fails when the address source is undeclared. A public proxy that collapses every client into one address is caught by `tasselli.access.address.dominant`. |
 | Shared NAT or VPN egress | Zone covers a coffee shop or a commercial VPN | Zones are an administrator assertion; validation caps width (IPv4 at least `/16`, IPv6 at least `/48`; wider only with `AllowWideZones`). Relaxations stay bounded and keep MFA enrolled. |
 | Compromised in-office device | Attacker inside the zone | Zones never lower below Primary plus an enrolled factor. Remembered factor is per device token, revocable, capped in days. Step-up for sensitive endpoints still needs a live factor. |
-| Session cookie stolen, replayed from outside | Session used outside the zone | Optional refresh re-evaluation (see [Session behavior when the address changes](#session-behavior-when-the-address-changes)) and tenant-entry evaluation; zone-bound relaxations are lost outside the zone. |
-| Zone list tampering by a tenant admin | Admin widens a zone to `0.0.0.0/1` | Tenant zones and rules only add friction; no tenant rule can unlock a relaxation, and `AllowTenantRelaxation` only lets tenant MFA accept a remembered login. Zone writes need fresh MultiFactor step-up, are audited with old and new values, and raise a detection signal. |
+| Session cookie stolen, replayed from outside | Session used outside the zone | Refresh re-evaluation, on by default (see [Session behavior when the address changes](#session-behavior-when-the-address-changes)) and tenant-entry evaluation; zone-bound relaxations are lost outside the zone. |
+| Zone list tampering by a tenant admin | Admin widens a zone to `0.0.0.0/1` | Tenant zones and rules only add friction; no tenant rule can unlock a relaxation, and a host relaxation applies in a tenant only after that tenant opts in, which `AllowTenantRelaxation` must allow. Zone writes need fresh MultiFactor step-up, are audited with old and new values, and raise a detection signal. |
 | IPv6 privacy addresses | Office user misses the zone every day | Zones match prefixes, recommended `/48` or `/56`; evaluation never uses a single `/128` unless written. |
 | BFF to backend hop | BFF secret leak lets anyone assert any address | BFF secret is already 32 to 4096 characters and stripped. With `AddressSource = BffAuthenticated` and any zone, `TasselliAccessOptions.BffPeers` is required (start fails without it) and a forwarded address counts only when the TCP peer that carried it is in `BffPeers`, so a leaked secret alone asserts nothing. |
 | Password oracle | A zone Deny after password reveals the password was right | The single Deny response rule in [Country conditions, deny only (0.34)](#country-conditions-deny-only-034); decoys take the same path. |
@@ -866,9 +955,34 @@ bounded and audited options; a network never replaces an enrolled factor with
   an acknowledgement, and ship one release after the strictening half (see
   [Delivery plan](#delivery-plan)).
 - Re-evaluation happens at refresh, step-up and tenant entry, not per
-  request; [Session behavior when the address changes](#session-behavior-when-the-address-changes)
-  compares the options.
-- Countries only deny, because a VPN or proxy defeats them trivially.
+  request: a per-request check would break mobile and roaming users and add
+  a store read to every request. Refresh re-evaluation is on by default
+  because it is the only check that bounds a stolen remembered or
+  Deny-covered session outside the zone (see
+  [Session behavior when the address changes](#session-behavior-when-the-address-changes)).
+- Countries only deny, because a VPN or proxy defeats them trivially. A
+  tenant may still set `AllowOnlyCountries`: it only adds friction inside
+  that tenant, and the change is audited and visible to its admins.
+- Tenant zones live in a Tasselli store, not in product data like tenant
+  facts, because validation and audit must be the same for every host;
+  `IAccessZoneSource` covers products that already own the data, under the
+  same validation.
+- A host relaxation needs the tenant's own opt-in: a tenant that requires
+  MFA must not silently accept a login that skipped the factor.
+- Only non-`Allow` and relaxed `Allow` decisions are audited; auditing every
+  `Allow` would write a row per login and refresh with no security value,
+  and metrics still count them.
+- The remembered factor lasts 7 days by default and 30 at most. Microsoft's
+  equivalent allows up to 365 days, which is too weak for a security-first
+  default.
+- Zone widths stay at IPv4 `/16` and IPv6 `/48` at least, because a wider
+  zone mostly covers networks the administrator does not control; the two
+  host-only escapes keep the unusual case possible and visible.
+- A block alerts once per hour, not per hit: a blocked source is already
+  handled, and per-hit alerts would let it flood the alert sinks.
+- Standing blocks have no hard cap, because published lists of tens of
+  thousands of CIDRs are normal; the startup warning and the reported build
+  time make a list that has grown by mistake visible.
 - The Kit warns instead of refusing on Node without `ADDRESS_HEADER`; the
   reasons are in [HTTP and wire changes](#http-and-wire-changes).
 - API credentials keep `CredentialNetworkPolicy`, so there is one source of
@@ -923,35 +1037,7 @@ Tasselli's own check is the last line.
 
 ## Unresolved questions
 
-1. Tenant zones in a Tasselli store or a product source like tenant facts?
-   Recommended: Tasselli store, since validation and audit must be uniform;
-   offer an `IAccessZoneSource` seam for products that already own the data.
-2. Should a host rule be able to relax (allow remembrance) in a tenant that
-   did not opt in? Recommended: no; tenant rules may only add friction to host
-   relaxations.
-3. Audit every `Allow` decision too? Recommended: no; audit non-`Allow` and
-   relaxed `Allow`, count everything in metrics.
-4. Refresh re-evaluation on by default? Recommended: yes, it is the only check
-   that bounds a stolen remembered or Deny-covered session outside the zone.
-5. Minimum prefix widths (`/16`, `/48`)? Recommended: keep them, with
-   `AllowWideZones` and `AllowPrivateRanges` as host-only escapes.
-6. Remembered-factor default and maximum lifetime (7 and 30 days)?
-   Recommended: keep 7 and 30; Microsoft's equivalent allows up to 365, which
-   is too weak for a security-first default.
-7. Ship relaxations in 0.34 behind the acknowledgement option instead of
-   0.35? Recommended: 0.35, after the strictening half has run in production.
-8. Deny answer: generic `Authentication.AccessDenied` or a distinct
-   authenticated reason after the factor? Recommended: generic before a
-   session, `access.reason` in `/state` only for sessions refused at tenant
-   entry.
-9. Should a block hit raise a detection alert? Recommended: only the first hit
-   per block per hour; the hourly `block.hit` signal carries the count.
-10. Should a tenant be allowed an `AllowOnlyCountries` list, given it shuts out
-    its travelling users and anyone with an unresolved address? Recommended:
-    yes, audited and visible in the tenant's own admin view, because it only
-    adds friction inside that tenant.
-11. Should standing blocks get a count ceiling after all? Recommended: no hard
-    cap, but warn at startup above 100,000 entries and report build time.
+None.
 
 ## Future possibilities
 
