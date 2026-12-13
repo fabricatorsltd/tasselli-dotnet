@@ -1,0 +1,283 @@
+using System.Collections.Immutable;
+using System.Net;
+
+namespace Tasselli.Authentication.Access;
+
+/// <summary>Whether a block lookup found a block.</summary>
+public enum AccessBlockStatus
+{
+    /// <summary>No block matches.</summary>
+    None = 0,
+
+    /// <summary>A block matches.</summary>
+    Blocked = 1,
+
+    /// <summary>The runtime block snapshot is older than five minutes; routes without a session answer 503.</summary>
+    Unavailable = 2,
+}
+
+/// <summary>The result of a block lookup: BlockId is the runtime block id or "standing" when Status is Blocked.</summary>
+public readonly record struct AccessBlockMatch(
+    AccessBlockStatus Status,
+    string? BlockId
+);
+
+/// <summary>Standing and runtime blocks as one in-memory lookup.</summary>
+public sealed class AccessBlockSet
+{
+    private readonly RuntimeBlock[] _runtime;
+
+    /// <summary>How old the runtime snapshot may be before the lookup is Unavailable.</summary>
+    public static TimeSpan StaleAfter { get; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>The standing blocks.</summary>
+    public StandingBlockSet Standing { get; }
+
+    /// <summary>The number of runtime blocks, expired ones included.</summary>
+    public int RuntimeCount => _runtime.Length;
+
+    /// <summary>When the runtime blocks were read; null while no runtime snapshot was ever loaded.</summary>
+    public DateTimeOffset? RefreshedAt { get; }
+
+    // Where staleness counts from: RefreshedAt once a runtime snapshot
+    // loaded, before that the instant the policy snapshot was created with a
+    // runtime block source, and null without one, which never goes stale.
+    internal DateTimeOffset? StaleFrom { get; }
+
+    internal AccessBlockSet(
+        StandingBlockSet standing,
+        RuntimeBlock[] runtime,
+        DateTimeOffset? refreshedAt,
+        DateTimeOffset? staleFrom
+    )
+    {
+        Standing = standing;
+        _runtime = runtime;
+        RefreshedAt = refreshedAt;
+        StaleFrom = refreshedAt ?? staleFrom;
+    }
+
+    /// <summary>Looks the address up. A standing or runtime block matches first; a runtime block with ExpiresAt at or before now does not match. Without a match the lookup is Unavailable when the runtime snapshot is stale. A missing address is blocked by nothing.</summary>
+    public AccessBlockMatch Match(IPAddress? address, DateTimeOffset now)
+    {
+        if (Standing.Contains(address))
+        {
+            return new AccessBlockMatch(
+                AccessBlockStatus.Blocked,
+                StandingBlockSet.BlockId
+            );
+        }
+        foreach (RuntimeBlock block in _runtime)
+        {
+            if (
+                (block.ExpiresAt is null || block.ExpiresAt > now)
+                && block.Networks.Contains(address)
+            )
+            {
+                return new AccessBlockMatch(
+                    AccessBlockStatus.Blocked,
+                    block.Id
+                );
+            }
+        }
+        return StaleFrom is { } at && now - at > StaleAfter
+            ? new AccessBlockMatch(AccessBlockStatus.Unavailable, null)
+            : default;
+    }
+
+    internal sealed record RuntimeBlock(
+        string Id,
+        AccessNetworkSet Networks,
+        DateTimeOffset? ExpiresAt
+    );
+}
+
+/// <summary>The host policy the evaluator reads: host zones, host rules, the block set and host country lists. Built from the options at startup; only the runtime blocks change afterwards.</summary>
+public sealed class AccessPolicySnapshot
+{
+    private AccessBlockSet _blocks;
+
+    /// <summary>The host zones.</summary>
+    public ImmutableArray<NetworkZone> HostZones { get; }
+
+    /// <summary>The host rules.</summary>
+    public ImmutableArray<AccessRule> HostRules { get; }
+
+    /// <summary>The host country lists, or null.</summary>
+    public CountryConditions? Countries { get; }
+
+    /// <summary>The limits the snapshot and every tenant snapshot are validated with.</summary>
+    public AccessValidationOptions Options { get; }
+
+    /// <summary>The current block set; replaced as a whole by ReplaceRuntimeBlocks.</summary>
+    public AccessBlockSet Blocks => Volatile.Read(ref _blocks);
+
+    internal ZoneIndex HostIndex { get; }
+
+    private AccessPolicySnapshot(
+        ImmutableArray<NetworkZone> zones,
+        ImmutableArray<AccessRule> rules,
+        CountryConditions? countries,
+        AccessValidationOptions options,
+        StandingBlockSet standing,
+        DateTimeOffset? runtimeSourceSince
+    )
+    {
+        HostZones = zones;
+        HostRules = rules;
+        Countries = countries;
+        Options = options;
+        HostIndex = new ZoneIndex(
+            zones.Select(zone => new PreparedZone(
+                zone,
+                zone.Id,
+                AccessNetworkSet.Create(zone.Networks),
+                false
+            ))
+        );
+        _blocks = new AccessBlockSet(standing, [], null, runtimeSourceSince);
+    }
+
+    /// <summary>Validates zones, rules, standing blocks and country lists and builds the snapshot. Any invalid part throws the exception of its validator. A host with a runtime block source passes the creation instant as runtimeSourceSince, so a source that never loads turns the block lookup Unavailable after StaleAfter, as a stale one does; null means no runtime source.</summary>
+    public static AccessPolicySnapshot Create(
+        ImmutableArray<NetworkZone> hostZones,
+        ImmutableArray<AccessRule> hostRules,
+        ImmutableArray<StandingBlock> standingBlocks,
+        CountryConditions? countries,
+        AccessValidationOptions options,
+        DateTimeOffset? runtimeSourceSince = null
+    )
+    {
+        AccessPolicyValidator.ValidateHostZones(hostZones, options);
+        AccessPolicyValidator.ValidateHostRules(hostRules, hostZones, options);
+        if (countries is not null)
+        {
+            AccessPolicyValidator.ValidateCountries(countries);
+        }
+        var standing = StandingBlockSet.Create(
+            standingBlocks,
+            hostZones,
+            options
+        );
+        return new AccessPolicySnapshot(
+            hostZones,
+            hostRules,
+            countries,
+            options,
+            standing,
+            runtimeSourceSince
+        );
+    }
+
+    /// <summary>Validates the runtime blocks (at most 256, unique ids, expired ones allowed) and replaces the set with them, stamped refreshedAt. On an invalid list the previous set stays, and a list read before the installed one (refreshedAt earlier than RefreshedAt) is ignored, so a slow reader never puts back an older list.</summary>
+    public void ReplaceRuntimeBlocks(
+        ImmutableArray<SourceBlock> blocks,
+        DateTimeOffset refreshedAt
+    )
+    {
+        AccessPolicyValidator.ValidateBlocks(blocks, HostZones, Options);
+        AccessBlockSet.RuntimeBlock[] runtime =
+        [
+            .. blocks
+                .OrderBy(block => block.Id, StringComparer.Ordinal)
+                .Select(block => new AccessBlockSet.RuntimeBlock(
+                    block.Id,
+                    AccessNetworkSet.Create(block.Networks),
+                    block.ExpiresAt
+                )),
+        ];
+        AccessBlockSet current = Blocks;
+        while (
+            current.RefreshedAt is not { } installed || refreshedAt >= installed
+        )
+        {
+            AccessBlockSet next = new(
+                current.Standing,
+                runtime,
+                refreshedAt,
+                null
+            );
+            AccessBlockSet seen = Interlocked.CompareExchange(
+                ref _blocks,
+                next,
+                current
+            );
+            if (ReferenceEquals(seen, current))
+            {
+                return;
+            }
+            current = seen;
+        }
+    }
+}
+
+/// <summary>A tenant's policy validated and prepared for matching. Its zones are the tenant's own plus the TenantReferable host zones.</summary>
+public sealed class AccessTenantSnapshot
+{
+    /// <summary>The tenant id.</summary>
+    public string TenantId { get; }
+
+    /// <summary>The tenant's zones with bare ids.</summary>
+    public ImmutableArray<TenantNetworkZone> Zones { get; }
+
+    /// <summary>The tenant's rules.</summary>
+    public ImmutableArray<AccessRule> Rules { get; }
+
+    /// <summary>The tenant's country lists, or null.</summary>
+    public CountryConditions? Countries { get; }
+
+    internal ZoneIndex Index { get; }
+
+    private AccessTenantSnapshot(
+        string tenantId,
+        AccessTenantPolicy policy,
+        ZoneIndex index
+    )
+    {
+        TenantId = tenantId;
+        Zones = policy.Zones;
+        Rules = policy.Rules;
+        Countries = policy.Countries;
+        Index = index;
+    }
+
+    /// <summary>Validates the tenant policy against the host snapshot, as the store and a zone source snapshot are validated, and prepares it. A rule that references a zone that no longer resolves, such as a host zone that lost TenantReferable, throws Authentication.InvalidAccessRule: the tenant's snapshot is invalid and the tenant fails closed.</summary>
+    public static AccessTenantSnapshot Create(
+        string tenantId,
+        AccessTenantPolicy policy,
+        AccessPolicySnapshot host
+    )
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(host);
+        AccessPolicyValidator.ValidateTenantId(tenantId);
+        AccessPolicyValidator.ValidateTenantZones(policy.Zones, host.Options);
+        AccessPolicyValidator.ValidateTenantRules(
+            tenantId,
+            policy.Rules,
+            policy.Zones,
+            host.HostZones,
+            host.Options
+        );
+        if (policy.Countries is not null)
+        {
+            AccessPolicyValidator.ValidateCountries(policy.Countries);
+        }
+        IEnumerable<PreparedZone> own = policy.Zones.Select(
+            tenantZone => new PreparedZone(
+                tenantZone.Zone,
+                AccessZoneReferences.Tenant(tenantId, tenantZone.Zone.Id),
+                AccessNetworkSet.Create(tenantZone.Zone.Networks),
+                tenantZone.Deny
+            )
+        );
+        IEnumerable<PreparedZone> referable = host.HostIndex.All.Where(zone =>
+            zone.Zone.TenantReferable
+        );
+        return new AccessTenantSnapshot(
+            tenantId,
+            policy,
+            new ZoneIndex(own.Concat(referable))
+        );
+    }
+}

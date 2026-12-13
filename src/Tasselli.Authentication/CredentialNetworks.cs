@@ -49,24 +49,26 @@ public static class CredentialNetworks
         return policy.Networks.Any(value => Parse(value).Contains(normalized));
     }
 
-    private static IPNetwork Parse(string? value)
+    // The one parser of a network entry: at most 64 characters, no scope id,
+    // a bare address read as /32 or /128, a canonical base, no IPv4-mapped
+    // IPv6 base. Access zones and blocks reuse it.
+    internal static bool TryParse(string? value, out IPNetwork network)
     {
+        network = default;
         if (
             string.IsNullOrWhiteSpace(value)
             || value.Length > 64
             || value.Contains('%')
         )
         {
-            throw new CredentialException("Credentials.InvalidNetworkPolicy");
+            return false;
         }
         string cidr = value;
         if (!value.Contains('/'))
         {
             if (!IPAddress.TryParse(value, out IPAddress? address))
             {
-                throw new CredentialException(
-                    "Credentials.InvalidNetworkPolicy"
-                );
+                return false;
             }
             address = address.IsIPv4MappedToIPv6
                 ? address.MapToIPv4()
@@ -80,14 +82,19 @@ public static class CredentialNetworks
                 );
         }
         if (
-            !IPNetwork.TryParse(cidr, out IPNetwork network)
+            !IPNetwork.TryParse(cidr, out network)
             || network.BaseAddress.IsIPv4MappedToIPv6
             || !IPAddress.TryParse(cidr.Split('/')[0], out IPAddress? supplied)
             || !supplied.Equals(network.BaseAddress)
         )
         {
-            throw new CredentialException("Credentials.InvalidNetworkPolicy");
+            return false;
         }
-        return network;
+        return true;
     }
+
+    private static IPNetwork Parse(string? value) =>
+        TryParse(value, out IPNetwork network)
+            ? network
+            : throw new CredentialException("Credentials.InvalidNetworkPolicy");
 }

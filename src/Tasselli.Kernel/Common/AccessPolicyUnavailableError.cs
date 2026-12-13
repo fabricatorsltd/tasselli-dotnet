@@ -7,6 +7,7 @@ namespace Tasselli.Kernel.Common;
 /// </summary>
 public sealed record AccessPolicyUnavailableError : Error
 {
+    /// <summary>The error code, Authentication.AccessPolicyUnavailable.</summary>
     public const string DefaultCode = "Authentication.AccessPolicyUnavailable";
 
     public AccessPolicyUnavailableError()
