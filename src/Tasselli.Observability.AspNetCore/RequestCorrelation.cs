@@ -441,7 +441,9 @@ internal sealed class TrustedTraceContextPropagator(
     }
 }
 
-internal sealed class CorrelationStartupFilter : IStartupFilter
+internal sealed class CorrelationStartupFilter
+    : IStartupFilter,
+        IRequestCorrelationStartupFilter
 {
     public Action<IApplicationBuilder> Configure(
         Action<IApplicationBuilder> next

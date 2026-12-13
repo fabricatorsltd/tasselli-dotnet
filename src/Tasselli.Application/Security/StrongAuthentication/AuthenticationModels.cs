@@ -394,8 +394,8 @@ public class StrongAuthenticationException : Exception, IRetryAfterException
     public int? RetryAfterSeconds { get; init; }
 
     // Set by a Tasselli check that answers an existing code with a status
-    // (the tenant check's AccessDenied), so that code keeps its 0.24
-    // mapping wherever else it is thrown.
+    // (the tenant check's AccessDenied and an access policy Deny), so that
+    // code keeps its 0.24 mapping wherever else it is thrown.
     internal Error? MappedError { get; init; }
 
     /// <summary>
@@ -412,7 +412,9 @@ public class StrongAuthenticationException : Exception, IRetryAfterException
     /// Authentication.AccountNotLinked, 409 for
     /// Authentication.LastLoginMethod, 409 for
     /// Authentication.PasswordWriteRefused; 403 for Authentication.AccessDenied
-    /// from the tenant MFA check only; null for every other code.
+    /// from the tenant MFA check and an access policy Deny only, and 503 for
+    /// Authentication.AccessPolicyUnavailable (an AccessPolicyUnavailableError);
+    /// null for every other code.
     /// </summary>
     public Error? ClientError =>
         MappedError
@@ -460,6 +462,8 @@ public class StrongAuthenticationException : Exception, IRetryAfterException
                 "The request conflicts with the current state."
             ),
             "Authentication.AccountBlocked" => new AccountBlockedError(null),
+            AccessPolicyUnavailableError.DefaultCode =>
+                new AccessPolicyUnavailableError(),
             "Authentication.AccountNotLinked" => Error.Forbidden(
                 Code,
                 "The external account is not linked."

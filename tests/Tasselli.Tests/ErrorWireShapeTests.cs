@@ -109,6 +109,10 @@ public sealed class ErrorWireShapeTests
                 ),
                 """{"confirmationId":"q3J0Q2xkYm9yZ2l4aWV6Yw","consumedAt":"2026-12-04T10:06:00+00:00","code":"Authentication.ActionAlreadyCompleted","description":"This action was already completed.","type":4}"""
             },
+            {
+                new AccessPolicyUnavailableError(),
+                """{"code":"Authentication.AccessPolicyUnavailable","description":"The access policy is unavailable; try again later.","type":0}"""
+            },
         };
 
     [Theory]
@@ -174,6 +178,10 @@ public sealed class ErrorWireShapeTests
             ErrorHttpStatus.Resolve(
                 new ActionAlreadyCompletedError("c", DateTimeOffset.UnixEpoch)
             )
+        );
+        Assert.Equal(
+            503,
+            ErrorHttpStatus.Resolve(new AccessPolicyUnavailableError())
         );
     }
 

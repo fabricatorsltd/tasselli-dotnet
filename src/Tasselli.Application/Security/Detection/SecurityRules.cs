@@ -96,6 +96,42 @@ public static class SecurityRules
     public const string ActionChallengeLimit =
         "tasselli.action.challenge.limit";
 
+    /// <summary>A valid factor was followed by an access policy Deny. Medium.</summary>
+    public const string AccessDeny = "tasselli.access.deny";
+
+    /// <summary>A zone change added more than one IPv4 /24 or one IPv6 /48, or used AllowWideZones. High.</summary>
+    public const string AccessZoneWidened = "tasselli.access.zone.widened";
+
+    /// <summary>The share of requests without an address stayed above 5% over 10 minutes. High.</summary>
+    public const string AccessAddressUnknown =
+        "tasselli.access.address.unknown";
+
+    /// <summary>One address outside every host zone and BffPeers carried more than half of the distinct subjects over 10 minutes. High.</summary>
+    public const string AccessAddressDominant =
+        "tasselli.access.address.dominant";
+
+    /// <summary>A block matched; at most one per block and hour, on its first hit. Low.</summary>
+    public const string AccessBlockHit = "tasselli.access.block.hit";
+
+    /// <summary>The daily count and list hash of standing blocks. Low.</summary>
+    public const string AccessBlockStanding = "tasselli.access.block.standing";
+
+    /// <summary>The weekly list of Permanent runtime blocks, for review. Low.</summary>
+    public const string AccessBlockPermanent =
+        "tasselli.access.block.permanent";
+
+    /// <summary>A country level denied a request; at most one per country and level per hour, on its first denial. Low.</summary>
+    public const string AccessCountryDenied = "tasselli.access.country.denied";
+
+    /// <summary>The access gate ran after routing, authentication or a started response; once per process. Medium.</summary>
+    public const string AccessGateLate = "tasselli.access.gate.late";
+
+    /// <summary>An evaluation point saw no gate feature; once per process. High.</summary>
+    public const string AccessGateMissing = "tasselli.access.gate.missing";
+
+    /// <summary>A tenant rule references a zone that no longer resolves; once per tenant and hour. High.</summary>
+    public const string AccessZoneDangling = "tasselli.access.zone.dangling";
+
     /// <summary>True for [a-z0-9]+(\.[a-z0-9-]+)+ of at most 64 characters.</summary>
     public static bool IsValid(string rule)
     {

@@ -73,6 +73,67 @@ public sealed class ClientIpSecurityTests
     }
 
     [Fact]
+    public async Task The_feature_records_the_socket_peer_the_address_replaced()
+    {
+        DefaultHttpContext context = Context();
+        context.Request.Headers["X-Bff-Client-IP"] = "198.51.100.2";
+        context.Request.Headers["X-Bff-Secret"] = TestSecret;
+        BffClientIpFeature? seen = null;
+        await new BffClientIpMiddleware(
+            ctx =>
+            {
+                seen = ctx.Features.Get<BffClientIpFeature>();
+                return Task.CompletedTask;
+            },
+            Options()
+        ).InvokeAsync(context);
+
+        Assert.NotNull(seen);
+        Assert.Equal(IPAddress.Parse("192.0.2.1"), seen.Peer);
+        Assert.Equal(
+            IPAddress.Parse("198.51.100.2"),
+            seen.AuthenticatedAddress
+        );
+        Assert.Equal(
+            IPAddress.Parse("198.51.100.2"),
+            context.Connection.RemoteIpAddress
+        );
+    }
+
+    [Fact]
+    public async Task The_feature_records_the_peer_without_forwarding_too()
+    {
+        DefaultHttpContext context = Context();
+        BffClientIpFeature? seen = null;
+        await new BffClientIpMiddleware(
+            ctx =>
+            {
+                seen = ctx.Features.Get<BffClientIpFeature>();
+                return Task.CompletedTask;
+            },
+            Options()
+        ).InvokeAsync(context);
+
+        Assert.NotNull(seen);
+        Assert.Equal(IPAddress.Parse("192.0.2.1"), seen.Peer);
+        Assert.Null(seen.AuthenticatedAddress);
+    }
+
+    [Fact]
+    public void Peer_is_an_init_property_and_not_a_constructor_parameter()
+    {
+        Assert.Equal(
+            2,
+            typeof(BffClientIpFeature)
+                .GetConstructors()
+                .Single()
+                .GetParameters()
+                .Length
+        );
+        Assert.Null(new BffClientIpFeature(true, null).Peer);
+    }
+
+    [Fact]
     public async Task A_feature_set_before_the_middleware_stands_and_the_secret_is_still_removed()
     {
         DefaultHttpContext context = Context();

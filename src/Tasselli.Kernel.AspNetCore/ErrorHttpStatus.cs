@@ -39,6 +39,7 @@ public static class ErrorHttpStatus
     {
         ValidationError => StatusCodes.Status422UnprocessableEntity,
         RetryAfterError => StatusCodes.Status429TooManyRequests,
+        AccessPolicyUnavailableError => StatusCodes.Status503ServiceUnavailable,
         _ => error.Type switch
         {
             ErrorType.Validation => StatusCodes.Status422UnprocessableEntity,

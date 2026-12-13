@@ -18,6 +18,17 @@ public sealed class ResultTests
     }
 
     [Fact]
+    public void Success_carries_the_empty_none_error()
+    {
+        Result success = Result.Success();
+
+        Assert.Same(Error.None, success.Error);
+        Assert.Equal(string.Empty, Error.None.Code);
+        Assert.Equal(string.Empty, Error.None.Description);
+        Assert.Equal(ErrorType.Failure, Error.None.Type);
+    }
+
+    [Fact]
     public void Null_implicit_conversion_retains_its_failure_contract()
     {
         Result<string> result = (string?)null;

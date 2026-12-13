@@ -22,6 +22,7 @@ namespace Tasselli.Kernel.Common;
 [JsonDerivedType(typeof(ActionConfirmationRequiredError))]
 [JsonDerivedType(typeof(ActionPhraseMismatchError))]
 [JsonDerivedType(typeof(ActionAlreadyCompletedError))]
+[JsonDerivedType(typeof(AccessPolicyUnavailableError))]
 public record Error
 {
     public static readonly Error None = new(string.Empty, string.Empty, ErrorType.Failure);

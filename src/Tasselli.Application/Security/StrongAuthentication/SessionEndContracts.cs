@@ -34,6 +34,9 @@ public static class SessionEndReasons
 
     /// <summary>The session was raised to MultiFactor after a factor enrollment and its earlier credentials ended; the session itself lives on.</summary>
     public const string Raised = "Raised";
+
+    /// <summary>The session was ended by an access policy decision at refresh: a host Deny or a host RequireMultiFactor on a session below MultiFactor.</summary>
+    public const string AccessPolicy = "AccessPolicy";
 }
 
 /// <summary>

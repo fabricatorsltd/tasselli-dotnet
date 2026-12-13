@@ -11,7 +11,11 @@ using Microsoft.Extensions.Primitives;
 namespace Tasselli.Kernel.AspNetCore;
 
 /// <summary>Set only by the authenticated forwarding middleware, never by a request header.</summary>
-public sealed record BffClientIpFeature(bool ForwardingEnabled, IPAddress? AuthenticatedAddress);
+public sealed record BffClientIpFeature(bool ForwardingEnabled, IPAddress? AuthenticatedAddress)
+{
+    /// <summary>The socket peer the request arrived from, recorded before the middleware replaced the connection's remote address; null when none was known.</summary>
+    public IPAddress? Peer { get; init; }
+}
 
 /// <summary>Resolves the visitor IP once, accepting only a single IP authenticated by the BFF.</summary>
 public sealed class BffClientIpMiddleware
@@ -61,6 +65,7 @@ public sealed class BffClientIpMiddleware
             return _next(context);
         }
 
+        IPAddress? peer = context.Connection.RemoteIpAddress;
         IPAddress? authenticated = null;
         if (_enabled && proof.Count == 1 && proof[0] is { Length: <= 4096 } presented
             && CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(presented)), _secretHash)
@@ -70,7 +75,7 @@ public sealed class BffClientIpMiddleware
             authenticated = address;
         }
 
-        context.Features.Set(new BffClientIpFeature(_enabled, authenticated));
+        context.Features.Set(new BffClientIpFeature(_enabled, authenticated) { Peer = peer });
 
         return _next(context);
     }

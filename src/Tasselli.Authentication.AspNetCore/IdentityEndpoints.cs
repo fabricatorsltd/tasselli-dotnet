@@ -1436,6 +1436,17 @@ public static partial class IdentityEndpoints
                 error.Code,
                 "The request conflicts with the current factors."
             ),
+            AccessPolicyUnavailableError.DefaultCode =>
+                new AccessPolicyUnavailableError(),
+            // Admin input errors of the access routes answer 400, never 500.
+            "Authentication.InvalidNetworkZone" => Error.Failure(
+                error.Code,
+                "The network zone is not valid."
+            ),
+            "Authentication.InvalidAccessRule" => Error.Failure(
+                error.Code,
+                "The access rule is not valid."
+            ),
             // SessionRestricted, InvalidCredentials, PasswordPolicy,
             // AttemptsExceeded, MfaLoginRequired, MfaSetupRequired,
             // AccountBlocked, AccountNotLinked and LastLoginMethod.

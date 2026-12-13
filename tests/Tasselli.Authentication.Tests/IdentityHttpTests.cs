@@ -2562,10 +2562,11 @@ public sealed partial class SessionHttpTests
             Header(browser, "Access-Control-Allow-Headers"),
             StringComparison.OrdinalIgnoreCase
         );
-        Assert.Contains(
-            "PATCH",
-            Header(browser, "Access-Control-Allow-Methods"),
-            StringComparison.Ordinal
+        Assert.Equal(
+            ["DELETE", "GET", "PATCH", "POST", "PUT"],
+            Header(browser, "Access-Control-Allow-Methods")!
+                .Split(',', StringSplitOptions.TrimEntries)
+                .Order(StringComparer.Ordinal)
         );
         Assert.Contains("Origin", Header(browser, "Vary"));
 

@@ -23,6 +23,7 @@ internal sealed class IdentityCorsPolicyProvider(
     [
         "GET",
         "POST",
+        "PUT",
         "PATCH",
         "DELETE",
     ];

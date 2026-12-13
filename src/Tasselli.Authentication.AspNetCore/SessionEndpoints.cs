@@ -854,7 +854,8 @@ public static class SessionEndpoints
         HttpContext http,
         Func<Task<IResult>> action,
         string[]? badRequestCodes = null,
-        string[]? conflictCodes = null
+        string[]? conflictCodes = null,
+        string[]? forbiddenCodes = null
     )
     {
         http.Response.Headers.CacheControl = "no-store";
@@ -865,7 +866,8 @@ public static class SessionEndpoints
         catch (StrongAuthenticationException error)
         {
             int status =
-                error.Code == "Authentication.InvalidLoginInformation"
+                error.Code == AccessPolicyUnavailableError.DefaultCode ? 503
+                : error.Code == "Authentication.InvalidLoginInformation"
                 || badRequestCodes?.Contains(error.Code) == true
                     ? 400
                 : error.Code
@@ -880,6 +882,7 @@ public static class SessionEndpoints
                         or "Authentication.ElevationUnavailable"
                         or "Authentication.RevocationDenied"
                         or "Authentication.SessionRestricted"
+                || forbiddenCodes?.Contains(error.Code) == true
                     ? 403
                 : 401;
             return Results.Json(

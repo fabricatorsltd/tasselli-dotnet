@@ -169,7 +169,7 @@ public sealed class DetectionContractTests
                 .Where(field => field.IsLiteral)
                 .Select(field => (string)field.GetRawConstantValue()!),
         ];
-        Assert.Equal(28, rules.Length);
+        Assert.Equal(39, rules.Length);
         Assert.Equal(rules.Length, rules.Distinct().Count());
         foreach (string rule in rules)
         {
@@ -185,6 +185,39 @@ public sealed class DetectionContractTests
         Assert.True(SecurityRules.IsReserved("decoy.custom"));
         Assert.False(SecurityRules.IsReserved("acme.decoy.custom"));
         Assert.False(SecurityRules.IsReserved("fabric.custom"));
+    }
+
+    [Fact]
+    public void AccessRuleNamesAreFrozen()
+    {
+        Assert.Equal(
+            [
+                "tasselli.access.deny",
+                "tasselli.access.zone.widened",
+                "tasselli.access.address.unknown",
+                "tasselli.access.address.dominant",
+                "tasselli.access.block.hit",
+                "tasselli.access.block.standing",
+                "tasselli.access.block.permanent",
+                "tasselli.access.country.denied",
+                "tasselli.access.gate.late",
+                "tasselli.access.gate.missing",
+                "tasselli.access.zone.dangling",
+            ],
+            [
+                SecurityRules.AccessDeny,
+                SecurityRules.AccessZoneWidened,
+                SecurityRules.AccessAddressUnknown,
+                SecurityRules.AccessAddressDominant,
+                SecurityRules.AccessBlockHit,
+                SecurityRules.AccessBlockStanding,
+                SecurityRules.AccessBlockPermanent,
+                SecurityRules.AccessCountryDenied,
+                SecurityRules.AccessGateLate,
+                SecurityRules.AccessGateMissing,
+                SecurityRules.AccessZoneDangling,
+            ]
+        );
     }
 
     [Fact]
