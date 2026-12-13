@@ -1240,7 +1240,8 @@ With a relaxation configured, `access` carries two more members:
 grant that admitted this session is still unrevoked, unexpired and the subject's
 own, or when the request presents such a grant of this subject at the account's
 current versions. `expiresAt` is that grant's expiry, and `scope` is `zone` or
-`anyNetwork`; both are omitted while nothing is in effect. A store that cannot
+`anyNetwork`. While nothing is in effect `expiresAt` is `null` and `scope` is
+omitted. A store that cannot
 answer shows it as inactive. `relaxations` appears when either relaxation is
 configured, in the fixed order `rememberedFactor`, `zoneStepUp`, and lists what
 would apply to this session at this address now. It is an empty array when none

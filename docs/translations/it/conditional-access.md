@@ -1331,8 +1331,8 @@ Con un'attenuazione configurata, `access` porta altri due membri:
 concessione che ha ammesso questa sessione è ancora non revocata, non scaduta e del
 soggetto stesso, oppure quando la richiesta presenta una concessione di questo
 soggetto in questo stato, alle versioni attuali dell'account. `expiresAt` è la
-scadenza di quella concessione e `scope` è `zone` o `anyNetwork`; entrambi sono
-omessi finché nulla è in vigore. Uno store che non riesce a rispondere lo mostra
+scadenza di quella concessione e `scope` è `zone` o `anyNetwork`. Finché nulla è in
+vigore `expiresAt` è `null` e `scope` è omesso. Uno store che non riesce a rispondere lo mostra
 come inattivo. `relaxations` compare quando una delle due attenuazioni è
 configurata, nell'ordine fisso `rememberedFactor`, `zoneStepUp`, ed elenca ciò che
 si applicherebbe a questa sessione a questo indirizzo adesso. È un array vuoto
