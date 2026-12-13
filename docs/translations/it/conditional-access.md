@@ -1757,3 +1757,17 @@ audit e di dettaglio, come fa per ogni tabella di audit. Vedi
     a una sessione ricordata all'ingresso nel tenant.
 11. I tuoi log non contengono alcun header `X-Tasselli-Remembered-Factor` né il
     cookie `rf`.
+
+Per vedere prima una verifica rafforzata in un ambiente di test puoi abbassare
+`StepUpMaximumAge` (da 30 secondi a 1 giorno), ma altri valori sono legati a esso:
+
+- `ZoneStepUp.MaximumAge` deve essere più lungo di `StepUpMaximumAge`, altrimenti
+  l'avvio fallisce.
+- Il `TicketLifetime` della conferma delle azioni, l'età di autenticazione di
+  un'azione confermabile e un `ReauthenticationMaximumSessionAge` OIDC non devono
+  superarlo, altrimenti l'avvio fallisce.
+- Il `ContinuationLifetime` effettivo è limitato a esso, quindi anche la
+  continuazione del login si accorcia.
+- `RememberedFactor.Lifetime` non può scendere sotto 1 ora qualunque sia
+  `StepUpMaximumAge`, quindi verifica la scadenza di una concessione con un
+  `TimeProvider` che controlli.

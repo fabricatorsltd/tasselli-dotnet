@@ -1619,8 +1619,20 @@ subject, and keeps audit and detail rows, as it does for every audit table. See
    `rememberFactor: true`, sign out, and sign in again with the cookie: no second
    factor. From another address the second factor is asked and
    `tasselli.access.remembered.outside` rises (it needs a registered
-   `ISecuritySignalWriter`; without one it is dropped). After `DELETE /remembered-factors`
-   the factor is asked again.
+   `ISecuritySignalWriter`; without one it is dropped). After
+   `DELETE /remembered-factors` the factor is asked again.
 10. A tenant that has not accepted the relaxations still asks a remembered session
     for a live factor at tenant entry.
 11. Your logs hold no `X-Tasselli-Remembered-Factor` header and no `rf` cookie.
+
+To see a step-up sooner in a test environment you may lower `StepUpMaximumAge`
+(30 seconds to 1 day), but other values are tied to it:
+
+- `ZoneStepUp.MaximumAge` must be longer than `StepUpMaximumAge`, or start fails.
+- Action confirmation's `TicketLifetime`, the assurance age of a confirmable
+  action and an OIDC `ReauthenticationMaximumSessionAge` must not exceed it, or
+  start fails.
+- The effective `ContinuationLifetime` is capped at it, so the login continuation
+  gets shorter too.
+- `RememberedFactor.Lifetime` cannot go below 1 hour whatever `StepUpMaximumAge`
+  is, so test a grant's expiry with a `TimeProvider` you control.
