@@ -42,7 +42,9 @@ correnti. Applica i quattro mapping di autenticazione
 (`AuthenticationAccountConfiguration`, `AuthenticationCredentialConfiguration`,
 `AuthenticationChallengeConfiguration`, `AuthenticationAuditConfiguration`) ed
 entrambi quelli per sessioni interattive (`InteractiveSessionConfiguration`,
-`InteractiveSessionTokenConfiguration`). Gestisci la migrazione EF e persisti e
+`InteractiveSessionTokenConfiguration`). Le passkey non richiedono altre tabelle:
+stanno nella riga dell'account e in `authentication_credentials`. Gestisci la
+migrazione EF e persisti e
 proteggi le chiavi di Data Protection condivise tra repliche.
 
 Ogni funzionalità in più mappa le proprie tabelle, elencate nella pagina che la
@@ -50,10 +52,14 @@ presenta:
 
 - Password e route di login dell'identità: `AuthenticationPasswordConfiguration`,
   `ActionLimitConfiguration`, `LoginContinuationConfiguration` e, con il reset
-  della password, `OneTimeIntentConfiguration` ([password](doc:passwords)).
+  della password, `OneTimeIntentConfiguration` ([password](doc:passwords)), e con
+  le route OIDC `ExternalLoginIntentConfiguration` e `OidcLoginIntentConfiguration`
+  ([login esterno](doc:runtime-external-login)).
 - Accesso condizionale: `NetworkZoneConfiguration`, `AccessRuleConfiguration`,
-  `AuthenticationAuditAccessConfiguration` e, con `RememberedFactor`,
-  `RememberedFactorConfiguration`. Anche il contesto dello store di autenticazione
+  `AuthenticationAuditAccessConfiguration`, `AuthenticationAuditAccessSourceConfiguration`
+  quando il contesto di accesso cattura gli indirizzi IP e, con `RememberedFactor`,
+  `RememberedFactorConfiguration` e `AuthenticationAccountConfiguration` nel
+  contesto dello store di accesso. Anche il contesto dello store di autenticazione
   forte mappa `AuthenticationAuditAccessConfiguration`
   ([mappa le tabelle](doc:conditional-access#map-the-tables)).
 - Conferma delle azioni: `ActionConfirmationConfiguration` e
