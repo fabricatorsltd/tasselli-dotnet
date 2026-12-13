@@ -38,9 +38,29 @@ Combina AddStrongAuthentication, AddNativePasskeys,
 AddStrongAuthenticationStore<TContext>, AddInteractiveSessions e
 AddTasselliSessionHttp. Fornisci IStrongAuthenticationAuthority e
 ISessionPrincipalSource con lo stato di abilitazione, i ruoli e la policy
-correnti. Applica i quattro mapping di autenticazione ed entrambi quelli per
-sessioni interattive. Gestisci la migrazione EF e persisti e proteggi le chiavi di
-Data Protection condivise tra repliche.
+correnti. Applica i quattro mapping di autenticazione
+(`AuthenticationAccountConfiguration`, `AuthenticationCredentialConfiguration`,
+`AuthenticationChallengeConfiguration`, `AuthenticationAuditConfiguration`) ed
+entrambi quelli per sessioni interattive (`InteractiveSessionConfiguration`,
+`InteractiveSessionTokenConfiguration`). Gestisci la migrazione EF e persisti e
+proteggi le chiavi di Data Protection condivise tra repliche.
+
+Ogni funzionalità in più mappa le proprie tabelle, elencate nella pagina che la
+presenta:
+
+- Password e route di login dell'identità: `AuthenticationPasswordConfiguration`,
+  `ActionLimitConfiguration`, `LoginContinuationConfiguration` e, con il reset
+  della password, `OneTimeIntentConfiguration` ([password](doc:passwords)).
+- Accesso condizionale: `NetworkZoneConfiguration`, `AccessRuleConfiguration`,
+  `AuthenticationAuditAccessConfiguration` e, con `RememberedFactor`,
+  `RememberedFactorConfiguration`. Anche il contesto dello store di autenticazione
+  forte mappa `AuthenticationAuditAccessConfiguration`
+  ([mappa le tabelle](doc:conditional-access#map-the-tables)).
+- Conferma delle azioni: `ActionConfirmationConfiguration` e
+  `AuthenticationAuditActionConfiguration`
+  ([mappa le tabelle](doc:action-confirmation#map-the-tables)).
+- La catena di accesso: `ApplyTasselliAccessChainTables`
+  ([audit trail](doc:audit-trail)).
 
 UseRouting, UseCors, UseAuthentication e UseAuthorization precedono
 MapTasselliSessions. Seleziona lo schema di autenticazione TasselliSession
