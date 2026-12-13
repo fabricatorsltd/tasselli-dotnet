@@ -1344,10 +1344,11 @@ Il meter `Tasselli.Detection` pubblica:
 
 Il meter `Tasselli.Authentication` aggiunge
 `tasselli.authentication.attempt_observer_failures` (observer e ricerche
-nel catalogo che hanno lanciato un'eccezione) e
+nel catalogo che hanno lanciato un'eccezione),
 `tasselli.authentication.decoy_revoke_failures` (sessioni decoy che il
 controllo di avvio non ha potuto revocare; il login è stato
-rifiutato comunque). La conferma delle azioni aggiunge `tasselli.action.challenges`,
+rifiutato comunque) e `tasselli.authentication.undecodable_totp_secrets`
+(verifiche TOTP rifiutate perché il segreto salvato non è Base32 valido). La conferma delle azioni aggiunge `tasselli.action.challenges`,
 `tasselli.action.verifications` e `tasselli.action.consumptions`, ciascuno con il tag
 dell'azione e, rispettivamente, del motivo, dell'esito e dello stato (vedi
 [conferma un'azione sensibile](doc:action-confirmation#signals-and-metrics)). L'accesso

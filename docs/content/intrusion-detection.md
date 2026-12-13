@@ -1259,9 +1259,10 @@ The meter `Tasselli.Detection` publishes:
 
 The meter `Tasselli.Authentication` adds
 `tasselli.authentication.attempt_observer_failures` (observers and catalog
-lookups that threw) and `tasselli.authentication.decoy_revoke_failures`
+lookups that threw), `tasselli.authentication.decoy_revoke_failures`
 (decoy sessions the session start check could not revoke; the login was refused
-anyway). Action confirmation adds `tasselli.action.challenges`,
+anyway) and `tasselli.authentication.undecodable_totp_secrets` (TOTP
+verifications refused because the stored secret is not valid Base32). Action confirmation adds `tasselli.action.challenges`,
 `tasselli.action.verifications` and `tasselli.action.consumptions`, each tagged with the
 action and, respectively, the reason, the outcome and the status (see
 [confirm a sensitive action](doc:action-confirmation#signals-and-metrics)). Conditional

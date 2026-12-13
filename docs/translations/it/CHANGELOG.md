@@ -323,6 +323,15 @@
   prima era accettato con un intervallo di anticipo, e l'intervallo precedente viene
   rifiutato dal decimo secondo in poi. Un'app di autenticazione con l'orologio in
   anticipo deve sincronizzarlo. Nessuna modifica di API o di schema.
+- Correzione: un segreto TOTP salvato che non è Base32 valido faceva fallire con un
+  errore del server ogni accesso e ogni verifica rafforzata TOTP di quell'account.
+  Ora non verifica nessun codice, quindi la persona riceve la risposta del codice
+  errato e può ancora usare un codice di recupero, e ogni verifica di questo tipo
+  viene contata in `tasselli.authentication.undecodable_totp_secrets` sul meter
+  `Tasselli.Authentication`. Lettere minuscole, spazi e padding `=` finale, frequenti
+  nei segreti importati, ora sono accettati come la stessa chiave. Tasselli scrive
+  solo i segreti che genera, sempre in forma canonica; un host che importa segreti
+  nel proprio store deve controllarli prima di scriverli.
 - Correzione: `POST /action-confirmations/verify` accetta un body che omette `phrase`,
   come la guida della conferma delle azioni ha sempre detto, per una challenge che chiede
   solo una presa d'atto. Il body veniva rifiutato se non portava un `phrase: null`

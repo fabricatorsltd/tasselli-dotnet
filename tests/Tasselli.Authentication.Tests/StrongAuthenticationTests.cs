@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
@@ -739,6 +740,111 @@ public sealed partial class StrongAuthenticationTests
                 codes[0]
             );
         Assert.Equal(AuthenticationAssurance.Recovery, ticket.Assurance);
+    }
+
+    [Fact]
+    public async Task AStoredTotpSecretThatIsNotBase32IsAWrongCodeAndIsCounted()
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        TotpEnrollment enrollment = await fixture.EnrollTotpAsync();
+        await StoreTotpSecretAsync(fixture, "NOT A BASE32 SECRET!");
+        long counted = 0;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (
+                instrument.Name
+                == "tasselli.authentication.undecodable_totp_secrets"
+            )
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, value, _, _) => Interlocked.Add(ref counted, value)
+        );
+        listener.Start();
+        fixture.Clock.Advance();
+        AuthenticationOptions options =
+            await fixture.Service.BeginVerificationAsync(
+                StrongAuthenticationMethods.Totp
+            );
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                fixture.Service.CompleteVerificationAsync(
+                    options.ChallengeId,
+                    fixture.Code(enrollment.SharedSecret)
+                )
+            );
+
+        Assert.Equal("Authentication.InvalidProof", error.Code);
+        Assert.Equal(1, Interlocked.Read(ref counted));
+        Assert.Null(
+            Totp.Verify(
+                "GEZDGNBVGY3TQOJ1",
+                "123456",
+                DateTimeOffset.UnixEpoch,
+                -1
+            )
+        );
+        Assert.Null(Totp.Verify(null!, "123456", DateTimeOffset.UnixEpoch, -1));
+        Assert.Equal(3, Interlocked.Read(ref counted));
+    }
+
+    [Fact]
+    public async Task AStoredTotpSecretInLowercaseWithSpacesStillVerifies()
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        TotpEnrollment enrollment = await fixture.EnrollTotpAsync();
+        await StoreTotpSecretAsync(
+            fixture,
+            string.Join(
+                ' ',
+                string.Concat(
+                        enrollment.SharedSecret.Select(char.ToLowerInvariant)
+                    )
+                    .Chunk(4)
+                    .Select(chunk => new string(chunk))
+            )
+        );
+        fixture.Clock.Advance();
+        AuthenticationOptions options =
+            await fixture.Service.BeginVerificationAsync(
+                StrongAuthenticationMethods.Totp
+            );
+
+        AuthenticationTicket ticket =
+            await fixture.Service.CompleteVerificationAsync(
+                options.ChallengeId,
+                fixture.Code(enrollment.SharedSecret)
+            );
+
+        Assert.Equal(AuthenticationAssurance.MultiFactor, ticket.Assurance);
+    }
+
+    [Fact]
+    public void TotpNormalizesCaseSpacesAndTrailingPadding()
+    {
+        string secret = VectorSecret[..26];
+        string expected = Totp.Compute(secret, 1);
+        Assert.Equal(expected, Totp.Compute(secret + "======", 1));
+        Assert.Equal(
+            expected,
+            Totp.Compute(string.Concat(secret.Select(char.ToLowerInvariant)), 1)
+        );
+        Assert.Equal(
+            expected,
+            Totp.Compute(
+                string.Join(' ', secret.Chunk(4).Select(c => new string(c))),
+                1
+            )
+        );
+        Assert.Throws<ArgumentException>(() =>
+            Totp.Compute(secret[..13] + "=" + secret[13..], 1)
+        );
     }
 
     [Fact]
@@ -2117,6 +2223,32 @@ public sealed partial class StrongAuthenticationTests
         )!;
         Assert.Equal(since, replaced.Totp!.CreatedAt);
         Assert.Empty(replaced.Passkeys);
+    }
+
+    private static async Task StoreTotpSecretAsync(
+        AuthenticationFixture fixture,
+        string secret
+    )
+    {
+        AuthenticationAccount account = (
+            await fixture.Store.ReadAsync(fixture.Subject, default)
+        )!;
+        Assert.True(
+            await fixture.Store.TryCommitAsync(
+                new(
+                    account with
+                    {
+                        Totp = account.Totp! with { Secret = secret },
+                    },
+                    account.Version,
+                    null,
+                    fixture.Clock.GetUtcNow(),
+                    5,
+                    "Test.Imported"
+                ),
+                default
+            )
+        );
     }
 
     public enum CarryChange

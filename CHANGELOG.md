@@ -304,6 +304,14 @@
   code of a step that has not started yet is refused, where it was accepted before
   one step ahead, and the previous step is refused from the tenth second on. An
   authenticator app whose clock runs ahead must sync it. No API or schema change.
+- Fix: a stored TOTP secret that is not valid Base32 made every TOTP sign-in and
+  step-up of that account fail with a server error. It now verifies no code, so the
+  person gets the wrong-code answer and can still use a recovery code, and each such
+  verification counts in `tasselli.authentication.undecodable_totp_secrets` on the
+  `Tasselli.Authentication` meter. Lowercase letters, spaces and trailing `=`
+  padding, common in imported secrets, are now accepted as the same key. Tasselli
+  writes only secrets it generates, which are always canonical; a host that imports
+  secrets into its own store must check them before writing.
 - Fix: `POST /action-confirmations/verify` accepts a body that omits `phrase`, as the
   action confirmation guide always said, for a challenge that asks for an acknowledgement
   only. The body was rejected unless it carried an explicit `phrase: null`; the phrase now

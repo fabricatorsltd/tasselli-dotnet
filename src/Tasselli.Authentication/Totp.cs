@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -8,6 +9,16 @@ namespace Tasselli.Authentication;
 public static class Totp
 {
     private const string Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+    // The Authentication package has no logging dependency; operators read
+    // this through the "Tasselli.Authentication" meter.
+    private static readonly Meter Telemetry = new("Tasselli.Authentication");
+
+    private static readonly Counter<long> UndecodableSecrets =
+        Telemetry.CreateCounter<long>(
+            "tasselli.authentication.undecodable_totp_secrets",
+            description: "TOTP verifications refused because the stored secret is not valid Base32."
+        );
 
     public static string CreateSecret() =>
         Encode(RandomNumberGenerator.GetBytes(20));
@@ -78,6 +89,14 @@ public static class Totp
         {
             return null;
         }
+        // A stored secret that does not decode matches no code: the person
+        // gets a wrong-code answer, never a server error.
+        if (TryDecode(secret, out _) is not { } key)
+        {
+            UndecodableSecrets.Add(1);
+            return null;
+        }
+        CryptographicOperations.ZeroMemory(key);
         long seconds = now.ToUnixTimeSeconds();
         long current = seconds / 30;
         // The previous step only in the first 10 seconds of the current one,
@@ -121,22 +140,38 @@ public static class Totp
         return result.ToString();
     }
 
-    private static byte[] Decode(string value)
+    private static byte[] Decode(string value) =>
+        TryDecode(value, out string? error)
+        ?? throw new ArgumentException(error);
+
+    // Lowercase, spaces and trailing RFC 4648 padding are normalized: an
+    // imported secret often carries them, and the key bytes are the same.
+    private static byte[]? TryDecode(string? value, out string? error)
     {
-        if (value.Length is < 16 or > 128)
+        error = "Invalid TOTP secret.";
+        if (value is null)
         {
-            throw new ArgumentException("Invalid TOTP secret.");
+            return null;
         }
-        byte[] result = new byte[value.Length * 5 / 8];
+        string text = value
+            .Replace(" ", "", StringComparison.Ordinal)
+            .TrimEnd('=')
+            .ToUpperInvariant();
+        if (text.Length is < 16 or > 128)
+        {
+            return null;
+        }
+        byte[] result = new byte[text.Length * 5 / 8];
         int buffer = 0,
             bits = 0,
             position = 0;
-        foreach (char character in value)
+        foreach (char character in text)
         {
             int digit = Alphabet.IndexOf(character, StringComparison.Ordinal);
             if (digit < 0)
             {
-                throw new ArgumentException("Invalid TOTP secret.");
+                CryptographicOperations.ZeroMemory(result);
+                return null;
             }
             buffer = buffer << 5 | digit;
             bits += 5;
@@ -148,8 +183,11 @@ public static class Totp
         }
         if (bits > 0 && (buffer & (1 << bits) - 1) != 0)
         {
-            throw new ArgumentException("Invalid TOTP secret padding.");
+            CryptographicOperations.ZeroMemory(result);
+            error = "Invalid TOTP secret padding.";
+            return null;
         }
+        error = null;
         return result;
     }
 }
