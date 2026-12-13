@@ -1616,6 +1616,110 @@ public sealed class SubjectErasureTests
         );
     }
 
+    // The zone test limit row under a configured window, not the default:
+    // the erasure reads AccessLimitOptions from the host.
+    [Fact]
+    public async Task TheZoneTestLimitRowGoesUnderTheConfiguredWindow()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        var access = new AccessLimitOptions
+        {
+            ZoneTestLimit = new(TimeSpan.FromMinutes(5), 7),
+        };
+        var key = new ActionLimitKey(
+            AccessLimitOptions.ZoneTestKey,
+            h.KeyA,
+            access.ZoneTestLimit.Window,
+            access.ZoneTestLimit.Max
+        );
+        string digest = ActionLimitDigest.KeyHash(
+            [.. h.Limits.PartitionKey],
+            key.Name,
+            key.Window.Ticks,
+            key.Partition
+        );
+        await using (ErasureContext context = h.F.CreateDbContext())
+        {
+            await using IDbContextTransaction transaction =
+                await context.Database.BeginTransactionAsync();
+            Assert.True(
+                (
+                    await new EfActionLimiter<ErasureContext>(
+                        context,
+                        h.Limits
+                    ).TryAcquireAsync([key], h.F.Clock.GetUtcNow())
+                ).IsSuccess
+            );
+            await transaction.CommitAsync();
+        }
+        await using ServiceProvider services = new ServiceCollection()
+            .AddSingleton(Options.Create(access))
+            .BuildServiceProvider();
+
+        SubjectErasureReport report = await h.Eraser(services: services)
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        await using ErasureContext after = h.F.CreateDbContext();
+        Assert.False(
+            await after
+                .Set<ActionLimitRecord>()
+                .AnyAsync(row => row.KeyHash == digest)
+        );
+    }
+
+    // The same for the email confirmation account limit: the erasure reads
+    // TasselliEmailConfirmationOptions from the host.
+    [Fact]
+    public async Task TheEmailConfirmationLimitRowGoesUnderTheConfiguredWindow()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        var confirmation = new TasselliEmailConfirmationOptions
+        {
+            AccountLimits = [new(TimeSpan.FromMinutes(7), 4)],
+        };
+        var key = new ActionLimitKey(
+            "email-confirmation.account",
+            h.KeyA,
+            TimeSpan.FromMinutes(7),
+            4
+        );
+        string digest = ActionLimitDigest.KeyHash(
+            [.. h.Limits.PartitionKey],
+            key.Name,
+            key.Window.Ticks,
+            key.Partition
+        );
+        await using (ErasureContext context = h.F.CreateDbContext())
+        {
+            await using IDbContextTransaction transaction =
+                await context.Database.BeginTransactionAsync();
+            Assert.True(
+                (
+                    await new EfActionLimiter<ErasureContext>(
+                        context,
+                        h.Limits
+                    ).TryAcquireAsync([key], h.F.Clock.GetUtcNow())
+                ).IsSuccess
+            );
+            await transaction.CommitAsync();
+        }
+        await using ServiceProvider services = new ServiceCollection()
+            .AddSingleton(Options.Create(confirmation))
+            .BuildServiceProvider();
+
+        SubjectErasureReport report = await h.Eraser(services: services)
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        await using ErasureContext after = h.F.CreateDbContext();
+        Assert.False(
+            await after
+                .Set<ActionLimitRecord>()
+                .AnyAsync(row => row.KeyHash == digest)
+        );
+    }
+
     [Fact]
     public void RegistrationRequiresTheIdentityStageAndRefusesTheReservedStage()
     {

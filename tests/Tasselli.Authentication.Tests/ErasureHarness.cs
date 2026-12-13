@@ -8,6 +8,7 @@ using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.Access;
 using Tasselli.Authentication.EntityFrameworkCore;
 
 namespace Tasselli.Integrations.Tests;
@@ -813,6 +814,12 @@ internal sealed class ErasureHarness : IAsyncDisposable
                 secret,
                 "factor.rename.subject",
                 identity.FactorRenameLimit.Window.Ticks,
+                key
+            ),
+            ActionLimitDigest.KeyHash(
+                secret,
+                AccessLimitOptions.ZoneTestKey,
+                new AccessLimitOptions().ZoneTestLimit.Window.Ticks,
                 key
             ),
             .. identity.EmailLink.AccountLimits.Select(l =>

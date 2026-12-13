@@ -868,7 +868,8 @@ internal static class ActionLimitDigest
         ImmutableArray<string> logins,
         PasswordCredentialOptions passwords,
         TasselliIdentityOptions identity,
-        TasselliEmailConfirmationOptions confirmation
+        TasselliEmailConfirmationOptions confirmation,
+        AccessLimitOptions? access = null
     )
     {
         byte[] key = [.. partitionKey];
@@ -893,6 +894,14 @@ internal static class ActionLimitDigest
         );
         Add("email-link.account", accountKey, identity.EmailLink.AccountLimits);
         Add("factor.rename.subject", accountKey, [identity.FactorRenameLimit]);
+        if (access is not null)
+        {
+            Add(
+                AccessLimitOptions.ZoneTestKey,
+                accountKey,
+                [access.ZoneTestLimit]
+            );
+        }
         Add(
             "email-confirmation.account",
             accountKey,
@@ -968,6 +977,8 @@ internal sealed class EfIdentityErasure<TContext>(
                 services
                     .GetService<IOptions<TasselliEmailConfirmationOptions>>()
                     ?.Value
+                    ?? new(),
+                services.GetService<IOptions<AccessLimitOptions>>()?.Value
                     ?? new()
             );
         }

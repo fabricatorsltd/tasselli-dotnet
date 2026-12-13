@@ -1887,6 +1887,7 @@
   "The audit retention principal; never used at request time.",
   "One database behind an ITenantDatabaseRouter. Index is required, unique, non-negative and stable across restarts and deployments: unsubscribe tokens and audit partitions name it. The router is checked at start.",
   "Maps scopes, indexes and contexts to the databases of a host. A host with one database uses AddTasselliSingleTenantDatabase; a host with a database per tenant implements this once for notifications and audit.",
+  "Maps the access administration routes under prefix: tenant zones, rules and country lists, host source blocks and the zone test, behind a MultiFactor authentication no older than 5 minutes.",
   "The account-level database; the only database of a single-database host.",
   "The action name, 1 to 64 of [a-z0-9.-], unique per host.",
   "The action name.",
