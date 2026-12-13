@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -74,7 +74,7 @@ public sealed class AnonymousAccessHttpTests
         SessionProfile profile
     )
     {
-        Peer peer = new() { Address = Blocked };
+        AccessPeer peer = new() { Address = Blocked };
         await using LoginHost host = await StartAsync(peer);
         LoginClient client = await host.ClientAsync(profile);
 
@@ -88,13 +88,53 @@ public sealed class AnonymousAccessHttpTests
     }
 
     [Theory]
+    [InlineData("email-link")]
+    [InlineData("reset")]
+    public async Task ABlockedSourceWaitsOutThePaddingOfItsRoute(string route)
+    {
+        AccessPeer peer = new() { Address = Blocked };
+        await using LoginHost host = await StartAsync(
+            peer,
+            padding: TimeSpan.FromMilliseconds(400)
+        );
+        LoginClient client = await host.ClientAsync(SessionProfile.Native);
+        var watch = Stopwatch.StartNew();
+
+        using HttpResponseMessage response = await SendAsync(client, route);
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.True(
+            watch.Elapsed >= TimeSpan.FromMilliseconds(350),
+            watch.Elapsed.ToString()
+        );
+    }
+
+    [Fact]
+    public async Task APasskeyLoginBeginReadsItsBody()
+    {
+        await using LoginHost host = await StartAsync(
+            new AccessPeer { Address = Visitor }
+        );
+        LoginClient client = await host.ClientAsync(SessionProfile.Native);
+
+        // A JSON string is not the empty object the route reads.
+        using HttpResponseMessage response = await client.PostAsync(
+            "/auth/identity/passkey-login/native/begin",
+            "not an object"
+        );
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("Authentication.InvalidInput", await CodeAsync(response));
+    }
+
+    [Theory]
     [MemberData(nameof(Routes))]
     public async Task AnUnavailablePolicyAnswers503OnEveryRoute(
         string route,
         SessionProfile profile
     )
     {
-        Peer peer = new() { Address = Visitor, OriginalFor = true };
+        AccessPeer peer = new() { Address = Visitor, OriginalFor = true };
         await using LoginHost host = await StartAsync(peer);
         LoginClient client = await host.ClientAsync(profile);
 
@@ -114,7 +154,7 @@ public sealed class AnonymousAccessHttpTests
         SessionProfile profile
     )
     {
-        Peer peer = new() { Address = Visitor };
+        AccessPeer peer = new() { Address = Visitor };
         await using LoginHost registered = await StartAsync(peer);
         await using LoginHost plain = await StartAsync(null);
         LoginClient first = await registered.ClientAsync(profile);
@@ -148,7 +188,7 @@ public sealed class AnonymousAccessHttpTests
     [Fact]
     public async Task ABlockedPasswordLoginVerifiesNothingAndSpendsNoWindow()
     {
-        Peer peer = new() { Address = Blocked };
+        AccessPeer peer = new() { Address = Blocked };
         await using LoginHost host = await StartAsync(peer);
         await host.SeedAsync();
         LoginClient client = await host.ClientAsync(SessionProfile.Browser);
@@ -182,7 +222,7 @@ public sealed class AnonymousAccessHttpTests
     [Fact]
     public async Task ABlockedResetRequestIs202AndSendsNothing()
     {
-        Peer peer = new() { Address = Blocked };
+        AccessPeer peer = new() { Address = Blocked };
         await using LoginHost host = await StartAsync(peer);
         await host.SeedAsync();
         LoginClient client = await host.ClientAsync(SessionProfile.Browser);
@@ -202,7 +242,7 @@ public sealed class AnonymousAccessHttpTests
     [Fact]
     public async Task ABlockedEmailLinkRequestIs202AndSendsNothing()
     {
-        Peer peer = new() { Address = Blocked };
+        AccessPeer peer = new() { Address = Blocked };
         var mailer = new EmailLinkLoginTests.LinkMailer();
         await using LoginHost host = await StartAsync(peer, email: mailer);
         await host.SeedAsync();
@@ -227,7 +267,7 @@ public sealed class AnonymousAccessHttpTests
     [Fact]
     public async Task ABlockedPasskeyLoginSpendsNoNetworkWindow()
     {
-        Peer peer = new() { Address = Blocked };
+        AccessPeer peer = new() { Address = Blocked };
         await using LoginHost host = await StartAsync(peer);
         LoginClient client = await host.ClientAsync(SessionProfile.Browser);
         int max = host
@@ -262,7 +302,7 @@ public sealed class AnonymousAccessHttpTests
         SessionProfile profile
     )
     {
-        Peer peer = new() { Address = Visitor };
+        AccessPeer peer = new() { Address = Visitor };
         await using LoginHost host = await StartAsync(peer);
         await host.SeedAsync();
         LoginClient client = await host.ClientAsync(profile);
@@ -365,8 +405,9 @@ public sealed class AnonymousAccessHttpTests
     // The access policy registered on top of the login host when a peer is
     // given; null leaves AddTasselliAccess out.
     private static Task<LoginHost> StartAsync(
-        Peer? peer,
-        EmailLinkLoginTests.LinkMailer? email = null
+        AccessPeer? peer,
+        EmailLinkLoginTests.LinkMailer? email = null,
+        TimeSpan? padding = null
     ) =>
         LoginHost.StartAsync(
             identity: options =>
@@ -374,7 +415,9 @@ public sealed class AnonymousAccessHttpTests
                 options.LoginMethods |=
                     LoginMethods.Passkey | LoginMethods.ExternalProvider;
                 options.LoginMethods |= LoginMethods.EmailLink;
-                options.EmailLink.MinimumDuration = TimeSpan.Zero;
+                options.EmailLink.MinimumDuration = padding ?? TimeSpan.Zero;
+                options.Password.ResetMinimumDuration = padding
+                    ?? TimeSpan.Zero;
             },
             services: collection =>
             {
@@ -390,8 +433,10 @@ public sealed class AnonymousAccessHttpTests
                 {
                     return;
                 }
-                collection.AddSingleton<IStartupFilter>(new PeerFilter(peer));
-                collection.AddScoped<IAccessPolicyStore, NoStore>();
+                collection.AddSingleton<IStartupFilter>(
+                    new AccessPeerFilter(peer)
+                );
+                collection.AddScoped<IAccessPolicyStore, NoAccessStore>();
                 collection.AddTasselliAccess(options =>
                 {
                     options.AddressSource = ClientAddressSource.SocketPeer;
@@ -407,103 +452,6 @@ public sealed class AnonymousAccessHttpTests
             },
             reset: true
         );
-
-    // The socket peer a request arrives from, and whether it carries an
-    // original-for header, which makes the gate untrustworthy for it.
-    private sealed class Peer
-    {
-        public string? Address { get; set; }
-
-        public bool OriginalFor { get; set; }
-    }
-
-    private sealed class PeerFilter(Peer peer) : IStartupFilter
-    {
-        public Action<IApplicationBuilder> Configure(
-            Action<IApplicationBuilder> next
-        ) =>
-            app =>
-            {
-                app.Use(
-                    (http, call) =>
-                    {
-                        if (peer.Address is not null)
-                        {
-                            http.Connection.RemoteIpAddress = IPAddress.Parse(
-                                peer.Address
-                            );
-                        }
-                        if (peer.OriginalFor)
-                        {
-                            http.Request.Headers["X-Original-For"] =
-                                "198.51.100.200";
-                        }
-                        return call(http);
-                    }
-                );
-                next(app);
-            };
-    }
-
-    // No runtime blocks; the standing ones are the whole policy.
-    private sealed class NoStore : IAccessPolicyStore
-    {
-        public Task<ImmutableArray<SourceBlock>> ListBlocksAsync(
-            CancellationToken cancellationToken
-        ) => Task.FromResult(ImmutableArray<SourceBlock>.Empty);
-
-        public Task<AccessTenantPolicy> GetTenantPolicyAsync(
-            string tenantId,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-
-        public Task PutZoneAsync(
-            string tenantId,
-            TenantNetworkZone zone,
-            AccessChangeContext change,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-
-        public Task<bool> DeleteZoneAsync(
-            string tenantId,
-            string zoneId,
-            AccessChangeContext change,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-
-        public Task PutRuleAsync(
-            string tenantId,
-            AccessRule rule,
-            AccessChangeContext change,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-
-        public Task<bool> DeleteRuleAsync(
-            string tenantId,
-            string ruleId,
-            AccessChangeContext change,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-
-        public Task PutCountriesAsync(
-            string tenantId,
-            CountryConditions countries,
-            AccessChangeContext change,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-
-        public Task PutBlockAsync(
-            SourceBlock block,
-            AccessChangeContext change,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-
-        public Task<bool> DeleteBlockAsync(
-            string blockId,
-            AccessChangeContext change,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-    }
 
     private sealed class NoLinks : ILoginProviderLinks
     {

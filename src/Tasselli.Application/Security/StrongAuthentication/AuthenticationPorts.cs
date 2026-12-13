@@ -88,6 +88,15 @@ public interface IStrongAuthenticationStore
         CancellationToken cancellationToken
     ) => Task.CompletedTask;
 
+    /// <summary>One Authentication.AccessEvaluated audit row with its access detail, for a login, refresh or step-up decision whose outcome was not Allow. The default writes nothing.</summary>
+    Task RecordAccessEvaluatedAsync(
+        string authority,
+        AuthenticationSubject subject,
+        AccessEvaluation evaluation,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) => Task.CompletedTask;
+
     /// <summary>One audit row for a subject event that carries no secret and no address (Authentication.EmailConfirmed, Authentication.EmailConfirmationExhausted). The default writes nothing.</summary>
     Task RecordSubjectEventAsync(
         string authority,
@@ -106,6 +115,24 @@ public interface IStrongAuthenticationStore
             "The store must implement trusted factor reset."
         );
 }
+
+/// <summary>What an AccessEvaluated audit row records of a decision. The values are the names the access metrics use; no address, network or zone network is ever in it.</summary>
+/// <param name="Point">The access point: login, refresh, tenant_entry, step_up or anonymous.</param>
+/// <param name="Outcome">allow, require_multi_factor, require_fresh_step_up or deny.</param>
+/// <param name="Reason">none, outside_zone, unknown_address, rule, block or country.</param>
+/// <param name="RuleId">The rule that decided, or null.</param>
+/// <param name="ZoneId">The zone reference that decided, or null for none.</param>
+/// <param name="TenantId">The tenant of the point, or null.</param>
+/// <param name="Country">For a country reason, the code, unknown or unresolved; otherwise null.</param>
+public sealed record AccessEvaluation(
+    string Point,
+    string Outcome,
+    string Reason,
+    string? RuleId,
+    string? ZoneId,
+    string? TenantId,
+    string? Country
+);
 
 public interface IAuthenticationStateProtector
 {

@@ -50,6 +50,55 @@ internal static class AnonymousAccess
             : new StrongAuthenticationException(deniedCode);
     }
 
+    /// <summary>The check of a route that is a Login point: the Anonymous check of RequireAsync, then the Login point named on the request's access context, so the services judge the login with the subject once it is known. A Login policy that cannot be read throws Authentication.AccessPolicyUnavailable here, before any credential, so a 503 never follows a correct one. A Login Deny does not answer here: the route reads its credential first, so a refusal spends what a wrong credential spends.</summary>
+    internal static async Task RequireLoginAsync(
+        HttpContext http,
+        string? deniedCode
+    )
+    {
+        await RequireAsync(http, deniedCode);
+        AccessGateFeature? gate = http.RequireAccessGate();
+        if (gate is null)
+        {
+            return;
+        }
+        http.RequestServices.GetService<AccessRequestContext>()
+            ?.UsePoint(AccessPoint.Login);
+        // Not counted: the decision of the login is the one the services
+        // make with the subject. Only an outage is read from it.
+        AccessDecision decision;
+        try
+        {
+            decision = await http
+                .RequestServices.GetRequiredService<IAccessPolicyEvaluator>()
+                .EvaluateAsync(
+                    new AccessRequest(
+                        AccessPoint.Login,
+                        null,
+                        gate.Address,
+                        LoginMethods.None,
+                        []
+                    ),
+                    http.RequestAborted
+                );
+        }
+        catch (OperationCanceledException)
+            when (http.RequestAborted.IsCancellationRequested)
+        {
+            throw;
+        }
+#pragma warning disable CA1031 // A policy that cannot be read refuses the request; it never lets it through.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            throw AccessGateExtensions.Unavailable();
+        }
+        if (decision.Unavailable)
+        {
+            throw AccessGateExtensions.Unavailable();
+        }
+    }
+
     /// <summary>The check of /refresh: the block lookup only, before the body and the refresh token. A block throws Authentication.InvalidSession and revokes nothing.</summary>
     internal static void RequireNotBlocked(HttpContext http)
     {

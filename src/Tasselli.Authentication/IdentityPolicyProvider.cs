@@ -362,6 +362,9 @@ internal static class IdentityPolicyRegistration
 {
     public static void Add(IServiceCollection services)
     {
+        // The Login point of the services that run a login; inactive unless
+        // AddTasselliAccess registered the request context.
+        LoginAccess.Register(services);
         services.TryAddScoped<IIdentityPolicyProvider>(
             provider => new OptionsIdentityPolicyProvider(
                 provider.GetRequiredService<

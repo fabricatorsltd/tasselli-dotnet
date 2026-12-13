@@ -1,12 +1,14 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Auditing;
 using Tasselli.Authentication.ActionConfirmation;
 
 namespace Tasselli.Authentication.EntityFrameworkCore;
 
 public sealed partial class EfStrongAuthenticationStore<TContext>
+    : IAccessAuditMapping
     where TContext : DbContext
 {
     internal const string AccessEvaluated = "Authentication.AccessEvaluated";
@@ -19,6 +21,60 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         "Authentication.SourceBlockRemoved";
     internal const string StandingBlocksSnapshot =
         "Authentication.StandingBlocksSnapshot";
+
+    /// <inheritdoc />
+    public async Task RecordAccessEvaluatedAsync(
+        string authority,
+        AuthenticationSubject subject,
+        AccessEvaluation evaluation,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        ArgumentNullException.ThrowIfNull(evaluation);
+        AuthenticationRules.Text(authority, 128);
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        await AddAccessAuditAsync(
+            context,
+            AuthenticationRules.Hash(authority),
+            AuthenticationRules.SubjectKey(subject),
+            now,
+            null,
+            null,
+            null,
+            true,
+            new AccessPolicyDetails(
+                AccessAuditKinds.Evaluated,
+                evaluation.Point,
+                evaluation.Outcome,
+                evaluation.Reason,
+                evaluation.RuleId,
+                evaluation.ZoneId,
+                evaluation.TenantId,
+                null,
+                evaluation.Country,
+                null,
+                null,
+                null,
+                null,
+                null
+            ),
+            null,
+            cancellationToken
+        );
+        await context.SaveChangesAsync(cancellationToken);
+        await NotifyAccessAsync(context, cancellationToken);
+    }
+
+    // Reads the model only; no connection is opened.
+    bool IAccessAuditMapping.MapsAccessAudit()
+    {
+        using TContext context = factory.CreateDbContext();
+        return EfAccessChainSource<TContext>.MapsAccessDetails(context);
+    }
 
     // Adds one conditional access event and its detail row to the context,
     // with its chain rows and, when withClient, its access context row. The

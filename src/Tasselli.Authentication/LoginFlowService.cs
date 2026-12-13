@@ -9,6 +9,7 @@ using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.Access;
 using Tasselli.Kernel.Common;
 
 namespace Tasselli.Authentication;
@@ -115,6 +116,9 @@ public sealed class LoginFlowService
 
     // Rechecks a runtime provider before a session is issued.
     internal IExternalAccountAdmission? ExternalAccounts { get; init; }
+
+    // The Login point (RFC 0002): null in a host without access policy.
+    internal LoginAccess? Access { get; init; }
 
     internal LoginFlowService(
         ILoginContinuationStore? continuations,
@@ -315,6 +319,20 @@ public sealed class LoginFlowService
         {
             throw Error("Authentication.InvalidInput");
         }
+        // The callback request is the primary step: the browser's address,
+        // never the provider's. A Deny for a subject without a factor is a
+        // rejected provider login.
+        LoginAccessState? access = await StepAccessAsync(
+            null,
+            false,
+            subject,
+            method,
+            ct
+        );
+        if (LoginAccess.Denies(access) && !await HasFactorAsync(subject, ct))
+        {
+            throw Error("Authentication.ExternalRejected");
+        }
         DateTimeOffset now = _clock.GetUtcNow();
         (LoginContinuation continuation, string token) = New(
             subject,
@@ -332,6 +350,7 @@ public sealed class LoginFlowService
                     ExternalIdentity = external,
                     Resolution = resolution,
                     Deferred = true,
+                    Access = access,
                 },
                 ct
             );
@@ -356,16 +375,47 @@ public sealed class LoginFlowService
         {
             return replayed;
         }
-        if (
-            current.Deferred
-            && await MethodsAsync(
+        LoginAccessState? access = current.Access;
+        if (current.Deferred)
+        {
+            // The finish request is a step of its own: judged again, and the
+            // stricter of it and the callback applies.
+            access = await StepAccessAsync(
+                current.Access,
+                true,
+                current.Subject,
+                current.PrimaryMethod,
+                ct
+            );
+            current = current with { Access = access };
+            if (
+                LoginAccess.Denies(access)
+                && !await HasFactorAsync(current.Subject, ct)
+            )
+            {
+                await Continuations()
+                    .DiscardAsync(
+                        current.Id,
+                        _clock.GetUtcNow(),
+                        CancellationToken.None
+                    );
+                throw NoFactorDenied(current.PrimaryMethod);
+            }
+        }
+        StrongAuthenticationMethods deferredMethods = current.Deferred
+            ? await MethodsAsync(
                 current.Subject,
                 current.VerifiedAt,
                 current.Epoch,
                 start.Client,
                 current.Resolution,
+                access,
                 ct
-            ) != StrongAuthenticationMethods.None
+            )
+            : StrongAuthenticationMethods.None;
+        if (
+            current.Deferred
+            && deferredMethods != StrongAuthenticationMethods.None
         )
         {
             // A second factor is needed: a new continuation carries the
@@ -391,7 +441,10 @@ public sealed class LoginFlowService
                 current.ExternalIdentity,
                 current.EmailLinkLogin,
                 null,
-                ct
+                ct,
+                null,
+                access,
+                true
             );
         }
         if (
@@ -405,6 +458,11 @@ public sealed class LoginFlowService
                 ExpiresAt = current.ExpiresAt,
                 Methods = current.Methods,
             };
+        }
+        if (current.Deferred && LoginAccess.RequiresMultiFactor(access))
+        {
+            // No factor to ask for: a restricted session, or a refusal.
+            await SetupRestrictionAsync(current.Subject, ct);
         }
         // A deferred continuation finishes on its own row, so a retry of a
         // lost response finds the receipt under the token it holds.
@@ -446,6 +504,15 @@ public sealed class LoginFlowService
             return replayed;
         }
         RequireOffered(current, method);
+        // The factor step is judged again, before any attempt is spent, and
+        // the stricter of it and the primary applies after the code verified.
+        LoginAccessState? access = await StepAccessAsync(
+            current.Access,
+            true,
+            current.Subject,
+            current.PrimaryMethod,
+            ct
+        );
         bool decoy = Decoys.TryMatchSubject(current.Subject, out Guid entryId);
         string requestHash = RequestHash(start.RequestId);
         DateTimeOffset now = _clock.GetUtcNow();
@@ -543,6 +610,7 @@ public sealed class LoginFlowService
             challenge.ChallengeId,
             proof,
             start,
+            access,
             ct
         );
     }
@@ -628,6 +696,13 @@ public sealed class LoginFlowService
         {
             throw Error("Authentication.InvalidProof");
         }
+        LoginAccessState? access = await StepAccessAsync(
+            current.Access,
+            true,
+            current.Subject,
+            current.PrimaryMethod,
+            ct
+        );
         AuthenticationPolicy? policy = await OverrideAsync(current, ct);
         bool decoy = Decoys.TryMatchSubject(current.Subject, out Guid entryId);
         AuthenticationTicket? proof;
@@ -668,13 +743,27 @@ public sealed class LoginFlowService
                 entryId,
                 start.NetworkPartition
             );
-            return await CompleteAsync(current, challengeId, null, start, ct);
+            return await CompleteAsync(
+                current,
+                challengeId,
+                null,
+                start,
+                access,
+                ct
+            );
         }
         // The begin acquired the attempt at the time it reserved. Only the
         // subject keys are given back: the begin's network is not stored, so
         // the pair key it took stays counted.
         await ReleaseAsync(Keys(current.Subject, null, false), reservedAt);
-        return await CompleteAsync(current, challengeId, proof, start, ct);
+        return await CompleteAsync(
+            current,
+            challengeId,
+            proof,
+            start,
+            access,
+            ct
+        );
     }
 
     // OIDC callback, no linked account: the validated identity behind a
@@ -818,19 +907,45 @@ public sealed class LoginFlowService
         string? emailLinkLogin,
         AuthenticationTicket? minted,
         CancellationToken ct,
-        (Guid Id, string Secret)? token = null
+        (Guid Id, string Secret)? token = null,
+        LoginAccessState? carried = null,
+        bool laterStep = false
     )
     {
         CheckStart(start);
         CheckPrimary(subject, method, epoch);
+        // Judged before anything about the account is read, so a policy that
+        // cannot be read is 503 for every primary alike.
+        LoginAccessState? access = await StepAccessAsync(
+            carried,
+            laterStep,
+            subject,
+            method,
+            ct
+        );
+        if (LoginAccess.Denies(access) && !await HasFactorAsync(subject, ct))
+        {
+            // A Deny for a subject without a factor answers as the primary's
+            // rejection, whether or not the account is blocked.
+            throw NoFactorDenied(method);
+        }
         StrongAuthenticationMethods methods = await MethodsAsync(
             subject,
             verifiedAt,
             epoch,
             start.Client,
             resolution,
+            access,
             ct
         );
+        if (
+            methods == StrongAuthenticationMethods.None
+            && LoginAccess.RequiresMultiFactor(access)
+        )
+        {
+            // No factor to ask for: a restricted session, or a refusal now.
+            await SetupRestrictionAsync(subject, ct);
+        }
         DateTimeOffset now = _clock.GetUtcNow();
         (LoginContinuation created, string issued) = New(
             subject,
@@ -849,6 +964,7 @@ public sealed class LoginFlowService
             ExternalIdentity = external,
             EmailLinkLogin = emailLinkLogin,
             Resolution = resolution,
+            Access = access,
         };
         await Continuations().CreateAsync(created, ct);
         if (methods != StrongAuthenticationMethods.None)
@@ -935,6 +1051,32 @@ public sealed class LoginFlowService
                 null
             );
         }
+        // The passkey is the factor: judged once the assertion resolved the
+        // subject, before any session, and before a block is told.
+        AuthenticationSubject asserted = proof?.Subject ?? resolution!.Subject;
+        if (
+            Access is not null
+            && await Access.EvaluateAsync(asserted, LoginMethods.Passkey, ct)
+                is { } access
+        )
+        {
+            if (access.Decision.Outcome == AccessOutcome.Deny)
+            {
+                Access.SignalDeny(asserted);
+                throw AuthenticationPolicyEvaluator.Denied();
+            }
+            // A passkey without user verification is a Primary login: below
+            // what RequireMultiFactor asks, as an authority that asked it
+            // would refuse it.
+            if (
+                proof is not null
+                && LoginAccess.RequiresMultiFactor(access.Decision.Outcome)
+                && !LoginAccess.TookSecondFactor(proof.Assurance)
+            )
+            {
+                throw Error("Authentication.AssuranceInsufficient");
+            }
+        }
         if (proof is not null)
         {
             return proof;
@@ -1006,9 +1148,11 @@ public sealed class LoginFlowService
         LoginEpoch epoch,
         SessionClient client,
         AccountResolution? resolution,
+        LoginAccessState? access,
         CancellationToken ct
     )
     {
+        bool force = Forced(access);
         bool blocked = resolution?.Status == AccountResolutionStatus.Blocked;
         AuthenticationAccount account = await _accounts.ReadAsync(subject, ct)
             ?? AuthenticationRules.Empty(subject);
@@ -1025,7 +1169,20 @@ public sealed class LoginFlowService
                     : StrongAuthenticationMethods.Recovery
             );
         StrongAuthenticationMethods methods;
-        if (blocked)
+        if (blocked && LoginAccess.Denies(access))
+        {
+            // Under a Deny the offer is the factor set the password service
+            // judged the subject by, whatever the blocked offer: the Deny
+            // refuses after the factor, and the block is never told.
+            methods =
+                await FactorsAsync(account, ct)
+                | (
+                    enrolled
+                    & _strong.Methods
+                    & StrongAuthenticationMethods.Recovery
+                );
+        }
+        else if (blocked)
         {
             // The same offer an active subject with these factors gets, so
             // nothing before the factor tells the two apart.
@@ -1059,7 +1216,9 @@ public sealed class LoginFlowService
                 AuthenticationAssurance.Primary,
                 policy.RequiredAssurance
             )
-                ? StrongAuthenticationMethods.None
+                ? force
+                    ? await ForcedAsync(account, enrolled, policy, access, ct)
+                    : StrongAuthenticationMethods.None
                 : enrolled & policy.Methods & _strong.Methods & SecondFactors;
             if (
                 methods == StrongAuthenticationMethods.None
@@ -1073,6 +1232,31 @@ public sealed class LoginFlowService
             }
         }
         return methods;
+    }
+
+    // The factors the access policy asks for when the authority asked none:
+    // the shared factor set (AllowedFactors still applies) with the enrolled
+    // recovery codes. RequireMultiFactor keeps them inside the methods the
+    // host's authority offers, and is None when no TOTP or passkey remains:
+    // the no-factor path. A Deny offers the whole set, so its factor or
+    // no-factor path is the one the password service judged by.
+    private async Task<StrongAuthenticationMethods> ForcedAsync(
+        AuthenticationAccount account,
+        StrongAuthenticationMethods enrolled,
+        AuthenticationPolicy policy,
+        LoginAccessState? access,
+        CancellationToken ct
+    )
+    {
+        StrongAuthenticationMethods factors = await FactorsAsync(account, ct);
+        StrongAuthenticationMethods methods =
+            (factors | (enrolled & StrongAuthenticationMethods.Recovery))
+            & (LoginAccess.Denies(access) ? SecondFactors : policy.Methods)
+            & _strong.Methods
+            & SecondFactors;
+        return (methods & factors) == StrongAuthenticationMethods.None
+            ? StrongAuthenticationMethods.None
+            : methods;
     }
 
     // minted: a Login proof the caller already holds for this subject
@@ -1113,6 +1297,7 @@ public sealed class LoginFlowService
             PrimaryChallenge,
             proof,
             start,
+            current.Access,
             ct
         );
     }
@@ -1125,9 +1310,28 @@ public sealed class LoginFlowService
         string challengeId,
         AuthenticationTicket? proof,
         LoginStart start,
+        LoginAccessState? access,
         CancellationToken ct
     )
     {
+        if (LoginAccess.Denies(access))
+        {
+            // The factor verified (or none was asked for): the Deny of the
+            // strictest step refuses now, before a block is told, the
+            // continuation is spent and no proof is redeemed.
+            await Continuations()
+                .DiscardAsync(
+                    current.Id,
+                    _clock.GetUtcNow(),
+                    CancellationToken.None
+                );
+            if (challengeId == PrimaryChallenge)
+            {
+                throw NoFactorDenied(current.PrimaryMethod);
+            }
+            Access?.SignalDeny(current.Subject);
+            throw AuthenticationPolicyEvaluator.Denied();
+        }
         if (current.Resolution?.Status == AccountResolutionStatus.Blocked)
         {
             await Continuations()
@@ -1179,6 +1383,7 @@ public sealed class LoginFlowService
             challengeId != PrimaryChallenge,
             proof.Token,
             start,
+            access,
             ct
         );
     }
@@ -1188,9 +1393,16 @@ public sealed class LoginFlowService
         bool secondFactor,
         string proof,
         LoginStart start,
+        LoginAccessState? access,
         CancellationToken ct
     )
     {
+        // A login that must have a factor and has none gets the setup
+        // restriction, from the strictest decision of its steps.
+        SessionRestrictionPolicy? forced =
+            !secondFactor && LoginAccess.RequiresMultiFactor(access)
+                ? await SetupRestrictionAsync(current.Subject, ct)
+                : null;
         // A deferred continuation stored no options; the finish request
         // (or its retry) carries them.
         _flow.Set(
@@ -1211,6 +1423,7 @@ public sealed class LoginFlowService
                 Persistent = current.Deferred
                     ? start.Persistent
                     : current.Persistent,
+                ForcedRestriction = forced,
             },
             ct
         );
@@ -1263,14 +1476,43 @@ public sealed class LoginFlowService
             {
                 // A lost response: the session store replays the grant of
                 // this proof and requestId, or starts the session if the
-                // first call died before it.
+                // first call died before it. The replaying request is a step
+                // of its own, judged and folded as any other.
+                bool secondFactor = current.ChallengeId != PrimaryChallenge;
+                LoginAccessState? access = await StepAccessAsync(
+                    current.Access,
+                    true,
+                    current.Subject,
+                    current.PrimaryMethod,
+                    ct
+                );
+                if (LoginAccess.Denies(access))
+                {
+                    if (!secondFactor)
+                    {
+                        throw NoFactorDenied(current.PrimaryMethod);
+                    }
+                    Access?.SignalDeny(current.Subject);
+                    throw AuthenticationPolicyEvaluator.Denied();
+                }
+                if (
+                    !secondFactor
+                    && LoginAccess.RequiresMultiFactor(access)
+                    && !LoginAccess.RequiresMultiFactor(current.Access)
+                )
+                {
+                    // A store replay returns the session as it started, so
+                    // a factor first required now cannot restrict it.
+                    throw Error("Authentication.MfaLoginRequired");
+                }
                 return (
                     current,
                     await SignInAsync(
                         current,
-                        current.ChallengeId != PrimaryChallenge,
+                        secondFactor,
                         proof,
                         retry,
+                        access,
                         ct
                     )
                 );
@@ -1554,6 +1796,80 @@ public sealed class LoginFlowService
         }
         AuthenticationRules.SubjectKey(subject);
     }
+
+    // This step's Login decision folded into the state the continuation
+    // kept; the state alone when access is not active for the request. A
+    // later step without a stored state is a continuation from before the
+    // upgrade: judged alone, and it can share no zone.
+    private async Task<LoginAccessState?> StepAccessAsync(
+        LoginAccessState? stored,
+        bool laterStep,
+        AuthenticationSubject subject,
+        LoginMethods method,
+        CancellationToken ct
+    ) =>
+        Access is not null
+        && await Access.EvaluateAsync(subject, method, ct) is { } result
+            ? LoginAccess.Fold(stored, !laterStep, result)
+            : stored;
+
+    // The access policy needs a factor: RequireMultiFactor, or a Deny that
+    // is answered only after the factor, so a subject with a factor never
+    // learns the zone from its password.
+    private static bool Forced(LoginAccessState? access) =>
+        LoginAccess.RequiresMultiFactor(access) || LoginAccess.Denies(access);
+
+    // The factors the access policy can ask of the subject, the set the
+    // password service judged the Deny with; None without access.
+    private async Task<StrongAuthenticationMethods> FactorsAsync(
+        AuthenticationAccount account,
+        CancellationToken ct
+    ) =>
+        Access is null
+            ? StrongAuthenticationMethods.None
+            : await Access.FactorsAsync(account, ct);
+
+    private async Task<bool> HasFactorAsync(
+        AuthenticationSubject subject,
+        CancellationToken ct
+    ) =>
+        await FactorsAsync(
+            await _accounts.ReadAsync(subject, ct)
+                ?? AuthenticationRules.Empty(subject),
+            ct
+        ) != StrongAuthenticationMethods.None;
+
+    // The restriction of a login the access policy asks a factor of when the
+    // subject has none: a SetupRequired session while the host issues them,
+    // otherwise Authentication.MfaSetupRequired.
+    private async Task<SessionRestrictionPolicy> SetupRestrictionAsync(
+        AuthenticationSubject subject,
+        CancellationToken ct
+    )
+    {
+        bool restrict = _identity.Mfa.RestrictSetupRequiredSessions;
+        TimeSpan lifetime = _identity.Mfa.SetupSessionLifetime;
+        if (_evaluator is { } evaluator)
+        {
+            MfaPolicy mfa = await evaluator.MfaPolicyAsync(subject, ct);
+            restrict = mfa.RestrictSetupRequiredSessions;
+            lifetime = mfa.SetupSessionLifetime;
+        }
+        return restrict
+            ? new(SessionRestrictionKind.SetupRequired, lifetime)
+            : throw Error("Authentication.MfaSetupRequired");
+    }
+
+    // A Deny for a subject without a factor answers as a wrong credential
+    // of the primary that was used; nothing says a zone refused it.
+    private static StrongAuthenticationException NoFactorDenied(
+        LoginMethods method
+    ) =>
+        Error(
+            method == LoginMethods.Password
+                ? "Authentication.InvalidCredentials"
+                : "Authentication.InvalidProof"
+        );
 
     private ILoginContinuationStore Continuations() =>
         _continuations

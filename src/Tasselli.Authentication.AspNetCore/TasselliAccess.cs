@@ -41,8 +41,12 @@ public static class TasselliAccess
     /// the policy is invalid, when no IAccessPolicyStore is registered, when a
     /// country list has no ICountryResolver, when AllowTenantZones has no
     /// IAccessTenantSnapshots, when a filter marked
-    /// IRequestCorrelationStartupFilter is registered after this call and
-    /// when a registered CredentialService holds no coverage.
+    /// IRequestCorrelationStartupFilter is registered after this call, when
+    /// a registered CredentialService holds no coverage, when the registered
+    /// IStrongAuthenticationStore writes the access audit through a context
+    /// that does not map AuthenticationAuditAccessConfiguration and when a
+    /// host rule at the Login point names SubjectRoles without
+    /// AddTasselliIdentity.
     /// </summary>
     public static IServiceCollection AddTasselliAccess(
         this IServiceCollection services,
@@ -117,6 +121,20 @@ public static class TasselliAccess
                 CredentialCoverageCheck.Failure
             )
             .ValidateOnStart();
+        services
+            .AddOptions<LoginAccessChecks>()
+            .Validate<IServiceProvider>(
+                (_, provider) => LoginAccessChecks.AuditMapped(provider),
+                LoginAccessChecks.AuditFailure
+            )
+            .Validate<IServiceProvider>(
+                (_, provider) => LoginAccessChecks.RolesKnown(provider),
+                LoginAccessChecks.RolesFailure
+            )
+            .ValidateOnStart();
+        // The session /login judges its proof whether or not the identity
+        // services are registered.
+        LoginAccess.Register(services);
         services.TryAddScoped<AccessRequestContext>();
         services.TryAddScoped<IAccessRequestContext>(provider =>
             provider.GetRequiredService<AccessRequestContext>()
@@ -518,6 +536,60 @@ internal sealed class CredentialCoverageCheck
         return scope
             .ServiceProvider.GetRequiredService<CredentialService>()
             .HasAccessCoverage;
+    }
+}
+
+// The start checks of the Login point, in an options type of their own for
+// the reason CredentialCoverageCheck gives. A Deny that cannot be audited
+// would answer 500 where a wrong password answers 400, and a role rule whose
+// roles are never read would never match: both fail the start instead.
+internal sealed class LoginAccessChecks
+{
+    internal const string AuditFailure =
+        "The registered IStrongAuthenticationStore writes the access audit through a context that does not map it: apply AuthenticationAuditAccessConfiguration to that context.";
+
+    internal const string RolesFailure =
+        "A host rule at the Login point names SubjectRoles, but no AuthenticationPolicyEvaluator reads the roles of a subject: register AddTasselliIdentity, or remove the roles.";
+
+    // Reads the store's model only; no connection is opened. A store that
+    // does not say how it writes the detail is not touched.
+    internal static bool AuditMapped(IServiceProvider services)
+    {
+        if (
+            services.GetService<IServiceProviderIsService>() is not { } known
+            || !known.IsService(typeof(IStrongAuthenticationStore))
+        )
+        {
+            return true;
+        }
+        using IServiceScope scope = services.CreateScope();
+        return scope.ServiceProvider.GetService<IStrongAuthenticationStore>()
+                is not IAccessAuditMapping mapping
+            || mapping.MapsAccessAudit();
+    }
+
+    internal static bool RolesKnown(IServiceProvider services)
+    {
+        ImmutableArray<AccessRule> rules;
+        try
+        {
+            rules = services
+                .GetRequiredService<IOptions<TasselliAccessOptions>>()
+                .Value.HostRules;
+        }
+        catch (OptionsValidationException)
+        {
+            // Invalid options are reported by their own validator.
+            return true;
+        }
+        return rules.IsDefault
+            || !rules.Any(rule =>
+                (rule.Points & AccessPoint.Login) != 0
+                && !rule.SubjectRoles.IsDefaultOrEmpty
+            )
+            || services
+                .GetService<IServiceProviderIsService>()
+                ?.IsService(typeof(AuthenticationPolicyEvaluator)) == true;
     }
 }
 

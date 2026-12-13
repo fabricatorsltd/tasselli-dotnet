@@ -220,6 +220,20 @@ public sealed record SessionLoginOptions
 {
     /// <summary>False caps the session at InteractiveSessionOptions.TransientAbsoluteLifetime and writes browser-session cookies.</summary>
     public bool Persistent { get; init; } = true;
+
+    // Set by the login routes of this package only. A restriction the access
+    // policy forces on a login that has no second factor to ask for.
+    internal SessionRestrictionPolicy? ForcedRestriction { get; init; }
+
+    // Runs after the store started the session and before the post-login
+    // hooks, with the session's authentication (its subject and the
+    // assurance of the spent proof); a throw revokes the session and answers
+    // as the throw does.
+    internal Func<
+        SessionAuthentication,
+        CancellationToken,
+        Task
+    >? Admission { get; init; }
 }
 
 public sealed record SessionCredentials(

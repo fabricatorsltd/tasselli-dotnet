@@ -1170,6 +1170,9 @@ public sealed partial class SessionHttpTests
                     {
                         Zone = ZoneCondition.OutsideZone,
                         ZoneId = "hq",
+                        // Not the admin: the session /login is a Login
+                        // point, and the test reads the rule, not a login.
+                        SubjectRoles = ["contractor"],
                     },
                 ]
         );
@@ -1233,7 +1236,12 @@ public sealed partial class SessionHttpTests
                         "host-only",
                         AccessPoint.Login,
                         AccessOutcome.Deny
-                    ),
+                    )
+                    {
+                        // Not the admin, whose session /login is a Login
+                        // point.
+                        SubjectRoles = ["contractor"],
+                    },
                 ]
         );
         Caller caller = await AccessAdminAsync(host);

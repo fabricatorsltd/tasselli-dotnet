@@ -17,7 +17,7 @@ using Tasselli.Kernel.Common;
 namespace Tasselli.Integrations.Tests;
 
 // Section 5.7: the login continuation store and LoginFlowService.
-public sealed class LoginContinuationTests
+public sealed partial class LoginContinuationTests
 {
     private const string RecoveryCode = "0123456789ABCDEF0123456789ABCDEF";
 
@@ -2348,6 +2348,8 @@ public sealed class LoginContinuationTests
 
         public EfLoginContinuationStore<PasswordContext> Store { get; }
 
+        private readonly Func<LoginAccess?, LoginFlowService> _flows;
+
         public LoginFlowService Flow { get; }
 
         public Harness(
@@ -2375,33 +2377,46 @@ public sealed class LoginContinuationTests
                 }
             );
             Store = new(f.Factory, f.StateProtector);
-            Flow = new(
-                missing ? null : store ?? Store,
-                limiter
-                    ?? f.Services.GetRequiredService<IAuthenticationAttemptLimiter>(),
-                accounts ?? f.Store,
-                authority ?? f.Authority,
-                new InteractiveSessionService(
-                    f.Store,
-                    new SessionPrincipalSource(f.Subject),
-                    session,
-                    f.Clock,
-                    [Hook],
-                    flow
-                ),
-                flow,
-                f.Services.GetRequiredService<AuthenticationActorScope>(),
-                Options.Create(identity),
-                f.Services.GetRequiredService<
-                    IOptions<StrongAuthenticationOptions>
-                >(),
+            var sessions = new InteractiveSessionService(
+                f.Store,
+                new SessionPrincipalSource(f.Subject),
                 session,
-                new(TimeSpan.FromMinutes(15), 300),
                 f.Clock,
-                null,
-                evaluator?.Invoke(identity)
+                [Hook],
+                flow
             );
+            AuthenticationPolicyEvaluator? policies = evaluator?.Invoke(
+                identity
+            );
+            _flows = access =>
+                new(
+                    missing ? null : store ?? Store,
+                    limiter
+                        ?? f.Services.GetRequiredService<IAuthenticationAttemptLimiter>(),
+                    accounts ?? f.Store,
+                    authority ?? f.Authority,
+                    sessions,
+                    flow,
+                    f.Services.GetRequiredService<AuthenticationActorScope>(),
+                    Options.Create(identity),
+                    f.Services.GetRequiredService<
+                        IOptions<StrongAuthenticationOptions>
+                    >(),
+                    session,
+                    new(TimeSpan.FromMinutes(15), 300),
+                    f.Clock,
+                    null,
+                    policies
+                )
+                {
+                    Access = access,
+                };
+            Flow = _flows(null);
         }
+
+        // The flow of one request with its own Login point, as each request
+        // has its own scope.
+        public LoginFlowService With(LoginAccess access) => _flows(access);
 
         public async Task<LoginContinuation> FindAsync(string token)
         {

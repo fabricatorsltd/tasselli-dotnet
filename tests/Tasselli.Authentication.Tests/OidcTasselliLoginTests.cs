@@ -10,6 +10,7 @@ using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.Access;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Authentication.OpenIdConnect;
 using Tasselli.Kernel.Common;
@@ -768,6 +769,216 @@ public sealed class OidcTasselliLoginTests
         );
     }
 
+    // RFC 0002, Composition with existing policy, OIDC login: the callback is
+    // a request of the user's browser and is the primary step of the Login
+    // point; the finish route is the next step.
+    [Fact]
+    public async Task ARegistrationContinuedFromADeniedSourceIsARejectedProviderLogin()
+    {
+        AccessPeer peer = new() { Address = "198.51.100.7" };
+        await using Harness h = await Harness.StartAsync(
+            extra: LoginAccessHttpTests.Access(
+                peer,
+                null,
+                [
+                    new AccessRule(
+                        "anonymous-deny",
+                        AccessPoint.Anonymous,
+                        AccessOutcome.Deny
+                    )
+                    {
+                        Zone = ZoneCondition.OutsideZone,
+                        ZoneId = "office",
+                    },
+                ]
+            )
+        );
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        string handle = await h.NotLinkedHandleAsync(browser);
+        peer.Address = "203.0.113.50";
+
+        await ErrorAsync(
+            await browser.RegisterAsync(handle, link: true),
+            HttpStatusCode.BadRequest,
+            "Authentication.ExternalRejected"
+        );
+    }
+
+    [Fact]
+    public async Task ADenyAtTheCallbackForASubjectWithoutAFactorIsARejectedProviderLogin()
+    {
+        AccessPeer peer = new() { Address = "203.0.113.50" };
+        await using Harness h = await Harness.StartAsync(
+            extra: LoginAccessHttpTests.Access(peer, AccessOutcome.Deny)
+        );
+        await h.Host.SeedAsync();
+        OidcBrowser browser = await h.BrowserAsync();
+
+        using (
+            HttpResponseMessage callback = await h.SignInAtProviderAsync(
+                browser
+            )
+        )
+        {
+            // The bridge's answer for a rejected login, no continuation.
+            Assert.Equal(HttpStatusCode.Unauthorized, callback.StatusCode);
+            Assert.Contains(
+                "Authentication.ExternalRejected",
+                await callback.Content.ReadAsStringAsync()
+            );
+        }
+        await ErrorAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+        // Not a failed login of the account: the access row says why.
+        Assert.Equal(
+            0,
+            await h.Host.F.AuditCountAsync(
+                "Authentication.ExternalLoginRejected"
+            )
+        );
+        Assert.Equal(
+            1,
+            await h.Host.F.AuditCountAsync("Authentication.AccessEvaluated")
+        );
+    }
+
+    [Fact]
+    public async Task ACallbackInsideTheZoneSignsInAndTheFinishFromOutsideIsAStepOfItsOwn()
+    {
+        AccessPeer peer = new() { Address = "198.51.100.7" };
+        await using Harness h = await Harness.StartAsync(
+            extra: LoginAccessHttpTests.Access(peer, AccessOutcome.Deny)
+        );
+        await h.Host.SeedAsync();
+        OidcBrowser browser = await h.BrowserAsync();
+        (await h.SignInAtProviderAsync(browser)).Dispose();
+
+        // The browser moved out of the zone between the callback and the
+        // finish: no factor to ask, so the answer is the rejected proof.
+        peer.Address = "203.0.113.50";
+        await ErrorAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+    }
+
+    [Fact]
+    public async Task ACallbackDenyForASubjectWithAFactorRefusesAfterTheFactor()
+    {
+        AccessPeer peer = new() { Address = "203.0.113.50" };
+        await using Harness h = await Harness.StartAsync(
+            extra: LoginAccessHttpTests.Access(peer, AccessOutcome.Deny)
+        );
+        string secret = await h.Host.SeedFactorsAsync();
+        OidcBrowser browser = await h.BrowserAsync();
+        using (
+            HttpResponseMessage callback = await h.SignInAtProviderAsync(
+                browser
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
+        }
+
+        JsonElement prompt = await LoginHost.ValueAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId())
+        );
+        Assert.Equal(
+            "secondFactorRequired",
+            prompt.GetProperty("status").GetString()
+        );
+        // The factor arrives from inside the zone; the callback's Deny holds.
+        peer.Address = "198.51.100.7";
+        await ErrorAsync(
+            await browser.PostAsync(
+                "/auth/identity/login/browser/second-factor/totp",
+                new
+                {
+                    continuation = prompt
+                        .GetProperty("continuation")
+                        .GetString(),
+                    code = Totp.Compute(
+                        secret,
+                        h.Oidc.Clock.GetUtcNow().ToUnixTimeSeconds() / 30
+                    ),
+                    requestId = InteractiveSessionService.NewRequestId(),
+                }
+            ),
+            HttpStatusCode.Forbidden,
+            "Authentication.AccessDenied"
+        );
+    }
+
+    [Fact]
+    public async Task ARequireMultiFactorCallbackForASubjectWithoutAFactorGetsASetupSession()
+    {
+        AccessPeer peer = new() { Address = "203.0.113.50" };
+        await using Harness h = await Harness.StartAsync(
+            extra: LoginAccessHttpTests.Access(
+                peer,
+                AccessOutcome.RequireMultiFactor
+            )
+        );
+        await h.Host.SeedAsync();
+        OidcBrowser browser = await h.BrowserAsync();
+        (await h.SignInAtProviderAsync(browser)).Dispose();
+
+        JsonElement value = await LoginHost.ValueAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId())
+        );
+
+        Assert.Equal("signedIn", value.GetProperty("status").GetString());
+        Assert.NotEqual(
+            JsonValueKind.Null,
+            value.GetProperty("session").GetProperty("restriction").ValueKind
+        );
+    }
+
+    [Fact]
+    public async Task AnUnreadablePolicyIsARejectedCallbackAndA503AtTheFinish()
+    {
+        AccessPeer peer = new() { Address = "198.51.100.7" };
+        var breaker = new LoginAccessHttpTests.BreakerSwitch { Failing = true };
+        await using Harness h = await Harness.StartAsync(extra: services =>
+        {
+            services.AddScoped<IAccessPolicyEvaluator>(
+                provider => new LoginAccessHttpTests.SubjectBreaker(
+                    provider.GetRequiredService<AccessPolicyEvaluator>(),
+                    breaker
+                )
+            );
+            LoginAccessHttpTests.Access(peer, AccessOutcome.Deny)(services);
+        });
+        await h.Host.SeedAsync();
+        OidcBrowser browser = await h.BrowserAsync();
+
+        // The bridge can answer only a rejected login, and nothing is stored.
+        using (
+            HttpResponseMessage callback = await h.SignInAtProviderAsync(
+                browser
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, callback.StatusCode);
+        }
+
+        // Readable at the callback, unreadable at the finish: 503.
+        breaker.Failing = false;
+        OidcBrowser second = await h.BrowserAsync();
+        (await h.SignInAtProviderAsync(second)).Dispose();
+        breaker.Failing = true;
+        await ErrorAsync(
+            await second.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.ServiceUnavailable,
+            "Authentication.AccessPolicyUnavailable"
+        );
+    }
+
     private static void ExternalLogin(
         List<TasselliIdentityOptions> options,
         bool enabled
@@ -806,7 +1017,8 @@ public sealed class OidcTasselliLoginTests
             OidcProviderProfile profile = OidcProviderProfile.Google,
             IPostLoginHook? hook = null,
             bool productFirst = false,
-            Action<TasselliIdentityOptions>? identity = null
+            Action<TasselliIdentityOptions>? identity = null,
+            Action<IServiceCollection>? extra = null
         )
         {
             Harness harness = new();
@@ -824,6 +1036,7 @@ public sealed class OidcTasselliLoginTests
                         {
                             services.AddSingleton(hook);
                         }
+                        extra?.Invoke(services);
                     }
                 );
                 harness.Links = new(harness.Host.F.Subject);

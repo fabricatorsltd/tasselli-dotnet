@@ -395,11 +395,13 @@ internal sealed class LoginClient(LoginHost host, SessionProfile profile)
     private readonly Dictionary<string, string> _cookies = new(
         StringComparer.Ordinal
     );
-    private string? _binding;
     private string? _access;
     private string? _refresh;
 
     public string Csrf { get; private set; } = "";
+
+    // The native client context; null for a browser.
+    public string? Binding { get; private set; }
 
     public string Profile =>
         profile == SessionProfile.Browser ? "browser" : "native";
@@ -431,7 +433,7 @@ internal sealed class LoginClient(LoginHost host, SessionProfile profile)
             false,
             null
         );
-        _binding = (await ReadAsync(native)).GetProperty("binding").GetString();
+        Binding = (await ReadAsync(native)).GetProperty("binding").GetString();
     }
 
     // The credentials before a response the caller then pretends to lose.
@@ -458,7 +460,7 @@ internal sealed class LoginClient(LoginHost host, SessionProfile profile)
         // A refresh answer keeps the binding it was given.
         if (value.TryGetProperty("binding", out JsonElement binding))
         {
-            _binding = binding.GetString();
+            Binding = binding.GetString();
         }
         _access = value.GetProperty("accessToken").GetString();
         _refresh = value.GetProperty("refreshToken").GetString();
@@ -547,7 +549,7 @@ internal sealed class LoginClient(LoginHost host, SessionProfile profile)
             body,
             profile == SessionProfile.Browser ? null
                 : rejected ? "not-a-binding"
-                : _binding,
+                : Binding,
             _access,
             _cookies.Count == 0
                 ? null

@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.Access;
 using Tasselli.Kernel.AspNetCore;
 using Tasselli.Kernel.Common;
 
@@ -414,6 +415,26 @@ public static class SessionEndpoints
             ?? throw new BadHttpRequestException("JSON required.");
     }
 
+    // The Login point of the session /login, judged once the proof is spent.
+    // A host with access always judges it: a LoginAccess that is missing or
+    // not active on the route fails closed instead of skipping.
+    private static Func<
+        SessionAuthentication,
+        CancellationToken,
+        Task
+    >? LoginAdmission(HttpContext http)
+    {
+        if (http.RequestServices.GetService<IAccessRequestContext>() is null)
+        {
+            return null;
+        }
+        LoginAccess access =
+            http.RequestServices.GetRequiredService<LoginAccess>();
+        return access.Active
+            ? access.AdmitProofAsync
+            : (_, _) => throw LoginAccess.Unavailable();
+    }
+
     private static void MapProfile(
         RouteGroupBuilder group,
         string path,
@@ -445,7 +466,7 @@ public static class SessionEndpoints
                                 transport,
                                 profile
                             );
-                            await AnonymousAccess.RequireAsync(
+                            await AnonymousAccess.RequireLoginAsync(
                                 http,
                                 "Authentication.InvalidProof"
                             );
@@ -470,6 +491,11 @@ public static class SessionEndpoints
                                     new SessionLoginOptions
                                     {
                                         Persistent = input.Persistent ?? true,
+                                        // After the proof is spent: a
+                                        // refusal before it would tell an
+                                        // unauthenticated caller what a
+                                        // user id is allowed.
+                                        Admission = LoginAdmission(http),
                                     },
                                     http.RequestAborted
                                 );

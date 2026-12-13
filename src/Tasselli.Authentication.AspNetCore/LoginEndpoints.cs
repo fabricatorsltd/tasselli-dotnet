@@ -332,7 +332,7 @@ public static partial class IdentityEndpoints
                                     profile
                                 );
                             RequirePasswordLogin(http.RequestServices);
-                            await AnonymousAccess.RequireAsync(
+                            await AnonymousAccess.RequireLoginAsync(
                                 http,
                                 "Authentication.InvalidCredentials"
                             );
@@ -441,7 +441,7 @@ public static partial class IdentityEndpoints
                             transport,
                             profile
                         );
-                        await AnonymousAccess.RequireAsync(
+                        await AnonymousAccess.RequireLoginAsync(
                             http,
                             "Authentication.InvalidProof"
                         );
@@ -544,7 +544,7 @@ public static partial class IdentityEndpoints
                             profile
                         );
                         RequireEmailLink(http.RequestServices);
-                        await AnonymousAccess.RequireAsync(
+                        await AnonymousAccess.RequireLoginAsync(
                             http,
                             "Authentication.InvalidProof"
                         );
@@ -597,7 +597,7 @@ public static partial class IdentityEndpoints
                             SessionProfile.Browser
                         );
                         TasselliOidcLogin.RequireEnabled(http.RequestServices);
-                        await AnonymousAccess.RequireAsync(
+                        await AnonymousAccess.RequireLoginAsync(
                             http,
                             "Authentication.InvalidProof"
                         );
@@ -719,7 +719,7 @@ public static partial class IdentityEndpoints
                             transport,
                             profile
                         );
-                        await AnonymousAccess.RequireAsync(
+                        await AnonymousAccess.RequireLoginAsync(
                             http,
                             "Authentication.InvalidProof"
                         );

@@ -208,6 +208,18 @@ public static class TasselliOidcLogin
             await RecordRejectedAsync(services, ct);
             throw Rejected();
         }
+        // The callback is a request of the user's browser, so it is the
+        // primary step of the Login point (the provider's own address never
+        // counts): the source blocks and the Anonymous point first, as every
+        // route does, then the Login point with the subject. The bridge
+        // answers every failure as a rejected login, so a Deny for a subject
+        // without a factor and an unreadable policy both end the callback
+        // there; a subject with a factor goes on, and the finish route
+        // answers its Deny after the factor.
+        await AnonymousAccess.RequireLoginAsync(
+            http,
+            "Authentication.ExternalRejected"
+        );
         string token = await services
             .GetRequiredService<LoginFlowService>()
             .StartDeferredAsync(

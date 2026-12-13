@@ -349,6 +349,7 @@ public static class TasselliIdentityRegistration
         )
         {
             ExternalAccounts = provider.GetService<IExternalAccountAdmission>(),
+            Access = provider.GetRequiredService<LoginAccess>(),
         });
         // Resolved only by the email link routes, which MapTasselliLogin
         // maps when an IEmailLinkLoginMailer is registered and checks the

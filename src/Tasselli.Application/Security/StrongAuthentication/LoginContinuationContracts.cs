@@ -11,6 +11,18 @@ public sealed record LoginEpoch(
     long CredentialVersion
 );
 
+/// <summary>The access decision of a login, as primitives: the strictest decision of the steps so far and the host zone those steps share. A continuation without one was stored before access policy existed.</summary>
+/// <param name="Outcome">The AccessOutcome of the strictest decision as its integer value (0 Allow, 1 RequireMultiFactor, 2 RequireFreshStepUp, 3 Deny).</param>
+/// <param name="RuleId">The rule that decided, or null.</param>
+/// <param name="StepUpMaximumAgeTicks">The RequireFreshStepUp age in ticks, or null for any other outcome.</param>
+/// <param name="HostZoneId">The host zone every step so far was inside; null once a step was outside every host zone or the steps disagreed.</param>
+public sealed record LoginAccessState(
+    int Outcome,
+    string? RuleId,
+    long? StepUpMaximumAgeTicks,
+    string? HostZoneId
+);
+
 /// <summary>Server-side state between a verified primary authentication and the session.</summary>
 public sealed record LoginContinuation(
     Guid Id,
@@ -62,6 +74,9 @@ public sealed record LoginContinuation(
 
     public DateTimeOffset? ReceiptUntil { get; init; }
 
+    /// <summary>The strictest access decision of the steps so far. Null for a continuation stored before access policy existed, or by a store that does not keep it; the next step is then judged alone.</summary>
+    public LoginAccessState? Access { get; init; }
+
     public override string ToString() => "[login continuation]";
 }
 
@@ -70,7 +85,8 @@ public sealed record LoginContinuation(
 /// fallback. Every Try method is one conditional write that returns false or
 /// null for every loser. FindAsync returns every field as created, including
 /// ExternalIdentity.ExternalAccount: without it the runtime provider recheck
-/// before the session is skipped.
+/// before the session is skipped. Access is written once with the other
+/// immutable fields; a store that drops it makes the next step judged alone.
 /// </summary>
 public interface ILoginContinuationStore
 {

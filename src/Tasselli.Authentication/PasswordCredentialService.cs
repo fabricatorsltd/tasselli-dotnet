@@ -5,6 +5,7 @@ using Tasselli.Application.Security.ActionLimits;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.Access;
 using Tasselli.Kernel.Common;
 
 namespace Tasselli.Authentication;
@@ -64,6 +65,9 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
 
     // The decoy hooks this instance received.
     internal DecoyGate Decoys { get; }
+
+    // The Login point (RFC 0002): null in a host without access policy.
+    internal LoginAccess? Access { get; init; }
 
     internal PasswordCredentialService(
         PasswordVerifier verifier,
@@ -745,6 +749,40 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         bool decoy = subject is null
             ? Decoys.TryMatchLogin(login, out Guid decoyEntry)
             : Decoys.TryMatchSubject(subject, out decoyEntry);
+        // Judged for every attempt, whatever the verification result, with
+        // the factors the Deny response rule reads, and for the absent
+        // subject when the login resolves to none: a wrong password and an
+        // unknown login do the reads a Deny does. Only a correct
+        // verification acts on it, so nothing a wrong password answers
+        // depends on the policy; a decoy is acted on as any subject, so its
+        // answer (503 included) is the ordinary one.
+        LoginAccessResult? judgement = Access is not null
+            ? await Access.JudgeAsync(
+                read,
+                LoginMethods.Password,
+                cancellationToken
+            )
+            : null;
+        bool judged = judgement is not null && subject is not null;
+        // An unreadable policy is 503 for a correct password before the
+        // factors matter.
+        bool hasFactor =
+            judgement is { Decision.Unavailable: false }
+            && await Access!.HasFactorAsync(
+                account ?? AuthenticationRules.Empty(read),
+                cancellationToken
+            );
+        LoginAccessResult? access =
+            judged
+            && verified != PasswordVerification.Failed
+            && credential is not null
+            && account is not null
+                ? await Access!.EvaluateAsync(
+                    subject!,
+                    LoginMethods.Password,
+                    cancellationToken
+                )
+                : null;
         if (
             verified == PasswordVerification.Failed
             || subject is null
@@ -782,6 +820,16 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
                 now,
                 cancellationToken
             );
+            return new(PasswordLoginStatus.Failed);
+        }
+
+        if (access is { Decision.Outcome: AccessOutcome.Deny } && !hasFactor)
+        {
+            // The synthetic failure of the Deny response rule: a Deny for a
+            // subject without a factor is a wrong password. The name windows
+            // are not given back, nothing is rehashed, rechecked or asked of
+            // the authority, and no rejection row is written: the
+            // AccessEvaluated row the evaluation wrote records the reason.
             return new(PasswordLoginStatus.Failed);
         }
 

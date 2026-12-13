@@ -97,7 +97,7 @@ internal static class AccessTelemetry
 
     internal static void ZoneStoreError() => ZoneStoreErrors.Add(1);
 
-    private static string OutcomeName(AccessDecision decision) =>
+    internal static string OutcomeName(AccessDecision decision) =>
         decision.Outcome switch
         {
             AccessOutcome.Allow => "allow",
@@ -106,7 +106,7 @@ internal static class AccessTelemetry
             _ => "deny",
         };
 
-    private static string ReasonName(AccessReason reason) =>
+    internal static string ReasonName(AccessReason reason) =>
         reason switch
         {
             AccessReason.OutsideZone => "outside_zone",
@@ -117,7 +117,7 @@ internal static class AccessTelemetry
             _ => "none",
         };
 
-    private static string PointName(AccessPoint point) =>
+    internal static string PointName(AccessPoint point) =>
         point switch
         {
             AccessPoint.Login => "login",

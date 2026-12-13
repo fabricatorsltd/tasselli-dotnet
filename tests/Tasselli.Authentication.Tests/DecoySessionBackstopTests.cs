@@ -270,6 +270,52 @@ public sealed class DecoySessionBackstopTests
         );
     }
 
+    [Fact]
+    public async Task AFailedRevokeOfARefusedAdmissionIsCountedAndStillRefuses()
+    {
+        long failures = 0;
+        using System.Diagnostics.Metrics.MeterListener listener =
+            PostLoginHookTests.Listen(
+                "tasselli.authentication.admission_revoke_failures",
+                value => Interlocked.Add(ref failures, value)
+            );
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        var hook = new PostLoginHookTests.RecordingHook();
+        var store = new ReplayingStore(f.Base.Store) { FailRevoke = true };
+        InteractiveSessionService sessions = Service(
+            f,
+            store,
+            new FakeDecoyCatalog(),
+            new RecordingAttemptObserver(),
+            hook,
+            new SecurityEventSink()
+        );
+        SessionClient client = f.NewClient();
+        AuthenticationTicket proof = await f.ProofAsync(client);
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                sessions.LoginWithInformationAsync(
+                    f.Base.Subject,
+                    proof.Token,
+                    InteractiveSessionService.NewRequestId(),
+                    client,
+                    null,
+                    new SessionLoginOptions
+                    {
+                        Admission = (_, _) =>
+                            throw AuthenticationPolicyEvaluator.Denied(),
+                    }
+                )
+            );
+
+        Assert.Equal(AuthenticationPolicyEvaluator.Denied().Code, error.Code);
+        Assert.Single(store.RevokeTokens);
+        Assert.Equal(1, Interlocked.Read(ref failures));
+        Assert.Empty(hook.Calls);
+    }
+
     // POST /login with a garbage proof: the decoy user id (whose principal
     // resolves with empty roles) takes the store path and gets the answer
     // and writes a real user id gets; only a probe attempt is reported.

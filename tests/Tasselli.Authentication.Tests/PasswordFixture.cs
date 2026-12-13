@@ -33,6 +33,9 @@ internal sealed class PasswordContext(DbContextOptions<PasswordContext> options)
             new AuthenticationChallengeConfiguration()
         );
         modelBuilder.ApplyConfiguration(new AuthenticationAuditConfiguration());
+        modelBuilder.ApplyConfiguration(
+            new AuthenticationAuditAccessConfiguration()
+        );
         modelBuilder.ApplyConfiguration(new InteractiveSessionConfiguration());
         modelBuilder.ApplyConfiguration(
             new InteractiveSessionTokenConfiguration()

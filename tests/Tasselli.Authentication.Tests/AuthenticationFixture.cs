@@ -32,7 +32,9 @@ public sealed partial class StrongAuthenticationTests
         public TestAuthority Authority { get; }
         public StrongAuthenticationService Service { get; }
 
-        public AuthenticationFixture(bool postgres = false)
+        // access: the context also maps the access audit detail, which the
+        // session /login of a host with access writes.
+        public AuthenticationFixture(bool postgres = false, bool access = false)
         {
             _postgres = postgres;
             var options = new DbContextOptionsBuilder<AuthenticationContext>();
@@ -46,7 +48,7 @@ public sealed partial class StrongAuthenticationTests
                     "Data Source=" + Path + ";Pooling=False;Default Timeout=30"
                 );
             }
-            Factory = new(options.AddInterceptors(Failure).Options);
+            Factory = new(options.AddInterceptors(Failure).Options, access);
             Store = new(Factory, StateProtector);
             Authority = new(
                 new(
@@ -143,9 +145,8 @@ public sealed partial class StrongAuthenticationTests
         }
     }
 
-    internal sealed class AuthenticationContext(
-        DbContextOptions<AuthenticationContext> options
-    ) : DbContext(options)
+    internal class AuthenticationContext(DbContextOptions options)
+        : DbContext(options)
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -170,11 +171,29 @@ public sealed partial class StrongAuthenticationTests
         }
     }
 
+    // The same tables and the access audit detail; its own type, so the
+    // schema tests keep the model without it.
+    internal sealed class AccessAuthenticationContext(DbContextOptions options)
+        : AuthenticationContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditAccessConfiguration()
+            );
+        }
+    }
+
     internal sealed class AuthenticationFactory(
-        DbContextOptions<AuthenticationContext> options
+        DbContextOptions<AuthenticationContext> options,
+        bool access = false
     ) : IDbContextFactory<AuthenticationContext>
     {
-        public AuthenticationContext CreateDbContext() => new(options);
+        public AuthenticationContext CreateDbContext() =>
+            access
+                ? new AccessAuthenticationContext(options)
+                : new AuthenticationContext(options);
     }
 
     internal sealed class AuditFailure : SaveChangesInterceptor

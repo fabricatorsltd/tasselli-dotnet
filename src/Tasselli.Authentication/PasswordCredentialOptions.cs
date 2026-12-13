@@ -248,7 +248,10 @@ public static class PasswordCredentialRegistration
             provider.GetService<IDecoyCatalog>(),
             provider.GetServices<IAuthenticationAttemptObserver>(),
             provider.GetServices<ISessionEndChannel>()
-        ));
+        )
+        {
+            Access = provider.GetRequiredService<LoginAccess>(),
+        });
         DecoyGate.AddTo(services);
         IdentityPolicyRegistration.Add(services);
         services.TryAddScoped(provider => new PasswordPolicyChecker(

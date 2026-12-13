@@ -967,7 +967,7 @@ public static partial class IdentityEndpoints
                 "Authentication.MethodUnavailable"
             );
         }
-        await AnonymousAccess.RequireAsync(http, deniedCode);
+        await AnonymousAccess.RequireLoginAsync(http, deniedCode);
         TasselliIdentityOptions options = services
             .GetRequiredService<IOptions<TasselliIdentityOptions>>()
             .Value;

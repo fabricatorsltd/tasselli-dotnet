@@ -171,6 +171,11 @@ public sealed class AccessPolicyEvaluator
         return AccessFold.Fold(matches);
     }
 
+    // The host zone the address is inside, by reference; the first by
+    // reference order when zones overlap. Null outside every host zone.
+    internal string? HostZoneOf(IPAddress? address) =>
+        _snapshot.HostIndex.Inside(address)?.Reference;
+
     private static void AddTenant(
         List<AccessDecision> matches,
         AccessTenantSnapshot tenant,

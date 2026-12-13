@@ -12,9 +12,10 @@ internal sealed class SessionFixture : IAsyncDisposable
     public InteractiveSessionService Sessions { get; }
     public StrongAuthenticationService Primary { get; }
 
-    public SessionFixture(bool postgres = false)
+    // access: see AuthenticationFixture.
+    public SessionFixture(bool postgres = false, bool access = false)
     {
-        Base = new(postgres);
+        Base = new(postgres, access);
         Base.Authority.Policy = Base.Authority.Policy with
         {
             Methods =

@@ -199,6 +199,44 @@ public sealed class DecoyPasswordSeamTests
         Assert.Equal(PasswordFixture.Network, attempt.NetworkPartition);
     }
 
+    // The resolver maps another login to the decoy subject: the subject is
+    // matched, not the login that was typed.
+    [Fact]
+    public async Task ALoginThatResolvesToADecoySubjectIsADecoy()
+    {
+        var catalog = new FakeDecoyCatalog();
+        DecoyEntry entry = catalog.AddAccount(
+            new("cloud", TestUserIds.Of("user-1")),
+            "another-login@example.com"
+        );
+        var observer = new RecordingAttemptObserver();
+        await using var f = new PasswordFixture(more: services =>
+        {
+            services.AddSingleton<IDecoyCatalog>(catalog);
+            services.AddSingleton<IAuthenticationAttemptObserver>(observer);
+        });
+        await f.InitializeAsync();
+        await f.SeedAsync();
+
+        PasswordLoginResult result = await f.LoginAsync();
+
+        Assert.Equal(PasswordLoginStatus.Failed, result.Status);
+        Assert.Null(result.Proof);
+        Assert.Equal(entry.Id, Assert.Single(observer.Attempts).DecoyEntryId);
+    }
+
+    [Fact]
+    public void ThePasswordServicesRegisterTheDecoyGate()
+    {
+        var services = new ServiceCollection();
+
+        services.AddTasselliPasswords();
+
+        Assert.Contains(services, descriptor =>
+            descriptor.ServiceType == typeof(DecoyGate)
+        );
+    }
+
     private static async Task<LoginHost> StartAsync(
         FakeDecoyCatalog catalog,
         RecordingAttemptObserver observer,

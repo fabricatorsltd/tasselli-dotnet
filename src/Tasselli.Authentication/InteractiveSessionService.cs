@@ -73,6 +73,12 @@ public sealed partial class InteractiveSessionService(
             description: "Decoy sessions the session backstop could not revoke; the login was refused all the same."
         );
 
+    private static readonly Counter<long> AdmissionRevokeFailures =
+        Telemetry.CreateCounter<long>(
+            "tasselli.authentication.admission_revoke_failures",
+            description: "Sessions a refused login admission could not revoke; the login was refused all the same."
+        );
+
     private readonly IPostLoginHook[] _hooks = [];
 
     private readonly LoginFlowScope? _flow;
@@ -273,7 +279,7 @@ public sealed partial class InteractiveSessionService(
                 requestId,
                 client,
                 loginInformation,
-                options.Persistent,
+                options,
                 cancellationToken
             );
             if (!grant.Replayed)
@@ -1055,10 +1061,11 @@ public sealed partial class InteractiveSessionService(
         string requestId,
         SessionClient client,
         SessionLoginInformation? loginInformation,
-        bool persistent,
+        SessionLoginOptions options,
         CancellationToken cancellationToken
     )
     {
+        bool persistent = options.Persistent;
         ValidateClient(client);
         SessionRules.ValidateLoginInformation(
             loginInformation,
@@ -1072,6 +1079,22 @@ public sealed partial class InteractiveSessionService(
             subject,
             cancellationToken
         );
+        // A restriction the access policy forces (a login that must have a
+        // factor and has none) yields to a product restriction only.
+        if (
+            options.ForcedRestriction is { } forced
+            && (
+                principal.Restriction is null
+                || principal.RestrictionIsCredentialSetup
+            )
+        )
+        {
+            principal = principal with
+            {
+                Restriction = forced,
+                RestrictionIsCredentialSetup = true,
+            };
+        }
         // The cap does not depend on a store honouring Persistent.
         TimeSpan absolute = persistent
             ? _options.AbsoluteLifetime
@@ -1181,6 +1204,34 @@ public sealed partial class InteractiveSessionService(
                 cancellationToken
             );
             throw Invalid();
+        }
+        if (options.Admission is { } admit)
+        {
+            // The login proof is spent by now, as the decoy backstop above
+            // spends it: a refusal revokes the session before any hook, not
+            // cancellable and never failing open.
+            try
+            {
+                await admit(grant.Session.Authentication, cancellationToken);
+            }
+            catch (Exception)
+            {
+                try
+                {
+                    await store.RevokeSessionAsync(
+                        grant.Session,
+                        grant.Session.Id,
+                        clock.GetUtcNow(),
+                        false,
+                        CancellationToken.None
+                    );
+                }
+                catch (Exception)
+                {
+                    AdmissionRevokeFailures.Add(1);
+                }
+                throw;
+            }
         }
         // The cookie mode follows the request, not the store's echo; a
         // replay keeps the mode of the session it returns.

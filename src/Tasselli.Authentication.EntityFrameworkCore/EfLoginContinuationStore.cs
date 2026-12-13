@@ -105,7 +105,8 @@ public sealed class EfLoginContinuationStore<TContext>(
                         continuation.ExternalIdentity,
                         continuation.EmailLinkLogin,
                         continuation.Resolution,
-                        continuation.Deferred
+                        continuation.Deferred,
+                        continuation.Access
                     )
                 ),
             }
@@ -163,6 +164,7 @@ public sealed class EfLoginContinuationStore<TContext>(
             EmailLinkLogin = payload.EmailLinkLogin,
             Resolution = payload.Resolution,
             Deferred = payload.Deferred,
+            Access = payload.Access,
             ConsumedAt = row.ConsumedUtcTicks is { } consumed
                 ? Instant(consumed)
                 : null,
@@ -409,7 +411,8 @@ public sealed class EfLoginContinuationStore<TContext>(
         OidcExternalIdentity? ExternalIdentity,
         string? EmailLinkLogin,
         AccountResolution? Resolution,
-        bool Deferred
+        bool Deferred,
+        LoginAccessState? Access = null
     );
 }
 

@@ -787,7 +787,8 @@ public sealed partial class SessionHttpTests
 
     private sealed class HttpFixture : IAsyncDisposable
     {
-        public SessionFixture State { get; } = new();
+        // A host with access audits the Deny of its session /login.
+        public SessionFixture State { get; } = new(access: true);
         public WebApplication App { get; private set; } = null!;
         public HttpClient Client { get; private set; } = null!;
         public int Writes { get; private set; }
