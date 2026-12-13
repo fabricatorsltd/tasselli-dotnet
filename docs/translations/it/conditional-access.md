@@ -1025,8 +1025,8 @@ Una sessione ha un contesto selezionato solo tramite `POST /session-context`, ch
 `MapTasselliSessionContext` mappa dopo `AddTasselliSessionAssertions` (vedi
 [asserzioni di sessione](doc:bff-authentication#verify-the-session-assertion-in-the-bff)),
 o tramite una tua chiamata a `InteractiveSessionService.SelectContextAsync`. Il
-contesto conta come tenant solo con `AllowTenantZones` e un `ISessionClaimsSource`
-registrato. Senza di essi un refresh valuta solo le regole dell'host, e ogni punto
+contesto conta come tenant solo con l'evaluator integrato, `AllowTenantZones` e un
+`ISessionClaimsSource` registrato. Senza di essi un refresh valuta solo le regole dell'host, e ogni punto
 che ripiega sul contesto selezionato non trova alcun tenant.
 
 | Decisione al refresh | Risultato |

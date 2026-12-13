@@ -959,8 +959,8 @@ A session has a selected context only through `POST /session-context`, which
 `MapTasselliSessionContext` maps after `AddTasselliSessionAssertions` (see
 [session assertions](doc:bff-authentication#verify-the-session-assertion-in-the-bff)),
 or through your own call to `InteractiveSessionService.SelectContextAsync`. The
-context counts as a tenant only with `AllowTenantZones` and a registered
-`ISessionClaimsSource`. Without them a refresh evaluates the host rules alone,
+context counts as a tenant only with the built-in evaluator, `AllowTenantZones`
+and a registered `ISessionClaimsSource`. Without them a refresh evaluates the host rules alone,
 and every point that falls back to the selected context finds no tenant.
 
 | Decision at refresh | Result |
