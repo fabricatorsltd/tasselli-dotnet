@@ -562,6 +562,13 @@ fattore:
 { "status": "secondFactorRequired", "continuation": "...", "methods": ["totp", "passkey", "recovery"], "expiresAt": "2026-11-22T08:05:00+00:00" }
 ```
 
+La richiesta arriva non appena l'account ha un TOTP o una passkey: dopo che un
+utente ne registra uno, un login con password, link via email o OIDC su qualsiasi
+dispositivo lo chiede, e `methods` elenca solo i fattori che l'account possiede
+(`["passkey"]` per una sola passkey). Un utente su un nuovo dispositivo accede con
+una passkey sincronizzata, o con un codice di recupero dove le sessioni di
+recupero sono consentite, a meno che un fattore ricordato non ammetta il login.
+
 Con `RememberedFactor`, questa richiesta porta anche `rememberFactorOffered: true` e
 `rememberFactorScope` (`"zone"` o `"anyNetwork"`) quando l'indirizzo è dentro una
 zona elencata, oppure ovunque con `AnyNetwork`, ed entrambi sono omessi altrimenti.

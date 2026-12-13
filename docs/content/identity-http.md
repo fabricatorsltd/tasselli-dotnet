@@ -519,6 +519,13 @@ second factor is needed, the answer is a prompt, and the client continues with
 { "status": "secondFactorRequired", "continuation": "...", "methods": ["totp", "passkey", "recovery"], "expiresAt": "2026-11-22T08:05:00+00:00" }
 ```
 
+The prompt comes as soon as the account has a TOTP or a passkey: once a user
+enrolls one, a password, email-link or OIDC login on any device asks for it, and
+`methods` lists only the factors the account holds (`["passkey"]` for a passkey
+alone). A user on a new device signs in with a synced passkey, or with a recovery
+code where recovery sessions are allowed, unless a remembered factor admits the
+login.
+
 With `RememberedFactor`, this prompt also carries `rememberFactorOffered: true` and
 `rememberFactorScope` (`"zone"` or `"anyNetwork"`) when the address is inside a
 listed zone, or anywhere with `AnyNetwork`, and both are omitted otherwise. The
