@@ -24,7 +24,8 @@ consuma il ticket accanto al suo effetto di business.
   la frase da digitare e l'autenticazione richiesta.
 - **Ticket:** la risposta monouso della route di verifica, inviata in
   `X-Tasselli-Action-Ticket`.
-- **Chiave dell'operazione:** l'`Idempotency-Key` della richiesta, se ne porta una.
+- **Chiave dell'operazione:** l'`Idempotency-Key` della richiesta, se ne porta una:
+  da 16 a 128 caratteri tra `A-Z`, `a-z`, `0-9`, `_` e `-`, per esempio un GUID.
 
 Un ticket è legato all'utente, alla sessione, al contesto selezionato, al tenant
 ammesso, all'azione, ai target e alle loro versioni, al payload e alla chiave
@@ -389,7 +390,7 @@ suo posto:
 | 403 `Authentication.ActionConfirmationUnavailable` | Un altro schema autenticato, come una chiave API, oppure una sessione Recovery |
 | 403 `Authentication.SessionRestricted` | Una sessione limitata, anche dove l'endpoint ne ammette una |
 | 409 `Impersonation.ActorRefused` | Una sessione di impersonificazione |
-| 400 `Authentication.InvalidInput` | Più di un header di ticket o di chiave, una chiave dell'operazione non valida o mancante, troppi target o un payload oltre il limite |
+| 400 `Authentication.InvalidInput` | Più di un header di ticket o di chiave, una chiave dell'operazione non valida o mancante (la descrizione indica il formato), troppi target o un payload oltre il limite |
 | 405 `Authentication.InvalidInput` | Una richiesta GET, HEAD, OPTIONS o TRACE arrivata all'endpoint, come un preflight CORS che il routing ammette senza un middleware CORS che gli risponda; controllata prima della sessione |
 | 404, vuoto, `no-store` | `Resolve` ha restituito null: non viene scritto nulla e nessuna challenge nomina la risorsa |
 | 429 `Authentication.ActionConfirmationLimit` | In cooldown oppure oltre `ChallengesPerWindow`; `Retry-After` indica quando riprovare |

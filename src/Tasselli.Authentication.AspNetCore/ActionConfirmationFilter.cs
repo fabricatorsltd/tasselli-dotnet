@@ -194,7 +194,7 @@ internal sealed partial class ActionConfirmationFilter(
             return Deny(
                 options,
                 InvalidInput(
-                    "Send at most one action ticket and one valid operation key."
+                    "Send at most one action ticket and one operation key of 16 to 128 characters from A-Z, a-z, 0-9, '_' and '-'."
                 ),
                 StatusCodes.Status400BadRequest
             );

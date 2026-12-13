@@ -24,7 +24,8 @@ effect.
   it, the phrase to type and the authentication required.
 - **Ticket:** the one-use answer of the verification route, sent in
   `X-Tasselli-Action-Ticket`.
-- **Operation key:** the request's `Idempotency-Key`, when it carries one.
+- **Operation key:** the request's `Idempotency-Key`, when it carries one: 16 to
+  128 characters from `A-Z`, `a-z`, `0-9`, `_` and `-`, for example a GUID.
 
 A ticket is bound to the user, the session, the selected context, the admitted
 tenant, the action, the targets and their versions, the payload and the
@@ -382,7 +383,7 @@ Other answers it can give before or instead of a challenge:
 | 403 `Authentication.ActionConfirmationUnavailable` | Another authenticated scheme, such as an API key, or a Recovery session |
 | 403 `Authentication.SessionRestricted` | A restricted session, even where the endpoint admits one |
 | 409 `Impersonation.ActorRefused` | An impersonation session |
-| 400 `Authentication.InvalidInput` | More than one ticket or key header, an invalid or missing operation key, too many targets or a payload over the limit |
+| 400 `Authentication.InvalidInput` | More than one ticket or key header, an invalid or missing operation key (the description names the format), too many targets or a payload over the limit |
 | 405 `Authentication.InvalidInput` | A GET, HEAD, OPTIONS or TRACE request that reached the endpoint, such as a CORS preflight the routing admits without CORS middleware to answer it; checked before the session |
 | 404, empty, `no-store` | `Resolve` returned null: nothing is written and no challenge names the resource |
 | 429 `Authentication.ActionConfirmationLimit` | In cooldown or over `ChallengesPerWindow`; `Retry-After` says when |

@@ -354,6 +354,9 @@
   senza un fattore del genere, una prima registrazione di un fattore, una policy
   senza `AllowStepUpFromExistingSession`, o una sessione di impersonificazione. Il completamento del login, la verifica
   rafforzata Primary e la policy di sessione non cambiano.
+- Correzione: il 400 `Authentication.InvalidInput` di un endpoint con conferma
+  dell'azione indica nella descrizione il formato della chiave dell'operazione, da 16
+  a 128 caratteri tra `A-Z`, `a-z`, `0-9`, `_` e `-`.
 
 ## 0.33.3 (2026-12-11)
 

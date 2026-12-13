@@ -40,6 +40,39 @@ public sealed partial class SessionHttpTests
     private const string OtherKey = "operation-key-0002";
 
     [Fact]
+    public async Task AnInvalidOperationKeyIsRefusedWithItsFormat()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        foreach (string key in new[] { "too-short-key", "operation key 0001" })
+        {
+            using HttpResponseMessage response = await caller.SendAsync(
+                "/projects/" + id + "/delete",
+                new { },
+                (KeyHeader, key)
+            );
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            using var json = JsonDocument.Parse(
+                await response.Content.ReadAsStringAsync()
+            );
+            JsonElement error = json.RootElement.GetProperty("error");
+            Assert.Equal(
+                "Authentication.InvalidInput",
+                error.GetProperty("code").GetString()
+            );
+            Assert.Equal(
+                "Send at most one action ticket and one operation key of 16 to 128 characters from A-Z, a-z, 0-9, '_' and '-'.",
+                error.GetProperty("description").GetString()
+            );
+        }
+        Assert.Equal(0, projects.Effects);
+    }
+
+    [Fact]
     public async Task AConfirmedDeleteRunsOnceAndALostAnswerIsRecognised()
     {
         await using var host = new HttpFixture();

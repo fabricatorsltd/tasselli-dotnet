@@ -333,6 +333,9 @@
   factor, a first factor enrollment, a policy without
   `AllowStepUpFromExistingSession`, or an impersonation session. Login completion, the Primary step-up and the
   session policy are unchanged.
+- Fix: the 400 `Authentication.InvalidInput` of an action endpoint names the operation
+  key format, 16 to 128 characters from `A-Z`, `a-z`, `0-9`, `_` and `-`, in its
+  description.
 
 ## 0.33.3 (2026-12-11)
 
