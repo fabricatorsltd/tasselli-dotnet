@@ -44,6 +44,10 @@ internal sealed record ErasureSeed(
 )
 {
     public int ActionConfirmations { get; init; }
+
+    // The runtime blocks the erased subject wrote, under its account key and
+    // under an actor key the request names.
+    public int BlockAuthors { get; init; }
 }
 
 // Every identity table the erasure touches, the access chain and the
@@ -86,6 +90,7 @@ internal sealed class ErasureContext(DbContextOptions<ErasureContext> options)
         modelBuilder.ApplyConfiguration(
             new AuthenticationAuditActionConfiguration()
         );
+        modelBuilder.ApplyConfiguration(new NetworkZoneConfiguration());
     }
 }
 
@@ -287,6 +292,34 @@ internal sealed class ErasureHarness : IAsyncDisposable
             {
                 context.Add(Confirmation(key, now, later));
             }
+            // Runtime blocks: two written by A, one by A's staff actor key,
+            // one by B and one with no author; and a tenant zone.
+            foreach (
+                (string id, string? author) in new (string, string?)[]
+                {
+                    ("a-one", KeyA),
+                    ("a-two", KeyA),
+                    ("a-staff", "staff-a"),
+                    ("b-one", KeyB),
+                    ("nobody", null),
+                }
+            )
+            {
+                context.Add(Block(id, author, now, later));
+            }
+            context.Add(
+                new NetworkZoneRecord
+                {
+                    AuthorityHash = AuthenticationRules.Hash("cloud"),
+                    TenantId = "tenant",
+                    Kind = "zone",
+                    ZoneId = "office",
+                    DisplayName = "Office",
+                    Networks = "[\"203.0.113.0/24\"]",
+                    Version = 1,
+                    UpdatedUtcTicks = now,
+                }
+            );
             // An action event of A and its detail row, which the erasure keeps.
             var actionEvent = Guid.NewGuid();
             context.AddRange(
@@ -349,7 +382,48 @@ internal sealed class ErasureHarness : IAsyncDisposable
         )
         {
             ActionConfirmations = 2,
+            BlockAuthors = 3,
         };
+    }
+
+    public static NetworkZoneRecord Block(
+        string id,
+        string? author,
+        long now,
+        long later
+    ) =>
+        new()
+        {
+            AuthorityHash = AuthenticationRules.Hash("cloud"),
+            TenantId = "",
+            Kind = "block",
+            ZoneId = id,
+            Networks = "[\"203.0.113.7\"]",
+            Reason = "seeded",
+            AuthorKey = author,
+            ExpiresUtcTicks = later,
+            Version = 1,
+            UpdatedUtcTicks = now,
+        };
+
+    public async Task<Dictionary<string, string?>> BlockAuthorsAsync()
+    {
+        await using ErasureContext context = F.CreateDbContext();
+        return await context
+            .Set<NetworkZoneRecord>()
+            .AsNoTracking()
+            .Where(row => row.Kind == "block")
+            .ToDictionaryAsync(row => row.ZoneId, row => row.AuthorKey);
+    }
+
+    public async Task<long> BlockVersionAsync(string id)
+    {
+        await using ErasureContext context = F.CreateDbContext();
+        return await context
+            .Set<NetworkZoneRecord>()
+            .Where(row => row.Kind == "block" && row.ZoneId == id)
+            .Select(row => row.Version)
+            .SingleAsync();
     }
 
     public static ActionConfirmationRecord Confirmation(
@@ -448,6 +522,20 @@ internal sealed class ErasureHarness : IAsyncDisposable
                 .Set<ActionConfirmationRecord>()
                 .AnyAsync(row => row.AccountKey == KeyA)
         );
+        // The blocks stay; only the author keys of the subject are gone.
+        Assert.Equal(
+            5,
+            await context
+                .Set<NetworkZoneRecord>()
+                .CountAsync(row => row.Kind == "block")
+        );
+        Assert.False(
+            await context
+                .Set<NetworkZoneRecord>()
+                .AnyAsync(row =>
+                    row.AuthorKey == KeyA || row.AuthorKey == "staff-a"
+                )
+        );
         Assert.Equal(0, await ChallengesOfAsync(A));
     }
 
@@ -521,6 +609,16 @@ internal sealed class ErasureHarness : IAsyncDisposable
                 .OrderBy(row => row.Id)
                 .ToListAsync(),
             await context
+                .Set<NetworkZoneRecord>()
+                .AsNoTracking()
+                .Where(row =>
+                    row.AuthorKey == KeyB
+                    || row.ZoneId == "nobody"
+                    || row.Kind != "block"
+                )
+                .OrderBy(row => row.ZoneId)
+                .ToListAsync(),
+            await context
                 .Set<AuthenticationAuditRecord>()
                 .AsNoTracking()
                 .Where(row => row.AccountKey == KeyB)
@@ -554,6 +652,7 @@ internal sealed class ErasureHarness : IAsyncDisposable
                 row.AuditId
             ),
             await All<ActionConfirmationRecord>(context, row => row.Id),
+            await All<NetworkZoneRecord>(context, row => row.ZoneId),
         ];
         if (withAudit)
         {

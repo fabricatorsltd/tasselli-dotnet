@@ -14,6 +14,7 @@ using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Auditing;
+using Tasselli.Authentication.Access;
 using Tasselli.Authentication.ActionConfirmation;
 
 namespace Tasselli.Authentication.EntityFrameworkCore;
@@ -211,6 +212,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     map.ActionConfirmations,
                     counts.ActionConfirmations
                 ),
+                Report("authentication_network_zones", map.NetworkZones, 0) with
+                {
+                    Redacted = counts.BlockAuthors,
+                },
                 Report(
                     "authentication_access_context",
                     map.AccessContext,
@@ -519,6 +524,35 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 .Where(row => row.AccountKey == key)
                 .ExecuteDeleteAsync(cancellationToken);
         }
+        if (map.NetworkZones && !scope.Probe)
+        {
+            // A runtime block stays, as the audit events of its changes do;
+            // only the author key goes, so the block no longer names the
+            // erased subject. The version moves with it, so a writer that
+            // read the row before cannot put the key back.
+            string[] authors =
+            [
+                .. scope.ActorKeys.Where(actor => actor.Length <= 64),
+                key,
+            ];
+            counts.BlockAuthors = await context
+                .Set<NetworkZoneRecord>()
+                .Where(row =>
+                    row.Kind == AccessRowKinds.Block
+                    && row.AuthorKey != null
+                    && authors.Contains(row.AuthorKey!)
+                )
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(row => row.AuthorKey, (string?)null)
+                            .SetProperty(
+                                row => row.Version,
+                                row => row.Version + 1
+                            ),
+                    cancellationToken
+                );
+        }
         if (map.AccessContext && !scope.Probe)
         {
             string[] owners =
@@ -759,6 +793,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         public int Intents { get; set; }
         public int Limits { get; set; }
         public int ActionConfirmations { get; set; }
+        public int BlockAuthors { get; set; }
         public int AccessContext { get; set; }
         public int Accounts { get; set; }
         public bool EventWritten { get; set; }
@@ -787,6 +822,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         public bool Limits { get; } = Maps(context, typeof(ActionLimitRecord));
         public bool ActionConfirmations { get; } =
             Maps(context, typeof(ActionConfirmationRecord));
+        public bool NetworkZones { get; } =
+            Maps(context, typeof(NetworkZoneRecord));
         public bool AccessContext { get; } =
             Maps(context, typeof(AuthenticationAccessContextRecord));
 
@@ -1103,6 +1140,12 @@ internal sealed class EfIdentityErasure<TContext>(
                     services.GetService<IActionConfirmationStore>();
                 registered = confirmations is not null;
                 own = confirmations is EfActionConfirmationStore<TContext>;
+                break;
+            case "authentication_network_zones":
+                IAccessPolicyStore? policy =
+                    services.GetService<IAccessPolicyStore>();
+                registered = policy is not null;
+                own = policy is EfAccessPolicyStore<TContext>;
                 break;
             case "authentication_access_context":
                 IAccessContextStore? access =

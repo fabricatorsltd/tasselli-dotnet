@@ -156,15 +156,21 @@ public static class AccessPolicyValidator
         }
     }
 
-    /// <summary>Validates a list of runtime blocks as a snapshot: at most 256, unique ids, every block valid except that an expiry already past is allowed.</summary>
+    /// <summary>Validates a list of runtime blocks as a snapshot: unique ids, every block valid except that an expiry already past is allowed, and at most 256 blocks still in force at now. An expired block no longer matches, so it does not count against the cap until it is purged.</summary>
     public static void ValidateBlocks(
         ImmutableArray<SourceBlock> blocks,
         ImmutableArray<NetworkZone> hostZones,
-        AccessValidationOptions options
+        AccessValidationOptions options,
+        DateTimeOffset now
     )
     {
         AccessNetworkRules rules = new(options);
-        if (blocks.IsDefault || blocks.Length > MaximumRuntimeBlocks)
+        if (
+            blocks.IsDefault
+            || blocks.Count(block =>
+                block.ExpiresAt is not { } expires || expires > now
+            ) > MaximumRuntimeBlocks
+        )
         {
             throw ZoneError();
         }
@@ -242,6 +248,45 @@ public static class AccessPolicyValidator
         return AccessNetworkSet.Create(
             hostZones.SelectMany(zone => zone.Networks)
         );
+    }
+
+    // The ids of the blocks with a network inside a host zone, a BFF peer or
+    // the infrastructure networks: stored before the host options changed,
+    // each one makes ValidateBlocks refuse the whole list.
+    internal static List<string> OverlappingBlockIds(
+        ImmutableArray<SourceBlock> blocks,
+        ImmutableArray<NetworkZone> hostZones,
+        AccessValidationOptions options
+    )
+    {
+        List<string> ids = [];
+        if (blocks.IsDefault)
+        {
+            return ids;
+        }
+        AccessNetworkRules rules = new(options);
+        AccessNetworkSet host = HostRanges(hostZones);
+        foreach (SourceBlock block in blocks)
+        {
+            if (block is null || !IsId(block.Id) || block.Networks.IsDefault)
+            {
+                continue;
+            }
+            if (
+                block.Networks.Any(network =>
+                    rules.TryRange(network, block: true, out AccessRange range)
+                    && (
+                        host.Overlaps(range)
+                        || rules.Peers.Overlaps(range)
+                        || rules.Infrastructure.Overlaps(range)
+                    )
+                )
+            )
+            {
+                ids.Add(block.Id);
+            }
+        }
+        return ids;
     }
 
     internal static void ValidateBlockShape(

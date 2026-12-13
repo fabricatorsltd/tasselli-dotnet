@@ -1,0 +1,438 @@
+using System.Collections.Concurrent;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.Access;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+using static Tasselli.Integrations.Tests.AccessPolicyTestSupport;
+
+namespace Tasselli.Integrations.Tests;
+
+// Startup checks of AddTasselliAccessStore: they read the models and the
+// snapshot only, so the connection strings name files that are never opened.
+public sealed class AccessStoreRegistrationTests
+{
+    [Fact]
+    public async Task AContextWithEveryMappingStartsAndResolvesTheServices()
+    {
+        await using ServiceProvider provider = Services<FullContext>()
+            .BuildServiceProvider();
+
+        Check<FullContext>(provider);
+        Assert.IsType<EfAccessPolicyStore<FullContext>>(
+            provider.GetRequiredService<IAccessPolicyStore>()
+        );
+        Assert.IsType<EfAccessTenantSnapshots<FullContext>>(
+            provider.GetRequiredService<IAccessTenantSnapshots>()
+        );
+        // One store behind both interfaces.
+        Assert.Same(
+            provider.GetRequiredService<IAccessPolicyStore>(),
+            provider.GetRequiredService<EfAccessPolicyStore<FullContext>>()
+        );
+    }
+
+    [Fact]
+    public async Task AContextWithoutTheAccessAuditDetailFailsAtStart()
+    {
+        await using ServiceProvider provider = Services<NoDetailContext>()
+            .BuildServiceProvider();
+
+        OptionsValidationException error =
+            Assert.Throws<OptionsValidationException>(() =>
+                Check<NoDetailContext>(provider)
+            );
+        Assert.Contains(
+            "AuthenticationAuditAccessConfiguration",
+            error.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task AContextWithoutTheZoneAndRuleTablesFailsAtStart()
+    {
+        await using ServiceProvider provider = Services<NoZonesContext>()
+            .BuildServiceProvider();
+
+        OptionsValidationException error =
+            Assert.Throws<OptionsValidationException>(() =>
+                Check<NoZonesContext>(provider)
+            );
+        Assert.Contains(
+            "NetworkZoneConfiguration",
+            error.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task WithTheChainOnTheIdentityContextMustMapTheAccessDetail()
+    {
+        ServiceCollection missing = Services<ChainedContext>();
+        missing.AddDbContextFactory<IdentityWithoutDetailContext>(options =>
+            options.UseSqlite("Data Source=unused-identity.db")
+        );
+        missing.AddTasselliAccessChain<IdentityWithoutDetailContext>();
+        await using (ServiceProvider provider = missing.BuildServiceProvider())
+        {
+            OptionsValidationException error =
+                Assert.Throws<OptionsValidationException>(() =>
+                    Check<ChainedContext>(provider)
+                );
+            Assert.Contains(
+                "access chain",
+                error.Message,
+                StringComparison.Ordinal
+            );
+        }
+
+        ServiceCollection mapped = Services<ChainedContext>();
+        mapped.AddTasselliAccessChain<ChainedContext>();
+        await using (ServiceProvider provider = mapped.BuildServiceProvider())
+        {
+            Check<ChainedContext>(provider);
+        }
+    }
+
+    [Fact]
+    public async Task WithTheChainOnTheStoreContextMustMapTheChain()
+    {
+        ServiceCollection services = Services<FullContext>();
+        services.AddDbContextFactory<ChainedContext>(options =>
+            options.UseSqlite("Data Source=unused-chain.db")
+        );
+        services.AddTasselliAccessChain<ChainedContext>();
+        await using ServiceProvider provider = services.BuildServiceProvider();
+
+        Assert.Throws<OptionsValidationException>(() =>
+            Check<FullContext>(provider)
+        );
+    }
+
+    [Fact]
+    public async Task ASnapshotWithoutARuntimeBlockSourceFailsAtStart()
+    {
+        await using ServiceProvider provider = Services<FullContext>(
+                runtimeSource: false
+            )
+            .BuildServiceProvider();
+
+        OptionsValidationException error =
+            Assert.Throws<OptionsValidationException>(() =>
+                Check<FullContext>(provider)
+            );
+        Assert.Contains(
+            "runtimeSourceSince",
+            error.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task ANeverRegisteredSnapshotFailsAtStart()
+    {
+        await using ServiceProvider provider = Services<FullContext>(
+                snapshot: false
+            )
+            .BuildServiceProvider();
+
+        Assert.Throws<OptionsValidationException>(() =>
+            Check<FullContext>(provider)
+        );
+    }
+
+    // The runtime block refresh runs with AddTasselliAccess, not here.
+    [Fact]
+    public async Task TheStoreAloneRegistersNoHostedService()
+    {
+        await using ServiceProvider provider = Services<FullContext>()
+            .BuildServiceProvider();
+
+        Assert.Empty(provider.GetServices<IHostedService>());
+    }
+
+    [Fact]
+    public async Task ARunningHostLoadsTheBlocksIntoTheSnapshotItAlreadyHas()
+    {
+        await using var f = new AccessStoreFixture(false);
+        await f.InitializeAsync();
+        await f.Store()
+            .PutBlockAsync(
+                new SourceBlock(
+                    "scanner",
+                    ["203.0.113.7"],
+                    "x",
+                    f.Clock.Now.AddDays(1)
+                ),
+                f.ByStaff,
+                default
+            );
+        var services = new ServiceCollection();
+        services.AddSingleton<IDbContextFactory<AccessStoreContext>>(f);
+        services.AddSingleton<IAuthenticationStateProtector>(f.Protector);
+        services.AddSingleton<TimeProvider>(f.Clock);
+        services.Configure<InteractiveSessionOptions>(options =>
+        {
+            options.Authority = "authority";
+            options.ApplicationId = "app";
+        });
+        // Each registration twice, in both orders.
+        services.AddTasselliAccess(AccessGateHost.Socket());
+        services.AddTasselliAccessStore<AccessStoreContext>();
+        services.AddTasselliAccess(AccessGateHost.Socket());
+        services.AddTasselliAccessStore<AccessStoreContext>();
+        await using ServiceProvider provider = services.BuildServiceProvider();
+
+        IHostedService service = Assert.Single(
+            provider.GetServices<IHostedService>()
+        );
+        AccessPolicySnapshot snapshot =
+            provider.GetRequiredService<AccessPolicySnapshot>();
+        Assert.True(snapshot.HasRuntimeSource);
+        Assert.Equal(0, snapshot.Blocks.RuntimeCount);
+        await service.StartAsync(default);
+
+        // The one snapshot AddTasselliAccess owns.
+        Assert.Same(
+            snapshot,
+            provider.GetRequiredService<AccessPolicySnapshot>()
+        );
+        Assert.Equal(
+            AccessBlockStatus.Blocked,
+            snapshot
+                .Blocks.Match(
+                    System.Net.IPAddress.Parse("203.0.113.7"),
+                    f.Clock.Now
+                )
+                .Status
+        );
+        await service.StopAsync(default);
+    }
+
+    [Fact]
+    public async Task TheStoreAndTheSnapshotsUseTheRegisteredClockAndLogger()
+    {
+        await using var f = new AccessStoreFixture(false);
+        await f.InitializeAsync();
+        var clock = new ManualClock
+        {
+            Now = new DateTimeOffset(2031, 5, 6, 7, 8, 9, TimeSpan.Zero),
+        };
+        var categories = new ConcurrentQueue<string>();
+        var services = new ServiceCollection();
+        services.AddSingleton<IDbContextFactory<AccessStoreContext>>(f);
+        services.AddSingleton<IAuthenticationStateProtector>(f.Protector);
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddLogging();
+        using var sink = new Categories(categories);
+        services.AddSingleton<ILoggerProvider>(sink);
+        services.Configure<InteractiveSessionOptions>(options =>
+        {
+            options.Authority = "authority";
+            options.ApplicationId = "app";
+        });
+        services.AddSingleton(
+            AccessPolicySnapshot.Create([], [], [], null, Options(), Now)
+        );
+        services.AddTasselliAccessStore<AccessStoreContext>();
+        await using ServiceProvider provider = services.BuildServiceProvider();
+
+        await provider
+            .GetRequiredService<IAccessPolicyStore>()
+            .PutZoneAsync(
+                AccessStoreFixture.Tenant,
+                TenantZone("office", "203.0.113.0/24"),
+                f.ByStaff,
+                default
+            );
+        Assert.Equal(
+            clock.Now.UtcTicks,
+            Assert.Single(await f.ZoneRowsAsync()).UpdatedUtcTicks
+        );
+
+        // The snapshot is reloaded once 30 seconds pass on that clock.
+        IAccessTenantSnapshots snapshots =
+            provider.GetRequiredService<IAccessTenantSnapshots>();
+        Assert.NotNull(
+            await snapshots.GetAsync(AccessStoreFixture.Tenant, default)
+        );
+        int reads = f.Creates;
+        clock.Now = clock.Now.AddSeconds(31);
+        Assert.NotNull(
+            await snapshots.GetAsync(AccessStoreFixture.Tenant, default)
+        );
+        Assert.Equal(reads + 1, f.Creates);
+
+        // A failed read is logged under the access category.
+        f.Down = true;
+        clock.Now = clock.Now.AddSeconds(31);
+        Assert.Null(
+            await snapshots.GetAsync(AccessStoreFixture.Tenant, default)
+        );
+        Assert.Contains("Tasselli.Authentication.Access", categories);
+    }
+
+    private static void Check<TContext>(IServiceProvider provider)
+        where TContext : DbContext =>
+        _ = provider
+            .GetRequiredService<IOptions<AccessStoreCheck<TContext>>>()
+            .Value;
+
+    private static ServiceCollection Services<TContext>(
+        bool snapshot = true,
+        bool runtimeSource = true
+    )
+        where TContext : DbContext
+    {
+        var services = new ServiceCollection();
+        services.AddDbContextFactory<TContext>(options =>
+            options.UseSqlite(
+                "Data Source=unused-" + typeof(TContext).Name + ".db"
+            )
+        );
+        services.AddSingleton<IAuthenticationStateProtector>(
+            new DataProtectionAuthenticationStateProtector(
+                new EphemeralDataProtectionProvider()
+            )
+        );
+        services.Configure<InteractiveSessionOptions>(options =>
+        {
+            options.Authority = "authority";
+            options.ApplicationId = "app";
+        });
+        if (snapshot)
+        {
+            services.AddSingleton(
+                AccessPolicySnapshot.Create(
+                    [],
+                    [],
+                    [],
+                    null,
+                    Options(),
+                    runtimeSource ? Now : null
+                )
+            );
+        }
+        services.AddTasselliAccessStore<TContext>();
+        return services;
+    }
+
+    // Records the category of every error, as a log sink filtering by
+    // category would see it.
+    private sealed class Categories(ConcurrentQueue<string> categories)
+        : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) =>
+            new Sink(categoryName, categories);
+
+        public void Dispose() { }
+
+        private sealed class Sink(
+            string category,
+            ConcurrentQueue<string> categories
+        ) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter
+            )
+            {
+                if (logLevel >= LogLevel.Error)
+                {
+                    categories.Enqueue(category);
+                }
+            }
+        }
+    }
+
+    private sealed class FullContext(DbContextOptions<FullContext> options)
+        : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(new NetworkZoneConfiguration());
+            modelBuilder.ApplyConfiguration(new AccessRuleConfiguration());
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditAccessConfiguration()
+            );
+        }
+    }
+
+    private sealed class NoDetailContext(
+        DbContextOptions<NoDetailContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(new NetworkZoneConfiguration());
+            modelBuilder.ApplyConfiguration(new AccessRuleConfiguration());
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
+            );
+        }
+    }
+
+    private sealed class NoZonesContext(
+        DbContextOptions<NoZonesContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditAccessConfiguration()
+            );
+        }
+    }
+
+    private sealed class ChainedContext(
+        DbContextOptions<ChainedContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(new NetworkZoneConfiguration());
+            modelBuilder.ApplyConfiguration(new AccessRuleConfiguration());
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditAccessConfiguration()
+            );
+            modelBuilder.ApplyTasselliAccessChainTables();
+        }
+    }
+
+    private sealed class IdentityWithoutDetailContext(
+        DbContextOptions<IdentityWithoutDetailContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
+            );
+            modelBuilder.ApplyTasselliAccessChainTables();
+        }
+    }
+}

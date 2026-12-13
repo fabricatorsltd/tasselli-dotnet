@@ -1,0 +1,114 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.Access;
+
+namespace Tasselli.Authentication.EntityFrameworkCore;
+
+public static class AccessStoreRegistration
+{
+    /// <summary>
+    /// IAccessPolicyStore and IAccessTenantSnapshots over TContext,
+    /// singletons that use contexts from its IDbContextFactory. AddTasselliAccess
+    /// registers the AccessPolicySnapshot, created with a runtime source start
+    /// instant (runtimeSourceSince), and the hosted service that loads the
+    /// runtime blocks into it at start and every 30 seconds; this call
+    /// registers no hosted service. The host also registers the
+    /// InteractiveSessionOptions authority and an IAuthenticationStateProtector;
+    /// an ICountryResolver, an IAccessZoneSource and the access context and
+    /// chain services are used when registered. Checked at start, without a
+    /// connection: TContext maps NetworkZoneConfiguration,
+    /// AccessRuleConfiguration, AuthenticationAuditConfiguration and
+    /// AuthenticationAuditAccessConfiguration; with the access chain on
+    /// (TContext maps it or AddTasselliAccessChain is registered) TContext
+    /// maps the chain tables and every access chain context of this host maps
+    /// AuthenticationAuditAccessConfiguration too.
+    /// </summary>
+    public static IServiceCollection AddTasselliAccessStore<TContext>(
+        this IServiceCollection services
+    )
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services
+            .AddOptions<AccessStoreCheck<TContext>>()
+            .Validate<IDbContextFactory<TContext>>(
+                (_, factory) => AccessTablesMapped(factory),
+                "Apply NetworkZoneConfiguration, AccessRuleConfiguration, AuthenticationAuditConfiguration and AuthenticationAuditAccessConfiguration to the context."
+            )
+            .Validate<IServiceProvider>(
+                (_, provider) =>
+                    AccessAuditMapping.ChainMapsAccessDetails<TContext>(
+                        provider
+                    ),
+                "With the access chain on, apply ApplyTasselliAccessChainTables to the access store context and AuthenticationAuditAccessConfiguration to the access chain context."
+            )
+            .Validate<IServiceProvider>(
+                (_, provider) => HasRuntimeSource(provider),
+                "Register AddTasselliAccess, whose AccessPolicySnapshot is created with runtimeSourceSince, so a runtime block list that never loads turns the block lookup unavailable."
+            )
+            .ValidateOnStart();
+        services.TryAddSingleton(provider => new EfAccessPolicyStore<TContext>(
+            provider.GetRequiredService<IDbContextFactory<TContext>>(),
+            provider.GetRequiredService<AccessPolicySnapshot>(),
+            provider.GetRequiredService<IOptions<InteractiveSessionOptions>>(),
+            provider.GetRequiredService<IAuthenticationStateProtector>(),
+            provider.GetService<ICountryResolver>(),
+            provider.GetService<IAccessZoneSource>(),
+            provider.GetService<TimeProvider>() ?? TimeProvider.System,
+            provider.GetService<IAccessContextAccessor>(),
+            provider.GetService<IOptions<AccessContextOptions>>(),
+            provider.GetServices<IAccessContextObserver>(),
+            provider.GetService<IAuditPartitionResolver>(),
+            provider.GetService<IOptions<AccessChainOptions>>()
+        ));
+        services.TryAddSingleton<IAccessPolicyStore>(provider =>
+            provider.GetRequiredService<EfAccessPolicyStore<TContext>>()
+        );
+        services.TryAddSingleton(
+            provider => new EfAccessTenantSnapshots<TContext>(
+                provider.GetRequiredService<EfAccessPolicyStore<TContext>>(),
+                provider.GetRequiredService<AccessPolicySnapshot>(),
+                provider.GetService<ICountryResolver>(),
+                provider.GetService<TimeProvider>() ?? TimeProvider.System,
+                provider
+                    .GetService<ILoggerFactory>()
+                    ?.CreateLogger("Tasselli.Authentication.Access")
+            )
+        );
+        services.TryAddSingleton<IAccessTenantSnapshots>(provider =>
+            provider.GetRequiredService<EfAccessTenantSnapshots<TContext>>()
+        );
+        return services;
+    }
+
+    // Reads the model only; no connection is opened.
+    private static bool AccessTablesMapped<TContext>(
+        IDbContextFactory<TContext> factory
+    )
+        where TContext : DbContext
+    {
+        using TContext context = factory.CreateDbContext();
+        return new[]
+        {
+            typeof(NetworkZoneRecord),
+            typeof(AccessRuleRecord),
+            typeof(AuthenticationAuditRecord),
+            typeof(AuthenticationAuditAccessRecord),
+        }.All(type => context.Model.FindEntityType(type) is not null);
+    }
+
+    // The store always has a runtime block source, so the snapshot must
+    // know it: without the flag a first load that never succeeds would leave
+    // the block lookup open for good.
+    private static bool HasRuntimeSource(IServiceProvider provider) =>
+        provider.GetService<AccessPolicySnapshot>()?.HasRuntimeSource == true;
+}
+
+// The options type that carries the start checks of one store registration.
+internal sealed class AccessStoreCheck<TContext>
+    where TContext : DbContext;

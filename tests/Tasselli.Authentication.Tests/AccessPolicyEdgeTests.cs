@@ -541,6 +541,56 @@ public sealed class AccessPolicyEdgeTests
         Assert.Equal("a", snapshot.Blocks.Match(inside, Now).BlockId);
     }
 
+    // A block expired at the refresh never matches again: the set does not
+    // hold it, though the list that carries it is valid.
+    [Fact]
+    public void ARuntimeSetHoldsOnlyTheBlocksInForceAtItsRefresh()
+    {
+        AccessPolicySnapshot snapshot = Snapshot();
+
+        snapshot.ReplaceRuntimeBlocks(
+            [
+                new SourceBlock("at", ["198.51.100.0/26"], "r", Now),
+                new SourceBlock(
+                    "before",
+                    ["198.51.100.64/26"],
+                    "r",
+                    Now.AddDays(-1)
+                ),
+                new SourceBlock(
+                    "tick",
+                    ["198.51.100.128/26"],
+                    "r",
+                    Now.AddTicks(1)
+                ),
+                new SourceBlock("forever", ["198.51.100.192/26"], "r", null)
+                {
+                    Permanent = true,
+                },
+            ],
+            Now
+        );
+
+        Assert.Equal(2, snapshot.Blocks.RuntimeCount);
+        Assert.Equal(Now, snapshot.Blocks.RefreshedAt);
+        Assert.Equal(
+            "tick",
+            snapshot
+                .Blocks.Match(IPAddress.Parse("198.51.100.129"), Now)
+                .BlockId
+        );
+        Assert.Equal(
+            "forever",
+            snapshot
+                .Blocks.Match(IPAddress.Parse("198.51.100.193"), Now)
+                .BlockId
+        );
+        Assert.Equal(
+            AccessBlockStatus.None,
+            snapshot.Blocks.Match(IPAddress.Parse("198.51.100.1"), Now).Status
+        );
+    }
+
     [Fact]
     public void TenantIdsAreOneToOneHundredTwentyEightCharacters()
     {
@@ -680,7 +730,7 @@ public sealed class AccessPolicyEdgeTests
     [Fact]
     public void BlocksReadDefaultHostZonesAsNone()
     {
-        AccessPolicyValidator.ValidateBlocks([], default, Options());
+        AccessPolicyValidator.ValidateBlocks([], default, Options(), Now);
         AccessPolicyValidator.ValidateBlock(
             new SourceBlock("a", ["198.51.100.0/24"], "reason", Now.AddDays(1)),
             Now,

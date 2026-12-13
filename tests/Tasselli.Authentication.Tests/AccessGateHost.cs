@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -40,6 +41,9 @@ internal sealed class AccessGateHost : IAsyncDisposable
 
     public HttpClient Client { get; private set; } = null!;
 
+    // The runtime blocks the store of the host lists.
+    public ImmutableArray<SourceBlock> StoredBlocks { get; set; } = [];
+
     public IServiceProvider Services => _host!.Services;
 
     public static Action<TasselliAccessOptions> Socket(
@@ -75,7 +79,8 @@ internal sealed class AccessGateHost : IAsyncDisposable
         bool store = true,
         bool validateScopes = false,
         bool routing = true,
-        bool webDefaults = false
+        bool webDefaults = false,
+        bool preserveContext = false
     )
     {
         HostBuilder builder = new();
@@ -93,7 +98,11 @@ internal sealed class AccessGateHost : IAsyncDisposable
             );
         void ConfigureWeb(IWebHostBuilder web)
         {
-            web.UseTestServer();
+            // PreserveExecutionContext lets an AsyncLocal of the test, such
+            // as the AccessMetrics filter, reach the request pipeline.
+            web.UseTestServer(server =>
+                server.PreserveExecutionContext = preserveContext
+            );
             web.ConfigureLogging(logging =>
                 logging.AddProvider(new ErrorSink(Errors))
             );
@@ -107,9 +116,10 @@ internal sealed class AccessGateHost : IAsyncDisposable
                 collection.AddSingleton<ICountryResolver>(Resolver);
                 if (store)
                 {
-                    collection.AddScoped<IAccessPolicyStore>(_ =>
-                        throw new NotSupportedException()
-                    );
+                    // Read by the runtime block refresh of AddTasselliAccess.
+                    collection.AddScoped<IAccessPolicyStore>(_ => new BlockList(
+                        this
+                    ));
                 }
                 collection.AddSingleton<IStartupFilter, PeerFilter>();
                 if (configure is not null)
@@ -163,12 +173,18 @@ internal sealed class AccessGateHost : IAsyncDisposable
         Client = _host.GetTestClient();
     }
 
-    public async Task<HttpResponseMessage> SendAsync(
+    public Task<HttpResponseMessage> SendAsync(
+        string? peer,
+        params (string Name, string Value)[] headers
+    ) => SendToAsync(Probe, peer, headers);
+
+    public async Task<HttpResponseMessage> SendToAsync(
+        string path,
         string? peer,
         params (string Name, string Value)[] headers
     )
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, Probe);
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
         if (peer is not null)
         {
             request.Headers.Add("X-Test-Peer", peer);
@@ -309,6 +325,66 @@ internal sealed class AccessGateHost : IAsyncDisposable
                 );
                 next(app);
             };
+    }
+
+    // A store that lists StoredBlocks; nothing else of it is used.
+    private sealed class BlockList(AccessGateHost host) : IAccessPolicyStore
+    {
+        public Task<ImmutableArray<SourceBlock>> ListBlocksAsync(
+            CancellationToken cancellationToken
+        ) => Task.FromResult(host.StoredBlocks);
+
+        public Task<AccessTenantPolicy> GetTenantPolicyAsync(
+            string tenantId,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task PutZoneAsync(
+            string tenantId,
+            TenantNetworkZone zone,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<bool> DeleteZoneAsync(
+            string tenantId,
+            string zoneId,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task PutRuleAsync(
+            string tenantId,
+            AccessRule rule,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<bool> DeleteRuleAsync(
+            string tenantId,
+            string ruleId,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task PutCountriesAsync(
+            string tenantId,
+            CountryConditions countries,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task PutBlockAsync(
+            SourceBlock block,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<bool> DeleteBlockAsync(
+            string blockId,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
     }
 
     private sealed class SignalSink(ConcurrentQueue<SecuritySignal> queue)

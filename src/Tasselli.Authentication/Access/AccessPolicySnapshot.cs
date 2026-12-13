@@ -33,7 +33,7 @@ public sealed class AccessBlockSet
     /// <summary>The standing blocks.</summary>
     public StandingBlockSet Standing { get; }
 
-    /// <summary>The number of runtime blocks, expired ones included.</summary>
+    /// <summary>The number of runtime blocks still in force at RefreshedAt.</summary>
     public int RuntimeCount => _runtime.Length;
 
     /// <summary>When the runtime blocks were read; null while no runtime snapshot was ever loaded.</summary>
@@ -114,6 +114,10 @@ public sealed class AccessPolicySnapshot
 
     internal ZoneIndex HostIndex { get; }
 
+    // True when the snapshot was created with a runtime block source; the
+    // access store registration checks it at start.
+    internal bool HasRuntimeSource { get; }
+
     private AccessPolicySnapshot(
         ImmutableArray<NetworkZone> zones,
         ImmutableArray<AccessRule> rules,
@@ -123,6 +127,7 @@ public sealed class AccessPolicySnapshot
         DateTimeOffset? runtimeSourceSince
     )
     {
+        HasRuntimeSource = runtimeSourceSince is not null;
         HostZones = zones;
         HostRules = rules;
         Countries = countries;
@@ -169,16 +174,26 @@ public sealed class AccessPolicySnapshot
         );
     }
 
-    /// <summary>Validates the runtime blocks (at most 256, unique ids, expired ones allowed) and replaces the set with them, stamped refreshedAt. On an invalid list the previous set stays, and a list read before the installed one (refreshedAt earlier than RefreshedAt) is ignored, so a slow reader never puts back an older list.</summary>
+    /// <summary>Validates the runtime blocks (unique ids, expired ones allowed, at most 256 still in force at refreshedAt) and replaces the set with the ones still in force at refreshedAt, stamped refreshedAt. On an invalid list the previous set stays, and a list read before the installed one (refreshedAt earlier than RefreshedAt) is ignored, so a slow reader never puts back an older list.</summary>
     public void ReplaceRuntimeBlocks(
         ImmutableArray<SourceBlock> blocks,
         DateTimeOffset refreshedAt
     )
     {
-        AccessPolicyValidator.ValidateBlocks(blocks, HostZones, Options);
+        AccessPolicyValidator.ValidateBlocks(
+            blocks,
+            HostZones,
+            Options,
+            refreshedAt
+        );
+        // A block expired at refreshedAt never matches again; the store keeps
+        // it until the purge, the set does not.
         AccessBlockSet.RuntimeBlock[] runtime =
         [
             .. blocks
+                .Where(block =>
+                    block.ExpiresAt is not { } expires || expires > refreshedAt
+                )
                 .OrderBy(block => block.Id, StringComparer.Ordinal)
                 .Select(block => new AccessBlockSet.RuntimeBlock(
                     block.Id,

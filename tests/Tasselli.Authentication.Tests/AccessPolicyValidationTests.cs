@@ -1116,13 +1116,32 @@ public sealed class AccessPolicyValidationTests
         AccessPolicyValidator.ValidateBlocks(
             [.. many.Take(256)],
             [],
-            Options()
+            Options(),
+            Now
         );
         Assert.Equal(
             ZoneCode,
             Fails(() =>
-                AccessPolicyValidator.ValidateBlocks(many, [], Options())
+                AccessPolicyValidator.ValidateBlocks(many, [], Options(), Now)
             ).Code
+        );
+        // A block whose expiry has passed no longer matches, so it leaves
+        // room for a new one until it is purged.
+        AccessPolicyValidator.ValidateBlocks(
+            [
+                .. many.Take(256),
+                .. Enumerable
+                    .Range(0, 256)
+                    .Select(i =>
+                        Block("old" + i, "198.51.100.0/24") with
+                        {
+                            ExpiresAt = Now.AddDays(-1),
+                        }
+                    ),
+            ],
+            [],
+            Options(),
+            Now
         );
         Assert.Equal(
             ZoneCode,
@@ -1133,7 +1152,8 @@ public sealed class AccessPolicyValidationTests
                         Block("b", "203.0.113.0/24"),
                     ],
                     [],
-                    Options()
+                    Options(),
+                    Now
                 )
             ).Code
         );
@@ -1146,7 +1166,8 @@ public sealed class AccessPolicyValidationTests
                 },
             ],
             [],
-            Options()
+            Options(),
+            Now
         );
     }
 
@@ -1198,6 +1219,35 @@ public sealed class AccessPolicyValidationTests
                 )
             ).Code
         );
+    }
+
+    [Fact]
+    public void TheOverlappingBlocksAreTheValidOnesWithANetworkInsideAZone()
+    {
+        List<string> ids = AccessPolicyValidator.OverlappingBlockIds(
+            [
+                null!,
+                new SourceBlock("no-networks", default, "reason", Now),
+                Block("Not An Id", "198.51.100.0/25"),
+                new SourceBlock(
+                    "one-of-two",
+                    ["203.0.113.0/24", "198.51.100.128/25"],
+                    "reason",
+                    Now.AddDays(1)
+                ),
+                Block("outside", "203.0.114.0/24"),
+                // Narrower than a /64, so not a block network at all.
+                Block("narrow", "2001:db8:1200::1/128"),
+                Block("wide-v6", "2001:db8:1200::/64"),
+            ],
+            [
+                Zone("office", "198.51.100.0/24"),
+                Zone("v6", "2001:db8:1200::/48"),
+            ],
+            Options()
+        );
+
+        Assert.Equal(["one-of-two", "wide-v6"], ids);
     }
 
     private static SourceBlock Block(string id, string network) =>

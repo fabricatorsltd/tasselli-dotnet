@@ -218,6 +218,60 @@ public sealed class SqlServerStoreTests
     }
 
     [Fact]
+    public void SqlServerMigrationCreatesTheAccessPolicyTables()
+    {
+        using var context = new AccessPolicyContext(
+            new DbContextOptionsBuilder<AccessPolicyContext>()
+                .UseSqlServer(
+                    "Server=sqlserver.invalid;Database=tasselli;Encrypt=True"
+                )
+                .Options
+        );
+        IModel model = context.GetService<IDesignTimeModel>().Model;
+        string sql = string.Join(
+            "\n",
+            context
+                .GetService<IMigrationsSqlGenerator>()
+                .Generate(
+                    context
+                        .GetService<IMigrationsModelDiffer>()
+                        .GetDifferences(null, model.GetRelationalModel()),
+                    model
+                )
+                .Select(command => command.CommandText)
+        );
+
+        foreach (
+            string expected in new[]
+            {
+                "CREATE TABLE [security].[authentication_network_zones]",
+                "[AuthorityHash] nvarchar(64) NOT NULL",
+                "[TenantId] nvarchar(128) NOT NULL",
+                "[Kind] nvarchar(16) NOT NULL",
+                "[ZoneId] nvarchar(64) NOT NULL",
+                "[DisplayName] nvarchar(80) NOT NULL",
+                "[Networks] nvarchar(max) NOT NULL",
+                "[Reason] nvarchar(200) NOT NULL",
+                "[AuthorKey] nvarchar(64) NULL",
+                "[ExpiresUtcTicks] bigint NULL",
+                "[Permanent] bit NOT NULL",
+                "[Version] bigint NOT NULL",
+                "CONSTRAINT [PK_authentication_network_zones] PRIMARY KEY ([AuthorityHash], [TenantId], [Kind], [ZoneId])",
+                "CREATE TABLE [security].[authentication_access_rules]",
+                "[RuleId] nvarchar(64) NOT NULL",
+                "[RuleJson] nvarchar(max) NOT NULL",
+                "CONSTRAINT [PK_authentication_access_rules] PRIMARY KEY ([AuthorityHash], [TenantId], [RuleId])",
+            }
+        )
+        {
+            Assert.Contains(expected, sql, StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain("CREATE INDEX", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("WHERE", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("FOREIGN KEY", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task SqlServerStoreOperationsUsePlainParameters()
     {
         var recorder = new SuppressedCommands();
@@ -462,6 +516,21 @@ public sealed class SqlServerStoreTests
             );
             modelBuilder.ApplyConfiguration(
                 new AuthenticationAuditActionConfiguration("security")
+            );
+        }
+    }
+
+    private sealed class AccessPolicyContext(
+        DbContextOptions<AccessPolicyContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(
+                new NetworkZoneConfiguration("security")
+            );
+            modelBuilder.ApplyConfiguration(
+                new AccessRuleConfiguration("security")
             );
         }
     }

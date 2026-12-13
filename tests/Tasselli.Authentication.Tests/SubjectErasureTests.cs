@@ -13,6 +13,7 @@ using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.Access;
 using Tasselli.Authentication.ActionConfirmation;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Authentication.EntityFrameworkCore;
@@ -796,6 +797,7 @@ public sealed class SubjectErasureTests
             .AddSingleton<IActionConfirmationStore>(
                 new OtherConfirmationStore()
             )
+            .AddSingleton<IAccessPolicyStore>(new OtherAccessPolicyStore())
             .BuildServiceProvider();
 
         SubjectErasureReport report = await h.Eraser(services: elsewhere)
@@ -810,6 +812,7 @@ public sealed class SubjectErasureTests
                 "authentication_oidc_login_intents",
                 "authentication_external_login_intents",
                 "authentication_action_confirmations",
+                "authentication_network_zones",
             }
         )
         {
@@ -833,6 +836,20 @@ public sealed class SubjectErasureTests
 
         await using ErasureContext scoped = h.F.CreateDbContext();
         await using ServiceProvider own = new ServiceCollection()
+            .AddSingleton<IAccessPolicyStore>(
+                new EfAccessPolicyStore<ErasureContext>(
+                    h.F,
+                    AccessPolicyTestSupport.Snapshot(),
+                    Options.Create(
+                        new InteractiveSessionOptions
+                        {
+                            Authority = "cloud",
+                            ApplicationId = "app",
+                        }
+                    ),
+                    h.F.StateProtector
+                )
+            )
             .AddSingleton<IActionConfirmationStore>(
                 new EfActionConfirmationStore<ErasureContext>(
                     h.F,
@@ -1379,6 +1396,67 @@ public sealed class SubjectErasureTests
         );
     }
 
+    // A block author key is at most 64 characters too, so an actor key of
+    // that length is removed from the blocks it wrote.
+    [Fact]
+    public async Task AnActorKeyOfSixtyFourCharactersIsRemovedFromItsBlocks()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        string longest = new('k', 64);
+        long now = h.F.Clock.GetUtcNow().UtcTicks;
+        await using (ErasureContext context = h.F.CreateDbContext())
+        {
+            context.Add(
+                ErasureHarness.Block(
+                    "by-longest",
+                    longest,
+                    now,
+                    now + TimeSpan.FromDays(1).Ticks
+                )
+            );
+            await context.SaveChangesAsync();
+        }
+
+        await h.Eraser()
+            .EraseAsync(new(h.A, "staff-1") { ActorKeys = [longest] }, default);
+
+        Assert.Null((await h.BlockAuthorsAsync())["by-longest"]);
+    }
+
+    // Only a runtime block loses its author key; any other row of the zone
+    // table is left as it is.
+    [Fact]
+    public async Task OnlyBlockRowsLoseTheErasedAuthorKey()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        NetworkZoneRecord zone = ErasureHarness.Block(
+            "erased-author-zone",
+            h.KeyA,
+            h.F.Clock.GetUtcNow().UtcTicks,
+            0
+        );
+        zone.TenantId = "tenant-1";
+        zone.Kind = "zone";
+        zone.ExpiresUtcTicks = null;
+        await using (ErasureContext context = h.F.CreateDbContext())
+        {
+            context.Add(zone);
+            await context.SaveChangesAsync();
+        }
+
+        await h.Eraser().EraseAsync(new(h.A, "staff-1"), default);
+
+        await using ErasureContext after = h.F.CreateDbContext();
+        NetworkZoneRecord kept = await after
+            .Set<NetworkZoneRecord>()
+            .AsNoTracking()
+            .SingleAsync(row => row.ZoneId == "erased-author-zone");
+        Assert.Equal(h.KeyA, kept.AuthorKey);
+        Assert.Equal(1, kept.Version);
+    }
+
     // A resolver answer that names no valid subject owns no account, so
     // the login belongs to someone else and keeps its limits.
     [Fact]
@@ -1757,6 +1835,12 @@ public sealed class SubjectErasureTests
             seed.AccessContext,
             Deleted("authentication_access_context")
         );
+        // Blocks are kept with their author key removed, not deleted.
+        SubjectErasureStoreReport blocks = report.Stores.Single(item =>
+            item.Store == "authentication_network_zones"
+        );
+        Assert.Equal(0, blocks.Deleted);
+        Assert.Equal(seed.BlockAuthors, blocks.Redacted);
         Assert.Equal(1, Deleted("authentication_accounts"));
         Assert.Equal(
             seed.AuditRows,
@@ -1766,6 +1850,18 @@ public sealed class SubjectErasureTests
         );
 
         await h.AssertNothingOfAAsync();
+        Dictionary<string, string?> authors = await h.BlockAuthorsAsync();
+        Assert.Equal(
+            ["a-one", "a-staff", "a-two", "b-one", "nobody"],
+            authors.Keys.Order()
+        );
+        Assert.Equal(h.KeyB, authors["b-one"]);
+        Assert.Null(authors["a-one"]);
+        Assert.Null(authors["a-two"]);
+        Assert.Null(authors["a-staff"]);
+        Assert.Null(authors["nobody"]);
+        Assert.Equal(2, await h.BlockVersionAsync("a-one"));
+        Assert.Equal(1, await h.BlockVersionAsync("b-one"));
         Assert.Equal(other, await h.OtherSubjectSnapshotAsync());
         Assert.True(await h.PairRowExistsAsync());
         // Audit detail rows stay with their kept events.
@@ -1927,6 +2023,65 @@ public sealed class SubjectErasureTests
             DateTimeOffset now,
             CancellationToken cancellationToken
         ) => Task.FromResult<ExternalLoginIntent?>(null);
+    }
+
+    private sealed class OtherAccessPolicyStore : IAccessPolicyStore
+    {
+        public Task<AccessTenantPolicy> GetTenantPolicyAsync(
+            string tenantId,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task PutZoneAsync(
+            string tenantId,
+            TenantNetworkZone zone,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<bool> DeleteZoneAsync(
+            string tenantId,
+            string zoneId,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task PutRuleAsync(
+            string tenantId,
+            AccessRule rule,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<bool> DeleteRuleAsync(
+            string tenantId,
+            string ruleId,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task PutCountriesAsync(
+            string tenantId,
+            CountryConditions countries,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<ImmutableArray<SourceBlock>> ListBlocksAsync(
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task PutBlockAsync(
+            SourceBlock block,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<bool> DeleteBlockAsync(
+            string blockId,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
     }
 
     private sealed class OtherConfirmationStore : IActionConfirmationStore

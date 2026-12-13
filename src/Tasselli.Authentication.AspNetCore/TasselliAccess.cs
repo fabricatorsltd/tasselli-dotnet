@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.Access;
@@ -22,8 +23,11 @@ public static class TasselliAccess
     /// Registers the access options, the policy evaluator (as
     /// IAccessPolicyEvaluator and IAccessCoverage, scoped), the shared
     /// AccessPolicySnapshot built from the options, the scoped
-    /// IAccessRequestContext and the startup filter that installs the address
-    /// resolution and the gate. The gate exists whether or not zones, blocks
+    /// IAccessRequestContext, the startup filter that installs the address
+    /// resolution and the gate, and the hosted service that loads the
+    /// runtime blocks of the IAccessPolicyStore into that snapshot at start
+    /// and every 30 seconds (the store is resolved from a scope at each read;
+    /// a failed read is logged and the previous list stays). The gate exists whether or not zones, blocks
     /// or countries are configured. Start fails when the address source is not
     /// declared, when BffAuthenticated has no BffPeers or its BFF options do
     /// not enable forwarding, when SocketPeer meets forwarding options, when
@@ -105,6 +109,12 @@ public static class TasselliAccess
         );
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IStartupFilter, AccessStartupFilter>()
+        );
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IHostedService,
+                AccessBlockRefreshService
+            >()
         );
         return services;
     }

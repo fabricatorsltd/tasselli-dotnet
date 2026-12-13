@@ -12,6 +12,7 @@ using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
 using Tasselli.Authentication.Access;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Kernel.AspNetCore;
@@ -24,6 +25,8 @@ namespace Tasselli.Integrations.Tests;
 public sealed class AccessGateTests
 {
     private const string Visitor = "198.51.100.7";
+
+    private const string Decisions = "tasselli.access.decisions";
 
     private static readonly (string, string) Proof = (
         "X-Bff-Secret",
@@ -40,6 +43,65 @@ public sealed class AccessGateTests
             "limit",
             "countries",
         ];
+
+    public static TheoryData<string, string> Reasons =>
+        new()
+        {
+            {
+                "undeclared",
+                "Declare AddressSource: SocketPeer or BffAuthenticated. Without it the address of a request could be the proxy's."
+            },
+            {
+                "peers",
+                "AddressSource BffAuthenticated needs BffPeers, the socket peers of the BFF."
+            },
+            {
+                "forwarding",
+                "AddressSource BffAuthenticated needs BFF client IP forwarding enabled: set BffClientIp or Network:TrustBffClientIpHeader."
+            },
+            // The header names are checked only with forwarding on.
+            {
+                "headers-off",
+                "AddressSource BffAuthenticated needs BFF client IP forwarding enabled: set BffClientIp or Network:TrustBffClientIpHeader."
+            },
+            {
+                "headers",
+                "The BFF client IP options are not valid: BFF IP and secret header names must be distinct HTTP tokens. (Parameter 'options')"
+            },
+            {
+                "secret",
+                "The BFF client IP options are not valid: BFF IP forwarding requires a runtime secret between 32 and 4096 characters."
+            },
+            {
+                "socket",
+                "AddressSource SocketPeer cannot run with BFF client IP forwarding enabled (the Network options or BffClientIp): the BFF middleware would replace the socket peer after the gate."
+            },
+            {
+                "zone",
+                "The access policy is invalid (Authentication.InvalidNetworkZone): check the host zones, rules, standing blocks and country lists."
+            },
+            {
+                "infrastructure",
+                "The access policy is invalid: A network entry is not valid. (Parameter 'networks')"
+            },
+            { "limit", "ZoneTestLimit needs a positive window and maximum." },
+            {
+                "limit-max",
+                "ZoneTestLimit needs a positive window and maximum."
+            },
+            {
+                "countries",
+                "Register an ICountryResolver: a country list needs one."
+            },
+            {
+                "allow-only",
+                "Register an ICountryResolver: a country list needs one."
+            },
+            {
+                "tenant",
+                "Register an IAccessTenantSnapshots, for example with AddTasselliAccessStore: AllowTenantZones needs one."
+            },
+        };
 
     // --- address source ---------------------------------------------------
 
@@ -746,7 +808,16 @@ public sealed class AccessGateTests
     public async Task ARuntimeBlockSnapshotThatNeverLoadsTurnsUnavailable()
     {
         await using var host = new AccessGateHost();
-        await host.StartAsync(AccessGateHost.Socket());
+        await host.StartAsync(AccessGateHost.Socket(), services =>
+            services.AddScoped<IAccessPolicyStore>(_ =>
+                throw new NotSupportedException()
+            )
+        );
+        Assert.Contains(
+            "(NotSupportedException)",
+            Assert.Single(host.Errors),
+            StringComparison.Ordinal
+        );
         Assert.Equal(
             "Allow",
             (await host.ProbeAsync("203.0.113.9")).Text("blocks")
@@ -759,6 +830,84 @@ public sealed class AccessGateTests
         );
         Assert.Equal("Unavailable", result.Text("blocks"));
         Assert.Equal("Unavailable", result.Text("anonymous"));
+    }
+
+    [Fact]
+    public async Task ARefusedBlockInsideAHostZoneOrTheInfrastructureIsNamedOnce()
+    {
+        // Ids unique to this test: each id is named once per process.
+        string inZone = "zone-" + Guid.NewGuid().ToString("N");
+        string inInfrastructure = "infra-" + Guid.NewGuid().ToString("N");
+        await using var host = new AccessGateHost();
+        DateTimeOffset expires = host.Clock.GetUtcNow().AddHours(1);
+        host.StoredBlocks =
+        [
+            new SourceBlock("loaded", ["203.0.113.0/24"], "Loaded", expires),
+        ];
+        await host.StartAsync(
+            AccessGateHost.Socket(options =>
+            {
+                options.HostZones =
+                [
+                    new NetworkZone("office", "Office", ["198.51.100.0/24"]),
+                ];
+                options.InfrastructureNetworks = ["192.0.2.0/24"];
+            })
+        );
+        Assert.Equal(
+            "Deny",
+            (await host.ProbeAsync("203.0.113.9")).Text("blocks")
+        );
+        Assert.Empty(host.Errors);
+        IHostedService refresh = Assert.Single(
+            host.Services.GetServices<IHostedService>(),
+            service => service.GetType().Name == "AccessBlockRefreshService"
+        );
+
+        host.StoredBlocks =
+        [
+            new SourceBlock(inZone, ["198.51.100.7"], "Zone", expires),
+            new SourceBlock(
+                inInfrastructure,
+                ["192.0.2.0/25"],
+                "Infra",
+                expires
+            ),
+            new SourceBlock("other", ["203.0.114.0/24"], "Other", expires),
+        ];
+        await refresh.StopAsync(default);
+        await refresh.StartAsync(default);
+        await refresh.StopAsync(default);
+        await refresh.StartAsync(default);
+
+        // The previous list stays in force.
+        Assert.Equal(
+            "Deny",
+            (await host.ProbeAsync("203.0.113.9")).Text("blocks")
+        );
+        Assert.Equal(
+            2,
+            host.Errors.Count(error =>
+                error.Contains(
+                    "(StrongAuthenticationException)",
+                    StringComparison.Ordinal
+                )
+            )
+        );
+        Assert.Contains(
+            "overlaps a host zone",
+            Assert.Single(host.Errors, error =>
+                error.Contains(inZone, StringComparison.Ordinal)
+            ),
+            StringComparison.Ordinal
+        );
+        Assert.Single(host.Errors, error =>
+            error.Contains(inInfrastructure, StringComparison.Ordinal)
+        );
+        Assert.DoesNotContain(host.Errors, error =>
+            error.Contains("other", StringComparison.Ordinal)
+        );
+        Assert.Equal(4, host.Errors.Count);
     }
 
     [Fact]
@@ -935,6 +1084,10 @@ public sealed class AccessGateTests
         Assert.Equal("503", first.Text("clientStatus"));
         Assert.Equal(503, second.Status);
         Assert.Equal([SecurityRules.AccessGateMissing], host.SignalRules());
+        Assert.Equal(
+            SecuritySeverity.High,
+            Assert.Single(host.Signals).Severity
+        );
         Assert.Single(host.Errors);
     }
 
@@ -1047,6 +1200,10 @@ public sealed class AccessGateTests
         Assert.Equal("Unavailable", first.Text("blocks"));
         Assert.Equal("Unavailable", second.Text("anonymous"));
         Assert.Equal([SecurityRules.AccessGateLate], host.SignalRules());
+        Assert.Equal(
+            SecuritySeverity.Medium,
+            Assert.Single(host.Signals).Severity
+        );
         Assert.Single(host.Errors);
     }
 
@@ -1295,6 +1452,609 @@ public sealed class AccessGateTests
         }
     }
 
+    // --- mutation follow-ups ----------------------------------------------
+
+    [Theory]
+    [MemberData(nameof(Reasons))]
+    public async Task AnInvalidConfigurationFailsAtStartWithItsReason(
+        string name,
+        string reason
+    )
+    {
+        await using var host = new AccessGateHost();
+
+        OptionsValidationException error =
+            await Assert.ThrowsAsync<OptionsValidationException>(() =>
+                host.StartAsync(Configuration(name), services =>
+                {
+                    if (name is "countries" or "allow-only")
+                    {
+                        services.RemoveAll<ICountryResolver>();
+                    }
+                })
+            );
+
+        Assert.Equal([reason], error.Failures);
+    }
+
+    [Fact]
+    public async Task HostForwardedHeadersFailWithTheirReason()
+    {
+        await using var host = new AccessGateHost();
+
+        OptionsValidationException error =
+            await Assert.ThrowsAsync<OptionsValidationException>(() =>
+                host.StartAsync(
+                    AccessGateHost.Socket(),
+                    configuration: new()
+                    {
+                        ["FORWARDEDHEADERS_ENABLED"] = "true",
+                    }
+                )
+            );
+
+        Assert.Equal(
+            [
+                "The access gate cannot run with ASPNETCORE_FORWARDEDHEADERS_ENABLED (FORWARDEDHEADERS_ENABLED) on: the host would trust any X-Forwarded-For before the gate.",
+            ],
+            error.Failures
+        );
+    }
+
+    [Fact]
+    public async Task EmptyCountryListsNeedNoResolver()
+    {
+        await using var host = new AccessGateHost();
+        await host.StartAsync(
+            AccessGateHost.Socket(options =>
+                options.Countries = new CountryConditions([], [])
+            ),
+            services => services.RemoveAll<ICountryResolver>()
+        );
+
+        Assert.Equal(
+            "Allow",
+            (await host.ProbeAsync("203.0.113.9")).Text("anonymous")
+        );
+    }
+
+    [Fact]
+    public async Task DefaultNetworkAndPolicyListsAreEmpty()
+    {
+        await using var host = new AccessGateHost();
+        await host.StartAsync(
+            AccessGateHost.Socket(options =>
+            {
+                options.InfrastructureNetworks = default;
+                options.BffPeers = default;
+                options.HostZones = default;
+                options.HostRules = default;
+                options.StandingBlocks = default;
+            })
+        );
+
+        AccessGateHost.ProbeResult result = await host.ProbeAsync(
+            "203.0.113.9"
+        );
+
+        Assert.Equal("203.0.113.9", result.Text("address"));
+        Assert.Equal("Allow", result.Text("anonymous"));
+    }
+
+    [Fact]
+    public async Task TheGateNeedsTheAccessRegistration()
+    {
+        await using var host = new AccessGateHost();
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.StartAsync(configure: null, pipeline: app =>
+                    app.UseTasselliAccessGate()
+                )
+            );
+
+        Assert.Equal(
+            "Call AddTasselliAccess before UseTasselliAccessGate.",
+            error.Message
+        );
+    }
+
+    [Fact]
+    public async Task AFreshStepUpRuleIsBoundedByTheIdentityStepUpAge()
+    {
+        await using var host = new AccessGateHost();
+        await host.StartAsync(
+            AccessGateHost.Socket(options =>
+                options.HostRules = [
+                    new AccessRule(
+                        "fresh",
+                        AccessPoint.StepUp,
+                        AccessOutcome.RequireFreshStepUp
+                    )
+                    {
+                        StepUpMaximumAge = TimeSpan.FromMinutes(30),
+                    },
+                ]
+            ),
+            services =>
+                services.Configure<TasselliIdentityOptions>(options =>
+                    options.StepUpMaximumAge = TimeSpan.FromHours(1)
+                )
+        );
+
+        Assert.Equal(
+            "Present",
+            (await host.ProbeAsync("203.0.113.9")).Text("gate")
+        );
+    }
+
+    [Fact]
+    public async Task TenantZonesReachTheEvaluatorWhichIsAlsoTheCoverage()
+    {
+        await using var host = new AccessGateHost();
+        await host.StartAsync(
+            AccessGateHost.Socket(options => options.AllowTenantZones = true),
+            services => services.AddScoped<IAccessTenantSnapshots, NoTenants>()
+        );
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+        IAccessPolicyEvaluator evaluator =
+            scope.ServiceProvider.GetRequiredService<IAccessPolicyEvaluator>();
+
+        AccessDecision decision = await evaluator.EvaluateAsync(
+            new AccessRequest(
+                AccessPoint.TenantEntry,
+                AccessPolicyTestSupport.Subject,
+                IPAddress.Parse("203.0.113.9"),
+                LoginMethods.None,
+                []
+            )
+            {
+                TenantId = "tenant-1",
+            },
+            default
+        );
+
+        // The tenant snapshots were asked and had none for the tenant.
+        Assert.True(decision.Unavailable);
+        Assert.Same(
+            evaluator,
+            scope.ServiceProvider.GetRequiredService<IAccessCoverage>()
+        );
+    }
+
+    [Fact]
+    public async Task TheCorrelationCheckReadsOnlyTheFiltersAfterAccess()
+    {
+        // Access is the first filter and correlation comes after it.
+        await using var first = new AccessGateHost();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            first.StartAsync(AccessGateHost.Socket(), services =>
+            {
+                ServiceDescriptor access = AccessFilter(services);
+                services.Remove(access);
+                services.Insert(0, access);
+                services.AddSingleton<IStartupFilter, FakeCorrelation>();
+            })
+        );
+
+        // Correlation right before access wraps the gate.
+        await using var before = new AccessGateHost();
+        await before.StartAsync(AccessGateHost.Socket(), services =>
+            services.Insert(
+                services.IndexOf(AccessFilter(services)),
+                ServiceDescriptor.Singleton<IStartupFilter, FakeCorrelation>()
+            )
+        );
+        Assert.Equal(
+            "Present",
+            (await before.ProbeAsync("203.0.113.9")).Text("gate")
+        );
+    }
+
+    [Fact]
+    public async Task AManualGateAfterRoutingUnderTheAutoInstalledOneIsNotLate()
+    {
+        await using var host = new AccessGateHost();
+        await host.StartAsync(
+            AccessGateHost.Socket(),
+            pipeline: app =>
+            {
+                app.UseRouting();
+                app.UseTasselliAccessGate();
+            },
+            routing: false
+        );
+
+        AccessGateHost.ProbeResult result = await host.ProbeAsync(
+            "203.0.113.9"
+        );
+
+        Assert.Equal("Allow", result.Text("anonymous"));
+        Assert.Empty(host.Signals);
+        Assert.Empty(host.Errors);
+    }
+
+    [Fact]
+    public async Task APointIsOneAccessPointMember()
+    {
+        var context = new AccessRequestContext();
+        Assert.False(context.IsAvailable);
+        Assert.Null(context.Address);
+        foreach (
+            AccessPoint point in (AccessPoint[])
+                [AccessPoint.None, AccessPoint.Login | AccessPoint.Refresh]
+        )
+        {
+            ArgumentOutOfRangeException error =
+                Assert.Throws<ArgumentOutOfRangeException>(() =>
+                    context.UsePoint(point)
+                );
+            Assert.StartsWith(
+                "Name one access point.",
+                error.Message,
+                StringComparison.Ordinal
+            );
+        }
+
+        List<string> refused = [];
+        bool found = false;
+        AccessPoint bound = AccessPoint.None;
+        IPAddress? address = null;
+        await using var host = new AccessGateHost();
+        await host.StartAsync(AccessGateHost.Socket(), pipeline: app =>
+            app.Map("/edge", edge => edge.Run(async http =>
+                {
+                    found = http.GetAccessGate() is not null;
+                    AccessGateFeature gate =
+                        http.Features.Get<AccessGateFeature>()!;
+                    AccessRequestContext request =
+                        http.RequestServices.GetRequiredService<AccessRequestContext>();
+                    foreach (
+                        AccessPoint point in (AccessPoint[])
+                            [
+                                AccessPoint.None,
+                                AccessPoint.Login | AccessPoint.Refresh,
+                            ]
+                    )
+                    {
+                        try
+                        {
+                            await gate.PreSessionAsync(point, default);
+                        }
+                        catch (ArgumentOutOfRangeException error)
+                        {
+                            refused.Add(error.Message);
+                        }
+                        try
+                        {
+                            request.Bind(gate, point);
+                        }
+                        catch (ArgumentOutOfRangeException error)
+                        {
+                            refused.Add(error.Message);
+                        }
+                    }
+                    request.Bind(gate, AccessPoint.Login);
+                    bound = request.Point;
+                    address = request.Address;
+                }))
+        );
+
+        using HttpResponseMessage response = await host.SendToAsync(
+            "/edge",
+            "203.0.113.9"
+        );
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(found);
+        Assert.Equal(4, refused.Count);
+        Assert.All(refused, message =>
+            Assert.StartsWith(
+                "Name one access point.",
+                message,
+                StringComparison.Ordinal
+            )
+        );
+        Assert.Equal(AccessPoint.Login, bound);
+        Assert.Equal(IPAddress.Parse("203.0.113.9"), address);
+    }
+
+    [Fact]
+    public async Task ACancelledEvaluationIsNotMemoized()
+    {
+        bool cancelled = false;
+        PreSessionStatus? second = null;
+        await using var host = new AccessGateHost();
+        await host.StartAsync(
+            AccessGateHost.Socket(),
+            services =>
+                services.AddScoped<
+                    IAccessPolicyEvaluator,
+                    CancellableEvaluator
+                >(),
+            pipeline: app => app.Map("/edge", edge => edge.Run(async http =>
+                    {
+                        AccessGateFeature gate = http.GetAccessGate()!;
+                        using var stop = new CancellationTokenSource();
+                        await stop.CancelAsync();
+                        try
+                        {
+                            await gate.PreSessionAsync(
+                                AccessPoint.Login,
+                                stop.Token
+                            );
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            cancelled = true;
+                        }
+                        try
+                        {
+                            second = (
+                                await gate.PreSessionAsync(
+                                    AccessPoint.Login,
+                                    default
+                                )
+                            ).Status;
+                        }
+                        catch (OperationCanceledException) { }
+                    }))
+        );
+
+        using HttpResponseMessage response = await host.SendToAsync(
+            "/edge",
+            "203.0.113.9"
+        );
+
+        Assert.True(cancelled);
+        Assert.Equal(PreSessionStatus.Allow, second);
+    }
+
+    [Fact]
+    public async Task AnUnavailableAnswerCarriesAnUnavailableDecisionAndIsCounted()
+    {
+        AccessDecision? blocks = null;
+        AccessDecision? anonymous = null;
+        using var metrics = new AccessMetrics();
+        await using var host = new AccessGateHost();
+        await host.StartAsync(
+            AccessGateHost.Socket(),
+            services =>
+                services.AddScoped<IAccessPolicyEvaluator, ThrowingEvaluator>(),
+            pipeline: app => app.Map("/edge", edge => edge.Run(async http =>
+                    {
+                        AccessGateFeature gate = http.GetAccessGate()!;
+                        if (http.Request.Headers.ContainsKey("X-Original-For"))
+                        {
+                            blocks = gate.Blocks.Decision;
+                            return;
+                        }
+                        anonymous = (
+                            await gate.PreSessionAsync(
+                                AccessPoint.Anonymous,
+                                default
+                            )
+                        ).Decision;
+                    })),
+            preserveContext: true
+        );
+
+        // An original-for header faults the gate: the block lookup is
+        // Unavailable. The throwing evaluator makes the point Unavailable.
+        using HttpResponseMessage faulted = await host.SendToAsync(
+            "/edge",
+            "203.0.113.9",
+            ("X-Original-For", "198.51.100.1")
+        );
+        using HttpResponseMessage failing = await host.SendToAsync(
+            "/edge",
+            "203.0.113.9"
+        );
+
+        Assert.True(blocks?.Unavailable);
+        Assert.True(anonymous?.Unavailable);
+        Assert.Contains(
+            (Decisions, "point=refresh,outcome=unavailable,reason=none"),
+            metrics.Seen
+        );
+        Assert.Contains(
+            (Decisions, "point=anonymous,outcome=unavailable,reason=none"),
+            metrics.Seen
+        );
+    }
+
+    [Fact]
+    public async Task OnlyARequestWithoutAnAddressIsCountedAsUnknown()
+    {
+        using var metrics = new AccessMetrics();
+        await using var host = new AccessGateHost();
+        await host.StartAsync(
+            AccessGateHost.Socket(options =>
+                options.InfrastructureNetworks = ["192.0.2.0/24"]
+            ),
+            preserveContext: true
+        );
+
+        await host.ProbeAsync("203.0.113.9");
+        await host.ProbeAsync(
+            "203.0.113.9",
+            ("X-Original-For", "198.51.100.1")
+        );
+        Assert.DoesNotContain(metrics.Seen, entry =>
+            entry.Name == "tasselli.access.unknown_address"
+        );
+
+        await host.ProbeAsync("192.0.2.7");
+        Assert.Equal(
+            [("tasselli.access.unknown_address", "bff_peer=False")],
+            metrics.Seen.Where(entry =>
+                entry.Name == "tasselli.access.unknown_address"
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ABlockMatchesTheBffAddress()
+    {
+        await using var host = new AccessGateHost();
+        await host.StartAsync(
+            AccessGateHost.Bff(options =>
+                options.StandingBlocks = [
+                    new StandingBlock("abuse", "Abuse", ["198.51.100.0/24"]),
+                ]
+            )
+        );
+
+        AccessGateHost.ProbeResult result = await host.ProbeAsync(
+            "10.1.2.3",
+            Proof,
+            ("X-Bff-Client-IP", Visitor)
+        );
+
+        Assert.Equal(Visitor, result.Text("address"));
+        Assert.Equal("Deny", result.Text("blocks"));
+        Assert.Equal("Deny", result.Text("anonymous"));
+    }
+
+    [Fact]
+    public async Task WithAnAddressTheEvaluatorDecidesNotThePeerLookup()
+    {
+        await using var host = new AccessGateHost();
+        await host.StartAsync(
+            AccessGateHost.Socket(options =>
+                options.StandingBlocks = [
+                    new StandingBlock("abuse", "Abuse", ["203.0.113.0/24"]),
+                ]
+            ),
+            services =>
+                services.AddScoped<IAccessPolicyEvaluator, AllowingEvaluator>()
+        );
+
+        AccessGateHost.ProbeResult result = await host.ProbeAsync(
+            "203.0.113.9"
+        );
+
+        Assert.Equal("Deny", result.Text("blocks"));
+        Assert.Equal("Allow", result.Text("anonymous"));
+    }
+
+    [Fact]
+    public async Task APeerBlockOfAPointIsCountedAsItsDecision()
+    {
+        string id = "peer-" + Guid.NewGuid().ToString("N");
+        List<(string Name, string Tags)> seen = Listen(
+            out MeterListener listener
+        );
+        using (listener)
+        {
+            await using var host = new AccessGateHost();
+            await host.StartAsync(AccessGateHost.Bff());
+            host.Services.GetRequiredService<AccessPolicySnapshot>()
+                .ReplaceRuntimeBlocks(
+                    [
+                        new SourceBlock(
+                            id,
+                            ["203.0.113.0/24"],
+                            "Peer",
+                            host.Clock.GetUtcNow().AddHours(1)
+                        ),
+                    ],
+                    host.Clock.GetUtcNow()
+                );
+
+            // A non-BFF peer: no address, the peer is matched. The probe
+            // reads the blocks and the Anonymous point: one hit each.
+            AccessGateHost.ProbeResult result = await host.ProbeAsync(
+                "203.0.113.9"
+            );
+
+            Assert.Equal("Deny", result.Text("anonymous"));
+            Assert.Equal(
+                2,
+                Snapshot(seen)
+                    .Count(entry =>
+                        entry == ("tasselli.access.block.hits", "block=" + id)
+                    )
+            );
+        }
+    }
+
+    [Fact]
+    public async Task ABffPeerWithoutForwardingIsNeverMatchedAgainstTheBlocks()
+    {
+        await using var host = new AccessGateHost();
+        await host.StartAsync(
+            AccessGateHost.Bff(options => options.AutoInstallGate = false),
+            // Built without BffPeers, so a block over the BFF network is
+            // accepted: only the gate keeps the BFF peer out of the lookup.
+            services =>
+                services.AddSingleton(
+                    AccessPolicySnapshot.Create(
+                        [],
+                        [],
+                        [new StandingBlock("bff", "Bff", ["10.1.0.0/16"])],
+                        null,
+                        new AccessValidationOptions
+                        {
+                            AllowPrivateRanges = true,
+                        }
+                    )
+                ),
+            // A BFF middleware of the host runs first with forwarding off,
+            // so its feature stands and the BFF peer is a plain peer.
+            pipeline: app =>
+            {
+                app.UseBffClientIp(new BffClientIpOptions());
+                app.UseTasselliAccessGate();
+            }
+        );
+
+        AccessGateHost.ProbeResult bff = await host.ProbeAsync(
+            "10.1.2.3",
+            Proof,
+            ("X-Bff-Client-IP", Visitor)
+        );
+
+        Assert.Null(bff.Text("address"));
+        Assert.Equal("Allow", bff.Text("blocks"));
+        Assert.Equal("Allow", bff.Text("anonymous"));
+    }
+
+    [Fact]
+    public async Task ARefusedBlockIsNamedAtTheFirstRefusedRead()
+    {
+        // An id unique to this test: each id is named once per process.
+        string id = "first-" + Guid.NewGuid().ToString("N");
+        await using var host = new AccessGateHost();
+        host.StoredBlocks =
+        [
+            new SourceBlock(
+                id,
+                ["198.51.100.7"],
+                "Zone",
+                host.Clock.GetUtcNow().AddHours(1)
+            ),
+        ];
+
+        await host.StartAsync(
+            AccessGateHost.Socket(options =>
+                options.HostZones = [
+                    new NetworkZone("office", "Office", ["198.51.100.0/24"]),
+                ]
+            )
+        );
+
+        Assert.Single(host.Errors, error =>
+            error.Contains(id, StringComparison.Ordinal)
+        );
+    }
+
+    [Fact]
+    public void TheRefreshReevaluationIsOnByDefault()
+    {
+        Assert.True(new TasselliAccessOptions().ReevaluateOnRefresh);
+    }
+
     private static List<(string Name, string Tags)> Listen(
         out MeterListener listener
     )
@@ -1348,6 +2108,14 @@ public sealed class AccessGateTests
         }
     }
 
+    private static ServiceDescriptor AccessFilter(
+        IServiceCollection services
+    ) =>
+        services.Single(descriptor =>
+            descriptor.ServiceType == typeof(IStartupFilter)
+            && descriptor.ImplementationType?.Name == "AccessStartupFilter"
+        );
+
     // An action is not serializable, so the theory names its configuration.
     private static Action<TasselliAccessOptions> Configuration(string name) =>
         name switch
@@ -1372,6 +2140,33 @@ public sealed class AccessGateTests
             "limit" => AccessGateHost.Socket(options =>
                 options.ZoneTestLimit = new AttemptLimit(TimeSpan.Zero, 30)
             ),
+            "limit-max" => AccessGateHost.Socket(options =>
+                options.ZoneTestLimit = new AttemptLimit(
+                    TimeSpan.FromMinutes(1),
+                    0
+                )
+            ),
+            "allow-only" => AccessGateHost.Socket(options =>
+                options.Countries = new CountryConditions([], ["IT"])
+            ),
+            "tenant" => AccessGateHost.Socket(options =>
+                options.AllowTenantZones = true
+            ),
+            "headers-off" => AccessGateHost.Bff(options =>
+                options.BffClientIp = new BffClientIpOptions
+                {
+                    ClientIpHeaderName = "X-Bff-Secret",
+                }
+            ),
+            "headers" => AccessGateHost.Bff(options =>
+                options.BffClientIp!.ClientIpHeaderName = "X-Bff-Secret"
+            ),
+            "secret" => AccessGateHost.Bff(options =>
+                options.BffClientIp!.BffClientIpSecret = "short"
+            ),
+            "infrastructure" => AccessGateHost.Socket(options =>
+                options.InfrastructureNetworks = ["not-a-network"]
+            ),
 
             _ => AccessGateHost.Socket(options =>
                 options.Countries = new CountryConditions(["XX"], [])
@@ -1389,6 +2184,26 @@ public sealed class AccessGateTests
             string tenantId,
             CancellationToken cancellationToken
         ) => ValueTask.FromResult<AccessTenantSnapshot?>(null);
+    }
+
+    private sealed class AllowingEvaluator : IAccessPolicyEvaluator
+    {
+        public ValueTask<AccessDecision> EvaluateAsync(
+            AccessRequest request,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult(AccessDecision.Allowed);
+    }
+
+    private sealed class CancellableEvaluator : IAccessPolicyEvaluator
+    {
+        public ValueTask<AccessDecision> EvaluateAsync(
+            AccessRequest request,
+            CancellationToken cancellationToken
+        )
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(AccessDecision.Allowed);
+        }
     }
 
     private sealed class ThrowingEvaluator : IAccessPolicyEvaluator
