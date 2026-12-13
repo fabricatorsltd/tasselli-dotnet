@@ -339,6 +339,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         string? partition = null,
         AccessActionDetails? action = null,
         string? selectedContext = null,
+        AccessPolicyDetails? access = null,
         CancellationToken cancellationToken = default
     )
     {
@@ -374,6 +375,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 inspection,
                 partition,
                 action,
+                access,
                 selectedContext,
                 cancellationToken
             );

@@ -136,6 +136,88 @@ public sealed class SqlServerStoreTests
     }
 
     [Fact]
+    public void SqlServerMigrationCreatesTheAccessAuditTables()
+    {
+        using var context = new AccessAuditContext(
+            new DbContextOptionsBuilder<AccessAuditContext>()
+                .UseSqlServer(
+                    "Server=sqlserver.invalid;Database=tasselli;Encrypt=True"
+                )
+                .Options
+        );
+        IModel model = context.GetService<IDesignTimeModel>().Model;
+        string sql = string.Join(
+            "\n",
+            context
+                .GetService<IMigrationsSqlGenerator>()
+                .Generate(
+                    context
+                        .GetService<IMigrationsModelDiffer>()
+                        .GetDifferences(null, model.GetRelationalModel()),
+                    model
+                )
+                .Select(command => command.CommandText)
+        );
+
+        foreach (
+            string expected in new[]
+            {
+                "CREATE TABLE [security].[authentication_audit_access]",
+                "[Kind] nvarchar(32) NOT NULL",
+                "[Point] nvarchar(32) NULL",
+                "[Outcome] nvarchar(32) NULL",
+                "[Reason] nvarchar(32) NULL",
+                "[RuleId] nvarchar(128) NULL",
+                "[ZoneId] nvarchar(256) NULL",
+                "[TenantId] nvarchar(128) NULL",
+                "[BlockId] nvarchar(64) NULL",
+                "[Country] nvarchar(16) NULL",
+                "[HourStartUtcTicks] bigint NULL",
+                "[OverflowCount] bigint NULL",
+                "[Change] nvarchar(max) NULL",
+                "CONSTRAINT [PK_authentication_audit_access] PRIMARY KEY ([AuditId])",
+                "CREATE TABLE [security].[authentication_audit_access_sources]",
+                "[ProtectedPayload] nvarchar(max) NOT NULL",
+                "[ExpiresUtcTicks] bigint NOT NULL",
+                "CONSTRAINT [PK_authentication_audit_access_sources] PRIMARY KEY ([AuditId])",
+                "CREATE INDEX [IX_authentication_audit_access_sources_ExpiresUtcTicks] ON [security].[authentication_audit_access_sources] ([ExpiresUtcTicks]);",
+            }
+        )
+        {
+            Assert.Contains(expected, sql, StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain("WHERE", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("FOREIGN KEY", sql, StringComparison.Ordinal);
+        // The key is the event's id, never generated; the payload width
+        // above 4000 is nvarchar(max) here, so it is read from the model.
+        IEntityType access = model.FindEntityType(
+            typeof(AuthenticationAuditAccessRecord)
+        )!;
+        IEntityType sources = model.FindEntityType(
+            typeof(AuthenticationAuditAccessSourceRecord)
+        )!;
+        Assert.Equal(
+            ValueGenerated.Never,
+            access
+                .FindProperty(nameof(AuthenticationAuditAccessRecord.AuditId))!
+                .ValueGenerated
+        );
+        Assert.Equal(
+            ValueGenerated.Never,
+            sources
+                .FindProperty(
+                    nameof(AuthenticationAuditAccessSourceRecord.AuditId)
+                )!
+                .ValueGenerated
+        );
+        IProperty payload = sources.FindProperty(
+            nameof(AuthenticationAuditAccessSourceRecord.ProtectedPayload)
+        )!;
+        Assert.Equal(8192, payload.GetMaxLength());
+        Assert.False(payload.IsNullable);
+    }
+
+    [Fact]
     public async Task SqlServerStoreOperationsUsePlainParameters()
     {
         var recorder = new SuppressedCommands();
@@ -380,6 +462,21 @@ public sealed class SqlServerStoreTests
             );
             modelBuilder.ApplyConfiguration(
                 new AuthenticationAuditActionConfiguration("security")
+            );
+        }
+    }
+
+    private sealed class AccessAuditContext(
+        DbContextOptions<AccessAuditContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditAccessConfiguration("security")
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditAccessSourceConfiguration("security")
             );
         }
     }

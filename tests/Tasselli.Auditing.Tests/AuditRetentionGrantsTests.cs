@@ -420,6 +420,12 @@ internal sealed class GrantsContext(DbContextOptions<GrantsContext> options)
             new AuthenticationAuditActionConfiguration("security")
         );
         modelBuilder.ApplyConfiguration(
+            new AuthenticationAuditAccessConfiguration("security")
+        );
+        modelBuilder.ApplyConfiguration(
+            new AuthenticationAuditAccessSourceConfiguration("security")
+        );
+        modelBuilder.ApplyConfiguration(
             new AuthenticationAccessContextConfiguration("security")
         );
         modelBuilder.ApplyTasselliAuditTables("audit");

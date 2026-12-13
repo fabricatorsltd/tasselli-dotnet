@@ -887,6 +887,19 @@ builder.Services.AddTasselliAccessChain<IdentityDbContext>(
   `AuthenticationAuditActionConfiguration` anche sul contesto di identità della chain di accesso, così
   sealer, export e verifica ricalcolano lo stesso hash (vedi
   [conferma un'azione sensibile](doc:action-confirmation#map-the-tables)).
+- L'accesso condizionale (0.34.0) scrive `Authentication.AccessEvaluated`,
+  `Authentication.NetworkZoneChanged`, `Authentication.AccessRuleChanged` e gli eventi
+  dei blocchi di origine con una riga di dettaglio in `authentication_audit_access`: il
+  tipo di evento, il punto di accesso, l'esito e il motivo, gli id di regola, zona,
+  tenant e blocco, un paese, i limiti dell'ora e i conteggi di una riga oraria di
+  rifiuti, e il JSON canonico di una modifica. La riga entra nell'hash di chain
+  dell'evento, dopo il dettaglio d'azione, con il byte di tag `0x02`, e l'export la
+  riporta come `"access"`, entrambi solo quando esiste, quindi gli hash e gli export
+  sigillati prima della 0.34.0 non cambiano. I dati del client non vi entrano mai: le
+  partizioni di origine di una riga oraria di rifiuti vanno in
+  `authentication_audit_access_sources`, fuori dall'hash. Mappa
+  `AuthenticationAuditAccessConfiguration` anche sul contesto di identità della chain di
+  accesso, per lo stesso motivo del dettaglio d'azione.
 - Il recorder delle ispezioni accetta anche `Audit.Revealed`, `Audit.Viewed` e
   `Audit.Retired` (`AuditInspection.Revealed`, `Viewed`, `Retired`) con gli
   stessi dettagli, per le letture del registro delle modifiche e la retention
@@ -2197,10 +2210,10 @@ naming convention. Le colonne mantengono i nomi delle proprietà EF.
 
 | Principal | Tabelle | Diritti |
 | --- | --- | --- |
-| Applicazione | `audit_entries`, `audit_pending`, `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `authentication_audit_action`, `authentication_access_context`, `access_pending` | `INSERT`, `SELECT` |
+| Applicazione | `audit_entries`, `audit_pending`, `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `authentication_audit_action`, `authentication_audit_access`, `authentication_audit_access_sources`, `authentication_access_context`, `access_pending` | `INSERT`, `SELECT` |
 | Applicazione | `audit_seals`, `audit_chain_heads`, `audit_checkpoints`, `access_seals`, `access_chain_heads`, `access_checkpoints` | `SELECT` |
-| Applicazione | `authentication_access_context` | anche `DELETE`, per pulizia e cancellazione |
-| Sealer | `audit_entries`, `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `authentication_audit_action` | `SELECT` |
+| Applicazione | `authentication_access_context`, `authentication_audit_access_sources` | anche `DELETE`, per pulizia e cancellazione |
+| Sealer | `audit_entries`, `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `authentication_audit_action`, `authentication_audit_access` | `SELECT` |
 | Sealer | `audit_pending`, `access_pending` | `SELECT`, `DELETE` |
 | Sealer | `audit_seals`, `access_seals`, `audit_checkpoints`, `access_checkpoints` | `INSERT`, `SELECT` |
 | Sealer | `audit_chain_heads`, `access_chain_heads` | `SELECT`, `INSERT`, `UPDATE`: il sealer crea una testa alla genesi |
@@ -2209,7 +2222,7 @@ naming convention. Le colonne mantengono i nomi delle proprietà EF.
 | Retention | `audit_entries`, `audit_seals`, `audit_pending`, `audit_checkpoints` | `SELECT`, `DELETE` |
 | Retention | `audit_chain_heads` | `SELECT` |
 | Retention | `audit_retirements` | `SELECT`, `INSERT` e `UPDATE` solo sulla colonna `ExternalReceipt` |
-| Host di retention, database delle identità | `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `authentication_audit_action`, `access_pending`, `access_seals` | I diritti del principal applicativo sopra, mai il principal del sealer |
+| Host di retention, database delle identità | `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `authentication_audit_action`, `authentication_audit_access`, `access_pending`, `access_seals` | I diritti del principal applicativo sopra, mai il principal del sealer |
 
 Nessun principal ottiene `UPDATE` su voci, sigilli o `authentication_audit`, e
 solo il principal di retention, che non serve alcuna richiesta, ottiene
@@ -2235,15 +2248,18 @@ GRANT USAGE ON SCHEMA audit TO audit_retention;
 GRANT INSERT, SELECT ON audit.audit_entries, audit.audit_pending,
     security.authentication_audit, security.authentication_audit_chain,
     security.authentication_audit_inspection, security.authentication_audit_action,
+    security.authentication_audit_access, security.authentication_audit_access_sources,
     security.authentication_access_context, security.access_pending TO audit_app;
 GRANT SELECT ON audit.audit_seals, audit.audit_chain_heads, audit.audit_checkpoints,
     security.access_seals, security.access_chain_heads,
     security.access_checkpoints TO audit_app;
-GRANT DELETE ON security.authentication_access_context TO audit_app;
+GRANT DELETE ON security.authentication_access_context,
+    security.authentication_audit_access_sources TO audit_app;
 
 GRANT SELECT ON audit.audit_entries, security.authentication_audit,
     security.authentication_audit_chain, security.authentication_audit_inspection,
-    security.authentication_audit_action TO audit_sealer;
+    security.authentication_audit_action, security.authentication_audit_access
+    TO audit_sealer;
 GRANT SELECT, DELETE ON audit.audit_pending, security.access_pending TO audit_sealer;
 GRANT INSERT, SELECT ON audit.audit_seals, security.access_seals,
     audit.audit_checkpoints, security.access_checkpoints TO audit_sealer;
@@ -2275,6 +2291,8 @@ GRANT INSERT, SELECT ON OBJECT::security.authentication_audit TO audit_app;
 GRANT INSERT, SELECT ON OBJECT::security.authentication_audit_chain TO audit_app;
 GRANT INSERT, SELECT ON OBJECT::security.authentication_audit_inspection TO audit_app;
 GRANT INSERT, SELECT ON OBJECT::security.authentication_audit_action TO audit_app;
+GRANT INSERT, SELECT ON OBJECT::security.authentication_audit_access TO audit_app;
+GRANT INSERT, SELECT ON OBJECT::security.authentication_audit_access_sources TO audit_app;
 GRANT INSERT, SELECT ON OBJECT::security.authentication_access_context TO audit_app;
 GRANT INSERT, SELECT ON OBJECT::security.access_pending TO audit_app;
 GRANT SELECT ON OBJECT::audit.audit_seals TO audit_app;
@@ -2284,12 +2302,14 @@ GRANT SELECT ON OBJECT::security.access_seals TO audit_app;
 GRANT SELECT ON OBJECT::security.access_chain_heads TO audit_app;
 GRANT SELECT ON OBJECT::security.access_checkpoints TO audit_app;
 GRANT DELETE ON OBJECT::security.authentication_access_context TO audit_app;
+GRANT DELETE ON OBJECT::security.authentication_audit_access_sources TO audit_app;
 
 GRANT SELECT ON OBJECT::audit.audit_entries TO audit_sealer;
 GRANT SELECT ON OBJECT::security.authentication_audit TO audit_sealer;
 GRANT SELECT ON OBJECT::security.authentication_audit_chain TO audit_sealer;
 GRANT SELECT ON OBJECT::security.authentication_audit_inspection TO audit_sealer;
 GRANT SELECT ON OBJECT::security.authentication_audit_action TO audit_sealer;
+GRANT SELECT ON OBJECT::security.authentication_audit_access TO audit_sealer;
 GRANT SELECT, DELETE ON OBJECT::audit.audit_pending TO audit_sealer;
 GRANT SELECT, DELETE ON OBJECT::security.access_pending TO audit_sealer;
 GRANT INSERT, SELECT ON OBJECT::audit.audit_seals TO audit_sealer;

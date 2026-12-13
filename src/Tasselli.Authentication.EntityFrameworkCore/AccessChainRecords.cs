@@ -84,6 +84,61 @@ public sealed class AuthenticationAuditActionRecord
     public override string ToString() => "[authentication audit action record]";
 }
 
+/// <summary>
+/// The access detail of a conditional access event
+/// (Authentication.AccessEvaluated, Authentication.NetworkZoneChanged,
+/// Authentication.AccessRuleChanged, Authentication.SourceBlockAdded,
+/// Authentication.SourceBlockRemoved,
+/// Authentication.StandingBlocksSnapshot); written with its
+/// authentication_audit row and committed into the event's content hash.
+/// Codes, ids, counts and UTC ticks only, never client data. Insert-only,
+/// and kept with its event by subject erasure.
+/// </summary>
+public sealed class AuthenticationAuditAccessRecord
+{
+    public Guid AuditId { get; set; }
+
+    /// <summary>evaluated, refused-hour, zone-changed, rule-changed, block-added, block-removed or standing-snapshot.</summary>
+    public string Kind { get; set; } = "";
+    public string? Point { get; set; }
+    public string? Outcome { get; set; }
+    public string? Reason { get; set; }
+    public string? RuleId { get; set; }
+
+    /// <summary>The zone reference (a host zone id, t:{tenantId}:{id} or b:{id}): on an evaluated row the zone that decided, or "unknown" when no zone applied, a null address included; on a zone-changed row the zone that changed; null on every other kind.</summary>
+    public string? ZoneId { get; set; }
+    public string? TenantId { get; set; }
+    public string? BlockId { get; set; }
+
+    /// <summary>A country code, "unknown" or "unresolved"; null when no country condition applied.</summary>
+    public string? Country { get; set; }
+    public long? HourStartUtcTicks { get; set; }
+    public long? HourEndUtcTicks { get; set; }
+    public long? HitCount { get; set; }
+    public long? OverflowCount { get; set; }
+
+    /// <summary>The canonical (RFC 8785) JSON of a change event; null for every other kind.</summary>
+    public string? Change { get; set; }
+
+    public override string ToString() => "[authentication audit access record]";
+}
+
+/// <summary>
+/// The source partitions with the most hits of one hourly refusal row,
+/// outside the content hash: written only when the access context captures
+/// IP addresses, protected with the access context's data protector, and
+/// deleted once ExpiresUtcTicks passes.
+/// </summary>
+public sealed class AuthenticationAuditAccessSourceRecord
+{
+    public Guid AuditId { get; set; }
+    public string ProtectedPayload { get; set; } = "";
+    public long ExpiresUtcTicks { get; set; }
+
+    public override string ToString() =>
+        "[authentication audit access source record]";
+}
+
 /// <summary>Sealer queue row of the access stream; no evidentiary value.</summary>
 public sealed class AccessPendingRecord
 {
@@ -321,6 +376,55 @@ public sealed class AuthenticationAuditActionConfiguration(
         builder.Property(row => row.StateDigest).IsRequired().HasMaxLength(64);
         builder.Property(row => row.OperationDigest).HasMaxLength(64);
         builder.Property(row => row.Method).HasMaxLength(32);
+    }
+}
+
+/// <summary>Maps authentication_audit_access. No FK, matching authentication_audit.</summary>
+public sealed class AuthenticationAuditAccessConfiguration(
+    string? schema = null
+) : IEntityTypeConfiguration<AuthenticationAuditAccessRecord>
+{
+    public void Configure(
+        EntityTypeBuilder<AuthenticationAuditAccessRecord> builder
+    )
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.ToTable("authentication_audit_access", schema);
+        builder.HasKey(row => row.AuditId);
+        builder.Property(row => row.AuditId).ValueGeneratedNever();
+        builder.Property(row => row.Kind).IsRequired().HasMaxLength(32);
+        builder.Property(row => row.Point).HasMaxLength(32);
+        builder.Property(row => row.Outcome).HasMaxLength(32);
+        builder.Property(row => row.Reason).HasMaxLength(32);
+        // A rule id or "deny:" and a tenant zone id (at most 69).
+        builder.Property(row => row.RuleId).HasMaxLength(128);
+        // A host zone id, "b:" and a block id, or "t:", a tenant id of up
+        // to 128 characters, ":" and a zone id (at most 195).
+        builder.Property(row => row.ZoneId).HasMaxLength(256);
+        builder.Property(row => row.TenantId).HasMaxLength(128);
+        builder.Property(row => row.BlockId).HasMaxLength(64);
+        builder.Property(row => row.Country).HasMaxLength(16);
+    }
+}
+
+/// <summary>Maps authentication_audit_access_sources. No FK, matching authentication_audit.</summary>
+public sealed class AuthenticationAuditAccessSourceConfiguration(
+    string? schema = null
+) : IEntityTypeConfiguration<AuthenticationAuditAccessSourceRecord>
+{
+    public void Configure(
+        EntityTypeBuilder<AuthenticationAuditAccessSourceRecord> builder
+    )
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.ToTable("authentication_audit_access_sources", schema);
+        builder.HasKey(row => row.AuditId);
+        builder.Property(row => row.AuditId).ValueGeneratedNever();
+        builder
+            .Property(row => row.ProtectedPayload)
+            .IsRequired()
+            .HasMaxLength(8192);
+        builder.HasIndex(row => row.ExpiresUtcTicks);
     }
 }
 

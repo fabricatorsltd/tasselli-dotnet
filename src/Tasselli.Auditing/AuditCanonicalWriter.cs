@@ -119,6 +119,19 @@ public sealed class AuditCanonicalWriter
     public AuditCanonicalWriter NullableHash(string? hex) =>
         hex is null ? Absent() : Present().Hash(hex);
 
+    /// <summary>
+    /// The tag byte, then the raw 32 bytes of the hash. Tags 0x00 and 0x01
+    /// are the presence markers of nullable values and are refused, so a
+    /// tagged hash never reads as a NullableHash.
+    /// </summary>
+    public AuditCanonicalWriter TaggedHash(byte tag, string hex)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(tag, (byte)2);
+        _buffer.GetSpan(1)[0] = tag;
+        _buffer.Advance(1);
+        return Hash(hex);
+    }
+
     public byte[] ToArray() => _buffer.WrittenSpan.ToArray();
 
     /// <summary>Lowercase hex SHA-256 of the encoding.</summary>

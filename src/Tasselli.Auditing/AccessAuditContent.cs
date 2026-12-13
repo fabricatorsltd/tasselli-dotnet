@@ -29,14 +29,17 @@ public sealed record AccessAuditContent(
     /// <summary>Action confirmation events: what was confirmed or consumed; null for every other event, whose hash and JSON then stay as before.</summary>
     public AccessActionDetails? Action { get; init; }
 
+    /// <summary>Conditional access events: the access detail row; null for every other event, whose hash and JSON then stay as before.</summary>
+    public AccessPolicyDetails? Access { get; init; }
+
     /// <summary>
     /// SHA-256(prefix "access" || uuid Id || string ChainId || int64
     /// OccurredUtcTicks || string AuthorityHash || string AccountKey ||
     /// string EventCode || string ActorKey || nullable uuid SessionId ||
     /// nullable raw Commitment || nullable raw Inspection digest, then
-    /// 0x01 and the raw Action digest only when set). Column values are
-    /// strings, so a value edited by hand still hashes; only the commitment
-    /// is a raw hash.
+    /// 0x01 and the raw Action digest only when set, then 0x02 and the raw
+    /// Access digest only when set). Column values are strings, so a value
+    /// edited by hand still hashes; only the commitment is a raw hash.
     /// </summary>
     public string ComputeHash()
     {
@@ -50,10 +53,18 @@ public sealed record AccessAuditContent(
             .Text(ActorKey)
             .NullableUuid(SessionId);
         writer.NullableHash(Commitment).NullableHash(Inspection?.Digest());
-        // Appended only when present, so every older hash stays valid.
-        return (
-            Action is { } action ? writer.NullableHash(action.Digest()) : writer
-        ).Sha256();
+        // Appended only when present, so every older hash stays valid. The
+        // action digest starts with 0x01 and the access digest with 0x02, so
+        // neither reads as the other.
+        if (Action is { } action)
+        {
+            writer.NullableHash(action.Digest());
+        }
+        if (Access is { } access)
+        {
+            writer.TaggedHash(0x02, access.Digest(Id));
+        }
+        return writer.Sha256();
     }
 
     /// <summary>The export form: every hashed column, plus the stored hash.</summary>
@@ -93,6 +104,11 @@ public sealed record AccessAuditContent(
                 writer.WritePropertyName("action");
                 action.Write(writer);
             }
+            if (Access is { } access)
+            {
+                writer.WritePropertyName("access");
+                access.Write(writer);
+            }
             writer.WriteString("contentHash", storedContentHash);
             writer.WriteEndObject();
         }
@@ -128,9 +144,141 @@ public sealed record AccessAuditContent(
                 && action.ValueKind == JsonValueKind.Object
                     ? AccessActionDetails.Read(action)
                     : null,
+            Access =
+                content.TryGetProperty("access", out JsonElement access)
+                && access.ValueKind == JsonValueKind.Object
+                    ? AccessPolicyDetails.Read(access)
+                    : null,
         };
 
     public override string ToString() => "[access audit content]";
+}
+
+/// <summary>
+/// The access detail of a conditional access event, committed into the
+/// event's content hash through Digest. Values are codes, ids, counts and
+/// UTC ticks; client data (addresses and their partitions) never enters it.
+/// Kind is one of evaluated, refused-hour, zone-changed, rule-changed,
+/// block-added, block-removed and standing-snapshot. Change is the
+/// canonical (RFC 8785) JSON of a change event: old and new values, author,
+/// previous hash. The positional fields are fixed, because the digest of every
+/// sealed row depends on them: a field added later is an init-only property,
+/// appended to Digest with its own tag byte and written to the JSON only when
+/// set, as the Action and Inspection tails of the content hash are, so every
+/// sealed digest stays valid and two later fields never collide.
+/// </summary>
+public sealed record AccessPolicyDetails(
+    string Kind,
+    string? Point,
+    string? Outcome,
+    string? Reason,
+    string? RuleId,
+    string? ZoneId,
+    string? TenantId,
+    string? BlockId,
+    string? Country,
+    long? HourStartUtcTicks,
+    long? HourEndUtcTicks,
+    long? HitCount,
+    long? OverflowCount,
+    string? Change
+)
+{
+    /// <summary>
+    /// SHA-256(prefix "access-detail" || uuid auditId || string Kind ||
+    /// string Point || string Outcome || string Reason || string RuleId ||
+    /// string ZoneId || string TenantId || string BlockId || string Country
+    /// || nullable int64 HourStartUtcTicks || nullable int64
+    /// HourEndUtcTicks || nullable int64 HitCount || nullable int64
+    /// OverflowCount || string Change, then each later field only when
+    /// set), lowercase hex. Change is hashed as stored, which is its
+    /// canonical form.
+    /// </summary>
+    public string Digest(Guid auditId)
+    {
+        AuditCanonicalWriter writer = new AuditCanonicalWriter("access-detail")
+            .Uuid(auditId)
+            .Text(Kind)
+            .Text(Point)
+            .Text(Outcome)
+            .Text(Reason)
+            .Text(RuleId)
+            .Text(ZoneId)
+            .Text(TenantId)
+            .Text(BlockId)
+            .Text(Country)
+            .NullableNumber64(HourStartUtcTicks)
+            .NullableNumber64(HourEndUtcTicks)
+            .NullableNumber64(HitCount)
+            .NullableNumber64(OverflowCount)
+            .Text(Change);
+        // A later field is appended here, and only when set.
+        return writer.Sha256();
+    }
+
+    /// <summary>Writes the detail as a JSON object; Change stays a string, so its exact text round-trips.</summary>
+    public void Write(Utf8JsonWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.WriteStartObject();
+        writer.WriteString("kind", Kind);
+        writer.WriteString("point", Point);
+        writer.WriteString("outcome", Outcome);
+        writer.WriteString("reason", Reason);
+        writer.WriteString("ruleId", RuleId);
+        writer.WriteString("zoneId", ZoneId);
+        writer.WriteString("tenantId", TenantId);
+        writer.WriteString("blockId", BlockId);
+        writer.WriteString("country", Country);
+        WriteNumber(writer, "hourStartUtcTicks", HourStartUtcTicks);
+        WriteNumber(writer, "hourEndUtcTicks", HourEndUtcTicks);
+        WriteNumber(writer, "hitCount", HitCount);
+        WriteNumber(writer, "overflowCount", OverflowCount);
+        writer.WriteString("change", Change);
+        writer.WriteEndObject();
+    }
+
+    /// <summary>Reads the detail from the JSON object Write produced.</summary>
+    public static AccessPolicyDetails Read(JsonElement value) =>
+        new(
+            value.GetProperty("kind").GetString()!,
+            value.GetProperty("point").GetString(),
+            value.GetProperty("outcome").GetString(),
+            value.GetProperty("reason").GetString(),
+            value.GetProperty("ruleId").GetString(),
+            value.GetProperty("zoneId").GetString(),
+            value.GetProperty("tenantId").GetString(),
+            value.GetProperty("blockId").GetString(),
+            value.GetProperty("country").GetString(),
+            ReadNumber(value, "hourStartUtcTicks"),
+            ReadNumber(value, "hourEndUtcTicks"),
+            ReadNumber(value, "hitCount"),
+            ReadNumber(value, "overflowCount"),
+            value.GetProperty("change").GetString()
+        );
+
+    public override string ToString() => "[access policy details]";
+
+    private static void WriteNumber(
+        Utf8JsonWriter writer,
+        string name,
+        long? value
+    )
+    {
+        if (value is { } present)
+        {
+            writer.WriteNumber(name, present);
+        }
+        else
+        {
+            writer.WriteNull(name);
+        }
+    }
+
+    private static long? ReadNumber(JsonElement value, string name) =>
+        value.GetProperty(name) is { ValueKind: JsonValueKind.Null }
+            ? null
+            : value.GetProperty(name).GetInt64();
 }
 
 /// <summary>
