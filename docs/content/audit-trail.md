@@ -839,7 +839,14 @@ builder.Services.AddTasselliAccessChain<IdentityDbContext>(
   enters it: the source partitions of an hourly refusal row go to
   `authentication_audit_access_sources`, outside the hash. Map
   `AuthenticationAuditAccessConfiguration` on the identity context of the access chain
-  too, for the same reason as the action detail.
+  too, for the same reason as the action detail. With the `RememberedFactor` option,
+  the same detail table holds the kinds `remembered-issued`, `remembered-used`,
+  `remembered-rejected` and `remembered-revoked`, written under the codes
+  `Authentication.RememberedFactorIssued`, `.Used`, `.Rejected` and `.Revoked`, with
+  the host zone id (null for an any-network grant) and, on a rejection, the reason.
+  The grants SQL below does not change: `authentication_remembered_factors` is not
+  an audit table and takes the application's ordinary read and write rights (see
+  [conditional access](doc:conditional-access#audit)).
 - The inspection recorder also accepts `Audit.Revealed`, `Audit.Viewed` and
   `Audit.Retired` (`AuditInspection.Revealed`, `Viewed`, `Retired`) with the same
   details, for the change-log reads and retention of this release; any other

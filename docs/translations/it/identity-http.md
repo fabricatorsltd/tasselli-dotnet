@@ -312,6 +312,8 @@ valori predefiniti di `RepairKinds` e `SetupKinds` sono in
 | POST `/action-confirmations/verify` (0.34.0) | sessione, solo con `AddTasselliActionConfirmation` | nessuna sessione limitata, di impersonificazione o Recovery | `{ticket, expiresAt}`; vedi [conferma un'azione sensibile](doc:action-confirmation#verify-the-challenge) |
 | POST `/passkey-login/{browser,native}/begin` | anonimo | client di sessione, metodo, limite | `{challengeId, publicKey, expiresAt}` |
 | POST `/passkey-login/{browser,native}/complete` | anonimo | come sopra | come `/auth/session/{profile}/login` |
+| DELETE `/remembered-factors` (0.34.0) | sessione, solo con `RememberedFactor` | nessuno; nessun fattore recente | `{revoked}`; revoca la concessione che questo dispositivo presenta |
+| DELETE `/remembered-factors/all` (0.34.0) | sessione, solo con `RememberedFactor` | MultiFactor entro 5 minuti; solo le regole di accesso dell'host | `{revoked}`; revoca ogni concessione dell'utente |
 
 I corpi delle richieste sono JSON: `{name}` per la registrazione TOTP e per
 rinominare un fattore,
@@ -340,8 +342,8 @@ le richieste native l'header di binding, come sulle route di sessione.
 Il gruppo usa la policy CORS `TasselliSession.Identity`: una corrispondenza
 esatta con `BrowserOrigins` riceve le credenziali, una corrispondenza nativa
 con `WebViewOrigins` non le riceve, e qualsiasi altra origine non riceve header
-CORS. La policy ammette l'header di verifica rafforzata ed espone
-`Retry-After`. Le route di login con passkey usano le policy CORS di sessione
+CORS. La policy ammette l'header di verifica rafforzata (e, con
+`RememberedFactor`, `X-Tasselli-Remembered-Factor`) ed espone `Retry-After`. Le route di login con passkey usano le policy CORS di sessione
 per browser e native.
 
 `MapTasselliIdentity` non mappa route di login con password, secondo fattore,
@@ -495,14 +497,14 @@ chiama), un `IAuthenticationAttemptLimiter` e, per il login con password, un
 
 | Metodo e percorso | Corpo | Valore |
 | --- | --- | --- |
-| POST `/login/{profile}/password` | `{login, password, requestId, persistent?, context?, loginInformation?}` | accesso effettuato, oppure secondo fattore richiesto |
-| POST `/login/{profile}/second-factor/totp` | `{continuation, code, requestId, loginInformation?}` | accesso effettuato |
-| POST `/login/{profile}/second-factor/recovery` | come TOTP | accesso con una sessione di recupero degradata; solo quando le sessioni di recupero sono consentite |
+| POST `/login/{profile}/password` | `{login, password, requestId, persistent?, context?, loginInformation?, useRememberedFactor?}` | accesso effettuato, oppure secondo fattore richiesto |
+| POST `/login/{profile}/second-factor/totp` | `{continuation, code, requestId, loginInformation?, rememberFactor?}` | accesso effettuato |
+| POST `/login/{profile}/second-factor/recovery` | come TOTP; `rememberFactor` viene ignorato | accesso con una sessione di recupero degradata; solo quando le sessioni di recupero sono consentite |
 | POST `/login/{profile}/second-factor/passkey` | `{continuation}` | `{challengeId, publicKey, expiresAt}` |
-| POST `/login/{profile}/second-factor/passkey/complete` | `{continuation, challengeId, credential, requestId, loginInformation?}` | accesso effettuato |
+| POST `/login/{profile}/second-factor/passkey/complete` | `{continuation, challengeId, credential, requestId, loginInformation?, rememberFactor?}` | accesso effettuato |
 | POST `/login/{profile}/email-link` | `{login}` | 202 `{}` |
-| POST `/login/{profile}/email-link/complete` | `{token, requestId, persistent?, context?, loginInformation?}` | accesso effettuato, oppure secondo fattore richiesto |
-| POST `/login/browser/oidc/complete` | `{requestId, persistent?, context?, loginInformation?}` | accesso effettuato, oppure secondo fattore richiesto |
+| POST `/login/{profile}/email-link/complete` | `{token, requestId, persistent?, context?, loginInformation?, useRememberedFactor?}` | accesso effettuato, oppure secondo fattore richiesto |
+| POST `/login/browser/oidc/complete` | `{requestId, persistent?, context?, loginInformation?, useRememberedFactor?}` | accesso effettuato, oppure secondo fattore richiesto |
 
 Le route del link via email esistono quando è registrato un
 `IEmailLinkLoginMailer`, e quella OIDC dopo `AddTasselliIdentityOidcLogin`.
@@ -527,6 +529,19 @@ l'[hook post-login](doc:strong-authentication#react-to-logins-and-security-event
 come input non attendibile del client. `loginInformation` è come nel login di
 sessione.
 
+Dalla 0.34.0, con l'opzione `RememberedFactor` dell'[accesso condizionale](doc:conditional-access#weaker-skip-the-second-factor-on-a-remembered-device-inside-a-zone),
+le route primarie (password, completamento del link via email e fine del flusso
+OIDC) accettano `useRememberedFactor` (true per impostazione predefinita; invia
+false per ignorare un dispositivo ricordato, per esempio subito dopo un
+`Authentication.MfaLoginRequired` ricevuto da una sessione ricordata). Il segreto
+del fattore ricordato viaggia nel cookie `{CookiePrefix}rf` del profilo browser o
+nell'header `X-Tasselli-Remembered-Factor` su qualsiasi profilo; un cookie e un
+header diversi tra loro, un valore malformato o un header ripetuto valgono come
+nessun segreto e non rispondono mai con un errore. Le route del secondo fattore
+TOTP e passkey accettano `rememberFactor` (false per impostazione predefinita) per
+chiedere di ricordare il dispositivo; la route di recupero lo ignora. Senza
+l'opzione entrambi i membri sono accettati e ignorati.
+
 Una risposta di accesso effettuato è il grant di sessione con un `status`
 iniziale:
 
@@ -546,6 +561,18 @@ fattore:
 ```json
 { "status": "secondFactorRequired", "continuation": "...", "methods": ["totp", "passkey", "recovery"], "expiresAt": "2026-11-22T08:05:00+00:00" }
 ```
+
+Con `RememberedFactor`, questa richiesta porta anche `rememberFactorOffered: true` e
+`rememberFactorScope` (`"zone"` o `"anyNetwork"`) quando l'indirizzo è dentro una
+zona elencata, oppure ovunque con `AnyNetwork`, ed entrambi sono omessi altrimenti.
+L'offerta è la stessa qualunque siano l'esito dell'accesso e i ruoli del soggetto,
+che si valutano solo quando la concessione verrebbe emessa, quindi non è una
+promessa. Una risposta di accesso effettuato che ha emesso una concessione porta
+il segreto una sola volta: il profilo browser riceve un `Set-Cookie` per
+`{CookiePrefix}rf` (`HttpOnly`, `Secure`, `SameSite=Strict`) e nulla nel body, e il
+profilo nativo riceve `rememberedFactor: { token, expiresAt }`. Una disconnessione
+non elimina mai il cookie. Un host che registra il traffico HTTP oscura l'header e
+il cookie.
 
 `/auth/session/*` mantiene la propria forma del grant, senza `status`.
 
@@ -1158,6 +1185,9 @@ quando `AddTasselliAccess` è registrato: la zona dell'host in cui si trova l'in
 della richiesta e, con `?tenantId=`, il motivo per cui un tenant rifiuta questa sessione
 (`outsideZone`, `unknownAddress`, `rule` o `country`). Nessuna rete viene mai inviata
 (vedi [leggi la zona da un client](doc:conditional-access#read-the-zone-from-a-client)).
+Con `RememberedFactor` o `ZoneStepUp`, `access` porta anche
+`rememberedFactor: { active, expiresAt, scope }` e `relaxations`, un elenco di
+`rememberedFactor` e `zoneStepUp`; la guida descrive quando compare ciascuno.
 
 Dalla 0.34.0 compare `features`, `{ "actionConfirmation": true }`, quando
 `AddTasselliActionConfirmation` è registrato e `UseTasselliActionConfirmation` è nella

@@ -209,7 +209,7 @@
     {
       "id": "conditional-access",
       "title": "Control access by network zone, source block and country",
-      "summary": "Declare where the client address comes from, name trusted zones, add rules and source blocks, and see what each login, refresh, step-up and tenant entry answers.",
+      "summary": "Declare where the client address comes from, name trusted zones, add rules and source blocks, and see what each login, refresh, step-up and tenant entry answers. Opt in to a remembered second factor or a longer step-up inside a zone.",
       "group": "Security",
       "kind": "concept",
       "status": "released",
@@ -221,6 +221,7 @@
         "country",
         "client address",
         "step-up",
+        "remembered factor",
         "gate"
       ]
     },

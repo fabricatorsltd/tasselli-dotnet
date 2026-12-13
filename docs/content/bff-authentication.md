@@ -143,6 +143,7 @@ preserve each `Set-Cookie` header individually. With the default
 | `__Host-tasselli-context` | session grants, since 0.26.0 | Signed session assertion; only with `AddTasselliSessionAssertions` |
 | `__Host-tasselli-continuation` | OIDC callback, since 0.26.0 | Sealed outcome of an OIDC login for 5 minutes; only with `AddTasselliIdentityOidcLogin` |
 | `__Host-tasselli.oidc.*`, `__Host-tasselli.external.*` | OIDC begin and callback | Intent, correlation and nonce state, including their deletions |
+| `__Host-tasselli-rf` | A second-factor login that asked to remember the device, since 0.34.0 | The remembered factor secret; only with `RememberedFactor` in [conditional access](doc:conditional-access#weaker-skip-the-second-factor-on-a-remembered-device-inside-a-zone) |
 
 Browser writes also need the `X-Session-CSRF` header, and native clients the
 `X-Session-Binding` header. The context cookie is `HttpOnly`, `Secure`,
@@ -152,6 +153,17 @@ continuation cookie is `HttpOnly`, `Secure`, `SameSite=Lax`, path `/` and lasts 
 minutes. Tasselli deletes the context cookie on logout, on revoke-all and
 whenever it writes a grant or a context selection without an assertion, so the BFF
 never keeps an older context.
+
+The `rf` cookie is `HttpOnly`, `Secure`, `SameSite=Strict` and host-only, with a
+`Max-Age` equal to what is left of the grant. Tasselli does not delete it on
+logout: the device stays remembered until the grant expires or is revoked. A BFF
+that fronts a browser keeps the secret in a cookie of its own, never gives it to
+page script, and sends it to Tasselli in the `X-Tasselli-Remembered-Factor` header
+on the primary login requests and on `GET /state`. Send it one way: a cookie and a
+header that differ count as no secret. A `SameSite=Strict` cookie does not ride a
+navigation from another site, so a login that comes back from an identity provider
+or a mail link reads the secret on your own site's finish or redemption request.
+Redact the header and the cookie in any request logging.
 
 ## Verify the session assertion in the BFF
 

@@ -56,6 +56,17 @@ Optional login metadata is disabled by default and encrypted when enabled. IP an
 user agent are server-observed descriptions; consent-declared GPS/device labels
 remain unverified client information. See [session policy and metadata](doc:mobile-authentication).
 
+Since 0.34.0, with the `RememberedFactor` option of
+[conditional access](doc:conditional-access#forget-remembered-devices), revoking
+every session of a subject (`POST /revoke-all`, `InvalidateSubjectAsync`) also
+revokes every remembered device of the subject in the same transaction, and
+revoke-others revokes all of them but the one the asking device presents, so "sign
+out other devices" keeps that browser trusted. `RevokeOtherSessionsAsync`, called
+from your own code, knows no device and revokes every grant, the caller's own
+included. A decorator that wraps the EF session store and hides its interface
+revokes the other sessions in revoke-others and leaves their grants; revoke-all and
+the staff invalidation still revoke them inside the EF store.
+
 The legacy IUserSessionStore/IAccessTokenIssuer stack is separate and has no
 automatic migration to this opaque-token adapter. Trusted directory/security
 events use idempotent InvalidateSubjectAsync; products schedule bounded pruning
@@ -1073,7 +1084,8 @@ your own audit. The route answers:
 Since 0.34.0, with `AddTasselliAccess`, the start is also a `StepUp` point of the
 [access policy](doc:conditional-access#impersonation-start): a `Deny` answers 403
 `Authentication.AccessDenied` and an unmet factor outcome 401
-`Authentication.StepUpRequired`.
+`Authentication.StepUpRequired`. The longer age of `ZoneStepUp` never applies to
+the start.
 
 The authorizer receives the actor and target subjects and roles. Deny
 staff-to-staff and more privileged targets there: Tasselli decides nothing
@@ -1131,7 +1143,7 @@ and the error names the action from `ImpersonationActions`:
 | --- | --- |
 | `tasselli.step-up` | Step-up begin and completion, `/auth/session/{profile}/elevate`, and any assurance gate without `AllowImpersonation()` |
 | `tasselli.action-confirmation` | An action challenge and `POST /action-confirmations/verify` (0.34.0), whatever `AllowImpersonation()` says |
-| `tasselli.access-administration` | The access administration routes (0.34.0), whatever `AllowImpersonation()` says |
+| `tasselli.access-administration` | The access administration routes and the two `DELETE /remembered-factors` routes (0.34.0), whatever `AllowImpersonation()` says |
 | `tasselli.factor-management` | Factor enrollment and removal, recovery codes |
 | `tasselli.password` | Password reauthentication and change |
 | `tasselli.session-revocation` | Revoke-all, revoke-others and revoking another session |

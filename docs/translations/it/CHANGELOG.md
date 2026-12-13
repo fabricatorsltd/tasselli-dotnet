@@ -54,9 +54,9 @@
   registra il suo store Entity Framework. Dichiari `TasselliAccessOptions.AddressSource`
   (`ClientAddressSource.SocketPeer` o `BffAuthenticated`, con `BffPeers`; nessun valore
   predefinito, e senza di esso l'avvio fallisce), definisci `HostZones` e `HostRules`, e la
-  policy gira a login, refresh, ingresso nel tenant e verifica rafforzata. Nella 0.34.0 le
-  regole aggiungono solo attrito: `RequireMultiFactor`, `RequireFreshStepUp` o `Deny`, mai
-  un'agevolazione. Un gate installato all'inizio della pipeline risolve una volta per
+  policy gira a login, refresh, ingresso nel tenant e verifica rafforzata. Le regole
+  aggiungono solo attrito: `RequireMultiFactor`, `RequireFreshStepUp` o `Deny`, mai
+  un'attenuazione (quelle qui sotto sono opzioni separate). Un gate installato all'inizio della pipeline risolve una volta per
   richiesta l'indirizzo del client e non rifiuta nulla: ogni route risponde nella propria
   forma. `AutoInstallGate = false` lascia a te `UseTasselliAccessGate` e un `UseRouting`
   esplicito. L'avvio fallisce se la sorgente dell'indirizzo non è dichiarata, se
@@ -165,6 +165,162 @@
   trail). La cancellazione del soggetto elimina le righe del limite `access.zone-test.subject`
   e azzera la chiave autore di un blocco runtime. Non cambia nulla per un host che non
   chiama `AddTasselliAccess`. (RFC 0002)
+- Fattore ricordato: `TasselliAccessOptions.RememberedFactor` (`RememberedFactorOptions`:
+  `AcknowledgeWeakerLogin`, `Zones`, `Lifetime`, `ExcludedRoles`, `MaximumPerSubject`)
+  permette a un dispositivo che ha completato un TOTP o una passkey dentro una zona
+  elencata dell'host di saltare il secondo fattore al successivo login primario da quella
+  zona. È disattivato per impostazione predefinita e più debole di proposito, quindi
+  richiede la conferma esplicita. Il client lo chiede con `rememberFactor: true` nella
+  richiesta del secondo fattore TOTP o passkey (`LoginStart.RememberFactor`; mai dopo un
+  codice di recupero) e la risposta del secondo fattore lo offre con
+  `rememberFactorOffered` e `rememberFactorScope` (`LoginStep.RememberFactorOffered`,
+  `RememberFactorScope`) ogni volta che l'indirizzo è dentro una zona elencata, qualunque
+  siano l'esito dell'accesso e i ruoli del soggetto, che solo l'emissione controlla,
+  quindi l'offerta non rivela né l'uno né gli altri prima che esista una sessione. Il segreto è fatto di 32 byte casuali di cui si conserva solo lo
+  SHA-256, e si mostra una volta sola: nel cookie `{CookiePrefix}rf`
+  (`SessionHttpTransport.RememberedFactorCookie`, `HttpOnly`, `Secure`, `SameSite=Strict`,
+  `Max-Age` pari a ciò che resta) sul profilo browser, e in
+  `rememberedFactor: { token, expiresAt }` (`LoginStep.RememberedFactor`) su quello nativo.
+  Un login primario (password, link via email, OIDC) lo presenta in quel cookie o
+  nell'header `X-Tasselli-Remembered-Factor` (`SessionHttpTransport.RememberedFactorHeader`,
+  `LoginStart.RememberedFactor`), e `useRememberedFactor: false`
+  (`LoginStart.UseRememberedFactor`) lo esclude. Una concessione ammette un login solo per
+  lo stesso account, non scaduta né revocata, con i `SecurityVersion` e `CredentialVersion`
+  attuali dell'account, dentro la sua zona con le reti della zona invariate, con un esito
+  `Allow`, senza ruoli esclusi e senza login Recovery; altrimenti il secondo fattore viene
+  chiesto come prima, con la stessa risposta. La sessione è MultiFactor con il metodo del
+  fattore, autenticata al più vecchio dei due istanti, non soddisfa mai una prova di
+  verifica rafforzata né una verifica di azione, non tocca `lastUsedAt` e termina con la
+  sua concessione. (RFC 0002)
+- Qualsiasi rete: `RememberedFactorOptions.AnyNetwork`, con la propria
+  `AcknowledgeAnyNetworkLogin`, ricorda anche un dispositivo il cui login non era dentro
+  una zona elencata ("fidati di questo browser"). Quella concessione non registra alcuna
+  zona, vale da qualsiasi indirizzo, e `Zones` può essere vuoto; un login dentro una zona
+  elencata riceve comunque la concessione legata alla zona. L'offerta indica quale in
+  `rememberFactorScope`, `"zone"` o `"anyNetwork"`. Una regola che chiede un fattore
+  vince comunque. Un segreto rubato di questo tipo funziona da qualsiasi luogo finché la
+  concessione non scade, al massimo 30 giorni, o non viene revocata, quindi per chi usa
+  molte reti preferisci le passkey. (RFC 0002)
+- Modello del fattore ricordato: `IRememberedFactorStore`, `RememberedFactorGrant`,
+  `RememberedFactorIssue` e `RememberedFactorRejection` in `Tasselli.Authentication.Access`;
+  `AddTasselliAccessStore<TContext>` registra lo store EF. `SessionAuthentication` e
+  `AuthenticationCompletion` ottengono i membri init `RememberedFactorId`,
+  `RememberedFactorZoneId` e `RememberedFactorZoneFingerprint`, e il completamento
+  `RememberedFactorExpiresAt`, conservati dentro l'autenticazione protetta, quindi nessuna
+  colonna cambia e un ritorno alla 0.33 li scarta. Un nodo che esegue la 0.33 tratta una
+  sessione ricordata come MultiFactor completa: attiva l'opzione solo quando ogni nodo
+  esegue la 0.34.0. (RFC 0002)
+- Fattore ricordato al refresh: una sessione ammessa da una concessione viene controllata
+  rispetto alla sua concessione a ogni refresh, anche con `ReevaluateOnRefresh`
+  disattivato e anche dopo che l'opzione è stata disattivata, cosa che termina ogni
+  sessione ricordata. La famiglia viene revocata e la risposta è 401
+  `Authentication.MfaLoginRequired` quando la concessione è revocata, eliminata, scaduta o
+  di un altro soggetto, quando una versione dell'account è cambiata, quando la sua zona non
+  è più elencata o è stata modificata, quando un ruolo è ora escluso, quando l'opzione di
+  una concessione any-network è disattivata, e quando una sessione legata a una zona fa
+  refresh da fuori dalla sua zona, cosa che solleva anche
+  `tasselli.access.remembered.outside`. La scadenza assoluta di una sessione è limitata a
+  quella della sua concessione. Un esito dell'host diverso da `Allow` la termina, e uno del
+  tenant la fa contare come Primary per quella richiesta. (RFC 0002)
+- Adesione del tenant: `AllowTenantRelaxation` (richiede `AllowTenantZones`) permette a un
+  tenant di accettare le attenuazioni dell'host tramite `GET` e
+  `PUT /access/tenant-settings?tenantId=` con `{ acceptRelaxations }`, dietro MultiFactor
+  entro 5 minuti e il tuo `AuthorizeTenantAdmin`; un membro mancante è 400 e scrivere il
+  valore già memorizzato non cambia nulla e non scrive righe di audit. È memorizzata come riga riservata
+  `:settings` di `authentication_access_rules` (scritta solo mentre è true, mai elencata,
+  mai contata nelle 32 regole), sottoposta ad audit come `Authentication.AccessRuleChanged`,
+  e solleva `tasselli.access.zone.widened` quando si attiva. In un tenant che non ha
+  accettato, una sessione ricordata conta come Primary per `RequireTasselliTenantMfaAsync`,
+  l'ingresso nel tenant, le soglie di verifica rafforzata del tenant e il controllo del
+  tenant al refresh, e `ZoneStepUp` non allunga la sua verifica rafforzata.
+  `AccessTenantPolicy` ottiene `AcceptRelaxations`, `AccessTenantSnapshot` ottiene
+  `AcceptRelaxations` e `RelaxationsApply`, e `IAccessPolicyStore` ottiene
+  `GetTenantSettingsAsync` e `PutTenantSettingsAsync`, quindi uno store personalizzato
+  implementa entrambi. (RFC 0002)
+- Verifica rafforzata più lunga dentro una zona: `TasselliAccessOptions.ZoneStepUp`
+  (`ZoneStepUpOptions`: `AcknowledgeWeakerStepUp`, `Zones`, `MaximumAge`, oltre
+  `StepUpMaximumAge` e al massimo 1 giorno) fa accettare a un controllo di verifica
+  rafforzata un'autenticazione più vecchia, fino a `MaximumAge`, per due soli istanti:
+  l'istante di autenticazione della sessione e l'inizio di una finestra di elevazione,
+  ciascuno registrato con la zona in cui è avvenuto (`SessionAuthentication.StepUpZoneId`,
+  `SessionElevation.ZoneId`, `SessionStart.StepUpZoneId`,
+  `SessionElevationRequest.StepUpZoneId`) e usato solo da una richiesta dentro la stessa
+  zona elencata. Alza un tetto, mai un'età che un endpoint dichiara, e non si applica mai
+  all'età di un'azione, a `TicketLifetime`, alla gestione dei fattori, alla rigenerazione
+  dei codici di recupero, all'avvio di un'impersonificazione, a un endpoint che accetta
+  solo una prova, a una sessione ricordata, di recupero o di impersonificazione, a una
+  sessione avviata dal `/login` di sessione con una prova, a un tenant che non ha
+  accettato, né a una richiesta le cui decisioni di accesso non sono tutte `Allow`. L'id
+  della zona è registrato senza impronta. Un controllo che passa solo grazie all'età più
+  lunga scrive una riga `Authentication.AccessEvaluated` con esito `allow`, al massimo una
+  volta per sessione e tenant per ora e per nodo. (RFC 0002)
+- Dimenticare i dispositivi ricordati: `DELETE /remembered-factors` revoca solo la
+  concessione che il dispositivo presenta, senza un fattore recente, e
+  `DELETE /remembered-factors/all` revoca ogni concessione dell'utente dietro MultiFactor
+  entro 5 minuti e le sole regole dell'host. Entrambe rispondono `{ revoked }`, fanno
+  scadere il cookie `rf`, vengono rifiutate in impersonificazione con
+  `ImpersonationActions.AccessAdministration` e sono mappate da `MapTasselliIdentity` solo
+  con `RememberedFactor`. `POST /revoke-all` e `InvalidateSubjectAsync` ora revocano anche
+  ogni concessione ancora valida del soggetto nella stessa transazione, e
+  `POST /revoke-others` revoca ogni concessione tranne quella che il dispositivo
+  richiedente presenta. `InteractiveSessionService.RevokeOtherSessionsAsync`, che non
+  conosce alcun dispositivo, le revoca tutte, anche quella del chiamante. L'eliminazione al
+  raggiungimento di `MaximumPerSubject` scrive una riga
+  `Authentication.RememberedFactorRevoked` per concessione. (RFC 0002)
+- `GET /state` riporta `access.rememberedFactor`, `{ active, expiresAt, scope }`, solo con
+  `RememberedFactor`, e `access.relaxations`, l'elenco di `rememberedFactor` e
+  `zoneStepUp` che si applicherebbero alla sessione al suo indirizzo adesso, con una delle
+  due opzioni impostata; mai un segreto, un id di zona o una rete. La policy CORS di
+  identità ammette `X-Tasselli-Remembered-Factor` solo con `RememberedFactor`.
+  `AuthenticationStateV2` resta alla versione 2. (RFC 0002)
+- L'avvio fallisce quando `AllowTenantRelaxation` è attivo senza `AllowTenantZones`; quando
+  `RememberedFactor` non ha `AcknowledgeWeakerLogin`, non ha né zone né `AnyNetwork`,
+  imposta `AnyNetwork` senza `AcknowledgeAnyNetworkLogin`, ha un `Lifetime` fuori da 1 ora
+  a 30 giorni o oltre `SessionMaximumAuthenticationAge`, ha un `MaximumPerSubject` fuori
+  da 1 a 20, `ExcludedRoles` non validi o nessun `IRememberedFactorStore`; quando
+  `ZoneStepUp` non ha `AcknowledgeWeakerStepUp`, non ha zone o ha un `MaximumAge` che non
+  supera `StepUpMaximumAge` o supera 1 giorno; e quando una zona elencata per una delle
+  due opzioni è sconosciuta, una zona di tenant, un blocco o ripetuta. Con
+  `RememberedFactor`, `AddTasselliAccessStore` fallisce anche se il contesto non mappa
+  `RememberedFactorConfiguration` e `AuthenticationAccountConfiguration` e il contesto
+  dello store EF delle sessioni non mappa `RememberedFactorConfiguration` con lo stesso
+  nome di tabella e lo stesso schema, sulla stessa origine dati e sullo stesso database, e
+  `AuthenticationAuditAccessConfiguration`. (RFC 0002)
+- Audit e segnali: `Authentication.RememberedFactorIssued`, `.Used`, `.Rejected` (motivo
+  `expired`, `version`, `outsideZone` o `policy`) e `.Revoked`, tipi di dettaglio
+  `remembered-issued`, `remembered-used`, `remembered-rejected` e `remembered-revoked` in
+  `authentication_audit_access` con l'id della zona dell'host, null per una concessione
+  any-network. Un `Allow` che ha usato un'attenuazione ora viene sottoposto ad audit. Il
+  segnale `tasselli.access.remembered.outside` (`SecurityRules.AccessRememberedOutside`,
+  Medium) sale quando una concessione è usata fuori dalla sua zona,
+  `tasselli.access.zone.widened` sale anche quando un tenant attiva `acceptRelaxations`, e
+  il contatore `tasselli.access.relaxations` conta `remembered_factor` e `zone_step_up` per
+  `issued`, `used`, `rejected` e `revoked`. `tasselli.access.audit.errors` ottiene le
+  operazioni `purge_remembered`, `remembered_issue` e `remembered_rejected`; una
+  concessione o una riga di rifiuto che il login non riesce a scrivere viene contata e
+  scritta nel log e non fa mai fallire il login. (RFC 0002)
+- Aggiornamento: con `RememberedFactor` l'host migra una quinta tabella,
+  `authentication_remembered_factors`. Tasselli non include migrazioni: applica
+  `RememberedFactorConfiguration` e `AuthenticationAccountConfiguration` al contesto di
+  `AddTasselliAccessStore`, `RememberedFactorConfiguration` e
+  `AuthenticationAuditAccessConfiguration` al contesto dello store EF delle sessioni, che
+  deve raggiungere la stessa tabella (stesso schema, stesso database e stessa stringa di
+  connessione), genera la migrazione e distribuiscila con il nuovo codice. La tabella
+  contiene l'hash di ogni segreto, mai il segreto; il lavoro ospitato degli accessi elimina
+  le righe 30 giorni dopo che sono scadute o state revocate, e la cancellazione del
+  soggetto le elimina. Gli host che avvolgono lo store EF delle sessioni con un decorator,
+  o che registrano header e cookie HTTP, leggano le note operative della guida. Disattiva
+  `RememberedFactor` e lascia che le sessioni facciano il refresh, oppure revoca tutte le
+  sessioni, prima di rimuovere `AddTasselliAccess`: senza di esso nulla controlla una
+  sessione ricordata, che allora vive come MultiFactor completa finché la sua concessione
+  non sarebbe scaduta. Non cambia nulla per un host che non imposta né `RememberedFactor`
+  né `ZoneStepUp` né `AllowTenantRelaxation`: nessuna tabella, route, header, voce CORS,
+  membro di risposta o errore all'avvio, e gli input facoltativi `rememberFactor` e
+  `useRememberedFactor` sono accettati e ignorati. (RFC 0002)
+- Correzione: `POST /action-confirmations/verify` accetta un body che omette `phrase`,
+  come la guida della conferma delle azioni ha sempre detto, per una challenge che chiede
+  solo una presa d'atto. Il body veniva rifiutato se non portava un `phrase: null`
+  esplicito; ora la frase vale null per impostazione predefinita.
 
 ## 0.33.3 (2026-12-11)
 

@@ -5,8 +5,11 @@ or a VPN egress, and write rules that add friction depending on where the
 request comes from: a second factor, a fresh step-up, or a refusal. You can
 also block a source that is guessing passwords and deny whole countries. The
 policy runs at login, session refresh, tenant entry and step-up, not on every
-request. In 0.34.0 rules only add friction. A rule never lets a request skip a
-factor it would otherwise present.
+request. Rules only add friction: a rule never lets a request skip a factor it
+would otherwise present. Two separate options, each behind an acknowledgement
+and off by default, can relax a step on purpose: a remembered second factor and
+a longer step-up inside a zone (see
+[relax a step on purpose](doc:conditional-access#relax-a-step-on-purpose)).
 
 ## What it does
 
@@ -19,6 +22,9 @@ factor it would otherwise present.
   login and at refresh, before any credential or account is read.
 - **Country condition:** a deny list or an allow-only list of countries, which
   your own `ICountryResolver` answers. Tasselli bundles no geolocation data.
+- **Relaxation:** an option, never a rule, that lets a remembered device skip
+  the second factor or lets a step-up use an older authentication inside a zone.
+  Nothing changes unless you set it.
 - **Gate:** a piece of middleware that resolves the client address and the
   block decision once per request. The gate refuses nothing: each route reads
   the decision and answers in its own shape.
@@ -138,6 +144,9 @@ modelBuilder.ApplyConfiguration(new AuthenticationAuditAccessConfiguration("secu
 modelBuilder.ApplyConfiguration(new AuthenticationAuditAccessSourceConfiguration("security"));
 // With the access chain on, also:
 modelBuilder.ApplyTasselliAccessChainTables("security");
+// Only with RememberedFactor, also:
+modelBuilder.ApplyConfiguration(new RememberedFactorConfiguration("security"));
+modelBuilder.ApplyConfiguration(new AuthenticationAccountConfiguration("security"));
 ```
 
 When the access chain is on and its identity context is another one, that
@@ -148,7 +157,8 @@ contexts, without a connection, and fails naming the missing mapping.
 
 Generate your migration with your EF tooling. The upgrade adds four tables to
 your database: `authentication_network_zones`, `authentication_access_rules`,
-`authentication_audit_access` and `authentication_audit_access_sources`. See
+`authentication_audit_access` and `authentication_audit_access_sources`. With
+`RememberedFactor` it adds a fifth, `authentication_remembered_factors`. See
 [persistence and erasure](doc:conditional-access#persistence-and-erasure).
 
 ### Place the gate
@@ -436,6 +446,10 @@ an unmarked host zone.
   `tasselli.access.zone.dangling` (High) fires once per tenant and hour. The hosted
   service logs a warning for each tenant rule that names a host zone that is gone
   or not marked `TenantReferable`.
+- **Opt-in to relaxations.** With `AllowTenantRelaxation` a tenant may accept the
+  host's relaxations for its own sessions. It can never create one or name a
+  zone for one. See
+  [let a tenant accept the relaxations](doc:conditional-access#let-a-tenant-accept-the-relaxations).
 - **Tenant lists are cached per tenant for 30 seconds.** A read failure of the
   store fails that tenant closed at once.
 - **Raising a signal.** A change to an allow zone that adds more than one IPv4 `/24`
@@ -498,6 +512,335 @@ users, every change is audited with the old and new lists, and
 The audit and the signals name the country by code, no country as `unknown` and a
 failed resolution as `unresolved`.
 
+## Relax a step on purpose
+
+Rules never relax anything. Two options do, a third lets a tenant accept them,
+and a host that sets none of them behaves as described in the sections above:
+no new table, route, header, cookie, `/state` member or start failure appears.
+The optional login inputs `rememberFactor` and `useRememberedFactor` are accepted
+and ignored there.
+
+| Option | What it relaxes | Needs |
+| --- | --- | --- |
+| `RememberedFactor` | The second factor on a device that proved it, inside a listed zone | `AcknowledgeWeakerLogin = true` |
+| `RememberedFactor.AnyNetwork` | The same, from any address | `AcknowledgeAnyNetworkLogin = true` |
+| `ZoneStepUp` | The age a step-up check accepts, inside a listed zone | `AcknowledgeWeakerStepUp = true` |
+| `AllowTenantRelaxation` | Lets a tenant accept the host's relaxations in its own sessions | `AllowTenantZones` |
+
+Each acknowledgement fails start when it is missing. These limits hold for the
+relaxations:
+
+- **Host zones only.** A zone you list is a bare host zone id. A tenant zone, a
+  block, an unknown id or a repeated id fails start, so no tenant-written zone
+  can unlock a relaxation.
+- **Only when every decision is `Allow`.** Any other outcome, from the host or
+  from a tenant (one that accepted the relaxations included), voids the
+  relaxation for that request: the session or the login counts as it would
+  without it.
+- **Never in impersonation and never for a recovery session.** The built-in
+  `AccessPolicyEvaluator` is required: with your own `IAccessPolicyEvaluator` no
+  relaxation applies, and `/state` never lists one.
+- **Audited and counted.** Each use writes an audit row and moves
+  `tasselli.access.relaxations`, and `GET /state` shows what would apply.
+
+Turn a relaxation on only once every node runs 0.34.0. An older node ignores the
+marker of a remembered session and treats it as a full MultiFactor session.
+
+Switching `RememberedFactor` off ends every remembered session at its next refresh.
+Removing `AddTasselliAccess` does not: without it nothing checks a remembered
+session, which keeps working as a full MultiFactor session until its absolute
+expiry, never later than its grant's. Turn `RememberedFactor` off and let the
+sessions refresh, or revoke every session, before you remove `AddTasselliAccess`.
+
+### Weaker: skip the second factor on a remembered device inside a zone
+
+With `RememberedFactor`, a person who completed a TOTP or a passkey inside a
+listed zone can ask Tasselli to remember the device. The next login from that
+zone on that device finishes without a second factor. Tasselli stores a hash of
+a random secret, and the device keeps the secret.
+
+```csharp
+access.HostZones =
+[
+    new NetworkZone("main-office", "Main office", ["203.0.113.0/24"]),
+];
+access.RememberedFactor = new RememberedFactorOptions
+{
+    AcknowledgeWeakerLogin = true,
+    Zones = ["main-office"],
+    ExcludedRoles = ["admin"],
+};
+```
+
+| Option | Rule |
+| --- | --- |
+| `AcknowledgeWeakerLogin` | Must be true |
+| `Zones` | Host zone ids; at least one unless `AnyNetwork` is on |
+| `AnyNetwork`, `AcknowledgeAnyNetworkLogin` | See [any network](doc:conditional-access#weaker-skip-the-second-factor-on-a-remembered-device-on-any-network) |
+| `Lifetime` | 1 hour up to 30 days, 7 days by default; at most `SessionMaximumAuthenticationAge`. It counts from the moment the factor was verified and never slides |
+| `ExcludedRoles` | Up to 50 subject roles, each 1 to 128 characters; a subject with one never gets a grant, and a grant it holds is refused |
+| `MaximumPerSubject` | 1 to 20, 10 by default; one more grant evicts the oldest live one |
+
+**Issue.** A grant is issued when all of these hold:
+
+- the login completed a real TOTP or passkey; a recovery code never issues, and
+  `rememberFactor` is ignored on the recovery route;
+- every step of the login (primary and factor) was inside the same listed zone,
+  and the folded access outcome is `Allow`;
+- the subject has no excluded role and the login is not an impersonation or a
+  Recovery login;
+- the client asked, with `rememberFactor: true` on the TOTP or passkey
+  second-factor request.
+
+The `secondFactorRequired` answer carries `rememberFactorOffered: true` and
+`rememberFactorScope: "zone"` after a valid primary whenever every step so far was
+inside the same listed zone, so show the offer then. The offer does not depend on
+the access outcome or on `ExcludedRoles`, because an answer given before a session
+exists must not tell either: a login that a rule refuses after the factor, and a
+subject with an excluded role, see the same offer and get no grant. The offer is
+not a promise. Only the signed-in answer (the cookie, or `rememberedFactor` on the
+native profile) says that a grant was issued. A grant records the zone id and a
+fingerprint of the zone's networks, so editing the zone voids it.
+
+**Where the secret goes.** The browser profile gets a cookie named
+`{CookiePrefix}rf` (`__Host-tasselli-rf` by default): `HttpOnly`, `Secure`,
+`SameSite=Strict`, `Path=/`, with a `Max-Age` equal to what is left of the grant.
+The body carries nothing. The native profile gets
+`rememberedFactor: { token, expiresAt }` in the signed-in answer and stores the
+token next to its refresh token. The secret is shown once: a replayed answer
+never carries it. A BFF keeps the secret in a cookie of its own and sends it back
+in the `X-Tasselli-Remembered-Factor` header.
+
+**Use.** A primary login (password, email link redemption, OIDC finish) reads the
+secret from the cookie or the header, on any profile, and checks that the grant:
+
+1. exists for the same account, is not revoked and not expired, and its factor was
+   verified no longer ago than `SessionMaximumAuthenticationAge`;
+2. holds the account's current `SecurityVersion` and `CredentialVersion`, so a
+   password change or reset, a factor enrollment or removal and a staff factor
+   reset void it; renaming a factor does not;
+3. is bound to a zone that is still listed with the same networks, and the
+   address of the request is inside that zone (not merely inside some zone);
+4. meets an `Allow` outcome for this login, the subject has no excluded role now,
+   and still has the factor kind;
+5. is not on a Recovery login.
+
+When all hold, the login finishes with no `secondFactorRequired`. The cookie is
+read on the request you can see it on: for OIDC and the email link that is the
+finish or redemption request from your own site, not the cross-site callback,
+because a `SameSite=Strict` cookie does not ride a navigation from another site.
+A grant that fails any condition is as if none had been sent: the normal second
+factor, the same answer, and an `Authentication.RememberedFactorRejected` row
+that names the reason (`expired`, `version`, `outsideZone` or `policy`). A grant
+presented outside its zone also raises `tasselli.access.remembered.outside`. A
+secret that matches nothing writes nothing. A cookie and a header that differ,
+a value that is not 43 URL-safe characters and a repeated header are all no grant,
+never an error.
+
+A client that signs in again after an `Authentication.MfaLoginRequired` that a
+remembered session got sends `useRememberedFactor: false` on the primary login
+body, or the same grant would admit it again. Default is true.
+
+**What the session is.** MultiFactor, with the method of the remembered factor
+(`totp` or `passkey`), so the `/state` vocabulary is unchanged. Its
+authentication time is the older of the primary time and the factor time, so an
+endpoint with an explicit `maximumAge`, factor management and action
+confirmation ask for a live factor once the remembered factor is older than the
+age each accepts, and a remembered login never satisfies a step-up proof or an
+action verification. The factor's `lastUsedAt` does not
+move. The session never outlives its grant: its absolute expiry is clamped to the
+grant's. At every refresh the grant is read again, as described in
+[refresh and elevation](doc:conditional-access#refresh-and-elevation).
+
+### Weaker: skip the second factor on a remembered device on any network
+
+`AnyNetwork = true`, with `AcknowledgeAnyNetworkLogin = true`, is "trust this
+browser". A login that was not inside one listed zone also gets a grant. It
+records no zone and no fingerprint, and it is honored on any address.
+
+```csharp
+access.RememberedFactor = new RememberedFactorOptions
+{
+    AcknowledgeWeakerLogin = true,
+    AnyNetwork = true,
+    AcknowledgeAnyNetworkLogin = true,
+    Lifetime = TimeSpan.FromDays(14),
+};
+```
+
+With `AnyNetwork`, `Zones` may be empty. A login inside a listed zone still gets
+the zone-bound grant, so listing the office zone keeps the stricter grant where
+it can be had. `rememberFactorScope` tells the client which one it is offering:
+`"zone"` ("remember this device on this network") or `"anyNetwork"` ("trust this
+browser for N days"). Every other condition above applies to both scopes. A rule
+that asks for a factor still wins: a login whose folded outcome is not `Allow`,
+such as `RequireMultiFactor` outside the office, is offered a grant like any other
+login, so the offer tells nothing about the rule, but is never issued one and
+never admitted by one.
+
+A stolen any-network secret works from anywhere until the grant expires or is
+revoked. It is bounded by:
+
+- a fixed lifetime of at most 30 days that use never extends;
+- the version bumps above, revoke-all, `DELETE /remembered-factors/all`, and
+  `DELETE /remembered-factors` called from the device the secret was taken from;
+- revoke-others only when called from another device: it keeps the grant the
+  asking device presents, which is the stolen one when the thief copied it from
+  that device. `DELETE /remembered-factors/all` or a password change is the full
+  reset;
+- the `HttpOnly`, `Secure`, `SameSite=Strict`, host-only cookie, and a BFF that
+  never gives it to page script;
+- tenants that did not accept the relaxations, which ignore it.
+
+Passkeys bind the proof to the device and need no such relaxation, so they are the
+recommended path for people who sign in from many networks. Choose `AnyNetwork`
+only where that is not an option.
+
+### Weaker: longer step-up inside a zone
+
+An endpoint that calls `RequireTasselliAssurance(level, maximumAge)` accepts an
+authentication no older than `maximumAge`, capped by `StepUpMaximumAge` (10
+minutes by default). With `ZoneStepUp`, the cap becomes a longer age inside a
+listed zone.
+
+```csharp
+access.ZoneStepUp = new ZoneStepUpOptions
+{
+    AcknowledgeWeakerStepUp = true,
+    Zones = ["main-office"],
+    MaximumAge = TimeSpan.FromHours(1),
+};
+```
+
+| Option | Rule |
+| --- | --- |
+| `AcknowledgeWeakerStepUp` | Must be true |
+| `Zones` | Host zone ids; at least one |
+| `MaximumAge` | More than `StepUpMaximumAge` and at most 1 day; 1 hour by default |
+
+The longer age applies to two instants, each recorded with the zone it happened
+in: the session's own authentication time (the zone the login was inside, kept
+only when every step of it was inside the same listed zone), and the start of an
+elevation window (the zone of the `/elevate` request that opened it). A check
+uses the longer age only when the request that relies on that instant is inside
+the same listed zone. The zone id is recorded without a fingerprint, so a host
+that widens a listed zone widens this relaxation with it, up to the one-day cap.
+
+It only raises a cap. An endpoint that declares 30 minutes gets 30 minutes
+instead of 10, and an endpoint that declares 2 minutes still gets 2. It never
+applies to:
+
+- an action's `Assurance` age or `TicketLifetime`;
+- factor management, recovery code regeneration or the start of an
+  impersonation;
+- an endpoint that only accepts a proof (`AcceptTasselliStepUp` alone), because
+  it declares no requirement to lengthen;
+- a step-up proof, which keeps its own short lifetime;
+- a session that a remembered factor, a recovery code or an impersonation made,
+  and a session started by the proof-based session `/login` route, which
+  records no zone;
+- a request outside the zone, in a tenant that did not accept the relaxations,
+  or where any access decision of the request is not `Allow`.
+
+A check that passes only because of the longer age writes an
+`Authentication.AccessEvaluated` row with outcome `allow`, point `step_up` and
+the zone id, at most once per session and tenant per clock hour on a node, and
+moves `tasselli.access.relaxations`. A row that cannot be written answers 503
+`Authentication.AccessPolicyUnavailable` before anything is redeemed.
+
+### Let a tenant accept the relaxations
+
+A host relaxation never applies in a tenant that did not opt in. Set
+`AllowTenantRelaxation = true` (it needs `AllowTenantZones`, or start fails), and
+a tenant administrator then opts in:
+
+```http
+PUT /auth/identity/access/tenant-settings?tenantId=acme
+Content-Type: application/json
+
+{ "acceptRelaxations": true }
+```
+
+`GET` on the same path answers `{ "acceptRelaxations": false }` by default. The
+routes are mapped only with both options, use the same wrapper as the other
+tenant routes (MultiFactor within 5 minutes, your `AuthorizeTenantAdmin`, no
+impersonation) and need the `acceptRelaxations` member: a missing or null one is
+400 `Authentication.InvalidInput`, never "false". Writing the value that is
+already stored changes and audits nothing.
+
+Turning it on writes an `Authentication.AccessRuleChanged` row (rule id
+`:settings`, old and new values) and raises `tasselli.access.zone.widened`, once
+per change from off to on. Turning it off raises nothing.
+
+In a tenant that did not accept them, which includes every tenant when
+`AllowTenantRelaxation` is off:
+
+- a session admitted by a remembered factor counts as Primary for the tenant's
+  MFA (`RequireTasselliTenantMfaAsync`), tenant entry, the tenant's step-up
+  floors and the tenant check at refresh, so the client is asked for a live
+  factor (401 `Authentication.MfaLoginRequired` at entry);
+- `ZoneStepUp` does not lengthen a step-up evaluated for that tenant.
+
+Where no tenant is in play, the session counts as MultiFactor.
+
+### Forget remembered devices
+
+| Route | Revokes | Needs |
+| --- | --- | --- |
+| `DELETE /remembered-factors` | The grant this device presents (cookie or header) | A session. No fresh factor, because it only removes a privilege. Not a `StepUp` point |
+| `DELETE /remembered-factors/all` | Every grant of the user | MultiFactor within 5 minutes, held to the host rules alone |
+
+Both answer `{ "revoked": 0 }` or `{ "revoked": n }`, expire the `rf` cookie when
+the request carried it, and are refused in impersonation with 409
+`Impersonation.ActorRefused` and `ImpersonationActions.AccessAdministration`. A
+device that presents no grant, or another account's, revokes nothing and gets the
+same shape. `MapTasselliIdentity` maps them whenever `RememberedFactor` is set.
+Other ways a grant ends:
+
+- `POST /revoke-all`, and the staff `InvalidateSubjectAsync`, revoke every live
+  grant of the subject in the same transaction as the sessions.
+- `POST /revoke-others` revokes every grant except the one the asking device
+  presents, so "sign out other devices" keeps this browser trusted and the others
+  ask for their factor again. `RevokeOtherSessionsAsync`, called without a device,
+  revokes them all.
+- Eviction at `MaximumPerSubject` writes one `Authentication.RememberedFactorRevoked`
+  row per evicted grant.
+- A version bump, a zone edit and expiry void a grant by comparison and write no
+  revocation row.
+
+Revoking sessions touches grants only when the session store's context maps
+`RememberedFactorConfiguration`. Revoke-all, the staff invalidation and
+revoke-others revoke grants in that table only: a host that registers its own
+`IRememberedFactorStore` keeps its grants elsewhere, where these routes do not
+reach. Revoke them through that store, or with `DELETE /remembered-factors/all`,
+which goes through it.
+
+### Set up the remembered factor
+
+`AddTasselliAccessStore<TContext>` registers the store. With `RememberedFactor`
+set, the context also maps the table and the account row that issuing a grant
+claims. Revoking every session revokes every grant in the same transaction, so the
+context of the EF session store must reach the same table: it maps
+`RememberedFactorConfiguration` with the same schema, on the same database, and
+maps `AuthenticationAuditAccessConfiguration` for the revocation row. One context
+for both does all of it:
+
+```csharp
+modelBuilder.ApplyConfiguration(new RememberedFactorConfiguration("security"));
+modelBuilder.ApplyConfiguration(new AuthenticationAccountConfiguration("security"));
+```
+
+Start fails naming the missing mapping, a table name or schema that differs
+between the two contexts, or two contexts whose provider reports another data
+source or database name. Give both the same connection string, because two
+spellings of one server fail too. A provider that is not relational is not
+compared, so keep both on one database yourself. Without `RememberedFactor`
+neither is needed and nothing about the table is checked. Tasselli ships no migration: the
+upgrade adds `authentication_remembered_factors`, which holds a hash of each
+secret, never the secret. The access hosted work deletes rows 30 days after they
+expire or are revoked, and a subject erasure deletes them. The identity CORS
+policy allows `X-Tasselli-Remembered-Factor` only with `RememberedFactor`.
+
 ## Where the policy runs
 
 Each point below is evaluated before the request redeems a proof, mints a token,
@@ -553,6 +896,17 @@ step, with the subject known. Three ideas hold everywhere:
   at factor completion, and the continuation keeps the strictest decision so far.
   A continuation stored before the upgrade has no decision, so its factor step is
   evaluated alone.
+- **A refusal at the factor step spends the continuation.** When the `Deny` comes
+  after the factor verified (the 403 `Authentication.AccessDenied` above), a retry
+  with the same continuation answers 400 `Authentication.InvalidProof`, so a
+  client drops its pending second-factor state on that answer. A 503
+  `Authentication.AccessPolicyUnavailable` at the factor step spends nothing.
+
+With `RememberedFactor`, the primary step also reads the remembered factor the
+request presents, and a valid one skips the second factor (see
+[the remembered factor](doc:conditional-access#weaker-skip-the-second-factor-on-a-remembered-device-inside-a-zone)).
+The access outcome for the login is evaluated first, so a rule that asks for a
+factor, or a `Deny`, always wins over a grant.
 
 Other login shapes:
 
@@ -583,6 +937,7 @@ outside the zone. Source blocks still refuse a refresh when it is off.
 | Host `Deny` | The session family is revoked; 401 `Authentication.InvalidSession`; `Authentication.SessionRevoked` is audited next to `Authentication.AccessEvaluated`; the session ends with `SessionEndReasons.AccessPolicy` |
 | Host `RequireMultiFactor` or `RequireFreshStepUp` on a session below MultiFactor | The family is revoked, the end is published, 401 `Authentication.MfaLoginRequired` with no reason: the client signs in again with a factor |
 | Tenant `Deny`, or a tenant factor on a session below MultiFactor | The session's selected context is cleared. The refresh succeeds and no context assertion is issued |
+| A remembered session whose grant no longer holds, or that is outside its zone | The family is revoked, the end is published, 401 `Authentication.MfaLoginRequired`; see below |
 | Failed country resolution, unreadable store or source | 503; nothing rotates and nothing is revoked, so the client retries with the same token |
 | `Allow` | Nothing changes |
 
@@ -597,7 +952,25 @@ Exemptions and retries:
   that rule revokes it with `MfaLoginRequired` and the new login reaches
   MultiFactor.
 - **A session that meets MultiFactor meets a tenant's factor** as it meets the
-  host's, and keeps its context. Only host outcomes end or refuse a session.
+  host's, and keeps its context. Only host outcomes end or refuse a session. The
+  exception is a session a remembered factor admitted, which counts as Primary for
+  a tenant that did not accept the relaxations (see
+  [let a tenant accept the relaxations](doc:conditional-access#let-a-tenant-accept-the-relaxations)),
+  so that tenant's factor outcome clears its context.
+- **A remembered session is held to its grant at every refresh.** Tasselli reads the
+  grant by id, also when `ReevaluateOnRefresh` is off, and also when
+  `RememberedFactor` has since been switched off, which ends every remembered
+  session. It revokes the family and answers 401 `Authentication.MfaLoginRequired`
+  when the grant is revoked, evicted, erased or another subject's; when it has
+  expired or the account's `SecurityVersion` or `CredentialVersion` no longer
+  matches; when its zone is no longer listed, its networks changed or a role is now
+  excluded; when an any-network grant's option is off; and when a zone-bound session
+  is refreshed from outside its zone, which also writes a
+  `Authentication.RememberedFactorRejected` row (`outsideZone`) and raises
+  `tasselli.access.remembered.outside`. Any host outcome other than `Allow` ends it
+  too, and a tenant outcome other than `Allow`, an opted-in tenant's included, makes
+  it count as Primary for that request. If the gate did not run, the refresh answers
+  503 and revokes nothing.
 - **A retry within `RetryWindow`** answers with the grant the store saved at the
   rotation. Tasselli clears the context of any such grant that is not the one
   access judged at this refresh, and the route issues no assertion for it.
@@ -614,7 +987,8 @@ Exemptions and retries:
 consumed. `Deny` answers 403 `Authentication.AccessDenied` and the proof stays
 unspent. A factor outcome changes nothing there: the level and the age are
 measured where an endpoint requires them, and that check counts the elevation
-window too.
+window too. With `ZoneStepUp`, the window records the listed zone the `/elevate`
+request was inside, which is what a later check compares.
 
 ### Step-up and tenant entry
 
@@ -635,6 +1009,11 @@ endpoint's requirement:
 - `Deny` answers 403 `Authentication.AccessDenied`, and an unreadable policy 503,
   before any proof is redeemed. The proof stays unspent, so the client does not
   read the answer as "no window, send the proof with the write".
+- With `ZoneStepUp`, once every decision is `Allow`, the age the session or its
+  elevation window may have is the longer one inside the listed zone (see
+  [longer step-up inside a zone](doc:conditional-access#weaker-longer-step-up-inside-a-zone)).
+  Only a requirement that the endpoint declares is lengthened, so an endpoint with
+  `AcceptTasselliStepUp` alone gets nothing.
 
 An endpoint with `AcceptTasselliStepUp` alone is a `StepUp` point too, with or
 without a proof. The level and age that a factor outcome asks are kept for the
@@ -680,7 +1059,9 @@ at `POST /session-context`, with the tenant's rules and tenant roles. A `Deny`, 
 a context the claims source admits but the product knows no tenant facts for,
 answer 403 `Authentication.AccessDenied`. A `RequireMultiFactor` on a Primary
 session answers 401 `Authentication.MfaLoginRequired` with no reason. The client
-reads the reason from `access.reason` of `GET /state?tenantId=`.
+reads the reason from `access.reason` of `GET /state?tenantId=`. A session a
+remembered factor admitted counts as Primary here when the tenant did not accept
+the relaxations, so it answers the same 401.
 
 ### Action confirmation
 
@@ -774,11 +1155,16 @@ CORS policy, which now allows `PUT`.
 | `GET /access/rules?tenantId=` | The tenant's rules; reserved rows never appear | `AuthorizeTenantAdmin` |
 | `GET`, `PUT`, `DELETE /access/rules/{id}?tenantId=` | `{ points, outcome, zone, zoneId, subjectRoles, tenantRoles, methods, stepUpMaximumAgeSeconds }` | `AuthorizeTenantAdmin` |
 | `GET`, `PUT /access/countries?tenantId=` | `{ denyCountries, allowOnlyCountries }` | `AuthorizeTenantAdmin` |
+| `GET`, `PUT /access/tenant-settings?tenantId=` | `{ acceptRelaxations }`, required on `PUT` | `AuthorizeTenantAdmin`; only with `AllowTenantRelaxation` |
 | `GET /access/blocks`, `PUT`, `DELETE /access/blocks/{id}` | `{ networks, reason, expiresAt }` or `{ networks, reason, permanent: true }` | `AuthorizeHostAdmin` |
 | `POST /access/zones/test` (with or without `?tenantId=`) | `{ address }` | `AuthorizeTenantAdmin` with a tenant, `AuthorizeHostAdmin` without |
 
-The tenant routes are mapped only with `AllowTenantZones`. The zone test route is
-mapped only when an `IAuthenticationAttemptLimiter` is registered.
+The tenant routes are mapped only with `AllowTenantZones`, and the tenant settings
+route only with `AllowTenantRelaxation` too. The tenant settings route stays mapped
+with an `IAccessZoneSource`, because a setting is not a zone. The zone test route
+is mapped only when an `IAuthenticationAttemptLimiter` is registered. The two
+`DELETE /remembered-factors` routes are not part of this group: `MapTasselliIdentity`
+maps them (see [forget remembered devices](doc:conditional-access#forget-remembered-devices)).
 
 - **Tenant admin check.** A tenant route calls `AuthorizeTenantAdmin` before it
   reads or writes anything. A refused caller and an unknown tenant answer the same
@@ -839,6 +1225,36 @@ carries its code and no reason. No zone name appears before the session exists, 
 an unauthenticated caller learns nothing about which rule matched its address.
 See [read the authentication state](doc:identity-http#read-the-authentication-state).
 
+With a relaxation configured, `access` carries two more members:
+
+```json
+"access": {
+  "zone": { "id": "main-office", "displayName": "Main office" },
+  "reason": null,
+  "rememberedFactor": { "active": true, "expiresAt": "2026-12-20T09:00:00+00:00", "scope": "zone" },
+  "relaxations": ["rememberedFactor", "zoneStepUp"]
+}
+```
+
+`rememberedFactor` appears only with `RememberedFactor`. `active` is true when the
+grant that admitted this session is still unrevoked, unexpired and the subject's
+own, or when the request presents such a grant of this subject at the account's
+current versions. `expiresAt` is that grant's expiry, and `scope` is `zone` or
+`anyNetwork`; both are omitted while nothing is in effect. A store that cannot
+answer shows it as inactive. `relaxations` appears when either relaxation is
+configured, in the fixed order `rememberedFactor`, `zoneStepUp`, and lists what
+would apply to this session at this address now. It is an empty array when none
+would, and always empty when the evaluator is not the built-in one.
+`rememberedFactor` is listed when the host `Login` decision for the address is
+`Allow`, the address is inside a listed zone (or `AnyNetwork` is on) and the
+subject has no excluded role. `zoneStepUp` is listed when the session is not an
+impersonation, the host `StepUp` decision is `Allow`, and the session or its
+elevation window was recorded in a listed zone that holds the address. With
+`?tenantId=` both also need that tenant to have accepted the relaxations. The
+grant's zone id, any network and the secret are never sent. A BFF forwards the
+secret in `X-Tasselli-Remembered-Factor` on `/state` too, so a session that a
+remembered factor did not admit still reports a grant its device holds.
+
 ## Audit
 
 Access events are `authentication_audit` rows with a detail row in
@@ -854,8 +1270,24 @@ do not change (see [the audit trail](doc:audit-trail)).
 | `Authentication.NetworkZoneChanged`, `Authentication.AccessRuleChanged` | A zone, rule or country list is written; the actor, the tenant or host, the old and new values in full |
 | `Authentication.SourceBlockAdded`, `Authentication.SourceBlockRemoved` | A runtime block is written or removed; author, reason, networks and expiry |
 | `Authentication.StandingBlocksSnapshot` | At start and every 24 hours; count, build time in milliseconds and list hash |
+| `Authentication.RememberedFactorIssued`, `.Used` | A grant is issued after a factor, and a grant admits a login |
+| `Authentication.RememberedFactorRejected` | A presented grant fails a condition; the reason is `expired`, `version`, `outsideZone` or `policy` (a revoked or another account's grant, an unlisted or edited zone, an excluded role and any outcome but `Allow` are `policy`) |
+| `Authentication.RememberedFactorRevoked` | A grant is revoked by a route, by revoke-all or revoke-others, or evicted at the cap; revoke-all, revoke-others and `DELETE /remembered-factors/all` write one row with the count, an eviction one row for the evicted grant |
 
-A plain `Allow` is never audited, and metrics count every decision.
+A plain `Allow` is never audited, and metrics count every decision. The one
+`Allow` that is written is one that used a relaxation: the `.Used` row of a
+remembered login, and an `Authentication.AccessEvaluated` row with outcome `allow`
+for a step-up that passed only because of `ZoneStepUp`.
+
+The remembered factor rows are access events too, with the kinds
+`remembered-issued`, `remembered-used`, `remembered-rejected` and
+`remembered-revoked`. Their detail row holds the host zone id, which is null for
+an any-network grant and for a revocation that covers every grant of the subject,
+and the reason on a rejection. A grant presented by another account writes its
+`.Rejected` row on the owner's chain, and an unknown secret writes nothing. They
+live in `authentication_audit_access`, so the grants SQL of
+[the audit trail](doc:audit-trail) does not change; the remembered factor table is
+not an audit table.
 
 **Throttled rows.** A decision that is not `Allow` and refuses nothing (at refresh a
 host or tenant factor the session meets, or a host factor a restricted setup session
@@ -899,7 +1331,8 @@ alert per hour, and the alert's update count counts signals, not hits.
 | Rule | Severity | Raised when |
 | --- | --- | --- |
 | `tasselli.access.deny` | Medium | A policy `Deny` followed a valid factor |
-| `tasselli.access.zone.widened` | High | A zone change adds more than one IPv4 `/24` or one IPv6 `/48`, or uses `AllowWideZones` |
+| `tasselli.access.zone.widened` | High | A zone change adds more than one IPv4 `/24` or one IPv6 `/48`, or uses `AllowWideZones`; and a tenant turns on `acceptRelaxations` (off to on only) |
+| `tasselli.access.remembered.outside` | Medium | A remembered factor is presented outside the zone it was granted in, or a session it admitted is refreshed from outside that zone; the detail names the subject and no zone, network or address |
 | `tasselli.access.address.unknown` | High | More than 5% of requests had no address over 10 minutes (under `BffAuthenticated` only requests whose peer is in `BffPeers` count, at least 20 requests) |
 | `tasselli.access.address.dominant` | High | One address outside every host zone and `BffPeers` carries more than half of the distinct subjects over 10 minutes, with at least 20 subjects: a proxy collapsing every client into its own address |
 | `tasselli.access.block.hit` | Low | The first hit of a block in an hour; `PlacementKey` `b:{id}`, no source partition |
@@ -924,7 +1357,8 @@ The `Tasselli.Authentication` meter adds:
 | `tasselli.access.block.hits` | `block` | Decisions a block refused; `standing` for every standing block |
 | `tasselli.access.country.denials` | `country` | Country denials, by code, `unknown` or `unresolved` |
 | `tasselli.access.country.unknown` | `result` (`unknown` or `unresolved`) | Country decisions with no known country, so a failing resolver is visible |
-| `tasselli.access.audit.errors` | `operation` | Failed access audit writes: `refused_hours`, `sources`, `standing_snapshot`, `references`, `purge`, `prune`, `permanent` for the hosted work, and `access_evaluated` for the refresh and elevate points |
+| `tasselli.access.relaxations` | `relaxation`, `result` | Uses of a relaxation: `relaxation` is `remembered_factor` or `zone_step_up`, `result` is `issued`, `used`, `rejected` or `revoked`. A `zone_step_up` is only ever `used` |
+| `tasselli.access.audit.errors` | `operation` | Failed access audit writes: `refused_hours`, `sources`, `standing_snapshot`, `references`, `purge`, `prune`, `permanent` and `purge_remembered` for the hosted work, `access_evaluated` for the refresh, elevate and step-up points, `remembered_issue` and `remembered_rejected` for a grant or a refusal row the login could not write (the login goes on and the failure is logged), and `remembered_rejected` for the row of a remembered session that refresh ended |
 | `tasselli.access.refusals.dropped` | `reason` | Hourly refusal counts that were not kept: `keys` (the node's key bound), `pending` (closed rows kept for a retry beyond their bound) and `attempts` (a row that failed three flushes) |
 
 No tag carries a subject, an address, a network or rule text. Alert on a rising
@@ -957,10 +1391,28 @@ and [detection](doc:intrusion-detection).
   `AuthenticationAuditAccessConfiguration`.
 - A host rule at the `Login` point names `SubjectRoles` without
   `AddTasselliIdentity`.
+- `AllowTenantRelaxation` is on without `AllowTenantZones`.
+- `RememberedFactor` is set without `AcknowledgeWeakerLogin`; has no zone and no
+  `AnyNetwork`; sets `AnyNetwork` without `AcknowledgeAnyNetworkLogin`; has a
+  `Lifetime` outside 1 hour to 30 days, or longer than
+  `SessionMaximumAuthenticationAge`; has a `MaximumPerSubject` outside 1 to 20;
+  holds an invalid `ExcludedRoles`; or finds no `IRememberedFactorStore`
+  (`AddTasselliAccessStore` registers one).
+- `ZoneStepUp` is set without `AcknowledgeWeakerStepUp`; has no zone; or has a
+  `MaximumAge` that is not longer than `StepUpMaximumAge` or is longer than one
+  day.
+- A zone listed for `RememberedFactor` or `ZoneStepUp` is unknown, is a tenant
+  zone or a block, or is listed twice.
 
 `AddTasselliAccessStore<TContext>` fails when `TContext` does not map the tables
 above, when the access chain contexts miss the detail mapping, when IP capture is
-on and the source table is not mapped, and without `AddTasselliAccess`.
+on and the source table is not mapped, and without `AddTasselliAccess`. With
+`RememberedFactor` it also fails unless `TContext` maps
+`RememberedFactorConfiguration` and `AuthenticationAccountConfiguration`, and unless
+the context of the EF session store maps `RememberedFactorConfiguration` to the same
+table name and schema, on the same data source and database, and maps
+`AuthenticationAuditAccessConfiguration` (a session store of another kind is not
+checked).
 `MapTasselliAccess` throws without `AddTasselliIdentity`, `AddTasselliAccess`, an
 `IAccessPolicyStore`, `AuthorizeHostAdmin` or, with `AllowTenantZones`,
 `AuthorizeTenantAdmin`. Two tenant delegates on one endpoint, or a tenant
@@ -982,18 +1434,19 @@ Some conditions are logged at run time instead of failing start:
 | Table | Holds |
 | --- | --- |
 | `authentication_network_zones` | Tenant zones (kind `zone`), tenant deny zones (`deny`) and runtime blocks (`block`, empty tenant id, bare block id, reason, author key, expiry, permanent flag), with a version and the update time in UTC ticks |
-| `authentication_access_rules` | Tenant rules, and reserved rows whose id contains `:`, which a rule id cannot: the country lists (`:countries`), the last audited zone source hash (`:source-hash`) and the write claims (`:lock`, `:blocks`). Reserved rows are not rules: `GET /access/rules` never lists them and they do not count toward the 32-rule limit |
+| `authentication_access_rules` | Tenant rules, and reserved rows whose id contains `:`, which a rule id cannot: the country lists (`:countries`), a tenant's acceptance of the relaxations (`:settings`, written only while it is true, so turning it off deletes the row), the last audited zone source hash (`:source-hash`) and the write claims (`:lock`, `:blocks`). Reserved rows are not rules: `GET /access/rules` never lists them and they do not count toward the 32-rule limit |
+| `authentication_remembered_factors` | Only with `RememberedFactor`. One row per grant: id, account, the SHA-256 of the secret (unique, never the secret), the zone id and its fingerprint (both null for an any-network grant), the factor method, the instant the factor was verified, the expiry, the two account versions at issue, the revocation instant and the creation instant, in UTC ticks. No foreign key |
 | `authentication_audit_access` | One detail row per access audit event, keyed by the audit row id |
 | `authentication_audit_access_sources` | The source partitions of hourly refusal rows: audit row id, protected payload, expiry. Outside the hash |
 
 Host zones, host rules, standing blocks and host country lists are not persisted.
-Tasselli ships no migration, so generate yours after you map the four tables.
-Existing tables do not change. To upgrade, map the tables, generate the migration
-and deploy it with the new code. Until the tables exist, the runtime block read
+Tasselli ships no migration, so generate yours after you map the four tables, and
+the fifth when you turn on `RememberedFactor`. Existing tables do not change. To
+upgrade, map the tables, generate the migration and deploy it with the new code. Until the tables exist, the runtime block read
 fails and, after 5 minutes, routes without a session answer 503.
 
 Subject erasure deletes the zone test limit rows (`access.zone-test.subject`),
-sets the author key of a runtime block to null when its author is the erased
+deletes the subject's remembered factor rows, sets the author key of a runtime block to null when its author is the erased
 subject, and keeps audit and detail rows, as it does for every audit table. See
 [subject erasure](doc:subject-erasure#what-happens-to-each-table).
 
@@ -1036,6 +1489,34 @@ subject, and keeps audit and detail rows, as it does for every audit table. See
   through the same route, held to the host rules alone.
 - **Drop volume at the edge.** The gate's block check is a last line. Prefer your
   WAF or CDN for large lists.
+- **A remembered device survives a sign-out, on purpose.** Logging out ends the
+  session, not the grant, so the next login from that device skips the second
+  factor. To forget a device, call `DELETE /remembered-factors` from it. "Sign out
+  other devices" keeps the grant of the device that asked and revokes the others,
+  so it does not end a copy of that device's own secret.
+  `DELETE /remembered-factors/all` is the full reset: it is the way to make every
+  device ask for its factor again without changing the password.
+- **A decorator around the EF session store skips the grant revocation of
+  revoke-others.** Revoke-all and the staff invalidation revoke the grants inside
+  the EF store's own transaction, so a decorator that delegates to it keeps that.
+  Revoke-others needs the EF store itself: a store that wraps it and hides its
+  interface revokes the other sessions and leaves their grants, and the start
+  check does not look through it.
+- **`SameSite=Strict` shows the cookie on the first same-site request only.** A
+  login reached from another site (a link in a mail client, the return from an
+  identity provider) does not carry it on that navigation, which is why OIDC and
+  the email link read it on the finish and redemption request from your own site.
+  A first request that comes from another site and still needs the grant reads the
+  header a BFF sends.
+- **Redact the secret in logs.** A host that logs HTTP requests or headers must
+  redact the `X-Tasselli-Remembered-Factor` header and the `rf` cookie. The secret
+  is a bearer credential until the grant ends.
+- **The elevation zone is the zone of the `/elevate` request,** and the proof's own
+  zone is not recorded. `ZoneStepUp` records a zone id without a fingerprint, so
+  widening a listed zone widens it.
+- **Accept-only endpoints get no zone step-up.** An endpoint with
+  `AcceptTasselliStepUp` alone declares no requirement, so there is no age to
+  lengthen.
 
 ## Limits and residual risks
 
@@ -1067,8 +1548,24 @@ subject, and keeps audit and detail rows, as it does for every audit table. See
   session context, which the user controls.
 - Counters for blocked requests and the address signals are per node.
 - Country conditions are a filter: a VPN or proxy defeats them.
-- Relaxations, a remembered second factor and a longer step-up inside a zone, are
-  not part of 0.34.0.
+- A stolen remembered factor secret works until its grant ends. A zone-bound one
+  only inside its zone, an any-network one from anywhere, which is why that option
+  has its own acknowledgement and why passkeys are the better answer for people on
+  many networks.
+- A remembered factor trusts the device, not the person: anyone who holds the
+  browser profile has the secret, and the cookie survives a sign-out.
+- A session a grant admitted outlives the revocation of that grant until its next
+  refresh, at most one access lifetime (`InteractiveSessionOptions.AccessLifetime`),
+  and so does a session whose login used the grant just before a revoke-all
+  committed. The refresh ends it.
+- The second-factor offer tells a caller who knows the password whether the address
+  is inside a listed zone: `rememberFactorScope` is `zone` there, and `anyNetwork`
+  (or no offer without `AnyNetwork`) elsewhere. It is the only signal before a
+  session exists; the access outcome and the roles never change the offer.
+- `ZoneStepUp` records the zone id without a fingerprint, so a zone you widen later
+  widens it, within one day.
+- Relaxations need the built-in `AccessPolicyEvaluator`: with your own evaluator no
+  login zone, elevation zone or grant applies.
 
 ## Integration checks
 
@@ -1085,3 +1582,11 @@ subject, and keeps audit and detail rows, as it does for every audit table. See
 7. `tasselli.access.decisions` counts a decision for every point you rely on, and
    `tasselli.access.audit.errors` stays at zero.
 8. The access chain, if you run one, verifies after the first `AccessEvaluated` row.
+9. With `RememberedFactor`: sign in from a listed zone with a factor and
+   `rememberFactor: true`, sign out, and sign in again with the cookie: no second
+   factor. From another address the second factor is asked and
+   `tasselli.access.remembered.outside` rises. After `DELETE /remembered-factors`
+   the factor is asked again.
+10. A tenant that has not accepted the relaxations still asks a remembered session
+    for a live factor at tenant entry.
+11. Your logs hold no `X-Tasselli-Remembered-Factor` header and no `rf` cookie.

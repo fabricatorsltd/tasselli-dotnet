@@ -899,7 +899,15 @@ builder.Services.AddTasselliAccessChain<IdentityDbContext>(
   partizioni di origine di una riga oraria di rifiuti vanno in
   `authentication_audit_access_sources`, fuori dall'hash. Mappa
   `AuthenticationAuditAccessConfiguration` anche sul contesto di identità della chain di
-  accesso, per lo stesso motivo del dettaglio d'azione.
+  accesso, per lo stesso motivo del dettaglio d'azione. Con l'opzione
+  `RememberedFactor`, la stessa tabella di dettaglio contiene i tipi
+  `remembered-issued`, `remembered-used`, `remembered-rejected` e
+  `remembered-revoked`, scritti con i codici `Authentication.RememberedFactorIssued`,
+  `.Used`, `.Rejected` e `.Revoked`, con l'id della zona dell'host (null per una
+  concessione any-network) e, in caso di rifiuto, il motivo. L'SQL dei grant qui
+  sotto non cambia: `authentication_remembered_factors` non è una tabella di audit e
+  usa i normali diritti di lettura e scrittura dell'applicazione (vedi
+  [accesso condizionale](doc:conditional-access#audit)).
 - Il recorder delle ispezioni accetta anche `Audit.Revealed`, `Audit.Viewed` e
   `Audit.Retired` (`AuditInspection.Revealed`, `Viewed`, `Retired`) con gli
   stessi dettagli, per le letture del registro delle modifiche e la retention

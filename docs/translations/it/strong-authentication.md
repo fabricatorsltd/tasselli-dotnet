@@ -69,6 +69,17 @@ cifrati se abilitati. IP e user agent sono informazioni osservate dal server.
 Posizione GPS ed etichette dei dispositivi, dichiarate con consenso, sono
 informazioni fornite dal client e prive di verifica. Consulta [policy e metadati delle sessioni](doc:mobile-authentication).
 
+Dalla 0.34.0, con l'opzione `RememberedFactor` dell'[accesso condizionale](doc:conditional-access#forget-remembered-devices),
+la revoca di tutte le sessioni di un soggetto (`POST /revoke-all`,
+`InvalidateSubjectAsync`) revoca anche tutti i dispositivi ricordati del soggetto
+nella stessa transazione, e revoke-others li revoca tutti tranne quello che il
+dispositivo richiedente presenta, così "esci dagli altri dispositivi" mantiene
+attendibile quel browser. `RevokeOtherSessionsAsync`, chiamato dal tuo codice, non
+conosce alcun dispositivo e revoca ogni concessione, anche quella del chiamante.
+Un decorator che avvolge lo store EF delle sessioni e ne nasconde l'interfaccia fa
+sì che revoke-others revochi le altre sessioni e lasci le loro concessioni;
+revoke-all e l'invalidazione dello staff le revocano comunque dentro lo store EF.
+
 Lo stack legacy IUserSessionStore/IAccessTokenIssuer è separato e richiede
 una migrazione esplicita a questo adattatore con token opachi. Gli eventi
 attendibili della directory e della sicurezza usano InvalidateSubjectAsync,
@@ -1180,7 +1191,8 @@ registra il motivo nel tuo audit. La route risponde:
 Dalla 0.34.0, con `AddTasselliAccess`, l'avvio è anche un punto `StepUp` della
 [policy di accesso](doc:conditional-access#impersonation-start): un `Deny` risponde 403
 `Authentication.AccessDenied` e un esito sul fattore non soddisfatto 401
-`Authentication.StepUpRequired`.
+`Authentication.StepUpRequired`. L'età più lunga di `ZoneStepUp` non si applica mai
+all'avvio.
 
 L'authorizer riceve i soggetti e i ruoli dell'attore e del destinatario. Nega
 staff verso staff e destinatari con più privilegi lì: Tasselli non decide nulla
@@ -1243,7 +1255,7 @@ All'interno della sessione queste operazioni rispondono 409
 | --- | --- |
 | `tasselli.step-up` | Avvio e completamento della verifica rafforzata, `/auth/session/{profile}/elevate` e qualsiasi controllo di garanzia senza `AllowImpersonation()` |
 | `tasselli.action-confirmation` | Una challenge d'azione e `POST /action-confirmations/verify` (0.34.0), qualunque cosa dica `AllowImpersonation()` |
-| `tasselli.access-administration` | Le route di amministrazione dell'accesso (0.34.0), qualunque cosa dica `AllowImpersonation()` |
+| `tasselli.access-administration` | Le route di amministrazione dell'accesso e le due route `DELETE /remembered-factors` (0.34.0), qualunque cosa dica `AllowImpersonation()` |
 | `tasselli.factor-management` | Registrazione e rimozione dei fattori, codici di recupero |
 | `tasselli.password` | Riautenticazione e cambio della password |
 | `tasselli.session-revocation` | Revoke-all, revoke-others e revoca di un'altra sessione |

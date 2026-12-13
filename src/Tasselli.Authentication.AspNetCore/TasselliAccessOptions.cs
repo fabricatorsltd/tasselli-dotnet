@@ -74,7 +74,7 @@ public sealed class TasselliAccessOptions
     /// <summary>Evaluates the access policy again at each refresh, the host's and the selected tenant's. On by default. Source blocks still refuse a refresh when it is off.</summary>
     public bool ReevaluateOnRefresh { get; set; } = true;
 
-    /// <summary>Skips the second factor on a remembered device inside the listed host zones; null is off. Needs an IRememberedFactorStore (AddTasselliAccessStore registers one).</summary>
+    /// <summary>Skips the second factor on a remembered device inside the listed host zones, or on any network with AnyNetwork; null is off. Needs an IRememberedFactorStore (AddTasselliAccessStore registers one).</summary>
     public RememberedFactorOptions? RememberedFactor { get; set; }
 
     /// <summary>Lets a step-up check inside the listed host zones accept an older authentication than StepUpMaximumAge; null is off.</summary>

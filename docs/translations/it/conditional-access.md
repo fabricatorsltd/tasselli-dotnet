@@ -5,9 +5,13 @@ l'uscita di una VPN, e scrivi regole che aggiungono passaggi in più in base a
 dove arriva la richiesta: un secondo fattore, una nuova verifica rafforzata o un
 rifiuto. Puoi anche bloccare una sorgente che sta indovinando password e
 rifiutare interi paesi. La policy viene eseguita a login, refresh della sessione,
-ingresso nel tenant e verifica rafforzata, non a ogni richiesta. Nella 0.34.0 le
-regole aggiungono solo passaggi in più. Una regola non permette mai a una
-richiesta di saltare un fattore che altrimenti verrebbe presentato.
+ingresso nel tenant e verifica rafforzata, non a ogni richiesta. Le regole
+aggiungono solo passaggi in più: una regola non permette mai a una richiesta di
+saltare un fattore che altrimenti verrebbe presentato. Due opzioni separate, ognuna
+dietro una conferma esplicita e disattivata per impostazione predefinita, possono
+attenuare un passaggio di proposito: un secondo fattore ricordato e una verifica
+rafforzata più lunga dentro una zona (vedi
+[attenua un passaggio di proposito](doc:conditional-access#relax-a-step-on-purpose)).
 
 ## Che cosa fa
 
@@ -22,6 +26,10 @@ richiesta di saltare un fattore che altrimenti verrebbe presentato.
 - **Condizione sul paese:** un elenco di paesi da rifiutare o un elenco di soli
   paesi ammessi, a cui risponde il tuo `ICountryResolver`. Tasselli non include
   dati di geolocalizzazione.
+- **Attenuazione:** un'opzione, mai una regola, che permette a un dispositivo
+  ricordato di saltare il secondo fattore o a una verifica rafforzata di usare
+  un'autenticazione più vecchia dentro una zona. Nulla cambia finché non la
+  imposti.
 - **Gate:** un middleware che risolve una volta per richiesta l'indirizzo del
   client e la decisione sul blocco. Il gate non rifiuta nulla: ogni route legge la
   decisione e risponde nella propria forma.
@@ -145,6 +153,9 @@ modelBuilder.ApplyConfiguration(new AuthenticationAuditAccessConfiguration("secu
 modelBuilder.ApplyConfiguration(new AuthenticationAuditAccessSourceConfiguration("security"));
 // Con la catena di accesso attiva, anche:
 modelBuilder.ApplyTasselliAccessChainTables("security");
+// Solo con RememberedFactor, anche:
+modelBuilder.ApplyConfiguration(new RememberedFactorConfiguration("security"));
+modelBuilder.ApplyConfiguration(new AuthenticationAccountConfiguration("security"));
 ```
 
 Quando la catena di accesso è attiva e il suo contesto di identità è un altro,
@@ -157,7 +168,8 @@ mappatura mancante.
 Genera la tua migrazione con gli strumenti EF. L'aggiornamento aggiunge quattro
 tabelle al tuo database: `authentication_network_zones`,
 `authentication_access_rules`, `authentication_audit_access` e
-`authentication_audit_access_sources`. Vedi
+`authentication_audit_access_sources`. Con `RememberedFactor` ne aggiunge una
+quinta, `authentication_remembered_factors`. Vedi
 [persistenza e cancellazione](doc:conditional-access#persistence-and-erasure).
 
 ### Posiziona il gate
@@ -464,6 +476,10 @@ nominare la zona di un altro tenant né una zona dell'host non marcata.
   (High) scatta una volta per tenant e per ora. Il servizio ospitato scrive un
   avviso nel log per ogni regola del tenant che nomina una zona dell'host
   scomparsa o non marcata `TenantReferable`.
+- **Adesione alle attenuazioni.** Con `AllowTenantRelaxation` un tenant può anche
+  accettare le attenuazioni dell'host per le proprie sessioni. Non può mai crearne
+  una né nominare una zona per essa. Vedi
+  [lascia che un tenant accetti le attenuazioni](doc:conditional-access#let-a-tenant-accept-the-relaxations).
 - **Gli elenchi dei tenant sono in cache per tenant per 30 secondi.** Un errore
   di lettura dello store fa fallire subito quel tenant in modo chiuso.
 - **Sollevare un segnale.** Una modifica a una zona di ammissione che aggiunge più
@@ -532,6 +548,358 @@ amministratori.
 L'audit e i segnali indicano il paese con il codice, nessun paese come `unknown` e
 una risoluzione fallita come `unresolved`.
 
+## Attenua un passaggio di proposito
+
+Le regole non attenuano mai nulla. Lo fanno due opzioni, e una terza permette a un
+tenant di accettarle. Un host che non ne imposta nessuna si comporta come
+descritto nelle sezioni precedenti: non compaiono nuove tabelle, route, header,
+cookie, membri di `/state` né errori all'avvio. Gli input facoltativi del login
+`rememberFactor` e `useRememberedFactor` vi sono accettati e ignorati.
+
+| Opzione | Che cosa attenua | Richiede |
+| --- | --- | --- |
+| `RememberedFactor` | Il secondo fattore su un dispositivo che lo ha già provato, dentro una zona elencata | `AcknowledgeWeakerLogin = true` |
+| `RememberedFactor.AnyNetwork` | Lo stesso, da qualsiasi indirizzo | `AcknowledgeAnyNetworkLogin = true` |
+| `ZoneStepUp` | L'età che un controllo di verifica rafforzata accetta, dentro una zona elencata | `AcknowledgeWeakerStepUp = true` |
+| `AllowTenantRelaxation` | Permette a un tenant di accettare le attenuazioni dell'host nelle proprie sessioni | `AllowTenantZones` |
+
+Ogni conferma esplicita fa fallire l'avvio se manca. Questi limiti valgono per le
+attenuazioni:
+
+- **Solo zone dell'host.** Una zona che elenchi è un id semplice di zona
+  dell'host. Una zona di tenant, un blocco, un id sconosciuto o un id ripetuto fa
+  fallire l'avvio, quindi nessuna zona scritta da un tenant può sbloccare
+  un'attenuazione.
+- **Solo quando ogni decisione è `Allow`.** Qualsiasi altro esito, dell'host o di
+  un tenant (anche di uno che ha accettato le attenuazioni), annulla
+  l'attenuazione per quella richiesta: la sessione o il login contano come
+  conterebbero senza di essa.
+- **Mai in impersonificazione e mai per una sessione di recupero.** Serve
+  l'`AccessPolicyEvaluator` integrato: con un tuo `IAccessPolicyEvaluator` nessuna
+  attenuazione si applica, e `/state` non ne elenca mai una.
+- **Con audit e conteggio.** Ogni uso scrive una riga di audit e muove
+  `tasselli.access.relaxations`, e `GET /state` mostra che cosa si
+  applicherebbe.
+
+Attiva un'attenuazione solo quando ogni nodo esegue la 0.34.0. Un nodo più vecchio
+ignora il marcatore di una sessione ricordata e la tratta come una sessione
+MultiFactor completa.
+
+Disattivare `RememberedFactor` termina ogni sessione ricordata al suo refresh
+successivo. Rimuovere `AddTasselliAccess` no: senza di esso nulla controlla una
+sessione ricordata, che continua a funzionare come una sessione MultiFactor
+completa fino alla sua scadenza assoluta, mai successiva a quella della sua
+concessione. Disattiva `RememberedFactor` e lascia che le sessioni facciano il
+refresh, oppure revoca tutte le sessioni, prima di rimuovere `AddTasselliAccess`.
+
+### Più debole: salta il secondo fattore su un dispositivo ricordato dentro una zona
+
+Con `RememberedFactor`, chi ha completato un TOTP o una passkey dentro una zona
+elencata può chiedere a Tasselli di ricordare il dispositivo. Il login successivo
+da quella zona su quel dispositivo finisce senza secondo fattore. Tasselli
+conserva l'hash di un segreto casuale, e il dispositivo tiene il segreto.
+
+```csharp
+access.HostZones =
+[
+    new NetworkZone("main-office", "Main office", ["203.0.113.0/24"]),
+];
+access.RememberedFactor = new RememberedFactorOptions
+{
+    AcknowledgeWeakerLogin = true,
+    Zones = ["main-office"],
+    ExcludedRoles = ["admin"],
+};
+```
+
+| Opzione | Regola |
+| --- | --- |
+| `AcknowledgeWeakerLogin` | Deve essere true |
+| `Zones` | Id di zone dell'host; almeno una, salvo che `AnyNetwork` sia attivo |
+| `AnyNetwork`, `AcknowledgeAnyNetworkLogin` | Vedi [qualsiasi rete](doc:conditional-access#weaker-skip-the-second-factor-on-a-remembered-device-on-any-network) |
+| `Lifetime` | Da 1 ora a 30 giorni, 7 giorni per impostazione predefinita; al massimo `SessionMaximumAuthenticationAge`. Conta dal momento in cui il fattore è stato verificato e non scorre mai |
+| `ExcludedRoles` | Fino a 50 ruoli del soggetto, da 1 a 128 caratteri ciascuno; un soggetto che ne ha uno non riceve mai una concessione, e una che possiede viene rifiutata |
+| `MaximumPerSubject` | Da 1 a 20, 10 per impostazione predefinita; una concessione in più elimina la più vecchia ancora valida |
+
+**Emissione.** Una concessione viene emessa quando valgono tutte queste
+condizioni:
+
+- il login ha completato un vero TOTP o una vera passkey; un codice di recupero
+  non emette mai, e `rememberFactor` viene ignorato sulla route di recupero;
+- ogni passaggio del login (primario e fattore) era dentro la stessa zona
+  elencata, e l'esito di accesso combinato è `Allow`;
+- il soggetto non ha ruoli esclusi e il login non è un'impersonificazione né un
+  login Recovery;
+- il client lo ha chiesto, con `rememberFactor: true` nella richiesta del secondo
+  fattore TOTP o passkey.
+
+La risposta `secondFactorRequired` porta `rememberFactorOffered: true` e
+`rememberFactorScope: "zone"` dopo un primario valido ogni volta che tutti i passi
+fin lì sono stati dentro la stessa zona elencata, quindi mostra l'offerta allora.
+L'offerta non dipende dall'esito dell'accesso né da `ExcludedRoles`, perché una
+risposta data prima che esista una sessione non deve rivelare né l'uno né l'altro:
+un login che una regola rifiuta dopo il fattore, e un soggetto con un ruolo
+escluso, vedono la stessa offerta e non ricevono alcuna concessione. L'offerta non
+è una promessa. Solo la risposta di accesso effettuato (il cookie, oppure
+`rememberedFactor` sul profilo nativo) dice che una concessione è stata emessa. Una
+concessione registra l'id della zona e un'impronta delle sue reti, quindi
+modificare la zona la rende nulla.
+
+**Dove va il segreto.** Il profilo browser riceve un cookie chiamato
+`{CookiePrefix}rf` (`__Host-tasselli-rf` per impostazione predefinita):
+`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, con un `Max-Age` pari a ciò che
+resta della concessione. Il body non porta nulla. Il profilo nativo riceve
+`rememberedFactor: { token, expiresAt }` nella risposta signed-in e conserva il
+token accanto al suo refresh token. Il segreto si mostra una volta sola: una
+risposta rigiocata non lo porta mai. Un BFF tiene il segreto in un cookie proprio
+e lo rimanda nell'header `X-Tasselli-Remembered-Factor`.
+
+**Uso.** Un login primario (password, riscatto del link via email, completamento
+OIDC) legge il segreto dal cookie o dall'header, su qualsiasi profilo, e controlla
+che la concessione:
+
+1. esista per lo stesso account, non sia revocata né scaduta, e il suo fattore sia
+   stato verificato non più di `SessionMaximumAuthenticationAge` fa;
+2. abbia i `SecurityVersion` e `CredentialVersion` attuali dell'account, quindi un
+   cambio o reset della password, la registrazione o la rimozione di un fattore e
+   un reset dei fattori da parte dello staff la annullano; rinominare un fattore
+   no;
+3. sia legata a una zona ancora elencata con le stesse reti, e l'indirizzo della
+   richiesta sia dentro quella zona (non solo dentro una zona qualsiasi);
+4. incontri un esito `Allow` per questo login, il soggetto non abbia ora ruoli
+   esclusi e abbia ancora il tipo di fattore;
+5. non sia su un login Recovery.
+
+Quando valgono tutte, il login finisce senza `secondFactorRequired`. Il cookie
+viene letto sulla richiesta in cui puoi vederlo: per OIDC e per il link via email è
+la richiesta di completamento o di riscatto dal tuo sito, non la callback da un
+altro sito, perché un cookie `SameSite=Strict` non viaggia con una navigazione che
+arriva da un altro sito. Una concessione che non soddisfa una condizione è come se
+non fosse stata inviata: il normale secondo fattore, la stessa risposta, e una riga
+`Authentication.RememberedFactorRejected` che indica il motivo (`expired`,
+`version`, `outsideZone` o `policy`). Una concessione presentata fuori dalla sua
+zona solleva anche `tasselli.access.remembered.outside`. Un segreto che non
+corrisponde a nulla non scrive nulla. Un cookie e un header diversi tra loro, un
+valore che non è di 43 caratteri URL-safe e un header ripetuto equivalgono tutti a
+nessuna concessione, mai a un errore.
+
+Un client che accede di nuovo dopo un `Authentication.MfaLoginRequired` ricevuto da
+una sessione ricordata invia `useRememberedFactor: false` nel body del login
+primario, altrimenti la stessa concessione lo ammetterebbe ancora. Il valore
+predefinito è true.
+
+**Che cos'è la sessione.** MultiFactor, con il metodo del fattore ricordato
+(`totp` o `passkey`), quindi il vocabolario di `/state` non cambia. Il suo istante
+di autenticazione è il più vecchio tra il tempo del primario e quello del fattore,
+quindi un endpoint con un `maximumAge` esplicito, la gestione dei fattori e la
+conferma di un'azione chiedono un fattore valido appena il fattore ricordato è più
+vecchio dell'età che ciascuno accetta, e un login ricordato non soddisfa mai una
+prova di verifica rafforzata né una verifica di azione. Il
+`lastUsedAt` del fattore non si muove. La sessione non sopravvive mai alla sua
+concessione: la sua scadenza assoluta è limitata a quella della concessione. A ogni
+refresh la concessione viene riletta, come descritto in
+[refresh ed elevazione](doc:conditional-access#refresh-and-elevation).
+
+### Più debole: salta il secondo fattore su un dispositivo ricordato su qualsiasi rete
+
+`AnyNetwork = true`, con `AcknowledgeAnyNetworkLogin = true`, è "fidati di questo
+browser". Anche un login che non era dentro una zona elencata riceve una
+concessione. Non registra alcuna zona né impronta, ed è valida da qualsiasi
+indirizzo.
+
+```csharp
+access.RememberedFactor = new RememberedFactorOptions
+{
+    AcknowledgeWeakerLogin = true,
+    AnyNetwork = true,
+    AcknowledgeAnyNetworkLogin = true,
+    Lifetime = TimeSpan.FromDays(14),
+};
+```
+
+Con `AnyNetwork`, `Zones` può essere vuoto. Un login dentro una zona elencata
+riceve comunque la concessione legata alla zona, quindi elencare la zona
+dell'ufficio mantiene la concessione più severa dove si può avere.
+`rememberFactorScope` dice al client quale sta offrendo: `"zone"` ("ricorda
+questo dispositivo su questa rete") o `"anyNetwork"` ("fidati di questo browser
+per N giorni"). Ogni altra condizione qui sopra vale per entrambi gli ambiti. Una
+regola che chiede un fattore vince comunque: un login il cui esito combinato non è
+`Allow`, come `RequireMultiFactor` fuori dall'ufficio, riceve l'offerta di una
+concessione come ogni altro login, quindi l'offerta non rivela nulla della regola,
+ma non ne riceve mai una e non viene mai ammesso da una.
+
+Un segreto any-network rubato funziona da qualsiasi luogo finché la concessione non
+scade o non viene revocata. È limitato da:
+
+- una durata fissa di al massimo 30 giorni che l'uso non estende;
+- i cambi di versione descritti sopra, revoke-all, `DELETE /remembered-factors/all`,
+  e `DELETE /remembered-factors` chiamato dal dispositivo da cui il segreto è stato
+  preso;
+- revoke-others solo se chiamato da un altro dispositivo: mantiene la concessione
+  che il dispositivo richiedente presenta, che è quella rubata quando il ladro l'ha
+  copiata proprio da quel dispositivo. `DELETE /remembered-factors/all` o un cambio
+  di password sono il reset completo;
+- il cookie `HttpOnly`, `Secure`, `SameSite=Strict` e host-only, e un BFF che non
+  lo consegna mai allo script della pagina;
+- i tenant che non hanno accettato le attenuazioni, che lo ignorano.
+
+Le passkey legano la prova al dispositivo e non hanno bisogno di questa
+attenuazione, quindi sono la strada consigliata per chi accede da molte reti.
+Scegli `AnyNetwork` solo dove non è possibile.
+
+### Più debole: verifica rafforzata più lunga dentro una zona
+
+Un endpoint che chiama `RequireTasselliAssurance(level, maximumAge)` accetta
+un'autenticazione non più vecchia di `maximumAge`, limitata da `StepUpMaximumAge`
+(10 minuti per impostazione predefinita). Con `ZoneStepUp`, il tetto diventa
+un'età più lunga dentro una zona elencata.
+
+```csharp
+access.ZoneStepUp = new ZoneStepUpOptions
+{
+    AcknowledgeWeakerStepUp = true,
+    Zones = ["main-office"],
+    MaximumAge = TimeSpan.FromHours(1),
+};
+```
+
+| Opzione | Regola |
+| --- | --- |
+| `AcknowledgeWeakerStepUp` | Deve essere true |
+| `Zones` | Id di zone dell'host; almeno una |
+| `MaximumAge` | Più di `StepUpMaximumAge` e al massimo 1 giorno; 1 ora per impostazione predefinita |
+
+L'età più lunga si applica a due istanti, ciascuno registrato con la zona in cui è
+avvenuto: l'istante di autenticazione della sessione (la zona in cui si trovava il
+login, conservata solo quando ogni suo passaggio era dentro la stessa zona
+elencata) e l'inizio di una finestra di elevazione (la zona della richiesta
+`/elevate` che l'ha aperta). Un controllo usa l'età più lunga solo quando la
+richiesta che si appoggia a quell'istante è dentro la stessa zona elencata. L'id
+della zona è registrato senza impronta, quindi un host che allarga una zona
+elencata allarga con essa questa attenuazione, fino al tetto di un giorno.
+
+Alza solo un tetto. Un endpoint che dichiara 30 minuti ottiene 30 minuti invece di
+10, e uno che dichiara 2 minuti ne ottiene comunque 2. Non si applica mai a:
+
+- l'età `Assurance` di un'azione o `TicketLifetime`;
+- la gestione dei fattori, la rigenerazione dei codici di recupero o l'avvio di
+  un'impersonificazione;
+- un endpoint che accetta solo una prova (il solo `AcceptTasselliStepUp`), perché
+  non dichiara alcun requisito da allungare;
+- una prova di verifica rafforzata, che mantiene la sua breve durata;
+- una sessione creata da un fattore ricordato, da un codice di recupero o da
+  un'impersonificazione, né a una sessione avviata dalla route `/login` della
+  sessione con una prova, che non registra alcuna zona;
+- una richiesta fuori dalla zona, in un tenant che non ha accettato le
+  attenuazioni, o dove una qualsiasi decisione di accesso della richiesta non è
+  `Allow`.
+
+Un controllo che passa solo grazie all'età più lunga scrive una riga
+`Authentication.AccessEvaluated` con esito `allow`, punto `step_up` e l'id della
+zona, al massimo una volta per sessione e tenant per ora di orologio su un nodo, e
+muove `tasselli.access.relaxations`. Una riga che non si riesce a scrivere risponde
+503 `Authentication.AccessPolicyUnavailable` prima che venga riscattata qualsiasi
+prova.
+
+### Lascia che un tenant accetti le attenuazioni
+
+Un'attenuazione dell'host non si applica mai in un tenant che non ha aderito.
+Imposta `AllowTenantRelaxation = true` (richiede `AllowTenantZones`, altrimenti
+l'avvio fallisce) e un amministratore del tenant può aderire:
+
+```http
+PUT /auth/identity/access/tenant-settings?tenantId=acme
+Content-Type: application/json
+
+{ "acceptRelaxations": true }
+```
+
+`GET` sullo stesso percorso risponde per impostazione predefinita
+`{ "acceptRelaxations": false }`. Le route sono mappate solo con entrambe le
+opzioni, usano lo stesso wrapper delle altre route dei tenant (MultiFactor entro 5
+minuti, il tuo `AuthorizeTenantAdmin`, nessuna impersonificazione) e richiedono il
+membro `acceptRelaxations`: uno mancante o null è 400 `Authentication.InvalidInput`,
+mai "false". Scrivere il valore già memorizzato non cambia nulla e non scrive righe di audit.
+
+Attivarla scrive una riga `Authentication.AccessRuleChanged` (id di regola
+`:settings`, valori vecchio e nuovo) e solleva `tasselli.access.zone.widened`, una
+volta per ogni passaggio da disattivata ad attivata. Disattivarla non solleva
+nulla.
+
+In un tenant che non le ha accettate, e questo include ogni tenant quando
+`AllowTenantRelaxation` è disattivato:
+
+- una sessione ammessa da un fattore ricordato conta come Primary per l'MFA del
+  tenant (`RequireTasselliTenantMfaAsync`), l'ingresso nel tenant, le soglie di
+  verifica rafforzata del tenant e il controllo del tenant al refresh, quindi al
+  client viene chiesto un fattore valido (401 `Authentication.MfaLoginRequired`
+  all'ingresso);
+- `ZoneStepUp` non allunga una verifica rafforzata valutata per quel tenant.
+
+Dove nessun tenant è in gioco, la sessione conta come MultiFactor.
+
+### Dimentica i dispositivi ricordati
+
+| Route | Revoca | Richiede |
+| --- | --- | --- |
+| `DELETE /remembered-factors` | La concessione che questo dispositivo presenta (cookie o header) | Una sessione. Nessun fattore recente, perché toglie soltanto un privilegio. Non è un punto `StepUp` |
+| `DELETE /remembered-factors/all` | Ogni concessione dell'utente | MultiFactor entro 5 minuti, vincolata alle sole regole dell'host |
+
+Entrambe rispondono `{ "revoked": 0 }` oppure `{ "revoked": n }`, fanno scadere il
+cookie `rf` quando la richiesta lo portava, e sono rifiutate in impersonificazione
+con 409 `Impersonation.ActorRefused` e `ImpersonationActions.AccessAdministration`.
+Un dispositivo che non presenta alcuna concessione, o quella di un altro account,
+non revoca nulla e riceve la stessa forma. `MapTasselliIdentity` le mappa ogni
+volta che `RememberedFactor` è impostato. Altri modi in cui una concessione
+termina:
+
+- `POST /revoke-all`, e `InvalidateSubjectAsync` dello staff, revocano ogni
+  concessione ancora valida del soggetto nella stessa transazione delle sessioni.
+- `POST /revoke-others` revoca ogni concessione tranne quella che il dispositivo
+  richiedente presenta, quindi "esci dagli altri dispositivi" mantiene attendibile
+  questo browser e gli altri chiedono di nuovo il loro fattore.
+  `RevokeOtherSessionsAsync`, chiamato senza un dispositivo, le revoca tutte.
+- L'eliminazione al raggiungimento di `MaximumPerSubject` scrive una riga
+  `Authentication.RememberedFactorRevoked` per ogni concessione eliminata.
+- Un cambio di versione, una modifica alla zona e la scadenza annullano una
+  concessione per confronto e non scrivono alcuna riga di revoca.
+
+La revoca delle sessioni tocca le concessioni solo quando il contesto dello store
+delle sessioni mappa `RememberedFactorConfiguration`. Revoke-all, l'invalidazione
+dello staff e revoke-others revocano concessioni solo in quella tabella: un host
+che registra un proprio `IRememberedFactorStore` tiene le sue concessioni altrove,
+dove queste route non arrivano. Revocale tramite quello store, oppure con
+`DELETE /remembered-factors/all`, che passa da esso.
+
+### Configura il fattore ricordato
+
+`AddTasselliAccessStore<TContext>` registra lo store. Con `RememberedFactor`
+impostato, il contesto mappa anche la tabella e la riga dell'account che
+l'emissione di una concessione blocca. Revocare tutte le sessioni revoca tutte le
+concessioni nella stessa transazione, quindi il contesto dello store EF delle
+sessioni deve raggiungere la stessa tabella: mappa `RememberedFactorConfiguration`
+con lo stesso schema, sullo stesso database, e mappa
+`AuthenticationAuditAccessConfiguration` per la riga di revoca. Un solo contesto
+per entrambi fa tutto questo:
+
+```csharp
+modelBuilder.ApplyConfiguration(new RememberedFactorConfiguration("security"));
+modelBuilder.ApplyConfiguration(new AuthenticationAccountConfiguration("security"));
+```
+
+L'avvio fallisce indicando la mappatura mancante, un nome di tabella o uno schema
+diversi tra i due contesti, oppure due contesti il cui provider riporta un'altra
+origine dati o un altro nome di database. Dai a entrambi la stessa stringa di
+connessione, perché anche due grafie dello stesso server falliscono. Un provider
+non relazionale non viene confrontato, quindi tieni tu entrambi sullo stesso
+database. Senza `RememberedFactor` nessuna delle due serve e della tabella non si
+controlla nulla. Tasselli non include
+migrazioni: l'aggiornamento aggiunge `authentication_remembered_factors`, che
+contiene un hash di ogni segreto, mai il segreto. Il lavoro ospitato degli accessi
+elimina le righe 30 giorni dopo che sono scadute o state revocate, e la
+cancellazione di un soggetto le elimina. La policy CORS dell'identità ammette
+`X-Tasselli-Remembered-Factor` solo con `RememberedFactor`.
+
 ## Dove viene eseguita la policy
 
 Ciascuno dei punti seguenti viene valutato prima che la richiesta riscatti una
@@ -589,6 +957,19 @@ passaggio primario, con il soggetto noto. Tre idee valgono ovunque:
   mantiene la decisione più severa finora. Una continuazione salvata prima
   dell'aggiornamento non ha una decisione, quindi il suo passaggio del fattore
   viene valutato da solo.
+- **Un rifiuto al passaggio del fattore consuma la continuazione.** Quando il
+  `Deny` arriva dopo che il fattore è stato verificato (il 403
+  `Authentication.AccessDenied` qui sopra), un nuovo tentativo con la stessa
+  continuazione risponde 400 `Authentication.InvalidProof`, quindi un client
+  abbandona il suo stato di secondo fattore in sospeso a quella risposta. Un 503
+  `Authentication.AccessPolicyUnavailable` al passaggio del fattore non consuma
+  nulla.
+
+Con `RememberedFactor`, il passaggio primario legge anche il fattore ricordato che
+la richiesta presenta, e uno valido salta il secondo fattore (vedi
+[il fattore ricordato](doc:conditional-access#weaker-skip-the-second-factor-on-a-remembered-device-inside-a-zone)).
+L'esito di accesso del login viene valutato per primo, quindi una regola che chiede
+un fattore, o un `Deny`, vince sempre su una concessione.
 
 Altre forme di login:
 
@@ -620,6 +1001,7 @@ origine rifiutano comunque un refresh anche quando è disattivato.
 | `Deny` dell'host | La famiglia di sessioni viene revocata; 401 `Authentication.InvalidSession`; `Authentication.SessionRevoked` viene sottoposto ad audit accanto a `Authentication.AccessEvaluated`; la sessione termina con `SessionEndReasons.AccessPolicy` |
 | `RequireMultiFactor` o `RequireFreshStepUp` dell'host su una sessione sotto MultiFactor | La famiglia viene revocata, la fine viene pubblicata, 401 `Authentication.MfaLoginRequired` senza motivo: il client accede di nuovo con un fattore |
 | `Deny` del tenant, o un fattore del tenant su una sessione sotto MultiFactor | Il contesto selezionato della sessione viene azzerato. Il refresh riesce e non viene emessa alcuna asserzione di contesto |
+| Una sessione ricordata la cui concessione non regge più, o che è fuori dalla sua zona | La famiglia viene revocata, la fine viene pubblicata, 401 `Authentication.MfaLoginRequired`; vedi sotto |
 | Risoluzione del paese fallita, store o sorgente illeggibili | 503; nulla ruota e nulla viene revocato, quindi il client riprova con lo stesso token |
 | `Allow` | Nulla cambia |
 
@@ -635,7 +1017,27 @@ Esenzioni e nuovi tentativi:
   `MfaLoginRequired` e il nuovo login arriva a MultiFactor.
 - **Una sessione che soddisfa MultiFactor soddisfa il fattore di un tenant** come
   soddisfa quello dell'host, e mantiene il suo contesto. Solo gli esiti dell'host
-  terminano o rifiutano una sessione.
+  terminano o rifiutano una sessione. L'eccezione è una sessione ammessa da un
+  fattore ricordato, che conta come Primary per un tenant che non ha accettato le
+  attenuazioni (vedi
+  [lascia che un tenant accetti le attenuazioni](doc:conditional-access#let-a-tenant-accept-the-relaxations)),
+  quindi l'esito su fattore di quel tenant azzera il suo contesto.
+- **Una sessione ricordata è vincolata alla sua concessione a ogni refresh.**
+  Tasselli legge la concessione per id, anche quando `ReevaluateOnRefresh` è
+  disattivato, e anche quando `RememberedFactor` è stato nel frattempo
+  disattivato, cosa che termina ogni sessione ricordata. Revoca la famiglia e
+  risponde 401 `Authentication.MfaLoginRequired` quando la concessione è revocata,
+  eliminata, cancellata o di un altro soggetto; quando è scaduta o i
+  `SecurityVersion` o `CredentialVersion` dell'account non corrispondono più;
+  quando la sua zona non è più elencata, le sue reti sono cambiate o un ruolo è
+  ora escluso; quando l'opzione di una concessione any-network è disattivata; e
+  quando una sessione legata a una zona fa refresh da fuori dalla sua zona, cosa
+  che scrive anche una riga `Authentication.RememberedFactorRejected`
+  (`outsideZone`) e solleva `tasselli.access.remembered.outside`. Anche ogni esito
+  dell'host diverso da `Allow` la termina, e un esito del tenant diverso da
+  `Allow`, anche di un tenant che ha aderito, la fa contare come Primary per quella
+  richiesta. Se il gate non è stato eseguito, il refresh risponde 503 e non
+  revoca nulla.
 - **Un nuovo tentativo entro `RetryWindow`** risponde con la concessione che lo
   store ha salvato alla rotazione. Tasselli azzera il contesto di ogni
   concessione di questo tipo che non sia quella valutata dall'accesso in questo
@@ -654,7 +1056,8 @@ di `ElevationLifetime` (quindi un host con l'elevazione disattivata risponde 403
 consumata. `Deny` risponde 403 `Authentication.AccessDenied` e la prova resta non
 consumata. Un esito su fattore lì non cambia nulla: il livello e l'età vengono
 misurati dove un endpoint li richiede, e quel controllo conta anche la finestra di
-elevazione.
+elevazione. Con `ZoneStepUp`, la finestra registra la zona elencata in cui si
+trovava la richiesta `/elevate`, ed è ciò che un controllo successivo confronta.
 
 ### Verifica rafforzata e ingresso nel tenant
 
@@ -676,6 +1079,12 @@ decisione di accesso con il requisito dell'endpoint:
   prima che venga riscattata qualsiasi prova. La prova resta non consumata, così il
   client non legge la risposta come "nessuna finestra, invia la prova con la
   scrittura".
+- Con `ZoneStepUp`, quando ogni decisione è `Allow`, l'età che la sessione o la sua
+  finestra di elevazione possono avere è quella più lunga dentro la zona elencata
+  (vedi
+  [verifica rafforzata più lunga dentro una zona](doc:conditional-access#weaker-longer-step-up-inside-a-zone)).
+  Si allunga solo un requisito che l'endpoint dichiara, quindi un endpoint con il
+  solo `AcceptTasselliStepUp` non ottiene nulla.
 
 Anche un endpoint con il solo `AcceptTasselliStepUp` è un punto `StepUp`, con o
 senza prova. Il livello e l'età che un esito su fattore richiede vengono
@@ -726,7 +1135,9 @@ e a `POST /session-context`, con le regole del tenant e i ruoli del tenant. Un
 conosce fatti sul tenant, rispondono 403 `Authentication.AccessDenied`. Un
 `RequireMultiFactor` su una sessione Primary risponde 401
 `Authentication.MfaLoginRequired` senza motivo. Il client legge il motivo da
-`access.reason` di `GET /state?tenantId=`.
+`access.reason` di `GET /state?tenantId=`. Una sessione ammessa da un fattore
+ricordato conta qui come Primary quando il tenant non ha accettato le
+attenuazioni, quindi risponde con lo stesso 401.
 
 ### Conferma di un'azione
 
@@ -825,12 +1236,18 @@ CORS dell'identità, che ora ammette `PUT`.
 | `GET /access/rules?tenantId=` | Le regole del tenant; le righe riservate non compaiono mai | `AuthorizeTenantAdmin` |
 | `GET`, `PUT`, `DELETE /access/rules/{id}?tenantId=` | `{ points, outcome, zone, zoneId, subjectRoles, tenantRoles, methods, stepUpMaximumAgeSeconds }` | `AuthorizeTenantAdmin` |
 | `GET`, `PUT /access/countries?tenantId=` | `{ denyCountries, allowOnlyCountries }` | `AuthorizeTenantAdmin` |
+| `GET`, `PUT /access/tenant-settings?tenantId=` | `{ acceptRelaxations }`, obbligatorio su `PUT` | `AuthorizeTenantAdmin`; solo con `AllowTenantRelaxation` |
 | `GET /access/blocks`, `PUT`, `DELETE /access/blocks/{id}` | `{ networks, reason, expiresAt }` oppure `{ networks, reason, permanent: true }` | `AuthorizeHostAdmin` |
 | `POST /access/zones/test` (con o senza `?tenantId=`) | `{ address }` | `AuthorizeTenantAdmin` con un tenant, `AuthorizeHostAdmin` senza |
 
-Le route dei tenant vengono mappate solo con `AllowTenantZones`. La route di test
-delle zone viene mappata solo quando è registrato un
-`IAuthenticationAttemptLimiter`.
+Le route dei tenant vengono mappate solo con `AllowTenantZones`, e la route delle
+impostazioni del tenant solo anche con `AllowTenantRelaxation`. La route delle
+impostazioni del tenant resta mappata con un `IAccessZoneSource`, perché
+un'impostazione non è una zona. La route di test delle zone viene mappata solo
+quando è registrato un `IAuthenticationAttemptLimiter`. Le due route
+`DELETE /remembered-factors` non fanno parte di questo gruppo: le mappa
+`MapTasselliIdentity` (vedi
+[dimentica i dispositivi ricordati](doc:conditional-access#forget-remembered-devices)).
 
 - **Controllo di amministratore del tenant.** Una route del tenant chiama
   `AuthorizeTenantAdmin` prima di leggere o scrivere qualsiasi cosa. Un chiamante
@@ -899,6 +1316,39 @@ compare prima che la sessione esista, quindi un chiamante non autenticato non
 impara nulla su quale regola corrisponda al suo indirizzo. Vedi
 [leggi lo stato di autenticazione](doc:identity-http#read-the-authentication-state).
 
+Con un'attenuazione configurata, `access` porta altri due membri:
+
+```json
+"access": {
+  "zone": { "id": "main-office", "displayName": "Main office" },
+  "reason": null,
+  "rememberedFactor": { "active": true, "expiresAt": "2026-12-20T09:00:00+00:00", "scope": "zone" },
+  "relaxations": ["rememberedFactor", "zoneStepUp"]
+}
+```
+
+`rememberedFactor` compare solo con `RememberedFactor`. `active` è true quando la
+concessione che ha ammesso questa sessione è ancora non revocata, non scaduta e del
+soggetto stesso, oppure quando la richiesta presenta una concessione di questo
+soggetto in questo stato, alle versioni attuali dell'account. `expiresAt` è la
+scadenza di quella concessione e `scope` è `zone` o `anyNetwork`; entrambi sono
+omessi finché nulla è in vigore. Uno store che non riesce a rispondere lo mostra
+come inattivo. `relaxations` compare quando una delle due attenuazioni è
+configurata, nell'ordine fisso `rememberedFactor`, `zoneStepUp`, ed elenca ciò che
+si applicherebbe a questa sessione a questo indirizzo adesso. È un array vuoto
+quando non se ne applicherebbe nessuna, ed è sempre vuoto quando l'evaluator non è
+quello integrato. `rememberedFactor` è elencato quando la decisione `Login`
+dell'host per l'indirizzo è `Allow`, l'indirizzo è dentro una zona elencata (o
+`AnyNetwork` è attivo) e il soggetto non ha ruoli esclusi. `zoneStepUp` è elencato
+quando la sessione non è un'impersonificazione, la decisione `StepUp` dell'host è
+`Allow` e la sessione o la sua finestra di elevazione è stata registrata in una zona
+elencata che contiene l'indirizzo. Con `?tenantId=` entrambe richiedono anche che
+quel tenant abbia accettato le attenuazioni. L'id della zona della concessione,
+qualsiasi rete e il segreto non vengono mai inviati. Un BFF inoltra il segreto
+nell'header `X-Tasselli-Remembered-Factor` anche su `/state`, così una sessione che
+un fattore ricordato non ha ammesso riporta comunque una concessione che il suo
+dispositivo possiede.
+
 ## Audit
 
 Gli eventi di accesso sono righe `authentication_audit` con una riga di dettaglio
@@ -915,9 +1365,26 @@ cambiano (vedi [la traccia di audit](doc:audit-trail)).
 | `Authentication.NetworkZoneChanged`, `Authentication.AccessRuleChanged` | Si scrive una zona, una regola o un elenco di paesi; l'attore, il tenant o l'host, i valori vecchi e nuovi per intero |
 | `Authentication.SourceBlockAdded`, `Authentication.SourceBlockRemoved` | Un blocco runtime viene scritto o rimosso; autore, motivo, reti e scadenza |
 | `Authentication.StandingBlocksSnapshot` | All'avvio e ogni 24 ore; conteggio, tempo di costruzione in millisecondi e hash dell'elenco |
+| `Authentication.RememberedFactorIssued`, `.Used` | Una concessione viene emessa dopo un fattore, e una concessione ammette un login |
+| `Authentication.RememberedFactorRejected` | Una concessione presentata non soddisfa una condizione; il motivo è `expired`, `version`, `outsideZone` o `policy` (una concessione revocata o di un altro account, una zona non più elencata o modificata, un ruolo escluso e ogni esito diverso da `Allow` sono `policy`) |
+| `Authentication.RememberedFactorRevoked` | Una concessione viene revocata da una route, da revoke-all o revoke-others, o eliminata al limite; revoke-all, revoke-others e `DELETE /remembered-factors/all` scrivono una riga con il conteggio, un'eliminazione una riga per la concessione eliminata |
 
 Un semplice `Allow` non viene mai sottoposto ad audit, e le metriche contano ogni
-decisione.
+decisione. L'unico `Allow` che viene scritto è quello che ha usato un'attenuazione:
+la riga `.Used` di un login ricordato, e una riga `Authentication.AccessEvaluated`
+con esito `allow` per una verifica rafforzata che è passata solo grazie a
+`ZoneStepUp`.
+
+Le righe del fattore ricordato sono anch'esse eventi di accesso, con i tipi
+`remembered-issued`, `remembered-used`, `remembered-rejected` e
+`remembered-revoked`. La loro riga di dettaglio contiene l'id della zona dell'host,
+che è null per una concessione any-network e per una revoca che copre ogni
+concessione del soggetto, e il motivo in caso di rifiuto. Una concessione
+presentata da un altro account scrive la sua riga `.Rejected` sulla catena del
+proprietario, e un segreto sconosciuto non scrive nulla. Stanno in
+`authentication_audit_access`, quindi l'SQL dei grant di
+[la traccia di audit](doc:audit-trail) non cambia; la tabella del fattore ricordato
+non è una tabella di audit.
 
 **Righe limitate.** Una decisione che non è `Allow` e non rifiuta nulla (al
 refresh un fattore dell'host o del tenant che la sessione soddisfa, o un fattore
@@ -970,7 +1437,8 @@ conta segnali, non colpi.
 | Regola | Gravità | Sollevato quando |
 | --- | --- | --- |
 | `tasselli.access.deny` | Medium | Un `Deny` della policy ha seguito un fattore valido |
-| `tasselli.access.zone.widened` | High | Una modifica a una zona aggiunge più di un IPv4 `/24` o di un IPv6 `/48`, o usa `AllowWideZones` |
+| `tasselli.access.zone.widened` | High | Una modifica a una zona aggiunge più di un IPv4 `/24` o di un IPv6 `/48`, o usa `AllowWideZones`; e un tenant attiva `acceptRelaxations` (solo da disattivato ad attivato) |
+| `tasselli.access.remembered.outside` | Medium | Un fattore ricordato viene presentato fuori dalla zona in cui è stato concesso, oppure una sessione che ha ammesso fa refresh da fuori da quella zona; il dettaglio nomina il soggetto e nessuna zona, rete o indirizzo |
 | `tasselli.access.address.unknown` | High | Più del 5% delle richieste non aveva indirizzo in 10 minuti (con `BffAuthenticated` contano solo le richieste il cui peer è in `BffPeers`, almeno 20 richieste) |
 | `tasselli.access.address.dominant` | High | Un indirizzo fuori da ogni zona dell'host e da `BffPeers` porta più della metà dei soggetti distinti in 10 minuti, con almeno 20 soggetti: un proxy che riduce ogni client al proprio indirizzo |
 | `tasselli.access.block.hit` | Low | La prima corrispondenza di un blocco in un'ora; `PlacementKey` `b:{id}`, nessuna partizione di origine |
@@ -996,7 +1464,8 @@ Il meter `Tasselli.Authentication` aggiunge:
 | `tasselli.access.block.hits` | `block` | Decisioni che un blocco ha rifiutato; `standing` per ogni blocco fisso |
 | `tasselli.access.country.denials` | `country` | Rifiuti per paese, per codice, `unknown` o `unresolved` |
 | `tasselli.access.country.unknown` | `result` (`unknown` o `unresolved`) | Decisioni sul paese senza un paese noto, così un resolver che fallisce è visibile |
-| `tasselli.access.audit.errors` | `operation` | Scritture di audit degli accessi fallite: `refused_hours`, `sources`, `standing_snapshot`, `references`, `purge`, `prune`, `permanent` per il lavoro ospitato, e `access_evaluated` per i punti refresh ed elevate |
+| `tasselli.access.relaxations` | `relaxation`, `result` | Usi di un'attenuazione: `relaxation` è `remembered_factor` o `zone_step_up`, `result` è `issued`, `used`, `rejected` o `revoked`. Uno `zone_step_up` è sempre e solo `used` |
+| `tasselli.access.audit.errors` | `operation` | Scritture di audit degli accessi fallite: `refused_hours`, `sources`, `standing_snapshot`, `references`, `purge`, `prune`, `permanent` e `purge_remembered` per il lavoro ospitato, `access_evaluated` per i punti refresh, elevate e verifica rafforzata, `remembered_issue` e `remembered_rejected` per una concessione o una riga di rifiuto che il login non ha potuto scrivere (il login prosegue e l'errore viene scritto nel log), e `remembered_rejected` per la riga di una sessione ricordata che il refresh ha terminato |
 | `tasselli.access.refusals.dropped` | `reason` | Conteggi orari di rifiuti non conservati: `keys` (il limite di chiavi del nodo), `pending` (righe chiuse tenute per un nuovo tentativo oltre il loro limite) e `attempts` (una riga che ha fallito tre svuotamenti) |
 
 Nessun tag porta un soggetto, un indirizzo, una rete o il testo di una regola.
@@ -1031,11 +1500,29 @@ e [rilevamento](doc:intrusion-detection).
   mappa `AuthenticationAuditAccessConfiguration`.
 - Una regola dell'host nel punto `Login` nomina `SubjectRoles` senza
   `AddTasselliIdentity`.
+- `AllowTenantRelaxation` è attivo senza `AllowTenantZones`.
+- `RememberedFactor` è impostato senza `AcknowledgeWeakerLogin`; non ha né zone né
+  `AnyNetwork`; imposta `AnyNetwork` senza `AcknowledgeAnyNetworkLogin`; ha un
+  `Lifetime` fuori da 1 ora a 30 giorni, o più lungo di
+  `SessionMaximumAuthenticationAge`; ha un `MaximumPerSubject` fuori da 1 a 20; ha
+  `ExcludedRoles` non validi; oppure non trova alcun `IRememberedFactorStore`
+  (lo registra `AddTasselliAccessStore`).
+- `ZoneStepUp` è impostato senza `AcknowledgeWeakerStepUp`; non ha zone; oppure ha
+  un `MaximumAge` che non è più lungo di `StepUpMaximumAge` o è più lungo di un
+  giorno.
+- Una zona elencata per `RememberedFactor` o `ZoneStepUp` è sconosciuta, è una zona
+  di tenant o un blocco, o è elencata due volte.
 
 `AddTasselliAccessStore<TContext>` fallisce quando `TContext` non mappa le tabelle
 qui sopra, quando i contesti della catena di accesso non hanno la mappatura del
 dettaglio, quando la cattura degli IP è attiva e la tabella delle sorgenti non è
-mappata, e senza `AddTasselliAccess`. `MapTasselliAccess` lancia un'eccezione senza
+mappata, e senza `AddTasselliAccess`. Con `RememberedFactor` fallisce anche se
+`TContext` non mappa `RememberedFactorConfiguration` e
+`AuthenticationAccountConfiguration`, e se il contesto dello store EF delle
+sessioni non mappa anche `RememberedFactorConfiguration` con lo stesso nome di
+tabella e lo stesso schema, sulla stessa origine dati e sullo stesso database, e
+`AuthenticationAuditAccessConfiguration` (uno store delle sessioni di altro tipo non
+viene controllato). `MapTasselliAccess` lancia un'eccezione senza
 `AddTasselliIdentity`, `AddTasselliAccess`, un `IAccessPolicyStore`,
 `AuthorizeHostAdmin` o, con `AllowTenantZones`, `AuthorizeTenantAdmin`. Due
 delegate di tenant su un endpoint, o un delegate di tenant senza
@@ -1060,20 +1547,21 @@ l'avvio:
 | Tabella | Contiene |
 | --- | --- |
 | `authentication_network_zones` | Zone dei tenant (kind `zone`), zone di rifiuto dei tenant (`deny`) e blocchi runtime (`block`, id di tenant vuoto, id di blocco semplice, motivo, chiave dell'autore, scadenza, flag permanente), con una versione e l'ora di aggiornamento in tick UTC |
-| `authentication_access_rules` | Regole dei tenant, e righe riservate il cui id contiene `:`, cosa che un id di regola non può: gli elenchi di paesi (`:countries`), l'ultimo hash della sorgente delle zone sottoposto ad audit (`:source-hash`) e i claim di scrittura (`:lock`, `:blocks`). Le righe riservate non sono regole: `GET /access/rules` non le elenca mai e non contano per il limite di 32 regole |
+| `authentication_access_rules` | Regole dei tenant, e righe riservate il cui id contiene `:`, cosa che un id di regola non può: gli elenchi di paesi (`:countries`), l'accettazione delle attenuazioni da parte di un tenant (`:settings`, scritta solo mentre è true, quindi disattivarla elimina la riga), l'ultimo hash della sorgente delle zone sottoposto ad audit (`:source-hash`) e i claim di scrittura (`:lock`, `:blocks`). Le righe riservate non sono regole: `GET /access/rules` non le elenca mai e non contano per il limite di 32 regole |
+| `authentication_remembered_factors` | Solo con `RememberedFactor`. Una riga per concessione: id, account, lo SHA-256 del segreto (univoco, mai il segreto), l'id della zona e la sua impronta (entrambi null per una concessione any-network), il metodo del fattore, l'istante in cui il fattore è stato verificato, la scadenza, le due versioni dell'account all'emissione, l'istante di revoca e quello di creazione, in tick UTC. Nessuna chiave esterna |
 | `authentication_audit_access` | Una riga di dettaglio per ogni evento di audit degli accessi, con chiave l'id della riga di audit |
 | `authentication_audit_access_sources` | Le partizioni di origine delle righe orarie di rifiuti: id della riga di audit, payload protetto, scadenza. Fuori dall'hash |
 
 Le zone dell'host, le regole dell'host, i blocchi fissi e gli elenchi
 di paesi dell'host non vengono persistiti. Tasselli non include migrazioni, quindi
-genera la tua dopo aver mappato le quattro tabelle. Le tabelle esistenti non
-cambiano. Per aggiornare, mappa le tabelle, genera la migrazione e distribuiscila
-con il nuovo codice. Finché le tabelle non esistono, la lettura dei blocchi runtime
+genera la tua dopo aver mappato le quattro tabelle, e la quinta quando attivi
+`RememberedFactor`. Le tabelle esistenti non cambiano. Per aggiornare, mappa le
+tabelle, genera la migrazione e distribuiscila con il nuovo codice. Finché le tabelle non esistono, la lettura dei blocchi runtime
 fallisce e, dopo 5 minuti, le route senza sessione rispondono 503.
 
 La cancellazione di un soggetto elimina le righe del limite di test delle zone
-(`access.zone-test.subject`), imposta a null la chiave dell'autore di un blocco
-runtime quando il suo autore è il soggetto cancellato, e conserva le righe di
+(`access.zone-test.subject`), elimina le righe dei fattori ricordati del soggetto,
+imposta a null la chiave dell'autore di un blocco runtime quando il suo autore è il soggetto cancellato, e conserva le righe di
 audit e di dettaglio, come fa per ogni tabella di audit. Vedi
 [cancellazione di un soggetto](doc:subject-erasure#what-happens-to-each-table).
 
@@ -1121,6 +1609,35 @@ audit e di dettaglio, come fa per ogni tabella di audit. Vedi
   regola tramite la stessa route, vincolato alle sole regole dell'host.
 - **Scarta il volume al bordo della rete.** Il controllo dei blocchi del gate è
   un'ultima linea. Per elenchi grandi preferisci il tuo WAF o CDN.
+- **Un dispositivo ricordato sopravvive a una disconnessione, di proposito.**
+  Uscire termina la sessione, non la concessione, quindi il login successivo da
+  quel dispositivo salta il secondo fattore. Per dimenticare un dispositivo,
+  chiama `DELETE /remembered-factors` da esso. "Esci dagli altri dispositivi"
+  mantiene la concessione del dispositivo che l'ha chiesto e revoca le altre,
+  quindi non termina una copia del segreto di quel dispositivo.
+  `DELETE /remembered-factors/all` è il reset completo: è il modo per far chiedere
+  di nuovo il fattore a ogni dispositivo senza cambiare la password.
+- **Un decorator attorno allo store EF delle sessioni salta la revoca delle
+  concessioni di revoke-others.** Revoke-all e l'invalidazione dello staff
+  revocano le concessioni dentro la transazione dello store EF, quindi un decorator
+  che gli delega la mantiene. Revoke-others richiede lo store EF stesso: uno store
+  che lo avvolge e ne nasconde l'interfaccia revoca le altre sessioni e lascia le
+  loro concessioni, e il controllo all'avvio non guarda attraverso di esso.
+- **`SameSite=Strict` mostra il cookie solo alla prima richiesta dello stesso
+  sito.** Un login raggiunto da un altro sito (un link in un client di posta, il
+  ritorno da un identity provider) non lo porta in quella navigazione, ed è per
+  questo che OIDC e il link via email lo leggono sulla richiesta di completamento e
+  di riscatto dal tuo sito. Una prima richiesta che arriva da un altro sito e ha
+  comunque bisogno della concessione legge l'header che invia un BFF.
+- **Oscura il segreto nei log.** Un host che registra richieste o header HTTP deve
+  oscurare l'header `X-Tasselli-Remembered-Factor` e il cookie `rf`. Il segreto è
+  una credenziale al portatore finché la concessione non termina.
+- **La zona di elevazione è la zona della richiesta `/elevate`,** e la zona di
+  emissione della prova non viene registrata. `ZoneStepUp` registra un id di zona
+  senza impronta, quindi allargare una zona elencata la allarga.
+- **Gli endpoint che solo accettano non ottengono la verifica rafforzata più
+  lunga.** Un endpoint con il solo `AcceptTasselliStepUp` non dichiara alcun
+  requisito, quindi non c'è alcuna età da allungare.
 
 ## Limiti e rischi residui
 
@@ -1157,8 +1674,26 @@ audit e di dettaglio, come fa per ogni tabella di audit. Vedi
   seguono il contesto selezionato della sessione, che l'utente controlla.
 - I contatori delle richieste bloccate e i segnali sugli indirizzi sono per nodo.
 - Le condizioni sul paese sono un filtro: una VPN o un proxy le aggira.
-- Gli allentamenti, un secondo fattore ricordato e una verifica rafforzata più
-  lunga dentro una zona, non fanno parte della 0.34.0.
+- Un segreto di fattore ricordato rubato funziona finché la sua concessione non
+  termina. Uno legato a una zona solo dentro la sua zona, uno any-network da
+  qualsiasi luogo, ed è per questo che quell'opzione ha una conferma esplicita
+  propria e che le passkey sono la risposta migliore per chi usa molte reti.
+- Un fattore ricordato si fida del dispositivo, non della persona: chiunque abbia
+  il profilo del browser ha il segreto, e il cookie sopravvive a una
+  disconnessione.
+- Una sessione ammessa da una concessione sopravvive alla revoca di quella
+  concessione fino al suo refresh successivo, al massimo una durata di accesso
+  (`InteractiveSessionOptions.AccessLifetime`), e così una sessione il cui login ha
+  usato la concessione appena prima che un revoke-all venisse confermato. Il
+  refresh la termina.
+- L'offerta del secondo fattore dice a chi conosce la password se l'indirizzo è
+  dentro una zona elencata: `rememberFactorScope` vale `zone` lì, e `anyNetwork` (o
+  nessuna offerta senza `AnyNetwork`) altrove. È l'unico segnale prima che esista
+  una sessione; l'esito dell'accesso e i ruoli non cambiano mai l'offerta.
+- `ZoneStepUp` registra l'id della zona senza impronta, quindi una zona che allarghi
+  in seguito la allarga, entro un giorno.
+- Le attenuazioni richiedono l'`AccessPolicyEvaluator` integrato: con un tuo
+  evaluator nessuna zona di login, zona di elevazione o concessione si applica.
 
 ## Controlli di integrazione
 
@@ -1178,3 +1713,12 @@ audit e di dettaglio, come fa per ogni tabella di audit. Vedi
    affidamento, e `tasselli.access.audit.errors` resta a zero.
 8. La catena di accesso, se ne usi una, si verifica dopo la prima riga
    `AccessEvaluated`.
+9. Con `RememberedFactor`: accedi da una zona elencata con un fattore e
+   `rememberFactor: true`, esci, e accedi di nuovo con il cookie: nessun secondo
+   fattore. Da un altro indirizzo il secondo fattore viene chiesto e
+   `tasselli.access.remembered.outside` sale. Dopo `DELETE /remembered-factors` il
+   fattore viene chiesto di nuovo.
+10. Un tenant che non ha accettato le attenuazioni chiede ancora un fattore valido
+    a una sessione ricordata all'ingresso nel tenant.
+11. I tuoi log non contengono alcun header `X-Tasselli-Remembered-Factor` né il
+    cookie `rf`.
