@@ -77,7 +77,7 @@ public sealed record RememberedFactorIssue(
 /// </summary>
 public interface IRememberedFactorStore
 {
-    /// <summary>Stores a grant and returns it. Under a claim on the subject it deletes or revokes the oldest grants so that at most MaximumPerSubject unexpired, unrevoked grants remain.</summary>
+    /// <summary>Stores a grant and returns it. Under the claim of the subject's account it deletes the oldest unexpired, unrevoked grants so that at most MaximumPerSubject remain, the new one included, and writes an Authentication.RememberedFactorRevoked row for each. Throws Authentication.InvalidSession when the account does not exist.</summary>
     Task<RememberedFactorGrant> IssueAsync(
         RememberedFactorIssue issue,
         DateTimeOffset now,
@@ -96,14 +96,14 @@ public interface IRememberedFactorStore
         CancellationToken cancellationToken = default
     );
 
-    /// <summary>Writes the Used row of a login the grant admitted; the grant itself does not change.</summary>
-    Task RecordUsedAsync(
+    /// <summary>Writes the Used row of a login the grant admits, in a transaction that holds the grant row, and returns true. Returns false and writes nothing when the grant was revoked or expired or no longer exists by then, so a revocation that commits first always wins and the caller falls back to the second factor. The grant itself does not change.</summary>
+    Task<bool> RecordUsedAsync(
         RememberedFactorGrant grant,
         DateTimeOffset now,
         CancellationToken cancellationToken = default
     );
 
-    /// <summary>Writes the Rejected row of a presented grant with the reason.</summary>
+    /// <summary>Writes the Rejected row of a presented grant with the reason, under the grant's own subject; the reason must not be None.</summary>
     Task RecordRejectedAsync(
         RememberedFactorGrant grant,
         RememberedFactorRejection reason,
@@ -111,14 +111,14 @@ public interface IRememberedFactorStore
         CancellationToken cancellationToken = default
     );
 
-    /// <summary>Revokes one grant; false when it was already revoked or does not exist.</summary>
+    /// <summary>Revokes the grant, by its id and subject, and writes the Revoked row with its zone; false when it was already revoked or does not exist.</summary>
     Task<bool> RevokeAsync(
         RememberedFactorGrant grant,
         DateTimeOffset now,
         CancellationToken cancellationToken = default
     );
 
-    /// <summary>Revokes every unrevoked grant of the subject and returns how many.</summary>
+    /// <summary>Revokes every unrevoked, unexpired grant of the subject under the claim of the account and returns how many; writes one Revoked row with the count when it is not zero.</summary>
     Task<int> RevokeAllAsync(
         AuthenticationSubject subject,
         DateTimeOffset now,
@@ -129,5 +129,17 @@ public interface IRememberedFactorStore
     Task<int> PurgeAsync(
         DateTimeOffset now,
         CancellationToken cancellationToken = default
+    );
+}
+
+// What the access hosted work needs to purge remembered factors: the EF store
+// registers it next to IRememberedFactorStore, as a singleton, because the
+// hosted work has no request scope. Internal, like IAccessHostedStore.
+internal interface IRememberedFactorPurge
+{
+    // Deletes the grants that expired or were revoked 30 days before now.
+    Task<int> PurgeAsync(
+        DateTimeOffset now,
+        CancellationToken cancellationToken
     );
 }

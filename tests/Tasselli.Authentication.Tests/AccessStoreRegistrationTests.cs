@@ -60,6 +60,87 @@ public sealed class AccessStoreRegistrationTests
     }
 
     [Fact]
+    public async Task TheStoreRegistersTheRememberedFactorStoreAndItsPurge()
+    {
+        await using ServiceProvider provider = Services<FullContext>()
+            .BuildServiceProvider();
+
+        Check<FullContext>(provider);
+        EfRememberedFactorStore<FullContext> store = Assert.IsType<
+            EfRememberedFactorStore<FullContext>
+        >(provider.GetRequiredService<IRememberedFactorStore>());
+        Assert.Same(
+            store,
+            provider.GetRequiredService<IRememberedFactorPurge>()
+        );
+        Assert.Same(
+            store,
+            provider.GetRequiredService<IRememberedFactorStore>()
+        );
+    }
+
+    [Fact]
+    public async Task WithRememberedFactorAContextWithoutTheTableOrTheAccountsFailsAtStart()
+    {
+        await using ServiceProvider noTable = Services<NoRememberedContext>(
+                relaxation: true
+            )
+            .BuildServiceProvider();
+        OptionsValidationException error =
+            Assert.Throws<OptionsValidationException>(() =>
+                Check<NoRememberedContext>(noTable)
+            );
+        Assert.Contains(
+            "RememberedFactorConfiguration",
+            error.Message,
+            StringComparison.Ordinal
+        );
+
+        await using ServiceProvider noAccounts = Services<NoAccountsContext>(
+                relaxation: true
+            )
+            .BuildServiceProvider();
+        error = Assert.Throws<OptionsValidationException>(() =>
+            Check<NoAccountsContext>(noAccounts)
+        );
+        Assert.Contains(
+            "AuthenticationAccountConfiguration",
+            error.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task WithoutRememberedFactorAContextNeedsNeitherTheTableNorTheAccounts()
+    {
+        await using ServiceProvider noTable = Services<NoRememberedContext>()
+            .BuildServiceProvider();
+        Check<NoRememberedContext>(noTable);
+
+        await using ServiceProvider noAccounts = Services<NoAccountsContext>()
+            .BuildServiceProvider();
+        Check<NoAccountsContext>(noAccounts);
+
+        // The purge of the hosted work is a no-op without the table.
+        Assert.Equal(
+            0,
+            await noTable
+                .GetRequiredService<IRememberedFactorPurge>()
+                .PurgeAsync(Now, default)
+        );
+    }
+
+    [Fact]
+    public async Task WithRememberedFactorAFullContextStarts()
+    {
+        await using ServiceProvider provider = Services<FullContext>(
+                relaxation: true
+            )
+            .BuildServiceProvider();
+        Check<FullContext>(provider);
+    }
+
+    [Fact]
     public async Task AContextWithoutTheZoneAndRuleTablesFailsAtStart()
     {
         await using ServiceProvider provider = Services<NoZonesContext>()
@@ -389,7 +470,8 @@ public sealed class AccessStoreRegistrationTests
 
     private static ServiceCollection Services<TContext>(
         bool snapshot = true,
-        bool runtimeSource = true
+        bool runtimeSource = true,
+        bool relaxation = false
     )
         where TContext : DbContext
     {
@@ -413,12 +495,13 @@ public sealed class AccessStoreRegistrationTests
         {
             services.AddSingleton(
                 AccessPolicySnapshot.Create(
-                    [],
+                    relaxation ? [Zone("office", "203.0.113.0/24")] : [],
                     [],
                     [],
                     null,
                     Options(),
-                    runtimeSource ? Now : null
+                    runtimeSource ? Now : null,
+                    relaxation ? ["office"] : default
                 )
             );
         }
@@ -470,6 +553,52 @@ public sealed class AccessStoreRegistrationTests
             modelBuilder.ApplyConfiguration(new NetworkZoneConfiguration());
             modelBuilder.ApplyConfiguration(new AccessRuleConfiguration());
             modelBuilder.ApplyConfiguration(
+                new AuthenticationAccountConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new RememberedFactorConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditAccessConfiguration()
+            );
+        }
+    }
+
+    private sealed class NoRememberedContext(
+        DbContextOptions<NoRememberedContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(new NetworkZoneConfiguration());
+            modelBuilder.ApplyConfiguration(new AccessRuleConfiguration());
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAccountConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditAccessConfiguration()
+            );
+        }
+    }
+
+    private sealed class NoAccountsContext(
+        DbContextOptions<NoAccountsContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(new NetworkZoneConfiguration());
+            modelBuilder.ApplyConfiguration(new AccessRuleConfiguration());
+            modelBuilder.ApplyConfiguration(
+                new RememberedFactorConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
                 new AuthenticationAuditConfiguration()
             );
             modelBuilder.ApplyConfiguration(
@@ -486,6 +615,12 @@ public sealed class AccessStoreRegistrationTests
         {
             modelBuilder.ApplyConfiguration(new NetworkZoneConfiguration());
             modelBuilder.ApplyConfiguration(new AccessRuleConfiguration());
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAccountConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new RememberedFactorConfiguration()
+            );
             modelBuilder.ApplyConfiguration(
                 new AuthenticationAuditConfiguration()
             );
@@ -535,6 +670,12 @@ public sealed class AccessStoreRegistrationTests
         {
             modelBuilder.ApplyConfiguration(new NetworkZoneConfiguration());
             modelBuilder.ApplyConfiguration(new AccessRuleConfiguration());
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAccountConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new RememberedFactorConfiguration()
+            );
             modelBuilder.ApplyConfiguration(
                 new AuthenticationAuditConfiguration()
             );

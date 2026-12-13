@@ -24,7 +24,7 @@ namespace Tasselli.Integrations.Tests;
 // Subject erasure, identity stage and orchestration (design 12, tests 1
 // to 12 and 20 to 27). Subjects A and B share an authority; A also acted
 // as staff on B's account. Synthetic data only.
-public sealed class SubjectErasureTests
+public sealed partial class SubjectErasureTests
 {
     [Fact]
     public Task ErasingASubjectRemovesItsIdentityRowsAndKeepsEverythingElse() =>
@@ -797,6 +797,7 @@ public sealed class SubjectErasureTests
             .AddSingleton<IActionConfirmationStore>(
                 new OtherConfirmationStore()
             )
+            .AddSingleton<IRememberedFactorStore>(new OtherRememberedStore())
             .AddSingleton<IAccessPolicyStore>(new OtherAccessPolicyStore())
             .BuildServiceProvider();
 
@@ -812,6 +813,7 @@ public sealed class SubjectErasureTests
                 "authentication_oidc_login_intents",
                 "authentication_external_login_intents",
                 "authentication_action_confirmations",
+                "authentication_remembered_factors",
                 "authentication_network_zones",
             }
         )
@@ -1936,6 +1938,10 @@ public sealed class SubjectErasureTests
             Deleted("authentication_action_confirmations")
         );
         Assert.Equal(
+            seed.RememberedFactors,
+            Deleted("authentication_remembered_factors")
+        );
+        Assert.Equal(
             seed.AccessContext,
             Deleted("authentication_access_context")
         );
@@ -2197,6 +2203,55 @@ public sealed class SubjectErasureTests
             string blockId,
             AccessChangeContext change,
             CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+    }
+
+    private sealed class OtherRememberedStore : IRememberedFactorStore
+    {
+        public Task<RememberedFactorGrant> IssueAsync(
+            RememberedFactorIssue issue,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<RememberedFactorGrant?> FindAsync(
+            string secretHash,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<RememberedFactorGrant?> FindByIdAsync(
+            Guid id,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<bool> RecordUsedAsync(
+            RememberedFactorGrant grant,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task RecordRejectedAsync(
+            RememberedFactorGrant grant,
+            RememberedFactorRejection reason,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<bool> RevokeAsync(
+            RememberedFactorGrant grant,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<int> RevokeAllAsync(
+            AuthenticationSubject subject,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<int> PurgeAsync(
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
         ) => throw new NotSupportedException();
     }
 

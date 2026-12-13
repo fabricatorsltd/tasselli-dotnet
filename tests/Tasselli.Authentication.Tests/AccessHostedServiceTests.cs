@@ -143,6 +143,22 @@ public sealed class AccessHostedServiceTests
     }
 
     // The service once its first round is over.
+    [Fact]
+    public async Task TheServicePassesTheRegisteredPurgeOfRememberedFactorsToTheWork()
+    {
+        var store = new FakeHostedStore();
+        var purge = new FakeRememberedPurge();
+        await using ServiceProvider provider = Bare(store, services =>
+            services.AddSingleton<IRememberedFactorPurge>(purge)
+        );
+        IHostedService hosted = Hosted(provider);
+
+        await hosted.StartAsync(default);
+
+        Assert.True(await UntilAsync(() => purge.PurgedAt.Count == 1));
+        await hosted.StopAsync(default);
+    }
+
     private static async Task StartBlockedAsync(
         AccessGateHost host,
         FakeHostedStore store
@@ -160,7 +176,10 @@ public sealed class AccessHostedServiceTests
         await Task.Delay(100);
     }
 
-    private static ServiceProvider Bare(FakeHostedStore? store)
+    private static ServiceProvider Bare(
+        FakeHostedStore? store,
+        Action<IServiceCollection>? configure = null
+    )
     {
         var services = new ServiceCollection();
         services.AddSingleton<TimeProvider>(
@@ -179,6 +198,7 @@ public sealed class AccessHostedServiceTests
         {
             services.AddSingleton<IAccessHostedStore>(store);
         }
+        configure?.Invoke(services);
         return services.BuildServiceProvider();
     }
 

@@ -159,7 +159,8 @@ public sealed record AccessAuditContent(
 /// event's content hash through Digest. Values are codes, ids, counts and
 /// UTC ticks; client data (addresses and their partitions) never enters it.
 /// Kind is one of evaluated, refused-hour, zone-changed, rule-changed,
-/// block-added, block-removed and standing-snapshot. Change is the
+/// block-added, block-removed, standing-snapshot, remembered-issued,
+/// remembered-used, remembered-rejected and remembered-revoked. Change is the
 /// canonical (RFC 8785) JSON of a change event: old and new values, author,
 /// previous hash. The positional fields are fixed, because the digest of every
 /// sealed row depends on them: a field added later is an init-only property,

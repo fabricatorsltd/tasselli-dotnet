@@ -12,6 +12,22 @@ namespace Tasselli.Integrations.Tests;
 // check of the mapping.
 public sealed class AccessPolicyAuditStoreTests
 {
+    private static readonly string[] RememberedKinds =
+    [
+        "remembered-issued",
+        "remembered-used",
+        "remembered-rejected",
+        "remembered-revoked",
+    ];
+
+    private static readonly string[] RememberedCodes =
+    [
+        "Authentication.RememberedFactorIssued",
+        "Authentication.RememberedFactorUsed",
+        "Authentication.RememberedFactorRejected",
+        "Authentication.RememberedFactorRevoked",
+    ];
+
     [Fact]
     public async Task AnAccessEventWritesItsAuditAndDetailRows()
     {
@@ -117,7 +133,7 @@ public sealed class AccessPolicyAuditStoreTests
                     null,
                     Evaluated() with
                     {
-                        Kind = "remembered-used",
+                        Kind = "remembered-expired",
                     }
                 )
             );
@@ -138,6 +154,17 @@ public sealed class AccessPolicyAuditStoreTests
             StringComparison.Ordinal
         );
         Assert.Empty(mapped.ChangeTracker.Entries());
+    }
+
+    [Fact]
+    public void EveryRememberedFactorKindHasItsOwnEventCode()
+    {
+        Assert.Equal(
+            RememberedCodes,
+            RememberedKinds.Select(
+                EfStrongAuthenticationStore<AccessDetailContext>.AccessEventCode
+            )
+        );
     }
 
     [Fact]

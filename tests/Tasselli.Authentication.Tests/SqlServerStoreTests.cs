@@ -272,6 +272,71 @@ public sealed class SqlServerStoreTests
     }
 
     [Fact]
+    public void SqlServerMigrationCreatesTheRememberedFactorTable()
+    {
+        using var context = new RememberedFactorContext(
+            new DbContextOptionsBuilder<RememberedFactorContext>()
+                .UseSqlServer(
+                    "Server=sqlserver.invalid;Database=tasselli;Encrypt=True"
+                )
+                .Options
+        );
+        IModel model = context.GetService<IDesignTimeModel>().Model;
+        string sql = string.Join(
+            "\n",
+            context
+                .GetService<IMigrationsSqlGenerator>()
+                .Generate(
+                    context
+                        .GetService<IMigrationsModelDiffer>()
+                        .GetDifferences(null, model.GetRelationalModel()),
+                    model
+                )
+                .Select(command => command.CommandText)
+        );
+
+        foreach (
+            string expected in new[]
+            {
+                "CREATE TABLE [security].[authentication_remembered_factors]",
+                "[Id] uniqueidentifier NOT NULL",
+                "[Authority] nvarchar(128) NOT NULL",
+                "[UserId] uniqueidentifier NOT NULL",
+                "[AccountKey] nvarchar(64) NOT NULL",
+                "[SecretHash] nvarchar(64) NOT NULL",
+                "[ZoneId] nvarchar(64) NOT NULL",
+                "[ZoneFingerprint] nvarchar(64) NOT NULL",
+                "[Method] int NOT NULL",
+                "[FactorVerifiedUtcTicks] bigint NOT NULL",
+                "[ExpiresUtcTicks] bigint NOT NULL",
+                "[SecurityVersion] bigint NOT NULL",
+                "[CredentialVersion] bigint NOT NULL",
+                "[RevokedUtcTicks] bigint NULL",
+                "[CreatedUtcTicks] bigint NOT NULL",
+                "CONSTRAINT [PK_authentication_remembered_factors] PRIMARY KEY ([Id])",
+                "CREATE UNIQUE INDEX [IX_authentication_remembered_factors_SecretHash] ON [security].[authentication_remembered_factors] ([SecretHash]);",
+                "CREATE INDEX [IX_authentication_remembered_factors_AccountKey_ExpiresUtcTicks] ON [security].[authentication_remembered_factors] ([AccountKey], [ExpiresUtcTicks]);",
+                "CREATE INDEX [IX_authentication_remembered_factors_ExpiresUtcTicks] ON [security].[authentication_remembered_factors] ([ExpiresUtcTicks]);",
+                "CREATE INDEX [IX_authentication_remembered_factors_RevokedUtcTicks] ON [security].[authentication_remembered_factors] ([RevokedUtcTicks]);",
+            }
+        )
+        {
+            Assert.Contains(expected, sql, StringComparison.Ordinal);
+        }
+        // A unique index on a column that is never null gets no filter, and
+        // the table references no other.
+        Assert.DoesNotContain("WHERE", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("FOREIGN KEY", sql, StringComparison.Ordinal);
+        Assert.Equal(
+            ValueGenerated.Never,
+            model
+                .FindEntityType(typeof(RememberedFactorRecord))!
+                .FindProperty(nameof(RememberedFactorRecord.Id))!
+                .ValueGenerated
+        );
+    }
+
+    [Fact]
     public async Task SqlServerStoreOperationsUsePlainParameters()
     {
         var recorder = new SuppressedCommands();
@@ -533,6 +598,16 @@ public sealed class SqlServerStoreTests
                 new AccessRuleConfiguration("security")
             );
         }
+    }
+
+    private sealed class RememberedFactorContext(
+        DbContextOptions<RememberedFactorContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+            modelBuilder.ApplyConfiguration(
+                new RememberedFactorConfiguration("security")
+            );
     }
 
     private sealed class AccessAuditContext(

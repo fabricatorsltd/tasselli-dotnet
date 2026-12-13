@@ -32,6 +32,10 @@ internal sealed class AccessStoreContext(
     {
         modelBuilder.ApplyConfiguration(new NetworkZoneConfiguration());
         modelBuilder.ApplyConfiguration(new AccessRuleConfiguration());
+        modelBuilder.ApplyConfiguration(
+            new AuthenticationAccountConfiguration()
+        );
+        modelBuilder.ApplyConfiguration(new RememberedFactorConfiguration());
         modelBuilder.ApplyConfiguration(new AuthenticationAuditConfiguration());
         modelBuilder.ApplyConfiguration(
             new AuthenticationAuditAccessConfiguration()

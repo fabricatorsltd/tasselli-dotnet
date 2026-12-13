@@ -792,7 +792,7 @@ public sealed class RememberedFactorOptionsTests
             CancellationToken cancellationToken = default
         ) => throw new NotSupportedException();
 
-        public Task RecordUsedAsync(
+        public Task<bool> RecordUsedAsync(
             RememberedFactorGrant grant,
             DateTimeOffset now,
             CancellationToken cancellationToken = default

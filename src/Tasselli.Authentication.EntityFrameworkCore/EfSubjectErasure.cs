@@ -212,6 +212,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     map.ActionConfirmations,
                     counts.ActionConfirmations
                 ),
+                Report(
+                    "authentication_remembered_factors",
+                    map.RememberedFactors,
+                    counts.RememberedFactors
+                ),
                 Report("authentication_network_zones", map.NetworkZones, 0) with
                 {
                     Redacted = counts.BlockAuthors,
@@ -524,6 +529,15 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 .Where(row => row.AccountKey == key)
                 .ExecuteDeleteAsync(cancellationToken);
         }
+        if (map.RememberedFactors && !scope.Probe)
+        {
+            // The audit rows of the grants are kept: they hold codes and
+            // zone ids only, and are part of the chain hash.
+            counts.RememberedFactors = await context
+                .Set<RememberedFactorRecord>()
+                .Where(row => row.AccountKey == key)
+                .ExecuteDeleteAsync(cancellationToken);
+        }
         if (map.NetworkZones && !scope.Probe)
         {
             // A runtime block stays, as the audit events of its changes do;
@@ -793,6 +807,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         public int Intents { get; set; }
         public int Limits { get; set; }
         public int ActionConfirmations { get; set; }
+        public int RememberedFactors { get; set; }
         public int BlockAuthors { get; set; }
         public int AccessContext { get; set; }
         public int Accounts { get; set; }
@@ -822,6 +837,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         public bool Limits { get; } = Maps(context, typeof(ActionLimitRecord));
         public bool ActionConfirmations { get; } =
             Maps(context, typeof(ActionConfirmationRecord));
+        public bool RememberedFactors { get; } =
+            Maps(context, typeof(RememberedFactorRecord));
         public bool NetworkZones { get; } =
             Maps(context, typeof(NetworkZoneRecord));
         public bool AccessContext { get; } =
@@ -1151,6 +1168,18 @@ internal sealed class EfIdentityErasure<TContext>(
                     services.GetService<IActionConfirmationStore>();
                 registered = confirmations is not null;
                 own = confirmations is EfActionConfirmationStore<TContext>;
+                break;
+            case "authentication_remembered_factors":
+                IRememberedFactorStore? remembered =
+                    services.GetService<IRememberedFactorStore>();
+                own = remembered is EfRememberedFactorStore<TContext>;
+                // A host without RememberedFactor need not map the table: the
+                // store of this context that finds none has nothing to erase.
+                registered =
+                    remembered is not null
+                    && !(
+                        own && report.Outcome == SubjectErasureOutcome.Skipped
+                    );
                 break;
             case "authentication_network_zones":
                 IAccessPolicyStore? policy =

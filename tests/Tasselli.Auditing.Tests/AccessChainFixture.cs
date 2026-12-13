@@ -156,8 +156,10 @@ internal sealed class AccessChainFixture<TContext>
 {
     private readonly bool _postgres;
     private readonly Func<DbContextOptions<TContext>, TContext> _create;
-    private readonly DbContextOptions<TContext> _options;
     private SessionClient? _client;
+
+    /// <summary>The options of the fixture's database, for a test that adds an interceptor of its own.</summary>
+    public DbContextOptions<TContext> Options { get; }
 
     public string Path { get; } =
         System.IO.Path.Combine(
@@ -204,7 +206,7 @@ internal sealed class AccessChainFixture<TContext>
                 "Data Source=" + Path + ";Pooling=False;Default Timeout=30"
             );
         }
-        _options = options.AddInterceptors(Failure, Race).Options;
+        Options = options.AddInterceptors(Failure, Race).Options;
         AccessOptions = new()
         {
             CaptureIpAddress = true,
@@ -280,7 +282,7 @@ internal sealed class AccessChainFixture<TContext>
         Source = new(this);
     }
 
-    public TContext CreateDbContext() => _create(_options);
+    public TContext CreateDbContext() => _create(Options);
 
     public async Task InitializeAsync()
     {

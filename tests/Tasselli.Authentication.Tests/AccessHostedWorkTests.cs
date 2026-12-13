@@ -376,6 +376,43 @@ public sealed class AccessHostedWorkTests
     }
 
     [Fact]
+    public async Task RememberedFactorsArePurgedWithTheMaintenance()
+    {
+        using Rig rig = new(MidHour);
+
+        await rig.StartAsync();
+        rig.Clock.Now = MidHour.AddMinutes(9);
+        await rig.Work.TickAsync(default);
+        Assert.Equal([MidHour], rig.Remembered.PurgedAt);
+        rig.Clock.Now = MidHour.AddMinutes(10);
+        await rig.Work.TickAsync(default);
+
+        Assert.Equal(
+            [MidHour, MidHour.AddMinutes(10)],
+            rig.Remembered.PurgedAt
+        );
+        Assert.Empty(rig.Errors);
+    }
+
+    [Fact]
+    public async Task APurgeOfRememberedFactorsThatFailsIsCountedAndTheRestRuns()
+    {
+        using var metrics = new AccessMetrics();
+        using Rig rig = new(MidHour);
+        rig.Remembered.Fail = true;
+
+        await rig.StartAsync();
+
+        Assert.Equal(["purge_remembered"], rig.Errors);
+        Assert.Equal(1, rig.Store.Purges);
+        Assert.Equal(1, rig.Store.Prunes);
+        Assert.Contains(
+            ("tasselli.access.audit.errors", "operation=purge_remembered"),
+            metrics.Seen
+        );
+    }
+
+    [Fact]
     public async Task StartWritesOnlyTheStandingSnapshotAndTheFirstTickDoesTheRest()
     {
         using Rig rig = new(MidHour);
@@ -628,6 +665,8 @@ public sealed class AccessHostedWorkTests
 
         public FakeHostedStore Store { get; } = new();
 
+        public FakeRememberedPurge Remembered { get; } = new();
+
         public RecordingSignalWriter Signals { get; } = new();
 
         public AccessRefusals Refusals { get; }
@@ -652,7 +691,9 @@ public sealed class AccessHostedWorkTests
                 () => Signals,
                 Clock,
                 (operation, _) => Errors.Add(operation),
-                faults => Reported.AddRange(faults)
+                faults => Reported.AddRange(faults),
+                null,
+                Remembered
             );
         }
 
@@ -664,6 +705,24 @@ public sealed class AccessHostedWorkTests
         }
 
         public void Dispose() => Work.Dispose();
+    }
+}
+
+internal sealed class FakeRememberedPurge : IRememberedFactorPurge
+{
+    public bool Fail { get; set; }
+
+    public List<DateTimeOffset> PurgedAt { get; } = [];
+
+    public Task<int> PurgeAsync(
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        PurgedAt.Add(now);
+        return Fail
+            ? throw new InvalidOperationException("The purge failed.")
+            : Task.FromResult(0);
     }
 }
 

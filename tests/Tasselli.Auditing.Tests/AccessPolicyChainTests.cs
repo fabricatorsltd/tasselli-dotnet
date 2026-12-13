@@ -310,7 +310,7 @@ public sealed partial class AccessChainTests
                 null,
                 Evaluated() with
                 {
-                    Kind = "remembered-used",
+                    Kind = "remembered-expired",
                 }
             )
         );

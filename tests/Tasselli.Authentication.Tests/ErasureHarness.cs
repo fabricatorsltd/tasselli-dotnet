@@ -46,6 +46,8 @@ internal sealed record ErasureSeed(
 {
     public int ActionConfirmations { get; init; }
 
+    public int RememberedFactors { get; init; }
+
     // The runtime blocks the erased subject wrote, under its account key and
     // under an actor key the request names.
     public int BlockAuthors { get; init; }
@@ -92,6 +94,7 @@ internal sealed class ErasureContext(DbContextOptions<ErasureContext> options)
             new AuthenticationAuditActionConfiguration()
         );
         modelBuilder.ApplyConfiguration(new NetworkZoneConfiguration());
+        modelBuilder.ApplyConfiguration(new RememberedFactorConfiguration());
     }
 }
 
@@ -293,6 +296,17 @@ internal sealed class ErasureHarness : IAsyncDisposable
             {
                 context.Add(Confirmation(key, now, later));
             }
+            foreach (
+                (AuthenticationSubject subject, string key) in new[]
+                {
+                    (A, KeyA),
+                    (A, KeyA),
+                    (B, KeyB),
+                }
+            )
+            {
+                context.Add(Remembered(subject, key, now, later));
+            }
             // Runtime blocks: two written by A, one by A's staff actor key,
             // one by B and one with no author; and a tenant zone.
             foreach (
@@ -383,6 +397,7 @@ internal sealed class ErasureHarness : IAsyncDisposable
         )
         {
             ActionConfirmations = 2,
+            RememberedFactors = 2,
             BlockAuthors = 3,
         };
     }
@@ -443,6 +458,29 @@ internal sealed class ErasureHarness : IAsyncDisposable
             StateDigest = new string('2', 64),
             CreatedUtcTicks = now,
             ChallengeExpiresUtcTicks = later,
+        };
+
+    public static RememberedFactorRecord Remembered(
+        AuthenticationSubject subject,
+        string key,
+        long now,
+        long later
+    ) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            Authority = subject.Authority,
+            UserId = subject.UserId,
+            AccountKey = key,
+            SecretHash = AuthenticationRules.Hash(Guid.NewGuid().ToString()),
+            ZoneId = "office",
+            ZoneFingerprint = new string('f', 64),
+            Method = (int)StrongAuthenticationMethods.Totp,
+            FactorVerifiedUtcTicks = now,
+            ExpiresUtcTicks = later,
+            SecurityVersion = 1,
+            CredentialVersion = 1,
+            CreatedUtcTicks = now,
         };
 
     public async Task<int> ActionDetailRowsAsync(string key)
@@ -521,6 +559,11 @@ internal sealed class ErasureHarness : IAsyncDisposable
         Assert.False(
             await context
                 .Set<ActionConfirmationRecord>()
+                .AnyAsync(row => row.AccountKey == KeyA)
+        );
+        Assert.False(
+            await context
+                .Set<RememberedFactorRecord>()
                 .AnyAsync(row => row.AccountKey == KeyA)
         );
         // The blocks stay; only the author keys of the subject are gone.
@@ -610,6 +653,12 @@ internal sealed class ErasureHarness : IAsyncDisposable
                 .OrderBy(row => row.Id)
                 .ToListAsync(),
             await context
+                .Set<RememberedFactorRecord>()
+                .AsNoTracking()
+                .Where(row => row.AccountKey == KeyB)
+                .OrderBy(row => row.Id)
+                .ToListAsync(),
+            await context
                 .Set<NetworkZoneRecord>()
                 .AsNoTracking()
                 .Where(row =>
@@ -653,6 +702,7 @@ internal sealed class ErasureHarness : IAsyncDisposable
                 row.AuditId
             ),
             await All<ActionConfirmationRecord>(context, row => row.Id),
+            await All<RememberedFactorRecord>(context, row => row.Id),
             await All<NetworkZoneRecord>(context, row => row.ZoneId),
         ];
         if (withAudit)

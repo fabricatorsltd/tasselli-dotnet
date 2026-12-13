@@ -9,7 +9,8 @@ namespace Tasselli.Authentication.AspNetCore;
 
 // Drives the access hosted work on a one-minute tick: the hourly refusal
 // rows, the standing block snapshot, the purge of long-expired runtime
-// blocks and the pruning of expired side rows (see AccessHostedWork).
+// blocks, the pruning of expired side rows and the purge of remembered
+// factors (see AccessHostedWork).
 // StartAsync writes only the standing snapshot; the first tick, which runs
 // at once on the timer, does the rest, so a slow store does not hold the
 // host start. A startup token that is cancelled can still end StartAsync
@@ -64,7 +65,8 @@ internal sealed class AccessHostedService(IServiceProvider services)
                         error.GetType().Name
                     ),
             logger is null ? null : faults => ReportFaults(logger, faults),
-            services.GetService<AccessAddressWatch>()
+            services.GetService<AccessAddressWatch>(),
+            services.GetService<IRememberedFactorPurge>()
         );
         await _work.StartAsync(cancellationToken);
         _timer = time.CreateTimer(

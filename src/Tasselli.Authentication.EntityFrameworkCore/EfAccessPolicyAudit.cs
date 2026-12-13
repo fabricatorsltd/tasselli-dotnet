@@ -21,6 +21,14 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         "Authentication.SourceBlockRemoved";
     internal const string StandingBlocksSnapshot =
         "Authentication.StandingBlocksSnapshot";
+    internal const string RememberedFactorIssued =
+        "Authentication.RememberedFactorIssued";
+    internal const string RememberedFactorUsed =
+        "Authentication.RememberedFactorUsed";
+    internal const string RememberedFactorRejected =
+        "Authentication.RememberedFactorRejected";
+    internal const string RememberedFactorRevoked =
+        "Authentication.RememberedFactorRevoked";
 
     /// <inheritdoc />
     public async Task RecordAccessEvaluatedAsync(
@@ -232,6 +240,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             AccessAuditKinds.BlockAdded => SourceBlockAdded,
             AccessAuditKinds.BlockRemoved => SourceBlockRemoved,
             AccessAuditKinds.StandingSnapshot => StandingBlocksSnapshot,
+            AccessAuditKinds.RememberedIssued => RememberedFactorIssued,
+            AccessAuditKinds.RememberedUsed => RememberedFactorUsed,
+            AccessAuditKinds.RememberedRejected => RememberedFactorRejected,
+            AccessAuditKinds.RememberedRevoked => RememberedFactorRevoked,
             _ => throw new ArgumentOutOfRangeException(
                 nameof(kind),
                 "Unknown access audit kind."
@@ -282,7 +294,8 @@ internal static class AccessAuditMapping
     }
 }
 
-// The event kinds of authentication_audit_access (RFC 0002, 0.34.0).
+// The event kinds of authentication_audit_access (RFC 0002, 0.34.0). The
+// remembered factor kinds carry the zone id and, for a rejection, the reason.
 internal static class AccessAuditKinds
 {
     internal const string Evaluated = "evaluated";
@@ -292,4 +305,8 @@ internal static class AccessAuditKinds
     internal const string BlockAdded = "block-added";
     internal const string BlockRemoved = "block-removed";
     internal const string StandingSnapshot = "standing-snapshot";
+    internal const string RememberedIssued = "remembered-issued";
+    internal const string RememberedUsed = "remembered-used";
+    internal const string RememberedRejected = "remembered-rejected";
+    internal const string RememberedRevoked = "remembered-revoked";
 }

@@ -30,8 +30,14 @@ public static class AccessStoreRegistration
     /// AuthenticationAuditAccessConfiguration too. When the access context
     /// captures IP addresses, TContext also maps
     /// AuthenticationAuditAccessSourceConfiguration, which keeps the source
-    /// partitions of the hourly refusal rows. An ISecuritySignalWriter is used
-    /// for the zone widening signal when registered.
+    /// partitions of the hourly refusal rows. With RememberedFactor configured,
+    /// TContext also maps RememberedFactorConfiguration and
+    /// AuthenticationAccountConfiguration for the IRememberedFactorStore this
+    /// call registers as a singleton; the access hosted work purges its rows 30
+    /// days after they expire or are revoked, and a subject erasure deletes
+    /// them. Without RememberedFactor neither table is needed. An
+    /// ISecuritySignalWriter is used for the zone widening signal when
+    /// registered.
     /// </summary>
     public static IServiceCollection AddTasselliAccessStore<TContext>(
         this IServiceCollection services
@@ -44,6 +50,10 @@ public static class AccessStoreRegistration
             .Validate<IDbContextFactory<TContext>>(
                 (_, factory) => AccessTablesMapped(factory),
                 "Apply NetworkZoneConfiguration, AccessRuleConfiguration, AuthenticationAuditConfiguration and AuthenticationAuditAccessConfiguration to the context."
+            )
+            .Validate<IServiceProvider>(
+                (_, provider) => RememberedFactorsMapped<TContext>(provider),
+                "With RememberedFactor configured, apply RememberedFactorConfiguration and AuthenticationAccountConfiguration to the context."
             )
             .Validate<IServiceProvider>(
                 (_, provider) =>
@@ -98,7 +108,53 @@ public static class AccessStoreRegistration
         services.TryAddSingleton<IAccessTenantSnapshots>(provider =>
             provider.GetRequiredService<EfAccessTenantSnapshots<TContext>>()
         );
+        // The remembered factors of RFC 0002 use the same factory and audit
+        // arguments; the hosted work purges through the internal port.
+        services.TryAddSingleton(
+            provider => new EfRememberedFactorStore<TContext>(
+                provider.GetRequiredService<IDbContextFactory<TContext>>(),
+                provider.GetRequiredService<IAuthenticationStateProtector>(),
+                provider.GetService<IAccessContextAccessor>(),
+                provider.GetService<IOptions<AccessContextOptions>>(),
+                provider.GetServices<IAccessContextObserver>(),
+                provider.GetService<TimeProvider>() ?? TimeProvider.System,
+                provider.GetService<IAuditPartitionResolver>(),
+                provider.GetService<IOptions<AccessChainOptions>>()
+            )
+        );
+        services.TryAddSingleton<IRememberedFactorStore>(provider =>
+            provider.GetRequiredService<EfRememberedFactorStore<TContext>>()
+        );
+        services.TryAddSingleton<IRememberedFactorPurge>(provider =>
+            provider.GetRequiredService<EfRememberedFactorStore<TContext>>()
+        );
         return services;
+    }
+
+    // Reads the model only; no connection is opened. The remembered factor
+    // store claims the account row when it issues, so both tables are needed
+    // only when RememberedFactor is configured, which is when the snapshot
+    // lists relaxation zones (the option needs at least one).
+    private static bool RememberedFactorsMapped<TContext>(
+        IServiceProvider provider
+    )
+        where TContext : DbContext
+    {
+        if (
+            provider.GetService<AccessPolicySnapshot>()
+            is not { RelaxationZones.IsDefaultOrEmpty: false }
+        )
+        {
+            return true;
+        }
+        using TContext context = provider
+            .GetRequiredService<IDbContextFactory<TContext>>()
+            .CreateDbContext();
+        return new[]
+        {
+            typeof(RememberedFactorRecord),
+            typeof(AuthenticationAccountRecord),
+        }.All(type => context.Model.FindEntityType(type) is not null);
     }
 
     // Reads the model only; no connection is opened.

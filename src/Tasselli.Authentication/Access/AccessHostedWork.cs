@@ -65,8 +65,9 @@ internal interface IAccessHostedStore
 // The work that the access hosted service does on a one-minute tick:
 // hourly refusal rows when an hour closes (and the open hour on stop), the
 // standing block snapshot at start and every 24 hours, the weekly list of
-// permanent blocks, the purge of long-expired runtime blocks and the pruning
-// of expired side rows. A failed write is counted on
+// permanent blocks, the purge of long-expired runtime blocks, the pruning
+// of expired side rows and the purge of remembered factors that expired or
+// were revoked 30 days ago. A failed write is counted on
 // tasselli.access.audit.errors and reported to onError, never thrown; the
 // hourly rows of a failed write are kept for the next tick. A row that fails
 // while another row of the same flush is written fails for itself: after MaximumAttempts
@@ -97,6 +98,7 @@ internal sealed class AccessHostedWork : IDisposable
         ImmutableArray<(string TenantId, string RuleId)>
     >? _onUnreferable;
     private readonly AccessAddressWatch? _watch;
+    private readonly IRememberedFactorPurge? _remembered;
     private readonly SemaphoreSlim _running = new(1, 1);
     private DateTimeOffset _nextStanding = DateTimeOffset.MinValue;
     private DateTimeOffset _nextPermanent = DateTimeOffset.MinValue;
@@ -113,7 +115,8 @@ internal sealed class AccessHostedWork : IDisposable
         Action<
             ImmutableArray<(string TenantId, string RuleId)>
         >? onUnreferable = null,
-        AccessAddressWatch? watch = null
+        AccessAddressWatch? watch = null,
+        IRememberedFactorPurge? remembered = null
     )
     {
         ArgumentNullException.ThrowIfNull(refusals);
@@ -129,6 +132,7 @@ internal sealed class AccessHostedWork : IDisposable
         _onError = onError;
         _onUnreferable = onUnreferable;
         _watch = watch;
+        _remembered = remembered;
     }
 
     public void Dispose() => _running.Dispose();
@@ -329,6 +333,17 @@ internal sealed class AccessHostedWork : IDisposable
         catch (Exception error) when (Reportable(error, cancellationToken))
         {
             Failed("purge", error);
+        }
+        if (_remembered is not null)
+        {
+            try
+            {
+                await _remembered.PurgeAsync(now, cancellationToken);
+            }
+            catch (Exception error) when (Reportable(error, cancellationToken))
+            {
+                Failed("purge_remembered", error);
+            }
         }
         try
         {

@@ -98,14 +98,14 @@ public sealed class AuthenticationAuditAccessRecord
 {
     public Guid AuditId { get; set; }
 
-    /// <summary>evaluated, refused-hour, zone-changed, rule-changed, block-added, block-removed or standing-snapshot.</summary>
+    /// <summary>evaluated, refused-hour, zone-changed, rule-changed, block-added, block-removed, standing-snapshot, remembered-issued, remembered-used, remembered-rejected or remembered-revoked.</summary>
     public string Kind { get; set; } = "";
     public string? Point { get; set; }
     public string? Outcome { get; set; }
     public string? Reason { get; set; }
     public string? RuleId { get; set; }
 
-    /// <summary>The zone reference (a host zone id, t:{tenantId}:{id} or b:{id}): on an evaluated row the zone that decided, or "unknown" when no zone applied, a null address included; on a zone-changed row the zone that changed; null on every other kind.</summary>
+    /// <summary>The zone reference (a host zone id, t:{tenantId}:{id} or b:{id}): on an evaluated row the zone that decided, or "unknown" when no zone applied, a null address included; on a zone-changed row the zone that changed; on a remembered factor row the host zone of the grant (null when a revocation covers every grant of the subject); null on every other kind.</summary>
     public string? ZoneId { get; set; }
     public string? TenantId { get; set; }
     public string? BlockId { get; set; }
