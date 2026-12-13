@@ -11,6 +11,10 @@ using Tasselli.Authentication.Access;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Authentication.EntityFrameworkCore;
 using static Tasselli.Integrations.Tests.AccessPolicyTestSupport;
+using AuditRow = (
+    Tasselli.Authentication.EntityFrameworkCore.AuthenticationAuditRecord Event,
+    Tasselli.Authentication.EntityFrameworkCore.AuthenticationAuditAccessRecord Detail
+);
 
 namespace Tasselli.Integrations.Tests;
 
@@ -150,6 +154,74 @@ public sealed class AccessStoreRegistrationTests
 
     // The runtime block refresh runs with AddTasselliAccess, not here.
     [Fact]
+    public async Task CapturingAddressesNeedsTheSourcesTableOnTheStoreContext()
+    {
+        ServiceCollection services = Services<FullContext>();
+        services.AddTasselliAccessContext(options =>
+            options.CaptureIpAddress = true
+        );
+        await using ServiceProvider provider = services.BuildServiceProvider();
+
+        OptionsValidationException error =
+            Assert.Throws<OptionsValidationException>(() =>
+                Check<FullContext>(provider)
+            );
+
+        Assert.Contains(
+            "AuthenticationAuditAccessSourceConfiguration",
+            error.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task CapturingAddressesWithTheSourcesTableMappedStartsAndTheHostedPortIsTheStore()
+    {
+        ServiceCollection services = Services<SourcesContext>();
+        services.AddTasselliAccessContext(options =>
+            options.CaptureIpAddress = true
+        );
+        await using ServiceProvider provider = services.BuildServiceProvider();
+
+        Check<SourcesContext>(provider);
+
+        Assert.Same(
+            provider.GetRequiredService<EfAccessPolicyStore<SourcesContext>>(),
+            provider.GetRequiredService<IAccessHostedStore>()
+        );
+        Assert.True(
+            provider
+                .GetRequiredService<EfAccessPolicyStore<SourcesContext>>()
+                .CapturesSources
+        );
+    }
+
+    [Fact]
+    public async Task WithoutAddressCaptureTheSourcesTableIsOptional()
+    {
+        ServiceCollection services = Services<FullContext>();
+        services.AddTasselliAccessContext(options =>
+            options.CaptureUserAgent = true
+        );
+        await using ServiceProvider provider = services.BuildServiceProvider();
+
+        Check<FullContext>(provider);
+
+        Assert.False(
+            provider
+                .GetRequiredService<EfAccessPolicyStore<FullContext>>()
+                .CapturesSources
+        );
+        // Nothing to prune either: the table is not there.
+        Assert.Equal(
+            0,
+            await provider
+                .GetRequiredService<EfAccessPolicyStore<FullContext>>()
+                .PruneSourcesAsync(Now, 10, default)
+        );
+    }
+
+    [Fact]
     public async Task TheStoreAloneRegistersNoHostedService()
     {
         await using ServiceProvider provider = Services<FullContext>()
@@ -190,8 +262,13 @@ public sealed class AccessStoreRegistrationTests
         services.AddTasselliAccessStore<AccessStoreContext>();
         await using ServiceProvider provider = services.BuildServiceProvider();
 
-        IHostedService service = Assert.Single(
-            provider.GetServices<IHostedService>()
+        IHostedService[] hosted = [.. provider.GetServices<IHostedService>()];
+        Assert.Equal(2, hosted.Length);
+        IHostedService service = Assert.Single(hosted, candidate =>
+            candidate.GetType().Name == "AccessBlockRefreshService"
+        );
+        IHostedService work = Assert.Single(hosted, candidate =>
+            candidate.GetType().Name == "AccessHostedService"
         );
         AccessPolicySnapshot snapshot =
             provider.GetRequiredService<AccessPolicySnapshot>();
@@ -214,6 +291,31 @@ public sealed class AccessStoreRegistrationTests
                 .Status
         );
         await service.StopAsync(default);
+
+        // The hosted work of the same host, over the real store: the standing
+        // snapshot at start and, at stop, the hour of a refusal counted since.
+        await work.StartAsync(default);
+        provider
+            .GetRequiredService<AccessRefusals>()
+            .Refuse(
+                new AccessDecision(
+                    AccessOutcome.Deny,
+                    null,
+                    "b:scanner",
+                    AccessReason.Block,
+                    null
+                ),
+                null
+            );
+        await work.StopAsync(default);
+        Assert.Single(
+            await f.EventsAsync("Authentication.StandingBlocksSnapshot")
+        );
+        AuditRow row = Assert.Single(
+            await f.EventsAsync("Authentication.AccessEvaluated")
+        );
+        Assert.Equal("refused-hour", row.Detail.Kind);
+        Assert.Equal("scanner", row.Detail.BlockId);
     }
 
     [Fact]
@@ -372,6 +474,26 @@ public sealed class AccessStoreRegistrationTests
             );
             modelBuilder.ApplyConfiguration(
                 new AuthenticationAuditAccessConfiguration()
+            );
+        }
+    }
+
+    private sealed class SourcesContext(
+        DbContextOptions<SourcesContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(new NetworkZoneConfiguration());
+            modelBuilder.ApplyConfiguration(new AccessRuleConfiguration());
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditAccessConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditAccessSourceConfiguration()
             );
         }
     }

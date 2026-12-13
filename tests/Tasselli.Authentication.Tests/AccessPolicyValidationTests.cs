@@ -1250,6 +1250,77 @@ public sealed class AccessPolicyValidationTests
         Assert.Equal(["one-of-two", "wide-v6"], ids);
     }
 
+    [Fact]
+    public void ADanglingReferenceIsANamedZoneThatNoLongerResolves()
+    {
+        AccessRule gone = Rule(
+            "gone",
+            AccessOutcome.Deny,
+            zone: ZoneCondition.InsideZone,
+            zoneId: "gone"
+        );
+        ImmutableArray<NetworkZone> host =
+        [
+            Zone("hq", "203.0.113.0/24", referable: true),
+        ];
+        ImmutableArray<TenantNetworkZone> tenant =
+        [
+            TenantZone("lab", "198.51.100.0/24"),
+        ];
+
+        Assert.True(
+            AccessPolicyValidator.HasDanglingReference(
+                "t1",
+                [gone],
+                tenant,
+                host
+            )
+        );
+        // A list that is missing says nothing.
+        Assert.False(
+            AccessPolicyValidator.HasDanglingReference(
+                "t1",
+                default,
+                tenant,
+                host
+            )
+        );
+        Assert.False(
+            AccessPolicyValidator.HasDanglingReference(
+                "t1",
+                [gone],
+                default,
+                host
+            )
+        );
+        Assert.False(
+            AccessPolicyValidator.HasDanglingReference(
+                "t1",
+                [gone],
+                tenant,
+                default
+            )
+        );
+        // A rule that names no zone is not a dangling reference, whatever
+        // else is wrong with it.
+        Assert.False(
+            AccessPolicyValidator.HasDanglingReference(
+                "t1",
+                [
+                    null!,
+                    Rule("any", AccessOutcome.Deny, zoneId: "gone"),
+                    Rule(
+                        "unnamed",
+                        AccessOutcome.Deny,
+                        zone: ZoneCondition.InsideZone
+                    ),
+                ],
+                tenant,
+                host
+            )
+        );
+    }
+
     private static SourceBlock Block(string id, string network) =>
         new(id, [network], "reason", Now.AddDays(1));
 }

@@ -45,6 +45,18 @@ internal static class AccessTelemetry
             description: "Country decisions without a known country, by result (unknown or unresolved), so a failing resolver is visible."
         );
 
+    private static readonly Counter<long> AuditErrors =
+        Telemetry.CreateCounter<long>(
+            "tasselli.access.audit.errors",
+            description: "Failed access audit operations, by operation (refused_hours, sources, standing_snapshot, references, purge, prune and permanent of the access hosted work)."
+        );
+
+    private static readonly Counter<long> RefusalsDropped =
+        Telemetry.CreateCounter<long>(
+            "tasselli.access.refusals.dropped",
+            description: "Hourly refusal counts that were not kept, by reason (keys, pending, attempts)."
+        );
+
     internal static void Decision(AccessPoint point, AccessDecision decision)
     {
         ArgumentNullException.ThrowIfNull(decision);
@@ -96,6 +108,18 @@ internal static class AccessTelemetry
         );
 
     internal static void ZoneStoreError() => ZoneStoreErrors.Add(1);
+
+    internal static void AuditError(string operation) =>
+        AuditErrors.Add(
+            1,
+            new KeyValuePair<string, object?>("operation", operation)
+        );
+
+    internal static void RefusalDropped(string reason, long count) =>
+        RefusalsDropped.Add(
+            count,
+            new KeyValuePair<string, object?>("reason", reason)
+        );
 
     internal static string OutcomeName(AccessDecision decision) =>
         decision.Outcome switch

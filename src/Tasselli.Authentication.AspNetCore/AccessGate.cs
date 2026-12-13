@@ -148,6 +148,7 @@ public sealed class AccessGateFeature
         )
         {
             AccessTelemetry.Decision(AccessPoint.Refresh, decision);
+            Refuse(decision);
         }
         return result;
     }
@@ -178,6 +179,37 @@ public sealed class AccessGateFeature
         };
     }
 
+    // A refusal without a subject: counted for the hourly audit row of its
+    // block or country and signalled once per hour. Nothing else is kept,
+    // and a failing counter never changes the answer.
+    private void Refuse(AccessDecision decision)
+    {
+        if (decision.Outcome != AccessOutcome.Deny || decision.Unavailable)
+        {
+            return;
+        }
+        try
+        {
+            // The partition is read only when the counts keep it.
+            if (
+                _http.RequestServices.GetService<AccessRefusals>() is
+                { } refusals
+            )
+            {
+                refusals.Refuse(
+                    decision,
+                    refusals.CaptureSources
+                        ? _http.GetClientIpPartition()
+                        : null
+                );
+            }
+        }
+#pragma warning disable CA1031 // Detection never changes the answer of the gate.
+        catch (Exception)
+#pragma warning restore CA1031
+        { }
+    }
+
     private static AccessDecision UnavailableDecision(AccessReason reason) =>
         new(AccessOutcome.Deny, null, null, reason, null)
         {
@@ -202,6 +234,7 @@ public sealed class AccessGateFeature
             )
             {
                 AccessTelemetry.Decision(point, blocked.Decision!);
+                Refuse(blocked.Decision!);
                 return blocked;
             }
             IAccessPolicyEvaluator evaluator =
@@ -211,6 +244,7 @@ public sealed class AccessGateFeature
                 cancellationToken
             );
             AccessTelemetry.Decision(point, decision);
+            Refuse(decision);
             // Only Allow and Deny exist before a session: an outcome that
             // asks for a factor cannot be met here, so it is Unavailable.
             return new PreSessionResult(

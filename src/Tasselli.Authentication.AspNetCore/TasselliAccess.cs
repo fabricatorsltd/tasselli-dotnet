@@ -9,6 +9,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Credentials;
 using Tasselli.Application.Security.Detection;
@@ -29,7 +30,12 @@ public static class TasselliAccess
     /// resolution and the gate, and the hosted service that loads the
     /// runtime blocks of the IAccessPolicyStore into that snapshot at start
     /// and every 30 seconds (the store is resolved from a scope at each read;
-    /// a failed read is logged and the previous list stays). The gate exists whether or not zones, blocks
+    /// a failed read is logged and the previous list stays). A second hosted
+    /// service, which needs the store AddTasselliAccessStore registers, writes
+    /// the hourly refusal rows of blocks and host country denials (and the
+    /// open hour when the host stops), the standing block snapshot at start and
+    /// every 24 hours, and purges runtime blocks 30 days after they expire,
+    /// and raises the block, country and address detection signals. The gate exists whether or not zones, blocks
     /// or countries are configured. It also replaces the CredentialService
     /// registration of AddTasselliCredentials with one that holds the
     /// IAccessCoverage, so personal access tokens are checked at issue; call
@@ -76,14 +82,20 @@ public static class TasselliAccess
         // source is configured from the start: a first load that never
         // succeeds turns the block lookup Unavailable after five minutes.
         services.TryAddSingleton(provider =>
-            AccessWiring.CreateSnapshot(
+        {
+            AccessPolicySnapshot snapshot = AccessWiring.CreateSnapshot(
                 provider
                     .GetRequiredService<IOptions<TasselliAccessOptions>>()
                     .Value,
                 provider,
                 runtimeSource: true
-            )
-        );
+            );
+            AccessWiring.ReportStanding(provider, snapshot.Blocks.Standing);
+            return snapshot;
+        });
+        services.TryAddSingleton(provider => new AccessCountryCache(
+            provider.GetService<TimeProvider>() ?? TimeProvider.System
+        ));
         services.TryAddSingleton(provider => new AccessGateState(
             provider
                 .GetRequiredService<IOptions<TasselliAccessOptions>>()
@@ -103,7 +115,12 @@ public static class TasselliAccess
                 options.AllowTenantZones
                     ? provider.GetRequiredService<IAccessTenantSnapshots>()
                     : null,
-                provider.GetService<ICountryResolver>(),
+                provider.GetService<ICountryResolver>() is { } resolver
+                    ? new CachedCountryResolver(
+                        resolver,
+                        provider.GetRequiredService<AccessCountryCache>()
+                    )
+                    : null,
                 provider.GetService<TimeProvider>()
             );
         });
@@ -142,11 +159,29 @@ public static class TasselliAccess
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IStartupFilter, AccessStartupFilter>()
         );
+        // The detection state of this node: the block and country signals
+        // with the hourly refusal counts, and the address rules.
+        services.TryAddSingleton(provider => new AccessRefusals(
+            provider.GetService<TimeProvider>() ?? TimeProvider.System,
+            () => provider.GetService<ISecuritySignalWriter>()
+        ));
+        services.TryAddSingleton(provider => new AccessAddressWatch(
+            provider.GetService<TimeProvider>() ?? TimeProvider.System,
+            () => provider.GetService<ISecuritySignalWriter>(),
+            AccessNetworkSet.Create(
+                provider
+                    .GetRequiredService<AccessPolicySnapshot>()
+                    .Options.BffPeers
+            )
+        ));
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<
                 IHostedService,
                 AccessBlockRefreshService
             >()
+        );
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IHostedService, AccessHostedService>()
         );
         return services;
     }
@@ -225,10 +260,42 @@ public static class TasselliAccess
     }
 }
 
-internal static class AccessWiring
+internal static partial class AccessWiring
 {
+    // Above this many standing blocks, start warns.
+    internal const int StandingWarningCount = 100_000;
+
     // The section UseBffClientIp(configuration) reads.
     private const string NetworkSection = "Network";
+
+    // The size of the standing block list as built at start: its entry
+    // count and build time, and a warning above StandingWarningCount. A
+    // host without standing blocks logs nothing.
+    internal static void ReportStanding(
+        IServiceProvider services,
+        StandingBlockSet standing
+    )
+    {
+        if (
+            standing.Count == 0
+            || services
+                .GetService<ILoggerFactory>()
+                ?.CreateLogger("Tasselli.Authentication.Access")
+                is not { } logger
+        )
+        {
+            return;
+        }
+        LogStanding(
+            logger,
+            standing.Count,
+            (long)standing.BuildTime.TotalMilliseconds
+        );
+        if (standing.Count > StandingWarningCount)
+        {
+            LogStandingLarge(logger, standing.Count, StandingWarningCount);
+        }
+    }
 
     // The BFF options of the gate: the explicit ones, or the Network section.
     internal static BffClientIpOptions EffectiveBffOptions(
@@ -301,6 +368,26 @@ internal static class AccessWiring
             ? [ForwardedHeadersDefaults.XOriginalForHeaderName]
             : [ForwardedHeadersDefaults.XOriginalForHeaderName, configured];
     }
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        Message = "Built {Count} standing access blocks in {BuildTimeMilliseconds} ms."
+    )]
+    private static partial void LogStanding(
+        ILogger logger,
+        int count,
+        long buildTimeMilliseconds
+    );
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "{Count} standing access blocks are configured, more than {Limit}: each costs start time and memory, so check that the list is the one intended."
+    )]
+    private static partial void LogStandingLarge(
+        ILogger logger,
+        int count,
+        int limit
+    );
 
     private static ImmutableArray<T> Or<T>(ImmutableArray<T> value) =>
         value.IsDefault ? [] : value;
@@ -671,6 +758,25 @@ internal sealed class AccessGateMiddleware(
         {
             AccessTelemetry.UnknownAddress(gate.PeerIsBff);
         }
+        // Under BffAuthenticated only requests that came through a BFF peer
+        // count toward the unknown address rule.
+        try
+        {
+            context
+                .RequestServices.GetService<AccessAddressWatch>()
+                ?.Request(
+                    !gate.Faulted
+                        && (
+                            state.Source != ClientAddressSource.BffAuthenticated
+                            || gate.PeerIsBff
+                        ),
+                    !gate.HasAddress
+                );
+        }
+#pragma warning disable CA1031 // Detection never changes the answer of the gate.
+        catch (Exception)
+#pragma warning restore CA1031
+        { }
         return next(context);
     }
 }

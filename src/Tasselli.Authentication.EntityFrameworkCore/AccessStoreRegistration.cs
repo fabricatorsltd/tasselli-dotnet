@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.Access;
 
@@ -26,7 +27,11 @@ public static class AccessStoreRegistration
     /// AuthenticationAuditAccessConfiguration; with the access chain on
     /// (TContext maps it or AddTasselliAccessChain is registered) TContext
     /// maps the chain tables and every access chain context of this host maps
-    /// AuthenticationAuditAccessConfiguration too.
+    /// AuthenticationAuditAccessConfiguration too. When the access context
+    /// captures IP addresses, TContext also maps
+    /// AuthenticationAuditAccessSourceConfiguration, which keeps the source
+    /// partitions of the hourly refusal rows. An ISecuritySignalWriter is used
+    /// for the zone widening signal when registered.
     /// </summary>
     public static IServiceCollection AddTasselliAccessStore<TContext>(
         this IServiceCollection services
@@ -48,6 +53,10 @@ public static class AccessStoreRegistration
                 "With the access chain on, apply ApplyTasselliAccessChainTables to the access store context and AuthenticationAuditAccessConfiguration to the access chain context."
             )
             .Validate<IServiceProvider>(
+                (_, provider) => SourcesMapped<TContext>(provider),
+                "With the access context capturing IP addresses, apply AuthenticationAuditAccessSourceConfiguration to the access store context."
+            )
+            .Validate<IServiceProvider>(
                 (_, provider) => HasRuntimeSource(provider),
                 "Register AddTasselliAccess, whose AccessPolicySnapshot is created with runtimeSourceSince, so a runtime block list that never loads turns the block lookup unavailable."
             )
@@ -64,9 +73,14 @@ public static class AccessStoreRegistration
             provider.GetService<IOptions<AccessContextOptions>>(),
             provider.GetServices<IAccessContextObserver>(),
             provider.GetService<IAuditPartitionResolver>(),
-            provider.GetService<IOptions<AccessChainOptions>>()
+            provider.GetService<IOptions<AccessChainOptions>>(),
+            provider.GetService<ISecuritySignalWriter>()
         ));
         services.TryAddSingleton<IAccessPolicyStore>(provider =>
+            provider.GetRequiredService<EfAccessPolicyStore<TContext>>()
+        );
+        // The hosted work of AddTasselliAccess reads this internal port.
+        services.TryAddSingleton<IAccessHostedStore>(provider =>
             provider.GetRequiredService<EfAccessPolicyStore<TContext>>()
         );
         services.TryAddSingleton(
@@ -77,7 +91,8 @@ public static class AccessStoreRegistration
                 provider.GetService<TimeProvider>() ?? TimeProvider.System,
                 provider
                     .GetService<ILoggerFactory>()
-                    ?.CreateLogger("Tasselli.Authentication.Access")
+                    ?.CreateLogger("Tasselli.Authentication.Access"),
+                provider.GetService<ISecuritySignalWriter>()
             )
         );
         services.TryAddSingleton<IAccessTenantSnapshots>(provider =>
@@ -100,6 +115,29 @@ public static class AccessStoreRegistration
             typeof(AuthenticationAuditRecord),
             typeof(AuthenticationAuditAccessRecord),
         }.All(type => context.Model.FindEntityType(type) is not null);
+    }
+
+    // The hourly refusal rows keep their source partitions only when the
+    // access context captures addresses; then the side table must be mapped.
+    private static bool SourcesMapped<TContext>(IServiceProvider provider)
+        where TContext : DbContext
+    {
+        if (
+            provider.GetService<IAccessContextAccessor>() is null
+            || provider
+                .GetService<IOptions<AccessContextOptions>>()
+                ?.Value.CaptureIpAddress != true
+        )
+        {
+            return true;
+        }
+        using TContext context = provider
+            .GetRequiredService<IDbContextFactory<TContext>>()
+            .CreateDbContext();
+        return context.Model.FindEntityType(
+            typeof(AuthenticationAuditAccessSourceRecord)
+        )
+            is not null;
     }
 
     // The store always has a runtime block source, so the snapshot must

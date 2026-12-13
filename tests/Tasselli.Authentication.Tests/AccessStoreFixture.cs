@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.Access;
@@ -34,6 +35,9 @@ internal sealed class AccessStoreContext(
         modelBuilder.ApplyConfiguration(new AuthenticationAuditConfiguration());
         modelBuilder.ApplyConfiguration(
             new AuthenticationAuditAccessConfiguration()
+        );
+        modelBuilder.ApplyConfiguration(
+            new AuthenticationAuditAccessSourceConfiguration()
         );
         if (Chain)
         {
@@ -193,7 +197,10 @@ internal sealed class AccessStoreFixture
         AccessPolicySnapshot? host = null,
         IAccessZoneSource? source = null,
         TimeProvider? time = null,
-        IAccessContextAccessor? accessor = null
+        IAccessContextAccessor? accessor = null,
+        ISecuritySignalWriter? signals = null,
+        AccessContextOptions? context = null,
+        IAuthenticationStateProtector? protector = null
     ) =>
         new(
             this,
@@ -205,17 +212,29 @@ internal sealed class AccessStoreFixture
                     ApplicationId = "app",
                 }
             ),
-            Protector,
+            protector ?? Protector,
             resolver
                 ? new FakeResolver(_ => ValueTask.FromResult<string?>("IT"))
                 : null,
             source,
             time ?? Clock,
-            accessor ?? (observer is null ? null : new AccessContextAccessor()),
+            accessor
+                ?? (
+                    observer is null && context is null
+                        ? null
+                        : new AccessContextAccessor()
+                ),
+            context is null
+                ? null
+                : Microsoft.Extensions.Options.Options.Create(context),
+            observer is null ? null : new[] { observer },
             null,
-            observer is null ? null : new[] { observer }
+            null,
+            signals
         );
 
+    // Without a code: every event except the standing block snapshot that the
+    // hosted work writes at start, which no test of a change expects.
     public async Task<List<AuditRow>> EventsAsync(string? code = null)
     {
         await using AccessStoreContext context = CreateDbContext();
@@ -223,7 +242,10 @@ internal sealed class AccessStoreFixture
             from audit in context.Set<AuthenticationAuditRecord>()
             join detail in context.Set<AuthenticationAuditAccessRecord>()
                 on audit.Id equals detail.AuditId
-            where code == null || audit.EventCode == code
+            where
+                code == null
+                    ? audit.EventCode != "Authentication.StandingBlocksSnapshot"
+                    : audit.EventCode == code
             orderby audit.OccurredUtcTicks, audit.Id
             select new { audit, detail }
         )

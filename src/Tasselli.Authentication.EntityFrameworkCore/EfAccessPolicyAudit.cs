@@ -84,8 +84,39 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     // hashed in its canonical (RFC 8785) form; it carries strings, booleans,
     // null, objects and arrays, never numbers. The caller saves; observers
     // run only through NotifyAccessPolicyAsync after the commit.
+    internal Task<Guid> AddAccessAuditAsync(
+        TContext context,
+        string authorityHash,
+        string? accountKey,
+        DateTimeOffset now,
+        Guid? sessionId,
+        string? actorKey,
+        string? selectedContext,
+        bool withClient,
+        AccessPolicyDetails details,
+        IReadOnlyDictionary<string, object?>? change,
+        CancellationToken cancellationToken
+    ) =>
+        AddAccessAuditAsync(
+            context,
+            Guid.NewGuid(),
+            authorityHash,
+            accountKey,
+            now,
+            sessionId,
+            actorKey,
+            selectedContext,
+            withClient,
+            details,
+            change,
+            cancellationToken
+        );
+
+    // The same with the audit row id chosen by the caller, as the hourly
+    // refusal rows do so that a retried write can find its row.
     internal async Task<Guid> AddAccessAuditAsync(
         TContext context,
+        Guid auditId,
         string authorityHash,
         string? accountKey,
         DateTimeOffset now,
@@ -119,7 +150,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         };
         var audit = new AuthenticationAuditRecord
         {
-            Id = Guid.NewGuid(),
+            Id = auditId,
             AuthorityHash = authorityHash,
             AccountKey = accountKey,
             EventCode = eventCode,

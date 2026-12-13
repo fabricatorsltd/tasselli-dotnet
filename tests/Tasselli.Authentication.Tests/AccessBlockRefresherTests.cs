@@ -356,7 +356,8 @@ public sealed class AccessBlockRefresherTests
         );
         await using ServiceProvider provider = RefreshServices(clock, store);
         IHostedService refresh = Assert.Single(
-            provider.GetServices<IHostedService>()
+            provider.GetServices<IHostedService>(),
+            service => service.GetType().Name == "AccessBlockRefreshService"
         );
 
         await refresh.StartAsync(default);
@@ -384,7 +385,8 @@ public sealed class AccessBlockRefresherTests
             options => options.HostZones = [Zone("hq", "198.51.100.0/24")]
         );
         IHostedService refresh = Assert.Single(
-            provider.GetServices<IHostedService>()
+            provider.GetServices<IHostedService>(),
+            service => service.GetType().Name == "AccessBlockRefreshService"
         );
 
         await refresh.StartAsync(default);

@@ -245,7 +245,7 @@ public sealed class AccessPolicyClaimTests
         );
         AccessRuleRecord foreignHash = f.RuleRow(
             ":source-hash",
-            AccessPolicyJson.SourceHash(firstHash)
+            AccessPolicyJson.SourceHash(firstHash, [])
         );
         foreignHash.AuthorityHash = foreign;
         foreignHash.Kind = "source-hash";

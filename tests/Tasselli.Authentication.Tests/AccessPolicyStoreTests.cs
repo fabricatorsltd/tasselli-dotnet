@@ -534,6 +534,62 @@ public sealed class AccessPolicyStoreTests
         Assert.Equal(f.StaffKey, row.AccountKey);
     }
 
+    // An evaluated event checks its authority, keeps the client data of the
+    // request and reaches the observers after its commit.
+    [Fact]
+    public async Task AnEvaluatedEventChecksItsAuthorityKeepsTheClientAndIsObserved()
+    {
+        await using var f = new AccessStoreFixture(false, accessContext: true);
+        await f.InitializeAsync();
+        var observer = new RecordingObserver();
+        var audit = new EfStrongAuthenticationStore<AccessStoreContext>(
+            f,
+            f.Protector,
+            new FixedAccessContext(
+                new SessionLoginInformation("agent", "203.0.113.5")
+            ),
+            null,
+            [observer],
+            f.Clock
+        );
+        var evaluation = new AccessEvaluation(
+            "Login",
+            "Deny",
+            "OutsideZone",
+            "office-only",
+            "unknown",
+            null,
+            null
+        );
+
+        await Code(
+            "Authentication.InvalidInput",
+            audit.RecordAccessEvaluatedAsync(
+                "",
+                Staff,
+                evaluation,
+                Start,
+                default
+            )
+        );
+        Assert.Empty(await f.EventsAsync());
+
+        await audit.RecordAccessEvaluatedAsync(
+            "authority",
+            Staff,
+            evaluation,
+            Start,
+            default
+        );
+
+        Assert.Single(await f.EventsAsync("Authentication.AccessEvaluated"));
+        Assert.Equal(
+            1,
+            await f.CountAsync<AuthenticationAccessContextRecord>()
+        );
+        Assert.Equal(["Authentication.AccessEvaluated"], observer.Codes);
+    }
+
     private static async Task ZonesAsync(bool postgres)
     {
         await using var f = new AccessStoreFixture(postgres);
@@ -1873,7 +1929,7 @@ public sealed class AccessPolicyStoreTests
         AccessPolicyJson.ReadSourceHash(json);
 
     private static string AccessPolicyJson_SourceHashJson(string hash) =>
-        AccessPolicyJson.SourceHash(hash);
+        AccessPolicyJson.SourceHash(hash, []);
 
     private static JsonElement Change(
         Tasselli.Authentication.EntityFrameworkCore.AuthenticationAuditAccessRecord detail

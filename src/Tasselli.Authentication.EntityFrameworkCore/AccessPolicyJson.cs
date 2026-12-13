@@ -143,15 +143,36 @@ internal static class AccessPolicyJson
         };
     }
 
-    internal static string SourceHash(string hash) =>
+    // The source hash row: the snapshot hash and the networks of its allow
+    // zones in compact form, which the next snapshot is compared with.
+    internal static string SourceHash(
+        string hash,
+        ImmutableArray<string> allowNetworks
+    ) =>
         CanonicalJson.Write(
-            new Dictionary<string, object?> { ["hash"] = hash }
+            new Dictionary<string, object?>
+            {
+                ["allow"] = Strings(allowNetworks),
+                ["hash"] = hash,
+            }
         );
 
     internal static string ReadSourceHash(string json)
     {
         using var document = JsonDocument.Parse(json);
         return document.RootElement.GetProperty("hash").GetString()!;
+    }
+
+    // The allow networks of the previous snapshot, or null for a row written
+    // without them.
+    internal static ImmutableArray<string>? ReadSourceNetworks(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return
+            document.RootElement.TryGetProperty("allow", out JsonElement allow)
+            && allow.ValueKind == JsonValueKind.Array
+            ? ReadStrings(allow)
+            : null;
     }
 
     // The hash of a zone source snapshot: SHA-256 of the canonical JSON array

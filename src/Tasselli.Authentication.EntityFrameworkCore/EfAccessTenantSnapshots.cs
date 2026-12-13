@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.Access;
 
@@ -35,7 +36,14 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
     private readonly bool _hasResolver;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
+    private readonly ISecuritySignalWriter? _signals;
     private readonly ConcurrentDictionary<string, Entry> _entries = new(
+        StringComparer.Ordinal
+    );
+
+    // The hour (UTC ticks) of the last tasselli.access.zone.dangling signal of
+    // each tenant, so it fires once per tenant and hour on this node.
+    private readonly ConcurrentDictionary<string, long> _dangling = new(
         StringComparer.Ordinal
     );
 
@@ -44,7 +52,8 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
         AccessPolicySnapshot host,
         ICountryResolver? resolver = null,
         TimeProvider? time = null,
-        ILogger? logger = null
+        ILogger? logger = null,
+        ISecuritySignalWriter? signals = null
     )
     {
         ArgumentNullException.ThrowIfNull(store);
@@ -54,6 +63,7 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
         _hasResolver = resolver is not null;
         _time = time ?? TimeProvider.System;
         _logger = logger ?? NullLogger.Instance;
+        _signals = signals;
     }
 
     public async ValueTask<AccessTenantSnapshot?> GetAsync(
@@ -156,6 +166,7 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
                 "The access policy of tenant {TenantId} is not valid, for example a rule names a zone that no longer resolves; the tenant fails closed.",
                 tenantId
             );
+            SignalDangling(tenantId, policy, now);
             return new Result(null, now);
         }
         return await LoadWithSourceAsync(
@@ -207,6 +218,7 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
                 return new Result(snapshot, now, now);
             }
             failure = "the snapshot is not valid";
+            SignalDangling(tenantId, policy, now);
         }
         AccessTelemetry.ZoneStoreError();
         Result? last = entry.Last;
@@ -257,6 +269,71 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
                 tenantId,
                 error.GetType().Name
             );
+        }
+    }
+
+    // tasselli.access.zone.dangling (High), once per tenant and hour on this
+    // node, only when a rule's zone reference is what fails.
+    private void SignalDangling(
+        string tenantId,
+        AccessTenantPolicy policy,
+        DateTimeOffset now
+    )
+    {
+        if (
+            _signals is null
+            || !AccessPolicyValidator.HasDanglingReference(
+                tenantId,
+                policy.Rules,
+                policy.Zones,
+                _host.HostZones
+            )
+        )
+        {
+            return;
+        }
+        long hour = now.UtcTicks - now.UtcTicks % TimeSpan.TicksPerHour;
+        if (_dangling.TryGetValue(tenantId, out long last) && last == hour)
+        {
+            return;
+        }
+        if (_dangling.Count > PruneAbove)
+        {
+            foreach (KeyValuePair<string, long> pair in _dangling)
+            {
+                if (pair.Value != hour)
+                {
+                    _dangling.TryRemove(pair.Key, out _);
+                }
+            }
+        }
+        _dangling[tenantId] = hour;
+        try
+        {
+            if (
+                !_signals.TryWrite(
+                    new SecuritySignal(
+                        Guid.NewGuid(),
+                        SecurityRules.AccessZoneDangling,
+                        SecuritySeverity.High,
+                        now
+                    )
+                    {
+                        PlacementKey = "t:" + tenantId,
+                        Detail =
+                            "A tenant rule references a zone that no longer resolves.",
+                    }
+                )
+            )
+            {
+                _dangling.TryRemove(tenantId, out _);
+            }
+        }
+#pragma warning disable CA1031 // A broken writer never changes the answer; the writer counts what it refuses.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            _dangling.TryRemove(tenantId, out _);
         }
     }
 

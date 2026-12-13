@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.Extensions.Logging;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Authentication.Access;
 using Tasselli.Authentication.EntityFrameworkCore;
 using static Tasselli.Integrations.Tests.AccessPolicyTestSupport;
@@ -406,6 +408,144 @@ public sealed class AccessTenantSnapshotTests
         await snapshots.GetAsync("last", default);
         Assert.Equal(2, entries.Count);
     }
+
+    [Fact]
+    public async Task ADanglingReferenceUnderASourceRaisesTheSignal()
+    {
+        await using var f = new AccessStoreFixture(false);
+        await f.InitializeAsync();
+        await f.AddRowsAsync(GhostRule(f));
+        var signals = new RecordingSignalWriter();
+        var source = new FakeSource((_, _) => Result([]));
+        EfAccessTenantSnapshots<AccessStoreContext> snapshots = new(
+            f.Store(source: source),
+            f.Host,
+            null,
+            f.Clock,
+            null,
+            signals
+        );
+
+        Assert.Null(await snapshots.GetAsync(Tenant, default));
+
+        SecuritySignal signal = Assert.Single(signals.Signals);
+        Assert.Equal("tasselli.access.zone.dangling", signal.Rule);
+        Assert.Equal("t:tenant-1", signal.PlacementKey);
+        Assert.Equal(
+            "A tenant rule references a zone that no longer resolves.",
+            signal.Detail
+        );
+    }
+
+    // A dangling signal the writer refused or threw on is not remembered,
+    // so the next reload in the same hour tries it again.
+    [Fact]
+    public async Task AnUnwrittenDanglingSignalIsTriedAgainWithinTheHour()
+    {
+        await using var f = new AccessStoreFixture(false);
+        await f.InitializeAsync();
+        await f.AddRowsAsync(GhostRule(f));
+        var refused = new RecordingSignalWriter { Full = true };
+        var throwing = new ThrowOnceSignals();
+        EfAccessTenantSnapshots<AccessStoreContext> a = new(
+            f.Store(),
+            f.Host,
+            null,
+            f.Clock,
+            null,
+            refused
+        );
+        EfAccessTenantSnapshots<AccessStoreContext> b = new(
+            f.Store(),
+            f.Host,
+            null,
+            f.Clock,
+            null,
+            throwing
+        );
+
+        Assert.Null(await a.GetAsync(Tenant, default));
+        Assert.Null(await b.GetAsync(Tenant, default));
+        Assert.Empty(refused.Signals);
+        Assert.Empty(throwing.Signals);
+        refused.Full = false;
+        f.Clock.Now = Start.AddSeconds(31);
+        Assert.Null(await a.GetAsync(Tenant, default));
+        Assert.Null(await b.GetAsync(Tenant, default));
+
+        Assert.Single(refused.Signals);
+        Assert.Single(throwing.Signals);
+    }
+
+    // The tenants signalled in an earlier hour are forgotten only once more
+    // than 1024 are held; the current hour's stay.
+    [Fact]
+    public async Task DanglingTenantsOfEarlierHoursArePrunedAboveTheLimit()
+    {
+        await using var f = new AccessStoreFixture(false);
+        await f.InitializeAsync();
+        await f.AddRowsAsync(GhostRule(f));
+        long hour = Start.UtcTicks;
+        long earlier = hour - TimeSpan.TicksPerHour;
+        async Task<ConcurrentDictionary<string, long>> Signal(
+            int old,
+            bool current
+        )
+        {
+            EfAccessTenantSnapshots<AccessStoreContext> snapshots = new(
+                f.Store(),
+                f.Host,
+                null,
+                f.Clock,
+                null,
+                new RecordingSignalWriter()
+            );
+            ConcurrentDictionary<string, long> dangling = Dangling(snapshots);
+            for (int i = 0; i < old; i++)
+            {
+                dangling["old-" + i] = earlier;
+            }
+            if (current)
+            {
+                dangling["current"] = hour;
+            }
+            Assert.Null(await snapshots.GetAsync(Tenant, default));
+            return dangling;
+        }
+
+        Assert.Equal(2, (await Signal(1, false)).Count);
+        Assert.Equal(1025, (await Signal(1024, false)).Count);
+        Assert.Equal(
+            ["current", Tenant],
+            (await Signal(1025, true)).Keys.Order(StringComparer.Ordinal)
+        );
+    }
+
+    private static AccessRuleRecord GhostRule(AccessStoreFixture f) =>
+        f.RuleRow(
+            "ghost",
+            AccessPolicyJson.Rule(
+                Rule(
+                    "ghost",
+                    AccessOutcome.Deny,
+                    AccessPoint.TenantEntry,
+                    ZoneCondition.InsideZone,
+                    "t:tenant-1:ghost"
+                )
+            )
+        );
+
+    private static ConcurrentDictionary<string, long> Dangling(
+        EfAccessTenantSnapshots<AccessStoreContext> snapshots
+    ) =>
+        (ConcurrentDictionary<string, long>)
+            typeof(EfAccessTenantSnapshots<AccessStoreContext>)
+                .GetField(
+                    "_dangling",
+                    System.Reflection.BindingFlags.Instance
+                        | System.Reflection.BindingFlags.NonPublic
+                )!
+                .GetValue(snapshots)!;
 
     private static async Task CacheAsync(bool postgres)
     {
@@ -850,6 +990,24 @@ public sealed class AccessTenantSnapshotTests
             {
                 Entries.Add((logLevel, formatter(state, exception)));
             }
+        }
+    }
+
+    // Throws on the first signal, then records.
+    private sealed class ThrowOnceSignals : ISecuritySignalWriter
+    {
+        private int _calls;
+
+        public ConcurrentQueue<SecuritySignal> Signals { get; } = new();
+
+        public bool TryWrite(SecuritySignal signal)
+        {
+            if (Interlocked.Increment(ref _calls) == 1)
+            {
+                throw new InvalidOperationException("The writer is broken.");
+            }
+            Signals.Enqueue(signal);
+            return true;
         }
     }
 

@@ -1,9 +1,12 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Runtime.ExceptionServices;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Auditing;
 using Tasselli.Authentication.Access;
@@ -28,7 +31,9 @@ namespace Tasselli.Authentication.EntityFrameworkCore;
 //      in that same transaction.
 // A failed attempt rolls back and the execution strategy retries the whole
 // transaction on a transient failure.
-internal sealed class EfAccessPolicyStore<TContext> : IAccessPolicyStore
+internal sealed class EfAccessPolicyStore<TContext>
+    : IAccessPolicyStore,
+        IAccessHostedStore
     where TContext : DbContext
 {
     internal static readonly TimeSpan SourceBudget = TimeSpan.FromSeconds(1);
@@ -36,6 +41,16 @@ internal sealed class EfAccessPolicyStore<TContext> : IAccessPolicyStore
     private const string Savepoint = "access_claim";
     private const int ClaimAttempts = 3;
     private const int SourceAttempts = 4;
+    private const int ProtectedSourcesLimit = 8192;
+
+    // The room the networks of a source snapshot take in the 16384
+    // characters of its row, next to the hash.
+    private const int SourceNetworkCharacters = 16_000;
+    private const int FaultLimit = 100;
+    private static readonly TimeSpan SourceRetention = TimeSpan.FromDays(30);
+    private static readonly TimeSpan BlockKeptAfterExpiry = TimeSpan.FromDays(
+        30
+    );
 
     private readonly IDbContextFactory<TContext> _factory;
     private readonly AccessPolicySnapshot _host;
@@ -44,6 +59,18 @@ internal sealed class EfAccessPolicyStore<TContext> : IAccessPolicyStore
     private readonly bool _hasResolver;
     private readonly IAccessZoneSource? _source;
     private readonly EfStrongAuthenticationStore<TContext> _audit;
+    private readonly IAuthenticationStateProtector _protector;
+    private readonly ISecuritySignalWriter? _signals;
+    private readonly TimeSpan _sourceRetention;
+    private readonly AccessIpPrecision _ipPrecision;
+
+    // True when the access context captures client addresses, so the hourly
+    // refusal rows get their source partition side rows.
+    public bool CapturesSources { get; }
+
+    // True when the captured addresses are truncated (IPv4 /24, IPv6 /48).
+    public bool TruncatesSources =>
+        CapturesSources && _ipPrecision == AccessIpPrecision.Truncated;
 
     // True when an IAccessZoneSource supplies the tenant zones: the store
     // then holds none, and its zone writes are refused.
@@ -61,7 +88,8 @@ internal sealed class EfAccessPolicyStore<TContext> : IAccessPolicyStore
         IOptions<AccessContextOptions>? accessContextOptions = null,
         IEnumerable<IAccessContextObserver>? accessObservers = null,
         IAuditPartitionResolver? partitionResolver = null,
-        IOptions<AccessChainOptions>? accessChainOptions = null
+        IOptions<AccessChainOptions>? accessChainOptions = null,
+        ISecuritySignalWriter? signals = null
     )
     {
         ArgumentNullException.ThrowIfNull(factory);
@@ -76,6 +104,19 @@ internal sealed class EfAccessPolicyStore<TContext> : IAccessPolicyStore
         _time = time ?? TimeProvider.System;
         _hasResolver = resolver is not null;
         _source = source;
+        _protector = protector;
+        _signals = signals;
+        // The side rows follow the access context: addresses only when it
+        // captures them, and no longer than its retention.
+        AccessContextOptions context = accessContext is null
+            ? new()
+            : accessContextOptions?.Value ?? new();
+        CapturesSources = accessContext is not null && context.CaptureIpAddress;
+        _ipPrecision = context.IpPrecision;
+        _sourceRetention =
+            context.Retention < SourceRetention
+                ? context.Retention
+                : SourceRetention;
         _audit = new EfStrongAuthenticationStore<TContext>(
             factory,
             protector,
@@ -151,10 +192,12 @@ internal sealed class EfAccessPolicyStore<TContext> : IAccessPolicyStore
         AccessPolicyValidator.ValidateTenantZones([zone], _host.Options);
         string? author = AuthorKey(change);
         string kind = zone.Deny ? AccessRowKinds.Deny : AccessRowKinds.Zone;
+        bool widened = false;
         await WriteAsync(
             tenantId,
             async (context, now) =>
             {
+                widened = false;
                 List<NetworkZoneRecord> rows = await TenantZonesAsync(
                     context,
                     tenantId,
@@ -188,6 +231,16 @@ internal sealed class EfAccessPolicyStore<TContext> : IAccessPolicyStore
                 IReadOnlyDictionary<string, object?>? before = existing is null
                     ? null
                     : AccessPolicyJson.ZoneDocument(ReadZone(existing));
+                // A deny zone only adds friction; a zone that was a deny
+                // zone has no networks to keep, so all of its are added.
+                widened =
+                    !zone.Deny
+                    && AccessZoneWidening.Widens(
+                        existing is not null && existing.Kind == kind
+                            ? ReadZone(existing).Zone.Networks
+                            : [],
+                        zone.Zone.Networks
+                    );
                 if (existing is not null && existing.Kind == kind)
                 {
                     existing.DisplayName = zone.Zone.DisplayName;
@@ -255,6 +308,14 @@ internal sealed class EfAccessPolicyStore<TContext> : IAccessPolicyStore
             },
             cancellationToken
         );
+        // After the commit: the body above runs again on a retry.
+        if (widened)
+        {
+            SignalWidened(
+                AccessZoneReferences.Tenant(tenantId, zone.Zone.Id),
+                author
+            );
+        }
     }
 
     public async Task<bool> DeleteZoneAsync(
@@ -720,6 +781,307 @@ internal sealed class EfAccessPolicyStore<TContext> : IAccessPolicyStore
         );
     }
 
+    // The access hosted work (IAccessHostedStore).
+
+    // One hourly refusal row. Its hashed detail is the block id or the
+    // country, the hour bounds, the hits and the overflow; the chain fields
+    // are an authority, no account or actor, no access context row and the
+    // write instant. The source partitions go to the side table, outside the
+    // hash, protected, only when the access context captures addresses. The
+    // audit row id is the row's own, so a retry after a commit whose
+    // acknowledgement was lost writes nothing.
+    public Task WriteRefusedHourAsync(
+        RefusedHour hour,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(hour);
+        return _audit.AccessPolicyTransactionAsync(
+            async context =>
+            {
+                if (
+                    await context
+                        .Set<AuthenticationAuditRecord>()
+                        .AnyAsync(
+                            row => row.Id == hour.AuditId,
+                            cancellationToken
+                        )
+                )
+                {
+                    return false;
+                }
+                Guid id = await _audit.AddAccessAuditAsync(
+                    context,
+                    hour.AuditId,
+                    _authority,
+                    null,
+                    now,
+                    null,
+                    null,
+                    null,
+                    false,
+                    new AccessPolicyDetails(
+                        AccessAuditKinds.RefusedHour,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        hour.BlockId,
+                        hour.Country,
+                        hour.Start.UtcTicks,
+                        hour.End.UtcTicks,
+                        hour.Hits,
+                        hour.Overflow,
+                        null
+                    ),
+                    null,
+                    cancellationToken
+                );
+                if (
+                    CapturesSources
+                    && !hour.Sources.IsDefaultOrEmpty
+                    && SourcesMapped(context)
+                    && SourcePayload(id, hour) is { } payload
+                )
+                {
+                    context.Add(
+                        new AuthenticationAuditAccessSourceRecord
+                        {
+                            AuditId = id,
+                            ProtectedPayload = payload,
+                            ExpiresUtcTicks = checked(
+                                now.UtcTicks + _sourceRetention.Ticks
+                            ),
+                        }
+                    );
+                }
+                await context.SaveChangesAsync(cancellationToken);
+                return true;
+            },
+            cancellationToken
+        );
+    }
+
+    // The standing blocks as built at start: count, build time and list hash.
+    // Counts are strings in the change, which holds no numbers.
+    public Task WriteStandingSnapshotAsync(
+        StandingSnapshot snapshot,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return _audit.AccessPolicyTransactionAsync(
+            async context =>
+            {
+                await AuditAsync(
+                    context,
+                    null,
+                    now,
+                    new AccessPolicyDetails(
+                        AccessAuditKinds.StandingSnapshot,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        StandingBlockSet.BlockId,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null
+                    ),
+                    new Dictionary<string, object?>
+                    {
+                        ["action"] = "snapshot",
+                        ["author"] = "options",
+                        ["buildTimeMilliseconds"] = (
+                            (long)snapshot.BuildTime.TotalMilliseconds
+                        ).ToString(CultureInfo.InvariantCulture),
+                        ["count"] = snapshot.Count.ToString(
+                            CultureInfo.InvariantCulture
+                        ),
+                        ["hash"] = snapshot.Hash,
+                    },
+                    cancellationToken
+                );
+                await context.SaveChangesAsync(cancellationToken);
+                return true;
+            },
+            cancellationToken
+        );
+    }
+
+    // Runtime blocks stay in the table for 30 days after they expire,
+    // without counting against the cap of 256; then they go, under the
+    // same claim that serializes block writes, each with a block-removed
+    // event that has no author.
+    public async Task<int> PurgeExpiredBlocksAsync(
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        long cutoff = (now - BlockKeptAfterExpiry).UtcTicks;
+        await using (
+            TContext probe = await _factory.CreateDbContextAsync(
+                cancellationToken
+            )
+        )
+        {
+            if (!await ExpiredBlocks(probe, cutoff).AnyAsync(cancellationToken))
+            {
+                return 0;
+            }
+        }
+        return await WriteAsync(
+            "",
+            async (context, at) =>
+            {
+                List<NetworkZoneRecord> rows = await ExpiredBlocks(
+                        context,
+                        cutoff
+                    )
+                    .OrderBy(row => row.ZoneId)
+                    .ToListAsync(cancellationToken);
+                foreach (NetworkZoneRecord row in rows)
+                {
+                    SourceBlock old = ReadBlock(row);
+                    context.Remove(row);
+                    await SaveBlockAsync(
+                        context,
+                        null,
+                        at,
+                        AccessAuditKinds.BlockRemoved,
+                        null,
+                        old,
+                        cancellationToken,
+                        "expire"
+                    );
+                }
+                return rows.Count;
+            },
+            cancellationToken
+        );
+    }
+
+    public async Task<int> PruneSourcesAsync(
+        DateTimeOffset now,
+        int batchSize,
+        CancellationToken cancellationToken
+    )
+    {
+        if (batchSize is < 1 or > 1000)
+        {
+            throw new ArgumentOutOfRangeException(nameof(batchSize));
+        }
+        await using TContext context = await _factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        if (!SourcesMapped(context))
+        {
+            return 0;
+        }
+        Guid[] expired = await context
+            .Set<AuthenticationAuditAccessSourceRecord>()
+            .Where(row => row.ExpiresUtcTicks <= now.UtcTicks)
+            .OrderBy(row => row.ExpiresUtcTicks)
+            .Select(row => row.AuditId)
+            .Take(batchSize)
+            .ToArrayAsync(cancellationToken);
+        return await context
+            .Set<AuthenticationAuditAccessSourceRecord>()
+            .Where(row => expired.Contains(row.AuditId))
+            .ExecuteDeleteAsync(cancellationToken);
+    }
+
+    public async Task<ImmutableArray<string>> ListPermanentBlockIdsAsync(
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await _factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        return
+        [
+            .. await context
+                .Set<NetworkZoneRecord>()
+                .AsNoTracking()
+                .Where(row =>
+                    row.AuthorityHash == _authority
+                    && row.TenantId == ""
+                    && row.Kind == AccessRowKinds.Block
+                    && row.Permanent
+                )
+                .OrderBy(row => row.ZoneId)
+                .Select(row => row.ZoneId)
+                .ToListAsync(cancellationToken),
+        ];
+    }
+
+    // Tenant rules that name a host zone that is gone or not TenantReferable:
+    // the tenant answers 503 until someone fixes it. The first FaultLimit.
+    public async Task<
+        ImmutableArray<(string TenantId, string RuleId)>
+    > ListUnreferableHostReferencesAsync(CancellationToken cancellationToken)
+    {
+        await using TContext context = await _factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        List<(string, string)> faults = [];
+        await foreach (
+            var row in context
+                .Set<AccessRuleRecord>()
+                .AsNoTracking()
+                .Where(row =>
+                    row.AuthorityHash == _authority
+                    && row.Kind == AccessRowKinds.Rule
+                    && row.TenantId != ""
+                )
+                .Select(row => new
+                {
+                    row.TenantId,
+                    row.RuleId,
+                    row.RuleJson,
+                })
+                .AsAsyncEnumerable()
+                .WithCancellation(cancellationToken)
+        )
+        {
+            AccessRule? rule;
+            try
+            {
+                rule = AccessPolicyJson.ReadRule(row.RuleJson);
+            }
+#pragma warning disable CA1031 // A stored rule that cannot be read is another fault; the tenant snapshot reports it.
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+                continue;
+            }
+            if (
+                rule.ZoneId is { } reference
+                && !reference.StartsWith("t:", StringComparison.Ordinal)
+                && !_host.HostZones.Any(zone =>
+                    zone.Id == reference && zone.TenantReferable
+                )
+            )
+            {
+                faults.Add((row.TenantId, row.RuleId));
+                if (faults.Count >= FaultLimit)
+                {
+                    break;
+                }
+            }
+        }
+        return [.. faults];
+    }
+
     // The zones of a tenant from the source, within the one second budget of
     // each call. Null or default is the source's own "unavailable".
     internal async Task<ImmutableArray<TenantNetworkZone>?> ReadSourceAsync(
@@ -805,14 +1167,35 @@ internal sealed class EfAccessPolicyStore<TContext> : IAccessPolicyStore
     // transaction. False when the row moved on (another node audited a
     // change first); the insert of a row another node inserted first throws
     // DbUpdateException.
-    internal Task<bool> WriteSourceSnapshotAsync(
+    internal async Task<bool> WriteSourceSnapshotAsync(
         string tenantId,
         ImmutableArray<TenantNetworkZone> zones,
         string hash,
         AccessRuleRecord? stored,
         CancellationToken cancellationToken
-    ) =>
-        _audit.AccessPolicyTransactionAsync(
+    )
+    {
+        // The allow networks of the whole snapshot, compared with those the
+        // row of the previous snapshot keeps: the added space is summed over
+        // every zone. Without a previous snapshot (the first one, or a row
+        // written without networks) only a wide network counts.
+        ImmutableArray<string> allow =
+        [
+            .. zones
+                .Where(zone => !zone.Deny)
+                .SelectMany(zone => zone.Zone.Networks),
+        ];
+        ImmutableArray<string>? before = stored is null
+            ? null
+            : AccessPolicyJson.ReadSourceNetworks(stored.RuleJson);
+        bool widened = before is { } previousNetworks
+            ? AccessZoneWidening.Widens(previousNetworks, allow)
+            : AccessZoneWidening.UsesWideNetwork([], allow);
+        string json = AccessPolicyJson.SourceHash(
+            hash,
+            AccessZoneWidening.Compact(allow, SourceNetworkCharacters)
+        );
+        bool written = await _audit.AccessPolicyTransactionAsync(
             async context =>
             {
                 DateTimeOffset now = _time.GetUtcNow();
@@ -828,7 +1211,7 @@ internal sealed class EfAccessPolicyStore<TContext> : IAccessPolicyStore
                             TenantId = tenantId,
                             RuleId = AccessRowKinds.SourceHashId,
                             Kind = AccessRowKinds.SourceHash,
-                            RuleJson = AccessPolicyJson.SourceHash(hash),
+                            RuleJson = json,
                             Version = 1,
                             UpdatedUtcTicks = now.UtcTicks,
                         }
@@ -850,10 +1233,7 @@ internal sealed class EfAccessPolicyStore<TContext> : IAccessPolicyStore
                         .ExecuteUpdateAsync(
                             update =>
                                 update
-                                    .SetProperty(
-                                        row => row.RuleJson,
-                                        AccessPolicyJson.SourceHash(hash)
-                                    )
+                                    .SetProperty(row => row.RuleJson, json)
                                     .SetProperty(
                                         row => row.Version,
                                         version + 1
@@ -906,6 +1286,12 @@ internal sealed class EfAccessPolicyStore<TContext> : IAccessPolicyStore
             },
             cancellationToken
         );
+        if (written && widened)
+        {
+            SignalWidened("t:" + tenantId, null);
+        }
+        return written;
+    }
 
     private Task<T> WriteAsync<T>(
         string tenantId,
@@ -1022,7 +1408,8 @@ internal sealed class EfAccessPolicyStore<TContext> : IAccessPolicyStore
         string kind,
         SourceBlock? added,
         SourceBlock? old,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        string? action = null
     )
     {
         string id = (added ?? old)!.Id;
@@ -1047,7 +1434,7 @@ internal sealed class EfAccessPolicyStore<TContext> : IAccessPolicyStore
                 null
             ),
             Change(
-                added is null ? "delete" : "put",
+                action ?? (added is null ? "delete" : "put"),
                 author,
                 null,
                 added is null ? null : AccessPolicyJson.BlockDocument(added),
@@ -1130,6 +1517,107 @@ internal sealed class EfAccessPolicyStore<TContext> : IAccessPolicyStore
             ["old"] = old,
             ["tenant"] = tenantId,
         };
+
+    // The top source partitions of one row, at the precision of the access
+    // context. A payload that does not fit the column, or that the protector
+    // fails to protect, is dropped rather than failing the row, as an access
+    // context row is; a failed protection is counted on
+    // tasselli.access.audit.errors (operation sources).
+    private string? SourcePayload(Guid auditId, RefusedHour hour)
+    {
+        Dictionary<string, long> merged = new(StringComparer.Ordinal);
+        foreach (RefusedSource source in hour.Sources)
+        {
+            string partition =
+                _ipPrecision == AccessIpPrecision.Truncated
+                    ? AccessRefusals.Truncate(source.Partition)
+                    : source.Partition;
+            merged[partition] =
+                merged.GetValueOrDefault(partition) + source.Hits;
+        }
+        string payload;
+        try
+        {
+            payload = Protect(auditId, merged);
+        }
+#pragma warning disable CA1031 // The side row is optional; the chained row is written without it.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            AccessTelemetry.AuditError("sources");
+            return null;
+        }
+        return payload.Length > ProtectedSourcesLimit ? null : payload;
+    }
+
+    private string Protect(Guid auditId, Dictionary<string, long> merged) =>
+        _protector.Protect(
+            "access-source:" + auditId.ToString("N"),
+            JsonSerializer.Serialize(
+                new
+                {
+                    sources = merged
+                        .OrderByDescending(pair => pair.Value)
+                        .ThenBy(pair => pair.Key, StringComparer.Ordinal)
+                        .Select(pair => new
+                        {
+                            partition = pair.Key,
+                            hits = pair.Value,
+                        }),
+                }
+            )
+        );
+
+    private static bool SourcesMapped(TContext context) =>
+        context.Model.FindEntityType(
+            typeof(AuthenticationAuditAccessSourceRecord)
+        )
+            is not null;
+
+    private IQueryable<NetworkZoneRecord> ExpiredBlocks(
+        TContext context,
+        long cutoff
+    ) =>
+        context
+            .Set<NetworkZoneRecord>()
+            .Where(row =>
+                row.AuthorityHash == _authority
+                && row.TenantId == ""
+                && row.Kind == AccessRowKinds.Block
+                && row.ExpiresUtcTicks != null
+                && row.ExpiresUtcTicks < cutoff
+            );
+
+    // tasselli.access.zone.widened (High). The placement is the zone, or the
+    // tenant for a source snapshot; no network list goes into the signal.
+    private void SignalWidened(string placement, string? actorKey)
+    {
+        if (_signals is null)
+        {
+            return;
+        }
+        try
+        {
+            _signals.TryWrite(
+                new SecuritySignal(
+                    Guid.NewGuid(),
+                    SecurityRules.AccessZoneWidened,
+                    SecuritySeverity.High,
+                    _time.GetUtcNow()
+                )
+                {
+                    PlacementKey = placement,
+                    ActorKey = actorKey,
+                    Detail =
+                        "A zone change added address space or used AllowWideZones.",
+                }
+            );
+        }
+#pragma warning disable CA1031 // A broken writer never changes the result of a write; the writer counts what it refuses.
+        catch (Exception)
+#pragma warning restore CA1031
+        { }
+    }
 
     private static string? AuthorKey(AccessChangeContext change) =>
         change.Actor is { } actor

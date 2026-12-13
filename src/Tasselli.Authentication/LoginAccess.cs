@@ -47,6 +47,8 @@ internal sealed class LoginAccess
     private readonly StrongAuthenticationMethods _allowed;
     private readonly TimeProvider _clock;
     private readonly ISecuritySignalWriter? _signals;
+    private readonly AccessRefusals? _refusals;
+    private readonly AccessAddressWatch? _addresses;
     private readonly Dictionary<
         (AuthenticationSubject, LoginMethods),
         Judged
@@ -69,7 +71,9 @@ internal sealed class LoginAccess
         StrongAuthenticationMethods methods,
         StrongAuthenticationMethods allowed,
         TimeProvider clock,
-        ISecuritySignalWriter? signals
+        ISecuritySignalWriter? signals,
+        AccessRefusals? refusals = null,
+        AccessAddressWatch? addresses = null
     )
     {
         _context = context;
@@ -81,6 +85,8 @@ internal sealed class LoginAccess
         _allowed = allowed;
         _clock = clock;
         _signals = signals;
+        _refusals = refusals;
+        _addresses = addresses;
     }
 
     // One registration for every caller that registers it: the identity
@@ -108,7 +114,9 @@ internal sealed class LoginAccess
                     ?.Value.Mfa.AllowedFactors
                     ?? Factors,
                 provider.GetService<TimeProvider>() ?? TimeProvider.System,
-                provider.GetService<ISecuritySignalWriter>()
+                provider.GetService<ISecuritySignalWriter>(),
+                provider.GetService<AccessRefusals>(),
+                provider.GetService<AccessAddressWatch>()
             );
         });
 
@@ -130,6 +138,17 @@ internal sealed class LoginAccess
         {
             judged.Counted = true;
             AccessTelemetry.Decision(AccessPoint.Login, judged.Result.Decision);
+            // A decision with a subject has its own evaluated row below, so
+            // only the block and country signals are raised.
+            _refusals?.Observe(judged.Result.Decision);
+            if (!judged.Result.Decision.Unavailable)
+            {
+                _addresses?.ObserveSubject(
+                    _context!.Address,
+                    judged.Result.HostZoneId,
+                    AuthenticationRules.SubjectKey(subject)
+                );
+            }
         }
         AccessDecision decision = judged.Result.Decision;
         if (decision.Unavailable)

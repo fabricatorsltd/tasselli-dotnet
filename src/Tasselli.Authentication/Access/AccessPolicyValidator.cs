@@ -334,6 +334,45 @@ public static class AccessPolicyValidator
         }
     }
 
+    // True when a rule of the tenant names a zone that no longer resolves: a
+    // deleted tenant zone, or a host zone that is gone or lost TenantReferable.
+    // Any other fault of the policy is not a dangling reference.
+    internal static bool HasDanglingReference(
+        string tenantId,
+        ImmutableArray<AccessRule> rules,
+        ImmutableArray<TenantNetworkZone> tenantZones,
+        ImmutableArray<NetworkZone> hostZones
+    )
+    {
+        if (rules.IsDefault || tenantZones.IsDefault || hostZones.IsDefault)
+        {
+            return false;
+        }
+        foreach (AccessRule? rule in rules)
+        {
+            if (
+                rule?.ZoneId is null
+                || rule.Zone
+                    is not (
+                        ZoneCondition.InsideZone
+                        or ZoneCondition.OutsideZone
+                    )
+            )
+            {
+                continue;
+            }
+            try
+            {
+                ValidateReference(rule, tenantId, hostZones, tenantZones);
+            }
+            catch (StrongAuthenticationException)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static void ValidateZone(NetworkZone zone, AccessNetworkRules rules)
     {
         if (
