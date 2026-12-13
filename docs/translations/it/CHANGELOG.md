@@ -317,6 +317,12 @@
   né `ZoneStepUp` né `AllowTenantRelaxation`: nessuna tabella, route, header, voce CORS,
   membro di risposta o errore all'avvio, e gli input facoltativi `rememberFactor` e
   `useRememberedFactor` sono accettati e ignorati. (RFC 0002)
+- Sicurezza: un codice TOTP viene accettato solo nel suo intervallo di 30 secondi e,
+  per un codice cambiato mentre veniva digitato, nei primi 10 secondi dell'intervallo
+  successivo. Un codice di un intervallo non ancora iniziato viene rifiutato, mentre
+  prima era accettato con un intervallo di anticipo, e l'intervallo precedente viene
+  rifiutato dal decimo secondo in poi. Un'app di autenticazione con l'orologio in
+  anticipo deve sincronizzarlo. Nessuna modifica di API o di schema.
 - Correzione: `POST /action-confirmations/verify` accetta un body che omette `phrase`,
   come la guida della conferma delle azioni ha sempre detto, per una challenge che chiede
   solo una presa d'atto. Il body veniva rifiutato se non portava un `phrase: null`

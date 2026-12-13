@@ -78,12 +78,15 @@ public static class Totp
         {
             return null;
         }
-        long current = now.ToUnixTimeSeconds() / 30;
+        long seconds = now.ToUnixTimeSeconds();
+        long current = seconds / 30;
+        // The previous step only in the first 10 seconds of the current one,
+        // for a code that rotated while it was typed; never the next step.
+        long first = seconds % 30 < 10 ? current - 1 : current;
         byte[] presented = Encoding.ASCII.GetBytes(code);
         long? accepted = null;
-        for (int delta = -1; delta <= 1; delta++)
+        for (long step = first; step <= current; step++)
         {
-            long step = current + delta;
             if (step < 0)
             {
                 continue;

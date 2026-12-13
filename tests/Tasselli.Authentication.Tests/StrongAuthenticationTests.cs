@@ -114,6 +114,62 @@ public sealed partial class StrongAuthenticationTests
         );
     }
 
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(9, true)]
+    [InlineData(10, false)]
+    [InlineData(29, false)]
+    public void TotpAcceptsThePreviousStepOnlyInTheFirstTenSecondsOfTheNext(
+        int second,
+        bool accepted
+    )
+    {
+        long step = 1234567890 / 30;
+        var now = DateTimeOffset.FromUnixTimeSeconds(step * 30 + second);
+        string previous = Totp.Compute(VectorSecret, step - 1);
+        Assert.Equal(
+            accepted ? step - 1 : null,
+            Totp.Verify(VectorSecret, previous, now, -1)
+        );
+        Assert.Equal(
+            step,
+            Totp.Verify(VectorSecret, Totp.Compute(VectorSecret, step), now, -1)
+        );
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(9)]
+    [InlineData(10)]
+    [InlineData(29)]
+    public void TotpRefusesTheNextStepAtAnySecond(int second)
+    {
+        long step = 1234567890 / 30;
+        var now = DateTimeOffset.FromUnixTimeSeconds(step * 30 + second);
+        Assert.Null(
+            Totp.Verify(
+                VectorSecret,
+                Totp.Compute(VectorSecret, step + 1),
+                now,
+                -1
+            )
+        );
+    }
+
+    [Fact]
+    public void TotpRefusesAReplayedPreviousStepInsideTheGrace()
+    {
+        long step = 1234567890 / 30;
+        var now = DateTimeOffset.FromUnixTimeSeconds(step * 30 + 5);
+        string previous = Totp.Compute(VectorSecret, step - 1);
+        Assert.Equal(
+            step - 1,
+            Totp.Verify(VectorSecret, previous, now, step - 2)
+        );
+        Assert.Null(Totp.Verify(VectorSecret, previous, now, step - 1));
+        Assert.Null(Totp.Verify(VectorSecret, previous, now, step));
+    }
+
     [Fact]
     public void TotpRejectsANegativeStep()
     {
@@ -149,6 +205,15 @@ public sealed partial class StrongAuthenticationTests
                 VectorSecret,
                 code,
                 DateTimeOffset.FromUnixTimeSeconds(0),
+                -1
+            )
+        );
+        Assert.Equal(
+            0L,
+            Totp.Verify(
+                VectorSecret,
+                code,
+                DateTimeOffset.FromUnixTimeSeconds(9),
                 -1
             )
         );

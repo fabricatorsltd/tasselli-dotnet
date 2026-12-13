@@ -13,7 +13,11 @@ La biometria della piattaforma o il PIN del dispositivo possono sbloccare
 l'autenticatore. Il server riceve una prova crittografica e l'evidenza
 della verifica utente senza accedere a dati biometrici. Le chiavi di sicurezza FIDO2
 portatili compatibili usano lo stesso protocollo. TOTP supporta le app di
-autenticazione conformi agli standard. I codici di recupero sono credenziali
+autenticazione conformi agli standard. Un codice TOTP viene accettato nel suo
+intervallo di 30 secondi e, per un codice cambiato mentre veniva digitato, nei
+primi 10 secondi dell'intervallo successivo. Un codice di un intervallo non
+ancora iniziato viene rifiutato, quindi un'app di autenticazione con l'orologio in
+anticipo deve sincronizzarlo. I codici di recupero sono credenziali
 di emergenza monouso. Il loro uso non attesta automaticamente MFA o
 resistenza al phishing. Le approvazioni push proprietarie e YubiOTP
 richiedono integrazioni separate.

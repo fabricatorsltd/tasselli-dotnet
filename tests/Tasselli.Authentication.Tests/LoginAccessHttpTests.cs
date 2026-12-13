@@ -225,15 +225,17 @@ public sealed class LoginAccessHttpTests
         );
         SecuritySignal signal = Assert.Single(signals.Written);
         Assert.Equal(SecurityRules.AccessDeny, signal.Rule);
-        // The continuation is spent: from inside the zone it is no way in.
+        // The continuation is spent: from inside the zone, with the code of
+        // the next step, it is no way in.
         peer.Address = Inside;
+        host.F.Clock.Advance();
         Assert.Equal(
             "Authentication.InvalidProof",
             await CodeAsync(
                 await client.SecondFactorAsync(
                     method,
                     continuation,
-                    method == "totp" ? host.Code(secret, 1) : Recovery,
+                    method == "totp" ? host.Code(secret) : Recovery,
                     InteractiveSessionService.NewRequestId()
                 ),
                 HttpStatusCode.BadRequest

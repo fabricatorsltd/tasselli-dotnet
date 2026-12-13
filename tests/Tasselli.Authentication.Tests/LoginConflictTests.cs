@@ -248,6 +248,9 @@ public sealed class LoginConflictTests
     {
         var spy = new CommitSpy();
         await using PasswordFixture f = await FixtureAsync(spy);
+        // Second 0 of a step: step N is the previous one, still in its grace.
+        long seconds = f.Clock.GetUtcNow().ToUnixTimeSeconds();
+        f.Clock.Advance(TimeSpan.FromSeconds((30 - seconds % 30) % 30));
         string secret = await SeedFactorsAsync(f);
         await PrimaryActorAsync(f);
         using IServiceScope one = f.NewScope();
@@ -262,7 +265,7 @@ public sealed class LoginConflictTests
                 StrongAuthenticationMethods.Totp,
                 AuthenticationPurpose.Login
             );
-        long step = Step(f);
+        long step = Step(f) - 1;
         spy.Hook = () =>
             Service(two)
                 .CompleteVerificationAsync(

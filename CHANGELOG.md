@@ -299,6 +299,11 @@
   `AllowTenantRelaxation`: no table, route, header, CORS entry, answer member or start
   failure, and the optional inputs `rememberFactor` and `useRememberedFactor` are
   accepted and ignored. (RFC 0002)
+- Security: a TOTP code is accepted only in its own 30 second step and, for a code
+  that changed while it was typed, during the first 10 seconds of the next step. A
+  code of a step that has not started yet is refused, where it was accepted before
+  one step ahead, and the previous step is refused from the tenth second on. An
+  authenticator app whose clock runs ahead must sync it. No API or schema change.
 - Fix: `POST /action-confirmations/verify` accepts a body that omits `phrase`, as the
   action confirmation guide always said, for a challenge that asks for an acknowledgement
   only. The body was rejected unless it carried an explicit `phrase: null`; the phrase now

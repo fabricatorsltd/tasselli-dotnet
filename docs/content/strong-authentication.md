@@ -11,8 +11,12 @@ Passkeys use WebAuthn/FIDO2 and the native ASP.NET Core 10 verifier. Platform
 biometrics or a device PIN can unlock the authenticator. The server receives
 cryptographic proof and user-verification evidence, never biometric data.
 Compatible roaming FIDO2 security keys use the same protocol. TOTP supports
-standards-based Authenticator applications. Recovery codes are one-use emergency
-credentials; they do not automatically establish MFA or phishing resistance.
+standards-based Authenticator applications. A TOTP code is accepted in its own
+30 second step and, for a code that changed while it was typed, during the first
+10 seconds of the next one. A code of a step that has not started yet is
+refused, so an authenticator app whose clock runs ahead must sync it. Recovery
+codes are one-use emergency credentials; they do not automatically establish
+MFA or phishing resistance.
 Proprietary push approvals and YubiOTP remain separate integrations.
 
 No method is enabled by default. Mandatory MFA must complete before ordinary
