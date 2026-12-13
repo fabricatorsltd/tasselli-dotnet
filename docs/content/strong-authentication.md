@@ -740,9 +740,9 @@ Restricted, Recovery and impersonation sessions are never raised, nor a session
 that proves only a second factor or nothing. Since 0.32.0
 VerifiedAuthentication and ChallengeStepUp carry the proof's Method and
 SessionId, and the proof must be minted for the session it raises, so a host
-can tell a primary proof apart. See [factor
-enrollment](doc:identity-http#set-the-mfa-and-reauthentication-policy) for the
-conditions and the response. A custom IInteractiveSessionStore keeps compiling:
+can tell a primary proof apart. See
+[factor enrollment](doc:identity-http#set-the-mfa-and-reauthentication-policy)
+for the conditions and the response. A custom IInteractiveSessionStore keeps compiling:
 the new RaiseSessionAssuranceAsync member is a default interface method that
 throws NotSupportedException until the store implements it, and the route then
 keeps the session as it was and answers `signInAgainForMfa`. The raised
