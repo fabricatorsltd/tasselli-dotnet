@@ -801,10 +801,11 @@ In a tenant that did not accept them, which includes every tenant when
 
 Where no tenant is in play, the session counts as MultiFactor.
 
-Counting as Primary refuses something only where the tenant asks for a factor:
-`TenantMfaMode.RequiredForEveryone`, `RequiredForRoles` for a role the user holds,
-or a tenant rule that asks for one. In a tenant with none of these, turning the
-opt-in on or off makes no difference to a remembered session.
+Counting as Primary changes an answer only where a factor is asked for in that
+tenant: `TenantMfaMode.RequiredForEveryone`, `RequiredForRoles` for a role the
+user holds, a tenant rule that asks for one, or an endpoint that requires
+MultiFactor and names the tenant through `RequireTasselliAssurance`. Elsewhere,
+turning the opt-in on or off makes no difference to a remembered session.
 
 ### Forget remembered devices
 
@@ -1621,8 +1622,9 @@ subject, and keeps audit and detail rows, as it does for every audit table. See
    `tasselli.access.remembered.outside` rises (it needs a registered
    `ISecuritySignalWriter`; without one it is dropped). After
    `DELETE /remembered-factors` the factor is asked again.
-10. A tenant that has not accepted the relaxations still asks a remembered session
-    for a live factor at tenant entry.
+10. A tenant that has not accepted the relaxations and requires MFA, or has a rule
+    that asks for a factor, still asks a remembered session for a live factor at
+    tenant entry.
 11. Your logs hold no `X-Tasselli-Remembered-Factor` header and no `rf` cookie.
 
 To see a step-up sooner in a test environment you may lower `StepUpMaximumAge`

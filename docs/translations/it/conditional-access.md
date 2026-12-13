@@ -857,9 +857,10 @@ In un tenant che non le ha accettate, e questo include ogni tenant quando
 
 Dove nessun tenant è in gioco, la sessione conta come MultiFactor.
 
-Contare come Primary rifiuta qualcosa solo dove il tenant chiede un fattore:
-`TenantMfaMode.RequiredForEveryone`, `RequiredForRoles` per un ruolo che l'utente
-ha, o una regola del tenant che ne chiede uno. In un tenant senza nessuno di questi,
+Contare come Primary cambia una risposta solo dove in quel tenant viene chiesto un
+fattore: `TenantMfaMode.RequiredForEveryone`, `RequiredForRoles` per un ruolo che
+l'utente ha, una regola del tenant che ne chiede uno, o un endpoint che richiede
+MultiFactor e indica il tenant tramite `RequireTasselliAssurance`. Altrove,
 attivare o disattivare l'adesione non cambia nulla per una sessione ricordata.
 
 ### Dimentica i dispositivi ricordati
@@ -1753,8 +1754,9 @@ audit e di dettaglio, come fa per ogni tabella di audit. Vedi
    `tasselli.access.remembered.outside` sale (serve un `ISecuritySignalWriter`
    registrato; senza, viene scartato). Dopo `DELETE /remembered-factors` il
    fattore viene chiesto di nuovo.
-10. Un tenant che non ha accettato le attenuazioni chiede ancora un fattore valido
-    a una sessione ricordata all'ingresso nel tenant.
+10. Un tenant che non ha accettato le attenuazioni e richiede l'MFA, o ha una
+    regola che chiede un fattore, chiede ancora un fattore valido a una sessione
+    ricordata all'ingresso nel tenant.
 11. I tuoi log non contengono alcun header `X-Tasselli-Remembered-Factor` né il
     cookie `rf`.
 
