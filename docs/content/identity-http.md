@@ -479,8 +479,12 @@ answers 403 `Authentication.MethodUnavailable` before it reads the body.
 
 Each route starts with the session client check, as the passkey-login routes do:
 browsers send the binding cookie and `X-Session-CSRF` from
-`/auth/session/browser/context`, native clients `X-Session-Binding`. A rejected
-client or a disabled method spends no attempt. Bodies are JSON, limited to 8 KB
+`/auth/session/browser/context`, native clients `X-Session-Binding`. The CSRF
+token lasts `SessionHttpOptions.CsrfLifetime` (30 minutes by default, 1 minute to
+1 hour), and every grant, login or refresh, carries a new `csrfToken`. A tab that
+comes back later calls `GET /auth/session/browser/context` before its refresh, or
+`POST /auth/session/browser/refresh` answers 403 `Authentication.CsrfRejected`.
+A rejected client or a disabled method spends no attempt. Bodies are JSON, limited to 8 KB
 and to 72 KB for the passkey completion, and unknown members are rejected.
 `requestId` is required on every route that can end in a session, with the same
 rules as `/auth/session/{profile}/login`. `persistent` defaults to true; false

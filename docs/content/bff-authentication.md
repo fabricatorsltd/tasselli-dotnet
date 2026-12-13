@@ -146,7 +146,10 @@ preserve each `Set-Cookie` header individually. With the default
 | `__Host-tasselli-rf` | A second-factor login that asked to remember the device, since 0.34.0 | The remembered factor secret; only with `RememberedFactor` in [conditional access](doc:conditional-access#weaker-skip-the-second-factor-on-a-remembered-device-inside-a-zone) |
 
 Browser writes also need the `X-Session-CSRF` header, and native clients the
-`X-Session-Binding` header. The context cookie is `HttpOnly`, `Secure`,
+`X-Session-Binding` header. The CSRF token expires after
+`SessionHttpOptions.CsrfLifetime` (30 minutes by default), so a returning tab
+calls `GET /auth/session/browser/context` before its refresh, or the refresh
+answers 403 `Authentication.CsrfRejected`. The context cookie is `HttpOnly`, `Secure`,
 `SameSite=Lax` and expires with the access token; for a transient login
 (`persistent: false`) and for an impersonation it is a session cookie. The
 continuation cookie is `HttpOnly`, `Secure`, `SameSite=Lax`, path `/` and lasts 5

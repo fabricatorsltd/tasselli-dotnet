@@ -515,8 +515,13 @@ una route il cui metodo non è in `LoginMethods` (o senza `Primary` in
 
 Ogni route inizia con il controllo del client di sessione, come le route di
 login con passkey: i browser inviano il cookie di binding e `X-Session-CSRF` da
-`/auth/session/browser/context`, i client nativi `X-Session-Binding`. Un client
-rifiutato o un metodo disabilitato non consuma alcun tentativo. I corpi sono
+`/auth/session/browser/context`, i client nativi `X-Session-Binding`. Il token
+CSRF dura `SessionHttpOptions.CsrfLifetime` (30 minuti per impostazione
+predefinita, da 1 minuto a 1 ora), e ogni concessione, login o refresh, porta un
+nuovo `csrfToken`. Una scheda che torna più tardi chiama
+`GET /auth/session/browser/context` prima del refresh, altrimenti
+`POST /auth/session/browser/refresh` risponde 403 `Authentication.CsrfRejected`.
+Un client rifiutato o un metodo disabilitato non consuma alcun tentativo. I corpi sono
 JSON, limitati a 8 KB e a 72 KB per il completamento con passkey, e i membri
 sconosciuti vengono rifiutati. `requestId` è obbligatorio su ogni route che può
 concludersi con una sessione, con le stesse regole di
