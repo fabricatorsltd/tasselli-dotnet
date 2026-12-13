@@ -88,3 +88,4 @@ Proposed until a change accepts it.
 | --- | --- | --- | --- |
 | [0001](0001-action-confirmation.md) | Confirm an action and reauthenticate its user | Implemented | 0.34.0 |
 | [0002](0002-conditional-access.md) | Conditional access with network zones | Implemented | 0.34.0 |
+| [0003](0003-document-presence.md) | Document presence | Proposed | 0.35.0 |
