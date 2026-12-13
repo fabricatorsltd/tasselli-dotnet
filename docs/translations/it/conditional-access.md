@@ -1461,7 +1461,8 @@ tabelle.
 
 ## Segnali e metriche
 
-Tasselli scrive questi segnali di rilevamento tramite `ISecuritySignalWriter`. Il
+Tasselli scrive questi segnali di rilevamento tramite `ISecuritySignalWriter`, che
+`AddTasselliSecurityAlerts` registra. Senza un writer registrato vengono scartati. Il
 prefisso `tasselli.` è riservato, quindi un prodotto non può falsificarli. Il
 dispatcher deduplica per regola, chiave di posizionamento e ora, quindi un blocco
 o un paese dà un solo alert all'ora, e il conteggio di aggiornamenti dell'alert
@@ -1749,7 +1750,8 @@ audit e di dettaglio, come fa per ogni tabella di audit. Vedi
 9. Con `RememberedFactor`: accedi da una zona elencata con un fattore e
    `rememberFactor: true`, esci, e accedi di nuovo con il cookie: nessun secondo
    fattore. Da un altro indirizzo il secondo fattore viene chiesto e
-   `tasselli.access.remembered.outside` sale. Dopo `DELETE /remembered-factors` il
+   `tasselli.access.remembered.outside` sale (serve un `ISecuritySignalWriter`
+   registrato; senza, viene scartato). Dopo `DELETE /remembered-factors` il
    fattore viene chiesto di nuovo.
 10. Un tenant che non ha accettato le attenuazioni chiede ancora un fattore valido
     a una sessione ricordata all'ingresso nel tenant.

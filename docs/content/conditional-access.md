@@ -1355,8 +1355,9 @@ See [the audit trail](doc:audit-trail) for the grants SQL of the four tables.
 
 ## Signals and metrics
 
-Tasselli writes these detection signals through `ISecuritySignalWriter`. The
-`tasselli.` prefix is reserved, so a product cannot forge them. The dispatcher
+Tasselli writes these detection signals through `ISecuritySignalWriter`, which
+`AddTasselliSecurityAlerts` registers. Without a registered writer they are
+dropped. The `tasselli.` prefix is reserved, so a product cannot forge them. The dispatcher
 deduplicates by rule, placement key and hour, so a block or a country gives one
 alert per hour, and the alert's update count counts signals, not hits.
 
@@ -1617,7 +1618,8 @@ subject, and keeps audit and detail rows, as it does for every audit table. See
 9. With `RememberedFactor`: sign in from a listed zone with a factor and
    `rememberFactor: true`, sign out, and sign in again with the cookie: no second
    factor. From another address the second factor is asked and
-   `tasselli.access.remembered.outside` rises. After `DELETE /remembered-factors`
+   `tasselli.access.remembered.outside` rises (it needs a registered
+   `ISecuritySignalWriter`; without one it is dropped). After `DELETE /remembered-factors`
    the factor is asked again.
 10. A tenant that has not accepted the relaxations still asks a remembered session
     for a live factor at tenant entry.
