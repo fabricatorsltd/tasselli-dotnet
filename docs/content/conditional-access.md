@@ -678,6 +678,14 @@ such as `RequireMultiFactor` outside the office, is offered a grant like any oth
 login, so the offer tells nothing about the rule, but is never issued one and
 never admitted by one.
 
+So a common "MFA outside the office" rule, `RequireMultiFactor` at `Login` and
+`Refresh` with `OutsideAll`, turns "trust this browser" off outside the host
+zones: a presented any-network grant is refused at login (an
+`Authentication.RememberedFactorRejected` row with `policy`), no grant is issued
+after the second factor, and a refresh from outside the zones ends every
+remembered session with 401 `Authentication.MfaLoginRequired`. With that rule,
+any-network grants work inside the zones only.
+
 A stolen any-network secret works from anywhere until the grant expires or is
 revoked. It is bounded by:
 

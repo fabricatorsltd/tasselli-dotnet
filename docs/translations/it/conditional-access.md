@@ -728,6 +728,14 @@ regola che chiede un fattore vince comunque: un login il cui esito combinato non
 concessione come ogni altro login, quindi l'offerta non rivela nulla della regola,
 ma non ne riceve mai una e non viene mai ammesso da una.
 
+Quindi una comune regola "MFA fuori dall'ufficio", `RequireMultiFactor` su `Login`
+e `Refresh` con `OutsideAll`, spegne "fidati di questo browser" fuori dalle zone
+host: una concessione any-network presentata viene rifiutata al login (una riga
+`Authentication.RememberedFactorRejected` con `policy`), nessuna concessione viene
+rilasciata dopo il secondo fattore, e un refresh da fuori le zone termina ogni
+sessione ricordata con 401 `Authentication.MfaLoginRequired`. Con questa regola le
+concessioni any-network funzionano solo dentro le zone.
+
 Un segreto any-network rubato funziona da qualsiasi luogo finché la concessione non
 scade o non viene revocata. È limitato da:
 
