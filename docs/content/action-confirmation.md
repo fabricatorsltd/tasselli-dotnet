@@ -417,7 +417,8 @@ The route runs these steps in order:
    the challenge recorded. An unmet requirement answers as the assurance wrapper
    does: 401 `Authentication.StepUpRequired` or
    `Authentication.ReauthenticationRequired`, 400 `Authentication.InvalidProof`
-   or 409 `Authentication.Conflict`.
+   or 409 `Authentication.Conflict`. Since 0.34.0 an authentic proof below the
+   requirement is spent and the check runs as without a proof.
 5. Mark the challenge verified with one conditional update, write
    `Authentication.ActionConfirmed` to the audit and return the ticket.
 

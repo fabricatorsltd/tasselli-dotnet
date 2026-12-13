@@ -811,6 +811,11 @@ for a proof below the level or older than the age and leaves it unconsumed.
 The existing overloads keep their behavior. `RequireTasselliAssurance` on an
 endpoint uses these overloads; see
 [endpoint requirements](doc:authorization#combine-permission-and-assurance).
+Where Tasselli reads the step-up header itself, since 0.34.0 a proof that passes
+every other check but is below the level or the session's own assurance is
+spent and the request is answered as one without a proof (see
+[send a step-up proof with a request](doc:identity-http#send-a-step-up-proof-with-a-request));
+`RedeemAsync` called by the host keeps the answer above.
 
 Since 0.34.0 `RequireCurrentAssuranceAsync` names which proof resolves an
 authentication older than the age. It throws `Authentication.StepUpRequired` when

@@ -336,6 +336,16 @@
 - Fix: the 400 `Authentication.InvalidInput` of an action endpoint names the operation
   key format, 16 to 128 characters from `A-Z`, `a-z`, `0-9`, `_` and `-`, in its
   description.
+- Behavior change: a step-up proof that passes every check (made for this session,
+  unexpired, unspent, minted for step-up) but is below the level the request needs, or
+  below the session's own assurance, is spent once per request, and the request gets
+  the answer it gets without a proof, typically 401
+  `Authentication.StepUpRequired`, where it answered 400 `Authentication.InvalidProof`
+  and stayed unspent. It applies wherever Tasselli reads the step-up header:
+  `RequireTasselliAssurance`, `AcceptTasselliStepUp`, `RequireTasselliTenantMfaAsync`,
+  the session revocation routes and `POST /action-confirmations/verify`. Every other
+  refused proof still answers 400 `Authentication.InvalidProof`, alike.
+  `StrongAuthenticationService.RedeemAsync` is unchanged.
 
 ## 0.33.3 (2026-12-11)
 

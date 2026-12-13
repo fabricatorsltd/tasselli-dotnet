@@ -450,7 +450,7 @@ internal static partial class StepUpAccess
                 http,
                 session,
                 step,
-                scope.StepUp is null && HasProof(http)
+                !scope.StepUpHeaderRedeemed && HasProof(http)
             );
         }
         if (Floor(step.Decision) is { } floor)
@@ -794,8 +794,10 @@ internal static partial class StepUpAccess
 
     // The level, and for RequireFreshStepUp the age, of the request's
     // assurance. Elevation never counts here, as for the product's own tenant
-    // rule. A proof redeemed here meets the same requirement, floor included,
-    // that the check then asks, so it is never spent on a refusal.
+    // rule. A proof redeemed here is held to the same requirement, floor
+    // included, that the check then asks; one below it is spent and the check
+    // answers as without a proof. A header the request already redeemed, in
+    // the assurance wrapper, is never redeemed again.
     private static async Task MeetAsync(
         HttpContext http,
         SessionHttpIdentityFeature feature,
@@ -810,7 +812,7 @@ internal static partial class StepUpAccess
             feature,
             http
         );
-        if (scope.StepUp is null)
+        if (!scope.StepUpHeaderRedeemed)
         {
             await RedeemAsync(
                 http,
@@ -891,7 +893,8 @@ internal static partial class StepUpAccess
             );
         }
         SessionAuthentication login = feature.Identity.Session.Authentication;
-        VerifiedAuthentication verified;
+        VerifiedAuthentication? verified;
+        scope.StepUpHeaderRedeemed = true;
         try
         {
             verified = await scope.RunAsAsync(actor, () =>
@@ -921,7 +924,11 @@ internal static partial class StepUpAccess
         {
             throw AuthenticationPolicyEvaluator.Denied();
         }
-        scope.SetStepUp(verified, login.Assurance, feature.Client.Binding);
+        // Null: an authentic proof below the level, spent; judged as none.
+        if (verified is not null)
+        {
+            scope.SetStepUp(verified, login.Assurance, feature.Client.Binding);
+        }
     }
 
     // Whether the subject has a second factor the policy can ask of them, as

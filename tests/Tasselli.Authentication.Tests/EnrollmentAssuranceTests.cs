@@ -350,13 +350,15 @@ public sealed class EnrollmentAssuranceTests
                 account.SessionVersion
             )
         ).Token;
-        VerifiedAuthentication verified = await f.Primary.RedeemStepUpAsync(
-            token,
-            f.Base.Subject,
-            null,
-            AuthenticationAssurance.Primary,
-            default
-        );
+        VerifiedAuthentication verified = (
+            await f.Primary.RedeemStepUpAsync(
+                token,
+                f.Base.Subject,
+                null,
+                AuthenticationAssurance.Primary,
+                default
+            )
+        )!;
         Assert.Equal(StrongAuthenticationMethods.Primary, verified.Method);
         Assert.Equal(grant.Session.Id, verified.SessionId);
     }

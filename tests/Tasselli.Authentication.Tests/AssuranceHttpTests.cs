@@ -33,8 +33,8 @@ public sealed partial class SessionHttpTests
         );
         string proof = await StepUpAsync(caller);
 
-        // A permission denial, an endpoint without assurance and an
-        // insufficient proof all leave the proof unconsumed.
+        // A permission denial and an endpoint without assurance leave the
+        // proof unconsumed.
         using (
             HttpResponseMessage denied = await caller.SendAsync(
                 "/assurance/denied",
@@ -55,18 +55,38 @@ public sealed partial class SessionHttpTests
         {
             plain.EnsureSuccessStatusCode();
         }
+        // An authentic proof below the level is spent and answered as no
+        // proof is: a forged or a spent one stays InvalidProof.
         Assert.Equal(
-            "Authentication.InvalidProof",
+            await EnvelopeAsync(
+                await caller.SendAsync("/assurance/mfa", new { }),
+                HttpStatusCode.Unauthorized
+            ),
             await EnvelopeAsync(
                 await caller.SendAsync(
                     "/assurance/mfa",
                     new { },
                     (StepUpHeader, proof)
                 ),
-                HttpStatusCode.BadRequest
+                HttpStatusCode.Unauthorized
             )
         );
+        foreach (string refused in new[] { proof, "x." + new string('a', 43) })
+        {
+            Assert.Equal(
+                "Authentication.InvalidProof",
+                await EnvelopeAsync(
+                    await caller.SendAsync(
+                        "/assurance/primary",
+                        new { },
+                        (StepUpHeader, refused)
+                    ),
+                    HttpStatusCode.BadRequest
+                )
+            );
+        }
 
+        proof = await StepUpAsync(caller);
         Assert.Equal(
             "Primary",
             await StepUpSeenAsync(

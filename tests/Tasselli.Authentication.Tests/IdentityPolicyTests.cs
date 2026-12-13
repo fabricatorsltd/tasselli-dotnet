@@ -1581,15 +1581,17 @@ public sealed class IdentityPolicyTests
                 )
             ).Code
         );
-        VerifiedAuthentication redeemed = await scope.RunAsAsync(current, () =>
-            service.RedeemStepUpAsync(
-                proof.Token,
-                Subject,
-                null,
-                AuthenticationAssurance.Primary,
-                default
+        VerifiedAuthentication redeemed = (
+            await scope.RunAsAsync(current, () =>
+                service.RedeemStepUpAsync(
+                    proof.Token,
+                    Subject,
+                    null,
+                    AuthenticationAssurance.Primary,
+                    default
+                )
             )
-        );
+        )!;
         Assert.Equal(account.SecurityVersion, redeemed.SecurityVersion);
 
         // The public 0.24 redemption keeps its behaviour.

@@ -202,7 +202,9 @@ password or provider reauthentication, or a new login, can resolve it (since
 0.34.0; see [which proof resolves which code](doc:identity-http#send-a-step-up-proof-with-a-request)).
 
 The proof is redeemed after the authorization middleware admitted the request,
-so a permission denial or a restricted session never spends it. Both
+so a permission denial or a restricted session never spends it. Since 0.34.0 an
+authentic proof below the requirement is spent and the request is answered as
+one without a proof. Both
 conventions need `AddTasselliAssurance`, which `AddTasselliIdentity`
 calls; without it the request throws `InvalidOperationException`. The client
 side, the header and the response codes are in

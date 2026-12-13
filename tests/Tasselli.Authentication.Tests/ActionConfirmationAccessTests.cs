@@ -532,14 +532,21 @@ public sealed partial class SessionHttpTests
         peer.Address = ZoneOutside;
 
         // The session's own Primary login falls short of the level the rule
-        // asks, and so does a Primary proof, which stays unspent.
-        Assert.Contains(
-            await EnvelopeAsync(
-                await caller.SendAsync(Verify, body),
-                HttpStatusCode.Unauthorized
-            ),
-            UnmetAges
+        // asks, and so does a Primary proof: spent, and answered as none.
+        string unmet = await EnvelopeAsync(
+            await caller.SendAsync(Verify, body),
+            HttpStatusCode.Unauthorized
         );
+        Assert.Contains(unmet, UnmetAges);
+        Assert.Equal(
+            unmet,
+            await EnvelopeAsync(
+                await caller.SendAsync(Verify, body, (StepUpHeader, password)),
+                HttpStatusCode.Unauthorized
+            )
+        );
+        // Inside, the action's own requirement is met by a Primary proof.
+        peer.Address = ZoneInside;
         Assert.Equal(
             "Authentication.InvalidProof",
             await EnvelopeAsync(
@@ -547,8 +554,7 @@ public sealed partial class SessionHttpTests
                 HttpStatusCode.BadRequest
             )
         );
-        // Inside, the action's own requirement is met by that same proof.
-        peer.Address = ZoneInside;
+        password = await PasswordProofAsync(caller);
         Assert.NotEmpty(
             await TicketAsync(
                 caller,

@@ -1272,11 +1272,28 @@ rigenerazione dei codici di recupero seguono la stessa regola, e una prima
 registrazione, senza ancora un fattore, richiede una prova primaria. Prima della
 0.34.0 ogni autenticazione troppo vecchia rispondeva `ReauthenticationRequired`.
 
+Dalla 0.34.0 una prova che supera ogni controllo (emessa per questa sessione,
+non scaduta, non usata, emessa per la verifica rafforzata) ma è sotto il livello
+che l'endpoint chiede, o sotto la garanzia della sessione stessa (una prova TOTP
+su una sessione passkey), viene consumata, e la richiesta riceve la risposta che
+riceverebbe senza prova: 401 `Authentication.StepUpRequired` dove una verifica
+rafforzata serve l'account, oppure la risposta dell'endpoint dove basta la
+sessione. Una prova del genere non alza né abbassa mai la sessione. Rispondeva
+400 `Authentication.InvalidProof` e non veniva consumata. L'header viene
+riscattato una sola volta per richiesta, quindi un controllo successivo della
+stessa richiesta, come `RequireTasselliTenantMfaAsync` dietro il wrapper, non lo
+legge più. Ogni altra prova rifiutata, sconosciuta, falsificata, già
+usata, scaduta, emessa per un'altra sessione o troppo vecchia, risponde 400
+`Authentication.InvalidProof` e le risposte non le distinguono. Vale ovunque
+Tasselli legge l'header di verifica rafforzata: `AcceptTasselliStepUp`,
+`RequireTasselliTenantMfaAsync`, le route di revoca delle sessioni e
+`POST /action-confirmations/verify`.
+
 | Risposta | Prova consumata | Azione del client |
 | --- | --- | --- |
 | 400 `Authentication.InvalidInput` | No | Invia esattamente un header di verifica rafforzata |
 | 400 `Authentication.InvalidProof` | No | Chiedi una nuova verifica rafforzata; la prova non è valida o è troppo vecchia |
-| 401 `Authentication.StepUpRequired` | Sì, quando ne è stata inviata e riscattata una | Esegui la verifica rafforzata con un metodo di `stepUp.methods` e riprova con l'header, oppure usa `/elevate` quando l'endpoint ammette l'elevazione |
+| 401 `Authentication.StepUpRequired` | Sì, quando ne è stata inviata e riscattata una, anche una sotto il livello | Esegui la verifica rafforzata con un metodo di `stepUp.methods` e riprova con l'header, oppure usa `/elevate` quando l'endpoint ammette l'elevazione |
 | 401 `Authentication.ReauthenticationRequired` | Come sopra | Nessuna verifica rafforzata può risolverla: riautenticati con una password o un provider e riprova con quella prova, oppure accedi di nuovo; un endpoint che chiede più di Primary richiede prima la registrazione di un fattore |
 | 401 `Authentication.MfaLoginRequired` | Sì, quando ne è stata inviata una: `RequireTasselliTenantMfaAsync` viene eseguito nell'endpoint, dopo il riscatto | Accedi di nuovo con un secondo fattore |
 | 401 `Authentication.InvalidSession` o `Authentication.Unauthorized` | No | Rinnova la sessione o accedi |

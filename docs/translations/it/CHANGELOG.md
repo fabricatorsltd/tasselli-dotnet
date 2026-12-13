@@ -357,6 +357,17 @@
 - Correzione: il 400 `Authentication.InvalidInput` di un endpoint con conferma
   dell'azione indica nella descrizione il formato della chiave dell'operazione, da 16
   a 128 caratteri tra `A-Z`, `a-z`, `0-9`, `_` e `-`.
+- Cambio di comportamento: una prova di verifica rafforzata che supera ogni controllo
+  (emessa per questa sessione, non scaduta, non usata, emessa per la verifica
+  rafforzata) ma è sotto il livello che la richiesta chiede, o sotto la garanzia della
+  sessione stessa, viene consumata una sola volta per richiesta, e la richiesta
+  riceve la risposta che riceve senza prova, di solito 401
+  `Authentication.StepUpRequired`, dove rispondeva 400 `Authentication.InvalidProof` e
+  non veniva consumata. Vale ovunque Tasselli legge l'header di verifica rafforzata:
+  `RequireTasselliAssurance`, `AcceptTasselliStepUp`, `RequireTasselliTenantMfaAsync`,
+  le route di revoca delle sessioni e `POST /action-confirmations/verify`. Ogni altra
+  prova rifiutata risponde ancora 400 `Authentication.InvalidProof`, allo stesso modo.
+  `StrongAuthenticationService.RedeemAsync` non cambia.
 
 ## 0.33.3 (2026-12-11)
 

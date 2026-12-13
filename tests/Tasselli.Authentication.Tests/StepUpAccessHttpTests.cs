@@ -138,7 +138,7 @@ public sealed partial class SessionHttpTests
     [Theory]
     [InlineData(SessionProfile.Browser)]
     [InlineData(SessionProfile.Native)]
-    public async Task AFactorAtTheWrapperRaisesTheLevelAndLeavesAWeakProofUnspent(
+    public async Task AFactorAtTheWrapperRaisesTheLevelAndSpendsAWeakProof(
         SessionProfile profile
     )
     {
@@ -153,8 +153,31 @@ public sealed partial class SessionHttpTests
         string proof = await StepUpAsync(caller);
 
         // Outside, a Primary session and a Primary proof both fall short of
-        // the level the rule asks, and the proof is not consumed.
+        // the level the rule asks: the proof is spent and the request gets
+        // the answer it gets without one.
         peer.Address = ZoneOutside;
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    "/su/primary",
+                    new { },
+                    (StepUpHeader, proof)
+                ),
+                HttpStatusCode.Unauthorized
+            )
+        );
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync("/su/primary", new { }),
+                HttpStatusCode.Unauthorized
+            )
+        );
+
+        // Inside the rule does not match: the spent proof is refused and a
+        // new one is accepted.
+        peer.Address = ZoneInside;
         Assert.Equal(
             "Authentication.InvalidProof",
             await EnvelopeAsync(
@@ -166,16 +189,7 @@ public sealed partial class SessionHttpTests
                 HttpStatusCode.BadRequest
             )
         );
-        Assert.Equal(
-            "Authentication.ReauthenticationRequired",
-            await EnvelopeAsync(
-                await caller.SendAsync("/su/primary", new { }),
-                HttpStatusCode.Unauthorized
-            )
-        );
-
-        // Inside the rule does not match and the same proof is accepted.
-        peer.Address = ZoneInside;
+        proof = await StepUpAsync(caller);
         Assert.Equal(
             "Primary",
             await StepUpSeenAsync(
@@ -485,7 +499,18 @@ public sealed partial class SessionHttpTests
         peer.Address = ZoneOutside;
 
         // The endpoint declares no requirement, but the rule raises the
-        // floor of the request: a Primary proof is refused and left unspent.
+        // floor of the request: a Primary proof falls short of it, is spent,
+        // and the endpoint runs as it does without a proof.
+        Assert.Null(
+            await StepUpSeenAsync(
+                await caller.SendAsync(
+                    "/su/accept",
+                    new { },
+                    (StepUpHeader, proof)
+                )
+            )
+        );
+        peer.Address = ZoneInside;
         Assert.Equal(
             "Authentication.InvalidProof",
             await EnvelopeAsync(
@@ -497,7 +522,7 @@ public sealed partial class SessionHttpTests
                 HttpStatusCode.BadRequest
             )
         );
-        peer.Address = ZoneInside;
+        proof = await StepUpAsync(caller);
         Assert.Equal(
             "Primary",
             await StepUpSeenAsync(
@@ -1372,6 +1397,76 @@ public sealed partial class SessionHttpTests
         Assert.Equal(
             (HttpStatusCode.BadRequest, "Authentication.InvalidProof"),
             (status, code)
+        );
+    }
+
+    [Fact]
+    public async Task AWeakProofIsRedeemedOnceAndTheRequestRunsAsWithoutOne()
+    {
+        AccessPeer peer = new() { Address = ZoneInside };
+        using var signing = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var tenants = new CountingTenants();
+        tenants.Set(
+            "team-a",
+            TenantPolicy(
+                "team-a",
+                AccessOutcome.RequireMultiFactor,
+                AccessPoint.StepUp
+            )
+        );
+        await using var host = new HttpFixture();
+        await StartStepUpTenantAsync(host, signing, peer, tenants);
+        using PasskeyTests.SoftwareAuthenticator device =
+            await StaffDeviceAsync(host);
+        // A fresh PhishingResistant session: a TOTP proof is below it.
+        Caller caller = await Caller.PasskeyLoginAsync(
+            host,
+            SessionProfile.Native,
+            device
+        );
+        JsonElement enrollment = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment",
+                new { name = "Phone" }
+            )
+        );
+        string secret = enrollment.GetProperty("sharedSecret").GetString()!;
+        await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment/complete",
+                new
+                {
+                    challengeId = enrollment
+                        .GetProperty("challengeId")
+                        .GetString(),
+                    code = host.State.Base.Code(secret),
+                }
+            )
+        );
+
+        // A plain accept-only endpoint spends it and runs without it.
+        host.State.Base.Clock.Advance();
+        Assert.Null(
+            await StepUpSeenAsync(
+                await caller.SendAsync(
+                    "/su/accept",
+                    new { },
+                    (StepUpHeader, await TotpStepUpAsync(caller, host, secret))
+                )
+            )
+        );
+
+        // Outside, the tenant rule behind the wrapper never redeems the
+        // spent header again: the session alone meets it.
+        peer.Address = ZoneOutside;
+        host.State.Base.Clock.Advance();
+        Assert.Equal(
+            (HttpStatusCode.OK, "ok", (string?)null),
+            await ProbeAsync(
+                caller,
+                "/tmfa-accept/team-a",
+                (StepUpHeader, await TotpStepUpAsync(caller, host, secret))
+            )
         );
     }
 

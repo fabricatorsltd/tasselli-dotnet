@@ -223,7 +223,8 @@ nuovo login (dalla 0.34.0; vedi
 
 La prova viene riscattata dopo che il middleware di autorizzazione ha ammesso
 la richiesta, quindi un permesso negato o una sessione con restrizioni non la
-consumano mai. Entrambe le convenzioni richiedono `AddTasselliAssurance`, che
+consumano mai. Dalla 0.34.0 una prova autentica sotto il requisito viene
+consumata e la richiesta riceve la risposta di una richiesta senza prova. Entrambe le convenzioni richiedono `AddTasselliAssurance`, che
 `AddTasselliIdentity` chiama; senza di essa la richiesta genera
 `InvalidOperationException`. Il lato client, l'header e i codici di risposta
 sono nella [guida alle route di identità](doc:identity-http#send-a-step-up-proof-with-a-request).

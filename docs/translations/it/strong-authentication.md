@@ -896,6 +896,12 @@ policy più severa ma mai allentarla. `RedeemAsync` con un minimo risponde
 dell'età e non la consuma. Gli overload esistenti mantengono il loro
 comportamento. `RequireTasselliAssurance` su un endpoint usa questi overload;
 consulta i [requisiti degli endpoint](doc:authorization#combine-permission-and-assurance).
+Dove Tasselli legge da sé l'header di verifica rafforzata, dalla 0.34.0 una
+prova che supera ogni altro controllo ma è sotto il livello o sotto la garanzia
+della sessione stessa viene consumata e la richiesta riceve la risposta di una
+richiesta senza prova (vedi
+[invia una prova di verifica rafforzata con una richiesta](doc:identity-http#send-a-step-up-proof-with-a-request));
+`RedeemAsync` chiamato dall'host mantiene la risposta descritta sopra.
 
 Dalla 0.34.0 `RequireCurrentAssuranceAsync` indica quale prova risolve
 un'autenticazione più vecchia dell'età. Genera `Authentication.StepUpRequired`

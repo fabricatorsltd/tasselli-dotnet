@@ -270,6 +270,7 @@ public static partial class IdentityEndpoints
         VerifiedAuthentication? proof = null;
         if (header.Count == 1)
         {
+            scope.StepUpHeaderRedeemed = true;
             try
             {
                 proof = await scope.RunAsAsync(actor, () =>
@@ -293,7 +294,12 @@ public static partial class IdentityEndpoints
                     "Authentication.InvalidProof"
                 );
             }
-            scope.SetStepUp(proof, login.Assurance, feature.Client.Binding);
+            // Null: an authentic proof below the level, spent; verified as
+            // a request without one.
+            if (proof is not null)
+            {
+                scope.SetStepUp(proof, login.Assurance, feature.Client.Binding);
+            }
         }
         await scope.RunAsAsync(actor, () =>
             authentication.RequireCurrentAssuranceAsync(

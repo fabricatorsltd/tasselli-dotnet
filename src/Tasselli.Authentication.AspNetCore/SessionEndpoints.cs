@@ -838,17 +838,31 @@ public static class SessionEndpoints
             null,
             scope
         );
-        return await scope.RunAsAsync(
-            TasselliAssurance.SessionActor(feature, http),
-            () =>
-                authentication.RedeemStepUpAsync(
-                    values[0]!,
-                    login.Subject,
-                    null,
-                    login.Assurance,
-                    http.RequestAborted
-                )
-        );
+        scope.StepUpHeaderRedeemed = true;
+        try
+        {
+            // Null: an authentic proof below the step-up policy or the
+            // session, spent; the revocation is judged as one without a proof.
+            return await scope.RunAsAsync(
+                TasselliAssurance.SessionActor(feature, http),
+                () =>
+                    authentication.RedeemStepUpAsync(
+                        values[0]!,
+                        login.Subject,
+                        null,
+                        login.Assurance,
+                        http.RequestAborted
+                    )
+            );
+        }
+        catch (StrongAuthenticationException error)
+            when (error.Code == "Authentication.MethodUnavailable")
+        {
+            // As the assurance wrapper answers it.
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidProof"
+            );
+        }
     }
 
     private static async Task<IResult> ReplyAsync(

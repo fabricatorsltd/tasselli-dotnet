@@ -1335,8 +1335,9 @@ app.MapTasselliAuditEntries(options =>
   route di rivelazione lo step-up aggiunge 401
   `Authentication.ReauthenticationRequired` o
   `Authentication.StepUpRequired` senza un'autenticazione abbastanza recente,
-  400 `Authentication.InvalidProof` per una prova scaduta, già usata o
-  insufficiente e 409 `Impersonation.ActorRefused`. Ogni risposta scritta
+  400 `Authentication.InvalidProof` per una prova scaduta o già usata (dalla
+  0.34.0 una prova autentica sotto il livello viene consumata e riceve la
+  risposta di nessuna prova) e 409 `Impersonation.ActorRefused`. Ogni risposta scritta
   dalle route e dallo
   step-up è `Cache-Control: no-store`; il rate limiter scrive da sé il suo 429,
   quindi imposta l'header nel suo `OnRejected` se ti serve anche lì.

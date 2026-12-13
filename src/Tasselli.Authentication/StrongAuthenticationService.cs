@@ -792,14 +792,16 @@ public sealed partial class StrongAuthenticationService(
         AuthenticationPurpose purpose,
         CancellationToken cancellationToken = default
     ) =>
-        RedeemCoreAsync(
-            token,
-            subject,
-            purpose,
-            null,
-            AuthenticationAssurance.None,
-            false,
-            cancellationToken
+        Redeemed(
+            RedeemCoreAsync(
+                token,
+                subject,
+                purpose,
+                null,
+                AuthenticationAssurance.None,
+                false,
+                cancellationToken
+            )
         );
 
     /// <summary>Same as RedeemAsync, with the proof also held to minimum: a proof below its level or older than its age is InvalidProof and stays unconsumed.</summary>
@@ -812,14 +814,16 @@ public sealed partial class StrongAuthenticationService(
     )
     {
         ArgumentNullException.ThrowIfNull(minimum);
-        return RedeemCoreAsync(
-            token,
-            subject,
-            purpose,
-            minimum,
-            AuthenticationAssurance.None,
-            false,
-            cancellationToken
+        return Redeemed(
+            RedeemCoreAsync(
+                token,
+                subject,
+                purpose,
+                minimum,
+                AuthenticationAssurance.None,
+                false,
+                cancellationToken
+            )
         );
     }
 
@@ -1313,10 +1317,11 @@ public sealed partial class StrongAuthenticationService(
             : null;
     }
 
-    // For the assurance wrapper: the proof must also meet the session's own
-    // assurance and the session must be at the account's security version,
-    // so a proof the step-up overlay would not apply stays unused.
-    internal Task<VerifiedAuthentication> RedeemStepUpAsync(
+    // For the step-up header: the session must be at the account's security
+    // version. A proof below the level or the session's own assurance is
+    // spent and gives null, so the request goes on as one without a proof:
+    // the step-up overlay never applies a proof that would lower the actor.
+    internal Task<VerifiedAuthentication?> RedeemStepUpAsync(
         string token,
         AuthenticationSubject subject,
         AssuranceRequirement? minimum,
@@ -1333,7 +1338,13 @@ public sealed partial class StrongAuthenticationService(
             cancellationToken
         );
 
-    private async Task<VerifiedAuthentication> RedeemCoreAsync(
+    // A host's own redemption never sees the spent path: its floor is None and
+    // a proof below its level is refused before anything is spent.
+    private static async Task<VerifiedAuthentication> Redeemed(
+        Task<VerifiedAuthentication?> redemption
+    ) => await redemption ?? throw Error("Authentication.InvalidProof");
+
+    private async Task<VerifiedAuthentication?> RedeemCoreAsync(
         string token,
         AuthenticationSubject subject,
         AuthenticationPurpose purpose,
@@ -1394,8 +1405,7 @@ public sealed partial class StrongAuthenticationService(
             );
         if (
             completion is null
-            || !Meets(completion.Assurance, policy, minimum)
-            || !AuthenticationRules.Meets(completion.Assurance, floor)
+            || !currentActor && !Meets(completion.Assurance, policy, minimum)
             // The session was authenticated before a security change the
             // proof already carries; redeeming would ride the old session.
             || currentActor && actor.SecurityVersion != account.SecurityVersion
@@ -1405,6 +1415,13 @@ public sealed partial class StrongAuthenticationService(
         }
 
         RequireMethod(policy, completion.Method);
+        // A step-up header proof that passed every other check but is below
+        // the level or the session's own assurance is spent and answered as
+        // no proof would be: the client learns only what the request needs,
+        // never why a proof was refused, and it never reaches the actor.
+        bool weak =
+            !Meets(completion.Assurance, policy, minimum)
+            || !AuthenticationRules.Meets(completion.Assurance, floor);
         await CommitAsync(
             account with
             {
@@ -1416,6 +1433,10 @@ public sealed partial class StrongAuthenticationService(
             "Authentication.ProofRedeemed",
             cancellationToken
         );
+        if (weak)
+        {
+            return null;
+        }
         return new(
             subject,
             completion.Assurance,

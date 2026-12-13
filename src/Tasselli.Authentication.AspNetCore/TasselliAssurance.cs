@@ -600,7 +600,8 @@ public static class TasselliAssurance
         CancellationToken cancellationToken = context.RequestAborted;
         if (token is { } proof)
         {
-            VerifiedAuthentication verified;
+            VerifiedAuthentication? verified;
+            scope.StepUpHeaderRedeemed = true;
             try
             {
                 // Accept-only endpoints hold the proof to the host policy and
@@ -653,7 +654,16 @@ public static class TasselliAssurance
                 );
                 return;
             }
-            scope.SetStepUp(verified, login.Assurance, feature.Client.Binding);
+            // Null: an authentic proof below the level, spent; the request
+            // goes on as one without a proof and gets its answer.
+            if (verified is not null)
+            {
+                scope.SetStepUp(
+                    verified,
+                    login.Assurance,
+                    feature.Client.Binding
+                );
+            }
         }
         if (requirement is not null)
         {

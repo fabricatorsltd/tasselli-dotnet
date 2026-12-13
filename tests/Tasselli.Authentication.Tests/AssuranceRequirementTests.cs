@@ -217,7 +217,7 @@ public sealed class AssuranceRequirementTests
     }
 
     [Fact]
-    public async Task WrapperRedemptionLeavesAProofBelowTheSessionUnconsumed()
+    public async Task WrapperRedemptionSpendsAProofBelowTheSessionAndGivesNothing()
     {
         await using var f = new PasswordFixture();
         await f.InitializeAsync();
@@ -231,7 +231,17 @@ public sealed class AssuranceRequirementTests
             AuthenticationAssurance.MultiFactor
         );
 
-        // A Primary proof cannot raise a MultiFactor session, so it is kept.
+        // A Primary proof cannot raise a MultiFactor session: it is spent
+        // and gives nothing, so the request goes on without a proof.
+        Assert.Null(
+            await service.RedeemStepUpAsync(
+                token,
+                f.Subject,
+                null,
+                AuthenticationAssurance.MultiFactor,
+                default
+            )
+        );
         Assert.Equal(
             "Authentication.InvalidProof",
             await CodeAsync(() =>
@@ -239,18 +249,21 @@ public sealed class AssuranceRequirementTests
                     token,
                     f.Subject,
                     null,
-                    AuthenticationAssurance.MultiFactor,
+                    AuthenticationAssurance.Primary,
                     default
                 )
             )
         );
-        VerifiedAuthentication verified = await service.RedeemStepUpAsync(
-            token,
-            f.Subject,
-            null,
-            AuthenticationAssurance.Primary,
-            default
-        );
+        token = await StepUpProofAsync(f, service, scope);
+        VerifiedAuthentication verified = (
+            await service.RedeemStepUpAsync(
+                token,
+                f.Subject,
+                null,
+                AuthenticationAssurance.Primary,
+                default
+            )
+        )!;
         Assert.Equal(AuthenticationAssurance.Primary, verified.Assurance);
     }
 

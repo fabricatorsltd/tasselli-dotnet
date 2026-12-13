@@ -31,6 +31,11 @@ public sealed class AuthenticationActorScope
     // Set once an enrollment challenge recorded StepUp for its completion.
     internal bool StepUpRecorded { get; set; }
 
+    // Set by every Tasselli site that redeems the step-up header, whatever
+    // the outcome: the header is read once per request, so a proof spent
+    // below the level is never redeemed again by a later check.
+    internal bool StepUpHeaderRedeemed { get; set; }
+
     // The level and age a StepUp access rule raised for this request (RFC
     // 0002): every assurance check of a StrongAuthenticationService built
     // with this scope is held to it as well, a factor management check only

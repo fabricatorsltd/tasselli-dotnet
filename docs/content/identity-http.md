@@ -1188,11 +1188,27 @@ recovery code regeneration follow the same rule, and a first enrollment, with no
 factor yet, takes a primary proof. Before 0.34.0 every authentication that was
 too old answered `ReauthenticationRequired`.
 
+Since 0.34.0 a proof that passes every check (made for this session, unexpired,
+unspent, minted for step-up) but is below the level the endpoint asks for, or
+below the session's own assurance (a TOTP proof on a passkey session), is spent,
+and the request gets the answer it would get without a proof: 401
+`Authentication.StepUpRequired` where a step-up serves the account, or the
+endpoint's own answer where the session alone meets it. Such a proof never
+raises or lowers the session. It answered 400 `Authentication.InvalidProof` and
+stayed unspent. The header is redeemed once per request, so a later check of
+the same request, such as `RequireTasselliTenantMfaAsync` behind the wrapper,
+never reads it again. Every other refused proof,
+unknown, forged, spent, expired, made for another session or too old, answers
+400 `Authentication.InvalidProof` and the answers do not tell them apart. The
+same holds wherever Tasselli reads the step-up header: `AcceptTasselliStepUp`,
+`RequireTasselliTenantMfaAsync`, the session revocation routes and
+`POST /action-confirmations/verify`.
+
 | Response | Proof consumed | Client action |
 | --- | --- | --- |
 | 400 `Authentication.InvalidInput` | No | Send exactly one step-up header |
 | 400 `Authentication.InvalidProof` | No | Ask for a new step-up; the proof is invalid or too old |
-| 401 `Authentication.StepUpRequired` | Yes, when one was sent and redeemed | Step up with a method of `stepUp.methods` and retry with the header, or use `/elevate` when the endpoint allows elevation |
+| 401 `Authentication.StepUpRequired` | Yes, when one was sent and redeemed, also one below the level | Step up with a method of `stepUp.methods` and retry with the header, or use `/elevate` when the endpoint allows elevation |
 | 401 `Authentication.ReauthenticationRequired` | As above | No step-up can resolve it: reauthenticate with a password or provider and retry with that proof, or sign in again; an endpoint that asks for more than Primary needs a factor enrolled first |
 | 401 `Authentication.MfaLoginRequired` | Yes, when one was sent: `RequireTasselliTenantMfaAsync` runs in the endpoint, after the redemption | Sign in again with a second factor |
 | 401 `Authentication.InvalidSession` or `Authentication.Unauthorized` | No | Refresh or sign in |

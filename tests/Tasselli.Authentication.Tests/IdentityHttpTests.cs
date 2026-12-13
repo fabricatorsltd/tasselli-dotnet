@@ -26,6 +26,176 @@ namespace Tasselli.Integrations.Tests;
 // the HTTP fixture.
 public sealed partial class SessionHttpTests
 {
+    [Fact]
+    public async Task AnAuthenticProofBelowTheLevelIsSpentAndAnsweredAsNoProof()
+    {
+        await using var host = new HttpFixture();
+        await StartIdentityAsync(host, Admitted(host), map: app =>
+            app.MapPost("/identity-test/strong", () => Results.Ok())
+                .RequireTasselliAssurance(
+                    AuthenticationAssurance.PhishingResistant,
+                    TimeSpan.FromMinutes(10)
+                )
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        JsonElement totp = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment",
+                new { name = "Phone" }
+            )
+        );
+        string secret = totp.GetProperty("sharedSecret").GetString()!;
+        await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment/complete",
+                new
+                {
+                    challengeId = totp.GetProperty("challengeId").GetString(),
+                    code = host.State.Base.Code(secret),
+                }
+            )
+        );
+        async Task<string> StrongAsync(string? proof, HttpStatusCode status) =>
+            await EnvelopeAsync(
+                proof is null
+                    ? await caller.SendAsync("/identity-test/strong", new { })
+                    : await caller.SendAsync(
+                        "/identity-test/strong",
+                        new { },
+                        (StepUpHeader, proof)
+                    ),
+                status
+            );
+        Assert.Equal(
+            "Authentication.StepUpRequired",
+            await StrongAsync(null, HttpStatusCode.Unauthorized)
+        );
+
+        // A MultiFactor proof that passes every other check: 401 as with
+        // no proof, and spent.
+        host.State.Base.Clock.Advance();
+        string proof = await TotpStepUpAsync(caller, host, secret);
+        Assert.Equal(
+            "Authentication.StepUpRequired",
+            await StrongAsync(proof, HttpStatusCode.Unauthorized)
+        );
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/factors/recovery-codes",
+                    new { },
+                    (StepUpHeader, proof)
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+
+        // A forged, a spent and an expired proof stay alike.
+        host.State.Base.Clock.Advance();
+        string expired = await TotpStepUpAsync(caller, host, secret);
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(6));
+        await caller.RefreshAsync();
+        foreach (
+            string refused in new[]
+            {
+                "x." + new string('a', 43),
+                proof,
+                expired,
+            }
+        )
+        {
+            Assert.Equal(
+                "Authentication.InvalidProof",
+                await StrongAsync(refused, HttpStatusCode.BadRequest)
+            );
+        }
+    }
+
+    [Fact]
+    public async Task AProofBelowTheSessionAndTheLevelIsSpentAndAnsweredAsNoProof()
+    {
+        await using var host = new HttpFixture();
+        await StartIdentityAsync(host, Admitted(host), map: app =>
+        {
+            app.MapPost("/identity-test/strong", () => Results.Ok())
+                .RequireTasselliAssurance(
+                    AuthenticationAssurance.PhishingResistant,
+                    TimeSpan.FromMinutes(10)
+                );
+            app.MapPost("/identity-test/mfa", () => Results.Ok())
+                .RequireTasselliAssurance(
+                    AuthenticationAssurance.MultiFactor,
+                    TimeSpan.FromMinutes(10)
+                );
+        });
+        using PasskeyTests.SoftwareAuthenticator device =
+            await StaffDeviceAsync(host);
+        Caller caller = await Caller.PasskeyLoginAsync(
+            host,
+            SessionProfile.Native,
+            device
+        );
+        JsonElement totp = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment",
+                new { name = "Phone" }
+            )
+        );
+        string secret = totp.GetProperty("sharedSecret").GetString()!;
+        await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment/complete",
+                new
+                {
+                    challengeId = totp.GetProperty("challengeId").GetString(),
+                    code = host.State.Base.Code(secret),
+                }
+            )
+        );
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(11));
+        await caller.RefreshAsync();
+        Assert.Equal(
+            "Authentication.StepUpRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync("/identity-test/strong", new { }),
+                HttpStatusCode.Unauthorized
+            )
+        );
+
+        // A MultiFactor proof is below the PhishingResistant session, and
+        // below or at the level: spent, and answered as no proof.
+        foreach (
+            string path in new[]
+            {
+                "/identity-test/strong",
+                "/identity-test/mfa",
+            }
+        )
+        {
+            host.State.Base.Clock.Advance();
+            string proof = await TotpStepUpAsync(caller, host, secret);
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                Assert.Equal(
+                    attempt == 0
+                        ? "Authentication.StepUpRequired"
+                        : "Authentication.InvalidProof",
+                    await EnvelopeAsync(
+                        await caller.SendAsync(
+                            path,
+                            new { },
+                            (StepUpHeader, proof)
+                        ),
+                        attempt == 0
+                            ? HttpStatusCode.Unauthorized
+                            : HttpStatusCode.BadRequest
+                    )
+                );
+            }
+        }
+    }
+
     [Theory]
     [InlineData(SessionProfile.Browser)]
     [InlineData(SessionProfile.Native)]

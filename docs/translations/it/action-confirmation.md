@@ -426,7 +426,9 @@ La route esegue questi passi, in ordine:
    verifica rafforzata, rispetto al requisito registrato nella challenge. Un
    requisito non soddisfatto risponde come il wrapper di assurance: 401
    `Authentication.StepUpRequired` o `Authentication.ReauthenticationRequired`, 400
-   `Authentication.InvalidProof` oppure 409 `Authentication.Conflict`.
+   `Authentication.InvalidProof` oppure 409 `Authentication.Conflict`. Dalla
+   0.34.0 una prova autentica sotto il requisito viene consumata e il controllo
+   procede come senza prova.
 5. Segna la challenge come verificata con un solo aggiornamento condizionale,
    scrive `Authentication.ActionConfirmed` nell'audit e restituisce il ticket.
 
