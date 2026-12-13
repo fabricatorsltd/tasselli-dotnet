@@ -22,10 +22,10 @@ public sealed class RememberedFactorRecord
 
     /// <summary>The SHA-256 of the device secret as 64 lowercase hex characters.</summary>
     public string SecretHash { get; set; } = "";
-    public string ZoneId { get; set; } = "";
+    public string? ZoneId { get; set; }
 
     /// <summary>The fingerprint of the zone's networks when the grant was issued.</summary>
-    public string ZoneFingerprint { get; set; } = "";
+    public string? ZoneFingerprint { get; set; }
 
     /// <summary>The StrongAuthenticationMethods value of the factor: Passkey or Totp.</summary>
     public int Method { get; set; }
@@ -52,11 +52,9 @@ public sealed class RememberedFactorConfiguration(string? schema = null)
         builder.Property(row => row.Authority).IsRequired().HasMaxLength(128);
         builder.Property(row => row.AccountKey).IsRequired().HasMaxLength(64);
         builder.Property(row => row.SecretHash).IsRequired().HasMaxLength(64);
-        builder.Property(row => row.ZoneId).IsRequired().HasMaxLength(64);
-        builder
-            .Property(row => row.ZoneFingerprint)
-            .IsRequired()
-            .HasMaxLength(64);
+        // Null for a network-free grant (RememberedFactor.AnyNetwork).
+        builder.Property(row => row.ZoneId).HasMaxLength(64);
+        builder.Property(row => row.ZoneFingerprint).HasMaxLength(64);
         // A presented device secret is found by its hash alone.
         builder.HasIndex(row => row.SecretHash).IsUnique();
         // The cap reads the live grants of one account.

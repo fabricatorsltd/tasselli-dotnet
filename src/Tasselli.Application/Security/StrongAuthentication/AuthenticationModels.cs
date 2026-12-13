@@ -174,6 +174,18 @@ public sealed record AuthenticationCompletion(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool RecentProviderSession { get; init; }
 
+    /// <summary>Since 0.34.0: a login proof minted from a remembered factor; the session start copies it into SessionAuthentication.RememberedFactorId.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? RememberedFactorId { get; init; }
+
+    /// <summary>Since 0.34.0: the host zone of the remembered factor; set exactly when RememberedFactorId is.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RememberedFactorZoneId { get; init; }
+
+    /// <summary>Since 0.34.0: the fingerprint of that zone's networks at issue.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RememberedFactorZoneFingerprint { get; init; }
+
     public override string ToString() => "[authentication completion]";
 }
 

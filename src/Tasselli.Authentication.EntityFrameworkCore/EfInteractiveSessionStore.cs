@@ -153,7 +153,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     completion.AuthenticatedAt,
                     account.SecurityVersion,
                     account.SessionVersion
-                );
+                )
+                {
+                    RememberedFactorId = completion.RememberedFactorId,
+                    RememberedFactorZoneId = completion.RememberedFactorZoneId,
+                    RememberedFactorZoneFingerprint =
+                        completion.RememberedFactorZoneFingerprint,
+                };
                 SessionRules.RequireLoginPolicy(
                     authentication,
                     request.Policy,
@@ -2021,6 +2027,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             proof.SessionVersion
         )
         {
+            RememberedFactorId = proof.RememberedFactorId,
+            RememberedFactorZoneId = proof.RememberedFactorZoneId,
+            RememberedFactorZoneFingerprint =
+                proof.RememberedFactorZoneFingerprint,
             Restriction = restriction,
             Elevation = elevation,
             ElevationProofHash = elevation is null ? null : elevationProofHash,
@@ -2072,7 +2082,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             stored.AuthenticatedAt,
             stored.SecurityVersion,
             stored.SessionVersion
-        );
+        )
+        {
+            RememberedFactorId = stored.RememberedFactorId,
+            RememberedFactorZoneId = stored.RememberedFactorZoneId,
+            RememberedFactorZoneFingerprint =
+                stored.RememberedFactorZoneFingerprint,
+        };
         if (
             stored.Restriction is { } restriction
             && (
@@ -2274,6 +2290,17 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         public SessionElevation? Elevation { get; init; }
 
         public string? ElevationProofHash { get; init; }
+
+        // A session admitted by a remembered factor only; omitted otherwise,
+        // so other payloads keep their bytes.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Guid? RememberedFactorId { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? RememberedFactorZoneId { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? RememberedFactorZoneFingerprint { get; init; }
 
         // Impersonation rows only; omitted otherwise, so other payloads keep
         // their 0.25 bytes.

@@ -11,6 +11,7 @@ using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.Access;
 using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Kernel.Common;
 
@@ -2348,7 +2349,11 @@ public sealed partial class LoginContinuationTests
 
         public EfLoginContinuationStore<PasswordContext> Store { get; }
 
-        private readonly Func<LoginAccess?, LoginFlowService> _flows;
+        private readonly Func<
+            LoginAccess?,
+            RememberedFactorAccess?,
+            LoginFlowService
+        > _flows;
 
         public LoginFlowService Flow { get; }
 
@@ -2388,7 +2393,7 @@ public sealed partial class LoginContinuationTests
             AuthenticationPolicyEvaluator? policies = evaluator?.Invoke(
                 identity
             );
-            _flows = access =>
+            _flows = (access, remembered) =>
                 new(
                     missing ? null : store ?? Store,
                     limiter
@@ -2410,13 +2415,17 @@ public sealed partial class LoginContinuationTests
                 )
                 {
                     Access = access,
+                    Remembered = remembered,
                 };
-            Flow = _flows(null);
+            Flow = _flows(null, null);
         }
 
         // The flow of one request with its own Login point, as each request
         // has its own scope.
-        public LoginFlowService With(LoginAccess access) => _flows(access);
+        public LoginFlowService With(
+            LoginAccess access,
+            RememberedFactorAccess? remembered = null
+        ) => _flows(access, remembered);
 
         public async Task<LoginContinuation> FindAsync(string token)
         {

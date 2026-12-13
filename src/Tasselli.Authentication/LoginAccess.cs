@@ -9,11 +9,13 @@ using Tasselli.Kernel.Common;
 
 namespace Tasselli.Authentication;
 
-// What one Login evaluation found: the decision and the host zone the
-// request address is inside, which the continuation keeps for every step.
+// What one Login evaluation found: the decision, the host zone the request
+// address is inside and the listed remembered factor zone it is inside,
+// which the continuation keeps for every step.
 internal sealed record LoginAccessResult(
     AccessDecision Decision,
-    string? HostZoneId
+    string? HostZoneId,
+    string? RelaxationZoneId = null
 );
 
 // A store that writes the access audit detail through a model of its own:
@@ -49,6 +51,7 @@ internal sealed class LoginAccess
     private readonly ISecuritySignalWriter? _signals;
     private readonly AccessRefusals? _refusals;
     private readonly AccessAddressWatch? _addresses;
+    private readonly AccessPolicySnapshot? _snapshot;
     private readonly Dictionary<
         (AuthenticationSubject, LoginMethods),
         Judged
@@ -58,6 +61,10 @@ internal sealed class LoginAccess
     // registered access.
     internal bool Active =>
         _context is { Point: AccessPoint.Login } && _evaluator is not null;
+
+    /// <summary>The snapshot of AddTasselliAccess when its own evaluator decides, else null: the remembered factor needs both.</summary>
+    internal AccessPolicySnapshot? RelaxationSnapshot =>
+        Active && _evaluator is AccessPolicyEvaluator ? _snapshot : null;
 
     // methods: the host's strong methods, without Passkey when no verifier
     // is registered. allowed: AllowedFactors of the options, used when no
@@ -73,7 +80,8 @@ internal sealed class LoginAccess
         TimeProvider clock,
         ISecuritySignalWriter? signals,
         AccessRefusals? refusals = null,
-        AccessAddressWatch? addresses = null
+        AccessAddressWatch? addresses = null,
+        AccessPolicySnapshot? snapshot = null
     )
     {
         _context = context;
@@ -87,6 +95,7 @@ internal sealed class LoginAccess
         _signals = signals;
         _refusals = refusals;
         _addresses = addresses;
+        _snapshot = snapshot;
     }
 
     // One registration for every caller that registers it: the identity
@@ -116,7 +125,8 @@ internal sealed class LoginAccess
                 provider.GetService<TimeProvider>() ?? TimeProvider.System,
                 provider.GetService<ISecuritySignalWriter>(),
                 provider.GetService<AccessRefusals>(),
-                provider.GetService<AccessAddressWatch>()
+                provider.GetService<AccessAddressWatch>(),
+                provider.GetService<AccessPolicySnapshot>()
             );
         });
 
@@ -322,11 +332,21 @@ internal sealed class LoginAccess
             : stored?.HostZoneId is { } shared && shared == current.HostZoneId
                 ? shared
             : null;
+        // The same rule for the listed zone of the remembered factor, kept
+        // apart from the host zone, which host zones that overlap can make
+        // differ.
+        string? relaxation =
+            first ? current.RelaxationZoneId
+            : stored?.RelaxationZoneId is { } same
+            && same == current.RelaxationZoneId
+                ? same
+            : null;
         return new(
             (int)folded.Outcome,
             folded.RuleId,
             folded.StepUpMaximumAge?.Ticks,
-            zone
+            zone,
+            relaxation
         );
     }
 
@@ -352,6 +372,11 @@ internal sealed class LoginAccess
 
     internal static StrongAuthenticationException Unavailable() =>
         new(AccessPolicyUnavailableError.DefaultCode);
+
+    /// <summary>Whether the address of this request is inside the listed remembered factor zone; false for an unknown zone, an unknown address or a request that is not a Login point.</summary>
+    internal bool InsideRelaxationZone(string zoneId) =>
+        RelaxationSnapshot?.RelaxationZoneContains(zoneId, _context!.Address)
+        == true;
 
     private async Task<Judged?> JudgeCoreAsync(
         AuthenticationSubject subject,
@@ -421,12 +446,21 @@ internal sealed class LoginAccess
         Judged judged = new(
             new(
                 decision,
-                (_evaluator as AccessPolicyEvaluator)?.HostZoneOf(address)
+                (_evaluator as AccessPolicyEvaluator)?.HostZoneOf(address),
+                RelaxationZoneOf(address)
             )
         );
         _results[(subject, method)] = judged;
         return judged;
     }
+
+    // The listed remembered factor zone of the address. Only the policy
+    // evaluator of AddTasselliAccess knows the zones: a host's own evaluator
+    // gives no relaxation.
+    private string? RelaxationZoneOf(IPAddress? address) =>
+        _evaluator is AccessPolicyEvaluator
+            ? _snapshot?.RelaxationZoneOf(address)
+            : null;
 
     private static StrongAuthenticationMethods Enrolled(
         AuthenticationAccount account

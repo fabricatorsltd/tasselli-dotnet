@@ -152,6 +152,23 @@ public static class TasselliAccess
         // The session /login judges its proof whether or not the identity
         // services are registered.
         LoginAccess.Register(services);
+        RememberedFactorAccess.Register(services);
+        RelaxedAssurance.Register(services);
+        services.TryAddSingleton(provider => new RememberedFactorSource(
+            provider
+                .GetRequiredService<IOptions<TasselliAccessOptions>>()
+                .Value.RememberedFactor
+                is { } remembered
+                ? new RememberedFactorSettings(
+                    remembered.Lifetime,
+                    remembered.ExcludedRoles.IsDefault
+                        ? []
+                        : remembered.ExcludedRoles,
+                    remembered.MaximumPerSubject,
+                    remembered.AnyNetwork
+                )
+                : null
+        ));
         services.TryAddScoped<AccessRequestContext>();
         services.TryAddScoped<IAccessRequestContext>(provider =>
             provider.GetRequiredService<AccessRequestContext>()
@@ -356,7 +373,8 @@ internal static partial class AccessWiring
             options.RememberedFactor is { } remembered
                 ? Or(remembered.Zones)
                 : default,
-            options.AllowTenantRelaxation
+            options.AllowTenantRelaxation,
+            options.RememberedFactor is { AnyNetwork: true }
         );
 
     // The header the forwarded-headers middleware leaves the replaced
@@ -514,10 +532,16 @@ internal sealed class TasselliAccessOptionsValidator(IServiceProvider services)
                 "RememberedFactor needs AcknowledgeWeakerLogin = true: a remembered device skips the second factor inside the listed zones, which is a weaker login."
             );
         }
-        if (remembered.Zones.IsDefaultOrEmpty)
+        if (remembered.Zones.IsDefaultOrEmpty && !remembered.AnyNetwork)
         {
             failures.Add(
-                "RememberedFactor.Zones needs at least one host zone id."
+                "RememberedFactor.Zones needs at least one host zone id, or AnyNetwork."
+            );
+        }
+        if (remembered.AnyNetwork && !remembered.AcknowledgeAnyNetworkLogin)
+        {
+            failures.Add(
+                "RememberedFactor.AnyNetwork needs AcknowledgeAnyNetworkLogin = true: a remembered device then skips the second factor from any address, so a stolen device secret works from anywhere."
             );
         }
         if (

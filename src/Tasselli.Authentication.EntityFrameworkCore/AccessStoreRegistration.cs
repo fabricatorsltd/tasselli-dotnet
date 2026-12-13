@@ -142,7 +142,10 @@ public static class AccessStoreRegistration
     {
         if (
             provider.GetService<AccessPolicySnapshot>()
-            is not { RelaxationZones.IsDefaultOrEmpty: false }
+            is not (
+                { RelaxationZones.IsDefaultOrEmpty: false }
+                or { RelaxationAnyNetwork: true }
+            )
         )
         {
             return true;

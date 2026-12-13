@@ -28,7 +28,25 @@ public sealed record LoginStart(SessionClient Client, string RequestId)
 
     public SessionLoginInformation? LoginInformation { get; init; }
 
+    /// <summary>Since 0.34.0: the remembered factor secret the client presented on a primary step, from the browser cookie or the X-Tasselli-Remembered-Factor header; null for none. It counts only when the access policy of AddTasselliAccess has RememberedFactor on and every condition of RFC 0002 holds, and any other value is the same as none.</summary>
+    public string? RememberedFactor { get; init; }
+
+    /// <summary>Since 0.34.0: false when the client does not want a presented remembered factor used on this login, for example the one that follows an Authentication.MfaLoginRequired a remembered session got. Default true.</summary>
+    public bool UseRememberedFactor { get; init; } = true;
+
+    /// <summary>Since 0.34.0: on a TOTP or passkey second factor, the client asks to remember this device. It issues a grant only when the step before it offered one (LoginStep.RememberFactorOffered), and never after a recovery code.</summary>
+    public bool RememberFactor { get; init; }
+
     public override string ToString() => "[login start]";
+}
+
+/// <summary>The device secret of a remembered factor, shown once with the login that issued it. ToString is redacted.</summary>
+public sealed record RememberedFactorIssued(
+    string Secret,
+    DateTimeOffset ExpiresAt
+)
+{
+    public override string ToString() => "[remembered factor]";
 }
 
 public enum LoginStepStatus
@@ -53,6 +71,15 @@ public sealed record LoginStep(
 
     /// <summary>SecondFactorRequired: Totp, Passkey and Recovery as offered.</summary>
     public StrongAuthenticationMethods Methods { get; init; }
+
+    /// <summary>Since 0.34.0, SecondFactorRequired: a successful TOTP or passkey would let the client remember this device (RememberFactor on the completion). Set only after a valid primary, from conditions the policy decides and never from the client.</summary>
+    public bool RememberFactorOffered => RememberFactorScope is not null;
+
+    /// <summary>Since 0.34.0, SecondFactorRequired: what a grant of this login would cover when RememberFactorOffered: "zone" (honored only inside the listed zone it is issued in) or "anyNetwork" (honored from any address; RememberedFactor.AnyNetwork); null when none is offered.</summary>
+    public string? RememberFactorScope { get; init; }
+
+    /// <summary>Since 0.34.0, SignedIn: the grant this login issued, whose secret is shown here once; null when none was asked for, allowed or stored.</summary>
+    public RememberedFactorIssued? RememberedFactor { get; init; }
 
     public override string ToString() => "[login step]";
 }
@@ -88,6 +115,7 @@ public sealed class LoginFlowService
     private const int MaximumProductContextBytes = 4096;
     private const string PrimaryChallenge = "primary";
     private const string RegistrationChallenge = "registration";
+    private const string RememberedChallenge = "remembered";
 
     private const StrongAuthenticationMethods SecondFactors =
         StrongAuthenticationMethods.Totp
@@ -119,6 +147,9 @@ public sealed class LoginFlowService
 
     // The Login point (RFC 0002): null in a host without access policy.
     internal LoginAccess? Access { get; init; }
+
+    // The remembered factor of that point: null in a host without it.
+    internal RememberedFactorAccess? Remembered { get; init; }
 
     internal LoginFlowService(
         ILoginContinuationStore? continuations,
@@ -457,6 +488,12 @@ public sealed class LoginFlowService
                 Continuation = continuation,
                 ExpiresAt = current.ExpiresAt,
                 Methods = current.Methods,
+                RememberFactorScope = await OfferedScopeAsync(
+                    current.Subject,
+                    current.Access,
+                    current.Methods,
+                    ct
+                ),
             };
         }
         if (current.Deferred && LoginAccess.RequiresMultiFactor(access))
@@ -605,10 +642,17 @@ public sealed class LoginFlowService
         await ReleaseAsync(acquired.Released, now);
         // The local challenge, not the re-read row, which a concurrent
         // caller may have reserved since.
-        return await CompleteAsync(
-            reserved,
-            challenge.ChallengeId,
-            proof,
+        return await RememberAsync(
+            await CompleteAsync(
+                reserved,
+                challenge.ChallengeId,
+                proof,
+                start,
+                access,
+                ct
+            ),
+            current,
+            method,
             start,
             access,
             ct
@@ -756,10 +800,10 @@ public sealed class LoginFlowService
         // subject keys are given back: the begin's network is not stored, so
         // the pair key it took stays counted.
         await ReleaseAsync(Keys(current.Subject, null, false), reservedAt);
-        return await CompleteAsync(
+        return await RememberAsync(
+            await CompleteAsync(current, challengeId, proof, start, access, ct),
             current,
-            challengeId,
-            proof,
+            StrongAuthenticationMethods.Passkey,
             start,
             access,
             ct
@@ -969,11 +1013,32 @@ public sealed class LoginFlowService
         await Continuations().CreateAsync(created, ct);
         if (methods != StrongAuthenticationMethods.None)
         {
+            // A remembered factor the client presented may stand for the
+            // second factor; anything that does not hold asks for it.
+            if (
+                await RememberedLoginAsync(
+                    created,
+                    start,
+                    resolution,
+                    access,
+                    ct
+                ) is
+                { } remembered
+            )
+            {
+                return remembered with { Continuation = issued };
+            }
             return new(LoginStepStatus.SecondFactorRequired, subject)
             {
                 Continuation = issued,
                 ExpiresAt = created.ExpiresAt,
                 Methods = methods,
+                RememberFactorScope = await OfferedScopeAsync(
+                    subject,
+                    access,
+                    methods,
+                    ct
+                ),
             };
         }
         // The token lets a caller resend after a lost response.
@@ -1812,6 +1877,125 @@ public sealed class LoginFlowService
         && await Access.EvaluateAsync(subject, method, ct) is { } result
             ? LoginAccess.Fold(stored, !laterStep, result)
             : stored;
+
+    // The remembered factor of RFC 0002 at a primary step that would ask
+    // for a second factor: when the client presented one and every
+    // condition holds, the login finishes now as a MultiFactor session whose
+    // method is the remembered factor kind and whose authentication time is
+    // the older of the primary and the factor. Null when it does not count,
+    // and then nothing differs from a login that presented none.
+    private async Task<LoginStep?> RememberedLoginAsync(
+        LoginContinuation created,
+        LoginStart start,
+        AccountResolution? resolution,
+        LoginAccessState? access,
+        CancellationToken ct
+    )
+    {
+        if (
+            Remembered is not { Active: true } remembered
+            || !start.UseRememberedFactor
+            || start.RememberedFactor is null
+        )
+        {
+            return null;
+        }
+        RememberedFactorGrant? grant = await remembered.TryUseAsync(
+            created.Subject,
+            start.RememberedFactor,
+            access,
+            created.Methods,
+            created.Epoch,
+            resolution?.Status == AccountResolutionStatus.Blocked,
+            _identity.SessionMaximumAuthenticationAge,
+            ct
+        );
+        if (grant is null)
+        {
+            return null;
+        }
+        DateTimeOffset now = _clock.GetUtcNow();
+        LoginContinuation reserved = await ReserveAsync(
+            created,
+            RememberedChallenge,
+            RequestHash(start.RequestId),
+            now,
+            null,
+            ct
+        );
+        DateTimeOffset authenticatedAt =
+            grant.FactorVerifiedAt < created.VerifiedAt
+                ? grant.FactorVerifiedAt
+                : created.VerifiedAt;
+        AuthenticationTicket proof = await _actorScope.RunAsAsync(
+            Actor(created, start.Client),
+            () =>
+                _proofs.CompleteRememberedLoginAsync(
+                    created.Epoch,
+                    grant,
+                    authenticatedAt,
+                    ct
+                )
+        );
+        return await CompleteAsync(
+            reserved,
+            RememberedChallenge,
+            proof,
+            start,
+            access,
+            ct
+        );
+    }
+
+    // The scope of the grant a TOTP or passkey of this login could issue.
+    private async Task<string?> OfferedScopeAsync(
+        AuthenticationSubject subject,
+        LoginAccessState? access,
+        StrongAuthenticationMethods methods,
+        CancellationToken ct
+    ) =>
+        Remembered is null
+            ? null
+            : await Remembered.OfferedScopeAsync(subject, access, methods, ct);
+
+    // After a TOTP or passkey login that started a session, a grant when the
+    // client asked and the policy allows it; a replayed response never
+    // carries one, as the secret is shown once.
+    private async Task<LoginStep> RememberAsync(
+        LoginStep step,
+        LoginContinuation current,
+        StrongAuthenticationMethods method,
+        LoginStart start,
+        LoginAccessState? access,
+        CancellationToken ct
+    )
+    {
+        if (
+            !start.RememberFactor
+            || Remembered is null
+            || step
+                is not {
+                    Status: LoginStepStatus.SignedIn,
+                    Grant: { Replayed: false } grant,
+                }
+            || await Remembered.IssueAsync(
+                current.Subject,
+                current.Epoch,
+                access,
+                method,
+                grant.Session.Authentication.AuthenticatedAt,
+                ct
+            )
+                is not { } issued
+        )
+        {
+            return step;
+        }
+        return step with
+        {
+            RememberedFactor = new(issued.Secret, issued.ExpiresAt),
+        };
+    }
 
     // The access policy needs a factor: RequireMultiFactor, or a Deny that
     // is answered only after the factor, so a subject with a factor never

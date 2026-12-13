@@ -45,6 +45,7 @@ internal sealed class PasswordContext(DbContextOptions<PasswordContext> options)
         );
         modelBuilder.ApplyConfiguration(new ActionLimitConfiguration());
         modelBuilder.ApplyConfiguration(new LoginContinuationConfiguration());
+        modelBuilder.ApplyConfiguration(new RememberedFactorConfiguration());
     }
 }
 

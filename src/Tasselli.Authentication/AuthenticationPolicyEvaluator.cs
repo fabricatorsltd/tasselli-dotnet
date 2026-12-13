@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.Access;
 using Tasselli.Kernel.Common;
 
 namespace Tasselli.Authentication;
@@ -84,6 +85,9 @@ public sealed class AuthenticationPolicyEvaluator
     internal string Authority => _strong.Authority;
 
     internal DateTimeOffset Now => _clock.GetUtcNow();
+
+    // The tenants that accept remembered factors; null without access policy.
+    internal RelaxedAssurance? Relaxed { get; init; }
 
     /// <summary>The 0.25 constructor: the MFA policy comes from the options.</summary>
     public AuthenticationPolicyEvaluator(
@@ -308,7 +312,15 @@ public sealed class AuthenticationPolicyEvaluator
         AuthenticationTenantRequirements result = EvaluateTenant(
             tenant,
             factors,
-            login.Assurance,
+            // A session a remembered factor admitted is below MultiFactor in
+            // a tenant that did not opt in to relaxations.
+            Relaxed is null
+                ? login.Assurance
+                : await Relaxed.InTenantAsync(
+                    login,
+                    tenantId,
+                    cancellationToken
+                ),
             _clock.GetUtcNow(),
             await MfaPolicyAsync(
                 login.Subject,

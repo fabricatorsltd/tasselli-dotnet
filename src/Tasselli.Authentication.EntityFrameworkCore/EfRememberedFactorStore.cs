@@ -73,7 +73,9 @@ internal sealed class EfRememberedFactorStore<TContext>
         string key = AuthenticationRules.SubjectKey(issue.Subject);
         if (
             !IsHash(issue.SecretHash)
-            || !IsHash(issue.ZoneFingerprint)
+            || issue.ZoneId is null != issue.ZoneFingerprint is null
+            || issue.ZoneFingerprint is not null
+                && !IsHash(issue.ZoneFingerprint)
             || issue.Method
                 is not (
                     StrongAuthenticationMethods.Totp
@@ -87,7 +89,9 @@ internal sealed class EfRememberedFactorStore<TContext>
                 "Authentication.InvalidInput"
             );
         }
-        string zone = AuthenticationRules.Text(issue.ZoneId, 64);
+        string? zone = issue.ZoneId is null
+            ? null
+            : AuthenticationRules.Text(issue.ZoneId, 64);
         return _audit.AccessPolicyTransactionAsync(
             async context =>
             {

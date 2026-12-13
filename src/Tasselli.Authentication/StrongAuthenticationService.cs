@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.Access;
 
 namespace Tasselli.Authentication;
 
@@ -910,6 +911,85 @@ public sealed partial class StrongAuthenticationService(
         );
     }
 
+    /// <summary>
+    /// The login flow's remembered factor (RFC 0002): a Login proof of
+    /// MultiFactor assurance for a subject whose grant the login flow
+    /// accepted, with the method of the remembered factor (Totp or Passkey,
+    /// still admitted by the policy) and an authentication time
+    /// the caller backdated to the older of the primary and the factor. The
+    /// account must still be at epoch and at the versions the grant was
+    /// issued at. No factor is verified, so nothing on the account changes:
+    /// a factor's last use stays as it was.
+    /// </summary>
+    internal async Task<AuthenticationTicket> CompleteRememberedLoginAsync(
+        LoginEpoch epoch,
+        RememberedFactorGrant grant,
+        DateTimeOffset authenticatedAt,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(grant);
+        AuthenticationActor actor = await ActorAsync(cancellationToken);
+        AuthenticationSubject subject = RequireSubject(actor);
+        if (
+            subject != grant.Subject
+            || grant.Method
+                is not (
+                    StrongAuthenticationMethods.Totp
+                    or StrongAuthenticationMethods.Passkey
+                )
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+        AuthenticationPolicy policy = await PolicyAsync(
+            actor,
+            subject,
+            AuthenticationOperation.Login,
+            cancellationToken
+        );
+        RequirePrimary(actor, policy);
+        // The host's policy must still admit the factor kind the grant
+        // stands for.
+        RequireMethod(policy, grant.Method);
+        AuthenticationAccount account = await AccountAsync(
+            subject,
+            cancellationToken
+        );
+        CheckLoginEpoch(epoch, account);
+        if (
+            account.SecurityVersion != grant.SecurityVersion
+            || account.CredentialVersion != grant.CredentialVersion
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+        AuthenticationChallenge challenge = Challenge(
+            actor,
+            policy,
+            subject,
+            AuthenticationPurpose.Login,
+            grant.Method,
+            account.SecurityVersion,
+            "",
+            _options.CompletionLifetime,
+            account.CredentialVersion
+        );
+        return await TicketAsync(
+            account,
+            account.Version,
+            actor,
+            policy,
+            challenge,
+            AuthenticationAssurance.MultiFactor,
+            static fresh => fresh,
+            cancellationToken,
+            consumeChallenge: false,
+            authenticatedAt: authenticatedAt,
+            remembered: grant
+        );
+    }
+
     /// <summary>The login flow's second-factor passkey: the asserted account must still be at epoch; without mint no proof is minted (null).</summary>
     internal Task<AuthenticationTicket?> CompletePasskeyLoginAsync(
         string challengeId,
@@ -1538,7 +1618,8 @@ public sealed partial class StrongAuthenticationService(
         CancellationToken cancellationToken,
         bool consumeChallenge = true,
         DateTimeOffset? authenticatedAt = null,
-        bool recentProviderSession = false
+        bool recentProviderSession = false,
+        RememberedFactorGrant? remembered = null
     )
     {
         AuthenticationAccount read = account;
@@ -1564,6 +1645,9 @@ public sealed partial class StrongAuthenticationService(
             {
                 SessionId = actor.SessionId,
                 RecentProviderSession = recentProviderSession,
+                RememberedFactorId = remembered?.Id,
+                RememberedFactorZoneId = remembered?.ZoneId,
+                RememberedFactorZoneFingerprint = remembered?.ZoneFingerprint,
             };
             ImmutableArray<AuthenticationCompletion> current =
             [

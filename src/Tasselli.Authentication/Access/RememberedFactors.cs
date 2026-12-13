@@ -26,8 +26,8 @@ public enum RememberedFactorRejection
 public sealed record RememberedFactorGrant(
     Guid Id,
     AuthenticationSubject Subject,
-    string ZoneId,
-    string ZoneFingerprint,
+    string? ZoneId,
+    string? ZoneFingerprint,
     StrongAuthenticationMethods Method,
     DateTimeOffset FactorVerifiedAt,
     DateTimeOffset ExpiresAt,
@@ -44,8 +44,8 @@ public sealed record RememberedFactorGrant(
 public sealed record RememberedFactorIssue(
     AuthenticationSubject Subject,
     string SecretHash,
-    string ZoneId,
-    string ZoneFingerprint,
+    string? ZoneId,
+    string? ZoneFingerprint,
     StrongAuthenticationMethods Method,
     DateTimeOffset FactorVerifiedAt,
     DateTimeOffset ExpiresAt,

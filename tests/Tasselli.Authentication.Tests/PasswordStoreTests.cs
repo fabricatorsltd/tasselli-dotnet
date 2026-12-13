@@ -700,13 +700,15 @@ public sealed class PasswordStoreTests
 
         // AddTasselliPasswordStore also registers the login continuation
         // store, whose table the password login flow uses. The context also
-        // maps the access detail table, which the login access tests write.
+        // maps the access detail table, which the login access tests write,
+        // and the remembered factor table the remembered login tests use.
         Assert.Equal(
             [
                 "action_limits",
                 "authentication_audit_access",
                 "authentication_login_continuations",
                 "authentication_passwords",
+                "authentication_remembered_factors",
             ],
             operations
                 .OfType<CreateTableOperation>()

@@ -106,7 +106,20 @@ public sealed record SessionAuthentication(
     DateTimeOffset AuthenticatedAt,
     long SecurityVersion,
     long SessionVersion
-);
+)
+{
+    /// <summary>Since 0.34.0 (RFC 0002): the id of the remembered factor that admitted this login without a second factor; null for every other session. The session then reports MultiFactor with Method set to the remembered factor kind, and AuthenticatedAt is the older of the primary time and the instant the factor was verified. Refresh, tenant MFA and /state read it; it is stored inside the protected authentication, so no column exists for it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? RememberedFactorId { get; init; }
+
+    /// <summary>Since 0.34.0: the host zone the remembered factor was granted in. Set exactly when RememberedFactorId is.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RememberedFactorZoneId { get; init; }
+
+    /// <summary>Since 0.34.0: the fingerprint of the networks of that zone when the grant was issued; a refresh that finds another one ends the session.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RememberedFactorZoneFingerprint { get; init; }
+}
 
 /// <summary>A short window opened by a fresh step-up proof on one session. It never changes the session's own authentication time or assurance.</summary>
 public sealed record SessionElevation(

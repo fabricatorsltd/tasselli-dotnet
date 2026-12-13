@@ -40,11 +40,11 @@ public sealed class RememberedFactorOptionsTests
     [InlineData("ack", "RememberedFactor needs AcknowledgeWeakerLogin = true")]
     [InlineData(
         "no-zones",
-        "RememberedFactor.Zones needs at least one host zone id."
+        "RememberedFactor.Zones needs at least one host zone id, or AnyNetwork."
     )]
     [InlineData(
         "default-zones",
-        "RememberedFactor.Zones needs at least one host zone id."
+        "RememberedFactor.Zones needs at least one host zone id, or AnyNetwork."
     )]
     [InlineData("lifetime-zero", LifetimeFailure)]
     [InlineData("lifetime-negative", LifetimeFailure)]
@@ -96,6 +96,42 @@ public sealed class RememberedFactorOptionsTests
         // One option, one failure: the others do not pile on.
         string only = Assert.Single(failure.Failures);
         Assert.Contains(message, only, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnyNetworkWithoutItsAcknowledgementFailsAtStart()
+    {
+        OptionsValidationException failure = await FailureAsync(
+            Configure(options =>
+            {
+                options.AnyNetwork = true;
+                options.AcknowledgeAnyNetworkLogin = false;
+            })
+        );
+
+        Assert.Contains(
+            "RememberedFactor.AnyNetwork needs AcknowledgeAnyNetworkLogin = true",
+            Assert.Single(failure.Failures),
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task AnyNetworkMayListNoZoneButNeverWithoutItsAcknowledgement()
+    {
+        // Empty zones are refused without AnyNetwork: that is the
+        // "no-zones" case above. With it, and the acknowledgement, they start.
+        await using var host = new AccessGateHost();
+        await host.StartAsync(
+            Configure(options =>
+            {
+                options.AnyNetwork = true;
+                options.AcknowledgeAnyNetworkLogin = true;
+                options.Zones = [];
+            }),
+            WithStore,
+            validateScopes: true
+        );
     }
 
     [Theory]

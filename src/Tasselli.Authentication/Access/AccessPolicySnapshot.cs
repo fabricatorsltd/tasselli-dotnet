@@ -113,6 +113,9 @@ public sealed class AccessPolicySnapshot
     /// <summary>The ids of the host zones the remembered factor is allowed in, in the configured order; empty when no relaxation is configured.</summary>
     public ImmutableArray<string> RelaxationZones { get; }
 
+    /// <summary>True when the remembered factor also remembers devices outside every listed zone (RememberedFactor.AnyNetwork).</summary>
+    public bool RelaxationAnyNetwork { get; }
+
     /// <summary>True when tenants may opt in to relaxations (AllowTenantRelaxation).</summary>
     public bool AllowTenantRelaxation { get; }
 
@@ -133,9 +136,11 @@ public sealed class AccessPolicySnapshot
         StandingBlockSet standing,
         DateTimeOffset? runtimeSourceSince,
         ImmutableArray<string> relaxationZones,
-        bool allowTenantRelaxation
+        bool allowTenantRelaxation,
+        bool relaxationAnyNetwork
     )
     {
+        RelaxationAnyNetwork = relaxationAnyNetwork;
         HasRuntimeSource = runtimeSourceSince is not null;
         AllowTenantRelaxation = allowTenantRelaxation;
         RelaxationZones = relaxationZones.IsDefault ? [] : relaxationZones;
@@ -172,7 +177,8 @@ public sealed class AccessPolicySnapshot
         AccessValidationOptions options,
         DateTimeOffset? runtimeSourceSince = null,
         ImmutableArray<string> relaxationZones = default,
-        bool allowTenantRelaxation = false
+        bool allowTenantRelaxation = false,
+        bool relaxationAnyNetwork = false
     )
     {
         AccessPolicyValidator.ValidateHostZones(hostZones, options);
@@ -198,7 +204,8 @@ public sealed class AccessPolicySnapshot
             standing,
             runtimeSourceSince,
             relaxationZones,
-            allowTenantRelaxation
+            allowTenantRelaxation,
+            relaxationAnyNetwork
         );
     }
 

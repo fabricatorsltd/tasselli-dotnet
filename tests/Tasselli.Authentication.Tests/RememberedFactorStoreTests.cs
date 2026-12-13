@@ -16,7 +16,7 @@ namespace Tasselli.Integrations.Tests;
 // The remembered factor store of RFC 0002: the table, the cap under the
 // account claim, the revocation that wins over a use, the audit rows and
 // their chain, the purge.
-public sealed class RememberedFactorStoreTests
+public sealed partial class RememberedFactorStoreTests
 {
     private const string Zone = "office";
     private static readonly string Fingerprint = new('f', 64);

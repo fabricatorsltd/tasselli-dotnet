@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.Access;
 
 namespace Tasselli.Authentication;
 
@@ -365,6 +366,8 @@ internal static class IdentityPolicyRegistration
         // The Login point of the services that run a login; inactive unless
         // AddTasselliAccess registered the request context.
         LoginAccess.Register(services);
+        RememberedFactorAccess.Register(services);
+        RelaxedAssurance.Register(services);
         services.TryAddScoped<IIdentityPolicyProvider>(
             provider => new OptionsIdentityPolicyProvider(
                 provider.GetRequiredService<

@@ -6,6 +6,7 @@ using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.Access;
 
 namespace Tasselli.Authentication;
 
@@ -314,7 +315,22 @@ public static class TasselliIdentityRegistration
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<AuthenticationActorScope>();
         IdentityPolicyRegistration.Add(services);
-        services.TryAddScoped<AuthenticationPolicyEvaluator>();
+        // A factory, so the evaluator also knows which tenants accept
+        // remembered factors when access policy is registered.
+        services.TryAddScoped(provider => new AuthenticationPolicyEvaluator(
+            provider.GetRequiredService<IAuthenticationFactsSource>(),
+            provider.GetRequiredService<IStrongAuthenticationStore>(),
+            provider.GetRequiredService<IOptions<TasselliIdentityOptions>>(),
+            provider.GetRequiredService<
+                IOptions<StrongAuthenticationOptions>
+            >(),
+            provider.GetRequiredService<IOptions<InteractiveSessionOptions>>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetService<IIdentityPolicyProvider>()
+        )
+        {
+            Relaxed = provider.GetService<RelaxedAssurance>(),
+        });
         services.TryAddScoped<TasselliAuthenticationPolicy>();
         services.TryAddScoped<
             ISessionPrincipalSource,
@@ -350,6 +366,7 @@ public static class TasselliIdentityRegistration
         {
             ExternalAccounts = provider.GetService<IExternalAccountAdmission>(),
             Access = provider.GetRequiredService<LoginAccess>(),
+            Remembered = provider.GetRequiredService<RememberedFactorAccess>(),
         });
         // Resolved only by the email link routes, which MapTasselliLogin
         // maps when an IEmailLinkLoginMailer is registered and checks the

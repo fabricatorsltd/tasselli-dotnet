@@ -14,7 +14,13 @@ public sealed class RememberedFactorOptions
     /// <summary>Must be true: a remembered device then logs in with the password alone, with no second factor, inside the listed zones. Start fails when it is false.</summary>
     public bool AcknowledgeWeakerLogin { get; set; }
 
-    /// <summary>The ids of the host zones (HostZones, by bare id) a factor is remembered in and is honored in; at least one, and never a tenant zone.</summary>
+    /// <summary>Since 0.34.0: also remember a device outside every listed zone ("trust this browser"). A login inside a listed zone still gets a zone-bound grant; any other login, when this is on, gets a grant that is honored on any address. Off by default. Needs AcknowledgeAnyNetworkLogin; Zones may then be empty.</summary>
+    public bool AnyNetwork { get; set; }
+
+    /// <summary>Must be true with AnyNetwork: a stolen device secret then logs in from anywhere until it expires or is revoked. Start fails when it is false.</summary>
+    public bool AcknowledgeAnyNetworkLogin { get; set; }
+
+    /// <summary>The ids of the host zones (HostZones, by bare id) a factor is remembered in and is honored in; at least one unless AnyNetwork is on, and never a tenant zone.</summary>
     public ImmutableArray<string> Zones { get; set; } = [];
 
     /// <summary>How long a remembered factor counts from the moment its factor was verified, 1 hour to 30 days; it does not slide. At most TasselliIdentityOptions.SessionMaximumAuthenticationAge. 7 days by default.</summary>
