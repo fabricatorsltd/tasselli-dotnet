@@ -946,6 +946,14 @@ so a refusal never leaves a rotated token behind. Turning it off is a weaker
 choice: refresh re-evaluation is the only check that bounds a stolen session
 outside the zone. Source blocks still refuse a refresh when it is off.
 
+A session has a selected context only through `POST /session-context`, which
+`MapTasselliSessionContext` maps after `AddTasselliSessionAssertions` (see
+[session assertions](doc:bff-authentication#verify-the-session-assertion-in-the-bff)),
+or through your own call to `InteractiveSessionService.SelectContextAsync`. The
+context counts as a tenant only with `AllowTenantZones` and a registered
+`ISessionClaimsSource`. Without them a refresh evaluates the host rules alone,
+and every point that falls back to the selected context finds no tenant.
+
 | Decision at refresh | Result |
 | --- | --- |
 | Source block | 401 `Authentication.InvalidSession` before the token is read; nothing revoked |

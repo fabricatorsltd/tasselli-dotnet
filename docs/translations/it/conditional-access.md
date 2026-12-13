@@ -1010,6 +1010,14 @@ token ruotato. Disattivarlo è una scelta più debole: la rivalutazione al refre
 l'unico controllo che limita una sessione rubata fuori dalla zona. I blocchi di
 origine rifiutano comunque un refresh anche quando è disattivato.
 
+Una sessione ha un contesto selezionato solo tramite `POST /session-context`, che
+`MapTasselliSessionContext` mappa dopo `AddTasselliSessionAssertions` (vedi
+[asserzioni di sessione](doc:bff-authentication#verify-the-session-assertion-in-the-bff)),
+o tramite una tua chiamata a `InteractiveSessionService.SelectContextAsync`. Il
+contesto conta come tenant solo con `AllowTenantZones` e un `ISessionClaimsSource`
+registrato. Senza di essi un refresh valuta solo le regole dell'host, e ogni punto
+che ripiega sul contesto selezionato non trova alcun tenant.
+
 | Decisione al refresh | Risultato |
 | --- | --- |
 | Blocco di origine | 401 `Authentication.InvalidSession` prima che il token venga letto; nulla revocato |
