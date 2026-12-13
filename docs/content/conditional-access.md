@@ -801,6 +801,11 @@ In a tenant that did not accept them, which includes every tenant when
 
 Where no tenant is in play, the session counts as MultiFactor.
 
+Counting as Primary refuses something only where the tenant asks for a factor:
+`TenantMfaMode.RequiredForEveryone`, `RequiredForRoles` for a role the user holds,
+or a tenant rule that asks for one. In a tenant with none of these, turning the
+opt-in on or off makes no difference to a remembered session.
+
 ### Forget remembered devices
 
 | Route | Revokes | Needs |

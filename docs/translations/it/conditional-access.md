@@ -857,6 +857,11 @@ In un tenant che non le ha accettate, e questo include ogni tenant quando
 
 Dove nessun tenant è in gioco, la sessione conta come MultiFactor.
 
+Contare come Primary rifiuta qualcosa solo dove il tenant chiede un fattore:
+`TenantMfaMode.RequiredForEveryone`, `RequiredForRoles` per un ruolo che l'utente
+ha, o una regola del tenant che ne chiede uno. In un tenant senza nessuno di questi,
+attivare o disattivare l'adesione non cambia nulla per una sessione ricordata.
+
 ### Dimentica i dispositivi ricordati
 
 | Route | Revoca | Richiede |
