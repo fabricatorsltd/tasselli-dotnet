@@ -897,6 +897,23 @@ dell'età e non la consuma. Gli overload esistenti mantengono il loro
 comportamento. `RequireTasselliAssurance` su un endpoint usa questi overload;
 consulta i [requisiti degli endpoint](doc:authorization#combine-permission-and-assurance).
 
+Dalla 0.34.0 `RequireCurrentAssuranceAsync` indica quale prova risolve
+un'autenticazione più vecchia dell'età. Genera `Authentication.StepUpRequired`
+quando l'account ha un TOTP o una passkey che le opzioni e la policy di verifica
+rafforzata accettano, la policy imposta `AllowStepUpFromExistingSession` e la
+sessione non è un'impersonificazione: la risolve una prova di verifica rafforzata
+TOTP o passkey. Altrimenti genera
+`Authentication.ReauthenticationRequired`, che risolvono solo una prova Primary
+(riautenticazione con password o provider, oppure `CompletePrimaryStepUpAsync`)
+o un nuovo login, e una prova Primary soddisfa solo un livello Primary. Un
+livello che la sessione non raggiunge resta `StepUpRequired`. La registrazione e
+la rimozione dei fattori e la rigenerazione dei codici di recupero usano la
+stessa regola sui fattori dell'account, quindi una prima registrazione mantiene
+`ReauthenticationRequired`. Il completamento del login, la verifica rafforzata
+Primary e la policy di sessione, dove serve solo una nuova prova primaria,
+mantengono `ReauthenticationRequired`. Prima della 0.34.0 ogni autenticazione
+troppo vecchia generava `ReauthenticationRequired`.
+
 `AuthenticationActorScope` è un servizio scoped, uno per richiesta e non per
 uso concorrente al suo interno. `RunAsAsync(actor, body)` è un punto di
 estensione attendibile dell'host: mentre `body` è in esecuzione, uno
@@ -1213,7 +1230,7 @@ registra il motivo nel tuo audit. La route risponde:
 
 | Condizione | Risposta |
 | --- | --- |
-| Autenticazione dello staff più vecchia di `StartFreshness` | 401 `Authentication.StepUpRequired` (Primary) o `ReauthenticationRequired` (MultiFactor); contano anche una prova di verifica rafforzata o un'elevazione |
+| Autenticazione dello staff più vecchia di `StartFreshness` | 401 `Authentication.StepUpRequired`, oppure `ReauthenticationRequired` quando l'account dello staff non ha un fattore che una verifica rafforzata può usare (vedi [garanzia degli endpoint](doc:strong-authentication#endpoint-assurance-and-the-actor-seam)); contano anche una prova di verifica rafforzata o un'elevazione |
 | Il membro dello staff deve ancora configurare l'MFA | 403 `Authentication.MfaSetupRequired` |
 | L'authorizer restituisce null, o il destinatario non viene risolto | 403 `Authentication.AccessDenied` |
 | Il chiamante sta già impersonificando | 409 `Impersonation.ActorRefused` |

@@ -1125,13 +1125,15 @@ public sealed partial class StrongAuthenticationTests
         StrongAuthenticationService begin = Request(scope);
         AuthenticationActor actor = fixture.Authority.Actor;
         scope.SetStepUp(
-            await begin.RedeemStepUpAsync(
-                ticket.Token,
-                fixture.Subject,
-                null,
-                actor.Assurance,
-                default
-            ),
+            (
+                await begin.RedeemStepUpAsync(
+                    ticket.Token,
+                    fixture.Subject,
+                    null,
+                    actor.Assurance,
+                    default
+                )
+            )!,
             actor.Assurance,
             actor.SessionBinding
         );
@@ -1170,7 +1172,7 @@ public sealed partial class StrongAuthenticationTests
         );
         // Only the completion of that challenge accepts it.
         Assert.Equal(
-            "Authentication.ReauthenticationRequired",
+            "Authentication.StepUpRequired",
             (
                 await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
                     Request(new()).RegenerateRecoveryCodesAsync()
@@ -1178,7 +1180,7 @@ public sealed partial class StrongAuthenticationTests
             ).Code
         );
         Assert.Equal(
-            "Authentication.ReauthenticationRequired",
+            "Authentication.StepUpRequired",
             (
                 await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
                     Request(new())
@@ -1261,7 +1263,7 @@ public sealed partial class StrongAuthenticationTests
         }
         // A consumed challenge carries nothing either.
         Assert.Equal(
-            "Authentication.ReauthenticationRequired",
+            "Authentication.StepUpRequired",
             (
                 await Assert.ThrowsAsync<StrongAuthenticationException>(
                     Complete
@@ -1823,6 +1825,92 @@ public sealed partial class StrongAuthenticationTests
                 fixture.Service.BeginTotpEnrollmentAsync("Device")
             );
         Assert.Equal("Authentication.ReauthenticationRequired", error.Code);
+    }
+
+    [Fact]
+    public async Task ATooOldAuthenticationAsksForAStepUpOnlyWhenAFactorCanResolveIt()
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        async Task<string> CodeAsync(Func<Task> action) =>
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(action)
+            ).Code;
+        void Age() =>
+            fixture.Authority.Actor = fixture.Authority.Actor with
+            {
+                AuthenticatedAt = fixture.Clock.GetUtcNow().AddMinutes(-11),
+            };
+        fixture.Authority.Policy = fixture.Authority.Policy with
+        {
+            AllowStepUpFromExistingSession = true,
+        };
+
+        // No factor: only a Primary proof or a new login resolves it.
+        Age();
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            await CodeAsync(() =>
+                fixture.Service.RequireCurrentAssuranceAsync(false)
+            )
+        );
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            await CodeAsync(() =>
+                fixture.Service.BeginTotpEnrollmentAsync("Device")
+            )
+        );
+
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            AuthenticatedAt = fixture.Clock.GetUtcNow(),
+        };
+        await fixture.EnrollTotpAsync();
+        Age();
+        // A TOTP the step-up accepts resolves it, for an endpoint as for
+        // factor management.
+        Assert.Equal(
+            "Authentication.StepUpRequired",
+            await CodeAsync(() =>
+                fixture.Service.RequireCurrentAssuranceAsync(false)
+            )
+        );
+        Assert.Equal(
+            "Authentication.StepUpRequired",
+            await CodeAsync(() =>
+                fixture.Service.RegenerateRecoveryCodesAsync()
+            )
+        );
+        // Not when the step-up cannot start from this session, nor when
+        // its policy does not accept the factor the account holds.
+        foreach (
+            AuthenticationPolicy policy in new[]
+            {
+                fixture.Authority.Policy with
+                {
+                    AllowStepUpFromExistingSession = false,
+                },
+                fixture.Authority.Policy with
+                {
+                    Methods = StrongAuthenticationMethods.Passkey,
+                },
+            }
+        )
+        {
+            fixture.Authority.Policy = policy;
+            Assert.Equal(
+                "Authentication.ReauthenticationRequired",
+                await CodeAsync(() =>
+                    fixture.Service.RequireCurrentAssuranceAsync(false)
+                )
+            );
+            Assert.Equal(
+                "Authentication.ReauthenticationRequired",
+                await CodeAsync(() =>
+                    fixture.Service.RegenerateRecoveryCodesAsync()
+                )
+            );
+        }
     }
 
     [Fact]

@@ -331,7 +331,7 @@ public sealed partial class SessionHttpTests
 
         // Without a proof the old session is refused.
         Assert.Equal(
-            "Authentication.ReauthenticationRequired",
+            "Authentication.StepUpRequired",
             await EnvelopeAsync(
                 await caller.SendAsync("/audit" + EntryReveal),
                 HttpStatusCode.Unauthorized
@@ -539,7 +539,7 @@ public sealed partial class SessionHttpTests
         host.State.Base.Clock.Advance(TimeSpan.FromMinutes(6));
         await caller.RefreshAsync();
         Assert.Equal(
-            "Authentication.ReauthenticationRequired",
+            "Authentication.StepUpRequired",
             await EnvelopeAsync(
                 await caller.SendAsync("/audit" + EntryReveal),
                 HttpStatusCode.Unauthorized

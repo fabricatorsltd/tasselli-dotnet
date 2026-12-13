@@ -1173,12 +1173,27 @@ An endpoint with `RequireTasselliActionConfirmation` never redeems the header: o
 `POST /action-confirmations/verify` does, for one challenge (see
 [confirm a sensitive action](doc:action-confirmation)).
 
+Since 0.34.0 an authentication too old for the endpoint answers 401
+`Authentication.StepUpRequired` when a step-up can resolve it: the account holds
+a TOTP or a passkey that the step-up accepts (`stepUp.methods` of `GET /state`),
+and a proof from `/step-up/totp` or `/step-up/passkey` then meets the endpoint.
+It answers 401 `Authentication.ReauthenticationRequired` only when no step-up
+can: the account has no such factor, the host's step-up policy does not let a
+step-up start from the existing session, or the session is an impersonation. A primary proof from
+`POST /reauthentication/password` or `/reauthentication/external`, or a new
+login, then resolves it; a primary proof meets a Primary requirement only, so an
+endpoint that asks for MultiFactor needs a factor enrolled first. A level the
+session does not meet answers `StepUpRequired`. Factor enrollment, removal and
+recovery code regeneration follow the same rule, and a first enrollment, with no
+factor yet, takes a primary proof. Before 0.34.0 every authentication that was
+too old answered `ReauthenticationRequired`.
+
 | Response | Proof consumed | Client action |
 | --- | --- | --- |
 | 400 `Authentication.InvalidInput` | No | Send exactly one step-up header |
-| 400 `Authentication.InvalidProof` | No | Ask for a new step-up; the proof is invalid, insufficient or too old |
-| 401 `Authentication.StepUpRequired` | Yes, when one was sent and redeemed | Step up and retry with the header, or use `/elevate` when the endpoint allows elevation |
-| 401 `Authentication.ReauthenticationRequired` | As above | Reauthenticate with a password or provider, then retry |
+| 400 `Authentication.InvalidProof` | No | Ask for a new step-up; the proof is invalid or too old |
+| 401 `Authentication.StepUpRequired` | Yes, when one was sent and redeemed | Step up with a method of `stepUp.methods` and retry with the header, or use `/elevate` when the endpoint allows elevation |
+| 401 `Authentication.ReauthenticationRequired` | As above | No step-up can resolve it: reauthenticate with a password or provider and retry with that proof, or sign in again; an endpoint that asks for more than Primary needs a factor enrolled first |
 | 401 `Authentication.MfaLoginRequired` | Yes, when one was sent: `RequireTasselliTenantMfaAsync` runs in the endpoint, after the redemption | Sign in again with a second factor |
 | 401 `Authentication.InvalidSession` or `Authentication.Unauthorized` | No | Refresh or sign in |
 | 403 `Authentication.SessionRestricted` | No | Go to setup or enrollment |

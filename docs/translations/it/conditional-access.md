@@ -1107,6 +1107,11 @@ decisione di accesso con il requisito dell'endpoint:
 - `RequireMultiFactor` alza il livello richiesto a MultiFactor.
 - `RequireFreshStepUp(age)` è una voce in più nella combinazione, quindi l'età
   massima effettiva è `min(età dell'endpoint, StepUpMaximumAge, età della regola)`.
+  Una sessione più vecchia risponde come il wrapper risponde sempre: 401
+  `Authentication.StepUpRequired` quando l'account ha un TOTP o una passkey che
+  una verifica rafforzata può usare, `Authentication.ReauthenticationRequired`
+  quando non li ha (vedi
+  [invia una prova di verifica rafforzata con una richiesta](doc:identity-http#send-a-step-up-proof-with-a-request)).
   Una finestra di elevazione accettata con `allowElevation` si misura sulla stessa
   età. Una prova `RecentProviderSession` conta la sua età dall'`auth_time` del
   provider, quindi un'età di regola più breve di `ReauthenticationMaximumSessionAge`

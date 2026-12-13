@@ -1478,14 +1478,19 @@ public sealed partial class StrongAuthenticationService(
                         && actor.AuthenticatedAt == zone.SessionAuthenticatedAt
                 )
             );
-            return actor.AuthenticatedAt is not { } at
+            return
+                actor.AuthenticatedAt is not { } at
                 || at > now
                 || now - at > age
-                    ? "Authentication.ReauthenticationRequired"
+                // A step-up is refused inside an impersonation, and the
+                // account is the target's.
+                ? actor.Impersonator is null
+                    ? TooOld(account, policy)
+                    : "Authentication.ReauthenticationRequired"
                 : actor.SecurityVersion != account.SecurityVersion
                 || !Meets(actor.Assurance, policy, requirement)
                     ? "Authentication.StepUpRequired"
-                : null;
+                    : null;
         }
         bool Passes(ZoneStepUpAge? zone) =>
             Failure(zone) is null
@@ -1914,7 +1919,22 @@ public sealed partial class StrongAuthenticationService(
                 AuthenticatedAt = carried.AuthenticatedAt,
             };
         }
-        RequireFresh(actor, MaximumAge(policy, floor));
+        if (!Fresh(actor, MaximumAge(policy, floor)))
+        {
+            // Judged as the endpoint check judges it, over the policy the
+            // step-up that would resolve it is held to.
+            throw Error(
+                TooOld(
+                    account,
+                    await PolicyAsync(
+                        actor,
+                        subject,
+                        AuthenticationOperation.StepUp,
+                        token
+                    )
+                )
+            );
+        }
         if (!Manages(actor, policy, account, required, bootstrap, floor))
         {
             throw Error("Authentication.StepUpRequired");
@@ -2395,15 +2415,42 @@ public sealed partial class StrongAuthenticationService(
 
     private void RequireFresh(AuthenticationActor actor, TimeSpan maximumAge)
     {
-        DateTimeOffset now = clock.GetUtcNow();
-        if (
-            actor.AuthenticatedAt is not { } at
-            || at > now
-            || now - at > maximumAge
-        )
+        if (!Fresh(actor, maximumAge))
         {
             throw Error("Authentication.ReauthenticationRequired");
         }
+    }
+
+    private bool Fresh(AuthenticationActor actor, TimeSpan maximumAge)
+    {
+        DateTimeOffset now = clock.GetUtcNow();
+        return actor.AuthenticatedAt is { } at
+            && at <= now
+            && now - at <= maximumAge;
+    }
+
+    // The code for an authentication too old for a check. A step-up from
+    // this session resolves it only with a TOTP or passkey the account holds
+    // and both the service and the step-up policy accept: StepUpRequired.
+    // Otherwise only a Primary proof (a password or provider
+    // reauthentication) or a new login does: ReauthenticationRequired.
+    private string TooOld(
+        AuthenticationAccount account,
+        AuthenticationPolicy stepUp
+    )
+    {
+        StrongAuthenticationMethods held =
+            (account.Totp is null ? default : StrongAuthenticationMethods.Totp)
+            | (
+                account.Passkeys.IsEmpty
+                    ? default
+                    : StrongAuthenticationMethods.Passkey
+            );
+        return
+            stepUp.AllowStepUpFromExistingSession
+            && (_options.Methods & stepUp.Methods & held) != 0
+            ? "Authentication.StepUpRequired"
+            : "Authentication.ReauthenticationRequired";
     }
 
     private void RequirePrimary(

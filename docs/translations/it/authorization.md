@@ -214,6 +214,13 @@ prova, quindi un endpoint con un requisito risponde 401
 eseguito senza la sovrapposizione. Un host che impostava la vecchia opzione non
 compila più; passa prima i suoi client a `X-Tasselli-Step-Up`.
 
+Un'autenticazione troppo vecchia per il requisito risponde 401
+`Authentication.StepUpRequired` quando l'account ha un TOTP o una passkey che una
+verifica rafforzata può usare, e `Authentication.ReauthenticationRequired` quando
+possono risolverla solo una riautenticazione con password o provider, oppure un
+nuovo login (dalla 0.34.0; vedi
+[quale prova risolve quale codice](doc:identity-http#send-a-step-up-proof-with-a-request)).
+
 La prova viene riscattata dopo che il middleware di autorizzazione ha ammesso
 la richiesta, quindi un permesso negato o una sessione con restrizioni non la
 consumano mai. Entrambe le convenzioni richiedono `AddTasselliAssurance`, che

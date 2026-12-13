@@ -311,7 +311,7 @@ public sealed partial class SessionHttpTests
         );
         // The sign-in is 11 minutes old: the raise did not make it recent.
         Assert.Equal(
-            "Authentication.ReauthenticationRequired",
+            "Authentication.StepUpRequired",
             await EnvelopeAsync(
                 await caller.SendAsync(
                     Identity + "/factors/recovery-codes",
@@ -559,7 +559,7 @@ public sealed partial class SessionHttpTests
             )
         );
         Assert.Equal(
-            "Authentication.ReauthenticationRequired",
+            "Authentication.StepUpRequired",
             await EnvelopeAsync(
                 await caller.SendAsync(
                     Identity + "/factors/recovery-codes",
@@ -622,7 +622,7 @@ public sealed partial class SessionHttpTests
         // The begin's proof stands in only for the completion of its own
         // challenge.
         Assert.Equal(
-            "Authentication.ReauthenticationRequired",
+            "Authentication.StepUpRequired",
             await EnvelopeAsync(
                 await caller.SendAsync(
                     Identity + "/factors/recovery-codes",
@@ -632,7 +632,7 @@ public sealed partial class SessionHttpTests
             )
         );
         Assert.Equal(
-            "Authentication.ReauthenticationRequired",
+            "Authentication.StepUpRequired",
             await EnvelopeAsync(
                 await caller.SendAsync(
                     Identity + "/factors/totp/enrollment/complete",
@@ -661,7 +661,7 @@ public sealed partial class SessionHttpTests
         );
         Assert.False(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
         Assert.Equal(
-            "Authentication.ReauthenticationRequired",
+            "Authentication.StepUpRequired",
             await EnvelopeAsync(
                 await caller.SendAsync(
                     Identity + "/factors/passkeys/enrollment/complete",
@@ -760,7 +760,7 @@ public sealed partial class SessionHttpTests
             ),
         };
         Assert.Equal(
-            "Authentication.ReauthenticationRequired",
+            "Authentication.StepUpRequired",
             await EnvelopeAsync(
                 await other.SendAsync(
                     Identity + "/factors/totp/enrollment/complete",

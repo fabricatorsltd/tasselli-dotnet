@@ -344,6 +344,16 @@
   è registrato, dove ogni route delle passkey rispondeva 500. Aggiornamento: chiamare
   `AddNativePasskeys` o registrare un verificatore, oppure togliere `Passkey` da
   `Methods`.
+- Cambio di comportamento: un'autenticazione troppo vecchia per un requisito di
+  endpoint, per `RequireCurrentAssuranceAsync` o per la gestione dei fattori risponde
+  401 `Authentication.StepUpRequired` quando l'account ha un TOTP o una passkey che la
+  verifica rafforzata accetta e la policy di verifica rafforzata consente di avviarla
+  dalla sessione esistente, perché la risolve una prova TOTP o passkey. Rispondeva
+  `Authentication.ReauthenticationRequired`, che ora significa che la risolvono solo
+  una riautenticazione con password o provider, oppure un nuovo login: un account
+  senza un fattore del genere, una prima registrazione di un fattore, una policy
+  senza `AllowStepUpFromExistingSession`, o una sessione di impersonificazione. Il completamento del login, la verifica
+  rafforzata Primary e la policy di sessione non cambiano.
 
 ## 0.33.3 (2026-12-11)
 

@@ -49,7 +49,7 @@ public sealed class SessionElevationTests
         );
         await f.Base.Service.RequireCurrentAssuranceAsync();
         Assert.Equal(
-            "Authentication.ReauthenticationRequired",
+            "Authentication.StepUpRequired",
             await CodeAsync(() =>
                 f.Base.Service.RequireCurrentAssuranceAsync(false)
             )
@@ -59,7 +59,7 @@ public sealed class SessionElevationTests
             Elevation = null,
         };
         Assert.Equal(
-            "Authentication.ReauthenticationRequired",
+            "Authentication.StepUpRequired",
             await CodeAsync(() => f.Base.Service.RequireCurrentAssuranceAsync())
         );
 
@@ -98,7 +98,7 @@ public sealed class SessionElevationTests
             MaximumAuthenticationAge = TimeSpan.FromMinutes(2),
         };
         Assert.Equal(
-            "Authentication.ReauthenticationRequired",
+            "Authentication.StepUpRequired",
             await CodeAsync(() => f.Base.Service.RequireCurrentAssuranceAsync())
         );
 
@@ -615,13 +615,13 @@ public sealed class SessionElevationTests
         foreach (
             (string expected, Func<Task> action) in new (string, Func<Task>)[]
             {
-                ("Authentication.ReauthenticationRequired", () =>
+                ("Authentication.StepUpRequired", () =>
                     f.Base.Service.RequireCurrentAssuranceAsync(false)
                 ),
-                ("Authentication.ReauthenticationRequired", () =>
+                ("Authentication.StepUpRequired", () =>
                     f.Base.Service.RemoveFactorAsync(factor)
                 ),
-                ("Authentication.ReauthenticationRequired", () =>
+                ("Authentication.StepUpRequired", () =>
                     f.Base.Service.RegenerateRecoveryCodesAsync()
                 ),
                 ("Authentication.ReauthenticationRequired", () =>

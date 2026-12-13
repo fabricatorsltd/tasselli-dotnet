@@ -1034,7 +1034,11 @@ endpoint's requirement:
 
 - `RequireMultiFactor` raises the required level to MultiFactor.
 - `RequireFreshStepUp(age)` is one more entry in the fold, so the effective
-  maximum age is `min(endpoint age, StepUpMaximumAge, rule age)`. An elevation
+  maximum age is `min(endpoint age, StepUpMaximumAge, rule age)`. A session older
+  than that answers as the wrapper always does: 401 `Authentication.StepUpRequired`
+  when the account holds a TOTP or a passkey a step-up can use,
+  `Authentication.ReauthenticationRequired` when it does not (see
+  [send a step-up proof with a request](doc:identity-http#send-a-step-up-proof-with-a-request)). An elevation
   window accepted under `allowElevation` is measured against the same age. A
   `RecentProviderSession` proof counts its age from the provider's `auth_time`,
   so a rule age shorter than `ReauthenticationMaximumSessionAge` refuses an older

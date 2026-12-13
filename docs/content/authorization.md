@@ -195,6 +195,12 @@ endpoint with a requirement answers 401 `Authentication.StepUpRequired` and an
 accept-only endpoint runs without the overlay. A host that set the old option
 stops compiling; move its clients to `X-Tasselli-Step-Up` first.
 
+An authentication too old for the requirement answers 401
+`Authentication.StepUpRequired` when the account holds a TOTP or a passkey a
+step-up can use, and `Authentication.ReauthenticationRequired` when only a
+password or provider reauthentication, or a new login, can resolve it (since
+0.34.0; see [which proof resolves which code](doc:identity-http#send-a-step-up-proof-with-a-request)).
+
 The proof is redeemed after the authorization middleware admitted the request,
 so a permission denial or a restricted session never spends it. Both
 conventions need `AddTasselliAssurance`, which `AddTasselliIdentity`

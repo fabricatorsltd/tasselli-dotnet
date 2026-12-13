@@ -323,6 +323,16 @@
   lists `Passkey` and no `IPasskeyVerifier` is registered, where every passkey route
   answered 500. Upgrade: call `AddNativePasskeys` or register a verifier, or remove
   `Passkey` from `Methods`.
+- Behavior change: an authentication too old for an endpoint requirement,
+  `RequireCurrentAssuranceAsync` or factor management answers 401
+  `Authentication.StepUpRequired` when the account holds a TOTP or a passkey that the
+  step-up accepts and the step-up policy allows a step-up from the existing session,
+  since a TOTP or passkey proof resolves it. It answered
+  `Authentication.ReauthenticationRequired`, which now means that only a password or
+  provider reauthentication, or a new login, resolves it: an account without such a
+  factor, a first factor enrollment, a policy without
+  `AllowStepUpFromExistingSession`, or an impersonation session. Login completion, the Primary step-up and the
+  session policy are unchanged.
 
 ## 0.33.3 (2026-12-11)
 

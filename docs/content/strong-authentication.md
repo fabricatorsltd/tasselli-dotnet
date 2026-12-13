@@ -812,6 +812,21 @@ The existing overloads keep their behavior. `RequireTasselliAssurance` on an
 endpoint uses these overloads; see
 [endpoint requirements](doc:authorization#combine-permission-and-assurance).
 
+Since 0.34.0 `RequireCurrentAssuranceAsync` names which proof resolves an
+authentication older than the age. It throws `Authentication.StepUpRequired` when
+the account holds a TOTP or a passkey that the options and the step-up policy
+accept, the policy sets `AllowStepUpFromExistingSession` and the session is not an
+impersonation: a TOTP or passkey step-up proof resolves it. Otherwise it throws
+`Authentication.ReauthenticationRequired`, which only a Primary proof (password
+or provider reauthentication, or `CompletePrimaryStepUpAsync`) or a new login
+resolves, and a Primary proof meets a Primary level only. A level the session
+does not meet stays `StepUpRequired`. Factor enrollment, removal and recovery
+regeneration use the same rule over the account's factors, so a first
+enrollment keeps `ReauthenticationRequired`. Login completion, the Primary
+step-up and the session policy, where only a new primary proof helps, keep
+`ReauthenticationRequired`. Before 0.34.0 every authentication that was too old
+threw `ReauthenticationRequired`.
+
 `AuthenticationActorScope` is a scoped service, one per request and not for
 concurrent use inside it. `RunAsAsync(actor, body)` is a trusted host seam:
 while `body` runs, a `StrongAuthenticationService` built with the scope uses
@@ -1105,7 +1120,7 @@ your own audit. The route answers:
 
 | Condition | Answer |
 | --- | --- |
-| Staff authentication older than `StartFreshness` | 401 `Authentication.StepUpRequired` (Primary) or `ReauthenticationRequired` (MultiFactor); a step-up proof or elevation also counts |
+| Staff authentication older than `StartFreshness` | 401 `Authentication.StepUpRequired`, or `ReauthenticationRequired` when the staff account holds no factor a step-up can use (see [endpoint assurance](doc:strong-authentication#endpoint-assurance-and-the-actor-seam)); a step-up proof or elevation also counts |
 | Staff member owes MFA setup | 403 `Authentication.MfaSetupRequired` |
 | Authorizer returns null, or the target does not resolve | 403 `Authentication.AccessDenied` |
 | The caller is already impersonating | 409 `Impersonation.ActorRefused` |

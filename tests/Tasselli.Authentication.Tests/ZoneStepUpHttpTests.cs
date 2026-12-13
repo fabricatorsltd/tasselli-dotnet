@@ -21,7 +21,7 @@ namespace Tasselli.Integrations.Tests;
 public sealed partial class ZoneStepUpHttpTests
 {
     private const string Lab = "192.0.2.77";
-    private const string AgeCode = "Authentication.ReauthenticationRequired";
+    private const string AgeCode = "Authentication.StepUpRequired";
 
     private static readonly TimeSpan Hour = TimeSpan.FromHours(1);
 

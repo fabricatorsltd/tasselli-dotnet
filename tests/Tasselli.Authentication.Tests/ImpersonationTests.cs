@@ -205,9 +205,9 @@ public sealed partial class SessionHttpTests
         );
         host.State.Base.Clock.Advance(TimeSpan.FromMinutes(6));
         await staff.RefreshAsync();
-        // The core reports an old authentication as a reauthentication.
+        // An old authentication of a staff member with a factor: a step-up.
         Assert.Equal(
-            "Authentication.ReauthenticationRequired",
+            "Authentication.StepUpRequired",
             await EnvelopeAsync(
                 await staff.SendAsync(
                     Impersonation + "native",
