@@ -1,7 +1,10 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Tasselli.Authentication.Access;
 
@@ -124,6 +127,32 @@ public sealed class AccessNetworkSet
             }
         }
         return false;
+    }
+
+    // SHA-256 of the canonical list, as 64 lowercase hex characters: the
+    // ranges sorted and deduplicated, so entry order, a bare address and its
+    // /32 and a different spelling of the same network give one value, and
+    // any change of the covered ranges gives another.
+    internal string Fingerprint()
+    {
+        StringBuilder text = new();
+        foreach (
+            AccessRange range in _ranges
+                .Distinct()
+                .OrderBy(range => range.V6)
+                .ThenBy(range => range.Start)
+                .ThenBy(range => range.End)
+        )
+        {
+            text.Append(range.V6 ? "6:" : "4:")
+                .Append(range.Start.ToString("x", CultureInfo.InvariantCulture))
+                .Append('-')
+                .Append(range.End.ToString("x", CultureInfo.InvariantCulture))
+                .Append('\n');
+        }
+        return Convert.ToHexStringLower(
+            SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString()))
+        );
     }
 
     internal bool Overlaps(AccessRange other)

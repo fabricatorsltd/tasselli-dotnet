@@ -352,7 +352,11 @@ internal static partial class AccessWiring
                 ? (
                     services.GetService<TimeProvider>() ?? TimeProvider.System
                 ).GetUtcNow()
-                : null
+                : null,
+            options.RememberedFactor is { } remembered
+                ? Or(remembered.Zones)
+                : default,
+            options.AllowTenantRelaxation
         );
 
     // The header the forwarded-headers middleware leaves the replaced
@@ -475,9 +479,86 @@ internal sealed class TasselliAccessOptionsValidator(IServiceProvider services)
                 "Register an IAccessTenantSnapshots, for example with AddTasselliAccessStore: AllowTenantZones needs one."
             );
         }
+        if (options.AllowTenantRelaxation && !options.AllowTenantZones)
+        {
+            failures.Add(
+                "AllowTenantRelaxation needs AllowTenantZones: tenants opt in through the tenant routes, which AllowTenantZones turns on."
+            );
+        }
+        if (options.RememberedFactor is { } remembered)
+        {
+            ValidateRememberedFactor(remembered, failures);
+            if (
+                known is null
+                || !known.IsService(typeof(IRememberedFactorStore))
+            )
+            {
+                failures.Add(
+                    "Register an IRememberedFactorStore, for example with AddTasselliAccessStore: RememberedFactor needs one."
+                );
+            }
+        }
         return failures.Count == 0
             ? ValidateOptionsResult.Success
             : ValidateOptionsResult.Fail(failures);
+    }
+
+    private void ValidateRememberedFactor(
+        RememberedFactorOptions remembered,
+        List<string> failures
+    )
+    {
+        if (!remembered.AcknowledgeWeakerLogin)
+        {
+            failures.Add(
+                "RememberedFactor needs AcknowledgeWeakerLogin = true: a remembered device skips the second factor inside the listed zones, which is a weaker login."
+            );
+        }
+        if (remembered.Zones.IsDefaultOrEmpty)
+        {
+            failures.Add(
+                "RememberedFactor.Zones needs at least one host zone id."
+            );
+        }
+        if (
+            remembered.Lifetime < RememberedFactorOptions.MinimumLifetime
+            || remembered.Lifetime > RememberedFactorOptions.MaximumLifetime
+        )
+        {
+            failures.Add(
+                "RememberedFactor.Lifetime must be between 1 hour and 30 days."
+            );
+        }
+        else if (
+            remembered.Lifetime
+            > (
+                services
+                    .GetService<IOptions<TasselliIdentityOptions>>()
+                    ?.Value.SessionMaximumAuthenticationAge
+                ?? new TasselliIdentityOptions().SessionMaximumAuthenticationAge
+            )
+        )
+        {
+            failures.Add(
+                "RememberedFactor.Lifetime cannot exceed SessionMaximumAuthenticationAge: a remembered login carries the age of its factor, so it would be stale on arrival."
+            );
+        }
+        if (
+            remembered.MaximumPerSubject < 1
+            || remembered.MaximumPerSubject
+                > RememberedFactorOptions.MaximumPerSubjectLimit
+        )
+        {
+            failures.Add(
+                "RememberedFactor.MaximumPerSubject must be between 1 and 20."
+            );
+        }
+        if (!TasselliMfaOptions.ValidRoles(remembered.ExcludedRoles))
+        {
+            failures.Add(
+                "RememberedFactor.ExcludedRoles holds at most 50 roles of 1 to 128 characters without control characters."
+            );
+        }
     }
 
     private static bool ValidSource(

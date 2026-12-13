@@ -169,7 +169,7 @@ public sealed class DetectionContractTests
                 .Where(field => field.IsLiteral)
                 .Select(field => (string)field.GetRawConstantValue()!),
         ];
-        Assert.Equal(39, rules.Length);
+        Assert.Equal(40, rules.Length);
         Assert.Equal(rules.Length, rules.Distinct().Count());
         foreach (string rule in rules)
         {
@@ -203,6 +203,7 @@ public sealed class DetectionContractTests
                 "tasselli.access.gate.late",
                 "tasselli.access.gate.missing",
                 "tasselli.access.zone.dangling",
+                "tasselli.access.remembered.outside",
             ],
             [
                 SecurityRules.AccessDeny,
@@ -216,6 +217,7 @@ public sealed class DetectionContractTests
                 SecurityRules.AccessGateLate,
                 SecurityRules.AccessGateMissing,
                 SecurityRules.AccessZoneDangling,
+                SecurityRules.AccessRememberedOutside,
             ]
         );
     }

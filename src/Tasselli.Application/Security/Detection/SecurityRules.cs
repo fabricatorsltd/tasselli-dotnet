@@ -129,6 +129,10 @@ public static class SecurityRules
     /// <summary>An evaluation point saw no gate feature; once per process. High.</summary>
     public const string AccessGateMissing = "tasselli.access.gate.missing";
 
+    /// <summary>A remembered factor was presented from an address outside the zone it was granted in, or a session it admitted was refreshed from outside that zone. Medium.</summary>
+    public const string AccessRememberedOutside =
+        "tasselli.access.remembered.outside";
+
     /// <summary>A tenant rule references a zone that no longer resolves; once per tenant and hour. High.</summary>
     public const string AccessZoneDangling = "tasselli.access.zone.dangling";
 

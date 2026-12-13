@@ -68,8 +68,14 @@ public sealed class TasselliAccessOptions
     /// <summary>Lets tenants keep zones, rules and deny zones; needs an IAccessTenantSnapshots (AddTasselliAccessStore registers one). Off by default.</summary>
     public bool AllowTenantZones { get; set; }
 
+    /// <summary>Lets tenants opt in to the relaxations (a remembered factor and a longer step-up inside a listed zone) for their own sessions. Off by default: no tenant can opt in, and a session admitted by a relaxation counts as below MultiFactor in every tenant. Needs AllowTenantZones.</summary>
+    public bool AllowTenantRelaxation { get; set; }
+
     /// <summary>Evaluates the access policy again at each refresh, the host's and the selected tenant's. On by default. Source blocks still refuse a refresh when it is off.</summary>
     public bool ReevaluateOnRefresh { get; set; } = true;
+
+    /// <summary>Skips the second factor on a remembered device inside the listed host zones; null is off. Needs an IRememberedFactorStore (AddTasselliAccessStore registers one).</summary>
+    public RememberedFactorOptions? RememberedFactor { get; set; }
 
     /// <summary>Blocks that change only by deploy, with no expiry and no count cap.</summary>
     public ImmutableArray<StandingBlock> StandingBlocks { get; set; } = [];

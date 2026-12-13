@@ -57,6 +57,32 @@ public static class AccessPolicyValidator
         }
     }
 
+    /// <summary>Validates the zone ids of the relaxations: each one a bare id of a host zone, none twice. A tenant reference, an unknown id and a repeated one throw the same exception. The list may be empty; whether a relaxation needs at least one zone is the options' check.</summary>
+    public static void ValidateRelaxationZones(
+        ImmutableArray<string> zoneIds,
+        ImmutableArray<NetworkZone> hostZones
+    )
+    {
+        if (zoneIds.IsDefault)
+        {
+            return;
+        }
+        if (hostZones.IsDefault)
+        {
+            throw ZoneError();
+        }
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (string id in zoneIds)
+        {
+            // Host zone ids are bare ids already, so a tenant or block
+            // reference, which holds a colon, finds no zone.
+            if (!hostZones.Any(zone => zone.Id == id) || !seen.Add(id))
+            {
+                throw ZoneError();
+            }
+        }
+    }
+
     /// <summary>Validates the zones of one tenant: at most 16, unique bare ids, TenantReferable false.</summary>
     public static void ValidateTenantZones(
         ImmutableArray<TenantNetworkZone> zones,

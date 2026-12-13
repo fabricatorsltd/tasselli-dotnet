@@ -92,9 +92,10 @@ public sealed class AccessBlockSet
     );
 }
 
-/// <summary>The host policy the evaluator reads: host zones, host rules, the block set and host country lists. Built from the options at startup; only the runtime blocks change afterwards.</summary>
+/// <summary>The host policy the evaluator reads: host zones, host rules, the block set, host country lists and the zones of the relaxations. Built from the options at startup; only the runtime blocks change afterwards.</summary>
 public sealed class AccessPolicySnapshot
 {
+    private readonly RelaxationZone[] _relaxation;
     private AccessBlockSet _blocks;
 
     /// <summary>The host zones.</summary>
@@ -108,6 +109,12 @@ public sealed class AccessPolicySnapshot
 
     /// <summary>The limits the snapshot and every tenant snapshot are validated with.</summary>
     public AccessValidationOptions Options { get; }
+
+    /// <summary>The ids of the host zones the remembered factor is allowed in, in the configured order; empty when no relaxation is configured.</summary>
+    public ImmutableArray<string> RelaxationZones { get; }
+
+    /// <summary>True when tenants may opt in to relaxations (AllowTenantRelaxation).</summary>
+    public bool AllowTenantRelaxation { get; }
 
     /// <summary>The current block set; replaced as a whole by ReplaceRuntimeBlocks.</summary>
     public AccessBlockSet Blocks => Volatile.Read(ref _blocks);
@@ -124,10 +131,23 @@ public sealed class AccessPolicySnapshot
         CountryConditions? countries,
         AccessValidationOptions options,
         StandingBlockSet standing,
-        DateTimeOffset? runtimeSourceSince
+        DateTimeOffset? runtimeSourceSince,
+        ImmutableArray<string> relaxationZones,
+        bool allowTenantRelaxation
     )
     {
         HasRuntimeSource = runtimeSourceSince is not null;
+        AllowTenantRelaxation = allowTenantRelaxation;
+        RelaxationZones = relaxationZones.IsDefault ? [] : relaxationZones;
+        _relaxation =
+        [
+            .. RelaxationZones.Select(id =>
+            {
+                NetworkZone zone = zones.First(candidate => candidate.Id == id);
+                var networks = AccessNetworkSet.Create(zone.Networks);
+                return new RelaxationZone(id, networks, networks.Fingerprint());
+            }),
+        ];
         HostZones = zones;
         HostRules = rules;
         Countries = countries;
@@ -143,18 +163,24 @@ public sealed class AccessPolicySnapshot
         _blocks = new AccessBlockSet(standing, [], null, runtimeSourceSince);
     }
 
-    /// <summary>Validates zones, rules, standing blocks and country lists and builds the snapshot. Any invalid part throws the exception of its validator. A host with a runtime block source passes the creation instant as runtimeSourceSince, so a source that never loads turns the block lookup Unavailable after StaleAfter, as a stale one does; null means no runtime source.</summary>
+    /// <summary>Validates zones, rules, standing blocks, country lists and the relaxation zone ids (default means no relaxation) and builds the snapshot. Any invalid part throws the exception of its validator. A host with a runtime block source passes the creation instant as runtimeSourceSince, so a source that never loads turns the block lookup Unavailable after StaleAfter, as a stale one does; null means no runtime source.</summary>
     public static AccessPolicySnapshot Create(
         ImmutableArray<NetworkZone> hostZones,
         ImmutableArray<AccessRule> hostRules,
         ImmutableArray<StandingBlock> standingBlocks,
         CountryConditions? countries,
         AccessValidationOptions options,
-        DateTimeOffset? runtimeSourceSince = null
+        DateTimeOffset? runtimeSourceSince = null,
+        ImmutableArray<string> relaxationZones = default,
+        bool allowTenantRelaxation = false
     )
     {
         AccessPolicyValidator.ValidateHostZones(hostZones, options);
         AccessPolicyValidator.ValidateHostRules(hostRules, hostZones, options);
+        AccessPolicyValidator.ValidateRelaxationZones(
+            relaxationZones,
+            hostZones
+        );
         if (countries is not null)
         {
             AccessPolicyValidator.ValidateCountries(countries);
@@ -170,9 +196,24 @@ public sealed class AccessPolicySnapshot
             countries,
             options,
             standing,
-            runtimeSourceSince
+            runtimeSourceSince,
+            relaxationZones,
+            allowTenantRelaxation
         );
     }
+
+    /// <summary>The fingerprint of a relaxation zone: the SHA-256 of its canonical network list as 64 lowercase hex characters, which changes whenever the networks it covers change. Null when the id is not a relaxation zone. Host zones change only by deploy, so a grant stores the fingerprint at issue and is void when it differs.</summary>
+    public string? RelaxationZoneFingerprint(string zoneId) =>
+        Array.Find(_relaxation, zone => zone.Id == zoneId)?.Fingerprint;
+
+    /// <summary>True when the id is a relaxation zone and the address is inside it. A missing address is outside.</summary>
+    public bool RelaxationZoneContains(string zoneId, IPAddress? address) =>
+        Array.Find(_relaxation, zone => zone.Id == zoneId) is { } found
+        && found.Networks.Contains(address);
+
+    /// <summary>The first relaxation zone, in the configured order, that holds the address; null for none. It is not the first host zone that matches: host zones may overlap, and a relaxation zone is found among the listed ones only.</summary>
+    public string? RelaxationZoneOf(IPAddress? address) =>
+        Array.Find(_relaxation, zone => zone.Networks.Contains(address))?.Id;
 
     /// <summary>Validates the runtime blocks (unique ids, expired ones allowed, at most 256 still in force at refreshedAt) and replaces the set with the ones still in force at refreshedAt, stamped refreshedAt. On an invalid list the previous set stays, and a list read before the installed one (refreshedAt earlier than RefreshedAt) is ignored, so a slow reader never puts back an older list.</summary>
     public void ReplaceRuntimeBlocks(
@@ -224,6 +265,12 @@ public sealed class AccessPolicySnapshot
             current = seen;
         }
     }
+
+    private sealed record RelaxationZone(
+        string Id,
+        AccessNetworkSet Networks,
+        string Fingerprint
+    );
 }
 
 /// <summary>A tenant's policy validated and prepared for matching. Its zones are the tenant's own plus the TenantReferable host zones.</summary>

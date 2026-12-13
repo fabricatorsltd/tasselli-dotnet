@@ -57,6 +57,40 @@ internal static class AccessTelemetry
             description: "Hourly refusal counts that were not kept, by reason (keys, pending, attempts)."
         );
 
+    private static readonly Counter<long> Relaxations =
+        Telemetry.CreateCounter<long>(
+            "tasselli.access.relaxations",
+            description: "Relaxations of the access policy, by relaxation (remembered_factor, zone_step_up) and result (issued, used, rejected, revoked)."
+        );
+
+    internal static void Relaxation(
+        AccessRelaxation relaxation,
+        RelaxationResult result
+    ) =>
+        Relaxations.Add(
+            1,
+            new KeyValuePair<string, object?>(
+                "relaxation",
+                relaxation switch
+                {
+                    AccessRelaxation.RememberedFactor => "remembered_factor",
+                    AccessRelaxation.ZoneStepUp => "zone_step_up",
+                    _ => "unknown",
+                }
+            ),
+            new KeyValuePair<string, object?>(
+                "result",
+                result switch
+                {
+                    RelaxationResult.Issued => "issued",
+                    RelaxationResult.Used => "used",
+                    RelaxationResult.Rejected => "rejected",
+                    RelaxationResult.Revoked => "revoked",
+                    _ => "unknown",
+                }
+            )
+        );
+
     internal static void Decision(AccessPoint point, AccessDecision decision)
     {
         ArgumentNullException.ThrowIfNull(decision);
@@ -151,4 +185,20 @@ internal static class AccessTelemetry
             AccessPoint.Anonymous => "anonymous",
             _ => "other",
         };
+}
+
+// The relaxations of RFC 0002: what a counter of tasselli.access.relaxations
+// counts.
+internal enum AccessRelaxation
+{
+    RememberedFactor,
+    ZoneStepUp,
+}
+
+internal enum RelaxationResult
+{
+    Issued,
+    Used,
+    Rejected,
+    Revoked,
 }
