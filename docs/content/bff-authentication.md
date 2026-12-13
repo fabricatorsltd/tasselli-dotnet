@@ -159,8 +159,11 @@ The `rf` cookie is `HttpOnly`, `Secure`, `SameSite=Strict` and host-only, with a
 logout: the device stays remembered until the grant expires or is revoked. A BFF
 that fronts a browser keeps the secret in a cookie of its own, never gives it to
 page script, and sends it to Tasselli in the `X-Tasselli-Remembered-Factor` header
-on the primary login requests and on `GET /state`. Send it one way: a cookie and a
-header that differ count as no secret. A `SameSite=Strict` cookie does not ride a
+on the primary login requests, on `GET /state`, on `DELETE /remembered-factors`
+and on `POST revoke-others`. Without it `DELETE /remembered-factors` revokes
+nothing and answers `{revoked: 0}`, and revoke-others revokes the asking device's
+grant along with the others. Send it one way: a cookie and a header that differ
+count as no secret. A `SameSite=Strict` cookie does not ride a
 navigation from another site, so a login that comes back from an identity provider
 or a mail link reads the secret on your own site's finish or redemption request.
 Redact the header and the cookie in any request logging.
