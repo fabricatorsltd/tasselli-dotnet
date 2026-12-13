@@ -181,12 +181,9 @@ public static class Totp
                 result[position++] = (byte)(buffer >> bits);
             }
         }
-        if (bits > 0 && (buffer & (1 << bits) - 1) != 0)
-        {
-            CryptographicOperations.ZeroMemory(result);
-            error = "Invalid TOTP secret padding.";
-            return null;
-        }
+        // The bits after the last whole byte are ignored, as authenticator
+        // apps ignore them: a length that is not a multiple of 8 still
+        // gives the key the app computes codes from.
         error = null;
         return result;
     }

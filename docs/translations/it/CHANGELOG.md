@@ -329,9 +329,12 @@
   errato e può ancora usare un codice di recupero, e ogni verifica di questo tipo
   viene contata in `tasselli.authentication.undecodable_totp_secrets` sul meter
   `Tasselli.Authentication`. Lettere minuscole, spazi e padding `=` finale, frequenti
-  nei segreti importati, ora sono accettati come la stessa chiave. Tasselli scrive
-  solo i segreti che genera, sempre in forma canonica; un host che importa segreti
-  nel proprio store deve controllarli prima di scriverli.
+  nei segreti importati, ora sono accettati come la stessa chiave, e lo è anche un
+  segreto la cui lunghezza non è un multiplo di 8 caratteri (per esempio 20): i bit
+  dopo l'ultimo byte intero vengono ignorati, come li ignorano le app di
+  autenticazione, dove prima dei bit diversi da zero facevano rifiutare il segreto.
+  Tasselli scrive solo i segreti che genera, sempre in forma canonica; un host che
+  importa segreti nel proprio store deve controllarli prima di scriverli.
 - Correzione: `POST /action-confirmations/verify` accetta un body che omette `phrase`,
   come la guida della conferma delle azioni ha sempre detto, per una challenge che chiede
   solo una presa d'atto. Il body veniva rifiutato se non portava un `phrase: null`

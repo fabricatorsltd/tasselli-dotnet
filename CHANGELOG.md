@@ -309,7 +309,10 @@
   person gets the wrong-code answer and can still use a recovery code, and each such
   verification counts in `tasselli.authentication.undecodable_totp_secrets` on the
   `Tasselli.Authentication` meter. Lowercase letters, spaces and trailing `=`
-  padding, common in imported secrets, are now accepted as the same key. Tasselli
+  padding, common in imported secrets, are now accepted as the same key, and so is
+  a secret whose length is not a multiple of 8 characters (for example 20): the
+  bits after the last whole byte are ignored, as authenticator apps ignore them,
+  where non-zero bits there used to refuse the secret. Tasselli
   writes only secrets it generates, which are always canonical; a host that imports
   secrets into its own store must check them before writing.
 - Fix: `POST /action-confirmations/verify` accepts a body that omits `phrase`, as the

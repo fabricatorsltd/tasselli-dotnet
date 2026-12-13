@@ -241,13 +241,19 @@ public sealed partial class StrongAuthenticationTests
     }
 
     [Fact]
-    public void TotpAcceptsZeroPaddingBitsAndRejectsAnyOther()
+    public void TotpIgnoresTheBitsAfterTheLastWholeByte()
     {
         Assert.Equal("94287082", Totp.Compute(VectorSecret + "A", 1, 8));
-        ArgumentException error = Assert.Throws<ArgumentException>(() =>
-            Totp.Compute(VectorSecret + "C", 1, 8)
+        Assert.Equal("94287082", Totp.Compute(VectorSecret + "C", 1, 8));
+        // 20 characters are 100 bits: the last 4 are not part of the key.
+        Assert.Equal(
+            Totp.Compute("GEZDGNBVGY3TQOJQGEZA", 1),
+            Totp.Compute("GEZDGNBVGY3TQOJQGEZD", 1)
         );
-        Assert.Equal("Invalid TOTP secret padding.", error.Message);
+        Assert.NotEqual(
+            Totp.Compute("GEZDGNBVGY3TQOJQGEZA", 1),
+            Totp.Compute("GEZDGNBVGY3TQOJQGEZQ", 1)
+        );
     }
 
     [Fact]
