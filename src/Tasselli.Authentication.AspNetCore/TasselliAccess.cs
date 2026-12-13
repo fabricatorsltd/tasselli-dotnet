@@ -1,0 +1,513 @@
+using System.Collections.Immutable;
+using System.Net.Sockets;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.Access;
+using Tasselli.Kernel.AspNetCore;
+
+namespace Tasselli.Authentication.AspNetCore;
+
+/// <summary>Registers and installs the conditional access policy of RFC 0002: the evaluator, the access address and the gate.</summary>
+public static class TasselliAccess
+{
+    /// <summary>
+    /// Registers the access options, the policy evaluator (as
+    /// IAccessPolicyEvaluator and IAccessCoverage, scoped), the shared
+    /// AccessPolicySnapshot built from the options, the scoped
+    /// IAccessRequestContext and the startup filter that installs the address
+    /// resolution and the gate. The gate exists whether or not zones, blocks
+    /// or countries are configured. Start fails when the address source is not
+    /// declared, when BffAuthenticated has no BffPeers or its BFF options do
+    /// not enable forwarding, when SocketPeer meets forwarding options, when
+    /// ASPNETCORE_FORWARDEDHEADERS_ENABLED is on, when InfrastructureNetworks
+    /// or BffPeers hold a network wider than IPv4 /8 or IPv6 /32, when
+    /// the policy is invalid, when no IAccessPolicyStore is registered, when a
+    /// country list has no ICountryResolver, when AllowTenantZones has no
+    /// IAccessTenantSnapshots and when a filter marked
+    /// IRequestCorrelationStartupFilter is registered after this call.
+    /// </summary>
+    public static IServiceCollection AddTasselliAccess(
+        this IServiceCollection services,
+        Action<TasselliAccessOptions>? configure = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services
+            .AddOptions<TasselliAccessOptions>()
+            .Configure(configure ?? (_ => { }))
+            .ValidateOnStart();
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IValidateOptions<TasselliAccessOptions>,
+                TasselliAccessOptionsValidator
+            >()
+        );
+        // The limits the subject erasure reads without the transport options.
+        services
+            .AddOptions<AccessLimitOptions>()
+            .PostConfigure<IOptions<TasselliAccessOptions>>(
+                (limits, access) =>
+                    limits.ZoneTestLimit = access.Value.ZoneTestLimit
+            );
+        // The snapshot is the one the evaluator, the gate and the runtime
+        // block refresh share. A store always exists, so the runtime block
+        // source is configured from the start: a first load that never
+        // succeeds turns the block lookup Unavailable after five minutes.
+        services.TryAddSingleton(provider =>
+            AccessWiring.CreateSnapshot(
+                provider
+                    .GetRequiredService<IOptions<TasselliAccessOptions>>()
+                    .Value,
+                provider,
+                runtimeSource: true
+            )
+        );
+        services.TryAddSingleton(provider => new AccessGateState(
+            provider
+                .GetRequiredService<IOptions<TasselliAccessOptions>>()
+                .Value,
+            provider.GetRequiredService<AccessPolicySnapshot>(),
+            provider.GetService<TimeProvider>() ?? TimeProvider.System,
+            AccessWiring.OriginalForHeaders(provider)
+        ));
+        // Scoped, so an IAccessTenantSnapshots of any lifetime resolves.
+        services.TryAddScoped(provider =>
+        {
+            TasselliAccessOptions options = provider
+                .GetRequiredService<IOptions<TasselliAccessOptions>>()
+                .Value;
+            return new AccessPolicyEvaluator(
+                provider.GetRequiredService<AccessPolicySnapshot>(),
+                options.AllowTenantZones
+                    ? provider.GetRequiredService<IAccessTenantSnapshots>()
+                    : null,
+                provider.GetService<ICountryResolver>(),
+                provider.GetService<TimeProvider>()
+            );
+        });
+        services.TryAddScoped<IAccessPolicyEvaluator>(provider =>
+            provider.GetRequiredService<AccessPolicyEvaluator>()
+        );
+        services.TryAddScoped<IAccessCoverage>(provider =>
+            provider.GetRequiredService<AccessPolicyEvaluator>()
+        );
+        services.TryAddScoped<AccessRequestContext>();
+        services.TryAddScoped<IAccessRequestContext>(provider =>
+            provider.GetRequiredService<AccessRequestContext>()
+        );
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IStartupFilter, AccessStartupFilter>()
+        );
+        return services;
+    }
+
+    /// <summary>
+    /// Installs the address resolution of the declared AddressSource and the
+    /// gate: under BffAuthenticated it first runs the BFF address middleware
+    /// with the effective BffClientIpOptions (UseBffClientIp is idempotent, the
+    /// first run wins). Needed only with AutoInstallGate false, as the first
+    /// middleware, before UseRouting and authentication; call UseRouting
+    /// explicitly after it, because WebApplication otherwise inserts routing
+    /// first and every request finds the gate late. A second call, or a
+    /// call with AutoInstallGate on, is harmless: the first gate wins.
+    /// </summary>
+    public static IApplicationBuilder UseTasselliAccessGate(
+        this IApplicationBuilder app
+    )
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        IServiceProvider services = app.ApplicationServices;
+        if (services.GetService<AccessGateState>() is null)
+        {
+            throw new InvalidOperationException(
+                "Call AddTasselliAccess before UseTasselliAccessGate."
+            );
+        }
+        TasselliAccessOptions options = services
+            .GetRequiredService<IOptions<TasselliAccessOptions>>()
+            .Value;
+        if (options.AddressSource == ClientAddressSource.BffAuthenticated)
+        {
+            app.UseBffClientIp(
+                AccessWiring.EffectiveBffOptions(options, services)
+            );
+        }
+        return app.UseMiddleware<AccessGateMiddleware>();
+    }
+}
+
+internal static class AccessWiring
+{
+    // The section UseBffClientIp(configuration) reads.
+    private const string NetworkSection = "Network";
+
+    // The BFF options of the gate: the explicit ones, or the Network section.
+    internal static BffClientIpOptions EffectiveBffOptions(
+        TasselliAccessOptions options,
+        IServiceProvider services
+    )
+    {
+        if (options.BffClientIp is { } explicitOptions)
+        {
+            return explicitOptions;
+        }
+        var bound = new BffClientIpOptions();
+        services
+            .GetService<IConfiguration>()
+            ?.GetSection(NetworkSection)
+            .Bind(bound);
+        return bound;
+    }
+
+    internal static AccessValidationOptions ValidationOptions(
+        TasselliAccessOptions options,
+        IServiceProvider services
+    )
+    {
+        TimeSpan stepUp = services
+            .GetService<IOptions<TasselliIdentityOptions>>()
+            ?.Value.StepUpMaximumAge
+            ?? new AccessValidationOptions().MaximumStepUpAge;
+        return new AccessValidationOptions
+        {
+            AllowWideZones = options.AllowWideZones,
+            AllowPrivateRanges = options.AllowPrivateRanges,
+            InfrastructureNetworks = Or(options.InfrastructureNetworks),
+            BffPeers = Or(options.BffPeers),
+            MaximumStepUpAge = stepUp,
+        };
+    }
+
+    internal static AccessPolicySnapshot CreateSnapshot(
+        TasselliAccessOptions options,
+        IServiceProvider services,
+        bool runtimeSource
+    ) =>
+        AccessPolicySnapshot.Create(
+            Or(options.HostZones),
+            Or(options.HostRules),
+            Or(options.StandingBlocks),
+            options.Countries,
+            ValidationOptions(options, services),
+            runtimeSource
+                ? (
+                    services.GetService<TimeProvider>() ?? TimeProvider.System
+                ).GetUtcNow()
+                : null
+        );
+
+    // The header the forwarded-headers middleware leaves the replaced
+    // address in: its default and the one the host configured.
+    internal static string[] OriginalForHeaders(IServiceProvider services)
+    {
+        string configured = services
+            .GetService<IOptions<ForwardedHeadersOptions>>()
+            ?.Value.OriginalForHeaderName
+            ?? ForwardedHeadersDefaults.XOriginalForHeaderName;
+        return string.Equals(
+            configured,
+            ForwardedHeadersDefaults.XOriginalForHeaderName,
+            StringComparison.OrdinalIgnoreCase
+        )
+            ? [ForwardedHeadersDefaults.XOriginalForHeaderName]
+            : [ForwardedHeadersDefaults.XOriginalForHeaderName, configured];
+    }
+
+    private static ImmutableArray<T> Or<T>(ImmutableArray<T> value) =>
+        value.IsDefault ? [] : value;
+}
+
+internal sealed class TasselliAccessOptionsValidator(IServiceProvider services)
+    : IValidateOptions<TasselliAccessOptions>
+{
+    public ValidateOptionsResult Validate(
+        string? name,
+        TasselliAccessOptions options
+    )
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        List<string> failures = [];
+        bool source = ValidSource(options, failures);
+        if (source)
+        {
+            ValidateAddress(options, failures);
+        }
+        if (
+            options.ZoneTestLimit is null
+            || options.ZoneTestLimit.Window <= TimeSpan.Zero
+            || options.ZoneTestLimit.Max <= 0
+        )
+        {
+            failures.Add("ZoneTestLimit needs a positive window and maximum.");
+        }
+        if (failures.Count == 0)
+        {
+            try
+            {
+                _ = AccessWiring.CreateSnapshot(
+                    options,
+                    services,
+                    runtimeSource: false
+                );
+            }
+            catch (StrongAuthenticationException error)
+            {
+                failures.Add(
+                    "The access policy is invalid ("
+                        + error.Code
+                        + "): check the host zones, rules, standing blocks and country lists."
+                );
+            }
+            catch (ArgumentException error)
+            {
+                failures.Add("The access policy is invalid: " + error.Message);
+            }
+        }
+        IServiceProviderIsService? known =
+            services.GetService<IServiceProviderIsService>();
+        if (known is null || !known.IsService(typeof(IAccessPolicyStore)))
+        {
+            failures.Add(
+                "Register an IAccessPolicyStore, for example AddTasselliAccessStore, with AddTasselliAccess: runtime blocks and tenant routes need one."
+            );
+        }
+        if (
+            options.Countries is { } countries
+            && (
+                !countries.DenyCountries.IsDefaultOrEmpty
+                || !countries.AllowOnlyCountries.IsDefaultOrEmpty
+            )
+            && (known is null || !known.IsService(typeof(ICountryResolver)))
+        )
+        {
+            failures.Add(
+                "Register an ICountryResolver: a country list needs one."
+            );
+        }
+        if (
+            options.AllowTenantZones
+            && (
+                known is null
+                || !known.IsService(typeof(IAccessTenantSnapshots))
+            )
+        )
+        {
+            failures.Add(
+                "Register an IAccessTenantSnapshots, for example with AddTasselliAccessStore: AllowTenantZones needs one."
+            );
+        }
+        return failures.Count == 0
+            ? ValidateOptionsResult.Success
+            : ValidateOptionsResult.Fail(failures);
+    }
+
+    private static bool ValidSource(
+        TasselliAccessOptions options,
+        List<string> failures
+    )
+    {
+        if (
+            options.AddressSource
+            is ClientAddressSource.SocketPeer
+                or ClientAddressSource.BffAuthenticated
+        )
+        {
+            return true;
+        }
+        failures.Add(
+            "Declare AddressSource: SocketPeer or BffAuthenticated. Without it the address of a request could be the proxy's."
+        );
+        return false;
+    }
+
+    private void ValidateAddress(
+        TasselliAccessOptions options,
+        List<string> failures
+    )
+    {
+        BffClientIpOptions bff = AccessWiring.EffectiveBffOptions(
+            options,
+            services
+        );
+        // The web host defaults install the forwarded-headers middleware with
+        // no known proxy outside every startup filter when this is on, so a
+        // client would choose the address under either source.
+        if (services.GetService<IConfiguration>() is { } configuration)
+        {
+            try
+            {
+                ClientIpExtensions.EnsureHostForwardedHeadersOff(configuration);
+            }
+            catch (InvalidOperationException)
+            {
+                failures.Add(
+                    "The access gate cannot run with ASPNETCORE_FORWARDEDHEADERS_ENABLED (FORWARDEDHEADERS_ENABLED) on: the host would trust any X-Forwarded-For before the gate."
+                );
+            }
+        }
+        Wide(
+            options.InfrastructureNetworks,
+            "InfrastructureNetworks",
+            failures
+        );
+        Wide(options.BffPeers, "BffPeers", failures);
+        if (options.AddressSource == ClientAddressSource.SocketPeer)
+        {
+            if (bff.TrustBffClientIpHeader)
+            {
+                failures.Add(
+                    "AddressSource SocketPeer cannot run with BFF client IP forwarding enabled (the Network options or BffClientIp): the BFF middleware would replace the socket peer after the gate."
+                );
+            }
+            return;
+        }
+        if (options.BffPeers.IsDefaultOrEmpty)
+        {
+            failures.Add(
+                "AddressSource BffAuthenticated needs BffPeers, the socket peers of the BFF."
+            );
+        }
+        if (!bff.TrustBffClientIpHeader)
+        {
+            failures.Add(
+                "AddressSource BffAuthenticated needs BFF client IP forwarding enabled: set BffClientIp or Network:TrustBffClientIpHeader."
+            );
+            return;
+        }
+        try
+        {
+            // The trust contract the middleware checks at pipeline
+            // construction: header names and the secret.
+            _ = new BffClientIpMiddleware(static _ => Task.CompletedTask, bff);
+        }
+        catch (Exception error)
+            when (error is ArgumentException or InvalidOperationException)
+        {
+            failures.Add(
+                "The BFF client IP options are not valid: " + error.Message
+            );
+        }
+    }
+
+    // A network wider than IPv4 /8 or IPv6 /32 would make most of the
+    // internet the host's own infrastructure or a BFF.
+    private static void Wide(
+        ImmutableArray<string> networks,
+        string name,
+        List<string> failures
+    )
+    {
+        if (
+            networks.IsDefault
+            || !networks.Any(value =>
+                CredentialNetworks.TryParse(
+                    value,
+                    out System.Net.IPNetwork network
+                )
+                && network.PrefixLength
+                    < (
+                        network.BaseAddress.AddressFamily
+                        == AddressFamily.InterNetworkV6
+                            ? 32
+                            : 8
+                    )
+            )
+        )
+        {
+            return;
+        }
+        failures.Add(
+            name + " cannot hold a network wider than IPv4 /8 or IPv6 /32."
+        );
+    }
+}
+
+// Prepends the address resolution and the gate to the pipeline when
+// AutoInstallGate is on. Startup filters wrap in registration order, the first
+// registered outermost, and request correlation must be outside the gate so
+// gate-time logs carry the trace id.
+internal sealed class AccessStartupFilter(
+    IOptions<TasselliAccessOptions> options
+) : IStartupFilter
+{
+    public Action<IApplicationBuilder> Configure(
+        Action<IApplicationBuilder> next
+    ) =>
+        app =>
+        {
+            if (options.Value.AutoInstallGate)
+            {
+                EnsureAfterCorrelation(app.ApplicationServices);
+                app.UseTasselliAccessGate();
+            }
+            next(app);
+        };
+
+    private void EnsureAfterCorrelation(IServiceProvider services)
+    {
+        IStartupFilter[] filters = [.. services.GetServices<IStartupFilter>()];
+        int self = Array.FindIndex(filters, filter =>
+            ReferenceEquals(filter, this)
+        );
+        if (
+            self >= 0
+            && filters[(self + 1)..]
+                .Any(filter => filter is IRequestCorrelationStartupFilter)
+        )
+        {
+            throw new InvalidOperationException(
+                "Request correlation is registered after AddTasselliAccess, so it would run inside the access gate. Call the correlation registration before AddTasselliAccess, or set AutoInstallGate to false and place UseTasselliAccessGate after it."
+            );
+        }
+    }
+}
+
+// Resolves the access address and records the gate on the request. It refuses
+// nothing: each route consults the feature and answers in its own shape.
+internal sealed class AccessGateMiddleware(
+    RequestDelegate next,
+    AccessGateState state
+)
+{
+    public Task InvokeAsync(HttpContext context)
+    {
+        // Registered twice (AutoInstallGate and a call by the host): the
+        // first run stands.
+        if (context.Features.Get<AccessGateFeature>() is not null)
+        {
+            return next(context);
+        }
+        AccessGateFault fault = AccessGateFault.None;
+        if (
+            context.GetEndpoint() is not null
+            || context.Features.Get<IAuthenticateResultFeature>() is not null
+            || context.Response.HasStarted
+        )
+        {
+            fault = AccessGateFault.Late;
+            state.ReportLate(context);
+        }
+        var gate = new AccessGateFeature(context, state, fault);
+        if (gate.Faulted && fault == AccessGateFault.None)
+        {
+            state.ReportForwardedPeer(context);
+        }
+        context.Features.Set(gate);
+        context
+            .RequestServices.GetRequiredService<AccessRequestContext>()
+            .Bind(gate, AccessPoint.Anonymous);
+        if (!gate.HasAddress && !gate.Faulted)
+        {
+            AccessTelemetry.UnknownAddress(gate.PeerIsBff);
+        }
+        return next(context);
+    }
+}
