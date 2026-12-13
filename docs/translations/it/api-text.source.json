@@ -2096,7 +2096,6 @@
   "The phrase a person types to confirm an action.",
   "The phrase mismatches left before the challenge locks.",
   "The phrase the person must type, 1 to 200 characters of plain text; null when none.",
-  "The phrase mismatches left before the challenge locks.",
   "The phrase to type.",
   "The phrase to type; null when the action asks for none.",
   "The product-defined kind of the resource.",
