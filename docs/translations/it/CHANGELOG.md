@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.34.0 (2026-12-14)
 
 - Rinominare un fattore: `PATCH /factors/{factorId}` con `{name}` e
   `StrongAuthenticationService.RenameFactorAsync`. Basta una sessione valida,

@@ -1,6 +1,6 @@
 # RFC 0002: Conditional access with network zones
 
-- Status: Accepted
+- Status: Implemented
 - Target version: 0.34.0
 - Created: 2026-12-04
 - Discussion: None (moved from docs/engineering)

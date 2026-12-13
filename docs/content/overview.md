@@ -22,8 +22,16 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.33.3**. An Android app that shows the site in a
-WebView can use
+This bundle describes **0.34.0**. An endpoint can
+[confirm a sensitive action](doc:action-confirmation) with a typed phrase,
+fresh authentication or both, and spend a one-use ticket in the handler's
+transaction. [Conditional access](doc:conditional-access) names trusted network
+zones and adds a second factor, a fresh step-up or a refusal at login, refresh,
+step-up and tenant entry, with source blocks and country conditions that can
+only deny. Opt-in relaxations can remember a second factor or accept an older
+step-up inside listed zones.
+Both add tables that the host migrates.
+In version 0.33.3 an Android app that shows the site in a WebView can use
 [the passkeys of its browser sessions](doc:strong-authentication#accept-passkeys-from-an-android-apps-webview),
 once its signing key is listed.
 In version 0.33.2 a provider that cannot force a fresh login,

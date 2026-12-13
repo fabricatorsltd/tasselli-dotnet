@@ -1,0 +1,5 @@
+{
+  "title": "Mappa le route di identità di Tasselli",
+  "summary": "Valuta le regole MFA sui dati del prodotto, mappa le route per fattori, verifica rafforzata, riautenticazione, login con passkey, password, link via email e OIDC, reimpostazione e scollegamento, e aggiorna dalla 0.25.0.",
+  "group": "Sicurezza"
+}

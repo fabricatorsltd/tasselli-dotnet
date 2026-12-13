@@ -1,0 +1,5 @@
+{
+  "title": "Conferma un'azione sensibile e riautentica l'utente",
+  "summary": "Dichiara un'azione su un endpoint, rispondi alla challenge con una frase digitata e una nuova autenticazione e consuma un ticket monouso nella transazione dell'handler.",
+  "group": "Sicurezza"
+}

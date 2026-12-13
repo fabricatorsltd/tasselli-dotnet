@@ -1,0 +1,5 @@
+{
+  "title": "Controlla l'accesso per zona di rete, blocco di origine e paese",
+  "summary": "Dichiara da dove arriva l'indirizzo del client, assegna un nome alle zone attendibili, aggiungi regole e blocchi delle sorgenti e scopri cosa risponde ogni login, rinnovo, verifica rafforzata e ingresso nel tenant. Attiva, se vuoi, un secondo fattore ricordato o una verifica rafforzata più lunga dentro una zona.",
+  "group": "Sicurezza"
+}

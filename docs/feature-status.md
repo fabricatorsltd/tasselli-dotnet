@@ -1,6 +1,6 @@
 # Tasselli capability status
 
-Release candidate: **0.33.3**. Consumer upgrades and product deployment remain
+Release candidate: **0.34.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
 ## SQL Server verification
@@ -45,6 +45,28 @@ Other editions, case-sensitive collations and Azure SQL are not verified.
 CI status: the `sqlserver` job is configured but has not run. It runs on
 pushes to `main`, pull requests and manual dispatch, so a branch push alone
 does not start it; confirmation is the first successful run of that job.
+
+Version **0.34.0** adds action confirmation (RFC 0001): an endpoint marked with
+`RequireTasselliActionConfirmation` answers a no-store 403 challenge until the
+person types a phrase, authenticates again or both, and the handler spends a
+one-use ticket in its own transaction. It adds conditional access (RFC 0002):
+named network zones, rules that require a second factor, a fresh step-up or a
+refusal at login, refresh, step-up and tenant entry, source blocks and country
+conditions through a host resolver. Relaxations are off unless the host sets
+them: a remembered second factor, inside a zone or, with
+`AcknowledgeAnyNetworkLogin`, on any network (`RememberedFactor`), a longer
+step-up age in listed zones (`ZoneStepUp`), and a tenant opt-in to both with
+`AllowTenantRelaxation`. It also adds
+factor rename and the last use of a factor, and makes `ConfirmationMode` and
+`RequireAuthConfirmationError` obsolete. Schema change: Tasselli ships no
+migrations, and the host generates its own for the new tables
+`authentication_action_confirmations` and `authentication_audit_action` (action
+confirmation) and `authentication_network_zones`, `authentication_access_rules`,
+`authentication_audit_access` and, with `CaptureIpAddress`,
+`authentication_audit_access_sources` (conditional access, only with
+`AddTasselliAccess`), plus `authentication_remembered_factors` only with
+`RememberedFactor`, whose audit rows go to `authentication_audit_access`. See
+[the changelog](../CHANGELOG.md).
 
 Version **0.33.3** adds `NativePasskeyOptions.BrowserAndroidOrigins`, an opt-in
 exact-match list of `android:apk-key-hash:` origins that browser and BFF
