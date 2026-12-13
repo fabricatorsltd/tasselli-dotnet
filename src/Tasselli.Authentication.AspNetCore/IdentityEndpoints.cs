@@ -174,6 +174,24 @@ public static partial class IdentityEndpoints
                 "Tasselli passkey login needs an IAuthenticationAttemptLimiter, for example AddTasselliPasswordStore."
             );
         }
+        // Every passkey route would answer 500 without a verifier.
+        if (
+            (
+                endpoints
+                    .ServiceProvider.GetRequiredService<
+                        IOptions<StrongAuthenticationOptions>
+                    >()
+                    .Value.Methods & StrongAuthenticationMethods.Passkey
+            ) != 0
+            && !endpoints
+                .ServiceProvider.GetRequiredService<IServiceProviderIsService>()
+                .IsService(typeof(IPasskeyVerifier))
+        )
+        {
+            throw new InvalidOperationException(
+                "StrongAuthenticationOptions.Methods lists Passkey, but no IPasskeyVerifier is registered: call AddNativePasskeys, register a verifier, or remove Passkey from Methods."
+            );
+        }
         RouteGroupBuilder group = endpoints
             .MapGroup(prefix)
             .RequireCors(InteractiveSessionDefaults.IdentityCors)

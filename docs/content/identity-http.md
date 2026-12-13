@@ -45,8 +45,9 @@ hasher; start fails when no `IPasswordCredentialStore` or
 `IAuthenticationAttemptLimiter` is registered, rather than `/state` answering
 500 later. Tasselli passkey login needs an `IAuthenticationAttemptLimiter`, which
 `AddTasselliPasswordStore` registers; `MapTasselliIdentity` throws when
-passkey login is enabled without one, and when `AddTasselliIdentity` was not
-called.
+passkey login is enabled without one, when `StrongAuthenticationOptions.Methods`
+lists `Passkey` and no `IPasskeyVerifier` is registered (`AddNativePasskeys`
+registers one; since 0.34.0), and when `AddTasselliIdentity` was not called.
 
 It registers:
 

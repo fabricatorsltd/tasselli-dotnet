@@ -160,18 +160,6 @@ public sealed class AnonymousAccessHttpTests
         LoginClient first = await registered.ClientAsync(profile);
         LoginClient second = await plain.ClientAsync(profile);
 
-        if (route == "passkey-begin")
-        {
-            // No passkey verifier in this host: past the gate the route runs
-            // into the service, with or without access.
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                SendAsync(first, route)
-            );
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                SendAsync(second, route)
-            );
-            return;
-        }
         using HttpResponseMessage allowed = await SendAsync(first, route);
         using HttpResponseMessage unchanged = await SendAsync(second, route);
 
@@ -424,6 +412,11 @@ public sealed class AnonymousAccessHttpTests
                 collection.Configure<StrongAuthenticationOptions>(options =>
                     options.Methods |= StrongAuthenticationMethods.Passkey
                 );
+                collection.AddNativePasskeys(options =>
+                {
+                    options.RelyingPartyId = "example.test";
+                    options.Origins = ["https://example.test"];
+                });
                 collection.AddSingleton<IEmailLinkLoginMailer>(
                     email ?? new EmailLinkLoginTests.LinkMailer()
                 );

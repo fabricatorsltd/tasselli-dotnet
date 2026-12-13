@@ -202,6 +202,22 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task APasskeyMethodWithoutAVerifierFailsAtMapTime()
+    {
+        await using var host = new HttpFixture();
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                StartIdentityAsync(host, Admitted(host), after: services =>
+                    services.RemoveAll<IPasskeyVerifier>()
+                )
+            );
+        Assert.Equal(
+            "StrongAuthenticationOptions.Methods lists Passkey, but no IPasskeyVerifier is registered: call AddNativePasskeys, register a verifier, or remove Passkey from Methods.",
+            error.Message
+        );
+    }
+
+    [Fact]
     public async Task FactorRenamesAreLimitedPerSubject()
     {
         await using var host = new HttpFixture();

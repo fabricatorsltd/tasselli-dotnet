@@ -319,6 +319,10 @@
   action confirmation guide always said, for a challenge that asks for an acknowledgement
   only. The body was rejected unless it carried an explicit `phrase: null`; the phrase now
   defaults to null.
+- Fix: `MapTasselliIdentity` fails the start when `StrongAuthenticationOptions.Methods`
+  lists `Passkey` and no `IPasskeyVerifier` is registered, where every passkey route
+  answered 500. Upgrade: call `AddNativePasskeys` or register a verifier, or remove
+  `Passkey` from `Methods`.
 
 ## 0.33.3 (2026-12-11)
 

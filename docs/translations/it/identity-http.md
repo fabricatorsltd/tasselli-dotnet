@@ -50,7 +50,9 @@ l'hasher delle password; l'avvio fallisce quando non è registrato un
 rispondere 500 a `/state` più tardi. Il login con passkey di Tasselli richiede un
 `IAuthenticationAttemptLimiter`, che `AddTasselliPasswordStore` registra;
 `MapTasselliIdentity` genera un'eccezione quando il login con passkey è
-abilitato senza di esso, e quando `AddTasselliIdentity` non è stato chiamato.
+abilitato senza di esso, quando `StrongAuthenticationOptions.Methods` contiene
+`Passkey` e nessun `IPasskeyVerifier` è registrato (`AddNativePasskeys` ne
+registra uno; dalla 0.34.0), e quando `AddTasselliIdentity` non è stato chiamato.
 
 Registra:
 

@@ -339,6 +339,11 @@
   come la guida della conferma delle azioni ha sempre detto, per una challenge che chiede
   solo una presa d'atto. Il body veniva rifiutato se non portava un `phrase: null`
   esplicito; ora la frase vale null per impostazione predefinita.
+- Correzione: `MapTasselliIdentity` fa fallire l'avvio quando
+  `StrongAuthenticationOptions.Methods` contiene `Passkey` e nessun `IPasskeyVerifier`
+  è registrato, dove ogni route delle passkey rispondeva 500. Aggiornamento: chiamare
+  `AddNativePasskeys` o registrare un verificatore, oppure togliere `Passkey` da
+  `Methods`.
 
 ## 0.33.3 (2026-12-11)
 

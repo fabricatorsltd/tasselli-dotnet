@@ -1294,9 +1294,10 @@ public sealed class LoginAccessHttpTests
     public async Task ADenyForAPasskeyOnlySubjectWithoutAVerifierIsAWrongPassword()
     {
         // The host lists passkeys among its methods but registers no
-        // verifier: the passkey can never be asked, so the subject has no
-        // factor for the password service as for the flow, and the Deny
-        // spends the windows as a wrong password does.
+        // verifier, and maps no identity routes: the passkey can never be
+        // asked, so the subject has no factor for the password service as
+        // for the flow, and the Deny spends the windows as a wrong password
+        // does.
         int wrongThrottledAt = await ThrottledAtAsync(
             denied: false,
             passkeyOnly: true
@@ -1700,7 +1701,8 @@ public sealed class LoginAccessHttpTests
         Action<TasselliIdentityOptions>? identity = null,
         EmailLinkLoginTests.LinkMailer? mailer = null,
         bool passkeys = false,
-        ImmutableArray<AccessRule>? rules = null
+        ImmutableArray<AccessRule>? rules = null,
+        bool identityRoutes = true
     ) =>
         LoginHost.StartAsync(
             identity: options =>
@@ -1733,7 +1735,8 @@ public sealed class LoginAccessHttpTests
                 }
             },
             reset: true,
-            map: MapProof
+            map: MapProof,
+            identityRoutes: identityRoutes
         );
 
     // A host authority that asks no factor at login of anyone.
@@ -1787,7 +1790,10 @@ public sealed class LoginAccessHttpTests
                     {
                         options.Methods |= StrongAuthenticationMethods.Passkey;
                     }
-                })
+                }),
+            // Passkey listed without a verifier fails MapTasselliIdentity:
+            // a host with the login and session routes alone still runs.
+            identityRoutes: !passkeyOnly
         );
         await host.SeedAsync();
         if (passkeyOnly)
