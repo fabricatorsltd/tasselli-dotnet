@@ -1318,8 +1318,8 @@ answer given before a session exists must not tell either, so a login that a
 rule refuses after the factor, or a subject with an excluded role, sees the same
 offer and gets no grant. The issue still checks both and refuses silently; only
 the signed-in answer says that a grant was issued. Issuing one
-more grant than `MaximumPerSubject` evicts the oldest live one and audits it as
-revoked.
+more grant than `MaximumPerSubject` deletes the oldest live one and writes an
+`Authentication.RememberedFactorRevoked` row for it.
 
 Use: at login, after the primary, a presented grant (the cookie, or the
 `X-Tasselli-Remembered-Factor` header on any profile; a client opts out with

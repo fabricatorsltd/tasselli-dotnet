@@ -638,9 +638,12 @@ finish or redemption request from your own site, not the cross-site callback,
 because a `SameSite=Strict` cookie does not ride a navigation from another site.
 A grant that fails any condition is as if none had been sent: the normal second
 factor, the same answer, and an `Authentication.RememberedFactorRejected` row
-that names the reason (`expired`, `version`, `outsideZone` or `policy`). A grant
+that names the reason (`expired`, `version`, `outsideZone` or `policy`). A revoked
+grant, after a sign-out everywhere for example, gets `policy`, the same reason as
+a refusal by a rule, so the row alone does not tell the two apart. A grant
 presented outside its zone also raises `tasselli.access.remembered.outside`. A
-secret that matches nothing writes nothing. A cookie and a header that differ,
+secret that matches nothing writes nothing, and that includes an evicted grant,
+whose row is deleted. A cookie and a header that differ,
 a value that is not 43 URL-safe characters and a repeated header are all no grant,
 never an error.
 
@@ -818,8 +821,8 @@ Other ways a grant ends:
   presents, so "sign out other devices" keeps this browser trusted and the others
   ask for their factor again. `RevokeOtherSessionsAsync`, called without a device,
   revokes them all.
-- Eviction at `MaximumPerSubject` writes one `Authentication.RememberedFactorRevoked`
-  row per evicted grant.
+- Eviction at `MaximumPerSubject` deletes the oldest live grant and writes one
+  `Authentication.RememberedFactorRevoked` row per evicted grant.
 - A version bump, a zone edit and expiry void a grant by comparison and write no
   revocation row.
 

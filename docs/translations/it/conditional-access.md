@@ -684,9 +684,13 @@ altro sito, perché un cookie `SameSite=Strict` non viaggia con una navigazione 
 arriva da un altro sito. Una concessione che non soddisfa una condizione è come se
 non fosse stata inviata: il normale secondo fattore, la stessa risposta, e una riga
 `Authentication.RememberedFactorRejected` che indica il motivo (`expired`,
-`version`, `outsideZone` o `policy`). Una concessione presentata fuori dalla sua
-zona solleva anche `tasselli.access.remembered.outside`. Un segreto che non
-corrisponde a nulla non scrive nulla. Un cookie e un header diversi tra loro, un
+`version`, `outsideZone` o `policy`). Una concessione revocata, per esempio dopo
+un'uscita da tutti i dispositivi, riceve `policy`, lo stesso motivo di un rifiuto
+da parte di una regola, quindi la sola riga non distingue i due casi. Una
+concessione presentata fuori dalla sua zona solleva anche
+`tasselli.access.remembered.outside`. Un segreto che non corrisponde a nulla non
+scrive nulla, e questo include una concessione eliminata al limite, la cui riga
+viene cancellata. Un cookie e un header diversi tra loro, un
 valore che non è di 43 caratteri URL-safe e un header ripetuto equivalgono tutti a
 nessuna concessione, mai a un errore.
 
@@ -874,8 +878,9 @@ termina:
   richiedente presenta, quindi "esci dagli altri dispositivi" mantiene attendibile
   questo browser e gli altri chiedono di nuovo il loro fattore.
   `RevokeOtherSessionsAsync`, chiamato senza un dispositivo, le revoca tutte.
-- L'eliminazione al raggiungimento di `MaximumPerSubject` scrive una riga
-  `Authentication.RememberedFactorRevoked` per ogni concessione eliminata.
+- L'eliminazione al raggiungimento di `MaximumPerSubject` cancella la concessione
+  valida più vecchia e scrive una riga `Authentication.RememberedFactorRevoked`
+  per ogni concessione eliminata.
 - Un cambio di versione, una modifica alla zona e la scadenza annullano una
   concessione per confronto e non scrivono alcuna riga di revoca.
 
