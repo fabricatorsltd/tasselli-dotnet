@@ -309,8 +309,13 @@ with the name an `IAccountDisplayNameSource` supplies since 0.27.0: see
 
 Every response is a `ResultEnvelope` (`isSuccess`, `value`, `error`, and
 `traceId` on failures) with `Cache-Control: no-store` and `Vary: Origin`.
-Enum values are camelCase strings; `error.type` stays numeric. A 429 carries
-`Retry-After`. Signed-in routes use the TasselliSession scheme, so browser
+Enum values are camelCase strings, as in `/state`; `error.type` stays numeric.
+The exception is the `session` object of a signed-in answer on the login routes
+(password, second factor, email link, OIDC, passkey login): its `assurance` and
+`elevatedAssurance` are numbers (`1` Primary, `2` Recovery, `3` MultiFactor, `4`
+PhishingResistant), and so is `restriction.kind`. The same object on
+`/auth/session/{profile}/login` and `/refresh` follows the host's JSON options.
+A 429 carries `Retry-After`. Signed-in routes use the TasselliSession scheme, so browser
 writes need the CSRF token and native requests the binding header, as on the
 session routes.
 

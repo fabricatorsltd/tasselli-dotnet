@@ -334,8 +334,13 @@ consulta [dai un nome all'account negli autenticatori](doc:strong-authentication
 
 Ogni risposta è un `ResultEnvelope` (`isSuccess`, `value`, `error` e, in caso di
 errore, `traceId`) con `Cache-Control: no-store` e `Vary: Origin`. I valori
-enum sono stringhe in camelCase; `error.type` resta numerico. Un 429 contiene
-`Retry-After`. Le route per gli utenti autenticati usano lo schema
+enum sono stringhe in camelCase, come in `/state`; `error.type` resta numerico.
+L'eccezione è l'oggetto `session` di una risposta di accesso effettuato sulle route
+di login (password, secondo fattore, link via email, OIDC, login con passkey): i
+suoi `assurance` ed `elevatedAssurance` sono numeri (`1` Primary, `2` Recovery,
+`3` MultiFactor, `4` PhishingResistant), e lo è anche `restriction.kind`. Lo
+stesso oggetto su `/auth/session/{profile}/login` e `/refresh` segue le opzioni
+JSON dell'host. Un 429 contiene `Retry-After`. Le route per gli utenti autenticati usano lo schema
 TasselliSession, quindi le scritture del browser richiedono il token CSRF e
 le richieste native l'header di binding, come sulle route di sessione.
 
