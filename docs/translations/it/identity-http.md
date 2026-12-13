@@ -292,7 +292,7 @@ valori predefiniti di `RepairKinds` e `SetupKinds` sono in
 
 | Metodo e percorso | Chi | Requisiti | Valore della risposta |
 | --- | --- | --- | --- |
-| GET `/state` | sessione | `AllowRestrictedSession()` | stato di autenticazione v1 |
+| GET `/state` | sessione | `AllowRestrictedSession()` | stato di autenticazione v2 |
 | POST `/reauthentication/password` | sessione, solo con le password | `AllowRestrictedSession(RepairKinds)` | `{proof, assurance, expiresAt}` |
 | POST `/reauthentication/external/{providerId}/begin` | sessione, solo con `AddTasselliIdentityOidcReauthentication` (0.33.0) | `AllowRestrictedSession(RepairKinds)` | `{authorizationUrl}` (browser) o `{challengeId, nonce, expiresAt}` (nativa) |
 | POST `/reauthentication/external/complete` | sessione browser, come sopra | come sopra | `{proof, assurance, expiresAt}` |

@@ -270,7 +270,7 @@ same check for code that holds a `SessionIdentity`.
 
 | Method and path | Who | Requirements | Response value |
 | --- | --- | --- | --- |
-| GET `/state` | session | `AllowRestrictedSession()` | authentication state v1 |
+| GET `/state` | session | `AllowRestrictedSession()` | authentication state v2 |
 | POST `/reauthentication/password` | session, only with passwords | `AllowRestrictedSession(RepairKinds)` | `{proof, assurance, expiresAt}` |
 | POST `/reauthentication/external/{providerId}/begin` | session, only with `AddTasselliIdentityOidcReauthentication` (0.33.0) | `AllowRestrictedSession(RepairKinds)` | `{authorizationUrl}` (browser) or `{challengeId, nonce, expiresAt}` (native) |
 | POST `/reauthentication/external/complete` | browser session, as above | as above | `{proof, assurance, expiresAt}` |
