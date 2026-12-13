@@ -522,6 +522,17 @@ Tutti e tre rispondono 429 `Authentication.ActionConfirmationLimit` con
 nulla; i limiti fermano i cicli e mantengono significative le metriche. Le password
 restano su `/reauthentication/password` e sul suo limitatore di tentativi.
 
+## Accesso condizionale
+
+Dalla 0.34.0, con `AddTasselliAccess`, l'emissione della challenge e
+`POST /action-confirmations/verify` sono punti `StepUp` della
+[policy di accesso](doc:conditional-access#action-confirmation), per il tenant che il
+`Resolve` dell'azione ha ammesso. Un `Deny` risponde 403 `Authentication.AccessDenied`
+prima che venga creata una challenge, speso un tentativo o riscattata una prova. Un esito
+sul fattore entra nel campo `assurance` della challenge, così il client vede che cosa
+chiederà la verifica. Il controllo del ticket e `ConsumeTasselliActionTicketAsync` non
+valutano mai di nuovo: un ticket già emesso funziona fino alla fine di `TicketLifetime`.
+
 ## Impersonificazione, sessioni limitate e recupero
 
 - **L'impersonificazione** viene rifiutata dal filtro e dalla route di verifica con

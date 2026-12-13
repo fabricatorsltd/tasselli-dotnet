@@ -729,6 +729,10 @@ Notes:
   rules use other prefixes, except `decoy.collision`.
 - The `tasselli.action.*` rows are raised by [action confirmation](doc:action-confirmation#signals-and-metrics),
   not by decoys, and carry the action name as their detail.
+- The `tasselli.access.*` signals (0.34.0) come from
+  [conditional access](doc:conditional-access#signals-and-metrics): policy denies, widened
+  zones, unknown or dominant addresses, source block and country hits, a missing or late
+  gate and dangling tenant zones. They carry no decoy or source partition.
 - The attempt seam, `IAuthenticationAttemptObserver`, is public. In 0.28 it is
   called for decoy matches only. An implementation runs on the request path,
   must not perform I/O and must be a singleton. A durable alert goes through
@@ -1260,7 +1264,9 @@ lookups that threw) and `tasselli.authentication.decoy_revoke_failures`
 anyway). Action confirmation adds `tasselli.action.challenges`,
 `tasselli.action.verifications` and `tasselli.action.consumptions`, each tagged with the
 action and, respectively, the reason, the outcome and the status (see
-[confirm a sensitive action](doc:action-confirmation#signals-and-metrics)).
+[confirm a sensitive action](doc:action-confirmation#signals-and-metrics)). Conditional
+access adds the `tasselli.access.*` counters (see
+[signals and metrics](doc:conditional-access#signals-and-metrics)).
 
 The metrics never carry a source, a login, a subject or a decoy rule: the rule
 tag is `deception` for every `decoy.*` rule, so a metrics backend is not an

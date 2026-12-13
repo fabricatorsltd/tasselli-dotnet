@@ -507,6 +507,17 @@ All three answer 429 `Authentication.ActionConfirmationLimit` with
 the limits bound loops and keep the metrics meaningful. Passwords keep
 `/reauthentication/password` and its own attempt limiter.
 
+## Conditional access
+
+Since 0.34.0, with `AddTasselliAccess`, challenge issuance and
+`POST /action-confirmations/verify` are `StepUp` points of the
+[access policy](doc:conditional-access#action-confirmation), for the tenant the action's
+`Resolve` admitted. A `Deny` answers 403 `Authentication.AccessDenied` before a challenge
+is created, an attempt is spent or a proof is redeemed. A factor outcome joins the
+challenge's `assurance`, so the client sees what verification will demand. The ticket
+check and `ConsumeTasselliActionTicketAsync` never evaluate again: a ticket already
+minted works until `TicketLifetime` ends.
+
 ## Impersonation, restricted sessions and recovery
 
 - **Impersonation** is refused by the filter and the verification route with

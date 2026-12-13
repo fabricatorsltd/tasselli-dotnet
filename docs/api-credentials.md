@@ -86,6 +86,10 @@ Network mode is explicit: Unrestricted with no networks, or AllowList with up to
 64 IPv4/IPv6 addresses/networks. An empty AllowList denies all. Malformed/scoped
 addresses, mapped CIDR networks and CIDRs with host bits are rejected. Single
 IPv4-mapped addresses normalize to IPv4; IPv6 networks never implicitly cover IPv4.
+Since 0.34.0, with `AddTasselliAccess`, issuing a personal access token for a user that a
+zone-based host `Deny` rule covers refuses `Unrestricted` and any `AllowList` network outside
+the admitted host zones (`Credentials.InvalidNetworkPolicy`); see
+[conditional access](doc:conditional-access#personal-access-tokens).
 Evaluate policy at exchange AND every API use. A leak outside allowed networks is
 blocked; a compromised allowed host/shared NAT remains a risk. Changing a policy
 must be an authorized, versioned, audited product command.

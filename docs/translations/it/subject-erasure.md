@@ -237,6 +237,7 @@ ogni blocco: la cancellazione è completa quando lo è ogni sua parte.
 | Intent monouso, consumati o no | Eliminati; `Failed` con `Erasure.StoreUnreachable` quando lo store di intent registrato li tiene fuori dal contesto di identità |
 | Limiti di tentativi con chiave sul soggetto o su un login indicato | Eliminati per ogni finestra configurata ora; un login che il tuo resolver ora associa a un altro account viene saltato (dalla 0.33.0); `Failed` con `Erasure.StoreUnreachable` quando l'action limiter registrato li tiene fuori dal contesto di identità |
 | Righe di conferma delle azioni (`authentication_action_confirmations`) del soggetto (dalla 0.34.0) | Eliminate; `Failed` con `Erasure.StoreUnreachable` quando l'`IActionConfirmationStore` registrato le tiene fuori dal contesto di identità |
+| Righe del limite `access.zone-test.subject` e chiave autore dei blocchi runtime (dalla 0.34.0) | Le righe del limite vengono eliminate. La chiave autore di un blocco scritto dal soggetto diventa null; il blocco resta. `Failed` con `Erasure.StoreUnreachable` quando le tabelle di accesso stanno fuori dal contesto di identità |
 | Limiti di tentativi con chiave su login o soggetto e rete (`*.pair`) | Conservati fino alla scadenza: la rete non è nota |
 | Righe di access context del soggetto e delle sue chiavi attore | Eliminate, senza un secondo evento; `Failed` con `Erasure.StoreUnreachable` quando lo store di access context registrato è su un altro contesto |
 | Segnali di detection del soggetto | Eliminati dopo aver tolto sorgente e dettaglio dalle consegne dei loro alert |
@@ -252,7 +253,7 @@ ogni blocco: la cancellazione è completa quando lo è ogni sua parte.
 | Notifiche scritte dal soggetto, che lo menzionano o che lo nominano come staff nella chiave sorgente | Conservate; autore, menzione e riferimento nella chiave sorgente rimossi, `MailAddresses` e `PreviewTexts` sostituiti in titoli e testi, parametri svuotati, link conservato; snapshot dell'indirizzo delle consegne uguali a `MailAddresses` rimossi |
 | Letture, watermark, preferenze, impostazioni del digest, digest, righe dei destinatari e target di disiscrizione delle notifiche del soggetto | Eliminati |
 | `RefreshSessions` e `UserSessionCounters` legacy | Eliminati per `LegacyTokenUserId` |
-| `authentication_audit`, `authentication_audit_action`, catena di accesso | Conservati; viene aggiunto un evento `Authentication.SubjectErased`. Le righe di dettaglio delle azioni contengono solo digest e codici, e oscurarle romperebbe l'hash della catena |
+| `authentication_audit`, `authentication_audit_action`, `authentication_audit_access`, catena di accesso | Conservati; viene aggiunto un evento `Authentication.SubjectErased`. Le righe di dettaglio delle azioni contengono solo digest e codici, e oscurarle romperebbe l'hash della catena |
 | Voci dell'audit trail (registro delle modifiche) | Conservate fino al ritiro della loro chain; le chiavi attore restano calcolabili dall'id utente (vedi [l'audit trail](doc:audit-trail#erasure-and-the-audit-trail)) |
 
 Il token `erased:<ErasureId>` rimanda all'evento di cancellazione, il cui `Id`

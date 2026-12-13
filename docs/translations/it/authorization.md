@@ -174,6 +174,12 @@ app.MapPost("/account/factors/setup", BeginSetup)
   sessione. Il livello è Primary, MultiFactor o PhishingResistant e l'età va da
   10 secondi a 1 giorno; un altro valore genera `ArgumentOutOfRangeException`
   quando la route viene mappata.
+- `RequireTasselliAssurance(level, maximumAge, allowElevation, tenant)` (0.34.0)
+  accetta anche una `Func<HttpContext, string?>` che legge l'id del tenant esattamente
+  come fa l'handler, così il wrapper valuta le regole di accesso di quel tenant prima
+  di riscattare una prova. Con `AddTasselliAccess`, la decisione di accesso entra nella
+  combinazione (il livello più severo, l'età più breve) e un `Deny` risponde 403 prima
+  che una prova venga riscattata. Vedi [accesso condizionale](doc:conditional-access#step-up-and-tenant-entry).
 - `AcceptTasselliStepUp()` riscatta una prova inviata nell'header senza
   richiederla, così le chiamate successive a `StrongAuthenticationService`, come
   la registrazione di un fattore, vedono il suo livello di garanzia.

@@ -173,6 +173,13 @@ A SvelteKit BFF that mints its own `traceparent` must be trusted this way after
 the upgrade. Otherwise the API starts a new trace and the id shown by the BFF
 differs from `X-Tasselli-TraceId`.
 
+## Order of the access gate
+
+Since 0.34.0, `AddTasselliAccess` installs its address resolution and gate after
+request correlation, so gate logs carry the trace id. Registering a filter marked
+`IRequestCorrelationStartupFilter` after `AddTasselliAccess` fails start (see
+[start checks](doc:conditional-access#start-checks)).
+
 ## Response timing contract
 
 Server-Timing describes backend work up to **response start**. It is not total

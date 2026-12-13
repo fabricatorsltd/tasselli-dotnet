@@ -45,6 +45,119 @@
   warnings as errors, so a host that uses them and does the same fails to build until
   it migrates to `RequireTasselliActionConfirmation` or suppresses CS0618.
   `ErrorType.RequireAuthConfirmation` (5) stays and carries the new challenge.
+- Conditional access: `AddTasselliAccess` registers an access policy that adds friction
+  by where a request comes from, and `AddTasselliAccessStore<TContext>` registers its
+  Entity Framework store. You declare `TasselliAccessOptions.AddressSource`
+  (`ClientAddressSource.SocketPeer` or `BffAuthenticated`, with `BffPeers`; no default,
+  and start fails without one), name `HostZones` and `HostRules`, and the policy runs at
+  login, refresh, tenant entry and step-up. Rules only add friction in 0.34.0:
+  `RequireMultiFactor`, `RequireFreshStepUp` or `Deny`, never a relaxation. A gate
+  installed at the front of the pipeline resolves the client address once per request
+  and refuses nothing: each route answers in its own shape. `AutoInstallGate = false`
+  leaves `UseTasselliAccessGate` and an explicit `UseRouting` to you. Start fails when
+  the address source is undeclared, when `BffAuthenticated` has no `BffPeers` or no
+  forwarding, when `SocketPeer` meets forwarding, when
+  `ASPNETCORE_FORWARDEDHEADERS_ENABLED` is on, when `InfrastructureNetworks` or
+  `BffPeers` is wider than IPv4 `/8` or IPv6 `/32`, when the policy is invalid, without
+  an `IAccessPolicyStore`, when a country list has no `ICountryResolver`, when a filter
+  marked `IRequestCorrelationStartupFilter` is registered after it, when
+  `CredentialService` holds no coverage (call it after `AddTasselliCredentials`) and when
+  the store's context misses `AuthenticationAuditAccessConfiguration`. A request that
+  carries `X-Original-For` answers 503 at every point: the BFF must strip it. A gate that
+  runs late or is missing answers 503 and raises `tasselli.access.gate.late` or
+  `tasselli.access.gate.missing`. (RFC 0002)
+- Zones, rules and blocks: `NetworkZone`, `TenantNetworkZone`, `AccessRule`,
+  `AccessPoint`, `AccessOutcome`, `ZoneCondition`, `AccessDecision`, `AccessRequest`,
+  `IAccessPolicyEvaluator` and `IAccessPolicyStore` in `Tasselli.Authentication.Access`.
+  The strongest outcome wins, whatever the order of the rules, and a tenant cannot
+  override a host `Deny`. Zones are at least IPv4 `/16` and IPv6 `/48` (`AllowWideZones`
+  goes to `/8` and `/32`), private ranges need `AllowPrivateRanges`, and at most 32 host
+  zones, 16 tenant zones, 64 host rules and 32 tenant rules are allowed. Source blocks
+  refuse a network on every route without a session, at login and at refresh before any
+  credential is read: `StandingBlocks` change by deploy with no cap, and runtime blocks
+  (`PUT /access/blocks/{id}`) expire within 90 days unless `Permanent`, at most 256 in
+  force; `AccessBlockSet.RuntimeCount` counts only those, and an expired block leaves the
+  in-memory set at the next refresh while its row stays until the purge. A block at
+  refresh answers 401 `Authentication.InvalidSession` and revokes nothing. (RFC 0002)
+- Tenant zones and countries: `AllowTenantZones` lets a tenant administrator keep zones,
+  deny zones, rules and country lists, written through routes that call your
+  `AuthorizeTenantAdmin`. A product that owns its tenants' networks registers an
+  `IAccessZoneSource` instead of the store for zones. Host zones are invisible to tenants
+  unless `TenantReferable`. `CountryConditions` and `ICountryResolver` add a deny list or
+  an allow-only list of countries; a failed resolution under `AllowOnlyCountries` answers
+  503 and revokes nothing, and no country is a deny. Countries never grant `Allow`. (RFC 0002)
+- Access points: every route without a session reads the gate's decision before its body
+  and answers what it gives a wrong credential. A `Deny` at login follows the factor, and
+  looks like a wrong password for a subject without one, with the same attempt-limit
+  spend and no `Authentication.PasswordRejected` row. Refresh evaluates the policy before
+  the token rotates: a host `Deny` revokes the family with the new
+  `SessionEndReasons.AccessPolicy` and answers 401 `Authentication.InvalidSession`, a
+  host factor on a Primary session answers 401 `Authentication.MfaLoginRequired`, a tenant
+  outcome clears the selected context, and an unreadable policy answers 503 with nothing
+  revoked. `ReevaluateOnRefresh` is on by default. `/elevate`, step-up and
+  reauthentication minting, the assurance wrapper, action confirmation (challenge and
+  verification) and impersonation start answer a `Deny` with 403
+  `Authentication.AccessDenied` before any proof is redeemed. (RFC 0002)
+- A factor outcome at an endpoint raises a floor that every later assurance check of the
+  request meets, factor management included: `DELETE /factors/{id}` and
+  `POST /factors/recovery-codes` need the level and age the rule asks, so under a factor
+  rule a session started with a recovery code cannot replace a lost factor from outside
+  the zones, and a subject with no factor can still enroll the first one.
+  `RequireTasselliAssurance` gains an overload with a tenant selector,
+  `RequireTasselliTenantMfaAsync` evaluates the tenant's rules and redeems an
+  `X-Tasselli-Step-Up` proof itself on an endpoint without the assurance conventions when
+  a `StepUp` rule matched, `AccessGateFeature` and `GetAccessGate`, `LookupAccessGate`
+  and `RequireAccessGate` expose the gate. (RFC 0002)
+- Personal access tokens: for a user whom a zone-based host `Deny` rule covers,
+  `CredentialService.IssueAsync` refuses `CredentialNetworkMode.Unrestricted` and any
+  `AllowList` network outside the admitted zones with `Credentials.InvalidNetworkPolicy`.
+  `AddTasselliAccess` replaces the `CredentialService` registration with a factory, and
+  `CredentialService` gains a constructor that takes an `IAccessCoverage` and the facts
+  source. Tokens issued before keep working until they expire. (RFC 0002)
+- Administration: `MapTasselliAccess` maps `/access/zones`, `/access/rules`,
+  `/access/countries`, `/access/blocks` and `POST /access/zones/test` behind a MultiFactor
+  authentication no older than 5 minutes, with the `AuthorizeTenantAdmin` and
+  `AuthorizeHostAdmin` predicates of the options (mapping fails without the one a route
+  needs). A caller that `AuthorizeHostAdmin` also admits is held to the host rules alone
+  on tenant routes and host routes, so a tenant rule cannot lock the host out. The zone
+  test route allows `ZoneTestLimit` (30 a minute) per subject. The identity CORS policy
+  allows `PUT`, and impersonation is refused with the new
+  `ImpersonationActions.AccessAdministration`. (RFC 0002)
+- `GET /state` reports `access`, `{ zone, reason }`, when access is registered: the host
+  zone of the request address, and with `?tenantId=` the reason a tenant refuses the
+  session. No network is ever sent. Errors: `Authentication.AccessPolicyUnavailable`
+  (503, `AccessPolicyUnavailableError`), `Authentication.InvalidNetworkZone` and
+  `Authentication.InvalidAccessRule` (400). `BffClientIpFeature` gains `Peer`, and
+  `AuditCanonicalWriter` gains `TaggedHash`. (RFC 0002)
+- Audit: `Authentication.AccessEvaluated` for every login, refresh, step-up and tenant
+  entry decision that is not `Allow` (a decision that refuses nothing is written once per
+  point, session, tenant and outcome per hour), hourly rows for blocked and
+  country-denied requests without a subject, `Authentication.NetworkZoneChanged`,
+  `Authentication.AccessRuleChanged`, `Authentication.SourceBlockAdded`,
+  `Authentication.SourceBlockRemoved` and a daily `Authentication.StandingBlocksSnapshot`.
+  The detail goes in `authentication_audit_access` and enters the chain hash under its own
+  tag only when present, so hashes and exports sealed before 0.34.0 do not change. Source
+  partitions go to `authentication_audit_access_sources`, outside the hash, only with
+  `CaptureIpAddress`. (RFC 0002)
+- Detection and metrics: the signals `tasselli.access.deny`, `.zone.widened`,
+  `.address.unknown`, `.address.dominant`, `.block.hit`, `.block.standing`,
+  `.block.permanent`, `.country.denied`, `.gate.late`, `.gate.missing` and
+  `.zone.dangling`, and the counters `tasselli.access.decisions`, `.unknown_address`,
+  `.zone_store.errors`, `.block.hits`, `.country.denials`, `.country.unknown`,
+  `.audit.errors` and `.refusals.dropped` on the `Tasselli.Authentication` meter. (RFC 0002)
+- Four new tables, which the host migrates: `authentication_network_zones`,
+  `authentication_access_rules`, `authentication_audit_access` and
+  `authentication_audit_access_sources`. Tasselli ships no migration: apply
+  `NetworkZoneConfiguration`, `AccessRuleConfiguration`,
+  `AuthenticationAuditAccessConfiguration` and, with `CaptureIpAddress`,
+  `AuthenticationAuditAccessSourceConfiguration` (and the first and third on the access
+  chain's identity context) to your context, generate the migration and deploy it with the
+  new code; until the tables exist, routes without a session answer 503 after 5 minutes.
+  Grant the application principal `INSERT` and `SELECT` on the two audit tables and the
+  sealer `SELECT` on `authentication_audit_access`
+  (see the audit trail guide). Subject erasure deletes the `access.zone-test.subject`
+  limit rows and clears the author key of a runtime block. Nothing changes for a host
+  that does not call `AddTasselliAccess`. (RFC 0002)
 
 ## 0.33.3 (2026-12-11)
 

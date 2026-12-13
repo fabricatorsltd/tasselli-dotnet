@@ -1177,6 +1177,11 @@ registra il motivo nel tuo audit. La route risponde:
 | Il chiamante sta già impersonificando | 409 `Impersonation.ActorRefused` |
 | Il destinatario è il membro dello staff, o `reasonCode` non è valido | 400 `Authentication.InvalidInput` |
 
+Dalla 0.34.0, con `AddTasselliAccess`, l'avvio è anche un punto `StepUp` della
+[policy di accesso](doc:conditional-access#impersonation-start): un `Deny` risponde 403
+`Authentication.AccessDenied` e un esito sul fattore non soddisfatto 401
+`Authentication.StepUpRequired`.
+
 L'authorizer riceve i soggetti e i ruoli dell'attore e del destinatario. Nega
 staff verso staff e destinatari con più privilegi lì: Tasselli non decide nulla
 sui ruoli. Viene eseguito di nuovo a ogni rinnovo; null termina la sessione, e un
@@ -1238,6 +1243,7 @@ All'interno della sessione queste operazioni rispondono 409
 | --- | --- |
 | `tasselli.step-up` | Avvio e completamento della verifica rafforzata, `/auth/session/{profile}/elevate` e qualsiasi controllo di garanzia senza `AllowImpersonation()` |
 | `tasselli.action-confirmation` | Una challenge d'azione e `POST /action-confirmations/verify` (0.34.0), qualunque cosa dica `AllowImpersonation()` |
+| `tasselli.access-administration` | Le route di amministrazione dell'accesso (0.34.0), qualunque cosa dica `AllowImpersonation()` |
 | `tasselli.factor-management` | Registrazione e rimozione dei fattori, codici di recupero |
 | `tasselli.password` | Riautenticazione e cambio della password |
 | `tasselli.session-revocation` | Revoke-all, revoke-others e revoca di un'altra sessione |

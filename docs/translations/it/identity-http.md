@@ -262,7 +262,10 @@ await http.RequireTasselliTenantMfaAsync(tenantId);
 ```
 
 Legge il tenant tramite `GetTenantAsync` e il livello di garanzia proprio della
-sessione, mai una prova di verifica rafforzata o un'elevazione:
+sessione. Senza [accesso condizionale](doc:conditional-access) non legge mai una
+prova di verifica rafforzata o un'elevazione. Dalla 0.34.0, con `AddTasselliAccess`,
+valuta anche le regole `TenantEntry` e `StepUp` del tenant e quelle dell'host, come
+descritto in [verifica rafforzata e ingresso nel tenant](doc:conditional-access#step-up-and-tenant-entry):
 
 | Codice | Stato | Quando |
 | --- | --- | --- |
@@ -270,6 +273,8 @@ sessione, mai una prova di verifica rafforzata o un'elevazione:
 | `Authentication.MfaSetupRequired` | 403 | L'MFA è richiesta e il soggetto non ha alcun fattore |
 | `Authentication.MfaLoginRequired` | 401 | L'MFA è richiesta, il soggetto ha un fattore e la sessione è sotto MultiFactor |
 | `Authentication.Unauthorized` | 401 | La richiesta non ha una TasselliSession |
+| `Authentication.StepUpRequired` | 401 | Dalla 0.34.0 con l'accesso: una regola `StepUp` chiede un livello o un'età che la garanzia della richiesta non soddisfa; riprova con una prova in `X-Tasselli-Step-Up` |
+| `Authentication.AccessPolicyUnavailable` | 503 | Dalla 0.34.0 con l'accesso: la policy, il gate o una risoluzione del paese non si sono potuti leggere |
 
 Il controllo genera `StrongAuthenticationException`; gli stati qui sopra sono
 quelli con cui risponde `UseTasselliExceptionHandler`.
@@ -1148,6 +1153,12 @@ testo `"D"` minuscolo dell'[id utente](doc:strong-authentication#user-ids). Alla
 versione 2 possono essere aggiunti nuovi membri; una modifica incompatibile
 diventa la versione 3.
 
+Dalla 0.34.0 compare `access`, `{ "zone": { "id", "displayName" } oppure null, "reason": null }`,
+quando `AddTasselliAccess` è registrato: la zona dell'host in cui si trova l'indirizzo
+della richiesta e, con `?tenantId=`, il motivo per cui un tenant rifiuta questa sessione
+(`outsideZone`, `unknownAddress`, `rule` o `country`). Nessuna rete viene mai inviata
+(vedi [leggi la zona da un client](doc:conditional-access#read-the-zone-from-a-client)).
+
 Dalla 0.34.0 compare `features`, `{ "actionConfirmation": true }`, quando
 `AddTasselliActionConfirmation` è registrato e `UseTasselliActionConfirmation` è nella
 pipeline; altrimenti è omesso: un client che invia una scrittura prima che la persona
@@ -1171,7 +1182,10 @@ o `AcceptTasselliStepUp` (consulta i
 [requisiti degli endpoint](doc:authorization#combine-permission-and-assurance)).
 Tasselli riscatta la prova solo dopo che l'autorizzazione ha ammesso la
 richiesta, solo su quegli endpoint e una volta per richiesta; gli altri endpoint
-non leggono né consumano mai l'header. Una prova vale per una sola richiesta;
+non leggono né consumano mai l'header. L'unica eccezione è
+`RequireTasselliTenantMfaAsync`: dalla 0.34.0, su un endpoint senza quelle
+convenzioni riscatta da sé l'header quando una regola `StepUp` dell'host o del tenant
+corrisponde (vedi [accesso condizionale](doc:conditional-access#step-up-and-tenant-entry)). Una prova vale per una sola richiesta;
 il completamento di una registrazione avviata con una prova non ne richiede
 un'altra (consulta
 [esegui la verifica rafforzata e registra un fattore](doc:identity-http#step-up-and-enroll-a-factor)).

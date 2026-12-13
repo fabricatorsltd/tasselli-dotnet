@@ -49,6 +49,122 @@
   con gli avvisi come errori, quindi un host che li usa e fa lo stesso non compila finché
   non migra a `RequireTasselliActionConfirmation` o non sopprime CS0618.
   `ErrorType.RequireAuthConfirmation` (5) resta e porta la nuova challenge.
+- Accesso condizionale: `AddTasselliAccess` registra una policy di accesso che aggiunge
+  passaggi in più in base a dove arriva una richiesta, e `AddTasselliAccessStore<TContext>`
+  registra il suo store Entity Framework. Dichiari `TasselliAccessOptions.AddressSource`
+  (`ClientAddressSource.SocketPeer` o `BffAuthenticated`, con `BffPeers`; nessun valore
+  predefinito, e senza di esso l'avvio fallisce), definisci `HostZones` e `HostRules`, e la
+  policy gira a login, refresh, ingresso nel tenant e verifica rafforzata. Nella 0.34.0 le
+  regole aggiungono solo attrito: `RequireMultiFactor`, `RequireFreshStepUp` o `Deny`, mai
+  un'agevolazione. Un gate installato all'inizio della pipeline risolve una volta per
+  richiesta l'indirizzo del client e non rifiuta nulla: ogni route risponde nella propria
+  forma. `AutoInstallGate = false` lascia a te `UseTasselliAccessGate` e un `UseRouting`
+  esplicito. L'avvio fallisce se la sorgente dell'indirizzo non è dichiarata, se
+  `BffAuthenticated` non ha `BffPeers` o l'inoltro, se `SocketPeer` incontra l'inoltro, se
+  `ASPNETCORE_FORWARDEDHEADERS_ENABLED` è attivo, se `InfrastructureNetworks` o `BffPeers`
+  è più ampio di IPv4 `/8` o IPv6 `/32`, se la policy non è valida, senza un
+  `IAccessPolicyStore`, se una lista di paesi non ha un `ICountryResolver`, se un filtro
+  marcato `IRequestCorrelationStartupFilter` è registrato dopo, se `CredentialService` non
+  ha la copertura (chiamalo dopo `AddTasselliCredentials`) e se il contesto dello store non
+  mappa `AuthenticationAuditAccessConfiguration`. Una richiesta che porta `X-Original-For`
+  risponde 503 a ogni punto: il BFF deve rimuoverlo. Un gate in ritardo o mancante risponde
+  503 e solleva `tasselli.access.gate.late` o `tasselli.access.gate.missing`. (RFC 0002)
+- Zone, regole e blocchi: `NetworkZone`, `TenantNetworkZone`, `AccessRule`, `AccessPoint`,
+  `AccessOutcome`, `ZoneCondition`, `AccessDecision`, `AccessRequest`,
+  `IAccessPolicyEvaluator` e `IAccessPolicyStore` in `Tasselli.Authentication.Access`. Vince
+  l'esito più forte, qualunque sia l'ordine delle regole, e un tenant non può scavalcare un
+  `Deny` dell'host. Le zone sono almeno IPv4 `/16` e IPv6 `/48` (`AllowWideZones` arriva a
+  `/8` e `/32`), gli intervalli privati richiedono `AllowPrivateRanges`, e sono ammesse al
+  massimo 32 zone dell'host, 16 zone per tenant, 64 regole dell'host e 32 per tenant. I
+  blocchi di origine rifiutano una rete su ogni route senza sessione, al login e al refresh
+  prima di leggere qualsiasi credenziale: gli `StandingBlocks` cambiano con il deploy senza
+  limite di numero, i blocchi runtime (`PUT /access/blocks/{id}`) scadono entro 90 giorni
+  salvo `Permanent`, al massimo 256 in vigore; `AccessBlockSet.RuntimeCount` conta solo
+  quelli, e un blocco scaduto esce dall'insieme in memoria al refresh successivo mentre la
+  sua riga resta fino alla pulizia. Un blocco al refresh risponde 401
+  `Authentication.InvalidSession` e non revoca nulla. (RFC 0002)
+- Zone e paesi dei tenant: `AllowTenantZones` permette all'amministratore di un tenant di
+  tenere zone, zone di rifiuto, regole e liste di paesi, scritte tramite route che chiamano
+  il tuo `AuthorizeTenantAdmin`. Un prodotto che possiede già le reti dei propri tenant
+  registra un `IAccessZoneSource` al posto dello store per le zone. Le zone dell'host sono
+  invisibili ai tenant salvo `TenantReferable`. `CountryConditions` e `ICountryResolver`
+  aggiungono una lista di paesi da rifiutare o una lista di soli paesi ammessi; una
+  risoluzione fallita con `AllowOnlyCountries` risponde 503 e non revoca nulla, e nessun
+  paese è un rifiuto. I paesi non concedono mai `Allow`. (RFC 0002)
+- Punti di accesso: ogni route senza sessione legge la decisione del gate prima del corpo e
+  risponde ciò che dà a una credenziale sbagliata. Un `Deny` al login segue il fattore, e
+  per un soggetto senza fattore sembra una password sbagliata, con la stessa spesa nei
+  limiti di tentativi e nessuna riga `Authentication.PasswordRejected`. Il refresh valuta la
+  policy prima che il token ruoti: un `Deny` dell'host revoca la famiglia con il nuovo
+  `SessionEndReasons.AccessPolicy` e risponde 401 `Authentication.InvalidSession`, un fattore
+  dell'host su una sessione Primary risponde 401 `Authentication.MfaLoginRequired`, un esito
+  del tenant azzera il contesto selezionato, e una policy illeggibile risponde 503 senza
+  revocare nulla. `ReevaluateOnRefresh` è attivo per impostazione predefinita. `/elevate`,
+  l'emissione di prove di verifica rafforzata e di riautenticazione, il wrapper di
+  assurance, la conferma delle azioni (challenge e verifica) e l'avvio
+  dell'impersonificazione rispondono a un `Deny` con 403 `Authentication.AccessDenied`
+  prima che una prova venga riscattata. (RFC 0002)
+- Un esito sul fattore a un endpoint alza una soglia minima che ogni controllo di assurance
+  successivo della richiesta rispetta, gestione dei fattori inclusa: `DELETE /factors/{id}` e
+  `POST /factors/recovery-codes` richiedono il livello e l'età chiesti dalla regola, quindi
+  con una regola sul fattore una sessione avviata con un codice di recupero non può
+  sostituire un fattore perso da fuori dalle zone, mentre un soggetto senza fattori può
+  sempre registrare il primo. `RequireTasselliAssurance` ottiene un overload con un
+  selettore del tenant, `RequireTasselliTenantMfaAsync` valuta le regole del tenant e
+  riscatta da sé una prova `X-Tasselli-Step-Up` su un endpoint senza le convenzioni di
+  assurance quando una regola `StepUp` corrisponde, `AccessGateFeature` con `GetAccessGate`,
+  `LookupAccessGate` e `RequireAccessGate` espongono il gate. (RFC 0002)
+- Personal access token: per un utente coperto da una regola `Deny` dell'host basata sulle
+  zone, `CredentialService.IssueAsync` rifiuta `CredentialNetworkMode.Unrestricted` e ogni
+  rete di `AllowList` fuori dalle zone ammesse con `Credentials.InvalidNetworkPolicy`.
+  `AddTasselliAccess` sostituisce la registrazione di `CredentialService` con una factory, e
+  `CredentialService` ottiene un costruttore che accetta un `IAccessCoverage` e la sorgente
+  dei fatti. I token emessi prima continuano a funzionare fino alla scadenza. (RFC 0002)
+- Amministrazione: `MapTasselliAccess` mappa `/access/zones`, `/access/rules`,
+  `/access/countries`, `/access/blocks` e `POST /access/zones/test` dietro un'autenticazione
+  MultiFactor non più vecchia di 5 minuti, con i predicati `AuthorizeTenantAdmin` e
+  `AuthorizeHostAdmin` delle opzioni (la mappatura fallisce senza quello che serve a una
+  route). Chi `AuthorizeHostAdmin` ammette anche è soggetto alle sole regole dell'host sulle
+  route dei tenant e su quelle dell'host, così una regola di tenant non può chiudere fuori
+  l'host. La route di
+  prova delle zone consente `ZoneTestLimit` (30 al minuto) per soggetto. La policy CORS di
+  identità consente `PUT`, e l'impersonificazione viene rifiutata con il nuovo
+  `ImpersonationActions.AccessAdministration`. (RFC 0002)
+- `GET /state` riporta `access`, `{ zone, reason }`, quando l'accesso è registrato: la zona
+  dell'host dell'indirizzo della richiesta e, con `?tenantId=`, il motivo per cui un tenant
+  rifiuta la sessione. Nessuna rete viene mai inviata. Errori:
+  `Authentication.AccessPolicyUnavailable` (503, `AccessPolicyUnavailableError`),
+  `Authentication.InvalidNetworkZone` e `Authentication.InvalidAccessRule` (400).
+  `BffClientIpFeature` ottiene `Peer` e `AuditCanonicalWriter` ottiene `TaggedHash`. (RFC 0002)
+- Audit: `Authentication.AccessEvaluated` per ogni decisione di login, refresh, verifica
+  rafforzata e ingresso nel tenant che non è `Allow` (una decisione che non rifiuta nulla
+  viene scritta una volta per punto, sessione, tenant ed esito all'ora), righe orarie per le
+  richieste bloccate o respinte per paese senza soggetto, `Authentication.NetworkZoneChanged`,
+  `Authentication.AccessRuleChanged`, `Authentication.SourceBlockAdded`,
+  `Authentication.SourceBlockRemoved` e un `Authentication.StandingBlocksSnapshot`
+  giornaliero. Il dettaglio va in `authentication_audit_access` ed entra nell'hash della
+  catena con un tag proprio solo quando presente, quindi gli hash e le esportazioni sigillati
+  prima della 0.34.0 non cambiano. Le partizioni di origine vanno in
+  `authentication_audit_access_sources`, fuori dall'hash, solo con `CaptureIpAddress`. (RFC 0002)
+- Rilevamento e metriche: i segnali `tasselli.access.deny`, `.zone.widened`,
+  `.address.unknown`, `.address.dominant`, `.block.hit`, `.block.standing`,
+  `.block.permanent`, `.country.denied`, `.gate.late`, `.gate.missing` e `.zone.dangling`, e i
+  contatori `tasselli.access.decisions`, `.unknown_address`, `.zone_store.errors`,
+  `.block.hits`, `.country.denials`, `.country.unknown`, `.audit.errors` e
+  `.refusals.dropped` sul meter `Tasselli.Authentication`. (RFC 0002)
+- Quattro tabelle nuove, che l'host migra: `authentication_network_zones`,
+  `authentication_access_rules`, `authentication_audit_access` e
+  `authentication_audit_access_sources`. Tasselli non include migrazioni: applica
+  `NetworkZoneConfiguration`, `AccessRuleConfiguration`,
+  `AuthenticationAuditAccessConfiguration` e, con `CaptureIpAddress`,
+  `AuthenticationAuditAccessSourceConfiguration` (e la prima e la terza anche nel contesto di
+  identità della catena di accesso) al tuo contesto, genera la migrazione e distribuiscila
+  con il nuovo codice; finché le tabelle non esistono, le route senza sessione rispondono 503
+  dopo 5 minuti. Concedi al principal dell'applicazione `INSERT` e `SELECT` sulle due tabelle
+  di audit e al sealer `SELECT` su `authentication_audit_access` (vedi la guida dell'audit
+  trail). La cancellazione del soggetto elimina le righe del limite `access.zone-test.subject`
+  e azzera la chiave autore di un blocco runtime. Non cambia nulla per un host che non
+  chiama `AddTasselliAccess`. (RFC 0002)
 
 ## 0.33.3 (2026-12-11)
 

@@ -8,7 +8,9 @@ no [audit trail](doc:audit-trail), and the audit trail needs no access context.
 Available since **0.27.0**.
 
 The data is descriptive. Tasselli never uses it to allow, deny or step up a
-request, and it is never identity or assurance proof.
+request, and it is never identity or assurance proof. The
+[conditional access policy](doc:conditional-access) (0.34.0) reads the live trusted
+address of the request, never these rows.
 
 ## Register the access context
 

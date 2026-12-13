@@ -207,6 +207,24 @@
       ]
     },
     {
+      "id": "conditional-access",
+      "title": "Control access by network zone, source block and country",
+      "summary": "Declare where the client address comes from, name trusted zones, add rules and source blocks, and see what each login, refresh, step-up and tenant entry answers.",
+      "group": "Security",
+      "kind": "concept",
+      "status": "released",
+      "source": "docs/content/conditional-access.md",
+      "keywords": [
+        "network zone",
+        "conditional access",
+        "block",
+        "country",
+        "client address",
+        "step-up",
+        "gate"
+      ]
+    },
+    {
       "id": "strong-authentication",
       "title": "Integrate strong authentication",
       "summary": "Understand passkey, TOTP, recovery and host assurance responsibilities, post-login hooks and staff impersonation.",

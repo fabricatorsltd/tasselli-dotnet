@@ -767,6 +767,10 @@ Note:
   regole usano altri prefissi, tranne `decoy.collision`.
 - Le righe `tasselli.action.*` sono emesse dalla [conferma delle azioni](doc:action-confirmation#signals-and-metrics),
   non dai decoy, e portano il nome dell'azione come dettaglio.
+- I segnali `tasselli.access.*` (0.34.0) vengono dall'[accesso condizionale](doc:conditional-access#signals-and-metrics):
+  rifiuti della policy, zone allargate, indirizzi sconosciuti o dominanti, colpi di blocchi
+  di origine e di paesi, un gate mancante o in ritardo e zone di tenant pendenti. Non portano
+  né un decoy né una partizione di origine.
 - Il punto di aggancio dei tentativi, `IAuthenticationAttemptObserver`, è
   pubblico. Nella 0.28 viene chiamato solo per le corrispondenze con i decoy.
   Un'implementazione gira sul percorso della richiesta, non deve fare I/O e deve
@@ -1346,7 +1350,9 @@ controllo di avvio non ha potuto revocare; il login è stato
 rifiutato comunque). La conferma delle azioni aggiunge `tasselli.action.challenges`,
 `tasselli.action.verifications` e `tasselli.action.consumptions`, ciascuno con il tag
 dell'azione e, rispettivamente, del motivo, dell'esito e dello stato (vedi
-[conferma un'azione sensibile](doc:action-confirmation#signals-and-metrics)).
+[conferma un'azione sensibile](doc:action-confirmation#signals-and-metrics)). L'accesso
+condizionale aggiunge i contatori `tasselli.access.*` (vedi
+[segnali e metriche](doc:conditional-access#signals-and-metrics)).
 
 Le metriche non portano mai un'origine, un login, un soggetto o una regola
 decoy: il tag della regola è `deception` per ogni regola `decoy.*`, quindi un

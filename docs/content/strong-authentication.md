@@ -1070,6 +1070,11 @@ your own audit. The route answers:
 | The caller is already impersonating | 409 `Impersonation.ActorRefused` |
 | The target is the staff member, or `reasonCode` is invalid | 400 `Authentication.InvalidInput` |
 
+Since 0.34.0, with `AddTasselliAccess`, the start is also a `StepUp` point of the
+[access policy](doc:conditional-access#impersonation-start): a `Deny` answers 403
+`Authentication.AccessDenied` and an unmet factor outcome 401
+`Authentication.StepUpRequired`.
+
 The authorizer receives the actor and target subjects and roles. Deny
 staff-to-staff and more privileged targets there: Tasselli decides nothing
 about roles. It runs again at every refresh; null ends the session, and a
@@ -1126,6 +1131,7 @@ and the error names the action from `ImpersonationActions`:
 | --- | --- |
 | `tasselli.step-up` | Step-up begin and completion, `/auth/session/{profile}/elevate`, and any assurance gate without `AllowImpersonation()` |
 | `tasselli.action-confirmation` | An action challenge and `POST /action-confirmations/verify` (0.34.0), whatever `AllowImpersonation()` says |
+| `tasselli.access-administration` | The access administration routes (0.34.0), whatever `AllowImpersonation()` says |
 | `tasselli.factor-management` | Factor enrollment and removal, recovery codes |
 | `tasselli.password` | Password reauthentication and change |
 | `tasselli.session-revocation` | Revoke-all, revoke-others and revoking another session |

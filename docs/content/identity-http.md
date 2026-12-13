@@ -240,8 +240,11 @@ known at login. Call it in your tenant admission code:
 await http.RequireTasselliTenantMfaAsync(tenantId);
 ```
 
-It reads the tenant through `GetTenantAsync` and the session's own assurance,
-never a step-up proof or an elevation:
+It reads the tenant through `GetTenantAsync` and the session's own assurance.
+Without [conditional access](doc:conditional-access) it never reads a step-up
+proof or an elevation. Since 0.34.0, with `AddTasselliAccess`, it also evaluates
+the tenant's `TenantEntry` and `StepUp` rules and the host's, as described in
+[step-up and tenant entry](doc:conditional-access#step-up-and-tenant-entry):
 
 | Code | Status | When |
 | --- | --- | --- |
@@ -249,6 +252,8 @@ never a step-up proof or an elevation:
 | `Authentication.MfaSetupRequired` | 403 | MFA is required and the subject has no factor |
 | `Authentication.MfaLoginRequired` | 401 | MFA is required, the subject has a factor, and the session is below MultiFactor |
 | `Authentication.Unauthorized` | 401 | The request has no TasselliSession |
+| `Authentication.StepUpRequired` | 401 | Since 0.34.0 with access: a `StepUp` rule asks a level or age the request's assurance does not meet; retry with an `X-Tasselli-Step-Up` proof |
+| `Authentication.AccessPolicyUnavailable` | 503 | Since 0.34.0 with access: the policy, the gate or a country resolution could not be read |
 
 The check throws `StrongAuthenticationException`; the statuses above are those
 `UseTasselliExceptionHandler` answers with.
@@ -1025,6 +1030,8 @@ Two more calls map routes. `MapTasselliSessionContext()` maps `POST
 [session assertions](doc:bff-authentication#verify-the-session-assertion-in-the-bff).
 `MapTasselliImpersonation()` maps `POST /impersonation/{profile}` for
 [staff impersonation](doc:strong-authentication#impersonate-a-user-as-staff).
+Since 0.34.0, `MapTasselliAccess()` maps the
+[access administration routes](doc:conditional-access#administer-the-policy-over-http).
 
 ## Read the authentication state
 
@@ -1077,6 +1084,12 @@ Since 0.34.0, `features`, `{ "actionConfirmation": true }`, appears when
 pipeline, and is omitted otherwise: a client that sends a write before the person confirms
 checks it first (see [guard confirmable clients](doc:action-confirmation#guard-confirmable-clients)).
 
+Since 0.34.0, `access`, `{ "zone": { "id", "displayName" } or null, "reason": null }`,
+appears when `AddTasselliAccess` is registered: the host zone the request address is inside, and
+with `?tenantId=` the reason a tenant refuses this session (`outsideZone`, `unknownAddress`,
+`rule` or `country`). No network is ever sent (see
+[read the zone from a client](doc:conditional-access#read-the-zone-from-a-client)).
+
 Version 0.26.0 adds three members. `password` appears only when the password
 services are registered: `changeRequired` is true while the
 `RequireChangeAtLogin` marker is set, and `policy` is the policy of this subject.
@@ -1093,7 +1106,10 @@ header on an endpoint that declares `RequireTasselliAssurance` or
 [endpoint requirements](doc:authorization#combine-permission-and-assurance)).
 Tasselli redeems the proof only after authorization admitted the request,
 only on those endpoints and once per request; other endpoints never read or
-consume the header. One proof is good for one request; the completion of an
+consume the header. The one exception is `RequireTasselliTenantMfaAsync`: since
+0.34.0, on an endpoint without those conventions it redeems the header itself when a
+`StepUp` rule of the host or the tenant matched (see
+[conditional access](doc:conditional-access#step-up-and-tenant-entry)). One proof is good for one request; the completion of an
 enrollment begun with a proof needs none (see
 [step up and enroll a factor](doc:identity-http#step-up-and-enroll-a-factor)).
 

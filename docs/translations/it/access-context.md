@@ -10,7 +10,8 @@ Disponibile dalla **0.27.0**.
 
 I dati sono descrittivi. Tasselli non li usa mai per consentire, negare o
 alzare il livello di garanzia di una richiesta, e non sono una prova di identità
-né di garanzia.
+né di garanzia. La [policy di accesso condizionale](doc:conditional-access) (0.34.0)
+legge l'indirizzo attendibile in tempo reale della richiesta, mai queste righe.
 
 ## Registrare l'access context
 

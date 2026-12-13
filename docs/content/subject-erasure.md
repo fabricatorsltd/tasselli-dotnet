@@ -223,6 +223,7 @@ of every slice: the erasure is complete when each part of it was.
 | One-time intents, consumed or not | Deleted; `Failed` with `Erasure.StoreUnreachable` when the registered intent store keeps them outside the identity context |
 | Attempt limits keyed by the subject or by a named login | Deleted for every window configured now; a login your resolver maps to another account now is skipped (since 0.33.0); `Failed` with `Erasure.StoreUnreachable` when the registered action limiter keeps them outside the identity context |
 | Action confirmation rows (`authentication_action_confirmations`) of the subject (since 0.34.0) | Deleted; `Failed` with `Erasure.StoreUnreachable` when the registered `IActionConfirmationStore` keeps them outside the identity context |
+| `access.zone-test.subject` limit rows and the author key of runtime blocks (since 0.34.0) | The limit rows are deleted. The author key of a block the subject wrote is set to null; the block stays. `Failed` with `Erasure.StoreUnreachable` when the access tables live outside the identity context |
 | Attempt limits keyed by login or subject and network (`*.pair`) | Kept until they expire: the network is not known |
 | Access context rows of the subject and of its actor keys | Deleted, without a second event; `Failed` with `Erasure.StoreUnreachable` when the registered access context store is over another context |
 | Detection signals of the subject | Deleted after source and detail are removed from the deliveries of their alerts |
@@ -238,7 +239,7 @@ of every slice: the erasure is complete when each part of it was.
 | Notifications the subject wrote, that mention it or that name it as staff in their source key | Kept; author, mention and source key reference removed, `MailAddresses` and `PreviewTexts` replaced in titles and texts, parameters emptied, link kept; delivery address snapshots matching `MailAddresses` cleared |
 | The subject's notification reads, watermarks, preferences, digest settings, digests, recipient rows and unsubscribe targets | Deleted |
 | Legacy `RefreshSessions` and `UserSessionCounters` | Deleted for `LegacyTokenUserId` |
-| `authentication_audit`, `authentication_audit_action`, access chain | Kept; one `Authentication.SubjectErased` event added. The action detail rows hold digests and codes only, and redacting them would break the chain hash |
+| `authentication_audit`, `authentication_audit_action`, `authentication_audit_access`, access chain | Kept; one `Authentication.SubjectErased` event added. The action detail rows hold digests and codes only, and redacting them would break the chain hash |
 | Audit trail entries (change log) | Kept until their chain is retired; actor keys stay computable from the user id (see [the audit trail](doc:audit-trail#erasure-and-the-audit-trail)) |
 
 The `erased:<ErasureId>` token resolves to the erasure event, whose `Id` is the

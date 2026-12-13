@@ -315,6 +315,10 @@ a child `traceparent`, the trace secret when one is set and the browser's
   every 60 seconds.
 - Keep `EnableDetailedErrors` off and keep internal detail out of `HubException`
   messages: hub frames reach the browser unchanged.
+- With [conditional access](doc:conditional-access#say-where-the-client-address-comes-from)
+  (0.34.0), declare `AddressSource = BffAuthenticated`, list the BFF's socket peers in
+  `BffPeers`, and make the BFF strip a client `X-Original-For`; the gate runs
+  `UseBffClientIp` for you.
 - Run `UseBffClientIp` before authentication, list the public origin in
   `SessionHttpOptions.BrowserOrigins` and serve the backend over HTTPS.
 - Never add a query-string token reader (for example a JwtBearer

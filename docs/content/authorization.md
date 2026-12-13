@@ -158,6 +158,12 @@ app.MapPost("/account/factors/setup", BeginSetup)
   Level is Primary, MultiFactor or PhishingResistant and the age 10 seconds to
   1 day; another value throws `ArgumentOutOfRangeException` when the route is
   mapped.
+- `RequireTasselliAssurance(level, maximumAge, allowElevation, tenant)` (0.34.0)
+  also takes a `Func<HttpContext, string?>` that reads the tenant id exactly as the
+  handler does, so the wrapper evaluates that tenant's access rules before it
+  redeems a proof. With `AddTasselliAccess`, the access decision joins the fold
+  (the strictest level, the shortest age), and a `Deny` answers 403 before any
+  proof is redeemed. See [conditional access](doc:conditional-access#step-up-and-tenant-entry).
 - `AcceptTasselliStepUp()` redeems a proof sent in the header without
   requiring one, so downstream `StrongAuthenticationService` calls, such as
   factor enrollment, see its assurance.
