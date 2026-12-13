@@ -865,10 +865,12 @@ public static partial class IdentityEndpoints
                 (HttpContext http, SessionHttpTransport transport) =>
                     HandleAsync(http, async () =>
                     {
+                        // No credential here: a refusal is the plain 403.
                         SessionClient client = await PasskeyLoginClientAsync(
                             http,
                             transport,
-                            profile
+                            profile,
+                            null
                         );
                         await SessionEndpoints.ReadAsync<EmptyInput>(http);
                         AuthenticationOptions options = await Scope(http)
@@ -895,7 +897,8 @@ public static partial class IdentityEndpoints
                         SessionClient client = await PasskeyLoginClientAsync(
                             http,
                             transport,
-                            profile
+                            profile,
+                            "Authentication.InvalidProof"
                         );
                         PasskeyLoginInput input =
                             await SessionEndpoints.ReadAsync<PasskeyLoginInput>(
@@ -942,12 +945,14 @@ public static partial class IdentityEndpoints
             .AllowAnonymous();
     }
 
-    // Client, then the method, then the attempt limit, so a rejected client
-    // or a disabled method spends no attempt.
+    // Client, then the method, then the access check, then the attempt
+    // limit, so a rejected client, a disabled method or a blocked source
+    // spends no attempt.
     private static async Task<SessionClient> PasskeyLoginClientAsync(
         HttpContext http,
         SessionHttpTransport transport,
-        SessionProfile profile
+        SessionProfile profile,
+        string? deniedCode
     )
     {
         SessionClient client = SessionEndpoints.ClientForWrite(
@@ -962,6 +967,7 @@ public static partial class IdentityEndpoints
                 "Authentication.MethodUnavailable"
             );
         }
+        await AnonymousAccess.RequireAsync(http, deniedCode);
         TasselliIdentityOptions options = services
             .GetRequiredService<IOptions<TasselliIdentityOptions>>()
             .Value;

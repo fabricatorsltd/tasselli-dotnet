@@ -46,6 +46,20 @@ public static class SessionEndpoints
     [
         "Authentication.Conflict",
     ];
+
+    // The 403 codes of the session /login and /elevate (RFC 0002, HTTP and
+    // wire changes); /refresh lists none, a Deny there is 401 InvalidSession.
+    private static readonly string[] LoginForbidden =
+    [
+        "Authentication.AccessDenied",
+        "Authentication.MfaSetupRequired",
+    ];
+
+    private static readonly string[] ElevationForbidden =
+    [
+        "Authentication.AccessDenied",
+    ];
+
     private static readonly string[] CredentialRelations =
     [
         "delegate_permission/common.get_login_creds",
@@ -421,37 +435,48 @@ public static class SessionEndpoints
                     InteractiveSessionService sessions,
                     SessionHttpTransport transport,
                     IOptions<InteractiveSessionOptions> options
-                ) => HandleAsync(http, async () =>
-                    {
-                        SessionClient client = ClientForWrite(
-                            http,
-                            transport,
-                            profile
-                        );
-                        LoginInput input = await ReadAsync<LoginInput>(http);
-                        SessionGrant grant =
-                            await sessions.LoginWithInformationAsync(
-                                new(
-                                    options.Value.Authority,
-                                    AuthenticationRules.ParseUserId(
-                                        input.UserId
-                                    )
-                                ),
-                                input.Proof,
-                                input.RequestId,
-                                client,
-                                transport.ReadLoginInformation(
-                                    http,
-                                    input.LoginInformation
-                                ),
-                                new SessionLoginOptions
-                                {
-                                    Persistent = input.Persistent ?? true,
-                                },
-                                http.RequestAborted
+                ) =>
+                    HandleAsync(
+                        http,
+                        async () =>
+                        {
+                            SessionClient client = ClientForWrite(
+                                http,
+                                transport,
+                                profile
                             );
-                        return await ReplyAsync(http, transport, grant);
-                    })
+                            await AnonymousAccess.RequireAsync(
+                                http,
+                                "Authentication.InvalidProof"
+                            );
+                            LoginInput input = await ReadAsync<LoginInput>(
+                                http
+                            );
+                            SessionGrant grant =
+                                await sessions.LoginWithInformationAsync(
+                                    new(
+                                        options.Value.Authority,
+                                        AuthenticationRules.ParseUserId(
+                                            input.UserId
+                                        )
+                                    ),
+                                    input.Proof,
+                                    input.RequestId,
+                                    client,
+                                    transport.ReadLoginInformation(
+                                        http,
+                                        input.LoginInformation
+                                    ),
+                                    new SessionLoginOptions
+                                    {
+                                        Persistent = input.Persistent ?? true,
+                                    },
+                                    http.RequestAborted
+                                );
+                            return await ReplyAsync(http, transport, grant);
+                        },
+                        forbiddenCodes: LoginForbidden
+                    )
             )
             .AllowAnonymous();
         group
@@ -468,6 +493,8 @@ public static class SessionEndpoints
                             transport,
                             profile
                         );
+                        // Blocks only, before the body and the refresh token.
+                        AnonymousAccess.RequireNotBlocked(http);
                         string token,
                             requestId;
                         if (profile == SessionProfile.Browser)
@@ -556,7 +583,9 @@ public static class SessionEndpoints
                             );
                             return Results.Ok(new { session = Info(state) });
                         },
-                        ElevationInputErrors
+                        ElevationInputErrors,
+                        null,
+                        ElevationForbidden
                     )
             )
             .RequireAuthorization(

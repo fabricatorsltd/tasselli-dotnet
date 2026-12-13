@@ -332,6 +332,10 @@ public static partial class IdentityEndpoints
                                     profile
                                 );
                             RequirePasswordLogin(http.RequestServices);
+                            await AnonymousAccess.RequireAsync(
+                                http,
+                                "Authentication.InvalidCredentials"
+                            );
                             PasswordLoginInput input =
                                 await SessionEndpoints.ReadAsync<PasswordLoginInput>(
                                     http
@@ -402,6 +406,10 @@ public static partial class IdentityEndpoints
                             transport,
                             profile
                         );
+                        await AnonymousAccess.RequireAsync(
+                            http,
+                            "Authentication.InvalidProof"
+                        );
                         PasskeyBeginInput input =
                             await SessionEndpoints.ReadAsync<PasskeyBeginInput>(
                                 http
@@ -432,6 +440,10 @@ public static partial class IdentityEndpoints
                             http,
                             transport,
                             profile
+                        );
+                        await AnonymousAccess.RequireAsync(
+                            http,
+                            "Authentication.InvalidProof"
                         );
                         PasskeyCompleteInput input =
                             await SessionEndpoints.ReadAsync<PasskeyCompleteInput>(
@@ -488,6 +500,22 @@ public static partial class IdentityEndpoints
                             profile
                         );
                         RequireEmailLink(http.RequestServices);
+                        long started = http
+                            .RequestServices.GetRequiredService<TimeProvider>()
+                            .GetTimestamp();
+                        // A blocked source gets the padded 202 of a login
+                        // that does not exist, with nothing read or sent.
+                        if (!await AnonymousAccess.AllowsAsync(http))
+                        {
+                            await AnonymousAccess.PadAsync(
+                                http,
+                                started,
+                                http.RequestServices.GetRequiredService<
+                                    IOptions<TasselliIdentityOptions>
+                                >().Value.EmailLink.MinimumDuration
+                            );
+                            return Accepted();
+                        }
                         EmailLinkInput input =
                             await SessionEndpoints.ReadAsync<EmailLinkInput>(
                                 http
@@ -498,11 +526,7 @@ public static partial class IdentityEndpoints
                             http.GetClientIpPartition(),
                             http.RequestAborted
                         );
-                        return Results.Json(
-                            new ResultEnvelope<object>(true, new { }, null),
-                            Json,
-                            statusCode: StatusCodes.Status202Accepted
-                        );
+                        return Accepted();
                     })
             )
             .AllowAnonymous();
@@ -520,6 +544,10 @@ public static partial class IdentityEndpoints
                             profile
                         );
                         RequireEmailLink(http.RequestServices);
+                        await AnonymousAccess.RequireAsync(
+                            http,
+                            "Authentication.InvalidProof"
+                        );
                         EmailLinkCompleteInput input =
                             await SessionEndpoints.ReadAsync<EmailLinkCompleteInput>(
                                 http
@@ -569,6 +597,10 @@ public static partial class IdentityEndpoints
                             SessionProfile.Browser
                         );
                         TasselliOidcLogin.RequireEnabled(http.RequestServices);
+                        await AnonymousAccess.RequireAsync(
+                            http,
+                            "Authentication.InvalidProof"
+                        );
                         OidcFinishInput input =
                             await SessionEndpoints.ReadAsync<OidcFinishInput>(
                                 http
@@ -687,6 +719,10 @@ public static partial class IdentityEndpoints
                             transport,
                             profile
                         );
+                        await AnonymousAccess.RequireAsync(
+                            http,
+                            "Authentication.InvalidProof"
+                        );
                         SecondFactorInput input =
                             await SessionEndpoints.ReadAsync<SecondFactorInput>(
                                 http
@@ -739,6 +775,22 @@ public static partial class IdentityEndpoints
                             transport,
                             profile
                         );
+                        long started = http
+                            .RequestServices.GetRequiredService<TimeProvider>()
+                            .GetTimestamp();
+                        // A blocked source gets the padded 202 of an unknown
+                        // login, with nothing read or sent.
+                        if (!await AnonymousAccess.AllowsAsync(http))
+                        {
+                            await AnonymousAccess.PadAsync(
+                                http,
+                                started,
+                                http.RequestServices.GetRequiredService<
+                                    IOptions<PasswordCredentialOptions>
+                                >().Value.ResetMinimumDuration
+                            );
+                            return Accepted();
+                        }
                         ResetRequestInput input =
                             await SessionEndpoints.ReadAsync<ResetRequestInput>(
                                 http
@@ -748,11 +800,7 @@ public static partial class IdentityEndpoints
                             http.GetClientIpPartition(),
                             http.RequestAborted
                         );
-                        return Results.Json(
-                            new ResultEnvelope<object>(true, new { }, null),
-                            Json,
-                            statusCode: StatusCodes.Status202Accepted
-                        );
+                        return Accepted();
                     })
             )
             .AllowAnonymous();
@@ -769,6 +817,10 @@ public static partial class IdentityEndpoints
                             http,
                             transport,
                             profile
+                        );
+                        await AnonymousAccess.RequireAsync(
+                            http,
+                            "Authentication.InvalidProof"
                         );
                         ResetCompleteInput input =
                             await SessionEndpoints.ReadAsync<ResetCompleteInput>(
@@ -793,6 +845,13 @@ public static partial class IdentityEndpoints
             )
             .AllowAnonymous();
     }
+
+    private static IResult Accepted() =>
+        Results.Json(
+            new ResultEnvelope<object>(true, new { }, null),
+            Json,
+            statusCode: StatusCodes.Status202Accepted
+        );
 
     private static void RequirePasswordLogin(IServiceProvider services)
     {
