@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
@@ -5,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
 using Tasselli.Authentication.Access;
 using Tasselli.Authentication.AspNetCore;
 
@@ -367,6 +369,75 @@ public sealed partial class SessionHttpTests
         );
     }
 
+    [Fact]
+    public async Task TheReasonReadsTheRolesOfTheHostsOwnPrincipalSource()
+    {
+        await using var host = new HttpFixture();
+        await StartStateAccessAsync(
+            host,
+            new AccessPeer { Address = Inside },
+            rules:
+            [
+                EntryRule(AccessOutcome.Deny) with
+                {
+                    Zone = ZoneCondition.Any,
+                    ZoneId = null,
+                    SubjectRoles = ["contractor"],
+                },
+            ],
+            tenants: true,
+            more: services =>
+                services.AddScoped<ISessionPrincipalSource>(
+                    provider => new ContractorPrincipals(
+                        ActivatorUtilities.CreateInstance<TasselliSessionPrincipalSource>(
+                            provider
+                        )
+                    )
+                )
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        // The role comes from the session's principal, as at the tenant
+        // entry points, and never from the identity facts.
+        Assert.Equal(
+            "rule",
+            (await StateAsync(caller, "acme"))
+                .State.GetProperty("access")
+                .GetProperty("reason")
+                .GetString()
+        );
+    }
+
+    [Fact]
+    public async Task AHostsOwnEvaluatorIsAskedForTheReasonWithoutATenant()
+    {
+        await using var host = new HttpFixture();
+        ConcurrentQueue<AccessRequest> asked = new();
+        await StartStateAccessAsync(
+            host,
+            new AccessPeer { Address = Inside },
+            tenants: true,
+            more: services =>
+                services.AddScoped<IAccessPolicyEvaluator>(_ => new EntryDenier(
+                    asked
+                ))
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        Assert.Equal(
+            "rule",
+            (await StateAsync(caller, "acme"))
+                .State.GetProperty("access")
+                .GetProperty("reason")
+                .GetString()
+        );
+        AccessRequest entry = Assert.Single(asked, request =>
+            request.Point == AccessPoint.TenantEntry
+        );
+        Assert.Null(entry.TenantId);
+        Assert.Empty(entry.TenantRoles);
+    }
+
     private static AccessRule EntryRule(AccessOutcome outcome) =>
         new(
             outcome switch
@@ -436,6 +507,49 @@ public sealed partial class SessionHttpTests
                 configure?.Invoke(options);
             });
         });
+    }
+
+    // The Tasselli principals with one more role.
+    private sealed class ContractorPrincipals(ISessionPrincipalSource inner)
+        : ISessionPrincipalSource
+    {
+        public async Task<SessionPrincipal?> ResolveAsync(
+            AuthenticationSubject subject,
+            string applicationId,
+            CancellationToken cancellationToken
+        ) =>
+            await inner.ResolveAsync(subject, applicationId, cancellationToken)
+                is { } principal
+                ? principal with
+                {
+                    Roles = [.. principal.Roles, "contractor"],
+                }
+                : null;
+    }
+
+    // A host's own evaluator: a Deny for the rule of a tenant entry, an
+    // Allow everywhere else.
+    private sealed class EntryDenier(ConcurrentQueue<AccessRequest> asked)
+        : IAccessPolicyEvaluator
+    {
+        public ValueTask<AccessDecision> EvaluateAsync(
+            AccessRequest request,
+            CancellationToken cancellationToken
+        )
+        {
+            asked.Enqueue(request);
+            return ValueTask.FromResult(
+                request.Point == AccessPoint.TenantEntry
+                    ? new AccessDecision(
+                        AccessOutcome.Deny,
+                        "entry-deny",
+                        null,
+                        AccessReason.Rule,
+                        null
+                    )
+                    : AccessDecision.Allowed
+            );
+        }
     }
 
     private sealed class GateExceptStateFilter : IStartupFilter

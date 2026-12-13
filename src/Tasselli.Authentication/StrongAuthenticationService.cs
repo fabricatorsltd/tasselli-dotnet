@@ -1251,6 +1251,26 @@ public sealed partial class StrongAuthenticationService(
             subject,
             cancellationToken
         );
+        // A StepUp rule's floor holds the proof too; a subject with no
+        // factor to give is held to its age alone, as the only proof it can
+        // bring is Primary.
+        minimum =
+            _actorScope?.Floor is { } raised
+            && account.Totp is null
+            && account.Passkeys.IsEmpty
+                ? AssuranceFold
+                    .Fold([
+                        (minimum, true),
+                        (
+                            new AssuranceRequirement(
+                                AuthenticationAssurance.Primary,
+                                raised.MaximumAge
+                            ),
+                            true
+                        ),
+                    ])
+                    .Requirement
+                : Floored(minimum);
         DateTimeOffset now = clock.GetUtcNow();
         string hash = AuthenticationRules.Hash(token);
         TimeSpan age = MaximumAge(policy, minimum);
@@ -1309,6 +1329,8 @@ public sealed partial class StrongAuthenticationService(
         CancellationToken cancellationToken
     )
     {
+        // The session, the proof and an elevation window alike.
+        requirement = Floored(requirement);
         AuthenticationActor actor = await ActorAsync(cancellationToken);
         // Before any comparison: the staff's fresh authentication must not
         // satisfy a gate as the target unless the endpoint opted in.
@@ -1724,9 +1746,12 @@ public sealed partial class StrongAuthenticationService(
                     or AuthenticationAssurance.PhishingResistant
                 ? policy.RequiredAssurance
             : AuthenticationAssurance.MultiFactor;
+        // A StepUp rule's floor needs a factor to give, so a first enrollment
+        // is held to the host policy alone.
+        AssuranceRequirement? floor = bootstrap ? null : _actorScope?.Floor;
         ChallengeStepUp? carried =
             completing is { } begun
-            && !Manages(actor, policy, account, required, bootstrap)
+            && !Manages(actor, policy, account, required, bootstrap, floor)
                 ? await CarriedAsync(
                     begun.Id,
                     begun.Purpose,
@@ -1745,8 +1770,8 @@ public sealed partial class StrongAuthenticationService(
                 AuthenticatedAt = carried.AuthenticatedAt,
             };
         }
-        RequireFresh(actor, policy);
-        if (!Manages(actor, policy, account, required, bootstrap))
+        RequireFresh(actor, MaximumAge(policy, floor));
+        if (!Manages(actor, policy, account, required, bootstrap, floor))
         {
             throw Error("Authentication.StepUpRequired");
         }
@@ -1782,14 +1807,19 @@ public sealed partial class StrongAuthenticationService(
         AuthenticationPolicy policy,
         AuthenticationAccount account,
         AuthenticationAssurance required,
-        bool bootstrap
+        bool bootstrap,
+        AssuranceRequirement? floor
     )
     {
         DateTimeOffset now = clock.GetUtcNow();
         return actor.AuthenticatedAt is { } at
             && at <= now
-            && now - at <= policy.MaximumAuthenticationAge
+            && now - at <= MaximumAge(policy, floor)
             && AuthenticationRules.Meets(actor.Assurance, required)
+            && (
+                floor is null
+                || AuthenticationRules.Meets(actor.Assurance, floor.Level)
+            )
             && (bootstrap || actor.SecurityVersion == account.SecurityVersion);
     }
 
@@ -2133,6 +2163,15 @@ public sealed partial class StrongAuthenticationService(
         }
     }
 
+    // The requirement with the floor a StepUp access rule raised for this
+    // request folded in: the stricter level and the shorter age.
+    private AssuranceRequirement? Floored(AssuranceRequirement? requirement) =>
+        _actorScope?.Floor is { } floor
+            ? AssuranceFold
+                .Fold([(requirement, true), (floor, true)])
+                .Requirement
+            : requirement;
+
     private static TimeSpan MaximumAge(
         AuthenticationPolicy policy,
         AssuranceRequirement? requirement
@@ -2184,13 +2223,15 @@ public sealed partial class StrongAuthenticationService(
     private void RequireFresh(
         AuthenticationActor actor,
         AuthenticationPolicy policy
-    )
+    ) => RequireFresh(actor, policy.MaximumAuthenticationAge);
+
+    private void RequireFresh(AuthenticationActor actor, TimeSpan maximumAge)
     {
         DateTimeOffset now = clock.GetUtcNow();
         if (
             actor.AuthenticatedAt is not { } at
             || at > now
-            || now - at > policy.MaximumAuthenticationAge
+            || now - at > maximumAge
         )
         {
             throw Error("Authentication.ReauthenticationRequired");

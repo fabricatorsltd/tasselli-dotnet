@@ -98,9 +98,52 @@ public static class TasselliAssurance
     }
 
     /// <summary>
+    /// RequireTasselliAssurance for an endpoint that knows its tenant: with
+    /// access policy registered, the wrapper evaluates that tenant's
+    /// TenantEntry and StepUp rules, whichever context the session has
+    /// selected, before it redeems a proof. tenant reads the tenant id from
+    /// the request (a route value, a query string) exactly as the handler
+    /// reads it, so both name the same tenant, and returns null to fall back
+    /// to the selected context; an empty id is 400
+    /// Authentication.InvalidInput. The subject must belong to the tenant
+    /// (IAuthenticationFactsSource.GetTenantAsync), else the answer is 403
+    /// Authentication.AccessDenied before any tenant policy is read. A
+    /// RequireTasselliTenantMfaAsync for the same tenant on the request reuses
+    /// these decisions. The endpoints fail to build when more than one tenant
+    /// delegate applies to an endpoint, from the endpoint or its groups, and
+    /// with AddTasselliAccess but without AddTasselliIdentity. Without
+    /// AddTasselliAccess the delegate is never called and this is
+    /// RequireTasselliAssurance.
+    /// </summary>
+    public static TBuilder RequireTasselliAssurance<TBuilder>(
+        this TBuilder builder,
+        AuthenticationAssurance level,
+        TimeSpan maximumAge,
+        bool allowElevation,
+        Func<HttpContext, string?> tenant
+    )
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(tenant);
+        return RequireTasselliAssurance(
+            builder,
+            level,
+            maximumAge,
+            allowElevation,
+            new TasselliAssuranceTenant(tenant, null)
+        );
+    }
+
+    /// <summary>
     /// Redeems a step-up proof sent in the step-up header for this request
     /// without requiring one; downstream StrongAuthenticationService calls see
-    /// its assurance.
+    /// its assurance. With AddTasselliAccess the endpoint is a StepUp point,
+    /// with or without a proof: a Deny is 403 Authentication.AccessDenied and
+    /// an unreadable policy 503 before anything is redeemed, and the level
+    /// and age a factor rule asks hold the proof and every assurance check of
+    /// the request, factor management included once the subject has a
+    /// factor.
     /// </summary>
     public static TBuilder AcceptTasselliStepUp<TBuilder>(this TBuilder builder)
         where TBuilder : IEndpointConventionBuilder
@@ -130,13 +173,25 @@ public static class TasselliAssurance
     /// <summary>
     /// Enforces the tenant MFA rule for the request's TasselliSession with
     /// AuthenticationPolicyEvaluator.RequireTenantMfaAsync; requires
-    /// AddTasselliIdentity. Throws StrongAuthenticationException:
-    /// Authentication.Unauthorized (401) without a session,
-    /// Authentication.AccessDenied (403) for an unknown or denied tenant,
-    /// Authentication.MfaSetupRequired (403) or
+    /// AddTasselliIdentity. With AddTasselliAccess it then evaluates the
+    /// tenant's TenantEntry and StepUp rules (and the host's) for the session:
+    /// a Deny is 403 Authentication.AccessDenied, a factor the session's own
+    /// login does not meet at entry is 401 Authentication.MfaLoginRequired, and
+    /// a StepUp rule's level or age that the request's assurance does not meet
+    /// is 401 Authentication.StepUpRequired; on an endpoint whose tenant
+    /// delegate named the same tenant, the wrapper's decisions stand. On an
+    /// endpoint that has not redeemed a step-up proof (no
+    /// RequireTasselliAssurance or AcceptTasselliStepUp), a proof in the
+    /// step-up header is redeemed here, once per request and only when such a
+    /// StepUp rule matched; one that is invalid answers 400
+    /// Authentication.InvalidProof and an unreadable policy 503
+    /// Authentication.AccessPolicyUnavailable. Throws
+    /// StrongAuthenticationException: Authentication.Unauthorized (401)
+    /// without a session, Authentication.AccessDenied (403) for an unknown or
+    /// denied tenant, Authentication.MfaSetupRequired (403) or
     /// Authentication.MfaLoginRequired (401).
     /// </summary>
-    public static Task RequireTasselliTenantMfaAsync(
+    public static async Task RequireTasselliTenantMfaAsync(
         this HttpContext http,
         string tenantId
     )
@@ -153,13 +208,36 @@ public static class TasselliAssurance
                     "A Tasselli session is required."
                 ),
             };
-        return http
+        // Membership and the product's own rule first: a tenant the subject
+        // does not belong to answers before any gate or tenant store work.
+        AuthenticationTenantFacts tenant = await http
             .RequestServices.GetRequiredService<AuthenticationPolicyEvaluator>()
-            .RequireTenantMfaAsync(
+            .RequireTenantFactsAsync(
                 feature.Identity,
                 tenantId,
                 http.RequestAborted
             );
+        await StepUpAccess.RequireTenantAsync(http, feature, tenantId, tenant);
+    }
+
+    // The overload of this package's own routes: the tenant's membership may
+    // be the host's own predicate (the access admin routes ask
+    // AuthorizeTenantAdmin) instead of the product's tenant facts.
+    internal static TBuilder RequireTasselliAssurance<TBuilder>(
+        this TBuilder builder,
+        AuthenticationAssurance level,
+        TimeSpan maximumAge,
+        bool allowElevation,
+        TasselliAssuranceTenant tenant
+    )
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.Add(endpoint => endpoint.Metadata.Add(tenant));
+        return Protect(
+            builder,
+            new(new AssuranceRequirement(level, maximumAge), allowElevation)
+        );
     }
 
     /// <summary>The actor of the request's TasselliSession: its login, the request's session binding, its elevation and, in an impersonation session, the staff actor with the endpoint's AllowImpersonation().</summary>
@@ -324,6 +402,36 @@ public static class TasselliAssurance
             {
                 return;
             }
+            // One tenant delegate per endpoint, from the endpoint or its
+            // groups: there is no fold of two tenants to define.
+            if (endpoint.Metadata.OfType<TasselliAssuranceTenant>().Count() > 1)
+            {
+                throw new InvalidOperationException(
+                    "More than one RequireTasselliAssurance tenant delegate applies to "
+                        + endpoint.DisplayName
+                        + ". Declare one."
+                );
+            }
+            // With access, the tenant delegate's membership is read through
+            // the identity services; without them every request would fail,
+            // so the endpoint fails to build instead.
+            if (
+                endpoint
+                    .Metadata.OfType<TasselliAssuranceTenant>()
+                    .SingleOrDefault()
+                    is { ReadsFacts: true }
+                && endpoint.ApplicationServices.GetService<IServiceProviderIsService>()
+                    is { } known
+                && known.IsService(typeof(AccessGateState))
+                && !known.IsService(typeof(AuthenticationPolicyEvaluator))
+            )
+            {
+                throw new InvalidOperationException(
+                    "RequireTasselliAssurance with a tenant delegate needs AddTasselliIdentity when AddTasselliAccess is registered, to read the subject's tenant membership: "
+                        + endpoint.DisplayName
+                        + "."
+                );
+            }
             endpoint.Metadata.Add(WrapperMarker.Instance);
             RequestDelegate next = endpoint.RequestDelegate
                 ?? throw new InvalidOperationException(
@@ -420,6 +528,67 @@ public static class TasselliAssurance
             return;
         }
 
+        // The StepUp point, before any proof is redeemed and on every
+        // endpoint, an accept-only one with or without a proof included: a
+        // Deny or an unreadable policy leaves the proof unspent, and a factor
+        // or an age the rule asks joins the requirement the proof and an
+        // elevation window are both held to, and the floor every later
+        // assurance check of the request is held to.
+        try
+        {
+            (requirement, allowElevation) = await StepUpAccess.RequireAsync(
+                context,
+                feature,
+                requirement,
+                allowElevation,
+                token is not null
+            );
+        }
+        catch (StrongAuthenticationException error)
+            when (error.Code == "Authentication.AccessDenied")
+        {
+            await AccessDeniedAsync(context, options);
+            return;
+        }
+        catch (StrongAuthenticationException error)
+            when (error.Code == "Authentication.MfaLoginRequired")
+        {
+            // The entry rules of the tenant the endpoint names.
+            await DenyAsync(
+                context,
+                options,
+                Error.Unauthorized(
+                    error.Code,
+                    "A multi-factor login is required for this tenant."
+                ),
+                StatusCodes.Status401Unauthorized
+            );
+            return;
+        }
+        catch (StrongAuthenticationException error)
+            when (error.Code == AccessPolicyUnavailableError.DefaultCode)
+        {
+            await DenyAsync(
+                context,
+                options,
+                new AccessPolicyUnavailableError(),
+                StatusCodes.Status503ServiceUnavailable
+            );
+            return;
+        }
+        catch (StrongAuthenticationException error)
+            when (error.Code == "Authentication.InvalidInput")
+        {
+            // A tenant delegate that refuses the request's tenant id.
+            await DenyAsync(
+                context,
+                options,
+                Error.Failure(error.Code, "The request is malformed."),
+                StatusCodes.Status400BadRequest
+            );
+            return;
+        }
+
         SessionAuthentication login = feature.Identity.Session.Authentication;
         AuthenticationActor actor = SessionActor(feature, context);
         AuthenticationActorScope scope =
@@ -431,7 +600,8 @@ public static class TasselliAssurance
             VerifiedAuthentication verified;
             try
             {
-                // Accept-only endpoints hold the proof to the host policy.
+                // Accept-only endpoints hold the proof to the host policy and
+                // to the floor a StepUp access rule raised.
                 verified = await scope.RunAsAsync(actor, () =>
                     authentication.RedeemStepUpAsync(
                         proof,
@@ -594,4 +764,45 @@ public static class TasselliAssurance
     {
         public static WrapperMarker Instance { get; } = new();
     }
+}
+
+/// <summary>
+/// The tenant an endpoint's assurance check evaluates (RequireTasselliAssurance
+/// with a tenant delegate). Select returns the tenant id of the request or null
+/// to fall back to the selected context, and may throw
+/// Authentication.InvalidInput for a malformed one. Authorize, when set, is
+/// the caller's own membership check, asked before any tenant policy is read;
+/// it may hold the caller to the host rules alone. HostAdmin, when set, holds
+/// a caller it admits to the host rules alone on a request that names no
+/// tenant, so no selected context applies there.
+/// </summary>
+internal sealed class TasselliAssuranceTenant(
+    Func<HttpContext, string?> select,
+    Func<
+        HttpContext,
+        string,
+        CancellationToken,
+        ValueTask<TenantAdmission>
+    >? authorize,
+    Func<HttpContext, CancellationToken, ValueTask<bool>>? hostAdmin = null
+)
+{
+    internal Func<
+        HttpContext,
+        CancellationToken,
+        ValueTask<bool>
+    >? HostAdmin { get; } = hostAdmin;
+
+    internal Func<HttpContext, string?> Select { get; } = select;
+
+    internal Func<
+        HttpContext,
+        string,
+        CancellationToken,
+        ValueTask<TenantAdmission>
+    >? Authorize { get; } = authorize;
+
+    // The public overload: the subject's membership is the product's tenant
+    // facts, read through the identity services.
+    internal bool ReadsFacts => Authorize is null && HostAdmin is null;
 }

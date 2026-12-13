@@ -401,10 +401,11 @@ public sealed partial class SessionHttpTests
         AccessOutcome outcome
     )
     {
+        using var metrics = new AccessMetrics();
         AccessPeer peer = new() { Address = ZoneInside };
         SessionEnds ends = new();
         using var signing = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        await using var host = new HttpFixture();
+        await using var host = new HttpFixture { PreserveContext = true };
         var tenants = new CountingTenants();
         tenants.Set("team-a", TenantPolicy("team-a", outcome));
         AssertionClaims claims = await StartTenantAsync(
@@ -436,6 +437,20 @@ public sealed partial class SessionHttpTests
         Assert.Equal("refresh", row.Point);
         Assert.Equal("team-a", row.TenantId);
         Assert.Contains("team-a", claims.Checks);
+        // The tenant's decision is the one counted.
+        Assert.Contains(metrics.Seen, seen =>
+            seen.Name == "tasselli.access.decisions"
+            && (
+                seen.Tags.StartsWith(
+                    "point=refresh,outcome=require",
+                    StringComparison.Ordinal
+                )
+                || seen.Tags.StartsWith(
+                    "point=refresh,outcome=deny",
+                    StringComparison.Ordinal
+                )
+            )
+        );
     }
 
     [Fact]
@@ -521,16 +536,20 @@ public sealed partial class SessionHttpTests
                 .GetString()
         );
         Assert.Equal(0, await ZoneAuditCountAsync(host, ZoneRevoked));
+        // The host's met factor is written once, as the host's.
+        AccessEvaluation row = Assert.Single(await ZoneRowsAsync(host));
+        Assert.Null(row.TenantId);
     }
 
     [Fact]
     public async Task ATenantThatCannotBeReadRefusesTheRefreshAndKeepsTheContext()
     {
+        using var metrics = new AccessMetrics();
         AccessPeer peer = new() { Address = ZoneInside };
         using var signing = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        await using var host = new HttpFixture();
+        await using var host = new HttpFixture { PreserveContext = true };
         var tenants = new CountingTenants();
-        tenants.Set("team-a", null);
+        tenants.Set("team-a", TenantPolicy("team-a", null));
         AssertionClaims claims = await StartTenantAsync(
             host,
             signing,
@@ -540,6 +559,7 @@ public sealed partial class SessionHttpTests
         );
         Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
         await SelectAsync(caller, "team-a");
+        tenants.Set("team-a", null);
 
         // Unreadable tenant policy is 503 from anywhere, nothing revoked.
         Assert.Equal(
@@ -548,6 +568,13 @@ public sealed partial class SessionHttpTests
                 await caller.SendRefreshAsync(),
                 HttpStatusCode.ServiceUnavailable
             )
+        );
+        Assert.Contains(
+            (
+                "tasselli.access.decisions",
+                "point=refresh,outcome=unavailable,reason=none"
+            ),
+            metrics.Seen
         );
         claims.CheckThrows = true;
         Assert.Equal(
@@ -632,8 +659,12 @@ public sealed partial class SessionHttpTests
             new SessionEnds()
         );
         Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        int selecting = tenants.Reads;
         await SelectAsync(caller, "team-a");
         claims.Allowed.Clear();
+        // The selection itself read the tenant's entry rules.
+        int selected = tenants.Reads;
+        Assert.Equal(selecting + 1, selected);
 
         // The product withdrew the membership: the issuer clears the context
         // and the tenant store is never read for it.
@@ -642,7 +673,7 @@ public sealed partial class SessionHttpTests
         Assert.False(
             Part(Context(caller, grant), 1).TryGetProperty("ctx", out _)
         );
-        Assert.Equal(0, tenants.Reads);
+        Assert.Equal(selected, tenants.Reads);
         Assert.Empty(await ZoneRowsAsync(host));
     }
 
@@ -1744,6 +1775,9 @@ public sealed partial class SessionHttpTests
     {
         public List<AccessEvaluation> Evaluations { get; } = [];
 
+        // The time each row was written at.
+        public List<DateTimeOffset> WrittenAt { get; } = [];
+
         // Every write of an evaluated row fails.
         public bool Fail { get; set; }
 
@@ -1764,6 +1798,7 @@ public sealed partial class SessionHttpTests
                 );
             }
             Evaluations.Add(evaluation);
+            WrittenAt.Add(now);
             return Task.CompletedTask;
         }
 

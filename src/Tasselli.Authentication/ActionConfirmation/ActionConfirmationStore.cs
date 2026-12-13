@@ -228,6 +228,9 @@ public sealed record ActionChallenge
     /// <summary>The selected context of the session; null for none.</summary>
     public string? ContextId { get; init; }
 
+    /// <summary>The tenant the action's Resolve admitted when the challenge was issued; null for none.</summary>
+    public string? TenantId { get; init; }
+
     /// <summary>The action name.</summary>
     public required string Action { get; init; }
 

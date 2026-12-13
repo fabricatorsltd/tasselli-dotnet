@@ -799,6 +799,9 @@ public sealed partial class SessionHttpTests
         /// <summary>Runs the fixture primary login through AuthenticationActorScope.RunAsAsync.</summary>
         public bool PrimaryThroughSeam { get; set; }
 
+        /// <summary>Lets an AsyncLocal of the test, such as AccessMetrics, reach the request pipeline.</summary>
+        public bool PreserveContext { get; set; }
+
         public async Task StartAsync(
             Action<SessionHttpOptions>? configure = null,
             Action<IServiceCollection>? services = null,
@@ -807,7 +810,9 @@ public sealed partial class SessionHttpTests
         {
             await State.InitializeAsync();
             WebApplicationBuilder builder = WebApplication.CreateBuilder();
-            builder.WebHost.UseTestServer();
+            builder.WebHost.UseTestServer(server =>
+                server.PreserveExecutionContext = PreserveContext
+            );
             builder.Services.AddSingleton<TimeProvider>(State.Base.Clock);
             builder.Services.AddSingleton<IStrongAuthenticationStore>(
                 State.Base.Store

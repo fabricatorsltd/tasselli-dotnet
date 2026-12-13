@@ -797,6 +797,19 @@ internal sealed partial class ActionConfirmationFilter(
         SessionState session = run.Feature.Identity.Session;
         SessionAuthentication login = session.Authentication;
         ActionState state = resolved.State!;
+        // The StepUp point, before any factor is looked up or row written: a
+        // Deny or an unreadable policy creates nothing and spends no window,
+        // and a factor or an age the rule asks joins the challenge's
+        // assurance. The ticket check never comes through here.
+        (ActionRun raised, IResult? refused) = await ApplyAccessAsync(
+            run,
+            state
+        );
+        if (refused is not null)
+        {
+            return refused;
+        }
+        run = raised;
         ImmutableArray<string> methods = [];
         if (run.Requirement is { } requirement)
         {
@@ -900,6 +913,114 @@ internal sealed partial class ActionConfirmationFilter(
                 issued.ExpiresAt!.Value
             ),
             StatusCodes.Status403Forbidden
+        );
+    }
+
+    // The access decision of the challenge's StepUp point folded into the
+    // run's requirement; the refusal when it is a Deny, the policy cannot be
+    // read or the row of a factor outcome cannot be written. Written through the host's denial writer with explicit
+    // statuses, as the assurance wrapper writes them.
+    private static async Task<(
+        ActionRun Run,
+        IResult? Refusal
+    )> ApplyAccessAsync(ActionRun run, ActionState state)
+    {
+        HttpContext http = run.Http;
+        StepUpAccess.Evaluated? evaluated;
+        try
+        {
+            evaluated = await ActionConfirmationAccess.EvaluateAsync(
+                http,
+                run.Feature,
+                state.TenantId,
+                false
+            );
+        }
+        catch (StrongAuthenticationException error)
+            when (error.Code == "Authentication.AccessDenied")
+        {
+            return (
+                run,
+                Deny(
+                    run.Options,
+                    Error.Forbidden(
+                        "Authentication.AccessDenied",
+                        "The request is not allowed."
+                    ),
+                    StatusCodes.Status403Forbidden
+                )
+            );
+        }
+        catch (StrongAuthenticationException error)
+            when (error.Code == AccessPolicyUnavailableError.DefaultCode)
+        {
+            return (
+                run,
+                Deny(
+                    run.Options,
+                    new AccessPolicyUnavailableError(),
+                    StatusCodes.Status503ServiceUnavailable
+                )
+            );
+        }
+        if (evaluated is null)
+        {
+            return (run, null);
+        }
+        (AssuranceRequirement? requirement, bool allowElevation) =
+            ActionConfirmationAccess.Fold(
+                run.Requirement,
+                run.AllowElevation,
+                evaluated.Decision
+            );
+        if (requirement is null || requirement == run.Requirement)
+        {
+            return (run, null);
+        }
+        AuthenticationPolicy? host = run.Host;
+        if (host is null)
+        {
+            // The action asked for nothing, so the host policy was not read;
+            // the raised requirement is held to it as any other is.
+            try
+            {
+                host = await http
+                    .RequestServices.GetRequiredService<IStrongAuthenticationAuthority>()
+                    .AuthorizeAsync(
+                        TasselliAssurance.SessionActor(run.Feature, http),
+                        run.Feature.Identity.Session.Authentication.Subject,
+                        AuthenticationOperation.StepUp,
+                        http.RequestAborted
+                    );
+            }
+            catch (StrongAuthenticationException error)
+                when (error.Code == "Authentication.AccessDenied")
+            {
+                return (
+                    run,
+                    Deny(
+                        run.Options,
+                        Error.Forbidden(
+                            "Authentication.AccessDenied",
+                            "The request is not allowed."
+                        ),
+                        StatusCodes.Status403Forbidden
+                    )
+                );
+            }
+            (requirement, allowElevation) = AssuranceFold.Effective(
+                [(requirement, allowElevation)],
+                host
+            );
+        }
+        return (
+            run with
+            {
+                Requirement = requirement,
+                AllowElevation = allowElevation,
+                Host = host,
+            },
+            null
         );
     }
 

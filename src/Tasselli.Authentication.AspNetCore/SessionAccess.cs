@@ -183,24 +183,35 @@ internal sealed partial class SessionAccess
         {
             return RefreshAccessOutcome.Continue;
         }
+        string? chosenTenant = ReferenceEquals(chosen, tenant)
+            ? session.ContextId
+            : null;
         AccessEvaluatedThrottle? throttle =
             _http.RequestServices.GetService<AccessEvaluatedThrottle>();
-        if (throttle is not null && !throttle.TryTake(session.Id))
-        {
-            return RefreshAccessOutcome.Continue;
-        }
         if (
-            await AuditAsync(
+            throttle is not null
+            && !throttle.TryTake(
                 AccessPoint.Refresh,
-                session,
-                chosen,
-                ReferenceEquals(chosen, tenant) ? session.ContextId : null
+                session.Id,
+                chosenTenant,
+                chosen.Outcome
             )
         )
         {
             return RefreshAccessOutcome.Continue;
         }
-        throttle?.Release(session.Id);
+        if (
+            await AuditAsync(AccessPoint.Refresh, session, chosen, chosenTenant)
+        )
+        {
+            return RefreshAccessOutcome.Continue;
+        }
+        throttle?.Release(
+            AccessPoint.Refresh,
+            session.Id,
+            chosenTenant,
+            chosen.Outcome
+        );
         return RefreshAccessOutcome.Unavailable;
     }
 
@@ -279,33 +290,9 @@ internal sealed partial class SessionAccess
             return Evaluation.Failed();
         }
         IServiceProvider services = _http.RequestServices;
-        AuthenticationSubject subject = session.Authentication.Subject;
-        AccessRequest request = new(
-            point,
-            subject,
-            _gate.Address,
-            LoginMethods.None,
-            roles
-        )
-        {
-            Actor = actor,
-            ActorRoles = actorRoles,
-        };
-        IAccessPolicyEvaluator evaluator =
-            services.GetRequiredService<IAccessPolicyEvaluator>();
-        if (evaluator is not AccessPolicyEvaluator split)
-        {
-            // A host's own evaluator folds what it knows into one decision,
-            // which stands for the host's; it is given no tenant, so no
-            // tenant source is read for it.
-            return new(
-                await evaluator.EvaluateAsync(request, cancellationToken),
-                null
-            );
-        }
         // The tenant first, so a store or source outage never shows before
         // the membership of the context is known.
-        TenantFacts tenant = await TenantAsync(
+        AccessTenant tenant = await AccessSessionRequest.ContextTenantAsync(
             services,
             session,
             actor,
@@ -315,103 +302,21 @@ internal sealed partial class SessionAccess
         {
             return Evaluation.Failed();
         }
-        if (tenant.Refused)
-        {
-            // The product knows no such tenant for a subject it let select
-            // it: the tenant's decision is a Deny, and the host's still holds.
-            return new(
-                await evaluator.EvaluateAsync(request, cancellationToken),
-                new AccessDecision(
-                    AccessOutcome.Deny,
-                    null,
-                    null,
-                    AccessReason.None,
-                    null
-                )
-            );
-        }
-        if (tenant.Id is null)
-        {
-            return new(
-                await evaluator.EvaluateAsync(request, cancellationToken),
-                null
-            );
-        }
         (AccessDecision host, AccessDecision? tenantDecision) =
-            await split.EvaluateSplitAsync(
-                request with
-                {
-                    TenantId = tenant.Id,
-                    TenantRoles = tenant.Roles,
-                },
+            await AccessSessionRequest.DecideAsync(
+                services,
+                AccessSessionRequest.Build(
+                    point,
+                    session,
+                    _gate.Address,
+                    roles,
+                    actor,
+                    actorRoles
+                ),
+                tenant,
                 cancellationToken
             );
         return new(host, tenantDecision);
-    }
-
-    // The selected context as a tenant: only where tenant policy is on, a
-    // context is selected, the claims source lets this subject select it
-    // (the actor named in an impersonation session), and the product knows
-    // the subject's roles in it. A context the source refuses is cleared
-    // after the rotation by the assertion issuer, so it has no tenant here.
-    private static async Task<TenantFacts> TenantAsync(
-        IServiceProvider services,
-        SessionState session,
-        AuthenticationSubject? actor,
-        CancellationToken cancellationToken
-    )
-    {
-        if (
-            session.ContextId is not { } contextId
-            || !services
-                .GetRequiredService<IOptions<TasselliAccessOptions>>()
-                .Value.AllowTenantZones
-            || services.GetService<ISessionClaimsSource>() is not { } claims
-        )
-        {
-            return default;
-        }
-        try
-        {
-            if (
-                !await claims.CanSelectContextAsync(
-                    session.Authentication.Subject,
-                    session.ApplicationId,
-                    contextId,
-                    actor,
-                    cancellationToken
-                )
-            )
-            {
-                return default;
-            }
-            if (
-                services.GetService<AuthenticationPolicyEvaluator>()
-                is not { } principals
-            )
-            {
-                return new(contextId, [], false, false);
-            }
-            AuthenticationTenantFacts? facts = await principals.TenantAsync(
-                session.Authentication.Subject,
-                contextId,
-                cancellationToken
-            );
-            return facts is null
-                ? new(null, [], true, false)
-                : new(contextId, facts.Roles, false, false);
-        }
-        catch (OperationCanceledException)
-            when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-#pragma warning disable CA1031 // A source that cannot answer refuses the request; it never lets it through.
-        catch (Exception)
-#pragma warning restore CA1031
-        {
-            return new(null, [], false, true);
-        }
     }
 
     // Counts a decision with a subject and hands it to the detection state,
@@ -510,15 +415,6 @@ internal sealed partial class SessionAccess
         Exception error
     );
 
-    // Id is null when no tenant applies; Refused when the product knows no
-    // facts for a context it admitted; Unavailable when a source failed.
-    private readonly record struct TenantFacts(
-        string? Id,
-        ImmutableArray<string> Roles,
-        bool Refused,
-        bool Unavailable
-    );
-
     private sealed record Evaluation(
         AccessDecision Host,
         AccessDecision? Tenant
@@ -539,4 +435,187 @@ internal sealed partial class SessionAccess
                 null
             );
     }
+}
+
+// What every access point of a session request gives the evaluator, shared by
+// refresh, /elevate, the step-up checks and the tenant entry points, so a
+// host's own IAccessPolicyEvaluator sees the same inputs at each of them: the
+// subject with its roles, the address and, in an impersonation session, the
+// staff actor with its own roles. Only the built-in evaluator is given a
+// tenant: a host's own evaluator folds what it knows into one decision, which
+// stands for the host's, so no tenant policy or tenant source is read for it
+// beyond the membership an explicit tenant needs.
+internal static class AccessSessionRequest
+{
+    internal static AccessRequest Build(
+        AccessPoint point,
+        SessionState session,
+        System.Net.IPAddress? address,
+        ImmutableArray<string> roles,
+        AuthenticationSubject? actor,
+        ImmutableArray<string> actorRoles
+    ) =>
+        Build(
+            point,
+            session.Authentication.Subject,
+            address,
+            roles,
+            actor,
+            actorRoles
+        );
+
+    // The subject a session request acts on, when it is not the session's
+    // own: the target of an impersonation start.
+    internal static AccessRequest Build(
+        AccessPoint point,
+        AuthenticationSubject subject,
+        System.Net.IPAddress? address,
+        ImmutableArray<string> roles,
+        AuthenticationSubject? actor,
+        ImmutableArray<string> actorRoles
+    ) =>
+        new(point, subject, address, LoginMethods.None, roles)
+        {
+            Actor = actor,
+            ActorRoles = actorRoles,
+        };
+
+    // Whether tenants are evaluated at all: only by the built-in evaluator.
+    internal static bool EvaluatesTenants(IServiceProvider services) =>
+        services.GetRequiredService<IAccessPolicyEvaluator>()
+        is AccessPolicyEvaluator;
+
+    /// <summary>
+    /// The selected context as a tenant: only with the built-in evaluator and
+    /// AllowTenantZones, where a context is selected, the claims source lets
+    /// this subject select it (the actor named in an impersonation session),
+    /// and the product knows the subject's roles in it; Refused when the
+    /// product knows no facts for a context it admitted, Unavailable when a
+    /// source failed.
+    /// </summary>
+    internal static async Task<AccessTenant> ContextTenantAsync(
+        IServiceProvider services,
+        SessionState session,
+        AuthenticationSubject? actor,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            session.ContextId is not { } contextId
+            || !EvaluatesTenants(services)
+            || !services
+                .GetRequiredService<IOptions<TasselliAccessOptions>>()
+                .Value.AllowTenantZones
+            || services.GetService<ISessionClaimsSource>() is not { } claims
+        )
+        {
+            return default;
+        }
+        try
+        {
+            if (
+                !await claims.CanSelectContextAsync(
+                    session.Authentication.Subject,
+                    session.ApplicationId,
+                    contextId,
+                    actor,
+                    cancellationToken
+                )
+            )
+            {
+                return default;
+            }
+            return await FactsAsync(
+                services,
+                session.Authentication.Subject,
+                contextId,
+                cancellationToken
+            );
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+#pragma warning disable CA1031 // A source that cannot answer refuses the request; it never lets it through.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            return AccessTenant.Failed;
+        }
+    }
+
+    /// <summary>The tenant of a context the subject may enter, with its roles; Refused when the product knows no facts for it. Without AddTasselliIdentity the tenant has no roles.</summary>
+    internal static async Task<AccessTenant> FactsAsync(
+        IServiceProvider services,
+        AuthenticationSubject subject,
+        string tenantId,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            services.GetService<AuthenticationPolicyEvaluator>()
+            is not { } principals
+        )
+        {
+            return new(tenantId, [], false, false);
+        }
+        AuthenticationTenantFacts? facts = await principals.TenantAsync(
+            subject,
+            tenantId,
+            cancellationToken
+        );
+        return facts is null
+            ? new(null, [], true, false)
+            : new(tenantId, facts.Roles, false, false);
+    }
+
+    /// <summary>The host decision and the tenant's, null when no tenant applies. A Refused tenant is a tenant Deny, and the host's decision still holds. A host's own evaluator is asked once, without a tenant.</summary>
+    internal static async Task<(
+        AccessDecision Host,
+        AccessDecision? Tenant
+    )> DecideAsync(
+        IServiceProvider services,
+        AccessRequest request,
+        AccessTenant tenant,
+        CancellationToken cancellationToken
+    )
+    {
+        IAccessPolicyEvaluator evaluator =
+            services.GetRequiredService<IAccessPolicyEvaluator>();
+        if (evaluator is not AccessPolicyEvaluator split || tenant.Id is null)
+        {
+            return (
+                await evaluator.EvaluateAsync(request, cancellationToken),
+                tenant.Refused
+                    ? new AccessDecision(
+                        AccessOutcome.Deny,
+                        null,
+                        null,
+                        AccessReason.None,
+                        null
+                    )
+                    : null
+            );
+        }
+        return await split.EvaluateSplitAsync(
+            request with
+            {
+                TenantId = tenant.Id,
+                TenantRoles = tenant.Roles,
+            },
+            cancellationToken
+        );
+    }
+}
+
+/// <summary>The tenant of an access point: Id null when no tenant applies; Refused when the product knows no facts for a context it admitted; Unavailable when a source failed.</summary>
+internal readonly record struct AccessTenant(
+    string? Id,
+    ImmutableArray<string> Roles,
+    bool Refused,
+    bool Unavailable
+)
+{
+    internal static AccessTenant Failed => new(null, [], false, true);
 }

@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -95,6 +97,37 @@ public sealed partial class SessionHttpTests
 
         Assert.Contains(
             "names SubjectRoles",
+            error.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task ATenantDelegateWithAccessAndWithoutTheIdentityServicesFailsToBuild()
+    {
+        await using var host = new HttpFixture();
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            {
+                await host.StartAsync(
+                    services: services => SessionAccess(services),
+                    map: app =>
+                        app.MapGet("/tenant-assurance", () => "ok")
+                            .RequireTasselliAssurance(
+                                AuthenticationAssurance.MultiFactor,
+                                TimeSpan.FromMinutes(5),
+                                false,
+                                http => http.Request.Query["tenantId"]
+                            )
+                );
+                _ = ((IEndpointRouteBuilder)host.App)
+                    .DataSources.SelectMany(source => source.Endpoints)
+                    .ToList();
+            });
+
+        Assert.Contains(
+            "needs AddTasselliIdentity",
             error.Message,
             StringComparison.Ordinal
         );

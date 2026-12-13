@@ -190,7 +190,7 @@ public static partial class IdentityEndpoints
                         Ok(
                             await StateAccess.WithAccessAsync(
                                 http,
-                                Feature(http).Identity,
+                                Feature(http),
                                 tenantId,
                                 WithFeatures(
                                     http,
@@ -220,6 +220,12 @@ public static partial class IdentityEndpoints
                         HandleAsync(http, async () =>
                         {
                             RefuseImpersonation(http, Feature(http));
+                            // The StepUp point, before the password is read
+                            // or an attempt is spent.
+                            await StepUpAccess.RequireMintAsync(
+                                http,
+                                Feature(http)
+                            );
                             PasswordInput input =
                                 await SessionEndpoints.ReadAsync<PasswordInput>(
                                     http
@@ -429,6 +435,7 @@ public static partial class IdentityEndpoints
                     {
                         SessionHttpIdentityFeature feature = Feature(http);
                         RefuseImpersonation(http, feature);
+                        await StepUpAccess.RequireMintAsync(http, feature);
                         NativeReauthenticationInput input =
                             await SessionEndpoints.ReadAsync<NativeReauthenticationInput>(
                                 http,
@@ -472,6 +479,7 @@ public static partial class IdentityEndpoints
                         {
                             SessionHttpIdentityFeature feature = Feature(http);
                             RefuseImpersonation(http, feature);
+                            await StepUpAccess.RequireMintAsync(http, feature);
                             await SessionEndpoints.ReadAsync<EmptyInput>(http);
                             AuthenticationTicket proof =
                                 await TasselliOidcReauthentication.RedeemAsync(
@@ -779,8 +787,9 @@ public static partial class IdentityEndpoints
             .MapPost(
                 "/step-up/totp/complete",
                 Session(
-                    async (http, service, _) =>
+                    async (http, service, feature) =>
                     {
+                        await StepUpAccess.RequireMintAsync(http, feature);
                         CodeInput input =
                             await SessionEndpoints.ReadAsync<CodeInput>(http);
                         return Ok(
@@ -826,8 +835,9 @@ public static partial class IdentityEndpoints
             .MapPost(
                 "/step-up/passkey/complete",
                 Session(
-                    async (http, service, _) =>
+                    async (http, service, feature) =>
                     {
+                        await StepUpAccess.RequireMintAsync(http, feature);
                         PasskeyInput input =
                             await SessionEndpoints.ReadAsync<PasskeyInput>(
                                 http,

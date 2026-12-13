@@ -1,4 +1,3 @@
-using System.Net;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -16,7 +15,7 @@ internal static class StateAccess
 {
     internal static async Task<AuthenticationStateV2> WithAccessAsync(
         HttpContext http,
-        SessionIdentity identity,
+        SessionHttpIdentityFeature feature,
         string? tenantId,
         AuthenticationStateV2 state
     )
@@ -30,14 +29,13 @@ internal static class StateAccess
         {
             return state with { Access = new(null, null) };
         }
-        IPAddress? address = gate.Address;
         NetworkZone? zone = http
             .RequestServices.GetRequiredService<AccessGateState>()
-            .Snapshot.HostIndex.Inside(address)
+            .Snapshot.HostIndex.Inside(gate.Address)
             ?.Zone;
         string? reason = string.IsNullOrEmpty(tenantId)
             ? null
-            : await ReasonAsync(http, identity, tenantId, address);
+            : await ReasonAsync(http, feature, gate, tenantId);
         return state with
         {
             Access = new(
@@ -47,69 +45,42 @@ internal static class StateAccess
         };
     }
 
-    // The tenant entry decision for this session. Only a refusal has a
+    // The tenant entry decision for this session, asked as the tenant entry
+    // points ask it (StepUpAccess.JudgeAsync), so a host's own principal
+    // source or evaluator sees the same inputs here. Only a refusal has a
     // reason: a Deny, or a factor the session does not have. The caller read
     // the tenant facts first, so membership is already proven.
     private static async Task<string?> ReasonAsync(
         HttpContext http,
-        SessionIdentity identity,
-        string tenantId,
-        IPAddress? address
+        SessionHttpIdentityFeature feature,
+        AccessGateFeature gate,
+        string tenantId
     )
     {
         CancellationToken cancel = http.RequestAborted;
-        IAccessPolicyEvaluator? evaluator =
-            http.RequestServices.GetService<IAccessPolicyEvaluator>();
-        AuthenticationPolicyEvaluator principals =
-            http.RequestServices.GetRequiredService<AuthenticationPolicyEvaluator>();
-        SessionState session = identity.Session;
-        AuthenticationSubject subject = session.Authentication.Subject;
+        SessionState session = feature.Identity.Session;
         try
         {
-            AuthenticationPrincipalFacts? facts =
-                await principals.PrincipalAsync(subject, cancel);
-            AuthenticationTenantFacts? tenant = await principals.TenantAsync(
-                subject,
-                tenantId,
-                cancel
-            );
-            AuthenticationPrincipalFacts? actor = session.Actor is { } staff
-                ? await principals.PrincipalAsync(staff.Subject, cancel)
-                : null;
-            if (
-                evaluator is null
-                || facts is null
-                || tenant is null
-                || session.Actor is not null && actor is null
-            )
+            AuthenticationTenantFacts? tenant = await http
+                .RequestServices.GetRequiredService<AuthenticationPolicyEvaluator>()
+                .TenantAsync(session.Authentication.Subject, tenantId, cancel);
+            if (tenant is null)
             {
                 return null;
             }
-            AccessDecision decision = await evaluator.EvaluateAsync(
-                new AccessRequest(
-                    AccessPoint.TenantEntry,
-                    subject,
-                    address,
-                    LoginMethods.None,
-                    facts.Roles
-                )
-                {
-                    TenantId = tenantId,
-                    TenantRoles = tenant.Roles,
-                    Actor = session.Actor?.Subject,
-                    ActorRoles = actor?.Roles ?? [],
-                },
+            AccessDecision decision = await StepUpAccess.JudgeAsync(
+                http,
+                feature,
+                gate,
+                AccessPoint.TenantEntry,
+                tenantId,
+                tenant,
                 cancel
             );
-            bool refused =
-                decision.Outcome == AccessOutcome.Deny
-                || decision.Outcome
-                    is AccessOutcome.RequireMultiFactor
-                        or AccessOutcome.RequireFreshStepUp
-                    && !AuthenticationRules.Meets(
-                        session.Authentication.Assurance,
-                        AuthenticationAssurance.MultiFactor
-                    );
+            bool refused = StepUpAccess.EntryRefused(
+                decision,
+                session.Authentication.Assurance
+            );
             return decision.Unavailable || !refused
                 ? null
                 : decision.Reason switch

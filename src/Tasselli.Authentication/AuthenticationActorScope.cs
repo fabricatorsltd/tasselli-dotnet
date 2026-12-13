@@ -25,6 +25,12 @@ public sealed class AuthenticationActorScope
     // Set once an enrollment challenge recorded StepUp for its completion.
     internal bool StepUpRecorded { get; set; }
 
+    // The level and age a StepUp access rule raised for this request (RFC
+    // 0002): every assurance check of a StrongAuthenticationService built
+    // with this scope is held to it as well, a factor management check only
+    // when the subject has a factor to give.
+    internal AssuranceRequirement? Floor { get; private set; }
+
     /// <summary>
     /// Trusted host seam; nests and restores the previous actor when body
     /// ends. Build the actor only from server-verified state, never from
@@ -57,6 +63,12 @@ public sealed class AuthenticationActorScope
             await body();
             return true;
         });
+    }
+
+    internal void RaiseFloor(AssuranceRequirement floor)
+    {
+        ArgumentNullException.ThrowIfNull(floor);
+        Floor = AssuranceFold.Fold([(Floor, true), (floor, true)]).Requirement;
     }
 
     internal void SetStepUp(

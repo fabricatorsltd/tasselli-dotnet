@@ -32,6 +32,12 @@ public static partial class IdentityEndpoints
 
     private static readonly TimeSpan ZoneSourceBudget = TimeSpan.FromSeconds(1);
 
+    // The tenant id the wrapper's tenant admin check admitted on this request.
+    private static readonly object TenantAdminKey = new();
+
+    // What the wrapper's host admin check answered on a host route.
+    private static readonly object HostAdminKey = new();
+
     /// <summary>Maps the access administration routes under prefix: tenant zones, rules and country lists, host source blocks and the zone test, behind a MultiFactor authentication no older than 5 minutes.</summary>
     /// <remarks>
     /// Impersonated sessions are refused with 409 Impersonation.ActorRefused
@@ -41,12 +47,19 @@ public static partial class IdentityEndpoints
     /// /access/countries, GET /access/rules, GET, PUT and DELETE
     /// /access/rules/{id}, each with ?tenantId=) call AuthorizeTenantAdmin
     /// before they read or write anything; a refusal and an unknown tenant
-    /// are the same 403 Authentication.AccessDenied, and a missing, empty or
-    /// repeated tenantId is 400 Authentication.InvalidInput. The zone routes
+    /// are the same 403 Authentication.AccessDenied, and a missing, empty,
+    /// repeated or malformed tenantId is 400 Authentication.InvalidInput,
+    /// before any policy is read. Once AuthorizeTenantAdmin admits the
+    /// caller, they also call AuthorizeHostAdmin: a host administrator is
+    /// held to the host's access rules alone there, so a tenant rule cannot
+    /// lock the host out of the routes that remove it, and any other caller
+    /// to the tenant's TenantEntry and StepUp rules as well. The zone routes
     /// are not mapped when an IAccessZoneSource supplies the tenant zones.
     /// The block routes (GET /access/blocks, PUT and DELETE
     /// /access/blocks/{id}) and the host form of POST /access/zones/test
-    /// (no tenantId) call AuthorizeHostAdmin. POST /access/zones/test
+    /// (no tenantId) call AuthorizeHostAdmin, and a caller it admits is held
+    /// to the host's access rules alone there too, whichever context the
+    /// session has selected. POST /access/zones/test
     /// reports which zones and rules match an address, never the address
     /// itself, from the policy as stored at the time of the request, and
     /// allows TasselliAccessOptions.ZoneTestLimit per signed-in subject,
@@ -124,7 +137,7 @@ public static partial class IdentityEndpoints
         MapAccessBlocks(group);
         if (known.IsService(typeof(IAuthenticationAttemptLimiter)))
         {
-            AccessAdmin(
+            AccessTenantAdmin(
                 group.MapPost(
                     "/access/zones/test",
                     (Func<HttpContext, Task<IResult>>)(
@@ -139,7 +152,10 @@ public static partial class IdentityEndpoints
 
     // The conventions every access route shares. AllowImpersonation lets
     // the wrapper reach the handler, which refuses with the access action;
-    // without it the wrapper would answer with the step-up action.
+    // without it the wrapper would answer with the step-up action. A host
+    // route names no tenant: a host administrator is held to the host rules
+    // alone there, and any other caller, whom the handler refuses, to the
+    // selected context as well.
     private static RouteHandlerBuilder AccessAdmin(
         RouteHandlerBuilder builder
     ) =>
@@ -147,14 +163,86 @@ public static partial class IdentityEndpoints
             .RequireAuthorization(SessionScheme)
             .RequireTasselliAssurance(
                 AuthenticationAssurance.MultiFactor,
-                AccessAdminFreshness
+                AccessAdminFreshness,
+                false,
+                new TasselliAssuranceTenant(_ => null, null, HostAdminAsync)
             )
             .AllowImpersonation()
             .RefuseImpersonation(ImpersonationActions.AccessAdministration);
 
+    // The same, for the routes that name a tenant (?tenantId=): the wrapper
+    // evaluates that tenant's entry and StepUp rules, whichever context the
+    // session has selected, after the host's own tenant admin check and
+    // before any tenant policy is read. A repeated or empty tenantId is
+    // refused first, as in the handlers, and a route without one (the host
+    // form of the zone test) is a host route. A caller who is also a host
+    // administrator is held to the host rules alone, so a tenant rule can
+    // never lock the host out of the routes that remove it.
+    private static RouteHandlerBuilder AccessTenantAdmin(
+        RouteHandlerBuilder builder
+    ) =>
+        builder
+            .RequireAuthorization(SessionScheme)
+            .RequireTasselliAssurance(
+                AuthenticationAssurance.MultiFactor,
+                AccessAdminFreshness,
+                false,
+                new TasselliAssuranceTenant(
+                    TenantQuery,
+                    TenantAdminAsync,
+                    HostAdminAsync
+                )
+            )
+            .AllowImpersonation()
+            .RefuseImpersonation(ImpersonationActions.AccessAdministration);
+
+    // The tenant admin check of the wrapper, then the shape of the id, both
+    // before any policy or store is read. The handler reuses the answer for
+    // the same id instead of asking the predicate again.
+    private static async ValueTask<TenantAdmission> TenantAdminAsync(
+        HttpContext http,
+        string tenantId,
+        CancellationToken cancellationToken
+    )
+    {
+        TasselliAccessOptions options = AccessOptions(http);
+        if (
+            options
+                is not {
+                    AllowTenantZones: true,
+                    AuthorizeTenantAdmin: { } authorize
+                }
+            || !await authorize(http, tenantId, cancellationToken)
+        )
+        {
+            return TenantAdmission.Refused;
+        }
+        ValidTenantId(tenantId);
+        http.Items[TenantAdminKey] = tenantId;
+        return
+            options.AuthorizeHostAdmin is { } host
+            && await host(http, cancellationToken)
+            ? TenantAdmission.HostOnly
+            : TenantAdmission.Member;
+    }
+
+    // Whether AuthorizeHostAdmin admits the caller of a host route. The
+    // handler reuses the answer instead of asking the predicate again.
+    private static async ValueTask<bool> HostAdminAsync(
+        HttpContext http,
+        CancellationToken cancellationToken
+    )
+    {
+        bool admitted =
+            AccessOptions(http).AuthorizeHostAdmin is { } host
+            && await host(http, cancellationToken);
+        http.Items[HostAdminKey] = admitted;
+        return admitted;
+    }
+
     private static void MapAccessZones(RouteGroupBuilder group)
     {
-        AccessAdmin(
+        AccessTenantAdmin(
             group.MapGet(
                 "/access/zones",
                 (Func<HttpContext, Task<IResult>>)(
@@ -175,7 +263,7 @@ public static partial class IdentityEndpoints
                 )
             )
         );
-        AccessAdmin(
+        AccessTenantAdmin(
             group.MapPut("/access/zones/{id}", (HttpContext http, string id) =>
                 HandleAccessAsync(http, async () =>
                 {
@@ -201,7 +289,7 @@ public static partial class IdentityEndpoints
                 })
             )
         );
-        AccessAdmin(
+        AccessTenantAdmin(
             group.MapDelete(
                 "/access/zones/{id}",
                 (HttpContext http, string id) =>
@@ -226,7 +314,7 @@ public static partial class IdentityEndpoints
 
     private static void MapAccessRules(RouteGroupBuilder group)
     {
-        AccessAdmin(
+        AccessTenantAdmin(
             group.MapGet(
                 "/access/rules",
                 (Func<HttpContext, Task<IResult>>)(
@@ -247,7 +335,7 @@ public static partial class IdentityEndpoints
                 )
             )
         );
-        AccessAdmin(
+        AccessTenantAdmin(
             group.MapGet("/access/rules/{id}", (HttpContext http, string id) =>
                 HandleAccessAsync(http, async () =>
                 {
@@ -264,7 +352,7 @@ public static partial class IdentityEndpoints
                 })
             )
         );
-        AccessAdmin(
+        AccessTenantAdmin(
             group.MapPut("/access/rules/{id}", (HttpContext http, string id) =>
                 HandleAccessAsync(http, async () =>
                 {
@@ -290,7 +378,7 @@ public static partial class IdentityEndpoints
                 })
             )
         );
-        AccessAdmin(
+        AccessTenantAdmin(
             group.MapDelete(
                 "/access/rules/{id}",
                 (HttpContext http, string id) =>
@@ -315,7 +403,7 @@ public static partial class IdentityEndpoints
 
     private static void MapAccessCountries(RouteGroupBuilder group)
     {
-        AccessAdmin(
+        AccessTenantAdmin(
             group.MapGet(
                 "/access/countries",
                 (Func<HttpContext, Task<IResult>>)(
@@ -336,7 +424,7 @@ public static partial class IdentityEndpoints
                 )
             )
         );
-        AccessAdmin(
+        AccessTenantAdmin(
             group.MapPut(
                 "/access/countries",
                 (Func<HttpContext, Task<IResult>>)(
@@ -520,7 +608,9 @@ public static partial class IdentityEndpoints
     }
 
     // A refused caller and an unknown tenant answer alike; the predicate
-    // sees the id as sent and the shape check follows it.
+    // sees the id as sent and the shape check follows it. The wrapper of
+    // these routes asked the predicate already: its yes for the same id
+    // stands, and only its absence asks again.
     private static async Task<string> AuthorizeTenantAsync(HttpContext http)
     {
         string tenantId = TenantQuery(http)
@@ -531,13 +621,23 @@ public static partial class IdentityEndpoints
         if (
             !options.AllowTenantZones
             || options.AuthorizeTenantAdmin is not { } authorize
-            || !await authorize(http, tenantId, http.RequestAborted)
+            || !(
+                http.Items[TenantAdminKey] is string admitted
+                    && admitted == tenantId
+                || await authorize(http, tenantId, http.RequestAborted)
+            )
         )
         {
             throw new StrongAuthenticationException(
                 "Authentication.AccessDenied"
             );
         }
+        ValidTenantId(tenantId);
+        return tenantId;
+    }
+
+    private static void ValidTenantId(string tenantId)
+    {
         try
         {
             AccessPolicyValidator.ValidateTenantId(tenantId);
@@ -548,15 +648,15 @@ public static partial class IdentityEndpoints
                 "Authentication.InvalidInput"
             );
         }
-        return tenantId;
     }
 
     private static async Task AuthorizeHostAsync(HttpContext http)
     {
-        if (
-            AccessOptions(http).AuthorizeHostAdmin is not { } authorize
-            || !await authorize(http, http.RequestAborted)
-        )
+        bool admitted = http.Items[HostAdminKey] is bool answered
+            ? answered
+            : AccessOptions(http).AuthorizeHostAdmin is { } authorize
+                && await authorize(http, http.RequestAborted);
+        if (!admitted)
         {
             throw new StrongAuthenticationException(
                 "Authentication.AccessDenied"

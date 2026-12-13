@@ -311,6 +311,7 @@ public sealed class EfActionConfirmationStore<TContext>
         )
         {
             ContextId = Optional(row.ContextId),
+            TenantId = Optional(row.TenantId),
             Action = row.Action,
             RequestDigest = row.RequestDigest,
             StateDigest = row.StateDigest,

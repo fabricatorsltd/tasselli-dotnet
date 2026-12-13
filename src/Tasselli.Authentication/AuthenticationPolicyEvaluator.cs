@@ -273,6 +273,23 @@ public sealed class AuthenticationPolicyEvaluator
         SessionIdentity session,
         string tenantId,
         CancellationToken cancellationToken = default
+    ) => await RequireTenantFactsAsync(session, tenantId, cancellationToken);
+
+    /// <summary>
+    /// The MFA policy for subject, from the IIdentityPolicyProvider (or the
+    /// options without one), validated and cached for the scope. The context
+    /// carries the subject's product roles and enrolled factors.
+    /// </summary>
+    public Task<MfaPolicy> MfaPolicyAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken = default
+    ) => MfaPolicyAsync(subject, null, cancellationToken);
+
+    /// <summary>RequireTenantMfaAsync, returning the tenant facts it read so the access check of the same request reads them once.</summary>
+    internal async Task<AuthenticationTenantFacts> RequireTenantFactsAsync(
+        SessionIdentity session,
+        string tenantId,
+        CancellationToken cancellationToken
     )
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -312,17 +329,8 @@ public sealed class AuthenticationPolicyEvaluator
                 "Authentication.MfaLoginRequired"
             );
         }
+        return tenant;
     }
-
-    /// <summary>
-    /// The MFA policy for subject, from the IIdentityPolicyProvider (or the
-    /// options without one), validated and cached for the scope. The context
-    /// carries the subject's product roles and enrolled factors.
-    /// </summary>
-    public Task<MfaPolicy> MfaPolicyAsync(
-        AuthenticationSubject subject,
-        CancellationToken cancellationToken = default
-    ) => MfaPolicyAsync(subject, null, cancellationToken);
 
     /// <summary>One validated tenant from the product; null when the tenant id, the subject or the facts are not admissible.</summary>
     internal async Task<AuthenticationTenantFacts?> TenantAsync(

@@ -13,6 +13,7 @@ using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.Access;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Authentication.OpenIdConnect;
@@ -28,6 +29,8 @@ public sealed class OidcTasselliReauthenticationTests
     private const string Identity = "/auth/identity";
     private const string StepUpHeader = "X-Tasselli-Step-Up";
     private const string HandoffCookie = "__Host-tasselli-reauthentication";
+    private const string OfficeAddress = "198.51.100.7";
+    private const string OutsideAddress = "203.0.113.50";
 
     [Fact]
     public async Task AProviderOnlyUserEnrollsTotpAndReachesMultiFactor()
@@ -94,6 +97,41 @@ public sealed class OidcTasselliReauthenticationTests
             JsonValueKind.Null,
             state.GetProperty("session").GetProperty("restriction").ValueKind
         );
+    }
+
+    [Fact]
+    public async Task TheCompletionReadsItsBodyBeforeItRedeemsTheHandoff()
+    {
+        await using Harness h = await Harness.StartAsync();
+        Browser browser = await h.SignedInAsync();
+        using (
+            HttpResponseMessage callback = await h.ReauthenticateAsync(browser)
+        )
+        {
+            Assert.True(
+                callback.StatusCode == HttpStatusCode.Redirect,
+                h.Oidc.Failure
+            );
+        }
+
+        // A JSON string is not the empty object the route reads.
+        await ErrorAsync(
+            await browser.PostAsync(
+                Identity + "/reauthentication/external/complete",
+                "not an object"
+            ),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidInput"
+        );
+
+        // The handoff was not spent.
+        JsonElement proof = await LoginHost.ValueAsync(
+            await browser.PostAsync(
+                Identity + "/reauthentication/external/complete",
+                new { }
+            )
+        );
+        Assert.Equal("primary", proof.GetProperty("assurance").GetString());
     }
 
     [Fact]
@@ -1214,6 +1252,153 @@ public sealed class OidcTasselliReauthenticationTests
     }
 
     // A begin after the link port recovered.
+    // ---- RFC 0002: the StepUp point of the minting routes ----------------
+
+    [Fact]
+    public async Task AStepUpDenyAtTheBrowserCompletionLeavesTheHandoffUnconsumed()
+    {
+        AccessPeer peer = new() { Address = OfficeAddress };
+        await using Harness h = await Harness.StartAsync(
+            services: Access(peer, OutsideOffice(AccessOutcome.Deny))
+        );
+        Browser browser = await h.SignedInAsync();
+        using (
+            HttpResponseMessage callback = await h.ReauthenticateAsync(browser)
+        )
+        {
+            Assert.True(
+                callback.StatusCode == HttpStatusCode.Redirect,
+                h.Oidc.Failure
+            );
+        }
+        peer.Address = OutsideAddress;
+
+        await ErrorAsync(
+            await browser.PostAsync(
+                Identity + "/reauthentication/external/complete",
+                new { }
+            ),
+            HttpStatusCode.Forbidden,
+            "Authentication.AccessDenied"
+        );
+
+        peer.Address = OfficeAddress;
+        JsonElement proof = await LoginHost.ValueAsync(
+            await browser.PostAsync(
+                Identity + "/reauthentication/external/complete",
+                new { }
+            )
+        );
+        Assert.Equal("primary", proof.GetProperty("assurance").GetString());
+    }
+
+    [Fact]
+    public async Task AStepUpDenyAtTheNativeCompletionLeavesTheChallengeUnconsumed()
+    {
+        AccessPeer peer = new() { Address = OfficeAddress };
+        await using Harness h = await Harness.StartAsync(
+            native: true,
+            services: Access(peer, OutsideOffice(AccessOutcome.Deny))
+        );
+        NativeClient app = await h.NativeSignedInAsync();
+        OidcNativeChallenge challenge = await h.NativeBeginAsync(app);
+        string token = h.Oidc.NativeToken(challenge);
+        peer.Address = OutsideAddress;
+
+        await ErrorAsync(
+            await h.NativeCompleteAsync(app, challenge, token),
+            HttpStatusCode.Forbidden,
+            "Authentication.AccessDenied"
+        );
+
+        peer.Address = OfficeAddress;
+        JsonElement proof = await LoginHost.ValueAsync(
+            await h.NativeCompleteAsync(app, challenge, token)
+        );
+        Assert.Equal("primary", proof.GetProperty("assurance").GetString());
+    }
+
+    [Fact]
+    public async Task ARecentProviderSessionOlderThanTheRuleAgeIsRefusedAtTheWrapper()
+    {
+        AccessPeer peer = new() { Address = OfficeAddress };
+        await using Harness h = await Harness.StartAsync(
+            provider: RecentSession(TimeSpan.FromMinutes(10)),
+            services: Access(
+                peer,
+                OutsideOffice(AccessOutcome.RequireFreshStepUp) with
+                {
+                    StepUpMaximumAge = TimeSpan.FromMinutes(1),
+                }
+            )
+        );
+        Browser browser = await h.SignedInAsync();
+        // The provider session is five minutes old.
+        h.Oidc.AuthTimeOffset = TimeSpan.FromMinutes(-5);
+        using (
+            HttpResponseMessage callback = await h.ReauthenticateAsync(browser)
+        )
+        {
+            Assert.True(
+                callback.StatusCode == HttpStatusCode.Redirect,
+                h.Oidc.Failure
+            );
+        }
+        string proof = (
+            await LoginHost.ValueAsync(
+                await browser.PostAsync(
+                    Identity + "/reauthentication/external/complete",
+                    new { }
+                )
+            )
+        )
+            .GetProperty("proof")
+            .GetString()!;
+        peer.Address = OutsideAddress;
+        JsonElement totp = await h.BeginTotpAsync(browser);
+
+        // The rule's minute counts from the provider's auth_time.
+        await ErrorAsync(
+            await h.CompleteTotpAsync(browser, totp, proof),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+        // Unspent: inside the office the same proof raises the session.
+        peer.Address = OfficeAddress;
+        JsonElement enrolled = await LoginHost.ValueAsync(
+            await h.CompleteTotpAsync(browser, totp, proof)
+        );
+        Assert.True(enrolled.TryGetProperty("session", out _));
+    }
+
+    private static AccessRule OutsideOffice(AccessOutcome outcome) =>
+        new("outside-office", AccessPoint.StepUp, outcome)
+        {
+            Zone = ZoneCondition.OutsideZone,
+            ZoneId = "office",
+        };
+
+    // Access policy with the office zone and one rule, the socket peer the
+    // test chooses.
+    private static Action<IServiceCollection> Access(
+        AccessPeer peer,
+        AccessRule rule
+    ) =>
+        services =>
+        {
+            services.AddSingleton<IStartupFilter>(new AccessPeerFilter(peer));
+            services.AddScoped<IAccessPolicyStore, NoAccessStore>();
+            services.AddTasselliAccess(options =>
+            {
+                options.AddressSource = ClientAddressSource.SocketPeer;
+                options.HostZones =
+                [
+                    new NetworkZone("office", "Office", ["198.51.100.0/24"]),
+                ];
+                options.HostRules = [rule];
+            });
+        };
+
     private static Func<OidcProvider, OidcProvider> RecentSession(
         TimeSpan age
     ) =>

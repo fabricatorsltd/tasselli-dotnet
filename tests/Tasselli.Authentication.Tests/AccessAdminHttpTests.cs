@@ -894,7 +894,9 @@ public sealed partial class SessionHttpTests
             await Get(caller, AccessRoot + "/blocks")
         );
         Assert.Equal(HttpStatusCode.Unauthorized, stale);
-        Assert.Equal(1, admins.HostCalls);
+        // The wrapper asks the host admin check once per request, before
+        // the freshness answer, and the handler reuses its answer.
+        Assert.Equal(3, admins.HostCalls);
         Assert.Empty(await store.ZoneRowsAsync());
     }
 
@@ -1781,8 +1783,13 @@ public sealed partial class SessionHttpTests
                 await RefusedAsync(call(), HttpStatusCode.Unauthorized)
             );
         }
-        Assert.Equal(0, admins.HostCalls);
-        Assert.Equal(0, admins.TenantCalls);
+        // The host's tenant admin check answers once for each of the ten
+        // tenant routes before the wrapper reads that tenant's step-up rules,
+        // as a Deny there must come before the freshness answer, and the host
+        // admin check then says whether the tenant's rules apply; on the four
+        // host routes it says whether the selected context's rules do.
+        Assert.Equal(14, admins.HostCalls);
+        Assert.Equal(10, admins.TenantCalls);
         Assert.Empty(await store.ZoneRowsAsync());
     }
 

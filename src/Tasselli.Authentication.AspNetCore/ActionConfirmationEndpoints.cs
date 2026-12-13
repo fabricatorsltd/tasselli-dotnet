@@ -112,6 +112,32 @@ public static partial class IdentityEndpoints
         }
         string action = challenge.Action;
 
+        // The StepUp point, on this request: the tenant the challenge
+        // recorded, before the cooldown or the phrase is read, so a Deny, an
+        // unreadable policy or a row that cannot be written spends no attempt
+        // and redeems no proof. A stricter outcome than the one at issuance
+        // raises the requirement the proof is held to.
+        (AssuranceRequirement? requirement, bool allowElevation) = (
+            challenge.Assurance,
+            challenge.AllowElevation
+        );
+        if (
+            await ActionConfirmationAccess.EvaluateAsync(
+                http,
+                feature,
+                challenge.TenantId,
+                StepUpAccess.HasProof(http)
+            ) is
+            { } access
+        )
+        {
+            (requirement, allowElevation) = ActionConfirmationAccess.Fold(
+                requirement,
+                allowElevation,
+                access.Decision
+            );
+        }
+
         // 2. The cooldown of the subject and action, before the phrase.
         if (challenge.CooldownRemaining is { } wait)
         {
@@ -171,7 +197,8 @@ public static partial class IdentityEndpoints
             verification = await ActionAssuranceAsync(
                 http,
                 feature,
-                challenge,
+                requirement,
+                allowElevation,
                 clock.GetUtcNow()
             );
         }
@@ -198,18 +225,19 @@ public static partial class IdentityEndpoints
     }
 
     // The session's own authentication, the elevation window when the
-    // challenge allows it, or a step-up proof from X-Tasselli-Step-Up,
+    // requirement allows it, or a step-up proof from X-Tasselli-Step-Up,
     // against the requirement and the host step-up policy, as the assurance
     // wrapper checks them. Returns the instant and level the ticket records.
     private static async Task<ActionVerification> ActionAssuranceAsync(
         HttpContext http,
         SessionHttpIdentityFeature feature,
-        ActionChallenge challenge,
+        AssuranceRequirement? required,
+        bool allowElevation,
         DateTimeOffset now
     )
     {
         SessionAuthentication login = feature.Identity.Session.Authentication;
-        if (challenge.Assurance is not { } requirement)
+        if (required is not { } requirement)
         {
             return new(
                 login.AuthenticatedAt,
@@ -270,7 +298,7 @@ public static partial class IdentityEndpoints
         await scope.RunAsAsync(actor, () =>
             authentication.RequireCurrentAssuranceAsync(
                 requirement,
-                challenge.AllowElevation,
+                allowElevation,
                 cancellationToken
             )
         );

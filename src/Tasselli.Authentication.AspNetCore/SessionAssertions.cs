@@ -119,6 +119,9 @@ public static partial class IdentityEndpoints
                 ) => HandleAsync(http, async () =>
                     {
                         SessionHttpIdentityFeature feature = Feature(http);
+                        // An evaluation point: without the gate the route
+                        // answers 503 before it reads anything.
+                        _ = http.RequireAccessGate();
                         ContextInput input =
                             await SessionEndpoints.ReadAsync<ContextInput>(
                                 http
@@ -140,6 +143,13 @@ public static partial class IdentityEndpoints
                             {
                                 throw AuthenticationPolicyEvaluator.Denied();
                             }
+                            // The TenantEntry point, once membership is known
+                            // and before the selection is stored.
+                            await StepUpAccess.RequireEntryAsync(
+                                http,
+                                feature,
+                                requested
+                            );
                         }
                         SessionState selected =
                             await sessions.SelectContextAsync(

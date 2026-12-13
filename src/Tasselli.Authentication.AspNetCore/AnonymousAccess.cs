@@ -65,7 +65,8 @@ internal static class AnonymousAccess
         http.RequestServices.GetService<AccessRequestContext>()
             ?.UsePoint(AccessPoint.Login);
         // Not counted: the decision of the login is the one the services
-        // make with the subject. Only an outage is read from it.
+        // make with the subject. Only an outage is read from it, and counted
+        // once on the Login point, as no subject decision follows it.
         AccessDecision decision;
         try
         {
@@ -91,10 +92,11 @@ internal static class AnonymousAccess
         catch (Exception)
 #pragma warning restore CA1031
         {
-            throw AccessGateExtensions.Unavailable();
+            decision = StepUpAccess.Failed();
         }
         if (decision.Unavailable)
         {
+            AccessTelemetry.Decision(AccessPoint.Login, decision);
             throw AccessGateExtensions.Unavailable();
         }
     }

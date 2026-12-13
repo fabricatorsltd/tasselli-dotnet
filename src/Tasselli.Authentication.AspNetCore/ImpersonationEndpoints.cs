@@ -20,7 +20,12 @@ public static partial class IdentityEndpoints
     /// Impersonation.ActorRefused, staff MFA setup pending 403
     /// Authentication.MfaSetupRequired, product denial or an unknown target
     /// 403 Authentication.AccessDenied, the actor as target 400
-    /// Authentication.InvalidInput. Same group conventions as
+    /// Authentication.InvalidInput. With AddTasselliAccess the StepUp point is
+    /// evaluated again once the target is known, before the authorizer or any
+    /// session: a Deny is 403 Authentication.AccessDenied, a factor the staff
+    /// authentication does not meet 401 Authentication.StepUpRequired, and an
+    /// unreadable policy or an access row that cannot be written 503
+    /// Authentication.AccessPolicyUnavailable. Same group conventions as
     /// MapTasselliIdentity. Requires AddTasselliIdentity,
     /// TasselliIdentityOptions.Impersonation.Enabled and an
     /// IImpersonationAuthorizer; otherwise throws InvalidOperationException
@@ -138,6 +143,9 @@ public static partial class IdentityEndpoints
         }
         IServiceProvider services = http.RequestServices;
         CancellationToken cancellationToken = http.RequestAborted;
+        TasselliImpersonationOptions options = services
+            .GetRequiredService<IOptions<TasselliIdentityOptions>>()
+            .Value.Impersonation;
         // The staff member's own MFA policy must be met to start.
         AuthenticationRequirements requirements = await services
             .GetRequiredService<AuthenticationPolicyEvaluator>()
@@ -167,6 +175,15 @@ public static partial class IdentityEndpoints
             applicationId,
             cancellationToken
         ) ?? throw AuthenticationPolicyEvaluator.Denied();
+        // The policy of the network and the roles of both people, before the
+        // product's authorizer or any session.
+        await ImpersonationAccess.RequireStartAsync(
+            http,
+            session,
+            staffPrincipal,
+            targetPrincipal,
+            StaffAuthentication(http, session)
+        );
         ImpersonationGrant grant = await services
             .GetRequiredService<IImpersonationAuthorizer>()
             .AuthorizeAsync(
@@ -178,9 +195,7 @@ public static partial class IdentityEndpoints
                 cancellationToken
             )
             ?? throw AuthenticationPolicyEvaluator.Denied();
-        TimeSpan maximum = services
-            .GetRequiredService<IOptions<TasselliIdentityOptions>>()
-            .Value.Impersonation.MaximumLifetime;
+        TimeSpan maximum = options.MaximumLifetime;
         TimeSpan lifetime =
             grant.MaximumLifetime < TimeSpan.FromMinutes(1)
                 ? TimeSpan.FromMinutes(1)
