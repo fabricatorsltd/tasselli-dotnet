@@ -47,6 +47,7 @@ using System.Collections.Immutable;
 using Tasselli.Authentication.Access;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Kernel.AspNetCore;
 
 builder.Services.AddDbContextFactory<AppDbContext>(options =>
     options.UseNpgsql(connectionString));
@@ -58,6 +59,12 @@ builder.Services.AddTasselliAccess(access =>
 {
     access.AddressSource = ClientAddressSource.BffAuthenticated;
     access.BffPeers = ["10.20.0.0/24"];
+    // The BFF proves the visitor address with this secret (32 to 4096 characters).
+    access.BffClientIp = new BffClientIpOptions
+    {
+        TrustBffClientIpHeader = true,
+        BffClientIpSecret = builder.Configuration["Network:BffClientIpSecret"],
+    };
     access.AuthorizeHostAdmin = (http, ct) =>
         ValueTask.FromResult(http.User.IsInRole("security-admin"));
     access.HostZones =
