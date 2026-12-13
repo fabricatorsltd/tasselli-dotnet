@@ -149,13 +149,14 @@ Browser writes also need the `X-Session-CSRF` header, and native clients the
 `X-Session-Binding` header. The CSRF token expires after
 `SessionHttpOptions.CsrfLifetime` (30 minutes by default), so a returning tab
 calls `GET /auth/session/browser/context` before its refresh, or the refresh
-answers 403 `Authentication.CsrfRejected`. The context cookie is `HttpOnly`, `Secure`,
-`SameSite=Lax` and expires with the access token; for a transient login
-(`persistent: false`) and for an impersonation it is a session cookie. The
-continuation cookie is `HttpOnly`, `Secure`, `SameSite=Lax`, path `/` and lasts 5
-minutes. Tasselli deletes the context cookie on logout, on revoke-all and
-whenever it writes a grant or a context selection without an assertion, so the BFF
-never keeps an older context.
+answers 403 `Authentication.CsrfRejected`.
+
+The context cookie is `HttpOnly`, `Secure`, `SameSite=Lax` and expires with the
+access token; for a transient login (`persistent: false`) and for an
+impersonation it is a session cookie. The continuation cookie is `HttpOnly`,
+`Secure`, `SameSite=Lax`, path `/` and lasts 5 minutes. Tasselli deletes the
+context cookie on logout, on revoke-all and whenever it writes a grant or a
+context selection without an assertion, so the BFF never keeps an older context.
 
 The `rf` cookie is `HttpOnly`, `Secure`, `SameSite=Strict` and host-only, with a
 `Max-Age` equal to what is left of the grant. Tasselli does not delete it on
@@ -163,7 +164,7 @@ logout: the device stays remembered until the grant expires or is revoked. A BFF
 that fronts a browser keeps the secret in a cookie of its own, never gives it to
 page script, and sends it to Tasselli in the `X-Tasselli-Remembered-Factor` header
 on the primary login requests, on `GET /state`, on `DELETE /remembered-factors`
-and on `POST revoke-others`. Without it `DELETE /remembered-factors` revokes
+and on `POST /revoke-others`. Without it `DELETE /remembered-factors` revokes
 nothing and answers `{revoked: 0}`, and revoke-others revokes the asking device's
 grant along with the others. Send it one way: a cookie and a header that differ
 count as no secret. A `SameSite=Strict` cookie does not ride a

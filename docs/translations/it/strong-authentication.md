@@ -56,11 +56,12 @@ presenta:
   le route OIDC `ExternalLoginIntentConfiguration` e `OidcLoginIntentConfiguration`
   ([login esterno](doc:runtime-external-login)).
 - Accesso condizionale: `NetworkZoneConfiguration`, `AccessRuleConfiguration`,
-  `AuthenticationAuditAccessConfiguration`, `AuthenticationAuditAccessSourceConfiguration`
-  quando il contesto di accesso cattura gli indirizzi IP e, con `RememberedFactor`,
+  `AuthenticationAuditAccessConfiguration`,
+  `AuthenticationAuditAccessSourceConfiguration` quando il contesto di accesso
+  cattura gli indirizzi IP e, con `RememberedFactor`,
   `RememberedFactorConfiguration` e `AuthenticationAccountConfiguration` nel
-  contesto dello store di accesso. Anche il contesto dello store di autenticazione
-  forte mappa `AuthenticationAuditAccessConfiguration`
+  contesto dello store di accesso. Anche il contesto dello store di
+  autenticazione forte mappa `AuthenticationAuditAccessConfiguration`
   ([mappa le tabelle](doc:conditional-access#map-the-tables)).
 - Conferma delle azioni: `ActionConfirmationConfiguration` e
   `AuthenticationAuditActionConfiguration`

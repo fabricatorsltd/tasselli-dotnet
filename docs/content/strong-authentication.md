@@ -37,7 +37,8 @@ four authentication mappings (`AuthenticationAccountConfiguration`,
 `AuthenticationAuditConfiguration`) and both interactive-session mappings
 (`InteractiveSessionConfiguration`, `InteractiveSessionTokenConfiguration`).
 Passkeys need no table beyond these: they live in the account row and in
-`authentication_credentials`. Own the EF migration and persist/protect shared Data Protection keys across replicas.
+`authentication_credentials`. Own the EF migration and persist/protect shared
+Data Protection keys across replicas.
 
 Each further feature maps its own tables, listed on the page that introduces it:
 
@@ -47,11 +48,12 @@ Each further feature maps its own tables, listed on the page that introduces it:
   and `ExternalLoginIntentConfiguration` and `OidcLoginIntentConfiguration` with
   the OIDC routes ([external login](doc:runtime-external-login)).
 - Conditional access: `NetworkZoneConfiguration`, `AccessRuleConfiguration`,
-  `AuthenticationAuditAccessConfiguration`, `AuthenticationAuditAccessSourceConfiguration`
-  when the access context captures IP addresses, and with `RememberedFactor`
-  `RememberedFactorConfiguration` and `AuthenticationAccountConfiguration` in the
-  access store's context. The context of the strong authentication store maps
-  `AuthenticationAuditAccessConfiguration` too
+  `AuthenticationAuditAccessConfiguration`,
+  `AuthenticationAuditAccessSourceConfiguration` when the access context
+  captures IP addresses, and with `RememberedFactor`
+  `RememberedFactorConfiguration` and `AuthenticationAccountConfiguration` in
+  the access store's context. The context of the strong authentication store
+  maps `AuthenticationAuditAccessConfiguration` too
   ([map the tables](doc:conditional-access#map-the-tables)).
 - Action confirmation: `ActionConfirmationConfiguration` and
   `AuthenticationAuditActionConfiguration`

@@ -65,7 +65,8 @@ builder.Services.AddTasselliAccess(access =>
 {
     access.AddressSource = ClientAddressSource.BffAuthenticated;
     access.BffPeers = ["10.20.0.0/24"];
-    // Il BFF dimostra l'indirizzo del visitatore con questo segreto (da 32 a 4096 caratteri).
+    // Il BFF dimostra l'indirizzo del visitatore con questo segreto
+    // (da 32 a 4096 caratteri).
     access.BffClientIp = new BffClientIpOptions
     {
         TrustBffClientIpHeader = true,
@@ -1026,8 +1027,9 @@ Una sessione ha un contesto selezionato solo tramite `POST /session-context`, ch
 [asserzioni di sessione](doc:bff-authentication#verify-the-session-assertion-in-the-bff)),
 o tramite una tua chiamata a `InteractiveSessionService.SelectContextAsync`. Il
 contesto conta come tenant solo con l'evaluator integrato, `AllowTenantZones` e un
-`ISessionClaimsSource` registrato. Senza di essi un refresh valuta solo le regole dell'host, e ogni punto
-che ripiega sul contesto selezionato non trova alcun tenant.
+`ISessionClaimsSource` registrato. Senza di essi un refresh valuta solo le regole
+dell'host, e ogni punto che ripiega sul contesto selezionato non trova alcun
+tenant.
 
 | Decisione al refresh | Risultato |
 | --- | --- |
@@ -1365,8 +1367,9 @@ Con un'attenuazione configurata, `access` porta altri due membri:
 concessione che ha ammesso questa sessione è ancora non revocata, non scaduta e del
 soggetto stesso, oppure quando la richiesta presenta una concessione di questo
 soggetto in questo stato, alle versioni attuali dell'account. `expiresAt` è la
-scadenza di quella concessione e `scope` è `zone` o `anyNetwork`. Finché nulla è in
-vigore `expiresAt` è `null` e `scope` è omesso. Uno store che non riesce a rispondere lo mostra
+scadenza di quella concessione e `scope` è `zone` o `anyNetwork`. Finché nulla
+è in vigore `expiresAt` è `null` e `scope` è omesso. Uno store che non riesce
+a rispondere lo mostra
 come inattivo. `relaxations` compare quando una delle due attenuazioni è
 configurata, nell'ordine fisso `rememberedFactor`, `zoneStepUp`, ed elenca ciò che
 si applicherebbe a questa sessione a questo indirizzo adesso. È un array vuoto
@@ -1463,11 +1466,11 @@ tabelle.
 ## Segnali e metriche
 
 Tasselli scrive questi segnali di rilevamento tramite `ISecuritySignalWriter`, che
-`AddTasselliSecurityAlerts` registra. Senza un writer registrato vengono scartati. Il
-prefisso `tasselli.` è riservato, quindi un prodotto non può falsificarli. Il
-dispatcher deduplica per regola, chiave di posizionamento e ora, quindi un blocco
-o un paese dà un solo alert all'ora, e il conteggio di aggiornamenti dell'alert
-conta segnali, non colpi.
+`AddTasselliSecurityAlerts` registra. Senza un writer registrato vengono
+scartati. Il prefisso `tasselli.` è riservato, quindi un prodotto non può
+falsificarli. Il dispatcher deduplica per regola, chiave di posizionamento e
+ora, quindi un blocco o un paese dà un solo alert all'ora, e il conteggio di
+aggiornamenti dell'alert conta segnali, non colpi.
 
 | Regola | Gravità | Sollevato quando |
 | --- | --- | --- |

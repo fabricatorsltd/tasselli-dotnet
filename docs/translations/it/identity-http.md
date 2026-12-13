@@ -340,9 +340,10 @@ di login (password, secondo fattore, link via email, OIDC, login con passkey): i
 suoi `assurance` ed `elevatedAssurance` sono numeri (`1` Primary, `2` Recovery,
 `3` MultiFactor, `4` PhishingResistant), e lo è anche `restriction.kind`. Lo
 stesso oggetto su `/auth/session/{profile}/login` e `/refresh` segue le opzioni
-JSON dell'host. Un 429 contiene `Retry-After`. Le route per gli utenti autenticati usano lo schema
-TasselliSession, quindi le scritture del browser richiedono il token CSRF e
-le richieste native l'header di binding, come sulle route di sessione.
+JSON dell'host. Un 429 contiene `Retry-After`. Le route per gli utenti
+autenticati usano lo schema TasselliSession, quindi le scritture del browser
+richiedono il token CSRF e le richieste native l'header di binding, come sulle
+route di sessione.
 
 Il gruppo usa la policy CORS `TasselliSession.Identity`: una corrispondenza
 esatta con `BrowserOrigins` riceve le credenziali, una corrispondenza nativa
@@ -526,8 +527,8 @@ predefinita, da 1 minuto a 1 ora), e ogni concessione, login o refresh, porta un
 nuovo `csrfToken`. Una scheda che torna più tardi chiama
 `GET /auth/session/browser/context` prima del refresh, altrimenti
 `POST /auth/session/browser/refresh` risponde 403 `Authentication.CsrfRejected`.
-Un client rifiutato o un metodo disabilitato non consuma alcun tentativo. I corpi sono
-JSON, limitati a 8 KB e a 72 KB per il completamento con passkey, e i membri
+Un client rifiutato o un metodo disabilitato non consuma alcun tentativo. I corpi
+sono JSON, limitati a 8 KB e a 72 KB per il completamento con passkey, e i membri
 sconosciuti vengono rifiutati. `requestId` è obbligatorio su ogni route che può
 concludersi con una sessione, con le stesse regole di
 `/auth/session/{profile}/login`. `persistent` vale true per impostazione

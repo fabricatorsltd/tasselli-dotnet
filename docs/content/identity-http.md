@@ -315,9 +315,9 @@ The exception is the `session` object of a signed-in answer on the login routes
 `elevatedAssurance` are numbers (`1` Primary, `2` Recovery, `3` MultiFactor, `4`
 PhishingResistant), and so is `restriction.kind`. The same object on
 `/auth/session/{profile}/login` and `/refresh` follows the host's JSON options.
-A 429 carries `Retry-After`. Signed-in routes use the TasselliSession scheme, so browser
-writes need the CSRF token and native requests the binding header, as on the
-session routes.
+A 429 carries `Retry-After`. Signed-in routes use the TasselliSession scheme, so
+browser writes need the CSRF token and native requests the binding header, as on
+the session routes.
 
 The group uses the `TasselliSession.Identity` CORS policy: an exact
 `BrowserOrigins` match gets credentials, a native `WebViewOrigins` match gets
@@ -488,9 +488,9 @@ browsers send the binding cookie and `X-Session-CSRF` from
 token lasts `SessionHttpOptions.CsrfLifetime` (30 minutes by default, 1 minute to
 1 hour), and every grant, login or refresh, carries a new `csrfToken`. A tab that
 comes back later calls `GET /auth/session/browser/context` before its refresh, or
-`POST /auth/session/browser/refresh` answers 403 `Authentication.CsrfRejected`.
-A rejected client or a disabled method spends no attempt. Bodies are JSON, limited to 8 KB
-and to 72 KB for the passkey completion, and unknown members are rejected.
+`POST /auth/session/browser/refresh` answers 403 `Authentication.CsrfRejected`. A
+rejected client or a disabled method spends no attempt. Bodies are JSON, limited
+to 8 KB and to 72 KB for the passkey completion, and unknown members are rejected.
 `requestId` is required on every route that can end in a session, with the same
 rules as `/auth/session/{profile}/login`. `persistent` defaults to true; false
 starts a [transient session](doc:strong-authentication#start-a-transient-session).

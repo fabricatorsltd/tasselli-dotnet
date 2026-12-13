@@ -960,8 +960,9 @@ A session has a selected context only through `POST /session-context`, which
 [session assertions](doc:bff-authentication#verify-the-session-assertion-in-the-bff)),
 or through your own call to `InteractiveSessionService.SelectContextAsync`. The
 context counts as a tenant only with the built-in evaluator, `AllowTenantZones`
-and a registered `ISessionClaimsSource`. Without them a refresh evaluates the host rules alone,
-and every point that falls back to the selected context finds no tenant.
+and a registered `ISessionClaimsSource`. Without them a refresh evaluates the
+host rules alone, and every point that falls back to the selected context finds
+no tenant.
 
 | Decision at refresh | Result |
 | --- | --- |
@@ -1358,9 +1359,9 @@ See [the audit trail](doc:audit-trail) for the grants SQL of the four tables.
 
 Tasselli writes these detection signals through `ISecuritySignalWriter`, which
 `AddTasselliSecurityAlerts` registers. Without a registered writer they are
-dropped. The `tasselli.` prefix is reserved, so a product cannot forge them. The dispatcher
-deduplicates by rule, placement key and hour, so a block or a country gives one
-alert per hour, and the alert's update count counts signals, not hits.
+dropped. The `tasselli.` prefix is reserved, so a product cannot forge them. The
+dispatcher deduplicates by rule, placement key and hour, so a block or a country
+gives one alert per hour, and the alert's update count counts signals, not hits.
 
 | Rule | Severity | Raised when |
 | --- | --- | --- |
