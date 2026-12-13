@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Credentials;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.Access;
 
 namespace Tasselli.Authentication;
 
@@ -25,8 +26,15 @@ public sealed class CredentialService(
     IOptions<CredentialOptions> options
 )
 {
+    /// <summary>True when this instance checks personal access token networks against the host access rules.</summary>
+    public bool HasAccessCoverage => _coverage is not null;
+
     // The decoy hooks this instance received.
     internal DecoyGate Decoys { get; } = DecoyGate.Disabled;
+
+    private readonly IAccessCoverage? _coverage;
+    private readonly IAuthenticationFactsSource? _facts;
+    private readonly InteractiveSessionOptions? _sessions;
 
     // Never equal to a lower-case hex SHA-256, and as long as one.
     private static readonly string NoSecretHash = new('x', 64);
@@ -49,6 +57,32 @@ public sealed class CredentialService(
         Decoys = DecoyGate.Create(decoys, attempts);
     }
 
+    /// <summary>
+    /// Also receives the host access coverage of AddTasselliAccess, the facts
+    /// source that reads the owner's roles and the interactive session options
+    /// that name the owner authority and application. AddTasselliAccess
+    /// registers this constructor through a factory. With a coverage, issuing a
+    /// personal access token for an owner a host Deny rule covers needs an
+    /// AllowList inside the zones the rule admits; a null coverage skips the check.
+    /// </summary>
+    public CredentialService(
+        ICredentialAuthority authority,
+        ICredentialStore store,
+        TimeProvider time,
+        IOptions<CredentialOptions> options,
+        IDecoyCatalog? decoys,
+        IEnumerable<IAuthenticationAttemptObserver>? attempts,
+        IAccessCoverage? coverage,
+        IAuthenticationFactsSource? facts,
+        IOptions<InteractiveSessionOptions>? sessions
+    )
+        : this(authority, store, time, options, decoys, attempts)
+    {
+        _coverage = coverage;
+        _facts = facts;
+        _sessions = sessions?.Value;
+    }
+
     public async Task<IssuedCredential> IssueAsync(
         CredentialActor actor,
         CredentialIssueRequest request,
@@ -57,6 +91,7 @@ public sealed class CredentialService(
     {
         DateTimeOffset now = time.GetUtcNow();
         ValidateRequest(request, now);
+        await CheckAccessCoverageAsync(request, cancellationToken);
         CredentialAdmission admission = await authority.AuthorizeCreationAsync(
             actor,
             request,
@@ -419,6 +454,81 @@ public sealed class CredentialService(
         }
         CredentialNetworks.Validate(request.Network);
     }
+
+    // A personal access token's AllowList is its network control, so for an
+    // owner a zone-based host Deny rule keeps in the office it must stay inside
+    // the zones that rule admits. Tokens are never checked at use.
+    private async Task CheckAccessCoverageAsync(
+        CredentialIssueRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            _coverage is null
+            || request.Kind != CredentialKind.PersonalAccessToken
+            || !_coverage.AnyCoverage
+        )
+        {
+            return;
+        }
+        // Fail closed: an owner the check cannot identify is refused the
+        // same way as one it covers.
+        if (
+            _facts is null
+            || _sessions is null
+            || string.IsNullOrEmpty(_sessions.Authority)
+            || request.Owner.Authority != _sessions.Authority
+            || !Guid.TryParse(request.Owner.SubjectId, out Guid userId)
+        )
+        {
+            throw InvalidNetworkPolicy();
+        }
+        AuthenticationPrincipalFacts principal = await _facts.GetPrincipalAsync(
+            new AuthenticationSubject(request.Owner.Authority, userId),
+            _sessions.ApplicationId,
+            cancellationToken
+        ) ?? throw InvalidNetworkPolicy();
+        ImmutableArray<NetworkZone>? admitted = _coverage.CoveringZones(
+            principal.Roles
+        );
+        if (admitted is null)
+        {
+            return;
+        }
+        if (request.Network.Mode != CredentialNetworkMode.AllowList)
+        {
+            throw InvalidNetworkPolicy();
+        }
+        IPNetwork[] zones =
+        [
+            .. admitted
+                .Value.SelectMany(zone => zone.Networks)
+                .Select(value =>
+                    CredentialNetworks.TryParse(value, out IPNetwork network)
+                        ? (IPNetwork?)network
+                        : null
+                )
+                .OfType<IPNetwork>(),
+        ];
+        foreach (string value in request.Network.Networks)
+        {
+            if (
+                !CredentialNetworks.TryParse(value, out IPNetwork entry)
+                || !zones.Any(zone => Within(entry, zone))
+            )
+            {
+                throw InvalidNetworkPolicy();
+            }
+        }
+    }
+
+    private static bool Within(IPNetwork entry, IPNetwork zone) =>
+        entry.BaseAddress.AddressFamily == zone.BaseAddress.AddressFamily
+        && entry.PrefixLength >= zone.PrefixLength
+        && zone.Contains(entry.BaseAddress);
+
+    private static CredentialException InvalidNetworkPolicy() =>
+        new("Credentials.InvalidNetworkPolicy");
 
     private static bool ValidText(string? value, int maximum) =>
         !string.IsNullOrWhiteSpace(value)

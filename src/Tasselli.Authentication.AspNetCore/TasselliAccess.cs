@@ -10,6 +10,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Credentials;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.Access;
 using Tasselli.Kernel.AspNetCore;
@@ -28,15 +30,19 @@ public static class TasselliAccess
     /// runtime blocks of the IAccessPolicyStore into that snapshot at start
     /// and every 30 seconds (the store is resolved from a scope at each read;
     /// a failed read is logged and the previous list stays). The gate exists whether or not zones, blocks
-    /// or countries are configured. Start fails when the address source is not
+    /// or countries are configured. It also replaces the CredentialService
+    /// registration of AddTasselliCredentials with one that holds the
+    /// IAccessCoverage, so personal access tokens are checked at issue; call
+    /// it after AddTasselliCredentials. Start fails when the address source is not
     /// declared, when BffAuthenticated has no BffPeers or its BFF options do
     /// not enable forwarding, when SocketPeer meets forwarding options, when
     /// ASPNETCORE_FORWARDEDHEADERS_ENABLED is on, when InfrastructureNetworks
     /// or BffPeers hold a network wider than IPv4 /8 or IPv6 /32, when
     /// the policy is invalid, when no IAccessPolicyStore is registered, when a
     /// country list has no ICountryResolver, when AllowTenantZones has no
-    /// IAccessTenantSnapshots and when a filter marked
-    /// IRequestCorrelationStartupFilter is registered after this call.
+    /// IAccessTenantSnapshots, when a filter marked
+    /// IRequestCorrelationStartupFilter is registered after this call and
+    /// when a registered CredentialService holds no coverage.
     /// </summary>
     public static IServiceCollection AddTasselliAccess(
         this IServiceCollection services,
@@ -103,6 +109,14 @@ public static class TasselliAccess
         services.TryAddScoped<IAccessCoverage>(provider =>
             provider.GetRequiredService<AccessPolicyEvaluator>()
         );
+        ReplaceCredentialService(services);
+        services
+            .AddOptions<CredentialCoverageCheck>()
+            .Validate<IServiceProvider>(
+                (_, provider) => CredentialCoverageCheck.Covered(provider),
+                CredentialCoverageCheck.Failure
+            )
+            .ValidateOnStart();
         services.TryAddScoped<AccessRequestContext>();
         services.TryAddScoped<IAccessRequestContext>(provider =>
             provider.GetRequiredService<AccessRequestContext>()
@@ -151,6 +165,45 @@ public static class TasselliAccess
             );
         }
         return app.UseMiddleware<AccessGateMiddleware>();
+    }
+
+    // The container takes the longest constructor it can satisfy, so a second
+    // optional constructor would lose the coverage whenever the decoy one
+    // wins. The registration AddTasselliCredentials made is replaced by a
+    // factory that passes everything, as PasswordCredentialService is
+    // registered. A registration of the host's own stays, and the start check
+    // refuses it when it holds no coverage.
+    private static void ReplaceCredentialService(IServiceCollection services)
+    {
+        for (int index = 0; index < services.Count; index++)
+        {
+            ServiceDescriptor descriptor = services[index];
+            if (
+                descriptor.ServiceType != typeof(CredentialService)
+                || descriptor.ImplementationType != typeof(CredentialService)
+                || descriptor.IsKeyedService
+            )
+            {
+                continue;
+            }
+            services[index] = new ServiceDescriptor(
+                typeof(CredentialService),
+                provider => new CredentialService(
+                    provider.GetRequiredService<ICredentialAuthority>(),
+                    provider.GetRequiredService<ICredentialStore>(),
+                    provider.GetRequiredService<TimeProvider>(),
+                    provider.GetRequiredService<IOptions<CredentialOptions>>(),
+                    provider.GetService<IDecoyCatalog>(),
+                    provider.GetServices<IAuthenticationAttemptObserver>(),
+                    provider.GetRequiredService<IAccessCoverage>(),
+                    provider.GetService<IAuthenticationFactsSource>(),
+                    provider.GetRequiredService<
+                        IOptions<InteractiveSessionOptions>
+                    >()
+                ),
+                descriptor.Lifetime
+            );
+        }
     }
 }
 
@@ -437,6 +490,34 @@ internal sealed class TasselliAccessOptionsValidator(IServiceProvider services)
         failures.Add(
             name + " cannot hold a network wider than IPv4 /8 or IPv6 /32."
         );
+    }
+}
+
+// The options type that carries the start check of the CredentialService
+// registration. A CredentialService that holds no coverage would let a
+// personal access token leave the office networks, so the start fails
+// instead, before any hosted service or the server starts. It is its own
+// options type: resolving the service needs the access snapshot, which reads
+// TasselliAccessOptions, so a check inside that validator would recurse.
+internal sealed class CredentialCoverageCheck
+{
+    internal const string Failure =
+        "The registered CredentialService holds no access coverage: call AddTasselliAccess after AddTasselliCredentials, or build it with the constructor that takes an IAccessCoverage.";
+
+    // Hosts without a CredentialService are not touched.
+    internal static bool Covered(IServiceProvider services)
+    {
+        if (
+            services.GetService<IServiceProviderIsService>() is not { } known
+            || !known.IsService(typeof(CredentialService))
+        )
+        {
+            return true;
+        }
+        using IServiceScope scope = services.CreateScope();
+        return scope
+            .ServiceProvider.GetRequiredService<CredentialService>()
+            .HasAccessCoverage;
     }
 }
 
