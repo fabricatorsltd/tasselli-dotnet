@@ -627,51 +627,19 @@ public sealed partial class InteractiveSessionService(
     ) => RevokeOtherSessionsAsync(accessToken, client, null, cancellationToken);
 
     /// <summary>RevokeOtherSessionsAsync that accepts a step-up proof as RevokeAsync does.</summary>
-    public async Task RevokeOtherSessionsAsync(
+    public Task RevokeOtherSessionsAsync(
         string accessToken,
         SessionClient client,
         VerifiedAuthentication? stepUp,
         CancellationToken cancellationToken = default
-    )
-    {
-        SessionIdentity identity = await AuthenticateAsync(
+    ) =>
+        RevokeOtherSessionsAsync(
             accessToken,
             client,
-            cancellationToken
-        );
-        if (identity.Session.Actor is not null)
-        {
-            throw StrongAuthenticationException.ImpersonationRefused(
-                ImpersonationActions.SessionRevocation
-            );
-        }
-        identity.RequireUnrestricted();
-        await RequireRevocationAsync(
-            identity,
-            true,
-            false,
             stepUp,
+            null,
             cancellationToken
         );
-        IReadOnlyList<EndedImpersonation> ended =
-            await store.RevokeOtherSessionsReportingAsync(
-                identity.Session,
-                clock.GetUtcNow(),
-                cancellationToken
-            );
-        await SessionEndPublisher.PublishAsync(
-            _sessionEnds,
-            new SessionEnd(
-                identity.Session.Authentication.Subject,
-                null,
-                identity.Session.Id,
-                clock.GetUtcNow(),
-                SessionEndReasons.RevokedOthers
-            )
-        );
-        await PublishEndedAsync(ended);
-        await EmitEndedAsync(ended, cancellationToken);
-    }
 
     /// <summary>
     /// The live sessions of the caller's account in this application, the
@@ -763,6 +731,64 @@ public sealed partial class InteractiveSessionService(
     }
 
     public static string NewRequestId() => AuthenticationRules.Token();
+
+    // The other devices lose their remembered factors (RFC 0002) with their
+    // sessions, in the same transaction, as revoking every session does: all
+    // but the one whose hash the asking device presents (keptSecretHash). A
+    // store whose context maps no remembered factor has none to revoke.
+    internal async Task RevokeOtherSessionsAsync(
+        string accessToken,
+        SessionClient client,
+        VerifiedAuthentication? stepUp,
+        string? keptSecretHash,
+        CancellationToken cancellationToken
+    )
+    {
+        SessionIdentity identity = await AuthenticateAsync(
+            accessToken,
+            client,
+            cancellationToken
+        );
+        if (identity.Session.Actor is not null)
+        {
+            throw StrongAuthenticationException.ImpersonationRefused(
+                ImpersonationActions.SessionRevocation
+            );
+        }
+        identity.RequireUnrestricted();
+        await RequireRevocationAsync(
+            identity,
+            true,
+            false,
+            stepUp,
+            cancellationToken
+        );
+        IReadOnlyList<EndedImpersonation> ended = store
+            is IRememberedFactorSessionStore keeping
+            ? await keeping.RevokeOtherSessionsKeepingAsync(
+                identity.Session,
+                keptSecretHash,
+                clock.GetUtcNow(),
+                cancellationToken
+            )
+            : await store.RevokeOtherSessionsReportingAsync(
+                identity.Session,
+                clock.GetUtcNow(),
+                cancellationToken
+            );
+        await SessionEndPublisher.PublishAsync(
+            _sessionEnds,
+            new SessionEnd(
+                identity.Session.Authentication.Subject,
+                null,
+                identity.Session.Id,
+                clock.GetUtcNow(),
+                SessionEndReasons.RevokedOthers
+            )
+        );
+        await PublishEndedAsync(ended);
+        await EmitEndedAsync(ended, cancellationToken);
+    }
 
     // The store-only liveness check of a realtime connection: the session row
     // and its token, without the product's principal source.
@@ -912,6 +938,7 @@ public sealed partial class InteractiveSessionService(
         if (
             decided == RefreshAccessOutcome.ClearContext
             || access is not null
+                && decided != RefreshAccessOutcome.Unjudged
                 && refreshed.ContextId is not null
                 && refreshed.ContextId != state.ContextId
         )
@@ -1208,6 +1235,19 @@ public sealed partial class InteractiveSessionService(
         TimeSpan absolute = persistent
             ? _options.AbsoluteLifetime
             : _options.EffectiveTransientLifetime;
+        DateTimeOffset started = clock.GetUtcNow();
+        if (options.AbsoluteLimit is { } until)
+        {
+            // A session a remembered factor admitted ends with its grant.
+            if (until <= started)
+            {
+                throw Invalid();
+            }
+            if (until - started < absolute)
+            {
+                absolute = until - started;
+            }
+        }
         SessionGrant grant;
         try
         {
@@ -1220,7 +1260,7 @@ public sealed partial class InteractiveSessionService(
                     SecretHash(requestId),
                     NewCredentials(),
                     principal.Policy,
-                    clock.GetUtcNow(),
+                    started,
                     _options.AccessLifetime,
                     _options.RefreshLifetime,
                     absolute,
@@ -1283,8 +1323,8 @@ public sealed partial class InteractiveSessionService(
             }
             throw Invalid();
         }
-        // A store that drops the restriction or the transient cap must not
-        // yield a full session. The transient cap is judged only on a new
+        // A store that drops the restriction, the transient cap or the
+        // limit of a remembered factor must not yield a full session. The transient cap is judged only on a new
         // session: a replay returns the one the first call started, whose
         // options a retry cannot change.
         if (
@@ -1298,6 +1338,8 @@ public sealed partial class InteractiveSessionService(
                 && !grant.Replayed
                 && grant.Session.AbsoluteExpiresAt
                     > grant.Session.CreatedAt + absolute
+            || options.AbsoluteLimit is { } limit
+                && grant.Session.AbsoluteExpiresAt > limit
         )
         {
             await store.RevokeSessionAsync(

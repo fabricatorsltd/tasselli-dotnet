@@ -33,7 +33,13 @@ public static class AccessStoreRegistration
     /// partitions of the hourly refusal rows. With RememberedFactor configured,
     /// TContext also maps RememberedFactorConfiguration and
     /// AuthenticationAccountConfiguration for the IRememberedFactorStore this
-    /// call registers as a singleton; the access hosted work purges its rows 30
+    /// call registers as a singleton, and the context of the session store of
+    /// this package maps RememberedFactorConfiguration too, to the same table
+    /// name and schema in the same database (compared by the data source and
+    /// database names the provider reports, when both are relational), and
+    /// AuthenticationAuditAccessConfiguration, so revoking every session
+    /// revokes every grant in the same transaction; the access hosted
+    /// work purges its rows 30
     /// days after they expire or are revoked, and a subject erasure deletes
     /// them. Without RememberedFactor neither table is needed. An
     /// ISecuritySignalWriter is used for the zone widening signal when
@@ -54,6 +60,30 @@ public static class AccessStoreRegistration
             .Validate<IServiceProvider>(
                 (_, provider) => RememberedFactorsMapped<TContext>(provider),
                 "With RememberedFactor configured, apply RememberedFactorConfiguration and AuthenticationAccountConfiguration to the context."
+            )
+            .Validate<IServiceProvider>(
+                (_, provider) =>
+                    SessionReach<TContext>(provider)
+                    != RememberedFactorSessionReach.NoTable,
+                "With RememberedFactor configured, apply RememberedFactorConfiguration to the context of the session store too, so revoking every session of a subject revokes every remembered factor of it."
+            )
+            .Validate<IServiceProvider>(
+                (_, provider) =>
+                    SessionReach<TContext>(provider)
+                    != RememberedFactorSessionReach.OtherTable,
+                "With RememberedFactor configured, the context of the session store maps RememberedFactorConfiguration to another table name or schema than the access store context: give both the same schema, so revoking every session revokes the grants the login reads."
+            )
+            .Validate<IServiceProvider>(
+                (_, provider) =>
+                    SessionReach<TContext>(provider)
+                    != RememberedFactorSessionReach.NoAuditDetail,
+                "With RememberedFactor configured, apply AuthenticationAuditAccessConfiguration to the context of the session store too, which writes the revocation row of the remembered factors it revokes with every session."
+            )
+            .Validate<IServiceProvider>(
+                (_, provider) =>
+                    SessionReach<TContext>(provider)
+                    != RememberedFactorSessionReach.OtherDatabase,
+                "With RememberedFactor configured, the context of the session store and the access store context name different data sources or databases: point both at the same database, with the same server name, so revoking every session revokes the grants the login reads."
             )
             .Validate<IServiceProvider>(
                 (_, provider) =>
@@ -160,6 +190,41 @@ public static class AccessStoreRegistration
         }.All(type => context.Model.FindEntityType(type) is not null);
     }
 
+    // Reads the models only; no connection is opened. The session store of
+    // this package revokes the grants of a subject in the transaction that
+    // revokes every session of it, so with RememberedFactor its context maps
+    // the same table as TContext, in the same database, and the access audit
+    // detail its revocation row needs; a session store of another kind is
+    // not checked.
+    private static RememberedFactorSessionReach SessionReach<TContext>(
+        IServiceProvider provider
+    )
+        where TContext : DbContext
+    {
+        if (
+            provider.GetService<AccessPolicySnapshot>()
+            is not (
+                { RelaxationZones.IsDefaultOrEmpty: false }
+                or { RelaxationAnyNetwork: true }
+            )
+        )
+        {
+            return RememberedFactorSessionReach.Same;
+        }
+        using IServiceScope scope = provider.CreateScope();
+        if (
+            scope.ServiceProvider.GetService<IInteractiveSessionStore>()
+            is not IRememberedFactorSessionReach sessions
+        )
+        {
+            return RememberedFactorSessionReach.Same;
+        }
+        using TContext access = provider
+            .GetRequiredService<IDbContextFactory<TContext>>()
+            .CreateDbContext();
+        return sessions.Reach(access);
+    }
+
     // Reads the model only; no connection is opened.
     private static bool AccessTablesMapped<TContext>(
         IDbContextFactory<TContext> factory
@@ -209,3 +274,20 @@ public static class AccessStoreRegistration
 // The options type that carries the start checks of one store registration.
 internal sealed class AccessStoreCheck<TContext>
     where TContext : DbContext;
+
+// The session store of this package as the start check of
+// AddTasselliAccessStore reads it: whether revoking every session reaches the
+// remembered factor table the access store issues into.
+internal interface IRememberedFactorSessionReach
+{
+    RememberedFactorSessionReach Reach(DbContext access);
+}
+
+internal enum RememberedFactorSessionReach
+{
+    Same,
+    NoTable,
+    OtherTable,
+    NoAuditDetail,
+    OtherDatabase,
+}

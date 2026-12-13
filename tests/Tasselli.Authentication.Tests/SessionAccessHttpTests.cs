@@ -283,6 +283,40 @@ public sealed partial class SessionHttpTests
         Assert.Equal("country:US:host", signal.PlacementKey);
     }
 
+    // With the re-evaluation off a session no remembered factor admitted is
+    // judged by nothing, as before RFC 0002: a context the store answers
+    // that the read did not have is not cleared (this store could not).
+    [Fact]
+    public async Task WithReevaluationOffARefreshLeavesTheContextAlone()
+    {
+        AccessPeer peer = new() { Address = ZoneInside };
+        await using var host = new HttpFixture();
+        await host.StartAsync(services: services =>
+        {
+            ZoneServices(host, peer, null, null, options =>
+                options.ReevaluateOnRefresh = false
+            )(services);
+            services.AddSingleton<IInteractiveSessionStore>(
+                new GuardStore(host.State.Base.Store)
+                {
+                    Refreshed = grant =>
+                        grant with
+                        {
+                            Session = grant.Session with
+                            {
+                                ContextId = "context-2",
+                            },
+                        },
+                }
+            );
+        });
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        using HttpResponseMessage refreshed = await caller.SendRefreshAsync();
+
+        Assert.Equal(HttpStatusCode.OK, refreshed.StatusCode);
+    }
+
     [Theory]
     [InlineData(SessionProfile.Browser)]
     [InlineData(SessionProfile.Native)]

@@ -156,9 +156,15 @@ public sealed partial class LoginContinuationTests
             )
             .StartAsync(await VerifyAsync(f, client), Start(client));
         Assert.Equal(LoginStepStatus.SecondFactorRequired, prompt.Status);
-        // Not offered at all when the primary alone rules the grant out.
+        // Offered whatever the outcome and the roles, which the offer must
+        // not tell before a session exists; not offered outside every listed
+        // zone or without the option.
         Assert.Equal(
-            condition is "asked-not" or "zone-changes-between-steps",
+            condition
+                is "asked-not"
+                    or "zone-changes-between-steps"
+                    or "not-allow"
+                    or "excluded-role",
             prompt.RememberFactorOffered
         );
 
@@ -806,7 +812,7 @@ public sealed partial class LoginContinuationTests
     }
 
     [Fact]
-    public async Task ANetworkFreeGrantIsNotOfferedToAnExcludedRoleOrAfterANonAllow()
+    public async Task ANetworkFreeGrantIsOfferedButNeverIssuedToAnExcludedRoleOrAfterANonAllow()
     {
         await using PasswordFixture f = await FixtureAsync();
         string totp = await SeedFactorsAsync(f);
@@ -837,10 +843,158 @@ public sealed partial class LoginContinuationTests
             Branch
         );
 
-        Assert.Null(one.RememberFactorScope);
+        Assert.Equal(
+            RememberedFactorAccess.AnyNetworkScope,
+            one.RememberFactorScope
+        );
         Assert.Null(secret);
-        Assert.Null(two.RememberFactorScope);
+        Assert.Equal(
+            RememberedFactorAccess.AnyNetworkScope,
+            two.RememberFactorScope
+        );
         Assert.Null(other);
+        Assert.Equal(0, await f.AuditCountAsync(IssuedCode));
+    }
+
+    // RFC 0002, the offer before a session exists: the same answer for an
+    // Allow, a RequireMultiFactor and a Deny the factor step will refuse,
+    // and for a subject with an excluded role, so the prompt tells neither
+    // the outcome nor the roles. Only the scope differs, by the address.
+    [Theory]
+    [InlineData(Office, false, RememberedFactorAccess.ZoneScope)]
+    [InlineData(Office, true, RememberedFactorAccess.ZoneScope)]
+    [InlineData(Branch, true, RememberedFactorAccess.AnyNetworkScope)]
+    [InlineData(Branch, false, null)]
+    public async Task TheOfferIsTheSameWhateverTheOutcomeAndTheRoles(
+        string address,
+        bool anyNetwork,
+        string? scope
+    )
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        await SeedFactorsAsync(f);
+        Rig[] rigs =
+        [
+            new(f, anyNetwork: anyNetwork),
+            new(
+                f,
+                anyNetwork: anyNetwork,
+                rules:
+                [
+                    AccessPolicyTestSupport.Rule(
+                        "mfa-everywhere",
+                        AccessOutcome.RequireMultiFactor
+                    ),
+                ]
+            ),
+            new(
+                f,
+                anyNetwork: anyNetwork,
+                rules:
+                [
+                    AccessPolicyTestSupport.Rule(
+                        "deny-everywhere",
+                        AccessOutcome.Deny
+                    ),
+                ]
+            ),
+            new(
+                f,
+                anyNetwork: anyNetwork,
+                excluded: ["admin"],
+                roles: ["admin"]
+            ),
+        ];
+
+        List<(LoginStepStatus, bool, string?)> seen = [];
+        foreach (Rig rig in rigs)
+        {
+            SessionClient client = PasswordFixture.NewClient();
+            LoginStep prompt = await rig.Flow(address)
+                .StartAsync(await VerifyAsync(f, client), Start(client));
+            seen.Add(
+                (
+                    prompt.Status,
+                    prompt.RememberFactorOffered,
+                    prompt.RememberFactorScope
+                )
+            );
+            f.Clock.Advance(TimeSpan.FromSeconds(31));
+        }
+
+        Assert.Equal(
+            (LoginStepStatus.SecondFactorRequired, scope is not null, scope),
+            seen[0]
+        );
+        Assert.All(seen, one => Assert.Equal(seen[0], one));
+    }
+
+    [Fact]
+    public async Task AGrantThatCannotBeIssuedOrARefusalRowThatCannotBeWrittenIsCountedAndReportedNeverAFailedLogin()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        string totp = await SeedFactorsAsync(f);
+        List<string> reported = [];
+        using var metrics = new AccessMetrics();
+        Rig rig = new(
+            f,
+            store: new FailingIssueStore(new Rig(f).Store),
+            onError: (operation, _) => reported.Add(operation)
+        );
+
+        (LoginStep prompt, string? secret) = await rig.TryIssueAsync(totp);
+
+        Assert.True(prompt.RememberFactorOffered);
+        Assert.Null(secret);
+        Assert.Equal(["remembered_issue"], reported);
+        Assert.Contains(
+            ("tasselli.access.audit.errors", "operation=remembered_issue"),
+            metrics.Seen
+        );
+
+        // A refused grant whose row cannot be written still asks for the
+        // second factor.
+        (_, string issued) = await new Rig(f).IssueAsync(totp);
+        Rig refusing = new(
+            f,
+            store: new FailingIssueStore(new Rig(f).Store)
+            {
+                FailRejections = true,
+            },
+            onError: (operation, _) => reported.Add(operation)
+        );
+        LoginStep step = await refusing.StartAsync(issued, Branch);
+
+        Assert.Equal(LoginStepStatus.SecondFactorRequired, step.Status);
+        Assert.Equal(["remembered_issue", "remembered_rejected"], reported);
+        Assert.Contains(
+            ("tasselli.access.audit.errors", "operation=remembered_rejected"),
+            metrics.Seen
+        );
+    }
+
+    [Fact]
+    public async Task ARetryOfARememberedLoginReturnsTheSameSessionWithoutASecondUse()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        string totp = await SeedFactorsAsync(f);
+        Rig rig = new(f);
+        (_, string secret) = await rig.IssueAsync(totp);
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStart start = Start(client) with { RememberedFactor = secret };
+
+        LoginStep first = await rig.Flow(Office)
+            .StartAsync(await VerifyAsync(f, client), start);
+        // The lost response is resent on the continuation it carried, with
+        // the same requestId.
+        LoginStep again = await rig.Flow(Office)
+            .FinishAsync(first.Continuation!, start);
+
+        Assert.Equal(LoginStepStatus.SignedIn, first.Status);
+        Assert.Equal(LoginStepStatus.SignedIn, again.Status);
+        Assert.True(again.Grant!.Replayed);
+        Assert.Equal(first.Grant!.Session.Id, again.Grant.Session.Id);
+        Assert.Equal(1, await f.AuditCountAsync(UsedCode));
     }
 
     [Fact]
@@ -917,6 +1071,7 @@ public sealed partial class LoginContinuationTests
         private readonly AuthenticationPolicyEvaluator? _principals;
         private readonly bool _enabled;
         private readonly bool _anyNetwork;
+        private readonly Action<string, Exception>? _onError;
 
         public IRememberedFactorStore Store { get; }
 
@@ -933,10 +1088,12 @@ public sealed partial class LoginContinuationTests
             bool enabled = true,
             bool anyNetwork = false,
             IRememberedFactorStore? store = null,
-            ISecuritySignalWriter? signals = null
+            ISecuritySignalWriter? signals = null,
+            Action<string, Exception>? onError = null
         )
         {
             _f = f;
+            _onError = onError;
             _harness = new(f);
             _excluded = excluded is null ? [] : [.. excluded];
             _signals = signals;
@@ -1014,7 +1171,8 @@ public sealed partial class LoginContinuationTests
                 Store,
                 _principals,
                 _f.Clock,
-                _signals
+                _signals,
+                _onError
             );
 
         public Task<LoginStep> StartAsync(
@@ -1175,6 +1333,8 @@ public sealed partial class LoginContinuationTests
     private sealed class FailingIssueStore(IRememberedFactorStore inner)
         : IRememberedFactorStore
     {
+        public bool FailRejections { get; init; }
+
         public Task<RememberedFactorGrant> IssueAsync(
             RememberedFactorIssue issue,
             DateTimeOffset now,
@@ -1202,7 +1362,15 @@ public sealed partial class LoginContinuationTests
             RememberedFactorRejection reason,
             DateTimeOffset now,
             CancellationToken cancellationToken = default
-        ) => inner.RecordRejectedAsync(grant, reason, now, cancellationToken);
+        ) =>
+            FailRejections
+                ? throw new InvalidOperationException("The store is down.")
+                : inner.RecordRejectedAsync(
+                    grant,
+                    reason,
+                    now,
+                    cancellationToken
+                );
 
         public Task<bool> RevokeAsync(
             RememberedFactorGrant grant,

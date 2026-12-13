@@ -22,6 +22,12 @@ public sealed class AuthenticationActorScope
 
     internal AuthenticationActor? Actor { get; private set; }
 
+    // The session whose own login this request counts as Primary: one a
+    // remembered factor admitted, on a request whose tenant did not opt in to
+    // relaxations (RFC 0002). Set by the access check of the tenant, before
+    // any assurance of the request is measured.
+    private Guid? _primarySession;
+
     // Set once an enrollment challenge recorded StepUp for its completion.
     internal bool StepUpRecorded { get; set; }
 
@@ -65,6 +71,11 @@ public sealed class AuthenticationActorScope
         });
     }
 
+    internal void CountAsPrimary(Guid sessionId) => _primarySession = sessionId;
+
+    internal bool CountsAsPrimary(Guid sessionId) =>
+        _primarySession == sessionId;
+
     internal void RaiseFloor(AssuranceRequirement floor)
     {
         ArgumentNullException.ThrowIfNull(floor);
@@ -95,6 +106,19 @@ public sealed class AuthenticationActorScope
     // session's assurance; the elevation is kept as is.
     internal AuthenticationActor Apply(AuthenticationActor actor)
     {
+        // The session's own login only: a proof folded in below is a live
+        // factor and still lifts it.
+        if (
+            actor.SessionId is { } session
+            && _primarySession == session
+            && AuthenticationRules.Meets(
+                actor.Assurance,
+                AuthenticationAssurance.MultiFactor
+            )
+        )
+        {
+            actor = actor with { Assurance = AuthenticationAssurance.Primary };
+        }
         if (
             StepUp is not { } proof
             || actor.Subject is null

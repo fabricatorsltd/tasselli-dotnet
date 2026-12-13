@@ -133,8 +133,9 @@ public static partial class IdentityEndpoints
     /// Maps the Tasselli identity routes under prefix: the authentication
     /// state, password reauthentication (only with AddTasselliIdentity
     /// passwords), action confirmation (only with
-    /// AddTasselliActionConfirmation), factor management, step-up and
-    /// discoverable passkey login.
+    /// AddTasselliActionConfirmation), the user's remembered devices (only
+    /// with TasselliAccessOptions.RememberedFactor), factor management,
+    /// step-up and discoverable passkey login.
     /// Responses are a ResultEnvelope with Cache-Control: no-store and
     /// Vary: Origin; the group uses the InteractiveSessionDefaults.IdentityCors
     /// policy and WithTasselliDenials. Requires AddTasselliIdentity.
@@ -263,6 +264,22 @@ public static partial class IdentityEndpoints
         )
         {
             MapActionConfirmation(group);
+        }
+        // The user's own remembered devices, only when the host lets a
+        // device be remembered. Mapped with the user's other security routes,
+        // so a host that does not administer access through Tasselli still
+        // lets its users forget their devices.
+        if (
+            endpoints.ServiceProvider.GetService<AccessGateState>() is not null
+            && endpoints
+                .ServiceProvider.GetRequiredService<
+                    IOptions<TasselliAccessOptions>
+                >()
+                .Value.RememberedFactor
+                is not null
+        )
+        {
+            MapRememberedFactors(group);
         }
         MapFactors(group, routes);
         MapStepUp(group, routes);

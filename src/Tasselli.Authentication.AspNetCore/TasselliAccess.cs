@@ -154,21 +154,35 @@ public static class TasselliAccess
         LoginAccess.Register(services);
         RememberedFactorAccess.Register(services);
         RelaxedAssurance.Register(services);
-        services.TryAddSingleton(provider => new RememberedFactorSource(
-            provider
-                .GetRequiredService<IOptions<TasselliAccessOptions>>()
-                .Value.RememberedFactor
-                is { } remembered
-                ? new RememberedFactorSettings(
-                    remembered.Lifetime,
-                    remembered.ExcludedRoles.IsDefault
-                        ? []
-                        : remembered.ExcludedRoles,
-                    remembered.MaximumPerSubject,
-                    remembered.AnyNetwork
-                )
-                : null
-        ));
+        services.TryAddSingleton(provider =>
+        {
+            ILogger? logger = provider
+                .GetService<ILoggerFactory>()
+                ?.CreateLogger("Tasselli.Authentication.Access");
+            return new RememberedFactorSource(
+                provider
+                    .GetRequiredService<IOptions<TasselliAccessOptions>>()
+                    .Value.RememberedFactor
+                    is { } remembered
+                    ? new RememberedFactorSettings(
+                        remembered.Lifetime,
+                        remembered.ExcludedRoles.IsDefault
+                            ? []
+                            : remembered.ExcludedRoles,
+                        remembered.MaximumPerSubject,
+                        remembered.AnyNetwork
+                    )
+                    : null,
+                logger is null
+                    ? null
+                    : (operation, error) =>
+                        AccessHostedLog.RememberedWriteFailed(
+                            logger,
+                            operation,
+                            error.GetType().Name
+                        )
+            );
+        });
         services.TryAddScoped<AccessRequestContext>();
         services.TryAddScoped<IAccessRequestContext>(provider =>
             provider.GetRequiredService<AccessRequestContext>()

@@ -182,6 +182,11 @@ public sealed partial class StrongAuthenticationTests
             modelBuilder.ApplyConfiguration(
                 new AuthenticationAuditAccessConfiguration()
             );
+            // A host with RememberedFactor revokes the grants with every
+            // session, on the session store's context.
+            modelBuilder.ApplyConfiguration(
+                new RememberedFactorConfiguration()
+            );
         }
     }
 

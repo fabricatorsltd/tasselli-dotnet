@@ -34,7 +34,7 @@ public sealed record LoginStart(SessionClient Client, string RequestId)
     /// <summary>Since 0.34.0: false when the client does not want a presented remembered factor used on this login, for example the one that follows an Authentication.MfaLoginRequired a remembered session got. Default true.</summary>
     public bool UseRememberedFactor { get; init; } = true;
 
-    /// <summary>Since 0.34.0: on a TOTP or passkey second factor, the client asks to remember this device. It issues a grant only when the step before it offered one (LoginStep.RememberFactorOffered), and never after a recovery code.</summary>
+    /// <summary>Since 0.34.0: on a TOTP or passkey second factor, the client asks to remember this device. It issues a grant only when the step before it offered one (LoginStep.RememberFactorOffered), the folded access outcome is Allow and the subject has no excluded role, and never after a recovery code; a refused issue answers as an accepted one without the secret.</summary>
     public bool RememberFactor { get; init; }
 
     public override string ToString() => "[login start]";
@@ -72,7 +72,7 @@ public sealed record LoginStep(
     /// <summary>SecondFactorRequired: Totp, Passkey and Recovery as offered.</summary>
     public StrongAuthenticationMethods Methods { get; init; }
 
-    /// <summary>Since 0.34.0, SecondFactorRequired: a successful TOTP or passkey would let the client remember this device (RememberFactor on the completion). Set only after a valid primary, from conditions the policy decides and never from the client.</summary>
+    /// <summary>Since 0.34.0, SecondFactorRequired: the client may ask to remember this device on a TOTP or passkey (RememberFactor on the completion). Set only after a valid primary, whenever the address is inside a listed zone or RememberedFactor.AnyNetwork is on, whatever the access outcome and the subject's roles: the grant itself is issued only when they allow it.</summary>
     public bool RememberFactorOffered => RememberFactorScope is not null;
 
     /// <summary>Since 0.34.0, SecondFactorRequired: what a grant of this login would cover when RememberFactorOffered: "zone" (honored only inside the listed zone it is issued in) or "anyNetwork" (honored from any address; RememberedFactor.AnyNetwork); null when none is offered.</summary>
@@ -488,11 +488,9 @@ public sealed class LoginFlowService
                 Continuation = continuation,
                 ExpiresAt = current.ExpiresAt,
                 Methods = current.Methods,
-                RememberFactorScope = await OfferedScopeAsync(
-                    current.Subject,
+                RememberFactorScope = OfferedScope(
                     current.Access,
-                    current.Methods,
-                    ct
+                    current.Methods
                 ),
             };
         }
@@ -1033,12 +1031,7 @@ public sealed class LoginFlowService
                 Continuation = issued,
                 ExpiresAt = created.ExpiresAt,
                 Methods = methods,
-                RememberFactorScope = await OfferedScopeAsync(
-                    subject,
-                    access,
-                    methods,
-                    ct
-                ),
+                RememberFactorScope = OfferedScope(access, methods),
             };
         }
         // The token lets a caller resend after a lost response.
@@ -1376,7 +1369,8 @@ public sealed class LoginFlowService
         AuthenticationTicket? proof,
         LoginStart start,
         LoginAccessState? access,
-        CancellationToken ct
+        CancellationToken ct,
+        DateTimeOffset? absoluteLimit = null
     )
     {
         if (LoginAccess.Denies(access))
@@ -1449,7 +1443,8 @@ public sealed class LoginFlowService
             proof.Token,
             start,
             access,
-            ct
+            ct,
+            absoluteLimit
         );
     }
 
@@ -1459,7 +1454,8 @@ public sealed class LoginFlowService
         string proof,
         LoginStart start,
         LoginAccessState? access,
-        CancellationToken ct
+        CancellationToken ct,
+        DateTimeOffset? absoluteLimit = null
     )
     {
         // A login that must have a factor and has none gets the setup
@@ -1489,6 +1485,7 @@ public sealed class LoginFlowService
                     ? start.Persistent
                     : current.Persistent,
                 ForcedRestriction = forced,
+                AbsoluteLimit = absoluteLimit,
             },
             ct
         );
@@ -1937,26 +1934,24 @@ public sealed class LoginFlowService
                     ct
                 )
         );
+        // The session ends with the grant that admitted it.
         return await CompleteAsync(
             reserved,
             RememberedChallenge,
             proof,
             start,
             access,
-            ct
+            ct,
+            grant.ExpiresAt
         );
     }
 
-    // The scope of the grant a TOTP or passkey of this login could issue.
-    private async Task<string?> OfferedScopeAsync(
-        AuthenticationSubject subject,
+    // The scope a TOTP or passkey of this login may ask to remember, the
+    // same whatever the access outcome and the subject's roles.
+    private string? OfferedScope(
         LoginAccessState? access,
-        StrongAuthenticationMethods methods,
-        CancellationToken ct
-    ) =>
-        Remembered is null
-            ? null
-            : await Remembered.OfferedScopeAsync(subject, access, methods, ct);
+        StrongAuthenticationMethods methods
+    ) => Remembered?.OfferedScope(access, methods);
 
     // After a TOTP or passkey login that started a session, a grant when the
     // client asked and the policy allows it; a replayed response never

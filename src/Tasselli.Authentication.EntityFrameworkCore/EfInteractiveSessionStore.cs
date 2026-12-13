@@ -1,18 +1,100 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Auditing;
 
 namespace Tasselli.Authentication.EntityFrameworkCore;
 
 public sealed partial class EfStrongAuthenticationStore<TContext>
+    : IRememberedFactorSessionStore,
+        IRememberedFactorSessionReach
     where TContext : DbContext
 {
     private const int AccessTokenKind = 0;
     private const int RefreshTokenKind = 1;
     private const int LoginReceiptKind = 2;
+
+    // Reads the models and the provider-reported connection names only; no
+    // connection is opened.
+    RememberedFactorSessionReach IRememberedFactorSessionReach.Reach(
+        DbContext access
+    )
+    {
+        using TContext context = factory.CreateDbContext();
+        IEntityType? mine = context.Model.FindEntityType(
+            typeof(RememberedFactorRecord)
+        );
+        if (mine is null)
+        {
+            return RememberedFactorSessionReach.NoTable;
+        }
+        if (
+            access.Model.FindEntityType(typeof(RememberedFactorRecord))
+                is { } theirs
+            && (
+                mine.GetTableName() != theirs.GetTableName()
+                || mine.GetSchema() != theirs.GetSchema()
+            )
+        )
+        {
+            return RememberedFactorSessionReach.OtherTable;
+        }
+        if (!EfAccessChainSource<TContext>.MapsAccessDetails(context))
+        {
+            return RememberedFactorSessionReach.NoAuditDetail;
+        }
+        if (
+            context.GetType() != access.GetType()
+            && context.Database.IsRelational()
+            && access.Database.IsRelational()
+        )
+        {
+            System.Data.Common.DbConnection mineConnection =
+                context.Database.GetDbConnection();
+            System.Data.Common.DbConnection theirConnection =
+                access.Database.GetDbConnection();
+            if (
+                !string.Equals(
+                    mineConnection.DataSource,
+                    theirConnection.DataSource,
+                    StringComparison.OrdinalIgnoreCase
+                )
+                || !string.Equals(
+                    mineConnection.Database,
+                    theirConnection.Database,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            {
+                return RememberedFactorSessionReach.OtherDatabase;
+            }
+        }
+        return RememberedFactorSessionReach.Same;
+    }
+
+    Task<
+        IReadOnlyList<EndedImpersonation>
+    > IRememberedFactorSessionStore.RevokeOtherSessionsKeepingAsync(
+        SessionState initiator,
+        string? keptSecretHash,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) =>
+        RevokeSessionsAsync(
+            initiator,
+            Guid.Empty,
+            now,
+            false,
+            true,
+            cancellationToken,
+            rememberedFactors: true,
+            keptSecretHash: keptSecretHash
+        );
 
     public Task InvalidateSubjectAsync(
         AuthenticationSubject subject,
@@ -193,6 +275,16 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         request.Now + limited.MaximumLifetime
                     )
                     : request.Now + request.AbsoluteLifetime;
+                // A session a remembered factor admitted ends with its grant,
+                // whichever route redeemed the proof.
+                if (completion.RememberedFactorExpiresAt is { } until)
+                {
+                    if (until <= request.Now)
+                    {
+                        throw InvalidSession();
+                    }
+                    absolute = Earlier(absolute, until);
+                }
                 DateTimeOffset refresh = Earlier(
                     request.Now + request.RefreshLifetime,
                     absolute
@@ -1737,6 +1829,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     ended,
                     cancellationToken
                 );
+                await RevokeRememberedFactorsAsync(
+                    context,
+                    subject,
+                    key,
+                    now,
+                    cancellationToken
+                );
                 WriteAccount(
                     row,
                     account with
@@ -1771,7 +1870,9 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         DateTimeOffset now,
         bool all,
         bool others,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool rememberedFactors = false,
+        string? keptSecretHash = null
     ) =>
         SessionTransactionAsync<IReadOnlyList<EndedImpersonation>>(
             async context =>
@@ -1849,6 +1950,20 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         ended,
                         cancellationToken
                     );
+                }
+                if (all || others && rememberedFactors)
+                {
+                    await RevokeRememberedFactorsAsync(
+                        context,
+                        account.Subject,
+                        key,
+                        now,
+                        cancellationToken,
+                        keptSecretHash
+                    );
+                }
+                if (all || others)
+                {
                     WriteAccount(
                         row,
                         account with
@@ -1904,6 +2019,82 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 await NotifyAccessAsync(context, cancellationToken);
                 return result;
             });
+    }
+
+    // Revoking every session also revokes every remembered factor of the
+    // subject, in the same transaction and under the same account lock that
+    // issuing a grant takes, with one Authentication.RememberedFactorRevoked
+    // row as IRememberedFactorStore.RevokeAllAsync writes; revoking the other
+    // sessions keeps the grant of the device that asked (keptSecretHash). A
+    // context that does not map the table (a host without RememberedFactor)
+    // has none.
+    private async Task RevokeRememberedFactorsAsync(
+        TContext context,
+        AuthenticationSubject subject,
+        string key,
+        DateTimeOffset now,
+        CancellationToken cancellationToken,
+        string? keptSecretHash = null
+    )
+    {
+        if (
+            context.Model.FindEntityType(typeof(RememberedFactorRecord)) is null
+        )
+        {
+            return;
+        }
+        long ticks = now.UtcTicks;
+        IQueryable<RememberedFactorRecord> live = context
+            .Set<RememberedFactorRecord>()
+            .Where(row =>
+                row.AccountKey == key
+                && row.RevokedUtcTicks == null
+                && row.ExpiresUtcTicks > ticks
+            );
+        if (keptSecretHash is not null)
+        {
+            live = live.Where(row => row.SecretHash != keptSecretHash);
+        }
+        int revoked = await live.ExecuteUpdateAsync(
+            update =>
+                update.SetProperty(row => row.RevokedUtcTicks, (long?)ticks),
+            cancellationToken
+        );
+        if (revoked == 0)
+        {
+            return;
+        }
+        await AddAccessAuditAsync(
+            context,
+            AuthenticationRules.Hash(subject.Authority),
+            key,
+            now,
+            null,
+            null,
+            null,
+            true,
+            new AccessPolicyDetails(
+                AccessAuditKinds.RememberedRevoked,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+            ),
+            new Dictionary<string, object?>
+            {
+                ["count"] = revoked.ToString(CultureInfo.InvariantCulture),
+            },
+            cancellationToken
+        );
     }
 
     private static async Task<AuthenticationAccountRecord> LockAccountAsync(

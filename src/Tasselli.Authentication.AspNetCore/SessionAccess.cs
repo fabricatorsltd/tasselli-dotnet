@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.Access;
 
@@ -18,14 +19,22 @@ internal sealed partial class SessionAccess
 {
     private readonly HttpContext _http;
     private readonly AccessGateFeature _gate;
+    private readonly bool _evaluate;
 
-    private SessionAccess(HttpContext http, AccessGateFeature gate)
+    // evaluate false: ReevaluateOnRefresh is off, and only the checks of a
+    // session a remembered factor admitted run.
+    private SessionAccess(
+        HttpContext http,
+        AccessGateFeature gate,
+        bool evaluate
+    )
     {
         _http = http;
         _gate = gate;
+        _evaluate = evaluate;
     }
 
-    /// <summary>The check of /refresh: null when access is not registered or ReevaluateOnRefresh is off. Throws Authentication.AccessPolicyUnavailable when access is registered and the gate did not run.</summary>
+    /// <summary>The check of /refresh: null when access is not registered. With ReevaluateOnRefresh off only a session a remembered factor admitted is checked. Throws Authentication.AccessPolicyUnavailable when access is registered and the gate did not run.</summary>
     internal static Func<
         RefreshAccessContext,
         CancellationToken,
@@ -33,18 +42,24 @@ internal sealed partial class SessionAccess
     >? RefreshCheck(HttpContext http)
     {
         AccessGateFeature? gate = http.RequireAccessGate();
-        if (
-            gate is null
-            || !http
-                .RequestServices.GetRequiredService<
-                    IOptions<TasselliAccessOptions>
-                >()
-                .Value.ReevaluateOnRefresh
-        )
+        if (gate is null)
         {
             return null;
         }
-        return new SessionAccess(http, gate).RefreshAsync;
+        TasselliAccessOptions options = http
+            .RequestServices.GetRequiredService<
+                IOptions<TasselliAccessOptions>
+            >()
+            .Value;
+        // A session a remembered factor admitted is bounded by the zone of its
+        // grant even with the re-evaluation off: it is the only bound on a
+        // stolen one outside that zone. It ends too once RememberedFactor is
+        // switched off, so the check runs whatever the options say now.
+        return new SessionAccess(
+            http,
+            gate,
+            options.ReevaluateOnRefresh
+        ).RefreshAsync;
     }
 
     /// <summary>The check of /elevate: null when access is not registered. Throws Authentication.AccessPolicyUnavailable when access is registered and the gate did not run.</summary>
@@ -59,7 +74,7 @@ internal sealed partial class SessionAccess
         {
             return null;
         }
-        return new SessionAccess(http, gate).ElevateAsync;
+        return new SessionAccess(http, gate, true).ElevateAsync;
     }
 
     /// <summary>The Refresh point. A block that matched since the gate looked answers InvalidSession and revokes nothing; a host Deny revokes; a host RequireMultiFactor (RequireFreshStepUp folds to it) revokes a session below MultiFactor, except a SetupRequired session, which that outcome admitted; a tenant Deny, or a tenant factor on a session below MultiFactor, clears the selected context; an unreadable policy, or an evaluated row that cannot be written for a refresh that would rotate, is Unavailable.</summary>
@@ -69,6 +84,13 @@ internal sealed partial class SessionAccess
     )
     {
         SessionState session = context.Session;
+        if (!_evaluate)
+        {
+            return session.Authentication.RememberedFactorId is null
+                ? RefreshAccessOutcome.Unjudged
+                : await RememberedAsync(session, context.Roles)
+                    ?? RefreshAccessOutcome.Unjudged;
+        }
         Evaluation found;
         try
         {
@@ -104,6 +126,7 @@ internal sealed partial class SessionAccess
             session.Authentication.Assurance,
             AuthenticationAssurance.MultiFactor
         );
+        bool remembered = session.Authentication.RememberedFactorId is not null;
         AccessDecision? tenant = found.Tenant;
         if (
             host.Outcome == AccessOutcome.Deny
@@ -132,12 +155,26 @@ internal sealed partial class SessionAccess
             await AuditAsync(AccessPoint.Refresh, session, host, null);
             return RefreshAccessOutcome.Revoke;
         }
+        // A session a remembered factor admitted is held to its grant first:
+        // outside the zone of the grant, with the zone gone or edited, with an
+        // excluded role now or with the grant revoked, it ends as a host
+        // RequireMultiFactor does. The refresh is the only bound a stolen
+        // remembered session has outside its zone.
+        if (
+            remembered
+            && await RememberedAsync(session, context.Roles) is { } ended
+        )
+        {
+            return ended;
+        }
         // A SetupRequired session is what RequireMultiFactor gives a subject
         // without a factor at login: it can only enroll one, so the same
-        // outcome at refresh leaves it to finish.
+        // outcome at refresh leaves it to finish. A remembered session is
+        // below MultiFactor for a host factor, as relaxations never survive a
+        // non-Allow outcome.
         if (
             host.Outcome != AccessOutcome.Allow
-            && belowMultiFactor
+            && (belowMultiFactor || remembered)
             && session.Restriction?.Kind != SessionRestrictionKind.SetupRequired
         )
         {
@@ -153,12 +190,15 @@ internal sealed partial class SessionAccess
         // a session below MultiFactor, as nothing at refresh can meet it and
         // the client selects the context again, which asks the tenant entry
         // point. A MultiFactor session meets a tenant's factor as it meets
-        // the host's, and keeps its context.
+        // the host's, and keeps its context. A remembered session is below
+        // MultiFactor for a tenant's factor too, whether or not the tenant
+        // opted in: a non-Allow outcome voids every relaxation.
         if (
             tenant is not null
             && (
                 tenant.Outcome == AccessOutcome.Deny
-                || tenant.Outcome != AccessOutcome.Allow && belowMultiFactor
+                || tenant.Outcome != AccessOutcome.Allow
+                    && (belowMultiFactor || remembered)
             )
         )
         {
@@ -272,6 +312,123 @@ internal sealed partial class SessionAccess
         {
             throw AccessGateExtensions.Unavailable();
         }
+    }
+
+    // What a refresh of a session a remembered factor admitted decides on its
+    // own: null when the grant still holds, RequireMultiFactor when it does
+    // not (the session ends and the client signs in again with a factor) and
+    // Unavailable when the gate or the store cannot be trusted. One indexed
+    // read of the grant by its id.
+    private async Task<RefreshAccessOutcome?> RememberedAsync(
+        SessionState session,
+        ImmutableArray<string> roles
+    )
+    {
+        SessionAuthentication login = session.Authentication;
+        IServiceProvider services = _http.RequestServices;
+        RememberedFactorOptions? options = services
+            .GetRequiredService<IOptions<TasselliAccessOptions>>()
+            .Value.RememberedFactor;
+        AccessPolicySnapshot snapshot = services
+            .GetRequiredService<AccessGateState>()
+            .Snapshot;
+        if (
+            options is null
+            || services.GetService<IRememberedFactorStore>() is not { } store
+            || login.RememberedFactorId is not { } id
+        )
+        {
+            // The option was switched off since: no weaker session stays.
+            return RefreshAccessOutcome.RequireMultiFactor;
+        }
+        if (_gate.Faulted)
+        {
+            return RefreshAccessOutcome.Unavailable;
+        }
+        TimeProvider clock = services.GetService<TimeProvider>()
+            ?? TimeProvider.System;
+        RememberedFactorGrant? grant;
+        AuthenticationAccount account;
+        try
+        {
+            grant = await store.FindByIdAsync(id, CancellationToken.None);
+            account = await services
+                .GetRequiredService<IStrongAuthenticationStore>()
+                .ReadAsync(login.Subject, CancellationToken.None)
+                ?? AuthenticationRules.Empty(login.Subject);
+        }
+#pragma warning disable CA1031 // A grant that cannot be read leaves the refresh to retry: nothing rotates and nothing is revoked.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            return RefreshAccessOutcome.Unavailable;
+        }
+        if (
+            grant is null
+            || grant.RevokedAt is not null
+            || grant.Subject != login.Subject
+        )
+        {
+            // Revoked, evicted (written as Revoked by the issue that evicted
+            // it) or erased: already audited where it happened.
+            return RefreshAccessOutcome.RequireMultiFactor;
+        }
+        // A network-free grant has no zone to hold the session to, and lives
+        // only while the option that issued it is on. The session lives no
+        // longer than its grant, and no longer than the versions of the
+        // account the grant was issued at.
+        string? zone = login.RememberedFactorZoneId;
+        RememberedFactorRejection reason =
+            grant.ExpiresAt <= clock.GetUtcNow()
+                ? RememberedFactorRejection.Expired
+            : account.SecurityVersion != grant.SecurityVersion
+            || account.CredentialVersion != grant.CredentialVersion
+                ? RememberedFactorRejection.Version
+            : zone is null && !options.AnyNetwork
+            || zone is not null
+                && snapshot.RelaxationZoneFingerprint(zone)
+                    != login.RememberedFactorZoneFingerprint
+            || options.ExcludedRoles.Any(role =>
+                roles.Contains(role, StringComparer.Ordinal)
+            )
+                ? RememberedFactorRejection.Policy
+            : zone is not null
+            && !snapshot.RelaxationZoneContains(zone, _gate.Address)
+                ? RememberedFactorRejection.OutsideZone
+            : RememberedFactorRejection.None;
+        if (reason == RememberedFactorRejection.None)
+        {
+            return null;
+        }
+        AccessTelemetry.Relaxation(
+            AccessRelaxation.RememberedFactor,
+            RelaxationResult.Rejected
+        );
+        if (reason == RememberedFactorRejection.OutsideZone)
+        {
+            RememberedFactorAccess.SignalOutside(
+                services.GetService<ISecuritySignalWriter>(),
+                clock,
+                login.Subject
+            );
+        }
+        try
+        {
+            // The revoke does not wait on the row.
+            await store.RecordRejectedAsync(
+                grant,
+                reason,
+                clock.GetUtcNow(),
+                CancellationToken.None
+            );
+        }
+#pragma warning disable CA1031 // A row that cannot be written never stops the session from ending.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            AccessTelemetry.AuditError("remembered_rejected");
+        }
+        return RefreshAccessOutcome.RequireMultiFactor;
     }
 
     // The host decision and, when the session's selected context is a tenant

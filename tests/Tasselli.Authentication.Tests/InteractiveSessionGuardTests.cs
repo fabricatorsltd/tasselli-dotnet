@@ -2,6 +2,7 @@ using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Kernel.Common;
 
 namespace Tasselli.Integrations.Tests;
@@ -695,6 +696,100 @@ public sealed class InteractiveSessionGuardTests
         );
 
         // Only a refresh that access judged clears a context it did not judge.
+        Assert.Equal("context-2", refreshed.Session.ContextId);
+    }
+
+    // RFC 0002 relaxations are opt-in: on a context shaped as before them (no
+    // remembered factor table), the session store refreshes and revokes the
+    // other sessions and every session as it did.
+    [Fact]
+    public async Task AContextWithoutTheRememberedFactorTableRefreshesAndRevokes()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        await using (
+            StrongAuthenticationTests.AuthenticationContext context =
+                f.Base.Factory.CreateDbContext()
+        )
+        {
+            Assert.Null(
+                context.Model.FindEntityType(typeof(RememberedFactorRecord))
+            );
+        }
+        SessionGrant first = await f.LoginAsync();
+        SessionGrant second = await f.LoginAsync();
+
+        SessionGrant refreshed = await f.Sessions.RefreshAsync(
+            first.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            f.Client(first)
+        );
+        await f.Sessions.RevokeOtherSessionsAsync(
+            refreshed.AccessToken,
+            f.Client(refreshed)
+        );
+        await InvalidSessionAsync(() =>
+            f.Sessions.RefreshAsync(
+                second.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                f.Client(second)
+            )
+        );
+        await f.Sessions.RevokeAsync(
+            refreshed.AccessToken,
+            f.Client(refreshed),
+            all: true
+        );
+
+        await InvalidSessionAsync(() =>
+            f.Sessions.RefreshAsync(
+                refreshed.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                f.Client(refreshed)
+            )
+        );
+    }
+
+    // A callback that judged nothing (re-evaluation off, no remembered
+    // factor) leaves the context as a host without access would: a judged
+    // one would clear it, which this store cannot do.
+    [Fact]
+    public async Task AnUnjudgedRefreshKeepsTheContextTheStoreAnswered()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        var store = new GuardStore(f.Base.Store)
+        {
+            Refreshed = grant =>
+                grant with
+                {
+                    Session = grant.Session with { ContextId = "context-2" },
+                },
+        };
+        InteractiveSessionService sessions = new(
+            store,
+            f.Principals,
+            Microsoft.Extensions.Options.Options.Create(
+                new InteractiveSessionOptions
+                {
+                    Authority = "cloud",
+                    ApplicationId = "test-product",
+                }
+            ),
+            f.Base.Clock,
+            [],
+            new LoginFlowScope()
+        );
+        SessionGrant grant = await f.LoginAsync();
+
+        SessionGrant refreshed = await sessions.RefreshAsync(
+            grant.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            f.Client(grant),
+            (_, _) => ValueTask.FromResult(RefreshAccessOutcome.Unjudged),
+            default
+        );
+
         Assert.Equal("context-2", refreshed.Session.ContextId);
     }
 

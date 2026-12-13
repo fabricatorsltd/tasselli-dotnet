@@ -199,6 +199,16 @@ internal static partial class AccessHostedLog
     internal static partial void NoHostedStore(ILogger logger);
 
     [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "A remembered factor write failed at {Operation} ({ErrorType}); the login went on without it."
+    )]
+    internal static partial void RememberedWriteFailed(
+        ILogger logger,
+        string operation,
+        string errorType
+    );
+
+    [LoggerMessage(
         Level = LogLevel.Warning,
         Message = "Rule {RuleId} of tenant {TenantId} names a host zone that is gone or not marked TenantReferable, so the tenant answers 503 Authentication.AccessPolicyUnavailable until the rule or the zone is fixed."
     )]

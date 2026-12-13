@@ -523,6 +523,40 @@ public sealed partial class SessionHttpTests
         await TicketAsync(caller, challenge, null);
     }
 
+    // RFC 0001: an acknowledgement-only challenge is verified with a body
+    // that omits phrase, not only with an explicit null.
+    [Fact]
+    public async Task AnAcknowledgementIsVerifiedWithABodyThatOmitsThePhrase()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects);
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        JsonElement challenge = await ChallengeAsync(
+            await caller.SendAsync(
+                "/projects/" + id + "/rename",
+                new { name = "New" }
+            )
+        );
+
+        JsonElement verified = await ValueAsync(
+            await caller.SendAsync(
+                Verify,
+                new
+                {
+                    challengeId = challenge
+                        .GetProperty("challengeId")
+                        .GetString(),
+                }
+            )
+        );
+
+        Assert.False(
+            string.IsNullOrEmpty(verified.GetProperty("ticket").GetString())
+        );
+    }
+
     [Fact]
     public async Task ProofsAreJudgedAsTheAssuranceWrapperJudgesThem()
     {

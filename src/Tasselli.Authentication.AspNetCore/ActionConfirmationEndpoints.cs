@@ -386,7 +386,10 @@ public static partial class IdentityEndpoints
     )]
     private static partial void LogActionPipelineMissing(ILogger logger);
 
-    private sealed record ActionVerifyInput(string? ChallengeId, string? Phrase)
+    private sealed record ActionVerifyInput(
+        string? ChallengeId,
+        string? Phrase = null
+    )
     {
         public override string ToString() => "[action verification input]";
     }

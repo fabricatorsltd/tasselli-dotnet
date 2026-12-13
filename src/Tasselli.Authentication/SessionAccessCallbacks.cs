@@ -27,6 +27,10 @@ internal enum RefreshAccessOutcome
     // would rotate could not be written: 503, nothing rotates, nothing is
     // revoked.
     Unavailable = 4,
+
+    // Nothing was judged (the re-evaluation is off and no remembered factor
+    // admitted the session): the refresh goes on as with no callback.
+    Unjudged = 5,
 }
 
 // The session a refresh is about, after the principal read and the

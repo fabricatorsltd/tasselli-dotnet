@@ -186,6 +186,10 @@ public sealed record AuthenticationCompletion(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RememberedFactorZoneFingerprint { get; init; }
 
+    /// <summary>Since 0.34.0: the expiry of the remembered factor; the session it starts never outlives it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? RememberedFactorExpiresAt { get; init; }
+
     public override string ToString() => "[authentication completion]";
 }
 

@@ -689,10 +689,25 @@ public static class SessionEndpoints
                                 transport,
                                 profile
                             );
+                            // The other devices lose their remembered
+                            // factors too; with RememberedFactor the asking
+                            // device keeps the one it presents.
+                            string? kept =
+                                http
+                                    .RequestServices.GetService<
+                                        IOptions<TasselliAccessOptions>
+                                    >()
+                                    ?.Value.RememberedFactor
+                                    is not null
+                                && transport.ReadRememberedFactor(http)
+                                    is { } secret
+                                    ? RememberedFactorAccess.Hash(secret)
+                                    : null;
                             await sessions.RevokeOtherSessionsAsync(
                                 transport.AccessToken(http, client),
                                 client,
                                 await RevocationStepUpAsync(http),
+                                kept,
                                 http.RequestAborted
                             );
                             return Results.NoContent();

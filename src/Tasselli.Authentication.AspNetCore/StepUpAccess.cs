@@ -91,8 +91,26 @@ internal static partial class StepUpAccess
         }
         AccessTelemetry.Decision(point, decision);
         Observe(services, decision);
+        await CountRememberedAsync(
+            services,
+            session,
+            decision,
+            tenant.Id,
+            cancellationToken
+        );
         return new Evaluated(decision, tenant.Id);
     }
+
+    /// <summary>The assurance of the session's own login on this request: Primary for a session a remembered factor admitted once a point of the request decided anything but Allow, or named a tenant that did not opt in.</summary>
+    internal static AuthenticationAssurance Effective(
+        HttpContext http,
+        SessionState session
+    ) =>
+        session.Authentication.RememberedFactorId is not null
+        && http.RequestServices.GetRequiredService<AuthenticationActorScope>()
+            .CountsAsPrimary(session.Id)
+            ? AuthenticationAssurance.Primary
+            : session.Authentication.Assurance;
 
     /// <summary>
     /// The decision of an access point for an explicit tenant the caller
@@ -698,7 +716,7 @@ internal static partial class StepUpAccess
         if (
             (
                 Refusal(decision)
-                ?? EntryRefusal(decision, session.Authentication.Assurance)
+                ?? EntryRefusal(decision, Effective(http, session))
             ) is
             { } refusal
         )
@@ -739,7 +757,7 @@ internal static partial class StepUpAccess
         if (
             proof
             || Floor(decision) is not { } floor
-            || !AuthenticationRules.Meets(login.Assurance, floor.Level)
+            || !AuthenticationRules.Meets(Effective(http, session), floor.Level)
         )
         {
             return false;
@@ -900,6 +918,37 @@ internal static partial class StepUpAccess
                     ?? AuthenticationRules.Empty(subject),
                 cancellationToken
             );
+    }
+
+    // A session a remembered factor admitted counts as Primary on a request
+    // where a point decided anything but Allow, the host's or a tenant's
+    // (relaxations never survive a non-Allow outcome), and on one that names
+    // a tenant that did not opt in to relaxations: the entry, the step-up and
+    // the proof it redeems all ask for a live factor there.
+    private static async Task CountRememberedAsync(
+        IServiceProvider services,
+        SessionState session,
+        AccessDecision decision,
+        string? tenantId,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            session.Authentication.RememberedFactorId is null
+            || decision.Outcome == AccessOutcome.Allow
+                && (
+                    string.IsNullOrEmpty(tenantId)
+                    || services.GetService<RelaxedAssurance>()
+                        is not { } relaxed
+                    || await relaxed.AppliesAsync(tenantId, cancellationToken)
+                )
+        )
+        {
+            return;
+        }
+        services
+            .GetRequiredService<AuthenticationActorScope>()
+            .CountAsPrimary(session.Id);
     }
 
     private static TimeSpan Clamp(TimeSpan age) =>

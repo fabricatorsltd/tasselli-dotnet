@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.Access;
 
 namespace Tasselli.Authentication.AspNetCore;
 
@@ -122,6 +123,9 @@ public sealed class SessionHttpTransport(
 {
     public const string BindingHeader = "X-Session-Binding";
     public const string CsrfHeader = "X-Session-CSRF";
+
+    /// <summary>Since 0.34.0 (RFC 0002): the header that presents the remembered factor secret on a primary login on any profile; a native client keeps the secret next to its refresh token and the Kit BFF keeps it in a cookie of its own and never gives it to the browser script.</summary>
+    public const string RememberedFactorHeader = "X-Tasselli-Remembered-Factor";
     private readonly SessionHttpOptions _options = settings.Value.IsValid()
         ? settings.Value
         : throw new InvalidOperationException(
@@ -134,6 +138,9 @@ public sealed class SessionHttpTransport(
 
     /// <summary>The Tasselli OIDC login outcome between the provider callback and the finish route.</summary>
     public string ContinuationCookie => _options.CookiePrefix + "continuation";
+
+    /// <summary>Since 0.34.0: the remembered factor secret of the browser profile, set only with RememberedFactor. HttpOnly, Secure and SameSite=Strict, host-only through the prefix, with a Max-Age equal to what is left of the grant; it outlives a sign-out on purpose.</summary>
+    public string RememberedFactorCookie => _options.CookiePrefix + "rf";
 
     /// <summary>The session assertion; written only with AddTasselliSessionAssertions.</summary>
     public string ContextCookie => _options.CookiePrefix + "context";
@@ -401,6 +408,92 @@ public sealed class SessionHttpTransport(
     internal bool IsBrowserSession(HttpContext context) =>
         ReadCurrent(context).Profile == SessionProfile.Browser;
 
+    /// <summary>The remembered factor secret a primary login request presents: the cookie of the browser profile or the X-Tasselli-Remembered-Factor header of any profile. A header and a cookie that differ, a value that is not a secret and a repeated header or cookie all present nothing, and never an error, so a client that sends garbage logs in as one that sends none.</summary>
+    internal string? ReadRememberedFactor(HttpContext context)
+    {
+        bool header = context.Request.Headers.TryGetValue(
+            RememberedFactorHeader,
+            out Microsoft.Extensions.Primitives.StringValues values
+        );
+        string? fromHeader = header && values.Count == 1 ? values[0] : null;
+        string? fromCookie = null;
+        bool cookie = false;
+        if (
+            context.Request.Cookies.TryGetValue(
+                RememberedFactorCookie,
+                out string? value
+            )
+        )
+        {
+            cookie = true;
+            fromCookie =
+                context
+                    .Request.Headers.Cookie.ToString()
+                    .Split(';')
+                    .Count(item =>
+                        item.TrimStart()
+                            .StartsWith(
+                                RememberedFactorCookie + "=",
+                                StringComparison.Ordinal
+                            )
+                    ) == 1
+                    ? value
+                    : null;
+        }
+        if (header && (values.Count != 1 || fromHeader is null))
+        {
+            return null;
+        }
+        if (cookie && fromCookie is null)
+        {
+            return null;
+        }
+        if (fromHeader is not null && fromCookie is not null)
+        {
+            return string.Equals(
+                fromHeader,
+                fromCookie,
+                StringComparison.Ordinal
+            )
+                ? RememberedFactorAccess.Shaped(fromHeader)
+                : null;
+        }
+        return RememberedFactorAccess.Shaped(fromHeader ?? fromCookie);
+    }
+
+    internal bool HasRememberedFactorCookie(HttpContext context) =>
+        context.Request.Cookies.ContainsKey(RememberedFactorCookie);
+
+    // The secret of a grant a login issued, for the browser profile. Strict:
+    // it never rides a cross-site navigation, so the grant is read on the
+    // same-site request of each login.
+    internal void WriteRememberedFactor(
+        HttpContext context,
+        string secret,
+        DateTimeOffset expiresAt
+    )
+    {
+        TimeSpan left = expiresAt - clock.GetUtcNow();
+        if (left <= TimeSpan.Zero)
+        {
+            return;
+        }
+        CookieOptions options = RememberedCookieOptions();
+        options.MaxAge = left;
+        context.Response.Cookies.Append(
+            RememberedFactorCookie,
+            secret,
+            options
+        );
+    }
+
+    internal void ClearRememberedFactor(HttpContext context)
+    {
+        CookieOptions options = RememberedCookieOptions();
+        options.Expires = clock.GetUtcNow();
+        context.Response.Cookies.Delete(RememberedFactorCookie, options);
+    }
+
     // The assertion cookie follows the session's cookie mode; null deletes
     // it, so a BFF never keeps an older ctx or prd.
     internal void WriteContext(
@@ -636,6 +729,16 @@ public sealed class SessionHttpTransport(
             SameSite = SameSiteMode.Lax,
             Path = "/",
             Expires = expires,
+            IsEssential = true,
+        };
+
+    private static CookieOptions RememberedCookieOptions() =>
+        new()
+        {
+            HttpOnly = true,
+            Secure = true,
+            SameSite = SameSiteMode.Strict,
+            Path = "/",
             IsEssential = true,
         };
 

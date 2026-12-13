@@ -247,6 +247,11 @@ public sealed record SessionLoginOptions
         CancellationToken,
         Task
     >? Admission { get; init; }
+
+    // Set by the login flow of this package only. The latest absolute expiry
+    // the session may have: the expiry of the remembered factor that
+    // admitted the login.
+    internal DateTimeOffset? AbsoluteLimit { get; init; }
 }
 
 public sealed record SessionCredentials(
@@ -609,6 +614,19 @@ public interface IInteractiveSessionStore
     Task<int> PruneSessionsAsync(
         DateTimeOffset now,
         int batchSize,
+        CancellationToken cancellationToken
+    );
+}
+
+// The session store of this package, which revokes the remembered factors of
+// a subject with every session of it when its context maps the table, and
+// with the other sessions all but the one the device that asked presents.
+internal interface IRememberedFactorSessionStore
+{
+    Task<IReadOnlyList<EndedImpersonation>> RevokeOtherSessionsKeepingAsync(
+        SessionState initiator,
+        string? keptSecretHash,
+        DateTimeOffset now,
         CancellationToken cancellationToken
     );
 }

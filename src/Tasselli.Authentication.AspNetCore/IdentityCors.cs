@@ -16,7 +16,8 @@ internal sealed class IdentityCorsPolicyProvider(
     ICorsPolicyProvider inner,
     IOptions<SessionHttpOptions> sessions,
     IOptions<TasselliAssuranceOptions> assurance,
-    IOptions<TasselliActionConfirmationOptions>? actions = null
+    IOptions<TasselliActionConfirmationOptions>? actions = null,
+    IOptions<TasselliAccessOptions>? access = null
 ) : ICorsPolicyProvider
 {
     private static readonly string[] Methods =
@@ -65,7 +66,13 @@ internal sealed class IdentityCorsPolicyProvider(
             {
                 policy.Methods.Add(method);
             }
-            foreach (string header in Headers(assurance.Value, actions?.Value))
+            foreach (
+                string header in Headers(
+                    assurance.Value,
+                    actions?.Value,
+                    access?.Value.RememberedFactor is not null
+                )
+            )
             {
                 policy.Headers.Add(header);
             }
@@ -77,7 +84,8 @@ internal sealed class IdentityCorsPolicyProvider(
 
     private static IEnumerable<string> Headers(
         TasselliAssuranceOptions options,
-        TasselliActionConfirmationOptions? actions
+        TasselliActionConfirmationOptions? actions,
+        bool remembered
     )
     {
         yield return HeaderNames.ContentType;
@@ -89,6 +97,11 @@ internal sealed class IdentityCorsPolicyProvider(
         {
             yield return actions.TicketHeader;
             yield return actions.OperationKeyHeader;
+        }
+        if (remembered)
+        {
+            // A native client in a web view presents its remembered factor.
+            yield return SessionHttpTransport.RememberedFactorHeader;
         }
     }
 }
@@ -120,7 +133,8 @@ internal static class IdentityCors
                     ? null
                     : provider.GetRequiredService<
                         IOptions<TasselliActionConfirmationOptions>
-                    >()
+                    >(),
+                provider.GetService<IOptions<TasselliAccessOptions>>()
             ),
             wrapped.Lifetime
         );

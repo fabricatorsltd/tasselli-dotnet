@@ -12,7 +12,9 @@ namespace Tasselli.Authentication.Access;
 // is the MultiFactor the host gave it. A tenant whose opt-in cannot be read,
 // and a host with AllowTenantRelaxation off, are tenants that did not opt in.
 // Only the session's own login assurance changes: a proof redeemed on the
-// request is a live factor and still counts.
+// request is a live factor and still counts. An access decision that is not
+// Allow voids the relaxation whatever the tenant says; the access points
+// apply that on top of this (StepUpAccess, SessionAccess, StateAccess).
 internal sealed class RelaxedAssurance
 {
     private readonly IAccessTenantSnapshots? _tenants;

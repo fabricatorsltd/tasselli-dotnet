@@ -864,6 +864,53 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task AnImpersonatedSessionIsRefusedOnTheRememberedFactorRoutes()
+    {
+        await using var host = new HttpFixture();
+        var admins = new AccessAdmins();
+        await using AccessStoreFixture store = await StartAccessAsync(
+            host,
+            admins,
+            access =>
+                access.RememberedFactor = new()
+                {
+                    AcknowledgeWeakerLogin = true,
+                    Zones = ["hq"],
+                },
+            // The access store keeps a database of its own here, which the
+            // start check refuses for the EF session store: a session store
+            // of another kind is not checked.
+            more: services =>
+                services.AddSingleton<IInteractiveSessionStore>(
+                    new GuardStore(host.State.Base.Store)
+                )
+        );
+        using PasskeyTests.SoftwareAuthenticator device =
+            await StaffDeviceAsync(host);
+        Caller caller = await ImpersonatingAsync(
+            host,
+            SessionProfile.Native,
+            device
+        );
+
+        foreach (string route in new[] { "", "/all" })
+        {
+            Assert.Equal(
+                (
+                    HttpStatusCode.Conflict,
+                    ImpersonationActions.AccessAdministration
+                ),
+                await RefusalAsync(
+                    await Remove(
+                        caller,
+                        Identity + "/remembered-factors" + route
+                    )
+                )
+            );
+        }
+    }
+
+    [Fact]
     public async Task AccessRoutesNeedAFreshMultiFactorAuthentication()
     {
         await using var host = new HttpFixture();

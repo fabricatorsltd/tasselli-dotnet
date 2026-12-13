@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -36,13 +37,184 @@ internal static class StateAccess
         string? reason = string.IsNullOrEmpty(tenantId)
             ? null
             : await ReasonAsync(http, feature, gate, tenantId);
+        TasselliAccessOptions options = http
+            .RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<TasselliAccessOptions>>()
+            .Value;
         return state with
         {
             Access = new(
                 zone is null ? null : new(zone.Id, zone.DisplayName),
                 reason
-            ),
+            )
+            {
+                RememberedFactor = options.RememberedFactor is null
+                    ? null
+                    : await RememberedAsync(http, feature),
+                Relaxations = options.RememberedFactor is null
+                    ? null
+                    : await RelaxationsAsync(
+                        http,
+                        feature,
+                        gate,
+                        options,
+                        tenantId
+                    ),
+            },
         };
+    }
+
+    // Whether a remembered factor is in effect for this request: the session
+    // was admitted by one (its grant gives the expiry), or the request
+    // presents a grant of this subject that could still be used. A store that
+    // cannot answer leaves it inactive: /state is not an evaluation point.
+    private static async Task<AuthenticationRememberedFactorStateV2> RememberedAsync(
+        HttpContext http,
+        SessionHttpIdentityFeature feature
+    )
+    {
+        CancellationToken cancel = http.RequestAborted;
+        IServiceProvider services = http.RequestServices;
+        SessionAuthentication login = feature.Identity.Session.Authentication;
+        DateTimeOffset now = (
+            services.GetService<TimeProvider>() ?? TimeProvider.System
+        ).GetUtcNow();
+        try
+        {
+            if (services.GetService<IRememberedFactorStore>() is not { } store)
+            {
+                return new(false, null);
+            }
+            if (login.RememberedFactorId is { } id)
+            {
+                // The grant that admitted the session, while it still holds:
+                // a revoked, expired or deleted one is in effect no more,
+                // and the next refresh ends the session.
+                return
+                    await store.FindByIdAsync(id, cancel) is { } admitting
+                    && admitting.Subject == login.Subject
+                    && admitting.RevokedAt is null
+                    && admitting.ExpiresAt > now
+                    ? new(true, admitting.ExpiresAt)
+                    {
+                        Scope = Scope(admitting),
+                    }
+                    : new(false, null);
+            }
+            if (
+                services
+                    .GetRequiredService<SessionHttpTransport>()
+                    .ReadRememberedFactor(http)
+                    is not { } secret
+                || await store.FindAsync(
+                    RememberedFactorAccess.Hash(secret),
+                    cancel
+                )
+                    is not { } grant
+                || grant.Subject != login.Subject
+                || grant.RevokedAt is not null
+                || grant.ExpiresAt <= now
+            )
+            {
+                return new(false, null);
+            }
+            AuthenticationAccount account = await services
+                .GetRequiredService<IStrongAuthenticationStore>()
+                .ReadAsync(login.Subject, cancel)
+                ?? AuthenticationRules.Empty(login.Subject);
+            return
+                account.SecurityVersion == grant.SecurityVersion
+                && account.CredentialVersion == grant.CredentialVersion
+                ? new(true, grant.ExpiresAt) { Scope = Scope(grant) }
+                : new(false, null);
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            throw;
+        }
+#pragma warning disable CA1031 // A store that cannot answer shows no remembered factor; reading the state never fails for it.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            return new(false, null);
+        }
+    }
+
+    private static string Scope(RememberedFactorGrant grant) =>
+        grant.ZoneId is null
+            ? RememberedFactorAccess.AnyNetworkScope
+            : RememberedFactorAccess.ZoneScope;
+
+    // The relaxations a login from this address would get now: the address
+    // is inside a listed zone, the host decision for a login is Allow, the
+    // subject has no excluded role and, with a tenant, that tenant accepts
+    // relaxations. A policy that cannot be read gives none.
+    private static async Task<ImmutableArray<string>> RelaxationsAsync(
+        HttpContext http,
+        SessionHttpIdentityFeature feature,
+        AccessGateFeature gate,
+        TasselliAccessOptions options,
+        string? tenantId
+    )
+    {
+        CancellationToken cancel = http.RequestAborted;
+        IServiceProvider services = http.RequestServices;
+        AccessPolicySnapshot snapshot = services
+            .GetRequiredService<AccessGateState>()
+            .Snapshot;
+        SessionAuthentication login = feature.Identity.Session.Authentication;
+        try
+        {
+            if (
+                options.RememberedFactor is not { } remembered
+                || snapshot.RelaxationZoneOf(gate.Address) is null
+                    && !remembered.AnyNetwork
+                || feature.Identity.Roles.Any(role =>
+                    remembered.ExcludedRoles.Contains(
+                        role,
+                        StringComparer.Ordinal
+                    )
+                )
+                // Only the built-in evaluator lets a login use a remembered
+                // factor, so only it advertises one.
+                || services.GetService<IAccessPolicyEvaluator>()
+                    is not AccessPolicyEvaluator evaluator
+                || await evaluator.EvaluateAsync(
+                    new AccessRequest(
+                        AccessPoint.Login,
+                        login.Subject,
+                        gate.Address,
+                        LoginMethods.None,
+                        feature.Identity.Roles
+                    ),
+                    cancel
+                )
+                    is not { Outcome: AccessOutcome.Allow, Unavailable: false }
+            )
+            {
+                return [];
+            }
+            if (!string.IsNullOrEmpty(tenantId))
+            {
+                // A tenant that has not opted in applies no relaxation.
+                return
+                    services.GetService<IAccessTenantSnapshots>() is { } tenants
+                    && await tenants.GetAsync(tenantId, cancel)
+                        is { RelaxationsApply: true }
+                    ? ["rememberedFactor"]
+                    : [];
+            }
+            return ["rememberedFactor"];
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            throw;
+        }
+#pragma warning disable CA1031 // A policy that cannot be read advertises no relaxation.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            return [];
+        }
     }
 
     // The tenant entry decision for this session, asked as the tenant entry
@@ -77,9 +249,22 @@ internal static class StateAccess
                 tenant,
                 cancel
             );
+            // The session's own login in that tenant: below MultiFactor when a
+            // remembered factor admitted it and the decision is not Allow or
+            // the tenant did not opt in, as at the entry itself.
             bool refused = StepUpAccess.EntryRefused(
                 decision,
-                session.Authentication.Assurance
+                session.Authentication.RememberedFactorId is not null
+                    && decision.Outcome != AccessOutcome.Allow
+                        ? AuthenticationAssurance.Primary
+                    : http.RequestServices.GetService<RelaxedAssurance>()
+                        is { } relaxed
+                        ? await relaxed.InTenantAsync(
+                            session.Authentication,
+                            tenantId,
+                            cancel
+                        )
+                    : session.Authentication.Assurance
             );
             return decision.Unavailable || !refused
                 ? null

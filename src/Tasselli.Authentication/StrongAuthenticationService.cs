@@ -1648,6 +1648,7 @@ public sealed partial class StrongAuthenticationService(
                 RememberedFactorId = remembered?.Id,
                 RememberedFactorZoneId = remembered?.ZoneId,
                 RememberedFactorZoneFingerprint = remembered?.ZoneFingerprint,
+                RememberedFactorExpiresAt = remembered?.ExpiresAt,
             };
             ImmutableArray<AuthenticationCompletion> current =
             [

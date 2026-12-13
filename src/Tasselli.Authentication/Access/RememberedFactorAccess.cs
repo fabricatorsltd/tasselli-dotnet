@@ -19,8 +19,11 @@ internal sealed record RememberedFactorSettings(
 // What the registration of AddTasselliAccess leaves for the login flow: the
 // settings of the option, or none when it is off. A holder, so that a host
 // without the option resolves it as an answer and not as a missing service.
+// OnError reports a grant or a refusal row that could not be written, which
+// never fails the login; AddTasselliAccess logs it.
 internal sealed record RememberedFactorSource(
-    RememberedFactorSettings? Settings
+    RememberedFactorSettings? Settings,
+    Action<string, Exception>? OnError = null
 );
 
 // The device secret a login issued, shown once. ToString is redacted.
@@ -55,6 +58,7 @@ internal sealed class RememberedFactorAccess
     private readonly AuthenticationPolicyEvaluator? _principals;
     private readonly TimeProvider _clock;
     private readonly ISecuritySignalWriter? _signals;
+    private readonly Action<string, Exception>? _onError;
 
     // True on a Login point of a host with the option, a store and its own
     // policy evaluator.
@@ -69,7 +73,8 @@ internal sealed class RememberedFactorAccess
         IRememberedFactorStore? store,
         AuthenticationPolicyEvaluator? principals,
         TimeProvider clock,
-        ISecuritySignalWriter? signals
+        ISecuritySignalWriter? signals,
+        Action<string, Exception>? onError = null
     )
     {
         _login = login;
@@ -78,17 +83,24 @@ internal sealed class RememberedFactorAccess
         _principals = principals;
         _clock = clock;
         _signals = signals;
+        _onError = onError;
     }
 
     internal static void Register(IServiceCollection services) =>
-        services.TryAddScoped(provider => new RememberedFactorAccess(
-            provider.GetRequiredService<LoginAccess>(),
-            provider.GetService<RememberedFactorSource>()?.Settings,
-            provider.GetService<IRememberedFactorStore>(),
-            provider.GetService<AuthenticationPolicyEvaluator>(),
-            provider.GetService<TimeProvider>() ?? TimeProvider.System,
-            provider.GetService<ISecuritySignalWriter>()
-        ));
+        services.TryAddScoped(provider =>
+        {
+            RememberedFactorSource? source =
+                provider.GetService<RememberedFactorSource>();
+            return new RememberedFactorAccess(
+                provider.GetRequiredService<LoginAccess>(),
+                source?.Settings,
+                provider.GetService<IRememberedFactorStore>(),
+                provider.GetService<AuthenticationPolicyEvaluator>(),
+                provider.GetService<TimeProvider>() ?? TimeProvider.System,
+                provider.GetService<ISecuritySignalWriter>(),
+                source?.OnError
+            );
+        });
 
     /// <summary>The secret the client presented, when it has the shape of one (43 URL-safe characters); anything else is no grant at all, never an error.</summary>
     internal static string? Shaped(string? presented) =>
@@ -102,19 +114,16 @@ internal sealed class RememberedFactorAccess
     internal static string Hash(string secret) =>
         AuthenticationRules.Hash(SecretPurpose + secret);
 
-    /// <summary>The scope of the grant a successful factor of this login could issue now, or null for none: "zone" when every step so far was inside the same listed zone, "anyNetwork" when it was not and RememberedFactor.AnyNetwork is on. Both need a folded decision of Allow, no excluded role and a real TOTP or passkey among the factors offered. The second-factor answer carries it as rememberFactorOffered and rememberFactorScope, so it appears only after a valid primary.</summary>
-    internal async Task<string?> OfferedScopeAsync(
-        AuthenticationSubject subject,
+    /// <summary>The scope a successful factor of this login may ask to remember, or null for none: "zone" when every step so far was inside the same listed zone, "anyNetwork" when it was not and RememberedFactor.AnyNetwork is on. It needs a real TOTP or passkey among the factors offered and nothing else: the folded access outcome and the subject's roles are judged only at issue, so the second-factor answer, which carries it as rememberFactorOffered and rememberFactorScope before a session exists, tells nothing about either. The scope itself tells whether the address is inside a listed zone.</summary>
+    internal string? OfferedScope(
         LoginAccessState? access,
-        StrongAuthenticationMethods methods,
-        CancellationToken cancellationToken
+        StrongAuthenticationMethods methods
     )
     {
         if (
             !Active
+            || access is null
             || (methods & Factors) == StrongAuthenticationMethods.None
-            || access is not { Outcome: (int)AccessOutcome.Allow }
-            || await ExcludedAsync(subject, cancellationToken)
         )
         {
             return null;
@@ -130,7 +139,7 @@ internal sealed class RememberedFactorAccess
         return _settings!.AnyNetwork ? AnyNetworkScope : null;
     }
 
-    /// <summary>Issues a grant after a TOTP or passkey login: never after a recovery code, and only when the same conditions that offered it still hold. Returns null for no grant, and a store that fails never fails the login the session already started.</summary>
+    /// <summary>Issues a grant after a TOTP or passkey login: never after a recovery code, only in a scope the login could be offered, and only when the folded access outcome is Allow and the subject has no excluded role. Returns null for no grant, silently whichever condition failed, and a store that fails never fails the login the session already started.</summary>
     internal async Task<RememberedFactorToken?> IssueAsync(
         AuthenticationSubject subject,
         LoginEpoch epoch,
@@ -146,13 +155,9 @@ internal sealed class RememberedFactorAccess
                     StrongAuthenticationMethods.Totp
                     or StrongAuthenticationMethods.Passkey
                 )
-            || await OfferedScopeAsync(
-                subject,
-                access,
-                method,
-                cancellationToken
-            )
-                is not { } scope
+            || OfferedScope(access, method) is not { } scope
+            || access is not { Outcome: (int)AccessOutcome.Allow }
+            || await ExcludedAsync(subject, cancellationToken)
         )
         {
             return null;
@@ -188,9 +193,10 @@ internal sealed class RememberedFactorAccess
             return new(secret, grant.ExpiresAt);
         }
 #pragma warning disable CA1031 // The session already started: a grant that could not be stored is no grant, never a failed login.
-        catch (Exception)
+        catch (Exception error)
 #pragma warning restore CA1031
         {
+            Failed("remembered_issue", error);
             return null;
         }
     }
@@ -431,6 +437,23 @@ internal sealed class RememberedFactorAccess
             );
         }
 #pragma warning disable CA1031 // A row that cannot be written never changes the answer: the login asks for its second factor.
+        catch (Exception error)
+#pragma warning restore CA1031
+        {
+            Failed("remembered_rejected", error);
+        }
+    }
+
+    // Counted on tasselli.access.audit.errors and reported to the host's
+    // log; a reporter that throws changes nothing.
+    private void Failed(string operation, Exception error)
+    {
+        AccessTelemetry.AuditError(operation);
+        try
+        {
+            _onError?.Invoke(operation, error);
+        }
+#pragma warning disable CA1031 // The reporter never changes the answer of the login.
         catch (Exception)
 #pragma warning restore CA1031
         { }

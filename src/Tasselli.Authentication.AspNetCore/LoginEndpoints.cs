@@ -350,6 +350,9 @@ public static partial class IdentityEndpoints
                                         http,
                                         input.LoginInformation
                                     ),
+                                RememberedFactor =
+                                    transport.ReadRememberedFactor(http),
+                                UseRememberedFactor = input.UseRememberedFactor,
                             };
                             // The size of the product context, before any
                             // password is verified.
@@ -464,7 +467,8 @@ public static partial class IdentityEndpoints
                                         transport,
                                         client,
                                         input.RequestId,
-                                        input.LoginInformation
+                                        input.LoginInformation,
+                                        input.RememberFactor
                                     ),
                                     http.RequestAborted
                                 )
@@ -569,6 +573,12 @@ public static partial class IdentityEndpoints
                                                 http,
                                                 input.LoginInformation
                                             ),
+                                        RememberedFactor =
+                                            transport.ReadRememberedFactor(
+                                                http
+                                            ),
+                                        UseRememberedFactor =
+                                            input.UseRememberedFactor,
                                     },
                                     http.RequestAborted
                                 )
@@ -614,6 +624,13 @@ public static partial class IdentityEndpoints
                                 http,
                                 input.LoginInformation
                             ),
+                            // Read here, on the same-site finish request,
+                            // not on the cross-site callback: a Strict
+                            // cookie never rides the callback.
+                            RememberedFactor = transport.ReadRememberedFactor(
+                                http
+                            ),
+                            UseRememberedFactor = input.UseRememberedFactor,
                         };
                         LoginFlowService.CheckStart(start);
                         SessionHttpTransport.OidcOutcome outcome =
@@ -740,7 +757,11 @@ public static partial class IdentityEndpoints
                                         transport,
                                         client,
                                         input.RequestId,
-                                        input.LoginInformation
+                                        input.LoginInformation,
+                                        // A recovery code never issues.
+                                        method
+                                            != StrongAuthenticationMethods.Recovery
+                                            && input.RememberFactor
                                     ),
                                     http.RequestAborted
                                 )
@@ -881,7 +902,8 @@ public static partial class IdentityEndpoints
         SessionHttpTransport transport,
         SessionClient client,
         string requestId,
-        SessionClientInformation? information
+        SessionClientInformation? information,
+        bool rememberFactor
     ) =>
         new(client, requestId)
         {
@@ -890,6 +912,7 @@ public static partial class IdentityEndpoints
                 http,
                 information
             ),
+            RememberFactor = rememberFactor,
         };
 
     // The session grant with a leading status, or the second-factor prompt.
@@ -901,7 +924,7 @@ public static partial class IdentityEndpoints
     {
         if (step.Status == LoginStepStatus.SecondFactorRequired)
         {
-            return (JsonObject)
+            var prompt = (JsonObject)
                 JsonSerializer.SerializeToNode(
                     new
                     {
@@ -919,6 +942,15 @@ public static partial class IdentityEndpoints
                     },
                     Json
                 )!;
+            // Present only when the policy would let a successful TOTP or
+            // passkey remember the device: a host without the option answers
+            // as before.
+            if (step.RememberFactorOffered)
+            {
+                prompt["rememberFactorOffered"] = true;
+                prompt["rememberFactorScope"] = step.RememberFactorScope;
+            }
+            return prompt;
         }
         var value = (JsonObject)
             JsonSerializer.SerializeToNode(
@@ -926,6 +958,25 @@ public static partial class IdentityEndpoints
                 Json
             )!;
         value.Insert(0, "status", "signedIn");
+        if (step.RememberedFactor is { } remembered)
+        {
+            if (step.Grant!.Session.Profile == SessionProfile.Browser)
+            {
+                // The browser keeps the secret in a cookie no script reads.
+                transport.WriteRememberedFactor(
+                    http,
+                    remembered.Secret,
+                    remembered.ExpiresAt
+                );
+            }
+            else
+            {
+                value["rememberedFactor"] = JsonSerializer.SerializeToNode(
+                    new { token = remembered.Secret, remembered.ExpiresAt },
+                    Json
+                );
+            }
+        }
         return value;
     }
 
@@ -935,7 +986,8 @@ public static partial class IdentityEndpoints
         string RequestId,
         bool Persistent = true,
         JsonElement? Context = null,
-        SessionClientInformation? LoginInformation = null
+        SessionClientInformation? LoginInformation = null,
+        bool UseRememberedFactor = true
     )
     {
         public override string ToString() => "[password login input]";
@@ -945,7 +997,8 @@ public static partial class IdentityEndpoints
         string Continuation,
         string Code,
         string RequestId,
-        SessionClientInformation? LoginInformation = null
+        SessionClientInformation? LoginInformation = null,
+        bool RememberFactor = false
     )
     {
         public override string ToString() => "[second factor input]";
@@ -958,7 +1011,8 @@ public static partial class IdentityEndpoints
         string ChallengeId,
         JsonElement Credential,
         string RequestId,
-        SessionClientInformation? LoginInformation = null
+        SessionClientInformation? LoginInformation = null,
+        bool RememberFactor = false
     );
 
     private sealed record EmailLinkInput(string Login)
@@ -971,7 +1025,8 @@ public static partial class IdentityEndpoints
         string RequestId,
         bool Persistent = true,
         JsonElement? Context = null,
-        SessionClientInformation? LoginInformation = null
+        SessionClientInformation? LoginInformation = null,
+        bool UseRememberedFactor = true
     )
     {
         public override string ToString() => "[email link input]";
@@ -981,7 +1036,8 @@ public static partial class IdentityEndpoints
         string RequestId,
         bool Persistent = true,
         JsonElement? Context = null,
-        SessionClientInformation? LoginInformation = null
+        SessionClientInformation? LoginInformation = null,
+        bool UseRememberedFactor = true
     );
 
     private sealed record ResetRequestInput(string Login)

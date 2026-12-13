@@ -206,7 +206,8 @@ internal sealed class LoginHost : IAsyncDisposable
         string? cookie,
         bool origin,
         string? csrf,
-        HttpMethod? method = null
+        HttpMethod? method = null,
+        IReadOnlyDictionary<string, string>? headers = null
     )
     {
         using var request = new HttpRequestMessage(
@@ -236,6 +237,13 @@ internal sealed class LoginHost : IAsyncDisposable
         if (!string.IsNullOrEmpty(csrf))
         {
             request.Headers.Add(SessionHttpTransport.CsrfHeader, csrf);
+        }
+        foreach (
+            (string name, string value) in headers
+                ?? new Dictionary<string, string>()
+        )
+        {
+            request.Headers.Add(name, value);
         }
         return await Client.SendAsync(request);
     }
@@ -400,6 +408,12 @@ internal sealed class LoginClient(LoginHost host, SessionProfile profile)
 
     public string Csrf { get; private set; } = "";
 
+    // Headers added to every request, such as X-Tasselli-Remembered-Factor.
+    public Dictionary<string, string> Headers { get; } = [];
+
+    // The cookies the server set, by name.
+    public IReadOnlyDictionary<string, string> Cookies => _cookies;
+
     // The native client context; null for a browser.
     public string? Binding { get; private set; }
 
@@ -559,7 +573,8 @@ internal sealed class LoginClient(LoginHost host, SessionProfile profile)
                 ),
             profile == SessionProfile.Browser,
             profile == SessionProfile.Browser && !rejected ? Csrf : null,
-            method
+            method,
+            Headers
         );
         if (
             response.Headers.TryGetValues(

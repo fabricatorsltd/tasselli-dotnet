@@ -111,6 +111,127 @@ public sealed class AccessStoreRegistrationTests
     }
 
     [Fact]
+    public async Task WithRememberedFactorTheSessionStoreContextMustMapTheTable()
+    {
+        ServiceCollection split = Services<FullContext>(relaxation: true);
+        split.AddDbContextFactory<NoRememberedContext>(options =>
+            options.UseSqlite("Data Source=unused-split.db")
+        );
+        split.AddStrongAuthenticationStore<NoRememberedContext>();
+        await using ServiceProvider apart = split.BuildServiceProvider();
+        OptionsValidationException error =
+            Assert.Throws<OptionsValidationException>(() =>
+                Check<FullContext>(apart)
+            );
+        Assert.Contains(
+            "context of the session store",
+            error.Message,
+            StringComparison.Ordinal
+        );
+
+        ServiceCollection shared = Services<FullContext>(relaxation: true);
+        shared.AddStrongAuthenticationStore<FullContext>();
+        await using ServiceProvider together = shared.BuildServiceProvider();
+        Check<FullContext>(together);
+
+        // Without RememberedFactor the session store needs no table.
+        ServiceCollection off = Services<FullContext>();
+        off.AddDbContextFactory<NoRememberedContext>(options =>
+            options.UseSqlite("Data Source=unused-split.db")
+        );
+        off.AddStrongAuthenticationStore<NoRememberedContext>();
+        await using ServiceProvider without = off.BuildServiceProvider();
+        Check<FullContext>(without);
+    }
+
+    [Fact]
+    public async Task WithRememberedFactorTheSessionStoreContextMustReachTheSameTable()
+    {
+        // Another schema, on the same database: revoke-all would miss the
+        // grants the login reads.
+        ServiceCollection schema = Services<FullContext>(relaxation: true);
+        schema.AddDbContextFactory<OtherSchemaContext>(options =>
+            options.UseSqlite("Data Source=unused-FullContext.db")
+        );
+        schema.AddStrongAuthenticationStore<OtherSchemaContext>();
+        await using ServiceProvider otherSchema = schema.BuildServiceProvider();
+        OptionsValidationException error =
+            Assert.Throws<OptionsValidationException>(() =>
+                Check<FullContext>(otherSchema)
+            );
+        Assert.Contains(
+            "another table name or schema",
+            Assert.Single(error.Failures),
+            StringComparison.Ordinal
+        );
+
+        // The same mappings on another database.
+        ServiceCollection database = Services<FullContext>(relaxation: true);
+        database.AddDbContextFactory<TwinContext>(options =>
+            options.UseSqlite("Data Source=unused-other.db")
+        );
+        database.AddStrongAuthenticationStore<TwinContext>();
+        await using ServiceProvider otherDatabase =
+            database.BuildServiceProvider();
+        error = Assert.Throws<OptionsValidationException>(() =>
+            Check<FullContext>(otherDatabase)
+        );
+        Assert.Contains(
+            "different data sources or databases",
+            Assert.Single(error.Failures),
+            StringComparison.Ordinal
+        );
+
+        // The same mappings on the same database start.
+        ServiceCollection twin = Services<FullContext>(relaxation: true);
+        twin.AddDbContextFactory<TwinContext>(options =>
+            options.UseSqlite("Data Source=unused-FullContext.db")
+        );
+        twin.AddStrongAuthenticationStore<TwinContext>();
+        await using ServiceProvider together = twin.BuildServiceProvider();
+        Check<FullContext>(together);
+
+        // Without RememberedFactor neither is checked.
+        ServiceCollection off = Services<FullContext>();
+        off.AddDbContextFactory<OtherSchemaContext>(options =>
+            options.UseSqlite("Data Source=unused-other.db")
+        );
+        off.AddStrongAuthenticationStore<OtherSchemaContext>();
+        await using ServiceProvider without = off.BuildServiceProvider();
+        Check<FullContext>(without);
+    }
+
+    [Fact]
+    public async Task WithRememberedFactorTheSessionStoreContextMustMapTheAccessAuditDetail()
+    {
+        // Revoking every session writes the revocation row of the grants
+        // through the session store's own context.
+        ServiceCollection split = Services<FullContext>(relaxation: true);
+        split.AddDbContextFactory<SessionsWithoutDetailContext>(options =>
+            options.UseSqlite("Data Source=unused-FullContext.db")
+        );
+        split.AddStrongAuthenticationStore<SessionsWithoutDetailContext>();
+        await using ServiceProvider apart = split.BuildServiceProvider();
+        OptionsValidationException error =
+            Assert.Throws<OptionsValidationException>(() =>
+                Check<FullContext>(apart)
+            );
+        Assert.Contains(
+            "AuthenticationAuditAccessConfiguration to the context of the session store",
+            Assert.Single(error.Failures),
+            StringComparison.Ordinal
+        );
+
+        ServiceCollection off = Services<FullContext>();
+        off.AddDbContextFactory<SessionsWithoutDetailContext>(options =>
+            options.UseSqlite("Data Source=unused-FullContext.db")
+        );
+        off.AddStrongAuthenticationStore<SessionsWithoutDetailContext>();
+        await using ServiceProvider without = off.BuildServiceProvider();
+        Check<FullContext>(without);
+    }
+
+    [Fact]
     public async Task WithoutRememberedFactorAContextNeedsNeitherTheTableNorTheAccounts()
     {
         await using ServiceProvider noTable = Services<NoRememberedContext>()
@@ -563,6 +684,65 @@ public sealed class AccessStoreRegistrationTests
             );
             modelBuilder.ApplyConfiguration(
                 new AuthenticationAuditAccessConfiguration()
+            );
+        }
+    }
+
+    private sealed class OtherSchemaContext(
+        DbContextOptions<OtherSchemaContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAccountConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new RememberedFactorConfiguration("security")
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditAccessConfiguration()
+            );
+        }
+    }
+
+    private sealed class TwinContext(DbContextOptions<TwinContext> options)
+        : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAccountConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new RememberedFactorConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditAccessConfiguration()
+            );
+        }
+    }
+
+    private sealed class SessionsWithoutDetailContext(
+        DbContextOptions<SessionsWithoutDetailContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAccountConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new RememberedFactorConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
             );
         }
     }

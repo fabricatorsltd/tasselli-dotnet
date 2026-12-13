@@ -57,7 +57,27 @@ public sealed record AuthenticationFeaturesStateV2(bool ActionConfirmation);
 public sealed record AuthenticationAccessStateV2(
     AuthenticationAccessZoneStateV2? Zone,
     string? Reason
-);
+)
+{
+    /// <summary>Since 0.34.0: present only when RememberedFactor is configured. Active is true when this session was admitted by a remembered factor or the request presents a valid grant of this subject; ExpiresAt is that grant's expiry. The secret and the zone of the grant are never present.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AuthenticationRememberedFactorStateV2? RememberedFactor { get; init; }
+
+    /// <summary>Since 0.34.0: present only when a relaxation is configured. The relaxations that would apply to this session at this address now, after a host outcome of Allow and, when the state is read with a tenant, that tenant's opt-in: rememberedFactor. Empty when none applies.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableArray<string>? Relaxations { get; init; }
+}
+
+/// <summary>The remembered factor as the signed-in person may see it: whether it is in effect and until when. Never a secret, a zone or a network.</summary>
+public sealed record AuthenticationRememberedFactorStateV2(
+    bool Active,
+    DateTimeOffset? ExpiresAt
+)
+{
+    /// <summary>Since 0.34.0: what the grant covers, "zone" or "anyNetwork"; omitted while no grant is in effect.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Scope { get; init; }
+}
 
 /// <summary>A host zone by id and display name; its networks are never exposed.</summary>
 public sealed record AuthenticationAccessZoneStateV2(
