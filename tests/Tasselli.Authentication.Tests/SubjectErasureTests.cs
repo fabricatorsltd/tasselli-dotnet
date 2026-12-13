@@ -2136,6 +2136,18 @@ public sealed class SubjectErasureTests
             CancellationToken cancellationToken
         ) => throw new NotSupportedException();
 
+        public Task<AccessTenantSettings> GetTenantSettingsAsync(
+            string tenantId,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task PutTenantSettingsAsync(
+            string tenantId,
+            AccessTenantSettings settings,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
         public Task PutZoneAsync(
             string tenantId,
             TenantNetworkZone zone,

@@ -2123,6 +2123,31 @@ public sealed partial class SessionHttpTests
             return inner.GetTenantPolicyAsync(tenantId, cancellationToken);
         }
 
+        public Task<AccessTenantSettings> GetTenantSettingsAsync(
+            string tenantId,
+            CancellationToken cancellationToken
+        )
+        {
+            Guard();
+            return inner.GetTenantSettingsAsync(tenantId, cancellationToken);
+        }
+
+        public Task PutTenantSettingsAsync(
+            string tenantId,
+            AccessTenantSettings settings,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        )
+        {
+            Guard();
+            return inner.PutTenantSettingsAsync(
+                tenantId,
+                settings,
+                change,
+                cancellationToken
+            );
+        }
+
         public Task PutZoneAsync(
             string tenantId,
             TenantNetworkZone zone,

@@ -58,12 +58,17 @@ public interface IAccessTenantSnapshots
 /// <summary>Who makes a change through the store.</summary>
 public sealed record AccessChangeContext(AuthenticationSubject? Actor);
 
-/// <summary>The stored zones, rules and country lists of one tenant.</summary>
+/// <summary>The stored zones, rules, country lists and relaxation setting of one tenant. AcceptRelaxations is false for a tenant that never opted in; it only lets host relaxations apply in the tenant, it never creates one.</summary>
 public sealed record AccessTenantPolicy(
     ImmutableArray<TenantNetworkZone> Zones,
     ImmutableArray<AccessRule> Rules,
-    CountryConditions? Countries
+    CountryConditions? Countries,
+    bool AcceptRelaxations = false
 );
+
+/// <summary>The settings of one tenant that are not zones, rules or country lists.</summary>
+/// <param name="AcceptRelaxations">True when the tenant lets host relaxations (a remembered factor, a longer step-up age in a listed zone) apply to its members. False by default; only the tenant's own administrator changes it, and it has no effect unless the host sets TasselliAccessOptions.AllowTenantRelaxation.</param>
+public sealed record AccessTenantSettings(bool AcceptRelaxations);
 
 /// <summary>The durable tenant policy and the runtime blocks. Implementations validate with AccessPolicyValidator and audit every change.</summary>
 public interface IAccessPolicyStore
@@ -71,6 +76,20 @@ public interface IAccessPolicyStore
     /// <summary>The zones, rules and country lists of a tenant; empty for an unknown tenant.</summary>
     Task<AccessTenantPolicy> GetTenantPolicyAsync(
         string tenantId,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>The settings of a tenant; the defaults for an unknown tenant.</summary>
+    Task<AccessTenantSettings> GetTenantSettingsAsync(
+        string tenantId,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Replaces the settings of a tenant. The change is audited as a rule change with the old and the new value, and enabling AcceptRelaxations raises tasselli.access.zone.widened.</summary>
+    Task PutTenantSettingsAsync(
+        string tenantId,
+        AccessTenantSettings settings,
+        AccessChangeContext change,
         CancellationToken cancellationToken
     );
 

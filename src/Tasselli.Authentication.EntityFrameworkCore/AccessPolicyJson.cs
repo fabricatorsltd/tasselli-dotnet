@@ -82,6 +82,25 @@ internal static class AccessPolicyJson
         );
     }
 
+    internal static IReadOnlyDictionary<string, object?> SettingsDocument(
+        AccessTenantSettings settings
+    ) =>
+        new Dictionary<string, object?>
+        {
+            ["acceptRelaxations"] = settings.AcceptRelaxations,
+        };
+
+    internal static string Settings(AccessTenantSettings settings) =>
+        CanonicalJson.Write(SettingsDocument(settings));
+
+    internal static AccessTenantSettings ReadSettings(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return new(
+            document.RootElement.GetProperty("acceptRelaxations").GetBoolean()
+        );
+    }
+
     internal static IReadOnlyDictionary<string, object?> RuleDocument(
         AccessRule rule
     ) =>

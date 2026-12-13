@@ -125,10 +125,12 @@ internal static class AccessRowKinds
     internal const string Block = "block";
     internal const string Rule = "rule";
     internal const string Countries = "countries";
+    internal const string Settings = "settings";
     internal const string SourceHash = "source-hash";
     internal const string Lock = "lock";
 
     internal const string CountriesId = ":countries";
+    internal const string SettingsId = ":settings";
     internal const string SourceHashId = ":source-hash";
     internal const string TenantLockId = ":lock";
     internal const string BlocksLockId = ":blocks";

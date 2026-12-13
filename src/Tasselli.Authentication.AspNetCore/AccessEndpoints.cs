@@ -45,7 +45,10 @@ public static partial class IdentityEndpoints
     /// TasselliAccessOptions.AllowTenantZones the tenant routes
     /// (GET /access/zones, PUT and DELETE /access/zones/{id}, GET and PUT
     /// /access/countries, GET /access/rules, GET, PUT and DELETE
-    /// /access/rules/{id}, each with ?tenantId=) call AuthorizeTenantAdmin
+    /// /access/rules/{id}, each with ?tenantId=; with AllowTenantRelaxation
+    /// also GET and PUT /access/tenant-settings, the tenant's
+    /// { acceptRelaxations } opt-in, which is mapped even with an
+    /// IAccessZoneSource because it is not a zone) call AuthorizeTenantAdmin
     /// before they read or write anything; a refusal and an unknown tenant
     /// are the same 403 Authentication.AccessDenied, and a missing, empty,
     /// repeated or malformed tenantId is 400 Authentication.InvalidInput,
@@ -133,6 +136,12 @@ public static partial class IdentityEndpoints
             }
             MapAccessRules(group);
             MapAccessCountries(group);
+            // A tenant can only opt in when the host allows it; the route
+            // does not exist otherwise.
+            if (options.AllowTenantRelaxation)
+            {
+                MapAccessTenantSettings(group);
+            }
         }
         MapAccessBlocks(group);
         if (known.IsService(typeof(IAuthenticationAttemptLimiter)))
@@ -452,6 +461,66 @@ public static partial class IdentityEndpoints
                                 return true;
                             });
                             return Ok(CountriesView(countries));
+                        })
+                )
+            )
+        );
+    }
+
+    private static void MapAccessTenantSettings(RouteGroupBuilder group)
+    {
+        AccessTenantAdmin(
+            group.MapGet(
+                "/access/tenant-settings",
+                (Func<HttpContext, Task<IResult>>)(
+                    http => HandleAccessAsync(http, async () =>
+                        {
+                            string tenant = await AuthorizeTenantAsync(http);
+                            AccessTenantSettings settings = await StoreAsync(
+                                () =>
+                                    Store(http)
+                                        .GetTenantSettingsAsync(
+                                            tenant,
+                                            http.RequestAborted
+                                        )
+                            );
+                            return Ok(SettingsView(settings));
+                        })
+                )
+            )
+        );
+        AccessTenantAdmin(
+            group.MapPut(
+                "/access/tenant-settings",
+                (Func<HttpContext, Task<IResult>>)(
+                    http => HandleAccessAsync(http, async () =>
+                        {
+                            string tenant = await AuthorizeTenantAsync(http);
+                            AccessTenantSettingsInput input =
+                                await SessionEndpoints.ReadAsync<AccessTenantSettingsInput>(
+                                    http,
+                                    AccessBodyBytes
+                                );
+                            // A missing member is not "false": it would
+                            // switch the opt-in off.
+                            AccessTenantSettings settings = new(
+                                input.AcceptRelaxations
+                                    ?? throw new StrongAuthenticationException(
+                                        "Authentication.InvalidInput"
+                                    )
+                            );
+                            await StoreAsync(async () =>
+                            {
+                                await Store(http)
+                                    .PutTenantSettingsAsync(
+                                        tenant,
+                                        settings,
+                                        Change(http),
+                                        http.RequestAborted
+                                    );
+                                return true;
+                            });
+                            return Ok(SettingsView(settings));
                         })
                 )
             )
@@ -868,6 +937,9 @@ public static partial class IdentityEndpoints
                 : countries.AllowOnlyCountries,
         };
 
+    private static object SettingsView(AccessTenantSettings settings) =>
+        new { acceptRelaxations = settings.AcceptRelaxations };
+
     private static object BlockView(SourceBlock block, DateTimeOffset now) =>
         new
         {
@@ -1173,6 +1245,8 @@ public static partial class IdentityEndpoints
         string[] DenyCountries,
         string[] AllowOnlyCountries
     );
+
+    private sealed record AccessTenantSettingsInput(bool? AcceptRelaxations);
 
     private sealed record AccessBlockInput(
         string[] Networks,

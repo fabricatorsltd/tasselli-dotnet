@@ -288,18 +288,27 @@ public sealed class AccessTenantSnapshot
     /// <summary>The tenant's country lists, or null.</summary>
     public CountryConditions? Countries { get; }
 
+    /// <summary>True when the tenant opted in to host relaxations. It only takes effect when the host snapshot allows tenant relaxation; consult RelaxationsApply for the answer that applies.</summary>
+    public bool AcceptRelaxations { get; }
+
+    /// <summary>True when host relaxations apply in this tenant: the tenant opted in and the host allows it (AllowTenantRelaxation). Everything else counts as not opted in.</summary>
+    public bool RelaxationsApply { get; }
+
     internal ZoneIndex Index { get; }
 
     private AccessTenantSnapshot(
         string tenantId,
         AccessTenantPolicy policy,
-        ZoneIndex index
+        ZoneIndex index,
+        bool allowRelaxation
     )
     {
         TenantId = tenantId;
         Zones = policy.Zones;
         Rules = policy.Rules;
         Countries = policy.Countries;
+        AcceptRelaxations = policy.AcceptRelaxations;
+        RelaxationsApply = policy.AcceptRelaxations && allowRelaxation;
         Index = index;
     }
 
@@ -339,7 +348,8 @@ public sealed class AccessTenantSnapshot
         return new AccessTenantSnapshot(
             tenantId,
             policy,
-            new ZoneIndex(own.Concat(referable))
+            new ZoneIndex(own.Concat(referable)),
+            host.AllowTenantRelaxation
         );
     }
 }

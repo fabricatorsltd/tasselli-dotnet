@@ -160,10 +160,14 @@ internal sealed class EfAccessPolicyStore<TContext>
                 && (
                     row.Kind == AccessRowKinds.Rule
                     || row.Kind == AccessRowKinds.Countries
+                    || row.Kind == AccessRowKinds.Settings
                 )
             )
             .OrderBy(row => row.RuleId)
             .ToListAsync(cancellationToken);
+        AccessRuleRecord? settings = rows.SingleOrDefault(row =>
+            row.Kind == AccessRowKinds.Settings
+        );
         AccessRuleRecord? countries = rows.SingleOrDefault(row =>
             row.Kind == AccessRowKinds.Countries
         );
@@ -175,8 +179,128 @@ internal sealed class EfAccessPolicyStore<TContext>
             ],
             countries is null
                 ? null
-                : AccessPolicyJson.ReadCountries(countries.RuleJson)
+                : AccessPolicyJson.ReadCountries(countries.RuleJson),
+            settings is not null
+                && AccessPolicyJson
+                    .ReadSettings(settings.RuleJson)
+                    .AcceptRelaxations
         );
+    }
+
+    public async Task<AccessTenantSettings> GetTenantSettingsAsync(
+        string tenantId,
+        CancellationToken cancellationToken
+    )
+    {
+        AccessPolicyValidator.ValidateTenantId(tenantId);
+        await using TContext context = await _factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        string? json = await context
+            .Set<AccessRuleRecord>()
+            .AsNoTracking()
+            .Where(row =>
+                row.AuthorityHash == _authority
+                && row.TenantId == tenantId
+                && row.RuleId == AccessRowKinds.SettingsId
+            )
+            .Select(row => row.RuleJson)
+            .SingleOrDefaultAsync(cancellationToken);
+        return json is null
+            ? new AccessTenantSettings(false)
+            : AccessPolicyJson.ReadSettings(json);
+    }
+
+    public async Task PutTenantSettingsAsync(
+        string tenantId,
+        AccessTenantSettings settings,
+        AccessChangeContext change,
+        CancellationToken cancellationToken
+    )
+    {
+        AccessPolicyValidator.ValidateTenantId(tenantId);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(change);
+        string? author = AuthorKey(change);
+        bool enabled = false;
+        bool written = await WriteAsync(
+            tenantId,
+            async (context, now) =>
+            {
+                enabled = false;
+                AccessRuleRecord? row = await context
+                    .Set<AccessRuleRecord>()
+                    .SingleOrDefaultAsync(
+                        value =>
+                            value.AuthorityHash == _authority
+                            && value.TenantId == tenantId
+                            && value.RuleId == AccessRowKinds.SettingsId,
+                        cancellationToken
+                    );
+                AccessTenantSettings old = row is null
+                    ? new AccessTenantSettings(false)
+                    : AccessPolicyJson.ReadSettings(row.RuleJson);
+                // The default is no row: a value that does not change, an
+                // opt-in stored again or a tenant that never opted in and
+                // stays out, writes nothing, so there is nothing to audit.
+                if (old.AcceptRelaxations == settings.AcceptRelaxations)
+                {
+                    return false;
+                }
+                enabled = settings.AcceptRelaxations && !old.AcceptRelaxations;
+                if (!settings.AcceptRelaxations)
+                {
+                    context.Remove(row!);
+                }
+                else if (row is null)
+                {
+                    context.Add(
+                        new AccessRuleRecord
+                        {
+                            AuthorityHash = _authority,
+                            TenantId = tenantId,
+                            RuleId = AccessRowKinds.SettingsId,
+                            Kind = AccessRowKinds.Settings,
+                            RuleJson = AccessPolicyJson.Settings(settings),
+                            Version = 1,
+                            UpdatedUtcTicks = now.UtcTicks,
+                        }
+                    );
+                }
+                else
+                {
+                    row.RuleJson = AccessPolicyJson.Settings(settings);
+                    row.Version++;
+                    row.UpdatedUtcTicks = now.UtcTicks;
+                }
+                await AuditAsync(
+                    context,
+                    author,
+                    now,
+                    RuleDetails(tenantId, AccessRowKinds.SettingsId),
+                    Change(
+                        "put",
+                        author,
+                        tenantId,
+                        AccessPolicyJson.SettingsDocument(settings),
+                        AccessPolicyJson.SettingsDocument(old)
+                    ),
+                    cancellationToken
+                );
+                await context.SaveChangesAsync(cancellationToken);
+                return true;
+            },
+            cancellationToken
+        );
+        // After the commit: the body above runs again on a retry.
+        if (written && enabled)
+        {
+            SignalWidened(
+                "t:" + tenantId,
+                author,
+                "A tenant accepted host relaxations."
+            );
+        }
     }
 
     public async Task PutZoneAsync(
@@ -1590,7 +1714,12 @@ internal sealed class EfAccessPolicyStore<TContext>
 
     // tasselli.access.zone.widened (High). The placement is the zone, or the
     // tenant for a source snapshot; no network list goes into the signal.
-    private void SignalWidened(string placement, string? actorKey)
+    private void SignalWidened(
+        string placement,
+        string? actorKey,
+        string detail =
+            "A zone change added address space or used AllowWideZones."
+    )
     {
         if (_signals is null)
         {
@@ -1608,8 +1737,7 @@ internal sealed class EfAccessPolicyStore<TContext>
                 {
                     PlacementKey = placement,
                     ActorKey = actorKey,
-                    Detail =
-                        "A zone change added address space or used AllowWideZones.",
+                    Detail = detail,
                 }
             );
         }

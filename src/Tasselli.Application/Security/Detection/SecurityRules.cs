@@ -99,7 +99,7 @@ public static class SecurityRules
     /// <summary>A valid factor was followed by an access policy Deny. Medium.</summary>
     public const string AccessDeny = "tasselli.access.deny";
 
-    /// <summary>A zone change added more than one IPv4 /24 or one IPv6 /48, or used AllowWideZones. High.</summary>
+    /// <summary>A zone change added more than one IPv4 /24 or one IPv6 /48, used AllowWideZones, or a tenant accepted host relaxations. High.</summary>
     public const string AccessZoneWidened = "tasselli.access.zone.widened";
 
     /// <summary>The share of requests without an address stayed above 5% over 10 minutes. High.</summary>

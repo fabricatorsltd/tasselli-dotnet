@@ -794,6 +794,24 @@ public sealed partial class SessionHttpTests
             );
         }
 
+        public Task<AccessTenantSettings> GetTenantSettingsAsync(
+            string tenantId,
+            CancellationToken cancellationToken
+        ) => inner.GetTenantSettingsAsync(tenantId, cancellationToken);
+
+        public Task PutTenantSettingsAsync(
+            string tenantId,
+            AccessTenantSettings settings,
+            AccessChangeContext change,
+            CancellationToken cancellationToken
+        ) =>
+            inner.PutTenantSettingsAsync(
+                tenantId,
+                settings,
+                change,
+                cancellationToken
+            );
+
         public Task PutZoneAsync(
             string tenantId,
             TenantNetworkZone zone,
