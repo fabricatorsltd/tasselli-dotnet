@@ -96,6 +96,7 @@ public sealed class AccessBlockSet
 public sealed class AccessPolicySnapshot
 {
     private readonly RelaxationZone[] _relaxation;
+    private readonly RelaxationZone[] _stepUp;
     private AccessBlockSet _blocks;
 
     /// <summary>The host zones.</summary>
@@ -112,6 +113,9 @@ public sealed class AccessPolicySnapshot
 
     /// <summary>The ids of the host zones the remembered factor is allowed in, in the configured order; empty when no relaxation is configured.</summary>
     public ImmutableArray<string> RelaxationZones { get; }
+
+    /// <summary>The ids of the host zones the longer step-up (ZoneStepUp.Zones) is allowed in, in the configured order; empty when it is off. Kept apart from RelaxationZones, so a zone listed for one relaxation never serves the other.</summary>
+    public ImmutableArray<string> StepUpZones { get; }
 
     /// <summary>True when the remembered factor also remembers devices outside every listed zone (RememberedFactor.AnyNetwork).</summary>
     public bool RelaxationAnyNetwork { get; }
@@ -137,22 +141,17 @@ public sealed class AccessPolicySnapshot
         DateTimeOffset? runtimeSourceSince,
         ImmutableArray<string> relaxationZones,
         bool allowTenantRelaxation,
-        bool relaxationAnyNetwork
+        bool relaxationAnyNetwork,
+        ImmutableArray<string> stepUpZones
     )
     {
         RelaxationAnyNetwork = relaxationAnyNetwork;
+        StepUpZones = stepUpZones.IsDefault ? [] : stepUpZones;
+        _stepUp = Prepare(zones, StepUpZones);
         HasRuntimeSource = runtimeSourceSince is not null;
         AllowTenantRelaxation = allowTenantRelaxation;
         RelaxationZones = relaxationZones.IsDefault ? [] : relaxationZones;
-        _relaxation =
-        [
-            .. RelaxationZones.Select(id =>
-            {
-                NetworkZone zone = zones.First(candidate => candidate.Id == id);
-                var networks = AccessNetworkSet.Create(zone.Networks);
-                return new RelaxationZone(id, networks, networks.Fingerprint());
-            }),
-        ];
+        _relaxation = Prepare(zones, RelaxationZones);
         HostZones = zones;
         HostRules = rules;
         Countries = countries;
@@ -178,7 +177,8 @@ public sealed class AccessPolicySnapshot
         DateTimeOffset? runtimeSourceSince = null,
         ImmutableArray<string> relaxationZones = default,
         bool allowTenantRelaxation = false,
-        bool relaxationAnyNetwork = false
+        bool relaxationAnyNetwork = false,
+        ImmutableArray<string> stepUpZones = default
     )
     {
         AccessPolicyValidator.ValidateHostZones(hostZones, options);
@@ -187,6 +187,7 @@ public sealed class AccessPolicySnapshot
             relaxationZones,
             hostZones
         );
+        AccessPolicyValidator.ValidateRelaxationZones(stepUpZones, hostZones);
         if (countries is not null)
         {
             AccessPolicyValidator.ValidateCountries(countries);
@@ -205,7 +206,8 @@ public sealed class AccessPolicySnapshot
             runtimeSourceSince,
             relaxationZones,
             allowTenantRelaxation,
-            relaxationAnyNetwork
+            relaxationAnyNetwork,
+            stepUpZones
         );
     }
 
@@ -221,6 +223,15 @@ public sealed class AccessPolicySnapshot
     /// <summary>The first relaxation zone, in the configured order, that holds the address; null for none. It is not the first host zone that matches: host zones may overlap, and a relaxation zone is found among the listed ones only.</summary>
     public string? RelaxationZoneOf(IPAddress? address) =>
         Array.Find(_relaxation, zone => zone.Networks.Contains(address))?.Id;
+
+    /// <summary>True when the id is a ZoneStepUp zone and the address is inside it. A missing address is outside.</summary>
+    public bool StepUpZoneContains(string zoneId, IPAddress? address) =>
+        Array.Find(_stepUp, zone => zone.Id == zoneId) is { } found
+        && found.Networks.Contains(address);
+
+    /// <summary>The first ZoneStepUp zone, in the configured order, that holds the address; null for none. Like RelaxationZoneOf it is never the first host zone that matches.</summary>
+    public string? StepUpZoneOf(IPAddress? address) =>
+        Array.Find(_stepUp, zone => zone.Networks.Contains(address))?.Id;
 
     /// <summary>Validates the runtime blocks (unique ids, expired ones allowed, at most 256 still in force at refreshedAt) and replaces the set with the ones still in force at refreshedAt, stamped refreshedAt. On an invalid list the previous set stays, and a list read before the installed one (refreshedAt earlier than RefreshedAt) is ignored, so a slow reader never puts back an older list.</summary>
     public void ReplaceRuntimeBlocks(
@@ -272,6 +283,19 @@ public sealed class AccessPolicySnapshot
             current = seen;
         }
     }
+
+    private static RelaxationZone[] Prepare(
+        ImmutableArray<NetworkZone> zones,
+        ImmutableArray<string> ids
+    ) =>
+        [
+            .. ids.Select(id =>
+            {
+                NetworkZone zone = zones.First(candidate => candidate.Id == id);
+                var networks = AccessNetworkSet.Create(zone.Networks);
+                return new RelaxationZone(id, networks, networks.Fingerprint());
+            }),
+        ];
 
     private sealed record RelaxationZone(
         string Id,

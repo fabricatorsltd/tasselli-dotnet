@@ -388,7 +388,10 @@ internal static partial class AccessWiring
                 ? Or(remembered.Zones)
                 : default,
             options.AllowTenantRelaxation,
-            options.RememberedFactor is { AnyNetwork: true }
+            options.RememberedFactor is { AnyNetwork: true },
+            options.ZoneStepUp is { } zoneStepUp
+                ? Or(zoneStepUp.Zones)
+                : default
         );
 
     // The header the forwarded-headers middleware leaves the replaced
@@ -530,9 +533,43 @@ internal sealed class TasselliAccessOptionsValidator(IServiceProvider services)
                 );
             }
         }
+        if (options.ZoneStepUp is { } zoneStepUp)
+        {
+            ValidateZoneStepUp(zoneStepUp, failures);
+        }
         return failures.Count == 0
             ? ValidateOptionsResult.Success
             : ValidateOptionsResult.Fail(failures);
+    }
+
+    private void ValidateZoneStepUp(
+        ZoneStepUpOptions zoneStepUp,
+        List<string> failures
+    )
+    {
+        if (!zoneStepUp.AcknowledgeWeakerStepUp)
+        {
+            failures.Add(
+                "ZoneStepUp needs AcknowledgeWeakerStepUp = true: a step-up check inside the listed zones then accepts an older authentication, which is a weaker step-up."
+            );
+        }
+        if (zoneStepUp.Zones.IsDefaultOrEmpty)
+        {
+            failures.Add("ZoneStepUp.Zones needs at least one host zone id.");
+        }
+        TimeSpan stepUp = services
+            .GetService<IOptions<TasselliIdentityOptions>>()
+            ?.Value.StepUpMaximumAge
+            ?? new TasselliIdentityOptions().StepUpMaximumAge;
+        if (
+            zoneStepUp.MaximumAge <= stepUp
+            || zoneStepUp.MaximumAge > ZoneStepUpOptions.Longest
+        )
+        {
+            failures.Add(
+                "ZoneStepUp.MaximumAge must be longer than StepUpMaximumAge and at most 1 day."
+            );
+        }
     }
 
     private void ValidateRememberedFactor(

@@ -63,7 +63,7 @@ public sealed record AuthenticationAccessStateV2(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AuthenticationRememberedFactorStateV2? RememberedFactor { get; init; }
 
-    /// <summary>Since 0.34.0: present only when a relaxation is configured. The relaxations that would apply to this session at this address now, after a host outcome of Allow and, when the state is read with a tenant, that tenant's opt-in: rememberedFactor. Empty when none applies.</summary>
+    /// <summary>Since 0.34.0: present only when a relaxation is configured. The relaxations that would apply to this session at this address now, after a host outcome of Allow and, when the state is read with a tenant, that tenant's opt-in: rememberedFactor, zoneStepUp. Empty when none applies.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableArray<string>? Relaxations { get; init; }
 }

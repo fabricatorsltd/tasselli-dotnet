@@ -1107,9 +1107,11 @@ public sealed class RememberedFactorHttpTests
         Action<TasselliAccessOptions>? access = null,
         Action<IServiceCollection>? more = null,
         Action<WebApplication>? map = null,
-        bool administer = true
+        bool administer = true,
+        Action<TasselliIdentityOptions>? identity = null
     ) =>
         LoginHost.StartAsync(
+            identity: identity,
             services: collection =>
             {
                 collection.AddSingleton<IStartupFilter>(

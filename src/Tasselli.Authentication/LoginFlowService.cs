@@ -1054,9 +1054,29 @@ public sealed class LoginFlowService
         string challengeId,
         string credentialJson,
         CancellationToken ct
+    ) =>
+        (
+            await CompletePasskeySignInAsync(
+                proofs,
+                challengeId,
+                credentialJson,
+                ct
+            )
+        ).Proof;
+
+    /// <summary>CompletePasskeyLoginAsync with the ZoneStepUp zone of its one step, for the session it starts: the login is that single request.</summary>
+    internal async Task<(
+        AuthenticationTicket Proof,
+        string? StepUpZoneId
+    )> CompletePasskeySignInAsync(
+        StrongAuthenticationService proofs,
+        string challengeId,
+        string credentialJson,
+        CancellationToken ct
     )
     {
         AccountResolution? resolution = null;
+        string? zone = null;
         AuthenticationSubject? resolvedDecoy = null;
         Guid decoyEntry = Guid.Empty;
         AuthenticationTicket? proof;
@@ -1123,6 +1143,7 @@ public sealed class LoginFlowService
                 Access.SignalDeny(asserted);
                 throw AuthenticationPolicyEvaluator.Denied();
             }
+            zone = access.StepUpZoneId;
             // A passkey without user verification is a Primary login: below
             // what RequireMultiFactor asks, as an authority that asked it
             // would refuse it.
@@ -1137,7 +1158,7 @@ public sealed class LoginFlowService
         }
         if (proof is not null)
         {
-            return proof;
+            return (proof, zone);
         }
         await _accounts.RecordLoginBlockedAsync(
             _strong.Authority,
@@ -1486,6 +1507,7 @@ public sealed class LoginFlowService
                     : current.Persistent,
                 ForcedRestriction = forced,
                 AbsoluteLimit = absoluteLimit,
+                StepUpZoneId = access?.StepUpZoneId,
             },
             ct
         );

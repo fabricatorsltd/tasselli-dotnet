@@ -17,12 +17,14 @@ public sealed record LoginEpoch(
 /// <param name="StepUpMaximumAgeTicks">The RequireFreshStepUp age in ticks, or null for any other outcome.</param>
 /// <param name="HostZoneId">The host zone every step so far was inside; null once a step was outside every host zone or the steps disagreed.</param>
 /// <param name="RelaxationZoneId">The listed remembered factor zone every step so far was inside; null once a step was outside every listed zone or the steps disagreed, and for a continuation stored before the remembered factor existed, which can therefore never issue one.</param>
+/// <param name="StepUpZoneId">The listed ZoneStepUp zone every step so far was inside; null once a step was outside every listed zone or the steps disagreed, and for a continuation stored before the longer step-up existed.</param>
 public sealed record LoginAccessState(
     int Outcome,
     string? RuleId,
     long? StepUpMaximumAgeTicks,
     string? HostZoneId,
-    string? RelaxationZoneId = null
+    string? RelaxationZoneId = null,
+    string? StepUpZoneId = null
 );
 
 /// <summary>Server-side state between a verified primary authentication and the session.</summary>

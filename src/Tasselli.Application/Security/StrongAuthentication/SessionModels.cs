@@ -119,6 +119,10 @@ public sealed record SessionAuthentication(
     /// <summary>Since 0.34.0: the fingerprint of the networks of that zone when the grant was issued; a refresh that finds another one ends the session.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RememberedFactorZoneFingerprint { get; init; }
+
+    /// <summary>Since 0.34.0 (RFC 0002): the host zone listed in ZoneStepUp.Zones that every step of the login was inside, recorded so a later step-up inside the same zone may use the longer age. Null when the login was outside every listed zone, its steps disagreed, no listed zone exists, or a remembered factor or a recovery code admitted it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? StepUpZoneId { get; init; }
 }
 
 /// <summary>A short window opened by a fresh step-up proof on one session. It never changes the session's own authentication time or assurance.</summary>
@@ -130,7 +134,12 @@ public sealed record SessionElevation(
     long SecurityVersion,
     long SessionVersion,
     long CredentialVersion
-);
+)
+{
+    /// <summary>Since 0.34.0 (RFC 0002): the host zone listed in ZoneStepUp.Zones the request that opened this window was inside; null when it was outside every listed zone or no zone is listed.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ZoneId { get; init; }
+}
 
 public sealed record SessionState(
     Guid Id,
@@ -238,6 +247,10 @@ public sealed record SessionLoginOptions
     // policy forces on a login that has no second factor to ask for.
     internal SessionRestrictionPolicy? ForcedRestriction { get; init; }
 
+    // The ZoneStepUp zone every step of the login was inside, from the login
+    // flow or the passkey login route of this package.
+    internal string? StepUpZoneId { get; init; }
+
     // Runs after the store started the session and before the post-login
     // hooks, with the session's authentication (its subject and the
     // assurance of the spent proof); a throw revokes the session and answers
@@ -285,6 +298,9 @@ public sealed record SessionStart(
 
     /// <summary>Stored with the session; the service has already capped AbsoluteLifetime for a transient login.</summary>
     public bool Persistent { get; init; } = true;
+
+    /// <summary>Since 0.34.0: the ZoneStepUp zone the login was inside, recorded on SessionAuthentication.StepUpZoneId. The store drops it for a login a remembered factor or a recovery code admitted.</summary>
+    public string? StepUpZoneId { get; init; }
 }
 
 public sealed record SessionRefresh(
@@ -313,6 +329,9 @@ public sealed record SessionElevationRequest(
     DateTimeOffset Now
 )
 {
+    /// <summary>Since 0.34.0: the ZoneStepUp zone the request was inside, recorded on SessionElevation.ZoneId.</summary>
+    public string? StepUpZoneId { get; init; }
+
     public override string ToString() => "[session elevation request]";
 }
 

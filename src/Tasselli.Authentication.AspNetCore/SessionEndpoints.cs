@@ -616,6 +616,7 @@ public static class SessionEndpoints
                                 client,
                                 input.Proof,
                                 access,
+                                ZoneStepUpAccess.ZoneOf(http),
                                 http.RequestAborted
                             );
                             return Results.Ok(new { session = Info(state) });

@@ -77,6 +77,9 @@ public sealed class TasselliAccessOptions
     /// <summary>Skips the second factor on a remembered device inside the listed host zones; null is off. Needs an IRememberedFactorStore (AddTasselliAccessStore registers one).</summary>
     public RememberedFactorOptions? RememberedFactor { get; set; }
 
+    /// <summary>Lets a step-up check inside the listed host zones accept an older authentication than StepUpMaximumAge; null is off.</summary>
+    public ZoneStepUpOptions? ZoneStepUp { get; set; }
+
     /// <summary>Blocks that change only by deploy, with no expiry and no count cap.</summary>
     public ImmutableArray<StandingBlock> StandingBlocks { get; set; } = [];
 

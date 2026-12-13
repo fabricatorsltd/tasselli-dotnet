@@ -170,7 +170,8 @@ internal static partial class StepUpAccess
     /// </summary>
     internal static async Task<(
         AssuranceRequirement? Requirement,
-        bool AllowElevation
+        bool AllowElevation,
+        ZoneStepUpAge? Longer
     )> RequireAsync(
         HttpContext http,
         SessionHttpIdentityFeature feature,
@@ -183,7 +184,7 @@ internal static partial class StepUpAccess
         // A host without access never asks the tenant delegate.
         if (http.RequireAccessGate() is null)
         {
-            return (requirement, allowElevation);
+            return (requirement, allowElevation, null);
         }
         SessionState session = feature.Identity.Session;
         TasselliAssuranceTenant? selector = http.GetEndpoint()
@@ -195,7 +196,7 @@ internal static partial class StepUpAccess
             && session.Actor is not null
         )
         {
-            return (requirement, allowElevation);
+            return (requirement, allowElevation, null);
         }
         string? tenantId = selector?.Select(http);
         // Only null falls back to the selected context: an empty id is a
@@ -259,7 +260,7 @@ internal static partial class StepUpAccess
         );
         if (evaluated is null)
         {
-            return (requirement, allowElevation);
+            return (requirement, allowElevation, null);
         }
         await StepAsync(http, session, evaluated, proof);
         if (tenantId is not null && member != TenantMember.HostOnly)
@@ -272,15 +273,37 @@ internal static partial class StepUpAccess
         }
         if (Floor(evaluated.Decision) is not { } floor)
         {
-            return (requirement, allowElevation);
+            // Every decision Allow: the longer step-up age may apply.
+            return (
+                requirement,
+                allowElevation,
+                requirement is not null
+                && evaluated.Decision.Outcome == AccessOutcome.Allow
+                && entry?.Decision.Outcome is null or AccessOutcome.Allow
+                    ? await ZoneStepUpAccess.LongerAsync(
+                        http,
+                        feature,
+                        evaluated.TenantId,
+                        cancellationToken
+                    )
+                    : null
+            );
         }
         http.RequestServices.GetRequiredService<AuthenticationActorScope>()
             .RaiseFloor(floor);
         // An accept-only endpoint declares no requirement: the floor holds
         // the proof it redeems and every check downstream.
-        return requirement is null
-            ? (null, allowElevation)
-            : Raise(requirement, allowElevation, evaluated.Decision);
+        // A raised floor means a decision that was not Allow: no longer age.
+        if (requirement is null)
+        {
+            return (null, allowElevation, null);
+        }
+        (AssuranceRequirement raised, bool elevation) = Raise(
+            requirement,
+            allowElevation,
+            evaluated.Decision
+        );
+        return (raised, elevation, null);
     }
 
     /// <summary>

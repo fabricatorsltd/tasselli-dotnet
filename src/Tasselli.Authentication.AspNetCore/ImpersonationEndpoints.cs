@@ -99,7 +99,10 @@ public static partial class IdentityEndpoints
                     allowElevation: true
                 )
                 // So a nested start reaches its own refusal below.
-                .AllowImpersonation();
+                .AllowImpersonation()
+                // The start asks a fresh authentication: never the longer
+                // step-up age of a zone.
+                .WithMetadata(NoZoneStepUp.Instance);
         }
         return group;
     }

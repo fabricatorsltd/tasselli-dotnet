@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.Access;
 using Tasselli.Kernel.AspNetCore;
 using Tasselli.Kernel.Common;
 
@@ -534,15 +535,17 @@ public static class TasselliAssurance
         // or an age the rule asks joins the requirement the proof and an
         // elevation window are both held to, and the floor every later
         // assurance check of the request is held to.
+        ZoneStepUpAge? longer;
         try
         {
-            (requirement, allowElevation) = await StepUpAccess.RequireAsync(
-                context,
-                feature,
-                requirement,
-                allowElevation,
-                token is not null
-            );
+            (requirement, allowElevation, longer) =
+                await StepUpAccess.RequireAsync(
+                    context,
+                    feature,
+                    requirement,
+                    allowElevation,
+                    token is not null
+                );
         }
         catch (StrongAuthenticationException error)
             when (error.Code == "Authentication.AccessDenied")
@@ -656,18 +659,43 @@ public static class TasselliAssurance
         {
             try
             {
-                await scope.RunAsAsync(actor, () =>
+                bool relaxed = await scope.RunAsAsync(actor, () =>
                     authentication.RequireCurrentAssuranceAsync(
                         requirement,
                         allowElevation,
+                        longer,
                         cancellationToken
                     )
                 );
+                // The check passed only because of the longer age: its row
+                // is written before the request goes on, else it is refused.
+                if (
+                    relaxed
+                    && !await ZoneStepUpAccess.UsedAsync(
+                        context,
+                        feature.Identity.Session,
+                        longer!
+                    )
+                )
+                {
+                    throw AccessGateExtensions.Unavailable();
+                }
             }
             catch (StrongAuthenticationException error)
                 when (error.Code == "Authentication.AccessDenied")
             {
                 await AccessDeniedAsync(context, options);
+                return;
+            }
+            catch (StrongAuthenticationException error)
+                when (error.Code == AccessPolicyUnavailableError.DefaultCode)
+            {
+                await DenyAsync(
+                    context,
+                    options,
+                    new AccessPolicyUnavailableError(),
+                    StatusCodes.Status503ServiceUnavailable
+                );
                 return;
             }
             catch (StrongAuthenticationException error)

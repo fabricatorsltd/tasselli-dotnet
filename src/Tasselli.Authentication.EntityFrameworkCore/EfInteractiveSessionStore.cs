@@ -241,6 +241,15 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     RememberedFactorZoneId = completion.RememberedFactorZoneId,
                     RememberedFactorZoneFingerprint =
                         completion.RememberedFactorZoneFingerprint,
+                    // A remembered login carries a backdated time and a
+                    // recovery login is no live factor: neither records a
+                    // zone for the longer step-up.
+                    StepUpZoneId =
+                        completion.RememberedFactorId is null
+                        && completion.Assurance
+                            is not AuthenticationAssurance.Recovery
+                            ? request.StepUpZoneId
+                            : null,
                 };
                 SessionRules.RequireLoginPolicy(
                     authentication,
@@ -1053,7 +1062,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     account.SecurityVersion,
                     account.SessionVersion,
                     account.CredentialVersion
-                );
+                )
+                {
+                    ZoneId = request.StepUpZoneId,
+                };
                 WriteAccount(
                     row,
                     account with
@@ -2222,6 +2234,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             RememberedFactorZoneId = proof.RememberedFactorZoneId,
             RememberedFactorZoneFingerprint =
                 proof.RememberedFactorZoneFingerprint,
+            StepUpZoneId = proof.StepUpZoneId,
             Restriction = restriction,
             Elevation = elevation,
             ElevationProofHash = elevation is null ? null : elevationProofHash,
@@ -2279,6 +2292,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             RememberedFactorZoneId = stored.RememberedFactorZoneId,
             RememberedFactorZoneFingerprint =
                 stored.RememberedFactorZoneFingerprint,
+            StepUpZoneId = stored.StepUpZoneId,
         };
         if (
             stored.Restriction is { } restriction
@@ -2492,6 +2506,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
 
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? RememberedFactorZoneFingerprint { get; init; }
+
+        // The ZoneStepUp zone of the login; omitted when none, so other
+        // payloads keep their bytes.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? StepUpZoneId { get; init; }
 
         // Impersonation rows only; omitted otherwise, so other payloads keep
         // their 0.25 bytes.

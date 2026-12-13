@@ -836,6 +836,7 @@ public sealed partial class StrongAuthenticationService(
         RequireCurrentAssuranceCoreAsync(
             null,
             acceptElevation,
+            null,
             cancellationToken
         );
 
@@ -850,6 +851,31 @@ public sealed partial class StrongAuthenticationService(
         return RequireCurrentAssuranceCoreAsync(
             requirement,
             acceptElevation,
+            null,
+            cancellationToken
+        );
+    }
+
+    /// <summary>
+    /// The assurance wrapper's check, with the longer step-up age of the
+    /// request when the host's access check built one. True when the check
+    /// passed only because of it: the same check with the normal age fails.
+    /// Never relaxes a floor a StepUp rule raised, an impersonation, factor
+    /// management or a proof, and an age the requirement itself declares
+    /// stays a ceiling.
+    /// </summary>
+    internal async Task<bool> RequireCurrentAssuranceAsync(
+        AssuranceRequirement requirement,
+        bool acceptElevation,
+        ZoneStepUpAge? longer,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(requirement);
+        return await RequireCurrentAssuranceCoreAsync(
+            requirement,
+            acceptElevation,
+            longer,
             cancellationToken
         );
     }
@@ -1403,12 +1429,16 @@ public sealed partial class StrongAuthenticationService(
         };
     }
 
-    private async Task RequireCurrentAssuranceCoreAsync(
+    private async Task<bool> RequireCurrentAssuranceCoreAsync(
         AssuranceRequirement? requirement,
         bool acceptElevation,
+        ZoneStepUpAge? longer,
         CancellationToken cancellationToken
     )
     {
+        // The floor a StepUp rule raised means the decision was not Allow:
+        // a requirement the session must then meet in full.
+        bool floored = _actorScope?.Floor is not null;
         // The session, the proof and an elevation window alike.
         requirement = Floored(requirement);
         AuthenticationActor actor = await ActorAsync(cancellationToken);
@@ -1432,24 +1462,53 @@ public sealed partial class StrongAuthenticationService(
             cancellationToken
         );
         DateTimeOffset now = clock.GetUtcNow();
-        TimeSpan age = MaximumAge(policy, requirement);
-        string? failure =
-            actor.AuthenticatedAt is not { } at || at > now || now - at > age
-                ? "Authentication.ReauthenticationRequired"
-            : actor.SecurityVersion != account.SecurityVersion
-            || !Meets(actor.Assurance, policy, requirement)
-                ? "Authentication.StepUpRequired"
-            : null;
-        if (
-            failure is not null
-            && !(
-                acceptElevation
-                && Elevated(actor, policy, requirement, account, now)
-            )
-        )
+        if (floored || actor.Impersonator is not null)
         {
-            throw Error(failure);
+            longer = null;
         }
+        string? Failure(ZoneStepUpAge? zone)
+        {
+            TimeSpan age = MaximumAge(
+                policy,
+                requirement,
+                Ceiling(
+                    policy,
+                    zone,
+                    zone is not null
+                        && actor.AuthenticatedAt == zone.SessionAuthenticatedAt
+                )
+            );
+            return actor.AuthenticatedAt is not { } at
+                || at > now
+                || now - at > age
+                    ? "Authentication.ReauthenticationRequired"
+                : actor.SecurityVersion != account.SecurityVersion
+                || !Meets(actor.Assurance, policy, requirement)
+                    ? "Authentication.StepUpRequired"
+                : null;
+        }
+        bool Passes(ZoneStepUpAge? zone) =>
+            Failure(zone) is null
+            || acceptElevation
+                && Elevated(
+                    actor,
+                    policy,
+                    requirement,
+                    account,
+                    now,
+                    Ceiling(
+                        policy,
+                        zone,
+                        zone is not null
+                            && actor.Elevation?.AuthenticatedAt
+                                == zone.ElevationAuthenticatedAt
+                    )
+                );
+        if (!Passes(longer))
+        {
+            throw Error(Failure(longer)!);
+        }
+        return longer is not null && !Passes(null);
     }
 
     private async Task<AuthenticationTicket?> CompletePasskeyAsync(
@@ -2257,14 +2316,36 @@ public sealed partial class StrongAuthenticationService(
                 .Requirement
             : requirement;
 
+    // The ceiling of a zone for an authentication it was built for, only over
+    // a policy that allows the configured StepUpMaximumAge or more: a host
+    // authority that asks for a shorter age keeps it.
+    private static TimeSpan? Ceiling(
+        AuthenticationPolicy policy,
+        ZoneStepUpAge? zone,
+        bool named
+    ) =>
+        zone is not null
+        && named
+        && policy.MaximumAuthenticationAge >= zone.StepUpMaximumAge
+            ? zone.MaximumAge
+            : null;
+
+    // The age the policy allows, or the longer ceiling of a zone when there is
+    // one; a requirement's own age is never exceeded.
     private static TimeSpan MaximumAge(
         AuthenticationPolicy policy,
-        AssuranceRequirement? requirement
-    ) =>
-        requirement is null
-        || requirement.MaximumAge >= policy.MaximumAuthenticationAge
-            ? policy.MaximumAuthenticationAge
+        AssuranceRequirement? requirement,
+        TimeSpan? ceiling = null
+    )
+    {
+        TimeSpan limit =
+            ceiling is { } longer && longer > policy.MaximumAuthenticationAge
+                ? longer
+                : policy.MaximumAuthenticationAge;
+        return requirement is null || requirement.MaximumAge >= limit
+            ? limit
             : requirement.MaximumAge;
+    }
 
     private static bool Meets(
         AuthenticationAssurance actual,
@@ -2282,7 +2363,8 @@ public sealed partial class StrongAuthenticationService(
         AuthenticationPolicy policy,
         AssuranceRequirement? requirement,
         AuthenticationAccount account,
-        DateTimeOffset now
+        DateTimeOffset now,
+        TimeSpan? ceiling = null
     ) =>
         actor.Elevation is { } elevation
         && elevation.Method
@@ -2299,7 +2381,8 @@ public sealed partial class StrongAuthenticationService(
         && Meets(elevation.Assurance, policy, requirement)
         && elevation.AuthenticatedAt <= now
         && now < elevation.ExpiresAt
-        && now - elevation.AuthenticatedAt <= MaximumAge(policy, requirement)
+        && now - elevation.AuthenticatedAt
+            <= MaximumAge(policy, requirement, ceiling)
         && elevation.SecurityVersion == account.SecurityVersion
         && actor.SecurityVersion == account.SecurityVersion
         && elevation.SessionVersion == account.SessionVersion

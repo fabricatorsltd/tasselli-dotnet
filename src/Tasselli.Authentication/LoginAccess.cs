@@ -15,7 +15,8 @@ namespace Tasselli.Authentication;
 internal sealed record LoginAccessResult(
     AccessDecision Decision,
     string? HostZoneId,
-    string? RelaxationZoneId = null
+    string? RelaxationZoneId = null,
+    string? StepUpZoneId = null
 );
 
 // A store that writes the access audit detail through a model of its own:
@@ -341,12 +342,20 @@ internal sealed class LoginAccess
             && same == current.RelaxationZoneId
                 ? same
             : null;
+        // And for the listed zone of the longer step-up.
+        string? stepUp =
+            first ? current.StepUpZoneId
+            : stored?.StepUpZoneId is { } shared2
+            && shared2 == current.StepUpZoneId
+                ? shared2
+            : null;
         return new(
             (int)folded.Outcome,
             folded.RuleId,
             folded.StepUpMaximumAge?.Ticks,
             zone,
-            relaxation
+            relaxation,
+            stepUp
         );
     }
 
@@ -447,7 +456,8 @@ internal sealed class LoginAccess
             new(
                 decision,
                 (_evaluator as AccessPolicyEvaluator)?.HostZoneOf(address),
-                RelaxationZoneOf(address)
+                RelaxationZoneOf(address),
+                StepUpZoneOf(address)
             )
         );
         _results[(subject, method)] = judged;
@@ -460,6 +470,12 @@ internal sealed class LoginAccess
     private string? RelaxationZoneOf(IPAddress? address) =>
         _evaluator is AccessPolicyEvaluator
             ? _snapshot?.RelaxationZoneOf(address)
+            : null;
+
+    // The listed ZoneStepUp zone of the address, with the same rule.
+    private string? StepUpZoneOf(IPAddress? address) =>
+        _evaluator is AccessPolicyEvaluator
+            ? _snapshot?.StepUpZoneOf(address)
             : null;
 
     private static StrongAuthenticationMethods Enrolled(

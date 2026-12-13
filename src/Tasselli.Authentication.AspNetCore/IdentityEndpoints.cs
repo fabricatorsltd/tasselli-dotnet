@@ -940,17 +940,18 @@ public static partial class IdentityEndpoints
                         string credential = Credential(input.Credential);
                         // A blocked subject answers AccountBlocked here,
                         // before the session and the post-login hook.
-                        AuthenticationTicket proof = await Scope(http)
-                            .RunAsAsync(Anonymous(client), () =>
-                                http
-                                    .RequestServices.GetRequiredService<LoginFlowService>()
-                                    .CompletePasskeyLoginAsync(
-                                        Passkeys(http),
-                                        input.ChallengeId,
-                                        credential,
-                                        http.RequestAborted
-                                    )
-                            );
+                        (AuthenticationTicket proof, string? zone) =
+                            await Scope(http)
+                                .RunAsAsync(Anonymous(client), () =>
+                                    http
+                                        .RequestServices.GetRequiredService<LoginFlowService>()
+                                        .CompletePasskeySignInAsync(
+                                            Passkeys(http),
+                                            input.ChallengeId,
+                                            credential,
+                                            http.RequestAborted
+                                        )
+                                );
                         http.RequestServices.GetService<LoginFlowScope>()
                             ?.Set(LoginMethods.Passkey);
                         SessionGrant grant =
@@ -963,6 +964,12 @@ public static partial class IdentityEndpoints
                                     http,
                                     input.LoginInformation
                                 ),
+                                // The assertion is the whole login: its zone
+                                // is the one a later step-up may measure.
+                                new SessionLoginOptions
+                                {
+                                    StepUpZoneId = zone,
+                                },
                                 http.RequestAborted
                             );
                         return Ok(

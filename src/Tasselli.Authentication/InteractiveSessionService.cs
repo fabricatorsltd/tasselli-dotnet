@@ -462,7 +462,8 @@ public sealed partial class InteractiveSessionService(
         SessionClient client,
         string proof,
         CancellationToken cancellationToken = default
-    ) => ElevateAsync(accessToken, client, proof, null, cancellationToken);
+    ) =>
+        ElevateAsync(accessToken, client, proof, null, null, cancellationToken);
 
     /// <summary>Trusted transition after the product has cleared the restriction condition; the session keeps its capped lifetime. An actorKey, when given, is recorded on the audit row.</summary>
     public async Task<bool> LiftRestrictionAsync(
@@ -967,6 +968,7 @@ public sealed partial class InteractiveSessionService(
         SessionClient client,
         string proof,
         Func<ElevateAccessContext, CancellationToken, ValueTask>? access,
+        string? stepUpZoneId,
         CancellationToken cancellationToken
     )
     {
@@ -1018,7 +1020,10 @@ public sealed partial class InteractiveSessionService(
                     AuthenticationRules.Hash(proof),
                     principal.Policy,
                     clock.GetUtcNow()
-                ),
+                )
+                {
+                    StepUpZoneId = stepUpZoneId,
+                },
                 cancellationToken
             );
         }
@@ -1271,6 +1276,7 @@ public sealed partial class InteractiveSessionService(
                     LoginInformation = loginInformation,
                     Restriction = principal.Restriction,
                     Persistent = persistent,
+                    StepUpZoneId = options.StepUpZoneId,
                 },
                 cancellationToken
             );

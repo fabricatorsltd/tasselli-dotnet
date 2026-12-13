@@ -142,6 +142,96 @@ public sealed class LoginAccessStateTests
     }
 
     [Fact]
+    public void TheStepUpZoneIsKeptOnlyWhileEveryStepSharesItApartFromTheOthers()
+    {
+        LoginAccessState first = LoginAccess.Fold(
+            null,
+            true,
+            Step(AccessOutcome.Allow, "office") with
+            {
+                StepUpZoneId = "lab",
+            }
+        );
+        Assert.Equal("lab", first.StepUpZoneId);
+
+        // The host zone moved, the step-up zone did not: they are separate.
+        LoginAccessState hostMoved = LoginAccess.Fold(
+            first,
+            false,
+            Step(AccessOutcome.Allow, "branch") with
+            {
+                StepUpZoneId = "lab",
+            }
+        );
+        Assert.Null(hostMoved.HostZoneId);
+        Assert.Equal("lab", hostMoved.StepUpZoneId);
+
+        // And the other way round.
+        LoginAccessState stepUpMoved = LoginAccess.Fold(
+            first,
+            false,
+            Step(AccessOutcome.Allow, "office") with
+            {
+                StepUpZoneId = "annex",
+            }
+        );
+        Assert.Equal("office", stepUpMoved.HostZoneId);
+        Assert.Null(stepUpMoved.StepUpZoneId);
+
+        LoginAccessState outside = LoginAccess.Fold(
+            first,
+            false,
+            Step(AccessOutcome.Allow, "office")
+        );
+        Assert.Null(outside.StepUpZoneId);
+        // Once lost it stays lost.
+        Assert.Null(
+            LoginAccess
+                .Fold(
+                    outside,
+                    false,
+                    Step(AccessOutcome.Allow, "office") with
+                    {
+                        StepUpZoneId = "lab",
+                    }
+                )
+                .StepUpZoneId
+        );
+    }
+
+    [Fact]
+    public void AContinuationFromBeforeTheUpgradeCanNeverRecordAStepUpZone()
+    {
+        // A step after a stored state that has no step-up zone: the zone of
+        // an earlier step is unknown, so the login records none.
+        var stored = new LoginAccessState(0, null, null, "office");
+
+        LoginAccessState folded = LoginAccess.Fold(
+            stored,
+            false,
+            Step(AccessOutcome.Allow, "office") with
+            {
+                StepUpZoneId = "lab",
+            }
+        );
+
+        Assert.Null(folded.StepUpZoneId);
+        // And with no stored state at all.
+        Assert.Null(
+            LoginAccess
+                .Fold(
+                    null,
+                    false,
+                    Step(AccessOutcome.Allow) with
+                    {
+                        StepUpZoneId = "lab",
+                    }
+                )
+                .StepUpZoneId
+        );
+    }
+
+    [Fact]
     public void AContinuationFromBeforeTheUpgradeIsJudgedAloneAndSharesNoZone()
     {
         LoginAccessState folded = LoginAccess.Fold(
@@ -188,7 +278,9 @@ public sealed class LoginAccessStateTests
             (int)AccessOutcome.RequireFreshStepUp,
             "rule-1",
             TimeSpan.FromMinutes(2).Ticks,
-            "office"
+            "office",
+            "office",
+            "lab"
         );
         var id = Guid.NewGuid();
         await store.CreateAsync(

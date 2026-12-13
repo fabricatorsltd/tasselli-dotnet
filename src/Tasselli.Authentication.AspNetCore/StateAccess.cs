@@ -50,15 +50,17 @@ internal static class StateAccess
                 RememberedFactor = options.RememberedFactor is null
                     ? null
                     : await RememberedAsync(http, feature),
-                Relaxations = options.RememberedFactor is null
-                    ? null
-                    : await RelaxationsAsync(
-                        http,
-                        feature,
-                        gate,
-                        options,
-                        tenantId
-                    ),
+                Relaxations =
+                    options.RememberedFactor is null
+                    && options.ZoneStepUp is null
+                        ? null
+                        : await RelaxationsAsync(
+                            http,
+                            feature,
+                            gate,
+                            options,
+                            tenantId
+                        ),
             },
         };
     }
@@ -144,11 +146,125 @@ internal static class StateAccess
             ? RememberedFactorAccess.AnyNetworkScope
             : RememberedFactorAccess.ZoneScope;
 
-    // The relaxations a login from this address would get now: the address
+    // The relaxations this session would get now, in a fixed order.
+    private static async Task<ImmutableArray<string>> RelaxationsAsync(
+        HttpContext http,
+        SessionHttpIdentityFeature feature,
+        AccessGateFeature gate,
+        TasselliAccessOptions options,
+        string? tenantId
+    )
+    {
+        List<string> applied = [];
+        if (
+            await RememberedAppliesAsync(http, feature, gate, options, tenantId)
+        )
+        {
+            applied.Add("rememberedFactor");
+        }
+        if (
+            await ZoneStepUpAppliesAsync(http, feature, gate, options, tenantId)
+        )
+        {
+            applied.Add("zoneStepUp");
+        }
+        return [.. applied];
+    }
+
+    // Whether the longer step-up age would apply to a step-up of this session
+    // at this address now: the option is on, the session or its elevation
+    // window was recorded in a listed zone that holds the address, the host
+    // (and, with a tenant, that tenant's) StepUp decision is Allow, and with
+    // a tenant that tenant accepts relaxations. A policy that cannot be read
+    // advertises none.
+    private static async Task<bool> ZoneStepUpAppliesAsync(
+        HttpContext http,
+        SessionHttpIdentityFeature feature,
+        AccessGateFeature gate,
+        TasselliAccessOptions options,
+        string? tenantId
+    )
+    {
+        CancellationToken cancel = http.RequestAborted;
+        IServiceProvider services = http.RequestServices;
+        SessionState session = feature.Identity.Session;
+        try
+        {
+            if (options.ZoneStepUp is null || session.Actor is not null)
+            {
+                return false;
+            }
+            AccessDecision decision;
+            if (string.IsNullOrEmpty(tenantId))
+            {
+                if (
+                    services.GetService<IAccessPolicyEvaluator>()
+                    is not { } evaluator
+                )
+                {
+                    return false;
+                }
+                decision = await evaluator.EvaluateAsync(
+                    new AccessRequest(
+                        AccessPoint.StepUp,
+                        session.Authentication.Subject,
+                        gate.Address,
+                        LoginMethods.None,
+                        feature.Identity.Roles
+                    ),
+                    cancel
+                );
+            }
+            else
+            {
+                AuthenticationTenantFacts? tenant = await services
+                    .GetRequiredService<AuthenticationPolicyEvaluator>()
+                    .TenantAsync(
+                        session.Authentication.Subject,
+                        tenantId,
+                        cancel
+                    );
+                if (tenant is null)
+                {
+                    return false;
+                }
+                decision = await StepUpAccess.JudgeAsync(
+                    http,
+                    feature,
+                    gate,
+                    AccessPoint.StepUp,
+                    tenantId,
+                    tenant,
+                    cancel
+                );
+            }
+            return decision
+                    is { Outcome: AccessOutcome.Allow, Unavailable: false }
+                && await ZoneStepUpAccess.AppliesAsync(
+                    http,
+                    feature,
+                    gate,
+                    tenantId,
+                    cancel
+                );
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            throw;
+        }
+#pragma warning disable CA1031 // A policy that cannot be read advertises no relaxation.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            return false;
+        }
+    }
+
+    // Whether a login from this address would get a remembered factor now: the address
     // is inside a listed zone, the host decision for a login is Allow, the
     // subject has no excluded role and, with a tenant, that tenant accepts
     // relaxations. A policy that cannot be read gives none.
-    private static async Task<ImmutableArray<string>> RelaxationsAsync(
+    private static async Task<bool> RememberedAppliesAsync(
         HttpContext http,
         SessionHttpIdentityFeature feature,
         AccessGateFeature gate,
@@ -191,19 +307,17 @@ internal static class StateAccess
                     is not { Outcome: AccessOutcome.Allow, Unavailable: false }
             )
             {
-                return [];
+                return false;
             }
             if (!string.IsNullOrEmpty(tenantId))
             {
                 // A tenant that has not opted in applies no relaxation.
-                return
-                    services.GetService<IAccessTenantSnapshots>() is { } tenants
+                return services.GetService<IAccessTenantSnapshots>()
+                        is { } tenants
                     && await tenants.GetAsync(tenantId, cancel)
-                        is { RelaxationsApply: true }
-                    ? ["rememberedFactor"]
-                    : [];
+                        is { RelaxationsApply: true };
             }
-            return ["rememberedFactor"];
+            return true;
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
@@ -213,7 +327,7 @@ internal static class StateAccess
         catch (Exception)
 #pragma warning restore CA1031
         {
-            return [];
+            return false;
         }
     }
 

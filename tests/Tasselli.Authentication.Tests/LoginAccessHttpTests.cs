@@ -1629,6 +1629,66 @@ public sealed class LoginAccessHttpTests
                     : null,
         };
 
+    internal static async Task AddPasskeyAsync(
+        LoginHost host,
+        Passkeys passkeys,
+        bool userVerified = true
+    )
+    {
+        AuthenticationAccount account = await host.F.AccountAsync();
+        Assert.True(
+            await host.F.Store.TryCommitAsync(
+                new(
+                    account with
+                    {
+                        Passkeys =
+                        [
+                            new(
+                                "credential",
+                                "Key",
+                                "public-key",
+                                host.F.Clock.GetUtcNow(),
+                                0,
+                                [],
+                                userVerified,
+                                false,
+                                false,
+                                "",
+                                ""
+                            ),
+                        ],
+                    },
+                    account.Version,
+                    null,
+                    host.F.Clock.GetUtcNow(),
+                    1,
+                    "Test.Seeded"
+                ),
+                default
+            )
+        );
+        passkeys.Account = await host.F.AccountAsync();
+    }
+
+    internal static async Task<HttpResponseMessage> PasskeyLoginAsync(
+        LoginClient client
+    )
+    {
+        string path = "/auth/identity/passkey-login/" + client.Profile;
+        JsonElement options = await LoginHost.ValueAsync(
+            await client.PostAsync(path + "/begin", new { })
+        );
+        return await client.PostAsync(
+            path + "/complete",
+            new
+            {
+                challengeId = options.GetProperty("challengeId").GetString(),
+                credential = new { id = "credential" },
+                requestId = InteractiveSessionService.NewRequestId(),
+            }
+        );
+    }
+
     // The access policy registered on top of the login host: one office zone
     // and one rule that applies the outcome to every login from outside it.
     private static Task<LoginHost> StartAsync(
@@ -1769,66 +1829,6 @@ public sealed class LoginAccessHttpTests
             new { token, requestId = InteractiveSessionService.NewRequestId() }
         );
 
-    private static async Task AddPasskeyAsync(
-        LoginHost host,
-        Passkeys passkeys,
-        bool userVerified = true
-    )
-    {
-        AuthenticationAccount account = await host.F.AccountAsync();
-        Assert.True(
-            await host.F.Store.TryCommitAsync(
-                new(
-                    account with
-                    {
-                        Passkeys =
-                        [
-                            new(
-                                "credential",
-                                "Key",
-                                "public-key",
-                                host.F.Clock.GetUtcNow(),
-                                0,
-                                [],
-                                userVerified,
-                                false,
-                                false,
-                                "",
-                                ""
-                            ),
-                        ],
-                    },
-                    account.Version,
-                    null,
-                    host.F.Clock.GetUtcNow(),
-                    1,
-                    "Test.Seeded"
-                ),
-                default
-            )
-        );
-        passkeys.Account = await host.F.AccountAsync();
-    }
-
-    private static async Task<HttpResponseMessage> PasskeyLoginAsync(
-        LoginClient client
-    )
-    {
-        string path = "/auth/identity/passkey-login/" + client.Profile;
-        JsonElement options = await LoginHost.ValueAsync(
-            await client.PostAsync(path + "/begin", new { })
-        );
-        return await client.PostAsync(
-            path + "/complete",
-            new
-            {
-                challengeId = options.GetProperty("challengeId").GetString(),
-                credential = new { id = "credential" },
-                requestId = InteractiveSessionService.NewRequestId(),
-            }
-        );
-    }
-
     private static string SessionLoginPath(LoginClient client) =>
         "/auth/session/" + client.Profile + "/login";
 
@@ -1960,6 +1960,48 @@ public sealed class LoginAccessHttpTests
     internal sealed class BreakerSwitch
     {
         public bool Failing { get; set; }
+    }
+
+    // Asserts the account's first passkey with user verification: for a
+    // discoverable login, the account the test seeded.
+    internal sealed class Passkeys : IPasskeyVerifier
+    {
+        public AuthenticationAccount? Account { get; set; }
+
+        public Task<PasskeyOptions> CreateRegistrationAsync(
+            AuthenticationAccount account,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<PasskeyCredential> VerifyRegistrationAsync(
+            AuthenticationAccount account,
+            string state,
+            string credentialJson,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<PasskeyOptions> CreateAssertionAsync(
+            string authority,
+            AuthenticationAccount? account,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult(
+                new PasskeyOptions("{\"challenge\":\"AAAA\"}", "state")
+            );
+
+        public Task<VerifiedPasskey> VerifyAssertionAsync(
+            string authority,
+            AuthenticationAccount? account,
+            string state,
+            string credentialJson,
+            CancellationToken cancellationToken
+        )
+        {
+            AuthenticationAccount found = account ?? Account!;
+            return Task.FromResult(
+                new VerifiedPasskey(found, found.Passkeys[0])
+            );
+        }
     }
 
     private sealed class Signals : ISecuritySignalWriter
@@ -2123,47 +2165,5 @@ public sealed class LoginAccessHttpTests
             DateTimeOffset expiredBefore,
             CancellationToken cancellationToken
         ) => _inner.PurgeAsync(expiredBefore, cancellationToken);
-    }
-
-    // Asserts the account's first passkey with user verification: for a
-    // discoverable login, the account the test seeded.
-    private sealed class Passkeys : IPasskeyVerifier
-    {
-        public AuthenticationAccount? Account { get; set; }
-
-        public Task<PasskeyOptions> CreateRegistrationAsync(
-            AuthenticationAccount account,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-
-        public Task<PasskeyCredential> VerifyRegistrationAsync(
-            AuthenticationAccount account,
-            string state,
-            string credentialJson,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-
-        public Task<PasskeyOptions> CreateAssertionAsync(
-            string authority,
-            AuthenticationAccount? account,
-            CancellationToken cancellationToken
-        ) =>
-            Task.FromResult(
-                new PasskeyOptions("{\"challenge\":\"AAAA\"}", "state")
-            );
-
-        public Task<VerifiedPasskey> VerifyAssertionAsync(
-            string authority,
-            AuthenticationAccount? account,
-            string state,
-            string credentialJson,
-            CancellationToken cancellationToken
-        )
-        {
-            AuthenticationAccount found = account ?? Account!;
-            return Task.FromResult(
-                new VerifiedPasskey(found, found.Passkeys[0])
-            );
-        }
     }
 }
