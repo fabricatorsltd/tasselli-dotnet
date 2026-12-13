@@ -538,10 +538,13 @@ public static class SessionEndpoints
                             token = input.RefreshToken;
                             requestId = input.RequestId;
                         }
+                        // After the blocks: the Refresh point runs inside
+                        // the service, before anything rotates.
                         SessionGrant grant = await sessions.RefreshAsync(
                             token,
                             requestId,
                             client,
+                            SessionAccess.RefreshCheck(http),
                             http.RequestAborted
                         );
                         return await ReplyAsync(http, transport, grant);
@@ -598,6 +601,13 @@ public static class SessionEndpoints
                                 transport,
                                 profile
                             );
+                            // Before the body: without its gate an
+                            // access point answers 503 whatever it carries.
+                            Func<
+                                ElevateAccessContext,
+                                CancellationToken,
+                                ValueTask
+                            >? access = SessionAccess.ElevateCheck(http);
                             ElevateInput input = await ReadAsync<ElevateInput>(
                                 http
                             );
@@ -605,6 +615,7 @@ public static class SessionEndpoints
                                 transport.AccessToken(http, client),
                                 client,
                                 input.Proof,
+                                access,
                                 http.RequestAborted
                             );
                             return Results.Ok(new { session = Info(state) });

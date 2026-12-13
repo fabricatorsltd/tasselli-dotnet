@@ -25,7 +25,7 @@ public interface IAccessZoneSource
     );
 }
 
-/// <summary>Evaluates the access policy for one request.</summary>
+/// <summary>Evaluates the access policy for one request. A host that registers its own evaluator gets no tenant policy at refresh and /elevate: the evaluator is given no tenant there, and its decision stands for the host's.</summary>
 public interface IAccessPolicyEvaluator
 {
     /// <summary>Folds every matching rule, block, deny zone and country condition into one decision. The decision is Unavailable when the policy could not be read.</summary>

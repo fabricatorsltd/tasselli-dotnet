@@ -68,7 +68,7 @@ public sealed class TasselliAccessOptions
     /// <summary>Lets tenants keep zones, rules and deny zones; needs an IAccessTenantSnapshots (AddTasselliAccessStore registers one). Off by default.</summary>
     public bool AllowTenantZones { get; set; }
 
-    /// <summary>Evaluates the host policy again at each refresh. On by default.</summary>
+    /// <summary>Evaluates the access policy again at each refresh, the host's and the selected tenant's. On by default. Source blocks still refuse a refresh when it is off.</summary>
     public bool ReevaluateOnRefresh { get; set; } = true;
 
     /// <summary>Blocks that change only by deploy, with no expiry and no count cap.</summary>

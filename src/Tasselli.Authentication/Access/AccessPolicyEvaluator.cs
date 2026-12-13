@@ -86,9 +86,45 @@ public sealed class AccessPolicyEvaluator
         CancellationToken cancellationToken
     )
     {
+        (List<AccessDecision> host, List<AccessDecision> tenant) =
+            await MatchAsync(request, cancellationToken);
+        return AccessFold.Fold([.. host, .. tenant]);
+    }
+
+    // The same evaluation with the host's matches and the tenant's folded
+    // apart, so a caller that treats them differently (a refresh, where only
+    // the host may end a session) sees which one decided. Tenant is null when
+    // no tenant policy applied to the request.
+    internal async ValueTask<(
+        AccessDecision Host,
+        AccessDecision? Tenant
+    )> EvaluateSplitAsync(
+        AccessRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        (List<AccessDecision> host, List<AccessDecision> tenant) =
+            await MatchAsync(request, cancellationToken);
+        return (
+            AccessFold.Fold(host),
+            tenant.Count == 0 ? null : AccessFold.Fold(tenant)
+        );
+    }
+
+    // The host zone the address is inside, by reference; the first by
+    // reference order when zones overlap. Null outside every host zone.
+    internal string? HostZoneOf(IPAddress? address) =>
+        _snapshot.HostIndex.Inside(address)?.Reference;
+
+    private async ValueTask<(
+        List<AccessDecision> Host,
+        List<AccessDecision> Tenant
+    )> MatchAsync(AccessRequest request, CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(request);
         IPAddress? address = request.Address;
         List<AccessDecision> matches = [];
+        List<AccessDecision> tenantMatches = [];
         DateTimeOffset now = _time.GetUtcNow();
 
         bool blocked = false;
@@ -144,11 +180,11 @@ public sealed class AccessPolicyEvaluator
             );
             if (tenant is null)
             {
-                matches.Add(Unavailable(AccessReason.None, null));
+                tenantMatches.Add(Unavailable(AccessReason.None, null));
             }
             else
             {
-                AddTenant(matches, tenant, request, address);
+                AddTenant(tenantMatches, tenant, request, address);
             }
         }
 
@@ -166,15 +202,15 @@ public sealed class AccessPolicyEvaluator
                 cancellationToken
             );
             AddCountry(matches, _snapshot.Countries, resolution, null);
-            AddCountry(matches, tenantCountries, resolution, tenant?.TenantId);
+            AddCountry(
+                tenantMatches,
+                tenantCountries,
+                resolution,
+                tenant?.TenantId
+            );
         }
-        return AccessFold.Fold(matches);
+        return (matches, tenantMatches);
     }
-
-    // The host zone the address is inside, by reference; the first by
-    // reference order when zones overlap. Null outside every host zone.
-    internal string? HostZoneOf(IPAddress? address) =>
-        _snapshot.HostIndex.Inside(address)?.Reference;
 
     private static void AddTenant(
         List<AccessDecision> matches,

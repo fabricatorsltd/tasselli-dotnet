@@ -48,7 +48,7 @@ internal static class AccessTelemetry
     private static readonly Counter<long> AuditErrors =
         Telemetry.CreateCounter<long>(
             "tasselli.access.audit.errors",
-            description: "Failed access audit operations, by operation (refused_hours, sources, standing_snapshot, references, purge, prune and permanent of the access hosted work)."
+            description: "Failed access audit operations, by operation (refused_hours, sources, standing_snapshot, references, purge, prune and permanent of the access hosted work; access_evaluated of the refresh and elevate points)."
         );
 
     private static readonly Counter<long> RefusalsDropped =

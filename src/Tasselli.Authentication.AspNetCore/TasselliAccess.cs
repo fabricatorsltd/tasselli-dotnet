@@ -174,6 +174,9 @@ public static class TasselliAccess
                     .Options.BffPeers
             )
         ));
+        services.TryAddSingleton(provider => new AccessEvaluatedThrottle(
+            provider.GetService<TimeProvider>() ?? TimeProvider.System
+        ));
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<
                 IHostedService,

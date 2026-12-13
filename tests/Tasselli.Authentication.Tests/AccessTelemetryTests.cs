@@ -37,6 +37,14 @@ public sealed class AccessTelemetryTests
             "Country decisions without a known country, by result (unknown or unresolved), so a failing resolver is visible.",
             metrics.Description("tasselli.access.country.unknown")
         );
+        Assert.Equal(
+            "Failed access audit operations, by operation (refused_hours, sources, standing_snapshot, references, purge, prune and permanent of the access hosted work; access_evaluated of the refresh and elevate points).",
+            metrics.Description("tasselli.access.audit.errors")
+        );
+        Assert.Equal(
+            "Hourly refusal counts that were not kept, by reason (keys, pending, attempts).",
+            metrics.Description("tasselli.access.refusals.dropped")
+        );
     }
 
     [Fact]

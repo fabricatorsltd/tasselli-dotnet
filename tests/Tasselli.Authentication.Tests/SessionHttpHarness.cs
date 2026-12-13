@@ -793,6 +793,9 @@ public sealed partial class SessionHttpTests
         public HttpClient Client { get; private set; } = null!;
         public int Writes { get; private set; }
 
+        /// <summary>The store the access tests register, which keeps the access evaluations it was asked to record.</summary>
+        public IStrongAuthenticationStore? Audit { get; set; }
+
         /// <summary>Runs the fixture primary login through AuthenticationActorScope.RunAsAsync.</summary>
         public bool PrimaryThroughSeam { get; set; }
 

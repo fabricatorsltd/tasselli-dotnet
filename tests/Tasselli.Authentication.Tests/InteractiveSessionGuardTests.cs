@@ -607,6 +607,172 @@ public sealed class InteractiveSessionGuardTests
         Assert.Equal(0, Interlocked.Read(ref failures));
     }
 
+    [Fact]
+    public async Task ALoginWithAnInvalidClientIsRefusedBeforeTheProofIsSpent()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionClient client = f.NewClient();
+        AuthenticationTicket proof = await f.ProofAsync(client);
+
+        await InvalidSessionAsync(() =>
+            f.Sessions.LoginAsync(
+                f.Base.Subject,
+                proof.Token,
+                InteractiveSessionService.NewRequestId(),
+                client with
+                {
+                    Profile = (SessionProfile)99,
+                }
+            )
+        );
+
+        SessionGrant grant = await f.Sessions.LoginAsync(
+            f.Base.Subject,
+            proof.Token,
+            InteractiveSessionService.NewRequestId(),
+            client
+        );
+        Assert.Equal(SessionProfile.Browser, grant.Session.Profile);
+    }
+
+    [Fact]
+    public async Task ARefreshThatAccessLetsThroughKeepsTheSelectedContext()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant grant = await f.LoginAsync();
+        await f.Sessions.SelectContextAsync(
+            grant.AccessToken,
+            f.Client(grant),
+            "context-1"
+        );
+
+        SessionGrant refreshed = await f.Sessions.RefreshAsync(
+            grant.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            f.Client(grant),
+            (_, _) => ValueTask.FromResult(RefreshAccessOutcome.Continue),
+            default
+        );
+
+        Assert.Equal("context-1", refreshed.Session.ContextId);
+    }
+
+    [Fact]
+    public async Task ARefreshWithoutAccessKeepsTheContextTheStoreAnswered()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        var store = new GuardStore(f.Base.Store)
+        {
+            Refreshed = grant =>
+                grant with
+                {
+                    Session = grant.Session with { ContextId = "context-2" },
+                },
+        };
+        InteractiveSessionService sessions = new(
+            store,
+            f.Principals,
+            Microsoft.Extensions.Options.Options.Create(
+                new InteractiveSessionOptions
+                {
+                    Authority = "cloud",
+                    ApplicationId = "test-product",
+                }
+            ),
+            f.Base.Clock,
+            [],
+            new LoginFlowScope()
+        );
+        SessionGrant grant = await f.LoginAsync();
+
+        SessionGrant refreshed = await sessions.RefreshAsync(
+            grant.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            f.Client(grant)
+        );
+
+        // Only a refresh that access judged clears a context it did not judge.
+        Assert.Equal("context-2", refreshed.Session.ContextId);
+    }
+
+    [Fact]
+    public async Task AReplayedRefreshTokenEndsTheSessionAsAReplay()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        var ends = new SessionEnds();
+        InteractiveSessionService sessions = new(
+            f.Base.Store,
+            f.Principals,
+            Microsoft.Extensions.Options.Options.Create(
+                new InteractiveSessionOptions
+                {
+                    Authority = "cloud",
+                    ApplicationId = "test-product",
+                }
+            ),
+            f.Base.Clock,
+            [],
+            new LoginFlowScope(),
+            sessionEnds: [ends]
+        );
+        SessionGrant grant = await f.LoginAsync();
+        await sessions.RefreshAsync(
+            grant.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            f.Client(grant)
+        );
+        f.Base.Clock.Advance(TimeSpan.FromMinutes(5));
+
+        await InvalidSessionAsync(() =>
+            sessions.RefreshAsync(
+                grant.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                f.Client(grant)
+            )
+        );
+
+        SessionEnd end = Assert.Single(ends.Ends);
+        Assert.Equal(SessionEndReasons.Replay, end.Reason);
+        Assert.Equal(grant.Session.Id, end.SessionId);
+    }
+
+    [Fact]
+    public void TheRevokeFailureCountersCarryTheirNamesAndDescriptions()
+    {
+        Dictionary<string, string?> described = [];
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, _) =>
+            {
+                if (instrument.Meter.Name == "Tasselli.Authentication")
+                {
+                    lock (described)
+                    {
+                        described[instrument.Name] = instrument.Description;
+                    }
+                }
+            },
+        };
+        System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(
+            typeof(InteractiveSessionService).TypeHandle
+        );
+
+        listener.Start();
+
+        Assert.Equal(
+            "Decoy sessions the session backstop could not revoke; the login was refused all the same.",
+            described["tasselli.authentication.decoy_revoke_failures"]
+        );
+        Assert.Equal(
+            "Sessions a refused login admission could not revoke; the login was refused all the same.",
+            described["tasselli.authentication.admission_revoke_failures"]
+        );
+    }
+
     internal static async Task InvalidSessionAsync(Func<Task> call)
     {
         StrongAuthenticationException error =
@@ -1029,6 +1195,40 @@ public sealed partial class ImpersonationTests
         }
     }
 
+    [Fact]
+    public async Task AnAccessRevokeAtRefreshEndsTheImpersonation()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        var ends = new SessionEnds();
+        var sink = new SecurityEventSink();
+        InteractiveSessionService sessions = GuardService(
+            f,
+            f.Base.Store,
+            new AnyPrincipals(f.Principals.Policy),
+            new Lifetime(TimeSpan.FromHours(1)),
+            ends,
+            sink
+        );
+        SessionGrant started = await StartedAsync(f);
+
+        await InteractiveSessionGuardTests.InvalidSessionAsync(() =>
+            sessions.RefreshAsync(
+                started.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                f.Client(started),
+                (_, _) => ValueTask.FromResult(RefreshAccessOutcome.Revoke),
+                default
+            )
+        );
+
+        Assert.Equal(
+            SessionEndReasons.AccessPolicy,
+            Assert.Single(ends.Ends).Reason
+        );
+        Assert.Single(sink.Of(SecurityEventKind.ImpersonationEnded));
+    }
+
     // An impersonation of the fixture subject by Staff, through the store.
     private static async Task<SessionGrant> StartedAsync(SessionFixture f)
     {
@@ -1118,9 +1318,13 @@ internal sealed class GuardStore(IInteractiveSessionStore inner)
 
     public int Elevations { get; private set; }
 
+    public int Refreshes { get; private set; }
+
     public int Raises { get; private set; }
 
     public Func<SessionState, SessionState>? Read { get; init; }
+
+    public Func<SessionGrant, SessionGrant>? Refreshed { get; init; }
 
     public Task InvalidateSubjectAsync(
         AuthenticationSubject subject,
@@ -1134,14 +1338,20 @@ internal sealed class GuardStore(IInteractiveSessionStore inner)
         CancellationToken cancellationToken
     ) => inner.StartSessionAsync(request, cancellationToken);
 
-    public Task<SessionGrant?> RefreshSessionAsync(
+    public async Task<SessionGrant?> RefreshSessionAsync(
         SessionRefresh request,
         CancellationToken cancellationToken
-    ) =>
-        inner.RefreshSessionAsync(
+    )
+    {
+        Refreshes++;
+        SessionGrant? grant = await inner.RefreshSessionAsync(
             IgnoreLimit ? request with { AbsoluteLimit = null } : request,
             cancellationToken
         );
+        return grant is not null && Refreshed is { } refreshed
+            ? refreshed(grant)
+            : grant;
+    }
 
     public async Task<SessionState?> ReadSessionAsync(
         string tokenHash,

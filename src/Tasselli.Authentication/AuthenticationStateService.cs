@@ -42,12 +42,28 @@ public sealed record AuthenticationStateV2(
     /// <summary>Capabilities the host advertises; omitted when it advertises none. Set by the identity routes, never by ReadAsync.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AuthenticationFeaturesStateV2? Features { get; init; }
+
+    /// <summary>What the access policy says about this request; omitted unless AddTasselliAccess is registered. Set by the identity routes, never by ReadAsync.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AuthenticationAccessStateV2? Access { get; init; }
 }
 
 public sealed record AuthenticationActorStateV2(Guid UserId);
 
 /// <summary>Host capabilities a client checks before it relies on them. ActionConfirmation is true when AddTasselliActionConfirmation is registered and UseTasselliActionConfirmation is in the pipeline, so a confirmable write may be sent before the person confirms.</summary>
 public sealed record AuthenticationFeaturesStateV2(bool ActionConfirmation);
+
+/// <summary>The access policy as the signed-in person may see it. Zone is the host zone the request address is inside, or null outside every zone, for an unknown address and when the gate cannot be trusted. Reason is null unless the state is read with a tenant and the policy refuses this session's entry to it: outsideZone, unknownAddress, rule or country. No network, rule detail or other tenant's zone is ever present.</summary>
+public sealed record AuthenticationAccessStateV2(
+    AuthenticationAccessZoneStateV2? Zone,
+    string? Reason
+);
+
+/// <summary>A host zone by id and display name; its networks are never exposed.</summary>
+public sealed record AuthenticationAccessZoneStateV2(
+    string Id,
+    string DisplayName
+);
 
 public sealed record AuthenticationSessionStateV2(
     Guid Id,

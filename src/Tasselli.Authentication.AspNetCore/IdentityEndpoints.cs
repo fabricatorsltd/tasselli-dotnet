@@ -188,16 +188,21 @@ public static partial class IdentityEndpoints
                 ) =>
                     HandleAsync(http, async () =>
                         Ok(
-                            WithFeatures(
+                            await StateAccess.WithAccessAsync(
                                 http,
-                                WithoutUnsupportedProviders(
+                                Feature(http).Identity,
+                                tenantId,
+                                WithFeatures(
                                     http,
-                                    await state.ReadAsync(
-                                        Feature(http).Identity,
-                                        string.IsNullOrEmpty(tenantId)
-                                            ? null
-                                            : tenantId,
-                                        http.RequestAborted
+                                    WithoutUnsupportedProviders(
+                                        http,
+                                        await state.ReadAsync(
+                                            Feature(http).Identity,
+                                            string.IsNullOrEmpty(tenantId)
+                                                ? null
+                                                : tenantId,
+                                            http.RequestAborted
+                                        )
                                     )
                                 )
                             )
