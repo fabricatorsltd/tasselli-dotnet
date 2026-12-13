@@ -397,6 +397,8 @@ References: [Apple passkeys](https://developer.apple.com/documentation/authentic
 
 ## Related integration guides
 
+For an iOS or Android app that keeps its session behind Face ID, Touch ID or the Android biometric prompt, follow [build a native app with biometric unlock](doc:native-app).
+
 For the public/private-origin topology, follow [BFF integration](doc:bff-authentication). For native provider SDK tokens, see [the 0.19 OIDC exchange](doc:oidc-login#native-token-exchange-and-authenticated-bffs-0190).
 
 Since 0.33.0 a native session of a user who signs in only through an OIDC

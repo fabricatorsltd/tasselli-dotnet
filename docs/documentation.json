@@ -411,6 +411,25 @@
       ]
     },
     {
+      "id": "native-app",
+      "title": "Build a native app with biometric unlock",
+      "summary": "Sign people in to an iOS or Android app, store the session behind biometrics, refresh it, and step up with a real factor.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/native-app.md",
+      "keywords": [
+        "native",
+        "iOS",
+        "Android",
+        "biometric",
+        "Keychain",
+        "Keystore",
+        "refresh",
+        "passkey"
+      ]
+    },
+    {
       "id": "mail-setup",
       "title": "Configure outgoing email",
       "summary": "Choose SMTP, Graph or the Gmail API, protect runtime credentials and preserve provider outcomes.",
