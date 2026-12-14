@@ -126,6 +126,13 @@ public static class McpHttpRegistration
                     outcome = BodyTooLarge;
                     throw;
                 }
+                catch (Exception)
+                    when (context.RequestAborted.IsCancellationRequested)
+                {
+                    // The client went away: not a failure of the endpoint.
+                    outcome = McpTelemetry.Cancelled;
+                    throw;
+                }
                 catch (Exception ex)
                 {
                     outcome = McpTelemetry.Failed;
@@ -134,11 +141,20 @@ public static class McpHttpRegistration
                 }
                 finally
                 {
+                    // The SDK may end quietly when the client goes away.
+                    if (
+                        outcome == Allowed
+                        && context.RequestAborted.IsCancellationRequested
+                    )
+                    {
+                        outcome = McpTelemetry.Cancelled;
+                    }
                     bool refused =
                         outcome is Unauthenticated or Forbidden or BodyTooLarge;
                     if (refused)
                     {
                         errorType = outcome;
+                        McpTransportLog.Refused(context, outcome);
                     }
                     if (refused || errorType is not null)
                     {

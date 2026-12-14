@@ -459,7 +459,9 @@ public sealed class McpTelemetryTests
     )
     {
         using var probe = new Probe();
-        await using TransportHost host = await TransportHost.StartAsync();
+        await using TransportHost host = await TransportHost.StartAsync(
+            logs: probe.Provider
+        );
 
         using HttpResponseMessage response = await host.PostAsync(
             principal,
@@ -515,7 +517,65 @@ public sealed class McpTelemetryTests
             );
             Assert.Equal("transport", refusal.Tags["tasselli.mcp.operation"]);
             Assert.Equal(outcome, refusal.Tags["tasselli.mcp.refusal.reason"]);
+            AssertRefusalLogged(probe, outcome);
         }
+        else
+        {
+            Assert.Empty(probe.Logs);
+        }
+    }
+
+    [Fact]
+    public async Task AClientAbortIsCancelledNotFailed()
+    {
+        using var probe = new Probe();
+        await using TransportHost host = await TransportHost.StartAsync(
+            logs: probe.Provider,
+            before: services =>
+                services.AddSingleton<IAuthorizationMiddlewareResultHandler>(
+                    new AbortingHandler()
+                )
+        );
+
+        try
+        {
+            using HttpResponseMessage response = await host.PostAsync(
+                "session",
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+            );
+        }
+        catch (Exception ex)
+            when (ex
+                    is HttpRequestException
+                        or IOException
+                        or OperationCanceledException
+            )
+        {
+            // The test server reports the abort to the client.
+        }
+
+        await probe.WaitForAsync("tasselli.mcp.transport");
+        Activity span = Assert.Single(probe.Spans, x =>
+            x.OperationName == "tasselli.mcp.transport"
+        );
+        Assert.Equal(
+            "cancelled",
+            span.GetTagItem("tasselli.mcp.transport.outcome")
+        );
+        Assert.Equal(ActivityStatusCode.Unset, span.Status);
+        Assert.Null(span.GetTagItem("error.type"));
+        Assert.Equal(
+            "cancelled",
+            Assert
+                .Single(probe.Measurements, x =>
+                    x.Instrument == "tasselli.mcp.transport.requests"
+                )
+                .Tags["tasselli.mcp.transport.outcome"]
+        );
+        Assert.DoesNotContain(probe.Measurements, x =>
+            x.Instrument == "tasselli.mcp.refusals"
+        );
+        Assert.Empty(probe.Logs);
     }
 
     [Theory]
@@ -530,7 +590,8 @@ public sealed class McpTelemetryTests
     {
         using var probe = new Probe();
         await using TransportHost host = await TransportHost.StartAsync(
-            strict: true
+            strict: true,
+            logs: probe.Provider
         );
 
         using HttpResponseMessage response = await host.PostAsync(
@@ -540,6 +601,7 @@ public sealed class McpTelemetryTests
 
         Assert.Equal(status, (int)response.StatusCode);
         AssertRecordedOnce(probe, outcome, kind);
+        AssertRefusalLogged(probe, outcome);
     }
 
     [Fact]
@@ -613,9 +675,13 @@ public sealed class McpTelemetryTests
         using var probe = new Probe();
         await using TransportHost host = await TransportHost.StartAsync(
             strict: true,
+            logs: probe.Provider,
             after: services =>
                 services.AddSingleton<IPolicyEvaluator, DenyingEvaluator>()
         );
+        (LogLevel level, string warning) = Assert.Single(probe.Logs);
+        Assert.Equal(LogLevel.Warning, level);
+        Assert.Contains("AddTasselliMcpHttp", warning);
 
         using HttpResponseMessage response = await host.PostAsync(
             "session",
@@ -631,7 +697,9 @@ public sealed class McpTelemetryTests
     public async Task AnOversizedBodyIsARefusedTransportRequest()
     {
         using var probe = new Probe();
-        await using TransportHost host = await TransportHost.StartAsync();
+        await using TransportHost host = await TransportHost.StartAsync(
+            logs: probe.Provider
+        );
 
         using HttpResponseMessage response = await host.PostAsync(
             "session",
@@ -657,6 +725,14 @@ public sealed class McpTelemetryTests
                 )
                 .Tags["tasselli.mcp.refusal.reason"]
         );
+        AssertRefusalLogged(probe, "body_too_large");
+    }
+
+    private static void AssertRefusalLogged(Probe probe, string outcome)
+    {
+        (LogLevel level, string message) = Assert.Single(probe.Logs);
+        Assert.Equal(LogLevel.Warning, level);
+        Assert.Equal("MCP transport request refused with " + outcome, message);
     }
 
     private static void AssertRecordedOnce(
@@ -786,6 +862,9 @@ public sealed class McpTelemetryTests
         )> _logs = new();
 
         public ILogger<McpDispatcher> Logger { get; }
+
+        // The transport logs of a test host.
+        public ILoggerProvider Provider { get; }
         public List<Activity> Spans => [.. _stopped];
         public List<Measurement> Measurements => [.. _measured];
         public List<(LogLevel Level, string Message)> Logs => [.. _logs];
@@ -793,6 +872,7 @@ public sealed class McpTelemetryTests
         public Probe()
         {
             Logger = new CaptureLogger(_logs);
+            Provider = new TransportLogs(_logs);
             _spans = new ActivityListener
             {
                 ShouldListenTo = source => source.Name == "Tasselli.Mcp",
@@ -892,6 +972,18 @@ public sealed class McpTelemetryTests
         ) => logs.Enqueue((logLevel, formatter(state, exception)));
     }
 
+    private sealed class TransportLogs(
+        ConcurrentQueue<(LogLevel Level, string Message)> logs
+    ) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) =>
+            categoryName == typeof(McpHttpRegistration).FullName
+                ? new CaptureLogger(logs)
+                : Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+        public void Dispose() { }
+    }
+
     // A real MapTasselliMcp endpoint over the test server. UseAuthorization
     // answers a denial itself before the adapter runs, as in a real host; the
     // policy here lets the middleware pass so the adapter's own decision shows. The scheme reads
@@ -910,7 +1002,8 @@ public sealed class McpTelemetryTests
         public static async Task<TransportHost> StartAsync(
             bool strict = false,
             Action<IServiceCollection>? before = null,
-            Action<IServiceCollection>? after = null
+            Action<IServiceCollection>? after = null,
+            ILoggerProvider? logs = null
         )
         {
             IHost host = await new HostBuilder()
@@ -919,6 +1012,10 @@ public sealed class McpTelemetryTests
                         .ConfigureServices(services =>
                         {
                             services.AddRouting();
+                            if (logs is not null)
+                            {
+                                services.AddSingleton(logs);
+                            }
                             services
                                 .AddAuthentication("header")
                                 .AddScheme<
@@ -1054,6 +1151,26 @@ public sealed class McpTelemetryTests
             }
             context.Response.StatusCode = 418;
             return Task.CompletedTask;
+        }
+    }
+
+    // Lets the middleware pass, then aborts the request inside the endpoint
+    // wrapper, as a client that goes away while the SDK works.
+    private sealed class AbortingHandler : IAuthorizationMiddlewareResultHandler
+    {
+        public Task HandleAsync(
+            RequestDelegate next,
+            HttpContext context,
+            AuthorizationPolicy policy,
+            PolicyAuthorizationResult authorizeResult
+        )
+        {
+            if (!context.Items.ContainsKey("Tasselli.Mcp.TransportWrapper"))
+            {
+                return next(context);
+            }
+            context.Abort();
+            throw new OperationCanceledException(context.RequestAborted);
         }
     }
 
