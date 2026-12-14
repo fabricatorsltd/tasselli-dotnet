@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
@@ -602,6 +603,43 @@ public sealed class DeviceKeyPolicyTests
         );
     }
 
+    [Fact]
+    public async Task AKeyOfAClientTheOptionNoLongerListsIsNoFactorElsewhere()
+    {
+        var store = new KeyStore(
+            AuthenticationRules.Empty(Subject) with
+            {
+                DeviceKeys = [Key("a", "android")],
+            }
+        );
+        var policies = new FixedProvider(
+            new MfaPolicy
+            {
+                AllowedFactors = StrongAuthenticationMethods.DeviceKey,
+            }
+        );
+
+        AuthenticationPolicyEvaluator delisted = Build(
+            store: store,
+            policies: policies,
+            listed: ImmutableArray.Create("ios")
+        );
+        Assert.False(
+            await delisted.FactorElsewhereAsync(Subject, "ios", default)
+        );
+        Assert.False(
+            await delisted.FactorElsewhereAsync(Subject, null, default)
+        );
+
+        AuthenticationPolicyEvaluator listed = Build(
+            store: store,
+            policies: policies,
+            listed: ImmutableArray.Create("ios", "android")
+        );
+        Assert.True(await listed.FactorElsewhereAsync(Subject, "ios", default));
+        Assert.True(await listed.FactorElsewhereAsync(Subject, null, default));
+    }
+
     internal static AuthenticationPolicyEvaluator Evaluator(
         StrongAuthenticationTests.AuthenticationFixture f,
         TasselliIdentityOptions identity,
@@ -642,7 +680,8 @@ public sealed class DeviceKeyPolicyTests
         StrongAuthenticationMethods methods = StrongAuthenticationMethods.None,
         IStrongAuthenticationStore? store = null,
         IdentityFactsSource? facts = null,
-        IIdentityPolicyProvider? policies = null
+        IIdentityPolicyProvider? policies = null,
+        ImmutableArray<string>? listed = null
     )
     {
         var options = new TasselliIdentityOptions();
@@ -661,7 +700,10 @@ public sealed class DeviceKeyPolicyTests
             Sessions(),
             new Clock(),
             policies
-        );
+        )
+        {
+            ListedDeviceKeyClients = listed,
+        };
     }
 
     private static IOptions<StrongAuthenticationOptions> Strong(

@@ -911,6 +911,54 @@ public sealed partial class SessionHttpTests
         }
     }
 
+    [Fact]
+    public async Task ImpersonationStartSaysWhereTheStaffKeyIs()
+    {
+        await using var host = new HttpFixture();
+        await StartImpersonationAsync(
+            host,
+            new Authorizer(),
+            configure: options =>
+            {
+                options.StepUpMethods |= StrongAuthenticationMethods.DeviceKey;
+                options.Mfa.Required = true;
+                options.Mfa.RestrictSetupRequiredSessions = false;
+                options.Mfa.AllowedFactors =
+                    StrongAuthenticationMethods.DeviceKey;
+                options.AllowRecoveryFactorReplacement = true;
+            },
+            more: DeviceKeyServices
+        );
+        using ECDsa key = NewDeviceKey();
+        Caller android = await Caller.LoginAsync(
+            host,
+            SessionProfile.Native,
+            "android"
+        );
+        // A TOTP the policy no longer counts gives the MultiFactor proof the
+        // start asks for, and the key, which counts, is on another client.
+        await SeedDeviceKeyAsync(host, key, "ios");
+        string secret = await SeedTotpAsync(host);
+        host.State.Base.Clock.Advance();
+        string proof = await TotpStepUpAsync(android, host, secret);
+
+        using HttpResponseMessage refused = await android.SendAsync(
+            Impersonation + android.Path,
+            Start("user-2"),
+            (StepUpHeader, proof)
+        );
+
+        string body = await refused.Content.ReadAsStringAsync();
+        Assert.True(refused.StatusCode == HttpStatusCode.Forbidden, body);
+        using var json = JsonDocument.Parse(body);
+        JsonElement error = json.RootElement.GetProperty("error");
+        Assert.Equal(
+            "Authentication.MfaSetupRequired",
+            error.GetProperty("code").GetString()
+        );
+        Assert.True(error.GetProperty("factorElsewhere").GetBoolean());
+    }
+
     private static Task StartDeviceKeysAsync(
         HttpFixture host,
         Action<DeviceKeyOptions>? keys = null,
@@ -1084,8 +1132,9 @@ public sealed partial class SessionHttpTests
         );
     }
 
-    private static async Task SeedTotpAsync(HttpFixture host)
+    private static async Task<string> SeedTotpAsync(HttpFixture host)
     {
+        string secret = Totp.CreateSecret();
         StrongAuthenticationTests.AuthenticationFixture state = host.State.Base;
         AuthenticationAccount account = await state.Store.ReadAsync(
             state.Subject,
@@ -1099,7 +1148,7 @@ public sealed partial class SessionHttpTests
                         Totp = new(
                             "totp",
                             "Authenticator",
-                            Totp.CreateSecret(),
+                            secret,
                             0,
                             state.Clock.GetUtcNow()
                         ),
@@ -1113,6 +1162,7 @@ public sealed partial class SessionHttpTests
                 default
             )
         );
+        return secret;
     }
 
     private sealed class AttestationVerifier : IDeviceKeyAttestationVerifier

@@ -339,6 +339,7 @@ public static class TasselliIdentityRegistration
         )
         {
             Relaxed = provider.GetService<RelaxedAssurance>(),
+            ListedDeviceKeyClients = DeviceKeySupport.ListedClients(provider),
         });
         services.TryAddScoped<TasselliAuthenticationPolicy>();
         services.TryAddScoped<
@@ -376,6 +377,7 @@ public static class TasselliIdentityRegistration
             ExternalAccounts = provider.GetService<IExternalAccountAdmission>(),
             Access = provider.GetRequiredService<LoginAccess>(),
             Remembered = provider.GetRequiredService<RememberedFactorAccess>(),
+            DeviceKeys = DeviceKeySupport.From(provider),
         });
         // Resolved only by the email link routes, which MapTasselliLogin
         // maps when an IEmailLinkLoginMailer is registered and checks the

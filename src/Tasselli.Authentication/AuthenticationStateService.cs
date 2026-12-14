@@ -262,6 +262,15 @@ public sealed class AuthenticationStateService(
             );
         }
 
+        bool factorElsewhere =
+            requirements.SetupRequired
+            && await evaluator.FactorElsewhereAsync(
+                subject,
+                mfa,
+                clientId,
+                cancellationToken
+            );
+
         ImmutableArray<AuthenticationTenantFacts> tenants;
         bool truncated;
         if (tenantId is not null)
@@ -326,13 +335,7 @@ public sealed class AuthenticationStateService(
                         StrongAuthenticationMethods.DeviceKey,
                     ]
                 ),
-                FactorElsewhere =
-                    requirements.SetupRequired
-                    && AuthenticationPolicyEvaluator.FactorElsewhere(
-                        factors,
-                        mfa,
-                        clientId
-                    ),
+                FactorElsewhere = factorElsewhere,
             },
             Names(
                 requirements.LoginMethods,

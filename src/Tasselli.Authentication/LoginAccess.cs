@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -62,6 +63,9 @@ internal sealed class LoginAccess
     // registered access.
     internal bool Active =>
         _context is { Point: AccessPoint.Login } && _evaluator is not null;
+
+    // The native clients a device key counts on (DeviceKeySupport).
+    internal ImmutableArray<string> DeviceKeyClients { get; init; } = [];
 
     /// <summary>The snapshot of AddTasselliAccess when its own evaluator decides, else null: the remembered factor needs both.</summary>
     internal AccessPolicySnapshot? RelaxationSnapshot =>
@@ -128,7 +132,10 @@ internal sealed class LoginAccess
                 provider.GetService<AccessRefusals>(),
                 provider.GetService<AccessAddressWatch>(),
                 provider.GetService<AccessPolicySnapshot>()
-            );
+            )
+            {
+                DeviceKeyClients = DeviceKeySupport.ListedClients(provider),
+            };
         });
 
     /// <summary>The Login decision for the subject, or null when access is not active for this request, acted on: counted, and audited once when it is not Allow. Throws Authentication.AccessPolicyUnavailable (503) when the policy could not be read.</summary>
@@ -204,6 +211,7 @@ internal sealed class LoginAccess
     /// <summary>The session /login (RFC 0002): a login of its own, judged with the subject of the proof once the proof is spent and before the session is returned. The proof's method is not known, so every rule that names a method applies. A Deny is Authentication.AccessDenied. RequireMultiFactor (or RequireFreshStepUp) admits a login that took a second factor; a Primary one is Authentication.MfaSetupRequired for a subject without a factor and Authentication.MfaLoginRequired for one with a factor. Throws when access refuses; does nothing when access is not active.</summary>
     internal async Task AdmitProofAsync(
         SessionAuthentication login,
+        string? clientId,
         CancellationToken cancellationToken
     )
     {
@@ -229,14 +237,25 @@ internal sealed class LoginAccess
             && !TookSecondFactor(login.Assurance)
         )
         {
-            throw new StrongAuthenticationException(
+            if (
                 await HasFactorAsync(
                     await _accounts.ReadAsync(login.Subject, cancellationToken)
                         ?? AuthenticationRules.Empty(login.Subject),
+                    clientId,
                     cancellationToken
                 )
-                    ? "Authentication.MfaLoginRequired"
-                    : "Authentication.MfaSetupRequired"
+            )
+            {
+                throw new StrongAuthenticationException(
+                    "Authentication.MfaLoginRequired"
+                );
+            }
+            throw StrongAuthenticationException.MfaSetupRequired(
+                await FactorElsewhereAsync(
+                    login.Subject,
+                    clientId,
+                    cancellationToken
+                )
             );
         }
     }
@@ -268,9 +287,10 @@ internal sealed class LoginAccess
         { }
     }
 
-    /// <summary>The second factors the access policy can ask of the subject: an enrolled TOTP or passkey the host's methods admit (a passkey only with a verifier) and the subject's AllowedFactors allow. The password service, the login flow and the session /login share it, so all three take the same factor or no-factor path.</summary>
+    /// <summary>The second factors the access policy can ask of the subject: an enrolled TOTP or passkey the host's methods admit (a passkey only with a verifier) and the subject's AllowedFactors allow, and a device key of the native client clientId when DeviceKeyOptions lists that client and the methods and AllowedFactors admit it. The password service, the login flow and the session /login share it, so all three take the same factor or no-factor path.</summary>
     internal async Task<StrongAuthenticationMethods> FactorsAsync(
         AuthenticationAccount account,
+        string? clientId,
         CancellationToken cancellationToken
     )
     {
@@ -283,15 +303,39 @@ internal sealed class LoginAccess
                     cancellationToken
                 )
             ).AllowedFactors;
-        return Enrolled(account) & _methods & allowed & Factors;
+        StrongAuthenticationMethods enrolled =
+            Enrolled(account)
+            | (
+                DeviceKeySupport.HasKeyOn(account, clientId, DeviceKeyClients)
+                    ? StrongAuthenticationMethods.DeviceKey
+                    : default
+            );
+        return enrolled
+            & _methods
+            & allowed
+            & (Factors | StrongAuthenticationMethods.DeviceKey);
     }
+
+    /// <summary>Whether the refusal for want of a factor should say that the subject's factor is a device key of another client.</summary>
+    internal async Task<bool> FactorElsewhereAsync(
+        AuthenticationSubject subject,
+        string? clientId,
+        CancellationToken cancellationToken
+    ) =>
+        _principals is not null
+        && await _principals.FactorElsewhereAsync(
+            subject,
+            clientId,
+            cancellationToken
+        );
 
     /// <summary>Whether FactorsAsync names any factor.</summary>
     internal async Task<bool> HasFactorAsync(
         AuthenticationAccount account,
+        string? clientId,
         CancellationToken cancellationToken
     ) =>
-        await FactorsAsync(account, cancellationToken)
+        await FactorsAsync(account, clientId, cancellationToken)
         != StrongAuthenticationMethods.None;
 
     // A login that took a second factor: a recovery code counts, as the

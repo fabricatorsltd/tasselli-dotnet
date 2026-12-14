@@ -97,6 +97,14 @@ public interface ISessionPrincipalSource
         string applicationId,
         CancellationToken cancellationToken
     );
+
+    /// <summary>Since 0.36.0: the lookup for a session of the native client clientId (null for a browser session), which the session service calls. A device key counts for MFA only on the client that owns it, so a source that judges it overrides this; the default ignores the client.</summary>
+    Task<SessionPrincipal?> ResolveAsync(
+        AuthenticationSubject subject,
+        string applicationId,
+        string? clientId,
+        CancellationToken cancellationToken
+    ) => ResolveAsync(subject, applicationId, cancellationToken);
 }
 
 public sealed record SessionAuthentication(

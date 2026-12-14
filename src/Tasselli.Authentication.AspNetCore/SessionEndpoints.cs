@@ -422,7 +422,7 @@ public static class SessionEndpoints
         SessionAuthentication,
         CancellationToken,
         Task
-    >? LoginAdmission(HttpContext http)
+    >? LoginAdmission(HttpContext http, SessionClient client)
     {
         if (http.RequestServices.GetService<IAccessRequestContext>() is null)
         {
@@ -430,8 +430,9 @@ public static class SessionEndpoints
         }
         LoginAccess access =
             http.RequestServices.GetRequiredService<LoginAccess>();
+        string? clientId = TasselliAssurance.NativeClientId(client);
         return access.Active
-            ? access.AdmitProofAsync
+            ? (login, token) => access.AdmitProofAsync(login, clientId, token)
             : (_, _) => throw LoginAccess.Unavailable();
     }
 
@@ -495,7 +496,10 @@ public static class SessionEndpoints
                                         // refusal before it would tell an
                                         // unauthenticated caller what a
                                         // user id is allowed.
-                                        Admission = LoginAdmission(http),
+                                        Admission = LoginAdmission(
+                                            http,
+                                            client
+                                        ),
                                     },
                                     http.RequestAborted
                                 );

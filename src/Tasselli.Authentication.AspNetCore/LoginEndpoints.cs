@@ -353,6 +353,7 @@ public static partial class IdentityEndpoints
                                 RememberedFactor =
                                     transport.ReadRememberedFactor(http),
                                 UseRememberedFactor = input.UseRememberedFactor,
+                                DeviceKey = input.DeviceKey,
                             };
                             // The size of the product context, before any
                             // password is verified.
@@ -462,6 +463,114 @@ public static partial class IdentityEndpoints
                                     input.Continuation,
                                     input.ChallengeId,
                                     credential,
+                                    SecondFactorStart(
+                                        http,
+                                        transport,
+                                        client,
+                                        input.RequestId,
+                                        input.LoginInformation,
+                                        input.RememberFactor
+                                    ),
+                                    http.RequestAborted
+                                )
+                            )
+                        );
+                    })
+            )
+            .AllowAnonymous();
+        // The device key is a native factor: the routes exist for a native
+        // client of a host that registered it, whatever AllowLoginSecondFactor
+        // says, since a required key is asked without being named.
+        if (
+            profile == SessionProfile.Native
+            && (
+                (IEndpointRouteBuilder)group
+            ).ServiceProvider.GetService<DeviceKeyRegistered>()
+                is not null
+        )
+        {
+            MapDeviceKeySecondFactor(factor, profile);
+        }
+    }
+
+    private static void MapDeviceKeySecondFactor(
+        RouteGroupBuilder factor,
+        SessionProfile profile
+    )
+    {
+        factor
+            .MapPost(
+                "/device-key",
+                (
+                    HttpContext http,
+                    SessionHttpTransport transport,
+                    LoginFlowService flow
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionClient client = SessionEndpoints.ClientForWrite(
+                            http,
+                            transport,
+                            profile
+                        );
+                        await AnonymousAccess.RequireAsync(
+                            http,
+                            "Authentication.InvalidProof"
+                        );
+                        DeviceKeyBeginInput input =
+                            await SessionEndpoints.ReadAsync<DeviceKeyBeginInput>(
+                                http,
+                                DeviceKeyBodyBytes
+                            );
+                        DeviceKeyChallenge challenge =
+                            await flow.BeginDeviceKeySecondFactorAsync(
+                                input.Continuation,
+                                client,
+                                input.KeyId,
+                                http.GetClientIpPartition(),
+                                http.RequestAborted
+                            );
+                        return Ok(
+                            new
+                            {
+                                challenge.ChallengeId,
+                                challenge.Message,
+                                challenge.ExpiresAt,
+                            }
+                        );
+                    })
+            )
+            .AllowAnonymous();
+        factor
+            .MapPost(
+                "/device-key/complete",
+                (
+                    HttpContext http,
+                    SessionHttpTransport transport,
+                    LoginFlowService flow
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionClient client = SessionEndpoints.ClientForWrite(
+                            http,
+                            transport,
+                            profile
+                        );
+                        await AnonymousAccess.RequireLoginAsync(
+                            http,
+                            "Authentication.InvalidProof"
+                        );
+                        DeviceKeyCompleteInput input =
+                            await SessionEndpoints.ReadAsync<DeviceKeyCompleteInput>(
+                                http,
+                                DeviceKeyBodyBytes
+                            );
+                        return Ok(
+                            await LoginValueAsync(
+                                http,
+                                transport,
+                                await flow.CompleteDeviceKeySecondFactorAsync(
+                                    input.Continuation,
+                                    input.ChallengeId,
+                                    input.Signature,
                                     SecondFactorStart(
                                         http,
                                         transport,
@@ -932,6 +1041,7 @@ public static partial class IdentityEndpoints
                         continuation = step.Continuation,
                         methods = new[]
                         {
+                            StrongAuthenticationMethods.DeviceKey,
                             StrongAuthenticationMethods.Totp,
                             StrongAuthenticationMethods.Passkey,
                             StrongAuthenticationMethods.Recovery,
@@ -987,7 +1097,8 @@ public static partial class IdentityEndpoints
         bool Persistent = true,
         JsonElement? Context = null,
         SessionClientInformation? LoginInformation = null,
-        bool UseRememberedFactor = true
+        bool UseRememberedFactor = true,
+        string? DeviceKey = null
     )
     {
         public override string ToString() => "[password login input]";
@@ -1005,6 +1116,20 @@ public static partial class IdentityEndpoints
     }
 
     private sealed record PasskeyBeginInput(string Continuation);
+
+    private sealed record DeviceKeyBeginInput(
+        string Continuation,
+        string KeyId
+    );
+
+    private sealed record DeviceKeyCompleteInput(
+        string Continuation,
+        string ChallengeId,
+        string Signature,
+        string RequestId,
+        SessionClientInformation? LoginInformation = null,
+        bool RememberFactor = false
+    );
 
     private sealed record PasskeyCompleteInput(
         string Continuation,

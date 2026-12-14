@@ -38,6 +38,9 @@ public sealed record LoginStart(SessionClient Client, string RequestId)
     /// <summary>Since 0.34.0: on a TOTP or passkey second factor, the client asks to remember this device. It issues a grant only when the step before it offered one (LoginStep.RememberFactorOffered), the folded access outcome is Allow and the subject has no excluded role, and never after a recovery code; a refused issue answers as an accepted one without the secret.</summary>
     public bool RememberFactor { get; init; }
 
+    /// <summary>Since 0.36.0: on a native password login, the key id the device holds. Only after the password verified, and only when DeviceKeyOptions.AllowLoginSecondFactor is on and the subject has that key on this client, the login asks for it as a second factor; otherwise it is ignored.</summary>
+    public string? DeviceKey { get; init; }
+
     public override string ToString() => "[login start]";
 }
 
@@ -70,7 +73,7 @@ public sealed record LoginStep(
     /// <summary>SecondFactorRequired.</summary>
     public DateTimeOffset? ExpiresAt { get; init; }
 
-    /// <summary>SecondFactorRequired: Totp, Passkey and Recovery as offered.</summary>
+    /// <summary>SecondFactorRequired: Totp, Passkey, DeviceKey (a native client only) and Recovery as offered.</summary>
     public StrongAuthenticationMethods Methods { get; init; }
 
     /// <summary>Since 0.34.0, SecondFactorRequired: the client may ask to remember this device on a TOTP or passkey (RememberFactor on the completion). Set only after a valid primary, whenever the address is inside a listed zone or RememberedFactor.AnyNetwork is on, whatever the access outcome and the subject's roles: the grant itself is issued only when they allow it.</summary>
@@ -121,6 +124,7 @@ public sealed class LoginFlowService
     private const StrongAuthenticationMethods SecondFactors =
         StrongAuthenticationMethods.Totp
         | StrongAuthenticationMethods.Passkey
+        | StrongAuthenticationMethods.DeviceKey
         | StrongAuthenticationMethods.Recovery;
 
     private readonly ILoginContinuationStore? _continuations;
@@ -151,6 +155,13 @@ public sealed class LoginFlowService
 
     // The remembered factor of that point: null in a host without it.
     internal RememberedFactorAccess? Remembered { get; init; }
+
+    // The device key registration: null in a host without AddTasselliDeviceKeys.
+    internal DeviceKeySupport? DeviceKeys
+    {
+        get => _proofs.DeviceKeys;
+        init => _proofs.DeviceKeys = value;
+    }
 
     internal LoginFlowService(
         ILoginContinuationStore? continuations,
@@ -365,7 +376,10 @@ public sealed class LoginFlowService
             method,
             ct
         );
-        if (LoginAccess.Denies(access) && !await HasFactorAsync(subject, ct))
+        if (
+            LoginAccess.Denies(access)
+            && !await HasFactorAsync(subject, null, ct)
+        )
         {
             throw Error("Authentication.ExternalRejected");
         }
@@ -519,6 +533,86 @@ public sealed class LoginFlowService
                     continuation,
                     challengeId,
                     credentialJson,
+                    start,
+                    ct
+                )
+            );
+        }
+        catch (Exception error)
+            when (AuthenticationActivities.Fail(activity, error))
+        {
+            throw;
+        }
+    }
+
+    /// <summary>Since 0.36.0: begins the device key second factor of a native client's continuation (the factor must be among the methods offered). The attempt is reserved here and the completion must name this challenge. A key id the subject has not enrolled on this client is Authentication.MethodUnavailable.</summary>
+    public async Task<DeviceKeyChallenge> BeginDeviceKeySecondFactorAsync(
+        string continuation,
+        SessionClient client,
+        string keyId,
+        string? networkPartition,
+        CancellationToken ct = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        (LoginContinuation current, _) = await OpenAsync(
+            continuation,
+            client,
+            null,
+            ct
+        );
+        RequireOffered(current, StrongAuthenticationMethods.DeviceKey);
+        DateTimeOffset now = _clock.GetUtcNow();
+        AuthenticationPolicy? blockedPolicy = await OverrideAsync(current, ct);
+        Acquired acquired = await AcquireAsync(
+            current.Subject,
+            networkPartition,
+            now,
+            ct
+        );
+        DeviceKeyChallenge challenge = await _actorScope.RunAsAsync(
+            Actor(current, client),
+            () =>
+                _proofs.BeginDeviceKeyLoginAsync(
+                    keyId,
+                    current.Epoch,
+                    blockedPolicy,
+                    ct
+                )
+        );
+        await ReserveAsync(
+            current,
+            challenge.ChallengeId,
+            null,
+            now,
+            acquired,
+            ct
+        );
+        return challenge;
+    }
+
+    /// <summary>Since 0.36.0: completes the device key second factor with the base64url ASN.1 DER signature of the message. A device key never offers a remembered factor: LoginStart.RememberFactor is Authentication.InvalidInput.</summary>
+    public async Task<LoginStep> CompleteDeviceKeySecondFactorAsync(
+        string continuation,
+        string challengeId,
+        string signature,
+        LoginStart start,
+        CancellationToken ct = default
+    )
+    {
+        using Activity? activity = StartLogin(
+            "second_factor",
+            null,
+            StrongAuthenticationMethods.DeviceKey
+        );
+        try
+        {
+            return Outcome(
+                activity,
+                await CompleteDeviceKeySecondFactorCoreAsync(
+                    continuation,
+                    challengeId,
+                    signature,
                     start,
                     ct
                 )
@@ -900,7 +994,7 @@ public sealed class LoginFlowService
             current = current with { Access = access };
             if (
                 LoginAccess.Denies(access)
-                && !await HasFactorAsync(current.Subject, ct)
+                && !await HasFactorAsync(current.Subject, start.Client, ct)
             )
             {
                 await Continuations()
@@ -918,6 +1012,7 @@ public sealed class LoginFlowService
                 current.VerifiedAt,
                 current.Epoch,
                 start.Client,
+                start.DeviceKey,
                 current.Resolution,
                 access,
                 ct
@@ -976,7 +1071,7 @@ public sealed class LoginFlowService
         if (current.Deferred && LoginAccess.RequiresMultiFactor(access))
         {
             // No factor to ask for: a restricted session, or a refusal.
-            await SetupRestrictionAsync(current.Subject, ct);
+            await SetupRestrictionAsync(current.Subject, start.Client, ct);
         }
         // A deferred continuation finishes on its own row, so a retry of a
         // lost response finds the receipt under the token it holds.
@@ -1037,7 +1132,16 @@ public sealed class LoginFlowService
             ct
         );
         AuthenticationActor actor = Actor(current, start.Client);
-        AuthenticationPolicy? policy = await OverrideAsync(current, ct);
+        bool blocked =
+            current.Resolution?.Status == AccountResolutionStatus.Blocked;
+        AuthenticationPolicy? policy = await OverrideAsync(current, ct)
+            ?? await RecoveryStandInAsync(
+                actor,
+                current.Subject,
+                method,
+                access,
+                ct
+            );
         AuthenticationOptions challenge = await _actorScope.RunAsAsync(
             actor,
             () =>
@@ -1067,7 +1171,7 @@ public sealed class LoginFlowService
                     AuthenticationPurpose.Login,
                     current.Epoch,
                     policy,
-                    policy is null && !decoy,
+                    !blocked && !decoy,
                     ct
                 )
             );
@@ -1233,6 +1337,108 @@ public sealed class LoginFlowService
         );
     }
 
+    private async Task<LoginStep> CompleteDeviceKeySecondFactorCoreAsync(
+        string continuation,
+        string challengeId,
+        string signature,
+        LoginStart start,
+        CancellationToken ct
+    )
+    {
+        CheckStart(start);
+        AuthenticationRules.Text(challengeId, 128);
+        AuthenticationRules.Text(signature, 128);
+        // No grant is remembered after a key, and nothing is spent to say so.
+        if (start.RememberFactor)
+        {
+            throw Error("Authentication.InvalidInput");
+        }
+        (LoginContinuation current, LoginStep? replayed) = await OpenAsync(
+            continuation,
+            start.Client,
+            start,
+            ct
+        );
+        if (replayed is not null)
+        {
+            return replayed;
+        }
+        RequireOffered(current, StrongAuthenticationMethods.DeviceKey);
+        if (
+            current.ChallengeId != challengeId
+            || current.ReservedAt is not { } reservedAt
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+        LoginAccessState? access = await StepAccessAsync(
+            current.Access,
+            true,
+            current.Subject,
+            current.PrimaryMethod,
+            ct
+        );
+        AuthenticationPolicy? policy = await OverrideAsync(current, ct);
+        bool decoy = Decoys.TryMatchSubject(current.Subject, out Guid entryId);
+        AuthenticationTicket? proof;
+        try
+        {
+            proof = await _actorScope.RunAsAsync(
+                Actor(current, start.Client),
+                () =>
+                    _proofs.CompleteDeviceKeyLoginAsync(
+                        challengeId,
+                        signature,
+                        current.Epoch,
+                        policy,
+                        policy is null && !decoy,
+                        ct
+                    )
+            );
+        }
+        catch (StrongAuthenticationException) when (decoy)
+        {
+            ReportDecoy(
+                AuthenticationAttemptMethod.SecondFactor,
+                AuthenticationAttemptOutcome.Rejected,
+                current.Subject,
+                entryId,
+                start.NetworkPartition
+            );
+            throw;
+        }
+        if (decoy)
+        {
+            // Reached only when the signature verified; nothing was minted.
+            ReportDecoy(
+                AuthenticationAttemptMethod.SecondFactor,
+                AuthenticationAttemptOutcome.ProofVerified,
+                current.Subject,
+                entryId,
+                start.NetworkPartition
+            );
+            return await CompleteAsync(
+                current,
+                challengeId,
+                null,
+                start,
+                access,
+                ct
+            );
+        }
+        // As the passkey: the begin took the attempt, and only the subject
+        // keys go back.
+        await ReleaseAsync(Keys(current.Subject, null, false), reservedAt);
+        return await CompleteAsync(
+            current,
+            challengeId,
+            proof,
+            start,
+            access,
+            ct
+        );
+    }
+
     private async Task<LoginStep> StartCoreAsync(
         AuthenticationSubject subject,
         LoginMethods method,
@@ -1260,7 +1466,10 @@ public sealed class LoginFlowService
             method,
             ct
         );
-        if (LoginAccess.Denies(access) && !await HasFactorAsync(subject, ct))
+        if (
+            LoginAccess.Denies(access)
+            && !await HasFactorAsync(subject, start.Client, ct)
+        )
         {
             // A Deny for a subject without a factor answers as the primary's
             // rejection, whether or not the account is blocked.
@@ -1271,6 +1480,7 @@ public sealed class LoginFlowService
             verifiedAt,
             epoch,
             start.Client,
+            start.DeviceKey,
             resolution,
             access,
             ct
@@ -1281,7 +1491,7 @@ public sealed class LoginFlowService
         )
         {
             // No factor to ask for: a restricted session, or a refusal now.
-            await SetupRestrictionAsync(subject, ct);
+            await SetupRestrictionAsync(subject, start.Client, ct);
         }
         DateTimeOffset now = _clock.GetUtcNow();
         (LoginContinuation created, string issued) = New(
@@ -1362,6 +1572,7 @@ public sealed class LoginFlowService
         DateTimeOffset verifiedAt,
         LoginEpoch epoch,
         SessionClient client,
+        string? namedKey,
         AccountResolution? resolution,
         LoginAccessState? access,
         CancellationToken ct
@@ -1383,6 +1594,8 @@ public sealed class LoginFlowService
                     ? default
                     : StrongAuthenticationMethods.Recovery
             );
+        (StrongAuthenticationMethods key, bool keyRequired) =
+            await DeviceKeyOfferAsync(account, client, namedKey, ct);
         StrongAuthenticationMethods methods;
         if (blocked && LoginAccess.Denies(access))
         {
@@ -1390,7 +1603,7 @@ public sealed class LoginFlowService
             // judged the subject by, whatever the blocked offer: the Deny
             // refuses after the factor, and the block is never told.
             methods =
-                await FactorsAsync(account, ct)
+                await FactorsAsync(account, client, ct)
                 | (
                     enrolled
                     & _strong.Methods
@@ -1401,12 +1614,36 @@ public sealed class LoginFlowService
         {
             // The same offer an active subject with these factors gets, so
             // nothing before the factor tells the two apart.
+            AuthenticationPolicy blockedPolicy = await BlockedPolicyAsync(
+                subject,
+                ct
+            );
+            StrongAuthenticationMethods forced = Forced(access)
+                ? await FactorsAsync(account, client, ct)
+                : StrongAuthenticationMethods.None;
+            // The key the access policy asks of an active subject.
+            key |= forced & StrongAuthenticationMethods.DeviceKey;
             methods =
-                enrolled
-                & (await BlockedPolicyAsync(subject, ct)).Methods
-                & _strong.Methods;
+                (enrolled | key) & blockedPolicy.Methods & _strong.Methods;
+            if (keyRequired)
+            {
+                methods &= await KeyRequiredFactorsAsync(subject, ct);
+            }
+            else if (
+                account.Totp is null
+                && account.Passkeys.IsDefaultOrEmpty
+                && forced == StrongAuthenticationMethods.None
+            )
+            {
+                // With no TOTP or passkey the authority asks an active
+                // subject for Primary: a key the device only named is
+                // offered alone, without the recovery codes.
+                methods &= ~StrongAuthenticationMethods.Recovery;
+            }
             if (
-                account.Totp is null && account.Passkeys.IsDefaultOrEmpty
+                account.Totp is null
+                    && account.Passkeys.IsDefaultOrEmpty
+                    && key == StrongAuthenticationMethods.None
                 || (methods & SecondFactors) == 0
             )
             {
@@ -1422,7 +1659,10 @@ public sealed class LoginFlowService
                     verifiedAt,
                     AuthenticationAssurance.Primary,
                     epoch.SecurityVersion
-                ),
+                )
+                {
+                    ClientId = NativeClientId(client),
+                },
                 subject,
                 AuthenticationOperation.Login,
                 ct
@@ -1432,9 +1672,33 @@ public sealed class LoginFlowService
                 policy.RequiredAssurance
             )
                 ? force
-                    ? await ForcedAsync(account, enrolled, policy, access, ct)
+                    ? await ForcedAsync(
+                        account,
+                        client,
+                        enrolled,
+                        policy,
+                        access,
+                        ct
+                    )
                     : StrongAuthenticationMethods.None
                 : enrolled & policy.Methods & _strong.Methods & SecondFactors;
+            // The key the device named, or the one the policy requires of
+            // this client; recovery is offered beside a required key.
+            methods |= key & policy.Methods & _strong.Methods;
+            if (
+                keyRequired
+                && (methods & StrongAuthenticationMethods.DeviceKey) != 0
+            )
+            {
+                methods |=
+                    enrolled
+                    & policy.Methods
+                    & _strong.Methods
+                    & StrongAuthenticationMethods.Recovery;
+                // The key is then the only factor the policy allows: an
+                // enrolled factor it no longer allows never stands in for it.
+                methods &= await KeyRequiredFactorsAsync(subject, ct);
+            }
             if (
                 methods == StrongAuthenticationMethods.None
                 && !AuthenticationRules.Meets(
@@ -1452,20 +1716,33 @@ public sealed class LoginFlowService
     // The factors the access policy asks for when the authority asked none:
     // the shared factor set (AllowedFactors still applies) with the enrolled
     // recovery codes. RequireMultiFactor keeps them inside the methods the
-    // host's authority offers, and is None when no TOTP or passkey remains:
-    // the no-factor path. A Deny offers the whole set, so its factor or
-    // no-factor path is the one the password service judged by.
+    // host's authority offers, and is None when no factor of the set
+    // remains: the no-factor path. A Deny offers the whole set, so its
+    // factor or no-factor path is the one the password service judged by.
     private async Task<StrongAuthenticationMethods> ForcedAsync(
         AuthenticationAccount account,
+        SessionClient client,
         StrongAuthenticationMethods enrolled,
         AuthenticationPolicy policy,
         LoginAccessState? access,
         CancellationToken ct
     )
     {
-        StrongAuthenticationMethods factors = await FactorsAsync(account, ct);
+        StrongAuthenticationMethods factors = await FactorsAsync(
+            account,
+            client,
+            ct
+        );
+        // Recovery codes stand in for any factor, a device key that is the
+        // only one included: the authority asks Primary of such a subject,
+        // so the recovery step holds its Login policy to Recovery
+        // (RecoveryStandInAsync).
+        StrongAuthenticationMethods recovery =
+            factors != StrongAuthenticationMethods.None
+                ? enrolled & StrongAuthenticationMethods.Recovery
+                : default;
         StrongAuthenticationMethods methods =
-            (factors | (enrolled & StrongAuthenticationMethods.Recovery))
+            (factors | recovery)
             & (LoginAccess.Denies(access) ? SecondFactors : policy.Methods)
             & _strong.Methods
             & SecondFactors;
@@ -1619,7 +1896,7 @@ public sealed class LoginFlowService
         // restriction, from the strictest decision of its steps.
         SessionRestrictionPolicy? forced =
             !secondFactor && LoginAccess.RequiresMultiFactor(access)
-                ? await SetupRestrictionAsync(current.Subject, ct)
+                ? await SetupRestrictionAsync(current.Subject, start.Client, ct)
                 : null;
         // A deferred continuation stored no options; the finish request
         // (or its retry) carries them.
@@ -1954,6 +2231,37 @@ public sealed class LoginFlowService
             ? await BlockedPolicyAsync(current.Subject, ct)
             : null;
 
+    // RFC 0006: an access policy that needs a factor asks a device key of a
+    // subject whose only factor it is, and a recovery code stands in for the
+    // key as it does under required MFA. The authority asks Primary of that
+    // subject, which a recovery code does not meet, so for this step alone
+    // its Login policy is held to Recovery; null leaves the authority to it.
+    private async Task<AuthenticationPolicy?> RecoveryStandInAsync(
+        AuthenticationActor actor,
+        AuthenticationSubject subject,
+        StrongAuthenticationMethods method,
+        LoginAccessState? access,
+        CancellationToken ct
+    )
+    {
+        if (method != StrongAuthenticationMethods.Recovery || !Forced(access))
+        {
+            return null;
+        }
+        AuthenticationPolicy policy = await _authority.AuthorizeAsync(
+            actor,
+            subject,
+            AuthenticationOperation.Login,
+            ct
+        );
+        return policy.RequiredAssurance == AuthenticationAssurance.Primary
+            ? policy with
+            {
+                RequiredAssurance = AuthenticationAssurance.Recovery,
+            }
+            : null;
+    }
+
     // The Login row of TasselliAuthenticationPolicy, from the same
     // per-subject MfaPolicy the active path resolves, so blocked and active
     // subjects are offered the same factors. A host authority whose Login
@@ -1972,6 +2280,7 @@ public sealed class LoginFlowService
         return new(
             (
                 _identity.StepUpMethods
+                | (_strong.Methods & StrongAuthenticationMethods.DeviceKey)
                 | (recovery ? StrongAuthenticationMethods.Recovery : default)
             ) & SecondFactors,
             AuthenticationAssurance.Recovery,
@@ -1992,7 +2301,10 @@ public sealed class LoginFlowService
             current.VerifiedAt,
             AuthenticationAssurance.Primary,
             current.Epoch.SecurityVersion
-        );
+        )
+        {
+            ClientId = NativeClientId(client),
+        };
 
     private void CheckPrimary(
         AuthenticationSubject subject,
@@ -2055,11 +2367,21 @@ public sealed class LoginFlowService
         {
             return null;
         }
+        // A login that asks for a device key counts a grant only for a kind
+        // the subject's AllowedFactors lists, so a TOTP grant never replaces
+        // a key that is the only allowed factor.
+        StrongAuthenticationMethods offered = created.Methods;
+        if ((offered & StrongAuthenticationMethods.DeviceKey) != 0)
+        {
+            offered &=
+                await AllowedFactorsAsync(created.Subject, ct)
+                | StrongAuthenticationMethods.Recovery;
+        }
         RememberedFactorGrant? grant = await remembered.TryUseAsync(
             created.Subject,
             start.RememberedFactor,
             access,
-            created.Methods,
+            offered,
             created.Epoch,
             resolution?.Status == AccountResolutionStatus.Blocked,
             _identity.SessionMaximumAuthenticationAge,
@@ -2160,27 +2482,105 @@ public sealed class LoginFlowService
     // password service judged the Deny with; None without access.
     private async Task<StrongAuthenticationMethods> FactorsAsync(
         AuthenticationAccount account,
+        SessionClient? client,
         CancellationToken ct
     ) =>
         Access is null
             ? StrongAuthenticationMethods.None
-            : await Access.FactorsAsync(account, ct);
+            : await Access.FactorsAsync(account, NativeClientId(client), ct);
 
     private async Task<bool> HasFactorAsync(
         AuthenticationSubject subject,
+        SessionClient? client,
         CancellationToken ct
     ) =>
         await FactorsAsync(
             await _accounts.ReadAsync(subject, ct)
                 ?? AuthenticationRules.Empty(subject),
+            client,
             ct
         ) != StrongAuthenticationMethods.None;
+
+    // The native client a device key counts on; null for a browser.
+    private static string? NativeClientId(SessionClient? client) =>
+        client is { Profile: SessionProfile.Native } ? client.ClientId : null;
+
+    // RFC 0006: the device key a login on this client asks for. Never on a
+    // browser or a client the option does not list, and only for a subject
+    // that has a key on this client. It is asked when the device names it and
+    // AllowLoginSecondFactor is on (an upgrade, never stricter), and always
+    // when MFA is required, the policy counts device keys and the key is the
+    // subject's only allowed factor: then the key counts for compliance on
+    // this client alone, so a Primary session would be a bypass.
+    private async Task<(
+        StrongAuthenticationMethods Methods,
+        bool Required
+    )> DeviceKeyOfferAsync(
+        AuthenticationAccount account,
+        SessionClient client,
+        string? named,
+        CancellationToken ct
+    )
+    {
+        if (
+            DeviceKeys is not { } support
+            || NativeClientId(client) is not { } clientId
+            || !support.Options.Clients.Contains(
+                clientId,
+                StringComparer.Ordinal
+            )
+            || !account.DeviceKeys.Any(key => key.ClientId == clientId)
+        )
+        {
+            return (StrongAuthenticationMethods.None, false);
+        }
+        if (
+            _evaluator is { } evaluator
+            && await evaluator.DeviceKeyRequiredAsync(
+                account.Subject,
+                clientId,
+                ct
+            )
+        )
+        {
+            return (StrongAuthenticationMethods.DeviceKey, true);
+        }
+        return
+            support.Options.AllowLoginSecondFactor
+            && named is not null
+            && account.DeviceKeys.Any(key =>
+                key.ClientId == clientId && key.Id == named
+            )
+            ? (StrongAuthenticationMethods.DeviceKey, false)
+            : (StrongAuthenticationMethods.None, false);
+    }
+
+    // The factor kinds the subject's MFA policy counts.
+    private async Task<StrongAuthenticationMethods> AllowedFactorsAsync(
+        AuthenticationSubject subject,
+        CancellationToken ct
+    ) =>
+        _evaluator is { } evaluator
+            ? (await evaluator.MfaPolicyAsync(subject, ct)).AllowedFactors
+            : _identity.Mfa.AllowedFactors;
+
+    // What a login that requires the device key may offer: the key, the
+    // recovery codes beside it and the kinds the policy allows, which by
+    // then hold no TOTP or passkey of the subject.
+    private async Task<StrongAuthenticationMethods> KeyRequiredFactorsAsync(
+        AuthenticationSubject subject,
+        CancellationToken ct
+    ) =>
+        await AllowedFactorsAsync(subject, ct)
+        | StrongAuthenticationMethods.DeviceKey
+        | StrongAuthenticationMethods.Recovery;
 
     // The restriction of a login the access policy asks a factor of when the
     // subject has none: a SetupRequired session while the host issues them,
     // otherwise Authentication.MfaSetupRequired.
     private async Task<SessionRestrictionPolicy> SetupRestrictionAsync(
         AuthenticationSubject subject,
+        SessionClient client,
         CancellationToken ct
     )
     {
@@ -2194,7 +2594,14 @@ public sealed class LoginFlowService
         }
         return restrict
             ? new(SessionRestrictionKind.SetupRequired, lifetime)
-            : throw Error("Authentication.MfaSetupRequired");
+            : throw StrongAuthenticationException.MfaSetupRequired(
+                Access is not null
+                    && await Access.FactorElsewhereAsync(
+                        subject,
+                        NativeClientId(client),
+                        ct
+                    )
+            );
     }
 
     // A Deny for a subject without a factor answers as a wrong credential

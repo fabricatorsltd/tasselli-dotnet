@@ -197,9 +197,12 @@ internal sealed class LoginHost : IAsyncDisposable
             F.Clock.GetUtcNow().ToUnixTimeSeconds() / 30 + stepOffset
         );
 
-    public async Task<LoginClient> ClientAsync(SessionProfile profile)
+    public async Task<LoginClient> ClientAsync(
+        SessionProfile profile,
+        string clientId = "ios"
+    )
     {
-        var client = new LoginClient(this, profile);
+        var client = new LoginClient(this, profile, clientId);
         await client.BeginAsync();
         return client;
     }
@@ -407,7 +410,11 @@ internal sealed class LoginResolver : IAuthenticationAccountResolver
 
 // One browser or native caller of the routes: the context, the cookies, the
 // session credentials after a sign-in.
-internal sealed class LoginClient(LoginHost host, SessionProfile profile)
+internal sealed class LoginClient(
+    LoginHost host,
+    SessionProfile profile,
+    string clientId = "ios"
+)
 {
     private readonly Dictionary<string, string> _cookies = new(
         StringComparer.Ordinal
@@ -448,7 +455,7 @@ internal sealed class LoginClient(LoginHost host, SessionProfile profile)
             return;
         }
         using HttpResponseMessage native = await host.SendAsync(
-            "/auth/session/native/ios/context",
+            "/auth/session/native/" + clientId + "/context",
             new { },
             null,
             null,
@@ -517,7 +524,8 @@ internal sealed class LoginClient(LoginHost host, SessionProfile profile)
         string login = LoginHostDefaults.Login,
         string password = PasswordFixture.Password,
         string? requestId = null,
-        LoginHttpTests.ClientFault client = LoginHttpTests.ClientFault.None
+        LoginHttpTests.ClientFault client = LoginHttpTests.ClientFault.None,
+        string? deviceKey = null
     ) =>
         PostAsync(
             Path("/password"),
@@ -527,6 +535,7 @@ internal sealed class LoginClient(LoginHost host, SessionProfile profile)
                 password,
                 requestId = requestId
                     ?? InteractiveSessionService.NewRequestId(),
+                deviceKey,
             },
             fault: client
         );

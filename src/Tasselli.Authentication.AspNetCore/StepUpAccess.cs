@@ -957,9 +957,12 @@ internal static partial class StepUpAccess
         // step-up methods offer it.
         return await services
                 .GetRequiredService<LoginAccess>()
-                .HasFactorAsync(account, cancellationToken)
-            || clientId is not null
-                && account.DeviceKeys.Any(key => key.ClientId == clientId)
+                .HasFactorAsync(account, clientId, cancellationToken)
+            || DeviceKeySupport.HasKeyOn(
+                account,
+                clientId,
+                DeviceKeySupport.ListedClients(services)
+            )
                 && (
                     services
                         .GetRequiredService<IOptions<TasselliIdentityOptions>>()

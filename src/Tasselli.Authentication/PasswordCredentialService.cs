@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security;
@@ -68,6 +69,9 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
 
     // The Login point (RFC 0002): null in a host without access policy.
     internal LoginAccess? Access { get; init; }
+
+    // The native clients a device key counts on (DeviceKeySupport).
+    internal ImmutableArray<string> DeviceKeyClients { get; init; } = [];
 
     internal PasswordCredentialService(
         PasswordVerifier verifier,
@@ -770,6 +774,9 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             judgement is { Decision.Unavailable: false }
             && await Access!.HasFactorAsync(
                 account ?? AuthenticationRules.Empty(read),
+                request.Client.Profile == SessionProfile.Native
+                    ? request.Client.ClientId
+                    : null,
                 cancellationToken
             );
         LoginAccessResult? access =
@@ -866,7 +873,15 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
                 Epoch = epoch,
                 BlockedReason = resolution!.Reason,
                 HasSecondFactor =
-                    account.Totp is not null || account.Passkeys.Length > 0,
+                    account.Totp is not null
+                    || account.Passkeys.Length > 0
+                    || DeviceKeySupport.HasKeyOn(
+                        account,
+                        request.Client.Profile == SessionProfile.Native
+                            ? request.Client.ClientId
+                            : null,
+                        DeviceKeyClients
+                    ),
             };
         }
         await RehashAsync(
@@ -892,7 +907,13 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             now,
             AuthenticationAssurance.Primary,
             account.SecurityVersion
-        );
+        )
+        {
+            ClientId =
+                request.Client.Profile == SessionProfile.Native
+                    ? request.Client.ClientId
+                    : null,
+        };
         AuthenticationPolicy policy = await _authority.AuthorizeAsync(
             actor,
             subject,

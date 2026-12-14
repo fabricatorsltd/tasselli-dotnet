@@ -67,6 +67,30 @@ internal sealed record DeviceKeySupport(
     internal TimeSpan AttestationTimeout { get; init; } =
         TimeSpan.FromSeconds(10);
 
+    // The native clients a device key counts on: those the option lists,
+    // none without the registration. A key of a client the option no longer
+    // lists counts nowhere, as nothing can sign with it there.
+    internal static ImmutableArray<string> ListedClients(
+        IServiceProvider services
+    ) =>
+        services.GetService<DeviceKeyRegistered>() is null
+            ? []
+            : services
+                .GetRequiredService<IOptions<DeviceKeyOptions>>()
+                .Value.Clients;
+
+    // A device key of the account on the native client clientId, which
+    // listed (ListedClients) holds.
+    internal static bool HasKeyOn(
+        AuthenticationAccount account,
+        string? clientId,
+        ImmutableArray<string> listed
+    ) =>
+        clientId is not null
+        && !listed.IsDefault
+        && listed.Contains(clientId, StringComparer.Ordinal)
+        && account.DeviceKeys.Any(key => key.ClientId == clientId);
+
     internal static DeviceKeySupport? From(IServiceProvider services) =>
         services.GetService<DeviceKeyRegistered>() is null
             ? null

@@ -100,10 +100,18 @@ public sealed class AuthenticationPolicyEvaluator
 
     internal string Authority => _strong.Authority;
 
+    /// <summary>Whether the host registered device keys among the strong methods.</summary>
+    internal bool DeviceKeysEnabled =>
+        (_strong.Methods & StrongAuthenticationMethods.DeviceKey) != 0;
+
     internal DateTimeOffset Now => _clock.GetUtcNow();
 
     // The tenants that accept remembered factors; null without access policy.
     internal RelaxedAssurance? Relaxed { get; init; }
+
+    // The native clients a device key counts on (DeviceKeySupport); null
+    // counts every client, for an evaluator built without the registration.
+    internal ImmutableArray<string>? ListedDeviceKeyClients { get; init; }
 
     /// <summary>The 0.25 constructor: the MFA policy comes from the options.</summary>
     public AuthenticationPolicyEvaluator(
@@ -387,7 +395,12 @@ public sealed class AuthenticationPolicyEvaluator
         if (result.SetupRequired)
         {
             throw StrongAuthenticationException.MfaSetupRequired(
-                FactorElsewhere(factors, mfa, clientId)
+                await FactorElsewhereAsync(
+                    session.Session.Actor?.Subject ?? login.Subject,
+                    mfa,
+                    clientId,
+                    cancellationToken
+                )
             );
         }
         if (!result.Compliant)
@@ -479,6 +492,49 @@ public sealed class AuthenticationPolicyEvaluator
             );
     }
 
+    /// <summary>
+    /// Whether a login on the native client clientId must take the subject's
+    /// device key: MFA is required (global or role rule, in force), the
+    /// policy counts device keys, the subject has one on that client and no
+    /// TOTP or passkey the policy also counts. The key is then the only
+    /// factor that makes the session compliant, and only on that client.
+    /// </summary>
+    internal async Task<bool> DeviceKeyRequiredAsync(
+        AuthenticationSubject subject,
+        string clientId,
+        CancellationToken cancellationToken
+    )
+    {
+        MfaPolicy mfa = await MfaPolicyAsync(subject, cancellationToken);
+        if ((mfa.AllowedFactors & StrongAuthenticationMethods.DeviceKey) == 0)
+        {
+            return false;
+        }
+        AuthenticationFactorState factors = await FactorsAsync(
+            subject,
+            cancellationToken,
+            clientId: clientId
+        );
+        return factors.HasDeviceKeyFor(clientId)
+            && !(
+                factors.HasTotp
+                    && (mfa.AllowedFactors & StrongAuthenticationMethods.Totp)
+                        != 0
+                || factors.PasskeyCount > 0
+                    && (
+                        mfa.AllowedFactors & StrongAuthenticationMethods.Passkey
+                    ) != 0
+            )
+            && await RequirementsAsync(
+                subject,
+                false,
+                AuthenticationAssurance.Primary,
+                clientId,
+                cancellationToken
+            )
+                is { MfaRequired: true };
+    }
+
     /// <summary>The client a device key is judged for: the client of a native session, null for a browser session.</summary>
     internal static string? NativeClientId(SessionState session) =>
         session.Profile == SessionProfile.Native ? session.ClientId : null;
@@ -494,20 +550,39 @@ public sealed class AuthenticationPolicyEvaluator
         string? clientId,
         CancellationToken cancellationToken
     ) =>
-        FactorElsewhere(
-            await FactorsAsync(subject, cancellationToken, clientId: clientId),
+        await FactorElsewhereAsync(
+            subject,
             await MfaPolicyAsync(subject, cancellationToken),
-            clientId
+            clientId,
+            cancellationToken
         );
 
-    internal static bool FactorElsewhere(
-        AuthenticationFactorState factors,
+    /// <summary>As above under policy. A key of a client the device key option no longer lists is no factor elsewhere: the owners are read and filtered.</summary>
+    internal async Task<bool> FactorElsewhereAsync(
+        AuthenticationSubject subject,
         MfaPolicy policy,
-        string? clientId
-    ) =>
-        (policy.AllowedFactors & StrongAuthenticationMethods.DeviceKey) != 0
-        && factors.DeviceKeyCount > 0
-        && !HasAllowedFactor(factors, policy, clientId);
+        string? clientId,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            (policy.AllowedFactors & StrongAuthenticationMethods.DeviceKey) == 0
+        )
+        {
+            return false;
+        }
+        AuthenticationFactorState factors = await FactorsAsync(
+            subject,
+            cancellationToken,
+            clientId: clientId,
+            owners: true
+        );
+        return (
+                factors.DeviceKeyClients.IsDefault
+                    ? factors.DeviceKeyCount > 0
+                    : !factors.DeviceKeyClients.IsEmpty
+            ) && !HasAllowedFactor(factors, policy, clientId);
+    }
 
     /// <summary>tenantId is set only for a tenant rule; the default provider ignores it.</summary>
     internal Task<MfaPolicy> MfaPolicyAsync(
@@ -615,14 +690,16 @@ public sealed class AuthenticationPolicyEvaluator
         return facts;
     }
 
-    /// <summary>From the summary columns, or the decoded account when the store has no summaries; cached for the scope unless fresh.</summary>
+    /// <summary>From the summary columns, or the decoded account when the store has no summaries; cached for the scope unless fresh. The device key owners are read for a native client or when owners is set.</summary>
     internal async Task<AuthenticationFactorState> FactorsAsync(
         AuthenticationSubject subject,
         CancellationToken cancellationToken,
         bool fresh = false,
-        string? clientId = null
+        string? clientId = null,
+        bool owners = false
     )
     {
+        owners |= clientId is not null;
         if (
             !fresh
             && _factors.TryGetValue(
@@ -630,7 +707,7 @@ public sealed class AuthenticationPolicyEvaluator
                 out AuthenticationFactorState? cached
             )
             && (
-                clientId is null
+                !owners
                 || cached.DeviceKeyCount == 0
                 || !cached.DeviceKeyClients.IsDefault
             )
@@ -638,11 +715,8 @@ public sealed class AuthenticationPolicyEvaluator
         {
             return cached;
         }
-        AuthenticationFactorState state = await ReadFactorsAsync(
-            _store,
-            subject,
-            clientId is not null,
-            cancellationToken
+        AuthenticationFactorState state = Listed(
+            await ReadFactorsAsync(_store, subject, owners, cancellationToken)
         );
         _factors[subject] = state;
         return state;
@@ -778,6 +852,21 @@ public sealed class AuthenticationPolicyEvaluator
             ) & policy.AllowedFactors
         ) != 0;
 
+    // A key of a client the device key option does not list counts nowhere.
+    private AuthenticationFactorState Listed(AuthenticationFactorState state) =>
+        state.DeviceKeyClients.IsDefault
+        || ListedDeviceKeyClients is not { } listed
+            ? state
+            : state with
+            {
+                DeviceKeyClients =
+                [
+                    .. state.DeviceKeyClients.Where(client =>
+                        listed.Contains(client, StringComparer.Ordinal)
+                    ),
+                ],
+            };
+
     private static bool InForce(DateTimeOffset? from, DateTimeOffset now) =>
         from is not { } value || now >= value;
 }
@@ -827,8 +916,17 @@ public sealed class TasselliAuthenticationPolicy(
                     : null,
                 cancellationToken
             ) ?? throw AuthenticationPolicyEvaluator.Denied();
+        // A device key the login must take is a factor of that login, so a
+        // recovery code, which meets Recovery and not Primary, can stand in.
         bool hasFactor =
-            requirements.StepUpAssurance != AuthenticationAssurance.Primary;
+            requirements.StepUpAssurance != AuthenticationAssurance.Primary
+            || operation == AuthenticationOperation.Login
+                && actor.ClientId is { } client
+                && await evaluator.DeviceKeyRequiredAsync(
+                    known,
+                    client,
+                    cancellationToken
+                );
         MfaPolicy mfa = await evaluator.MfaPolicyAsync(
             known,
             cancellationToken
@@ -843,9 +941,16 @@ public sealed class TasselliAuthenticationPolicy(
         {
             // Recovery is offered for login only while recovery sessions are
             // allowed; Primary carries the host-verified first factor.
+            // A device key is asked at login only by the login flow, on the
+            // client that owns it, whatever the host listed for step-up.
             AuthenticationOperation.Login => Policy(
                 options.StepUpMethods
                     | StrongAuthenticationMethods.Primary
+                    | (
+                        evaluator.DeviceKeysEnabled
+                            ? StrongAuthenticationMethods.DeviceKey
+                            : default
+                    )
                     | (
                         mfa.AllowRecoverySessions
                             ? StrongAuthenticationMethods.Recovery
@@ -933,9 +1038,17 @@ public sealed class TasselliSessionPrincipalSource : ISessionPrincipalSource
         _passwords = passwords;
     }
 
+    public Task<SessionPrincipal?> ResolveAsync(
+        AuthenticationSubject subject,
+        string applicationId,
+        CancellationToken cancellationToken
+    ) => ResolveAsync(subject, applicationId, null, cancellationToken);
+
+    /// <summary>Since 0.36.0: for a session of the native client clientId. A device key of that client counts for compliance when AllowedFactors includes it, and under required MFA it is then what a login must have taken; on another client it counts for neither, and the subject gets the setup restriction a subject with no factor gets.</summary>
     public async Task<SessionPrincipal?> ResolveAsync(
         AuthenticationSubject subject,
         string applicationId,
+        string? clientId,
         CancellationToken cancellationToken
     )
     {
@@ -964,7 +1077,8 @@ public sealed class TasselliSessionPrincipalSource : ISessionPrincipalSource
         AuthenticationFactorState factors = await _evaluator.FactorsAsync(
             subject,
             cancellationToken,
-            fresh: true
+            fresh: true,
+            clientId: clientId
         );
         MfaPolicy mfa = await _evaluator.MfaPolicyAsync(
             subject,
@@ -976,7 +1090,8 @@ public sealed class TasselliSessionPrincipalSource : ISessionPrincipalSource
             false,
             AuthenticationAssurance.None,
             _evaluator.Now,
-            mfa
+            mfa,
+            clientId
         );
         TasselliIdentityOptions options = _evaluator.Options;
         // Precedence: the product's restriction, then SetupRequired, then a
@@ -1012,9 +1127,18 @@ public sealed class TasselliSessionPrincipalSource : ISessionPrincipalSource
             options.SessionMaximumAuthenticationAge
         )
         {
-            LoginRequiredAssurance = factors.HasFactor
-                ? AuthenticationAssurance.MultiFactor
-                : null,
+            // A device key asks a login for MultiFactor only under required
+            // MFA, on the client that owns it, where it is a counted factor.
+            LoginRequiredAssurance =
+                factors.HasFactor
+                || requirements.MfaRequired
+                    && factors.HasDeviceKeyFor(clientId)
+                    && (
+                        mfa.AllowedFactors
+                        & StrongAuthenticationMethods.DeviceKey
+                    ) != 0
+                    ? AuthenticationAssurance.MultiFactor
+                    : null,
             AllowRecoverySessions = mfa.AllowRecoverySessions,
             ElevationLifetime = options.ElevationLifetime,
             Revocation = options.Revocation,

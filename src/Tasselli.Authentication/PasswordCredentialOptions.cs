@@ -251,6 +251,7 @@ public static class PasswordCredentialRegistration
         )
         {
             Access = provider.GetRequiredService<LoginAccess>(),
+            DeviceKeyClients = DeviceKeySupport.ListedClients(provider),
         });
         DecoyGate.AddTo(services);
         IdentityPolicyRegistration.Add(services);

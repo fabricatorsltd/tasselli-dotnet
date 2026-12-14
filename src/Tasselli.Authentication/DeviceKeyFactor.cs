@@ -424,6 +424,185 @@ public sealed partial class StrongAuthenticationService
         }
     }
 
+    /// <summary>The login flow's second factor: begins a sign-in signature with a device key of the continuation's client. The account read that stamps the challenge must still be at epoch; a policy, when given, replaces the authority's.</summary>
+    internal async Task<DeviceKeyChallenge> BeginDeviceKeyLoginAsync(
+        string keyId,
+        LoginEpoch epoch,
+        AuthenticationPolicy? policyOverride,
+        CancellationToken cancellationToken
+    )
+    {
+        DeviceKeySupport support = Support();
+        AuthenticationActor actor = await ActorAsync(cancellationToken);
+        AuthenticationSubject subject = RequireSubject(actor);
+        RefuseImpersonation(actor, AuthenticationPurpose.Login);
+        AuthenticationPolicy policy = await PolicyAsync(
+            actor,
+            subject,
+            AuthenticationOperation.Login,
+            policyOverride,
+            cancellationToken
+        );
+        RequireMethod(policy, StrongAuthenticationMethods.DeviceKey);
+        string client = OwnClient(actor, support);
+        AuthenticationAccount account = await AccountAsync(
+            subject,
+            cancellationToken
+        );
+        CheckLoginEpoch(epoch, account);
+        RequireVerificationActor(
+            actor,
+            policy,
+            AuthenticationPurpose.Login,
+            account
+        );
+        AuthenticationRules.Text(keyId, 64);
+        if (
+            !account.DeviceKeys.Any(key =>
+                key.Id == keyId && key.ClientId == client
+            )
+        )
+        {
+            throw Error("Authentication.MethodUnavailable");
+        }
+        AuthenticationChallenge challenge = Challenge(
+            actor,
+            policy,
+            subject,
+            AuthenticationPurpose.Login,
+            StrongAuthenticationMethods.DeviceKey,
+            account.SecurityVersion,
+            "",
+            _options.VerificationLifetime,
+            account.CredentialVersion
+        );
+        byte[] message = DeviceKeyMessage.Write(
+            DeviceKeyMessagePurpose.Login,
+            client,
+            keyId,
+            actor.SessionBinding,
+            challenge.Id,
+            challenge.ExpiresAt,
+            null,
+            null
+        );
+        challenge = challenge with
+        {
+            VerifierState = JsonSerializer.Serialize(
+                new DeviceKeyState(Base64Url.EncodeToString(message), client)
+                {
+                    KeyId = keyId,
+                }
+            ),
+        };
+        await store.CreateChallengeAsync(challenge, cancellationToken);
+        return new(
+            challenge.Id,
+            Base64Url.EncodeToString(message),
+            challenge.ExpiresAt
+        );
+    }
+
+    /// <summary>The login flow's second factor: verifies the signature and mints a MultiFactor proof for the session login. Without mint the challenge is spent and the key's use recorded, but no proof is minted (null).</summary>
+    internal async Task<AuthenticationTicket?> CompleteDeviceKeyLoginAsync(
+        string challengeId,
+        string signature,
+        LoginEpoch epoch,
+        AuthenticationPolicy? policyOverride,
+        bool mint,
+        CancellationToken cancellationToken
+    )
+    {
+        DeviceKeySupport support = Support();
+        AuthenticationActor actor = await ActorAsync(cancellationToken);
+        AuthenticationSubject subject = RequireSubject(actor);
+        RefuseImpersonation(actor, AuthenticationPurpose.Login);
+        AuthenticationPolicy policy = await PolicyAsync(
+            actor,
+            subject,
+            AuthenticationOperation.Login,
+            policyOverride,
+            cancellationToken
+        );
+        RequireMethod(policy, StrongAuthenticationMethods.DeviceKey);
+        string client = OwnClient(actor, support);
+        AuthenticationAccount current = await AccountAsync(
+            subject,
+            cancellationToken
+        );
+        RequireVerificationActor(
+            actor,
+            policy,
+            AuthenticationPurpose.Login,
+            current
+        );
+        AuthenticationChallenge challenge = await BoundChallengeAsync(
+            challengeId,
+            actor,
+            policy,
+            AuthenticationPurpose.Login,
+            StrongAuthenticationMethods.DeviceKey,
+            cancellationToken
+        );
+        AuthenticationAccount account = await AccountAsync(
+            subject,
+            cancellationToken
+        );
+        CheckEpoch(challenge, account);
+        CheckLoginEpoch(epoch, account);
+        DeviceKeyState state = ReadState(challenge, client);
+        DeviceKeyCredential key = account.DeviceKeys.FirstOrDefault(value =>
+            value.Id == state.KeyId && value.ClientId == client
+        ) ?? throw Error("Authentication.InvalidProof");
+        byte[] message = Base64Url.DecodeFromChars(state.Message);
+        if (
+            !DeviceKeyEncoding.TryParsePublicKey(key.PublicKey, out byte[] spki)
+            || !DeviceKeyEncoding.TryParseSignature(signature, out byte[] der)
+            || !DeviceKeyEncoding.Verify(spki, message, der)
+        )
+        {
+            await FailedAsync(challenge, cancellationToken);
+        }
+        AuthenticationAssurance achieved = AuthenticationAssurance.MultiFactor;
+        RequireAssurance(achieved, policy, challenge);
+        DateTimeOffset usedAt = clock.GetUtcNow();
+        AuthenticationAccount Apply(AuthenticationAccount fresh) =>
+            fresh.DeviceKeys.FirstOrDefault(value => value.Id == key.Id)
+                is { } stored
+                ? fresh with
+                {
+                    DeviceKeys = fresh.DeviceKeys.Replace(
+                        stored,
+                        stored with
+                        {
+                            LastUsedAt = mint ? usedAt : stored.LastUsedAt,
+                        }
+                    ),
+                }
+                : throw Error("Authentication.InvalidProof");
+        if (!mint)
+        {
+            await CommitRetryingAsync(
+                account,
+                challenge,
+                "Authentication.Verified",
+                Apply,
+                cancellationToken
+            );
+            return null;
+        }
+        return await TicketAsync(
+            Apply(account),
+            account.Version,
+            actor,
+            policy,
+            challenge,
+            achieved,
+            Apply,
+            cancellationToken
+        );
+    }
+
     private async Task<AuthenticationTicket> CompleteDeviceKeyStepUpCoreAsync(
         string challengeId,
         string signature,
@@ -509,7 +688,7 @@ public sealed partial class StrongAuthenticationService
     }
 
     private DeviceKeySupport Support() =>
-        _deviceKeys ?? throw Error("Authentication.MethodUnavailable");
+        DeviceKeys ?? throw Error("Authentication.MethodUnavailable");
 
     // The native client of the actor's session, which must be one the device
     // key option lists.
@@ -522,9 +701,9 @@ public sealed partial class StrongAuthenticationService
             ? client
             : throw Error("Authentication.MethodUnavailable");
 
-    // A subject with no factor of any kind and a policy that lets it
+    // A subject with no factor (HoldsFactor) and a policy that lets it
     // enroll one under a Primary session.
-    private static bool Bootstrap(ManagementContext context) =>
+    private bool Bootstrap(ManagementContext context) =>
         !HoldsFactor(context.Account)
         && context.Policy.AllowBootstrapEnrollment;
 
@@ -559,7 +738,13 @@ public sealed partial class StrongAuthenticationService
                 && account.Totp is not null
             || (mfa.AllowedFactors & StrongAuthenticationMethods.Passkey) != 0
                 && !account.Passkeys.IsEmpty
-            || account.DeviceKeys.Any(key => key.Id != replaces)
+            || account.DeviceKeys.Any(key =>
+                key.Id != replaces
+                && support.Options.Clients.Contains(
+                    key.ClientId,
+                    StringComparer.Ordinal
+                )
+            )
         )
         {
             return false;
@@ -745,21 +930,24 @@ public sealed partial class StrongAuthenticationService
             item is >= 'a' and <= 'z' or >= '0' and <= '9' or '.' or '-'
         );
 
-    private static bool HoldsFactor(AuthenticationAccount account) =>
+    // A key of a client the option no longer lists counts nowhere: not for
+    // the bootstrap, the last factor or the recovery codes beside it.
+    private bool HoldsFactor(AuthenticationAccount account) =>
         account.Totp is not null
         || !account.Passkeys.IsEmpty
-        || !account.DeviceKeys.IsEmpty;
+        || HoldsListedKey(account);
 
     // A factor that can count for the subject: TOTP, a passkey, or a device
-    // key when the subject's AllowedFactors include DeviceKey.
+    // key of a listed client when the subject's AllowedFactors include
+    // DeviceKey.
     private async Task<bool> HoldsCountingFactorAsync(
         AuthenticationAccount account,
         CancellationToken token
     ) =>
         account.Totp is not null
         || !account.Passkeys.IsEmpty
-        || !account.DeviceKeys.IsEmpty
-            && _deviceKeys?.Policies is { } policies
+        || HoldsListedKey(account)
+            && DeviceKeys?.Policies is { } policies
             && (
                 (
                     await policies.MfaPolicyAsync(account.Subject, token)
@@ -767,14 +955,32 @@ public sealed partial class StrongAuthenticationService
             ) != 0;
 
     // A factor the account can give on a session of this client.
-    private static bool HoldsFactorFor(
+    private bool HoldsFactorFor(
         AuthenticationAccount account,
         string? clientId
     ) =>
         account.Totp is not null
         || !account.Passkeys.IsEmpty
-        || clientId is not null
-            && account.DeviceKeys.Any(key => key.ClientId == clientId);
+        || ListedKeyOn(account, clientId);
+
+    // A device key of any client the option lists.
+    private bool HoldsListedKey(AuthenticationAccount account) =>
+        DeviceKeys is { } support
+        && account.DeviceKeys.Any(key =>
+            support.Options.Clients.Contains(
+                key.ClientId,
+                StringComparer.Ordinal
+            )
+        );
+
+    // A device key of this client, which the option lists.
+    private bool ListedKeyOn(AuthenticationAccount account, string? clientId) =>
+        DeviceKeys is { } support
+        && DeviceKeySupport.HasKeyOn(
+            account,
+            clientId,
+            support.Options.Clients
+        );
 
     private ImmutableArray<string> NewRecoveryCodes() =>
         [

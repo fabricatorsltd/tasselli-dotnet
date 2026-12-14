@@ -237,7 +237,7 @@ public sealed class LoginAccessDetectionTests
             DispatchProxy.Create<IStrongAuthenticationStore, NoStore>()
         );
 
-        await login.AdmitProofAsync(Proof(), default);
+        await login.AdmitProofAsync(Proof(), null, default);
 
         Assert.Equal(
             LoginMethods.Password
@@ -263,7 +263,7 @@ public sealed class LoginAccessDetectionTests
             null
         );
 
-        await login.AdmitProofAsync(Proof(), default);
+        await login.AdmitProofAsync(Proof(), null, default);
 
         Assert.False(login.Active);
     }
@@ -297,6 +297,7 @@ public sealed class LoginAccessDetectionTests
         login.SignalDeny(Subject);
         StrongAuthenticationMethods factors = await login.FactorsAsync(
             WithTotp(),
+            null,
             default
         );
 
@@ -330,12 +331,12 @@ public sealed class LoginAccessDetectionTests
 
         Assert.Equal(
             StrongAuthenticationMethods.Totp,
-            await options.FactorsAsync(WithTotp(), default)
+            await options.FactorsAsync(WithTotp(), null, default)
         );
         // The subject's policy allows passkeys only, whatever the options.
         Assert.Equal(
             StrongAuthenticationMethods.None,
-            await own.FactorsAsync(WithTotp(), default)
+            await own.FactorsAsync(WithTotp(), null, default)
         );
     }
 

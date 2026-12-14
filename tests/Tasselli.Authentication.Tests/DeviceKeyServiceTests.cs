@@ -698,6 +698,70 @@ public sealed class DeviceKeyServiceTests
     }
 
     [Fact]
+    public async Task AKeyOfAClientTheOptionNoLongerListsLeavesTheBootstrapOpen()
+    {
+        await using var h = new DeviceKeyHarness(options =>
+            options.Clients = [DeviceKeyHarness.Client]
+        );
+        await h.InitializeAsync();
+        using ECDsa delisted = h.NewKey();
+        using ECDsa key = h.NewKey();
+        await h.SeedAsync(h.Credential(delisted, "android", "Pixel"));
+
+        // Nothing can sign with the android key: the subject has no factor,
+        // so a fresh Primary session enrolls one.
+        await h.EnrollAsync(key);
+
+        Assert.Equal(2, (await h.AccountAsync()).DeviceKeys.Length);
+    }
+
+    [Fact]
+    public async Task AKeyOfAClientTheOptionNoLongerListsIsNeverTheLastFactorKept()
+    {
+        await using var h = new DeviceKeyHarness(options =>
+            options.Clients = [DeviceKeyHarness.Client]
+        );
+        await h.InitializeAsync();
+        using ECDsa delisted = h.NewKey();
+        await h.SeedAsync(h.Credential(delisted, "android", "Pixel"));
+        AuthenticationAccount account = await h.AccountAsync();
+        Assert.True(
+            await h.F.Store.TryCommitAsync(
+                new(
+                    account with
+                    {
+                        Totp = new(
+                            "totp",
+                            "Phone",
+                            "secret",
+                            0,
+                            h.F.Clock.GetUtcNow()
+                        ),
+                    },
+                    account.Version,
+                    null,
+                    h.F.Clock.GetUtcNow(),
+                    1,
+                    "Test.Seeded"
+                ),
+                default
+            )
+        );
+        h.Elevate();
+
+        Assert.Equal(
+            "Authentication.FactorRequired",
+            await h.CodeAsync(() => h.Service.RemoveFactorAsync("totp"))
+        );
+
+        // Listed again, the same key is kept as the last factor.
+        h.Options.Clients = [DeviceKeyHarness.Client, "android"];
+        h.Build();
+        await h.Service.RemoveFactorAsync("totp");
+        Assert.Null((await h.AccountAsync()).Totp);
+    }
+
+    [Fact]
     public async Task AKeyBumpsTheSecurityVersionOnlyUnderRevokeAll()
     {
         await using var h = new DeviceKeyHarness();

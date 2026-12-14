@@ -337,9 +337,10 @@ public sealed partial class InteractiveSessionService(
                 "Authentication.InvalidInput"
             );
         }
-        await PrincipalAsync(staff, cancellationToken);
+        await PrincipalAsync(staff, null, cancellationToken);
         SessionPrincipal principal = await PrincipalAsync(
             target,
+            NativeClientId(client),
             cancellationToken
         );
         if (Decoys.TryMatchSubject(target, out Guid decoyEntry))
@@ -431,6 +432,7 @@ public sealed partial class InteractiveSessionService(
         ) ?? throw Invalid();
         SessionPrincipal principal = await PrincipalAsync(
             state.Authentication.Subject,
+            NativeClientId(client),
             cancellationToken
         );
         if (state.Actor is { } actor)
@@ -485,6 +487,7 @@ public sealed partial class InteractiveSessionService(
         );
         SessionPrincipal principal = await PrincipalAsync(
             identity.Session.Authentication.Subject,
+            NativeClientId(client),
             cancellationToken
         );
         if (principal.Restriction is not null)
@@ -942,6 +945,7 @@ public sealed partial class InteractiveSessionService(
         }
         SessionPrincipal principal = await PrincipalAsync(
             identity.Session.Authentication.Subject,
+            NativeClientId(client),
             cancellationToken
         );
         if (principal.Restriction is not null)
@@ -999,6 +1003,7 @@ public sealed partial class InteractiveSessionService(
         }
         SessionPrincipal principal = await PrincipalAsync(
             session.Authentication.Subject,
+            NativeClientId(client),
             cancellationToken
         );
         if (principal.Restriction is not null)
@@ -1082,6 +1087,7 @@ public sealed partial class InteractiveSessionService(
         ) ?? throw Invalid();
         SessionPrincipal principal = await PrincipalAsync(
             state.Authentication.Subject,
+            NativeClientId(client),
             cancellationToken
         );
         DateTimeOffset? limit = null;
@@ -1228,6 +1234,7 @@ public sealed partial class InteractiveSessionService(
         identity.RequireUnrestricted();
         SessionPrincipal principal = await PrincipalAsync(
             identity.Session.Authentication.Subject,
+            NativeClientId(client),
             cancellationToken
         );
         // The principal is read again here, so a restriction added since
@@ -1299,6 +1306,7 @@ public sealed partial class InteractiveSessionService(
         }
         SessionPrincipal principal = await PrincipalAsync(
             subject,
+            NativeClientId(client),
             cancellationToken
         );
         // A restriction the access policy forces (a login that must have a
@@ -1575,6 +1583,7 @@ public sealed partial class InteractiveSessionService(
     {
         SessionPrincipal principal = await PrincipalAsync(
             identity.Session.Authentication.Subject,
+            AuthenticationPolicyEvaluator.NativeClientId(identity.Session),
             token
         );
         SessionRules.RequirePolicy(
@@ -1643,7 +1652,7 @@ public sealed partial class InteractiveSessionService(
         {
             return cached.Principal;
         }
-        SessionPrincipal principal = await PrincipalAsync(subject, token);
+        SessionPrincipal principal = await PrincipalAsync(subject, null, token);
         _actor = (subject, principal);
         return principal;
     }
@@ -1724,8 +1733,13 @@ public sealed partial class InteractiveSessionService(
         return (state.CreatedAt + lifetime, staff);
     }
 
+    private static string? NativeClientId(SessionClient client) =>
+        client.Profile == SessionProfile.Native ? client.ClientId : null;
+
+    // clientId: the native client the session is on, for a device key.
     private async Task<SessionPrincipal> PrincipalAsync(
         AuthenticationSubject subject,
+        string? clientId,
         CancellationToken token
     )
     {
@@ -1736,6 +1750,7 @@ public sealed partial class InteractiveSessionService(
         SessionPrincipal? value = await principals.ResolveAsync(
             subject,
             _options.ApplicationId,
+            clientId,
             token
         );
         if (

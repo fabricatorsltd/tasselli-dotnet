@@ -42,14 +42,9 @@ public sealed partial class StrongAuthenticationService(
 
     private readonly ISessionEndChannel[] _sessionEnds = [];
 
-    private DeviceKeySupport? _deviceKeys;
-
     // The device key registration of the request scope; null without
     // AddTasselliDeviceKeys, where every device key operation is refused.
-    internal DeviceKeySupport? DeviceKeys
-    {
-        init => _deviceKeys = value;
-    }
+    internal DeviceKeySupport? DeviceKeys { get; set; }
 
     /// <summary>Uses the actor of a running AuthenticationActorScope.RunAsAsync before the host authority's.</summary>
     public StrongAuthenticationService(
@@ -2590,8 +2585,7 @@ public sealed partial class StrongAuthenticationService(
                     : StrongAuthenticationMethods.Passkey
             )
             | (
-                clientId is not null
-                && account.DeviceKeys.Any(key => key.ClientId == clientId)
+                ListedKeyOn(account, clientId)
                     ? StrongAuthenticationMethods.DeviceKey
                     : default
             );
