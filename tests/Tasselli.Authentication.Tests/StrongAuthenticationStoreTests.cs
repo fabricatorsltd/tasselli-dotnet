@@ -317,8 +317,8 @@ public sealed class StrongAuthenticationStoreTests
             FactorResetScope scope in new[]
             {
                 FactorResetScope.None,
-                (FactorResetScope)8,
-                FactorResetScope.Totp | (FactorResetScope)16,
+                (FactorResetScope)16,
+                FactorResetScope.Totp | (FactorResetScope)32,
             }
         )
         {

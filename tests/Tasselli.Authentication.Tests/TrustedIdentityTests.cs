@@ -398,6 +398,132 @@ public sealed class TrustedIdentityTests
     }
 
     [Fact]
+    public async Task ResetOfDeviceKeysRemovesThemAndKeepsRecoveryWhileAFactorRemains()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        AuthenticationAccount seeded = await SeedAsync(f);
+        Assert.True(
+            await f.Store.TryCommitAsync(
+                new(
+                    seeded with
+                    {
+                        DeviceKeys = [Key(f)],
+                    },
+                    seeded.Version,
+                    null,
+                    f.Clock.GetUtcNow(),
+                    1,
+                    "Test.Seeded"
+                ),
+                default
+            )
+        );
+        Assert.True(
+            await f.Service.ResetFactorsAsync(
+                f.Subject,
+                Guid.NewGuid(),
+                FactorResetScope.DeviceKeys,
+                "operator:7"
+            )
+        );
+        AuthenticationAccount account = (
+            await f.Store.ReadAsync(f.Subject, default)
+        )!;
+        Assert.Empty(account.DeviceKeys);
+        Assert.NotNull(account.Totp);
+        Assert.Equal(2, account.Passkeys.Length);
+        Assert.Single(account.RecoveryHashes);
+    }
+
+    [Fact]
+    public async Task ResetKeepsRecoveryWhileOnlyADeviceKeyIsLeftAndClearsItWithTheKey()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        AuthenticationAccount seeded = await SeedAsync(f);
+        Assert.True(
+            await f.Store.TryCommitAsync(
+                new(
+                    seeded with
+                    {
+                        DeviceKeys = [Key(f)],
+                    },
+                    seeded.Version,
+                    null,
+                    f.Clock.GetUtcNow(),
+                    1,
+                    "Test.Seeded"
+                ),
+                default
+            )
+        );
+        await f.Service.ResetFactorsAsync(
+            f.Subject,
+            Guid.NewGuid(),
+            FactorResetScope.Totp | FactorResetScope.Passkeys,
+            "operator:7"
+        );
+        AuthenticationAccount account = (
+            await f.Store.ReadAsync(f.Subject, default)
+        )!;
+        Assert.Null(account.Totp);
+        Assert.Empty(account.Passkeys);
+        Assert.Single(account.DeviceKeys);
+        Assert.Single(account.RecoveryHashes);
+
+        await f.Service.ResetFactorsAsync(
+            f.Subject,
+            Guid.NewGuid(),
+            FactorResetScope.DeviceKeys,
+            "operator:7"
+        );
+        account = (await f.Store.ReadAsync(f.Subject, default))!;
+        Assert.Empty(account.DeviceKeys);
+        Assert.Empty(account.RecoveryHashes);
+    }
+
+    [Fact]
+    public async Task ResetOfEveryScopeRemovesTheDeviceKeysToo()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        AuthenticationAccount seeded = await SeedAsync(f);
+        Assert.True(
+            await f.Store.TryCommitAsync(
+                new(
+                    seeded with
+                    {
+                        DeviceKeys = [Key(f)],
+                    },
+                    seeded.Version,
+                    null,
+                    f.Clock.GetUtcNow(),
+                    1,
+                    "Test.Seeded"
+                ),
+                default
+            )
+        );
+        await f.Service.ResetFactorsAsync(
+            f.Subject,
+            Guid.NewGuid(),
+            FactorResetScope.All,
+            "operator:7"
+        );
+        AuthenticationAccount account = (
+            await f.Store.ReadAsync(f.Subject, default)
+        )!;
+        Assert.Empty(account.DeviceKeys);
+        Assert.Null(account.Totp);
+        Assert.Empty(account.Passkeys);
+        Assert.Empty(account.RecoveryHashes);
+    }
+
+    [Fact]
     public async Task ResetRejectsInvalidInputBeforeTouchingTheStore()
     {
         await using var f =
@@ -437,7 +563,7 @@ public sealed class TrustedIdentityTests
                     f.Service.ResetFactorsAsync(
                         f.Subject,
                         Guid.NewGuid(),
-                        (FactorResetScope)8,
+                        (FactorResetScope)16,
                         "operator:7"
                     )
                 )
@@ -1245,6 +1371,18 @@ public sealed class TrustedIdentityTests
             );
         }
     }
+
+    private static DeviceKeyCredential Key(
+        StrongAuthenticationTests.AuthenticationFixture f
+    ) =>
+        new(
+            "QgYThLcNFDazubfCXnW3g8Id28fdxm-X9QZ5AukPCbQ",
+            "iPhone",
+            "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAELH4VE0DyE_Adx6AzVN20K8hiZWg2QiXARl8ShH81yYAs0twGo12qFQVQ6ir3iYceQ2Tm6-juMgkICfRk1U_4Xw",
+            "ES256",
+            "ios",
+            f.Clock.GetUtcNow()
+        );
 
     private static PasskeyCredential Passkey(
         StrongAuthenticationTests.AuthenticationFixture f,

@@ -114,6 +114,10 @@ public sealed class ErrorWireShapeTests
                 """{"code":"Authentication.AccessPolicyUnavailable","description":"The access policy is unavailable; try again later.","type":0}"""
             },
             {
+                new MfaSetupRequiredError(true),
+                """{"factorElsewhere":true,"code":"Authentication.MfaSetupRequired","description":"A second factor must be set up.","type":9}"""
+            },
+            {
                 new PresenceUnavailableError(),
                 """{"code":"Presence.Unavailable","description":"Presence is unavailable; try again later.","type":0}"""
             },
@@ -151,6 +155,10 @@ public sealed class ErrorWireShapeTests
         Assert.Equal(
             409,
             ErrorHttpStatus.Resolve(new ImpersonationRefusedError("a", null))
+        );
+        Assert.Equal(
+            403,
+            ErrorHttpStatus.Resolve(new MfaSetupRequiredError(true))
         );
         Assert.Equal(
             429,

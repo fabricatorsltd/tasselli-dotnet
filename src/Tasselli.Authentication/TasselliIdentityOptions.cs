@@ -30,7 +30,7 @@ public sealed class TasselliMfaOptions
     /// <summary>Absolute lifetime of a SetupRequired session, 1 minute to 1 day.</summary>
     public TimeSpan SetupSessionLifetime { get; set; } = TimeSpan.FromHours(1);
 
-    /// <summary>Factor kinds that count for compliance and may be newly enrolled: Totp, Passkey or both.</summary>
+    /// <summary>Factor kinds that count for compliance and may be newly enrolled: any of Totp, Passkey and DeviceKey. A device key counts only on the native client that owns it, and a subject with no factor enrolls one only when DeviceKey is allowed.</summary>
     public StrongAuthenticationMethods AllowedFactors { get; set; } =
         StrongAuthenticationMethods.Totp | StrongAuthenticationMethods.Passkey;
 
@@ -216,6 +216,7 @@ public sealed class TasselliIdentityOptions
     public bool IsValid() =>
         Mfa is not null
         && Mfa.IsValid()
+        && DeviceKeyRecoveryPossible()
         && (
             LoginMethods
             & ~(
@@ -232,6 +233,7 @@ public sealed class TasselliIdentityOptions
                 | StrongAuthenticationMethods.Totp
                 | StrongAuthenticationMethods.Recovery
                 | StrongAuthenticationMethods.Primary
+                | StrongAuthenticationMethods.DeviceKey
             )
         ) == 0
         && (
@@ -277,6 +279,13 @@ public sealed class TasselliIdentityOptions
         && EmailLink.IsValid()
         && Impersonation is not null
         && Impersonation.IsValid();
+
+    // A device key that is a subject's only factor under required MFA issues
+    // recovery codes, so recovery sessions and factor replacement must be on.
+    private bool DeviceKeyRecoveryPossible() =>
+        (Mfa.AllowedFactors & StrongAuthenticationMethods.DeviceKey) == 0
+        || !(Mfa.Required || !Mfa.RequiredRoles.IsDefaultOrEmpty)
+        || AllowRecoverySessions && AllowRecoveryFactorReplacement;
 }
 
 public static class TasselliIdentityRegistration

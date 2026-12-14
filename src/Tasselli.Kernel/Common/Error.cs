@@ -24,6 +24,7 @@ namespace Tasselli.Kernel.Common;
 [JsonDerivedType(typeof(ActionAlreadyCompletedError))]
 [JsonDerivedType(typeof(AccessPolicyUnavailableError))]
 [JsonDerivedType(typeof(PresenceUnavailableError))]
+[JsonDerivedType(typeof(MfaSetupRequiredError))]
 public record Error
 {
     public static readonly Error None = new(string.Empty, string.Empty, ErrorType.Failure);

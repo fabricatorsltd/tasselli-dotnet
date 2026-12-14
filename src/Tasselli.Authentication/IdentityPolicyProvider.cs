@@ -186,9 +186,9 @@ public sealed class PasswordPolicyChecker
         return result;
     }
 
-    // The anonymous policy as a subject with every second factor enrolled
-    // would get it: the minimum length the password-policy route reports
-    // beside the plain one.
+    // The anonymous policy as a subject with every second factor Enrolled
+    // reports would get it: the minimum length the password-policy route
+    // reports beside the plain one. A device key is not among them.
     internal async Task<PasswordPolicy> SecondFactorPolicyAsync(
         CancellationToken ct
     ) =>
@@ -196,7 +196,9 @@ public sealed class PasswordPolicyChecker
             await _provider.GetPasswordPolicyAsync(
                 new(_applicationId)
                 {
-                    EnrolledFactors = IdentityPolicyRules.Factors,
+                    EnrolledFactors =
+                        StrongAuthenticationMethods.Totp
+                        | StrongAuthenticationMethods.Passkey,
                 },
                 ct
             )
@@ -313,7 +315,9 @@ public sealed class PasswordPolicyChecker
 internal static class IdentityPolicyRules
 {
     public const StrongAuthenticationMethods Factors =
-        StrongAuthenticationMethods.Totp | StrongAuthenticationMethods.Passkey;
+        StrongAuthenticationMethods.Totp
+        | StrongAuthenticationMethods.Passkey
+        | StrongAuthenticationMethods.DeviceKey;
 
     public static bool ValidFactors(StrongAuthenticationMethods factors) =>
         factors != StrongAuthenticationMethods.None

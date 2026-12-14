@@ -52,7 +52,7 @@ public sealed record MfaPolicy
     /// <summary>The rule is in force when null or once now reaches it.</summary>
     public DateTimeOffset? EnforceFrom { get; init; }
 
-    /// <summary>Factor kinds that count for compliance and may be newly enrolled: Totp, Passkey or both.</summary>
+    /// <summary>Factor kinds that count for compliance and may be newly enrolled: any of Totp, Passkey and DeviceKey. A device key counts only on the native client that owns it, and a subject with no factor enrolls one only when DeviceKey is allowed.</summary>
     public StrongAuthenticationMethods AllowedFactors { get; init; } =
         StrongAuthenticationMethods.Totp | StrongAuthenticationMethods.Passkey;
 

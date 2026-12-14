@@ -84,6 +84,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     Passkeys = reset.Scope.HasFlag(FactorResetScope.Passkeys)
                         ? []
                         : account.Passkeys,
+                    DeviceKeys = reset.Scope.HasFlag(
+                        FactorResetScope.DeviceKeys
+                    )
+                        ? []
+                        : account.DeviceKeys,
                     RecoveryHashes = reset.Scope.HasFlag(
                         FactorResetScope.Recovery
                     )
@@ -93,7 +98,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     SecurityVersion = checked(account.SecurityVersion + 1),
                     Completions = [],
                 };
-                if (changed.Totp is null && changed.Passkeys.IsEmpty)
+                if (
+                    changed.Totp is null
+                    && changed.Passkeys.IsEmpty
+                    && changed.DeviceKeys.IsEmpty
+                )
                 {
                     changed = changed with { RecoveryHashes = [] };
                 }

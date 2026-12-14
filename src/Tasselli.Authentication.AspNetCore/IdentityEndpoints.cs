@@ -53,6 +53,9 @@ public static partial class IdentityEndpoints
 {
     private const int PasskeyBodyBytes = 72 * 1024;
 
+    private const string AttestationUnavailable =
+        "Authentication.AttestationUnavailable";
+
     // The native OIDC bridge refuses larger requests.
     private const int NativeReauthenticationBodyBytes = 32 * 1024;
 
@@ -1401,7 +1404,13 @@ public static partial class IdentityEndpoints
         catch (StrongAuthenticationException error)
             when (Describe(error) is { } mapped)
         {
-            return Failure(http, mapped);
+            return Failure(
+                http,
+                mapped,
+                error.Code == AttestationUnavailable
+                    ? StatusCodes.Status503ServiceUnavailable
+                    : null
+            );
         }
         catch (Exception error)
             when (error is JsonException or BadHttpRequestException)
@@ -1499,6 +1508,22 @@ public static partial class IdentityEndpoints
                 error.Code,
                 "The request conflicts with the current factors."
             ),
+            "Authentication.ActionChallengeExpired" => Error.Conflict(
+                error.Code,
+                "The confirmation is no longer open; ask again."
+            ),
+            "Authentication.RecoveryUnavailable" => Error.Conflict(
+                error.Code,
+                "Recovery codes cannot be issued; enable recovery sessions and factor replacement."
+            ),
+            "Authentication.AttestationRejected" => Error.Failure(
+                error.Code,
+                "The attestation was refused."
+            ),
+            AttestationUnavailable => Error.Failure(
+                error.Code,
+                "The attestation could not be checked; try again later."
+            ),
             AccessPolicyUnavailableError.DefaultCode =>
                 new AccessPolicyUnavailableError(),
             // Admin input errors of the access routes answer 400, never 500.
@@ -1519,9 +1544,13 @@ public static partial class IdentityEndpoints
     private static IResult Ok(object value) =>
         Results.Json(new ResultEnvelope<object>(true, value, null), Json);
 
-    private static IResult Failure(HttpContext http, Error error)
+    private static IResult Failure(
+        HttpContext http,
+        Error error,
+        int? status = null
+    )
     {
-        int status = ErrorHttpStatus.Resolve(error);
+        status ??= ErrorHttpStatus.Resolve(error);
         if (
             error is RetryAfterError retry
             && status == StatusCodes.Status429TooManyRequests

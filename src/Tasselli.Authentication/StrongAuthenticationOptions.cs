@@ -27,6 +27,7 @@ public sealed class StrongAuthenticationOptions
                 | StrongAuthenticationMethods.Totp
                 | StrongAuthenticationMethods.Recovery
                 | StrongAuthenticationMethods.Primary
+                | StrongAuthenticationMethods.DeviceKey
             )
         ) == 0
         && EnrollmentLifetime >= TimeSpan.FromSeconds(30)
@@ -60,6 +61,13 @@ public static class StrongAuthenticationRegistration
             .Validate(
                 options => options.IsValid(),
                 "Invalid strong authentication configuration."
+            )
+            .Validate<IServiceProviderIsService>(
+                (options, registered) =>
+                    (options.Methods & StrongAuthenticationMethods.DeviceKey)
+                        == 0
+                    || registered.IsService(typeof(DeviceKeyRegistered)),
+                "StrongAuthenticationMethods.DeviceKey needs AddTasselliDeviceKeys."
             )
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);

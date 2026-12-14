@@ -1178,7 +1178,7 @@ public sealed class IdentityPolicyTests
                     options.Mfa.SetupSessionLifetime = TimeSpan.FromDays(2),
                 options => options.LoginMethods = (LoginMethods)16,
                 options =>
-                    options.StepUpMethods = (StrongAuthenticationMethods)16,
+                    options.StepUpMethods = (StrongAuthenticationMethods)32,
                 options =>
                     options.ReauthenticationMethods = (ReauthenticationMethods)
                         4,

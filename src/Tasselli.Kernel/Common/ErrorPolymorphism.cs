@@ -10,7 +10,7 @@ namespace Tasselli.Kernel.Common;
 /// <see cref="RequireAuthConfirmationError"/>, <see cref="FieldValidationError"/>,
 /// <see cref="RetryAfterError"/>, <see cref="LimitExceededError"/>,
 /// <see cref="ImpersonationRefusedError"/>, <see cref="ActionConfirmationRequiredError"/>,
-/// <see cref="ActionPhraseMismatchError"/>, <see cref="ActionAlreadyCompletedError"/>, <see cref="AccessPolicyUnavailableError"/>) are declared with
+/// <see cref="ActionPhraseMismatchError"/>, <see cref="ActionAlreadyCompletedError"/>, <see cref="AccessPolicyUnavailableError"/>, <see cref="MfaSetupRequiredError"/>) are declared with
 /// <see cref="JsonDerivedTypeAttribute"/> on <see cref="Error"/> and need no
 /// registration; a consuming
 /// product registers its own subtypes here so their extra members reach the
