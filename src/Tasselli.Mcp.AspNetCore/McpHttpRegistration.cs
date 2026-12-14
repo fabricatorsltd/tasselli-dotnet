@@ -41,7 +41,8 @@ public static class McpHttpRegistration
     /// Maps the MCP endpoint. Unless trustCallerTraceContext is true, the
     /// trace context fields of params._meta (traceparent, tracestate, baggage)
     /// are removed before the MCP SDK reads them, so a caller cannot join,
-    /// sample or tag the server's traces.
+    /// sample or tag the server's traces through params._meta; HTTP headers
+    /// follow the request correlation trust policy.
     /// </summary>
     public static IEndpointConventionBuilder MapTasselliMcp(
         this IEndpointRouteBuilder endpoints,

@@ -59,9 +59,11 @@
 - Behavior change: `MapTasselliMcp` removes `traceparent`, `tracestate`,
   `baggage`, `Correlation-Context` and `Request-Id` from `params._meta` before
   the MCP SDK reads the request, so a caller no longer joins, samples or tags
-  the server's traces. The SDK span nests under `tasselli.mcp.transport`. The
-  new overload `MapTasselliMcp(route, policy, trustCallerTraceContext: true)`
-  keeps the caller's trace (#1).
+  the server's traces through `params._meta`; HTTP headers follow the request
+  correlation trust policy. The SDK span nests under `tasselli.mcp.transport`.
+  The new overload
+  `MapTasselliMcp(route, policy, trustCallerTraceContext: true)` keeps the
+  caller's trace (#1).
 - The OTLP log export keeps only the category, level, event id and trace ids
   of MCP SDK logs (categories `ModelContextProtocol*`): their body, formatted
   message, attributes and exception carry the client name, method and tool
