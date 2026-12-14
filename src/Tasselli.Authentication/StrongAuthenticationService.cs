@@ -42,6 +42,15 @@ public sealed partial class StrongAuthenticationService(
 
     private readonly ISessionEndChannel[] _sessionEnds = [];
 
+    private DeviceKeySupport? _deviceKeys;
+
+    // The device key registration of the request scope; null without
+    // AddTasselliDeviceKeys, where every device key operation is refused.
+    internal DeviceKeySupport? DeviceKeys
+    {
+        init => _deviceKeys = value;
+    }
+
     /// <summary>Uses the actor of a running AuthenticationActorScope.RunAsAsync before the host authority's.</summary>
     public StrongAuthenticationService(
         IStrongAuthenticationStore store,
@@ -197,6 +206,17 @@ public sealed partial class StrongAuthenticationService(
                     },
                 }
                 : [],
+            .. account.DeviceKeys.Select(key => new AuthenticationFactor(
+                key.Id,
+                key.Name,
+                StrongAuthenticationMethods.DeviceKey,
+                key.CreatedAt
+            )
+            {
+                LastUsedAt = key.LastUsedAt,
+                ClientId = key.ClientId,
+                Attestation = key.Attestation?.Verdict,
+            }),
         ];
     }
 
@@ -575,18 +595,11 @@ public sealed partial class StrongAuthenticationService(
             cancellationToken
         );
         RequireMethod(context.Policy, StrongAuthenticationMethods.Recovery);
-        if (context.Account.Totp is null && context.Account.Passkeys.IsEmpty)
+        if (!HoldsFactor(context.Account))
         {
             throw Error("Authentication.FactorRequired");
         }
-        ImmutableArray<string> codes =
-        [
-            .. Enumerable
-                .Range(0, _options.RecoveryCodeCount)
-                .Select(_ =>
-                    Convert.ToHexString(RandomNumberGenerator.GetBytes(16))
-                ),
-        ];
+        ImmutableArray<string> codes = NewRecoveryCodes();
         AuthenticationAccount changed = ChangedCredentials(
             context.Account,
             context.Policy
@@ -670,6 +683,24 @@ public sealed partial class StrongAuthenticationService(
                         Totp = totp with { Name = name },
                     };
             }
+            if (
+                current.DeviceKeys.FirstOrDefault(key => key.Id == factorId) is
+                { } deviceKey
+            )
+            {
+                return deviceKey.Name == name
+                    ? null
+                    : current with
+                    {
+                        DeviceKeys = current.DeviceKeys.Replace(
+                            deviceKey,
+                            deviceKey with
+                            {
+                                Name = name,
+                            }
+                        ),
+                    };
+            }
             PasskeyCredential key = current.Passkeys.FirstOrDefault(key =>
                 key.Id == factorId
             ) ?? throw Error("Authentication.FactorUnavailable");
@@ -703,7 +734,16 @@ public sealed partial class StrongAuthenticationService(
         [
             .. context.Account.Passkeys.Where(key => key.Id != factorId),
         ];
-        if (!totp && keys.Length == context.Account.Passkeys.Length)
+        ImmutableArray<DeviceKeyCredential> deviceKeys =
+        [
+            .. context.Account.DeviceKeys.Where(key => key.Id != factorId),
+        ];
+        bool passkey = keys.Length != context.Account.Passkeys.Length;
+        if (
+            !totp
+            && !passkey
+            && deviceKeys.Length == context.Account.DeviceKeys.Length
+        )
         {
             throw Error("Authentication.FactorUnavailable");
         }
@@ -713,6 +753,7 @@ public sealed partial class StrongAuthenticationService(
         ) with
         {
             Passkeys = keys,
+            DeviceKeys = deviceKeys,
             Totp = totp ? null : context.Account.Totp,
         };
         bool replacing = Replacing(context);
@@ -725,19 +766,22 @@ public sealed partial class StrongAuthenticationService(
                 && (
                     changed.Totp?.CreatedAt >= since
                     || changed.Passkeys.Any(key => key.CreatedAt >= since)
+                    || changed.DeviceKeys.Any(key => key.CreatedAt >= since)
                 )
             )
         )
         {
             throw Error("Authentication.FactorRequired");
         }
-        if (changed.Totp is null && changed.Passkeys.IsEmpty)
+        if (
+            context.Policy.RequireEnrolledFactor
+            && !await HoldsCountingFactorAsync(changed, cancellationToken)
+        )
         {
-            if (context.Policy.RequireEnrolledFactor)
-            {
-                throw Error("Authentication.FactorRequired");
-            }
-
+            throw Error("Authentication.FactorRequired");
+        }
+        if (!HoldsFactor(changed))
+        {
             changed = changed with { RecoveryHashes = [] };
         }
         (Guid? keep, bool bump) = replacing
@@ -757,9 +801,9 @@ public sealed partial class StrongAuthenticationService(
         await EmitAsync(
             SecurityEventKind.FactorRemoved,
             context.Account.Subject,
-            totp
-                ? StrongAuthenticationMethods.Totp
-                : StrongAuthenticationMethods.Passkey,
+            totp ? StrongAuthenticationMethods.Totp
+                : passkey ? StrongAuthenticationMethods.Passkey
+                : StrongAuthenticationMethods.DeviceKey,
             null,
             cancellationToken,
             replacing
@@ -1242,7 +1286,8 @@ public sealed partial class StrongAuthenticationService(
         AuthenticationSubject subject,
         AssuranceRequirement? minimum,
         AuthenticationAssurance sessionAssurance,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        string? actionChallengeId = null
     ) =>
         RedeemCoreAsync(
             token,
@@ -1251,7 +1296,8 @@ public sealed partial class StrongAuthenticationService(
             minimum,
             sessionAssurance,
             true,
-            cancellationToken
+            cancellationToken,
+            actionChallengeId
         );
 
     private static Activity? StartStepUp(string phase)
@@ -1406,7 +1452,8 @@ public sealed partial class StrongAuthenticationService(
         AssuranceRequirement? minimum,
         AuthenticationAssurance floor,
         bool currentActor,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        string? actionChallengeId = null
     )
     {
         CheckVerificationPurpose(purpose);
@@ -1428,8 +1475,7 @@ public sealed partial class StrongAuthenticationService(
         // bring is Primary.
         minimum =
             _actorScope?.Floor is { } raised
-            && account.Totp is null
-            && account.Passkeys.IsEmpty
+            && !HoldsFactorFor(account, actor.ClientId)
                 ? AssuranceFold
                     .Fold([
                         (minimum, true),
@@ -1469,6 +1515,19 @@ public sealed partial class StrongAuthenticationService(
             throw Error("Authentication.InvalidProof");
         }
 
+        // A proof signed for an action belongs to that action's verification
+        // alone, and the verification takes a device key proof only when it
+        // is bound to its challenge: refused here, still unspent.
+        if (
+            completion.ActionChallengeId is { } bound
+                ? bound != actionChallengeId
+                : actionChallengeId is not null
+                    && completion.Method
+                        == StrongAuthenticationMethods.DeviceKey
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
         RequireMethod(policy, completion.Method);
         // A step-up header proof that passed every other check but is below
         // the level or the session's own assurance is spent and answered as
@@ -1561,7 +1620,7 @@ public sealed partial class StrongAuthenticationService(
                 // A step-up is refused inside an impersonation, and the
                 // account is the target's.
                 ? actor.Impersonator is null
-                    ? TooOld(account, policy)
+                    ? TooOld(account, policy, actor.ClientId)
                     : "Authentication.ReauthenticationRequired"
                 : actor.SecurityVersion != account.SecurityVersion
                 || !Meets(actor.Assurance, policy, requirement)
@@ -1759,7 +1818,8 @@ public sealed partial class StrongAuthenticationService(
         bool consumeChallenge = true,
         DateTimeOffset? authenticatedAt = null,
         bool recentProviderSession = false,
-        RememberedFactorGrant? remembered = null
+        RememberedFactorGrant? remembered = null,
+        string? actionChallengeId = null
     )
     {
         AuthenticationAccount read = account;
@@ -1789,6 +1849,7 @@ public sealed partial class StrongAuthenticationService(
                 RememberedFactorZoneId = remembered?.ZoneId,
                 RememberedFactorZoneFingerprint = remembered?.ZoneFingerprint,
                 RememberedFactorExpiresAt = remembered?.ExpiresAt,
+                ActionChallengeId = actionChallengeId,
             };
             ImmutableArray<AuthenticationCompletion> current =
             [
@@ -1842,7 +1903,8 @@ public sealed partial class StrongAuthenticationService(
         string eventCode,
         Func<AuthenticationAccount, AuthenticationAccount> rebuild,
         CancellationToken token,
-        Guid? keepSession = null
+        Guid? keepSession = null,
+        Func<ImmutableArray<string>>? followedBy = null
     )
     {
         AuthenticationAccount changed = rebuild(read);
@@ -1859,7 +1921,8 @@ public sealed partial class StrongAuthenticationService(
                     challenge,
                     eventCode,
                     token,
-                    keepSession
+                    keepSession,
+                    followedBy?.Invoke() ?? []
                 )
             )
             {
@@ -1961,9 +2024,7 @@ public sealed partial class StrongAuthenticationService(
         );
         AuthenticationAccount account = await AccountAsync(subject, token);
         bool bootstrap =
-            account.Totp is null
-            && account.Passkeys.IsEmpty
-            && policy.AllowBootstrapEnrollment;
+            !HoldsFactor(account) && policy.AllowBootstrapEnrollment;
         AuthenticationAssurance required =
             bootstrap ? AuthenticationAssurance.Primary
             : policy.RequiredAssurance
@@ -2007,7 +2068,8 @@ public sealed partial class StrongAuthenticationService(
                         subject,
                         AuthenticationOperation.StepUp,
                         token
-                    )
+                    ),
+                    actor.ClientId
                 )
             );
         }
@@ -2326,7 +2388,8 @@ public sealed partial class StrongAuthenticationService(
         AuthenticationChallenge? challenge,
         string eventCode,
         CancellationToken token,
-        Guid? keepSession = null
+        Guid? keepSession = null,
+        ImmutableArray<string> followedBy = default
     )
     {
         bool committed = await store.TryCommitAsync(
@@ -2340,6 +2403,7 @@ public sealed partial class StrongAuthenticationService(
             )
             {
                 KeepSessionId = keepSession,
+                FollowedBy = followedBy.IsDefault ? [] : followedBy,
             },
             token
         );
@@ -2395,6 +2459,7 @@ public sealed partial class StrongAuthenticationService(
                     or StrongAuthenticationMethods.Totp
                     or StrongAuthenticationMethods.Recovery
                     or StrongAuthenticationMethods.Primary
+                    or StrongAuthenticationMethods.DeviceKey
                 )
             || (_options.Methods & policy.Methods & method) != method
         )
@@ -2467,6 +2532,7 @@ public sealed partial class StrongAuthenticationService(
             is StrongAuthenticationMethods.Passkey
                 or StrongAuthenticationMethods.Totp
                 or StrongAuthenticationMethods.Primary
+                or StrongAuthenticationMethods.DeviceKey
         && (_options.Methods & policy.Methods & elevation.Method)
             == elevation.Method
         && elevation.Assurance
@@ -2512,7 +2578,8 @@ public sealed partial class StrongAuthenticationService(
     // reauthentication) or a new login does: ReauthenticationRequired.
     private string TooOld(
         AuthenticationAccount account,
-        AuthenticationPolicy stepUp
+        AuthenticationPolicy stepUp,
+        string? clientId
     )
     {
         StrongAuthenticationMethods held =
@@ -2521,6 +2588,12 @@ public sealed partial class StrongAuthenticationService(
                 account.Passkeys.IsEmpty
                     ? default
                     : StrongAuthenticationMethods.Passkey
+            )
+            | (
+                clientId is not null
+                && account.DeviceKeys.Any(key => key.ClientId == clientId)
+                    ? StrongAuthenticationMethods.DeviceKey
+                    : default
             );
         return
             stepUp.AllowStepUpFromExistingSession

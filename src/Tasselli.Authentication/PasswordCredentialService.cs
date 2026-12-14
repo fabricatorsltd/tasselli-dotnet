@@ -1027,6 +1027,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
                 subject,
                 false,
                 actor.Assurance,
+                actor.ClientId,
                 cancellationToken
             ) ?? throw AuthenticationPolicyEvaluator.Denied();
         if (

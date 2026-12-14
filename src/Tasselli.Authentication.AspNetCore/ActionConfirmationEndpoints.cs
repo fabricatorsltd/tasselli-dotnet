@@ -199,7 +199,8 @@ public static partial class IdentityEndpoints
                 feature,
                 requirement,
                 allowElevation,
-                clock.GetUtcNow()
+                clock.GetUtcNow(),
+                challenge.ChallengeId
             );
         }
         catch (StrongAuthenticationException)
@@ -233,7 +234,8 @@ public static partial class IdentityEndpoints
         SessionHttpIdentityFeature feature,
         AssuranceRequirement? required,
         bool allowElevation,
-        DateTimeOffset now
+        DateTimeOffset now,
+        string actionChallengeId
     )
     {
         SessionAuthentication login = feature.Identity.Session.Authentication;
@@ -279,7 +281,8 @@ public static partial class IdentityEndpoints
                         login.Subject,
                         requirement,
                         login.Assurance,
-                        cancellationToken
+                        cancellationToken,
+                        actionChallengeId
                     )
                 );
             }
@@ -351,6 +354,7 @@ public static partial class IdentityEndpoints
             StrongAuthenticationMethods.Primary => "primary",
             StrongAuthenticationMethods.Totp => "totp",
             StrongAuthenticationMethods.Passkey => "passkey",
+            StrongAuthenticationMethods.DeviceKey => "deviceKey",
             StrongAuthenticationMethods.Recovery => "recovery",
             _ => null,
         };

@@ -261,8 +261,14 @@ public static class TasselliAssurance
             Impersonator = session.Actor,
             ImpersonationAllowed = ImpersonationAllowed(http),
             SessionId = session.Id,
+            ClientId = NativeClientId(feature.Client),
         };
     }
+
+    // The client a device key counts for: a native session's, never a
+    // browser's.
+    internal static string? NativeClientId(SessionClient client) =>
+        client.Profile == SessionProfile.Native ? client.ClientId : null;
 
     internal static bool ImpersonationAllowed(HttpContext? http) =>
         http?.GetEndpoint()?.Metadata.GetMetadata<AllowImpersonationMetadata>()
@@ -296,7 +302,10 @@ public static class TasselliAssurance
             services.GetServices<ISecurityEventObserver>(),
             services.GetService<IAccountDisplayNameSource>(),
             passkeys
-        );
+        )
+        {
+            DeviceKeys = DeviceKeySupport.From(services),
+        };
 
     internal static (AssuranceRequirement?, bool) Fold(
         IReadOnlyList<TasselliAssuranceMetadata> metadata

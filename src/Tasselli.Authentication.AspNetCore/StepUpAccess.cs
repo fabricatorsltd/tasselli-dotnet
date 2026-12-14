@@ -340,6 +340,7 @@ internal static partial class StepUpAccess
             && !await HasFactorAsync(
                 http.RequestServices,
                 session.Authentication.Subject,
+                TasselliAssurance.NativeClientId(feature.Client),
                 cancellationToken
             )
         )
@@ -351,8 +352,14 @@ internal static partial class StepUpAccess
                 evaluated,
                 false
             );
-            throw new StrongAuthenticationException(
-                "Authentication.MfaSetupRequired"
+            throw StrongAuthenticationException.MfaSetupRequired(
+                await http
+                    .RequestServices.GetRequiredService<AuthenticationPolicyEvaluator>()
+                    .FactorElsewhereAsync(
+                        session.Authentication.Subject,
+                        TasselliAssurance.NativeClientId(feature.Client),
+                        cancellationToken
+                    )
             );
         }
         await StepAsync(http, session, evaluated, false);
@@ -936,18 +943,34 @@ internal static partial class StepUpAccess
     private static async Task<bool> HasFactorAsync(
         IServiceProvider services,
         AuthenticationSubject subject,
+        string? clientId,
         CancellationToken cancellationToken
     )
     {
         IStrongAuthenticationStore store =
             services.GetRequiredService<IStrongAuthenticationStore>();
+        AuthenticationAccount account = await store.ReadAsync(
+            subject,
+            cancellationToken
+        ) ?? AuthenticationRules.Empty(subject);
+        // A device key of the session's client is a factor to give when the
+        // step-up methods offer it.
         return await services
-            .GetRequiredService<LoginAccess>()
-            .HasFactorAsync(
-                await store.ReadAsync(subject, cancellationToken)
-                    ?? AuthenticationRules.Empty(subject),
-                cancellationToken
-            );
+                .GetRequiredService<LoginAccess>()
+                .HasFactorAsync(account, cancellationToken)
+            || clientId is not null
+                && account.DeviceKeys.Any(key => key.ClientId == clientId)
+                && (
+                    services
+                        .GetRequiredService<IOptions<TasselliIdentityOptions>>()
+                        .Value.StepUpMethods
+                    & services
+                        .GetRequiredService<
+                            IOptions<StrongAuthenticationOptions>
+                        >()
+                        .Value.Methods
+                    & StrongAuthenticationMethods.DeviceKey
+                ) != 0;
     }
 
     // A session a remembered factor admitted counts as Primary on a request

@@ -150,19 +150,25 @@ public static partial class IdentityEndpoints
             .GetRequiredService<IOptions<TasselliIdentityOptions>>()
             .Value.Impersonation;
         // The staff member's own MFA policy must be met to start.
-        AuthenticationRequirements requirements = await services
-            .GetRequiredService<AuthenticationPolicyEvaluator>()
-            .RequirementsAsync(
+        AuthenticationPolicyEvaluator evaluator =
+            services.GetRequiredService<AuthenticationPolicyEvaluator>();
+        string? clientId = TasselliAssurance.NativeClientId(feature.Client);
+        AuthenticationRequirements requirements =
+            await evaluator.RequirementsAsync(
                 staff,
                 false,
                 session.Authentication.Assurance,
+                clientId,
                 cancellationToken
-            )
-            ?? throw AuthenticationPolicyEvaluator.Denied();
+            ) ?? throw AuthenticationPolicyEvaluator.Denied();
         if (requirements.SetupRequired)
         {
-            throw new StrongAuthenticationException(
-                "Authentication.MfaSetupRequired"
+            throw StrongAuthenticationException.MfaSetupRequired(
+                await evaluator.FactorElsewhereAsync(
+                    staff,
+                    clientId,
+                    cancellationToken
+                )
             );
         }
         ISessionPrincipalSource principals =

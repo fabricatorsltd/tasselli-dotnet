@@ -1010,6 +1010,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                             is StrongAuthenticationMethods.Passkey
                                 or StrongAuthenticationMethods.Totp
                                 or StrongAuthenticationMethods.Primary
+                                or StrongAuthenticationMethods.DeviceKey
+                        // A device key proof signed for an action belongs to
+                        // that action's verification, not to an elevation.
+                        && value.ActionChallengeId == null
                         && (request.Policy.Methods & value.Method)
                             == value.Method
                         && value.Assurance

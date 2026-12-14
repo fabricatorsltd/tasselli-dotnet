@@ -97,6 +97,76 @@ public static class DeviceKeyRegistration
             )
             .ValidateOnStart();
         services.TryAddSingleton<DeviceKeyRegistered>();
+        services.TryAddScoped<
+            IDeviceKeyAttestationRunner,
+            DeviceKeyAttestationRunner
+        >();
+        // The service a host resolves carries the registration, as the one
+        // the routes build does.
+        services.Replace(
+            ServiceDescriptor.Scoped(
+                provider => new StrongAuthenticationService(
+                    provider.GetRequiredService<IStrongAuthenticationStore>(),
+                    provider.GetRequiredService<IStrongAuthenticationAuthority>(),
+                    provider.GetRequiredService<
+                        IOptions<StrongAuthenticationOptions>
+                    >(),
+                    provider.GetRequiredService<TimeProvider>(),
+                    provider.GetRequiredService<AuthenticationActorScope>(),
+                    provider.GetServices<ISecurityEventObserver>(),
+                    provider.GetService<IAccountDisplayNameSource>(),
+                    provider.GetServices<ISessionEndChannel>(),
+                    provider.GetService<IPasskeyVerifier>()
+                )
+                {
+                    DeviceKeys = DeviceKeySupport.From(provider),
+                }
+            )
+        );
         return services;
+    }
+}
+
+// Hands the host's verifier the native client the enrollment came from.
+internal sealed class DeviceKeyAttestationRunner(
+    IOptions<SessionHttpOptions> http,
+    IDeviceKeyAttestationVerifier? verifier = null
+) : IDeviceKeyAttestationRunner
+{
+    public async ValueTask<DeviceKeyVerdict> VerifyAsync(
+        AuthenticationSubject subject,
+        string clientId,
+        ReadOnlyMemory<byte> publicKey,
+        ReadOnlyMemory<byte> message,
+        string format,
+        ReadOnlyMemory<byte> evidence,
+        CancellationToken cancellationToken
+    )
+    {
+        NativeSessionClient native = http.Value.NativeClients.FirstOrDefault(
+            client => client.Id == clientId
+        )
+            ?? throw new InvalidOperationException(
+                "The device key client is not a native client."
+            );
+        DeviceKeyAttestationOutcome outcome = await (
+            verifier
+            ?? throw new InvalidOperationException(
+                "Device key attestation needs an IDeviceKeyAttestationVerifier."
+            )
+        ).VerifyAsync(
+            new(
+                subject,
+                clientId,
+                native.Platform,
+                native.ApplicationId,
+                publicKey,
+                message,
+                format,
+                evidence
+            ),
+            cancellationToken
+        );
+        return new(outcome.Accepted, outcome.Verdict);
     }
 }

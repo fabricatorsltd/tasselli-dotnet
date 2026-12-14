@@ -1086,6 +1086,59 @@ public sealed class InteractiveSessionStoreTests
     }
 
     [Fact]
+    public async Task OnlyAnUnboundDeviceKeyProofOpensAnElevation()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant grant = await f.LoginAsync();
+        DateTimeOffset now = f.Base.Clock.GetUtcNow();
+        SessionElevationRequest request = new(
+            grant.Session,
+            f.Client(grant),
+            await StepUpProofAsync(
+                f,
+                grant,
+                now,
+                now.AddMinutes(1),
+                StrongAuthenticationMethods.DeviceKey,
+                "action-challenge"
+            ),
+            f.Principals.Policy with
+            {
+                Methods =
+                    f.Principals.Policy.Methods
+                    | StrongAuthenticationMethods.DeviceKey,
+                ElevationLifetime = TimeSpan.FromMinutes(5),
+            },
+            now
+        );
+
+        // A proof signed for an action belongs to its verification.
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await CodeAsync(() =>
+                f.Base.Store.ElevateSessionAsync(request, default)
+            )
+        );
+        SessionElevation elevation = (
+            await f.Base.Store.ElevateSessionAsync(
+                request with
+                {
+                    ProofHash = await StepUpProofAsync(
+                        f,
+                        grant,
+                        now,
+                        now.AddMinutes(1),
+                        StrongAuthenticationMethods.DeviceKey
+                    ),
+                },
+                default
+            )
+        ).Elevation!;
+        Assert.Equal(StrongAuthenticationMethods.DeviceKey, elevation.Method);
+    }
+
+    [Fact]
     public async Task AnElevationEndingWithItsSessionStillDecodes()
     {
         await using var f = new SessionFixture();
@@ -1374,12 +1427,15 @@ public sealed class InteractiveSessionStoreTests
             default
         );
 
-    // A Primary step-up proof on the account, bound to the grant's client.
+    // A step-up proof on the account, bound to the grant's client.
     private static async Task<string> StepUpProofAsync(
         SessionFixture f,
         SessionGrant grant,
         DateTimeOffset authenticatedAt,
-        DateTimeOffset expiresAt
+        DateTimeOffset expiresAt,
+        StrongAuthenticationMethods method =
+            StrongAuthenticationMethods.Primary,
+        string? actionChallengeId = null
     )
     {
         AuthenticationAccount account = (
@@ -1394,7 +1450,7 @@ public sealed class InteractiveSessionStoreTests
                         Completions = account.Completions.Add(
                             new(
                                 proof,
-                                StrongAuthenticationMethods.Primary,
+                                method,
                                 "test-product",
                                 grant.Binding,
                                 AuthenticationPurpose.StepUp,
@@ -1404,6 +1460,9 @@ public sealed class InteractiveSessionStoreTests
                                 account.SecurityVersion,
                                 account.SessionVersion
                             )
+                            {
+                                ActionChallengeId = actionChallengeId,
+                            }
                         ),
                     },
                     account.Version,

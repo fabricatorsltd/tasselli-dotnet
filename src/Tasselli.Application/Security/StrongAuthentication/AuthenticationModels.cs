@@ -309,6 +309,9 @@ public sealed record AuthenticationCommit(
 
     /// <summary>Since 0.29.0: set only for a store with SupportsRevokeOthers. The commit revokes every other session of the subject in its transaction and keeps this one.</summary>
     public Guid? KeepSessionId { get; init; }
+
+    /// <summary>Since 0.36.0: further event codes the commit also records, one audit row each in the same transaction after EventCode's, in this order.</summary>
+    public ImmutableArray<string> FollowedBy { get; init; } = [];
 }
 
 public sealed record AuthenticationOptions(

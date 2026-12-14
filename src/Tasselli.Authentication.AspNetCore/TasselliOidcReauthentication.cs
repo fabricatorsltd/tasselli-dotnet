@@ -760,6 +760,7 @@ internal static partial class TasselliOidcReauthentication
                 login.Subject,
                 false,
                 login.Assurance,
+                TasselliAssurance.NativeClientId(feature.Client),
                 ct
             ) ?? throw AuthenticationPolicyEvaluator.Denied();
         if (

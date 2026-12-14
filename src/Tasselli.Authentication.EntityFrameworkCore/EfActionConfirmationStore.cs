@@ -457,9 +457,7 @@ public sealed class EfActionConfirmationStore<TContext>
         string method = verification.Method ?? "";
         if (
             method.Length > 32
-            || !method.All(c =>
-                c is >= 'a' and <= 'z' or >= '0' and <= '9' or '.' or '-'
-            )
+            || !method.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-')
         )
         {
             throw new ArgumentException(

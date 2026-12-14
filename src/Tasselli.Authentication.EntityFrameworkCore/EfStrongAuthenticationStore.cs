@@ -464,6 +464,20 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
                 ),
                 cancellationToken: cancellationToken
             );
+            foreach (string followed in commit.FollowedBy)
+            {
+                await AddAuditAsync(
+                    context,
+                    Audit(
+                        changed.Subject.Authority,
+                        key,
+                        AuthenticationRules.Text(followed, 100),
+                        commit.Now,
+                        commit.ActorKey
+                    ),
+                    cancellationToken: cancellationToken
+                );
+            }
             await context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             await NotifyAccessAsync(context, cancellationToken);

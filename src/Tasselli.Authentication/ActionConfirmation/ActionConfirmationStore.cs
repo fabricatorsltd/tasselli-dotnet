@@ -337,7 +337,7 @@ public sealed record ActionVerification(
     long SecurityVersion
 )
 {
-    /// <summary>The step-up method used (for example "passkey", "totp", "primary"), at most 32 characters of [a-z0-9.-]; null when the session's own authentication met it.</summary>
+    /// <summary>The step-up method used (for example "passkey", "totp", "deviceKey", "primary"), at most 32 characters of [A-Za-z0-9.-]; null when the session's own authentication met it.</summary>
     public string? Method { get; init; }
 }
 

@@ -813,23 +813,44 @@ internal sealed partial class ActionConfirmationFilter(
         ImmutableArray<string> methods = [];
         if (run.Requirement is { } requirement)
         {
-            AuthenticationFactorState factors = await services
-                .GetRequiredService<AuthenticationPolicyEvaluator>()
-                .FactorsAsync(login.Subject, cancellationToken);
-            methods = Methods(requirement.Level, run.Host!.Methods, factors);
+            AuthenticationPolicyEvaluator evaluator =
+                services.GetRequiredService<AuthenticationPolicyEvaluator>();
+            // A device key counts on the client that owns it.
+            string? clientId = TasselliAssurance.NativeClientId(
+                run.Feature.Client
+            );
+            AuthenticationFactorState factors = await evaluator.FactorsAsync(
+                login.Subject,
+                cancellationToken,
+                clientId: clientId
+            );
+            methods = Methods(
+                requirement.Level,
+                run.Host!.Methods,
+                factors,
+                clientId
+            );
             // A level above Primary needs an enrolled factor; none is
             // answered before any row is written.
             if (
                 requirement.Level != AuthenticationAssurance.Primary
-                && !methods.Any(method => method is "passkey" or "totp")
+                && !methods.Any(method =>
+                    method is "passkey" or "totp" or "deviceKey"
+                )
             )
             {
                 return Deny(
                     run.Options,
-                    Error.Forbidden(
-                        "Authentication.MfaSetupRequired",
-                        "A second factor must be set up."
-                    ),
+                    await evaluator.FactorElsewhereAsync(
+                        login.Subject,
+                        clientId,
+                        cancellationToken
+                    )
+                        ? new MfaSetupRequiredError(true)
+                        : Error.Forbidden(
+                            "Authentication.MfaSetupRequired",
+                            "A second factor must be set up."
+                        ),
                     StatusCodes.Status403Forbidden
                 );
             }
@@ -1107,7 +1128,8 @@ internal sealed partial class ActionConfirmationFilter(
     private static ImmutableArray<string> Methods(
         AuthenticationAssurance level,
         StrongAuthenticationMethods allowed,
-        AuthenticationFactorState factors
+        AuthenticationFactorState factors,
+        string? clientId
     )
     {
         ImmutableArray<string>.Builder methods =
@@ -1118,6 +1140,15 @@ internal sealed partial class ActionConfirmationFilter(
         )
         {
             methods.Add("passkey");
+        }
+        // Never at PhishingResistant, and only on the client that owns a key.
+        if (
+            allowed.HasFlag(StrongAuthenticationMethods.DeviceKey)
+            && factors.HasDeviceKeyFor(clientId)
+            && level != AuthenticationAssurance.PhishingResistant
+        )
+        {
+            methods.Add("deviceKey");
         }
         if (
             allowed.HasFlag(StrongAuthenticationMethods.Totp)
