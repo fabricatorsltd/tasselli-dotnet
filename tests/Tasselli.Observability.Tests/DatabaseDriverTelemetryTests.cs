@@ -186,51 +186,42 @@ public sealed class DatabaseDriverTelemetryTests
                 Assert.All(keys, key => Assert.Contains(key, allowed));
             }
         }
-        Console.WriteLine(
-            "EFMETRICS "
-                + string.Join(
-                    "; ",
-                    probe
-                        .Metrics.Where(x =>
-                            x.Meter == "Microsoft.EntityFrameworkCore"
-                        )
-                        .Select(x =>
-                            x.Name
-                            + " tags=["
-                            + string.Join(
-                                ",",
-                                x.Points.SelectMany(p => p.TagKeys)
-                                    .Distinct()
-                                    .Order(StringComparer.Ordinal)
-                            )
-                            + "] buckets="
-                            + string.Join(
-                                "|",
-                                x.Points.Select(p =>
-                                    p.Bounds is null
-                                        ? "-"
-                                        : string.Join(",", p.Bounds)
-                                )
-                            )
-                        )
-                )
+        // The EF Core meter has no tags.
+        Assert.All(
+            probe.Metrics.Where(x =>
+                x.Meter == "Microsoft.EntityFrameworkCore"
+            ),
+            metric =>
+                Assert.All(metric.Points, point => Assert.Empty(point.TagKeys))
         );
-        Console.WriteLine(
-            "DRIVERMETRICS "
-                + string.Join(
-                    "; ",
-                    driver.Select(x =>
-                        x.Name
-                        + " tags=["
-                        + string.Join(
-                            ",",
-                            x.Points.SelectMany(p => p.TagKeys)
-                                .Distinct()
-                                .Order(StringComparer.Ordinal)
-                        )
-                        + "]"
-                    )
-                )
+        // The view sets no buckets, so a driver histogram keeps the
+        // instrument's advice instead of the SDK millisecond defaults.
+        double[] sdkDefaults =
+        [
+            0,
+            5,
+            10,
+            25,
+            50,
+            75,
+            100,
+            250,
+            500,
+            750,
+            1000,
+            2500,
+            5000,
+            7500,
+            10000,
+        ];
+        MetricSnapshot duration = Assert.Single(driver, x =>
+            x.Name == "db.client.operation.duration"
+        );
+        Assert.All(duration.Points, point =>
+            Assert.NotEqual(
+                sdkDefaults,
+                point.Bounds!.Where(x => !double.IsInfinity(x))
+            )
         );
     }
 
@@ -282,9 +273,8 @@ public sealed class DatabaseDriverTelemetryTests
         Assert.DoesNotContain(probe.Spans.SelectMany(x => x.Strings()), x =>
             x.Contains(ProbeDatabase.Secret, StringComparison.Ordinal)
         );
-        Console.WriteLine(
-            "DRIVEREVENTS "
-                + string.Join(",", driver.SelectMany(x => x.Events).Distinct())
+        Assert.All(driver.SelectMany(x => x.Events), name =>
+            Assert.Equal("received-first-response", name)
         );
     }
 }
