@@ -1,0 +1,142 @@
+# Prometheus alert rules for Tasselli hosts. Metric names assume the
+# translation described in the observability guide: dots become underscores,
+# the unit is appended (s -> _seconds, ms -> _milliseconds, By -> _bytes),
+# curly-brace units are dropped and counters end in _total. Runtime rules need
+# ObservabilityOptions.IncludeRuntimeMetrics; the latency and error rules need
+# UseTasselliRequestDiagnosticsWithPolicy. Thresholds are starting points.
+groups:
+  - name: tasselli-requests
+    rules:
+      - alert: TasselliResponseStartSlow
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, service_name) (
+              rate(tasselli_http_response_start_duration_milliseconds_bucket[5m])
+            )) > 1000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service_name }}: p95 time to response start above 1 s"
+      - alert: TasselliServerErrors
+        expr: |
+          sum by (service_name) (
+            rate(tasselli_http_response_start_duration_milliseconds_count{http_response_status_code=~"5.."}[5m]))
+          /
+          sum by (service_name) (
+            rate(tasselli_http_response_start_duration_milliseconds_count[5m])) > 0.02
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service_name }}: more than 2% of responses are 5xx"
+
+  - name: tasselli-saturation
+    rules:
+      - alert: TasselliCpuHigh
+        expr: |
+          sum by (service_name) (rate(dotnet_process_cpu_time_seconds_total[5m]))
+          / max by (service_name) (dotnet_process_cpu_count) > 0.85
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service_name }}: process CPU above 85% of its cores"
+      - alert: TasselliThreadPoolQueue
+        expr: max by (service_name) (dotnet_thread_pool_queue_length) > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service_name }}: thread pool queue above 100 items"
+      - alert: TasselliGcPauses
+        expr: sum by (service_name) (rate(dotnet_gc_pause_time_seconds_total[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service_name }}: more than 10% of time paused by the GC"
+      - alert: TasselliExceptionStorm
+        expr: sum by (service_name) (rate(dotnet_exceptions_total[5m])) > 50
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service_name }}: more than 50 exceptions per second"
+      - alert: TasselliLockContention
+        expr: sum by (service_name) (rate(dotnet_monitor_lock_contentions_total[5m])) > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service_name }}: more than 100 lock contentions per second"
+
+  - name: tasselli-audit
+    rules:
+      - alert: TasselliAuditSealLag
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, service_name) (
+              rate(tasselli_audit_seal_lag_seconds_bucket[15m])
+            )) > 300
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service_name }}: p95 audit seal lag above 5 minutes"
+      - alert: TasselliAuditVerificationFailed
+        expr: sum by (service_name) (increase(tasselli_audit_verification_failures_total[1h])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service_name }}: audit chain verification reported an issue"
+      - alert: TasselliAuditContentMismatch
+        expr: sum by (service_name) (increase(tasselli_audit_content_mismatches_total[1h])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service_name }}: a sealed audit entry does not match its content"
+
+  - name: tasselli-notifications
+    rules:
+      - alert: TasselliNotificationFailures
+        expr: |
+          sum by (service_name) (
+            increase({__name__=~"tasselli_notifications_(realtime_failed|mail_failed|mail_errors|security_failed|digest_failed|digest_errors)_total"}[15m])) > 5
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service_name }}: notification deliveries are failing"
+
+  - name: tasselli-mcp
+    rules:
+      - alert: TasselliMcpRefusalsHigh
+        expr: |
+          sum by (service_name, tasselli_mcp_operation, tasselli_mcp_refusal_reason) (
+            rate(tasselli_mcp_refusals_total[10m])) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service_name }}: MCP {{ $labels.tasselli_mcp_operation }} refused with {{ $labels.tasselli_mcp_refusal_reason }} more than once a second"
+      - alert: TasselliMcpCallsSlow
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, service_name) (
+              rate(tasselli_mcp_tool_call_duration_seconds_bucket[10m])
+            )) > 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service_name }}: p95 MCP tool call above 10 s"
+      - alert: TasselliMcpCallsFailing
+        expr: |
+          sum by (service_name) (rate(tasselli_mcp_tool_calls_total{tasselli_mcp_call_outcome="failed"}[10m]))
+          / sum by (service_name) (rate(tasselli_mcp_tool_calls_total[10m])) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service_name }}: more than 5% of MCP tool calls fail"

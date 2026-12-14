@@ -1,0 +1,52 @@
+# OpenTelemetry Collector (contrib distribution): receives OTLP from Tasselli
+# hosts, sends metrics to Prometheus, traces to Tempo and logs to Loki.
+# Metric names reach Prometheus as tasselli_audit_seal_lag_seconds_bucket and
+# so on: the Prometheus exporter below adds unit and _total suffixes and turns
+# dots into underscores. The Grafana dashboard and the alert rules in this
+# folder assume exactly that translation.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+  batch: {}
+
+exporters:
+  # Prometheus scrapes this endpoint (see prometheus.yml below).
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    add_metric_suffixes: true
+    # Copies service.name, service.version and the other resource attributes
+    # onto every series, as service_name and service_version. The dashboard
+    # filters on service_name.
+    resource_to_telemetry_conversion:
+      enabled: true
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true # local network only; use TLS anywhere else
+  # Loki 3 accepts OTLP logs natively; the exporter appends /v1/logs.
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/tempo]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/loki]

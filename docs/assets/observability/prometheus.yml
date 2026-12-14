@@ -1,0 +1,14 @@
+# Scrape the collector's Prometheus exporter and load the Tasselli alert rules.
+# Not needed when Prometheus 3 receives OTLP metrics directly.
+global:
+  scrape_interval: 15s
+
+rule_files:
+  - tasselli-alerts.yaml
+
+scrape_configs:
+  - job_name: otel-collector
+    # Keep the labels the exporter sets, such as service_name.
+    honor_labels: true
+    static_configs:
+      - targets: ["otel-collector:8889"]
