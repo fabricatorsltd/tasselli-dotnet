@@ -305,7 +305,7 @@ Every option here is off by default, so a host that sets none sees no change.
 | `IncludeDatabaseTraces` | the `Tasselli.Database` spans of the EF Core interceptor |
 | `IncludeDatabaseMetrics` | the `Microsoft.EntityFrameworkCore` meter |
 | `DatabaseProviders` | driver spans and metrics: `Npgsql`, `SqlClient` or both (flags) |
-| `AdditionalDatabaseSources`, `AdditionalDatabaseMeters` | the activity sources and meters of another driver, filtered like the known ones. Names must be non-blank, at most 200 characters and exact: a name with `*` or `?` stops startup. |
+| `AdditionalDatabaseSources`, `AdditionalDatabaseMeters` | the activity sources and meters of another driver, filtered like the known ones. Names must be non-blank, at most 200 characters and whole names, matched ignoring case as OpenTelemetry does: a name with `*` or `?` stops startup. |
 
 ### Command spans
 

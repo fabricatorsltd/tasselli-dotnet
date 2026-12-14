@@ -335,7 +335,7 @@ non ne imposta nessuna non vede cambiamenti.
 | `IncludeDatabaseTraces` | gli span `Tasselli.Database` dell'interceptor EF Core |
 | `IncludeDatabaseMetrics` | il meter `Microsoft.EntityFrameworkCore` |
 | `DatabaseProviders` | span e metriche del driver: `Npgsql`, `SqlClient` o entrambi (flag) |
-| `AdditionalDatabaseSources`, `AdditionalDatabaseMeters` | le sorgenti di activity e i meter di un altro driver, filtrati come quelli noti. I nomi non devono essere vuoti, hanno al massimo 200 caratteri e sono esatti: un nome con `*` o `?` ferma l'avvio. |
+| `AdditionalDatabaseSources`, `AdditionalDatabaseMeters` | le sorgenti di activity e i meter di un altro driver, filtrati come quelli noti. I nomi non devono essere vuoti, hanno al massimo 200 caratteri e sono nomi interi, confrontati senza distinguere maiuscole e minuscole come fa OpenTelemetry: un nome con `*` o `?` ferma l'avvio. |
 
 ### Span dei comandi
 

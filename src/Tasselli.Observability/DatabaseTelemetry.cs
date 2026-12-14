@@ -115,7 +115,10 @@ internal static class DatabaseTelemetry
         {
             metrics.AddMeter("Microsoft.EntityFrameworkCore");
         }
-        var driverMeters = new HashSet<string>(StringComparer.Ordinal);
+        // OpenTelemetry matches source and meter names ignoring case.
+        var driverMeters = new HashSet<string>(
+            StringComparer.OrdinalIgnoreCase
+        );
         if (options.DatabaseProviders.HasFlag(DatabaseProviderTelemetry.Npgsql))
         {
             metrics.AddMeter(NpgsqlName);
@@ -146,8 +149,8 @@ internal static class DatabaseTelemetry
         }
     }
 
-    // No wildcards: the span filter and the metric views match names
-    // exactly, so a pattern would subscribe names they do not cover.
+    // No wildcards: the span filter and the metric views match whole names,
+    // so a pattern would subscribe names they do not cover.
     private static bool AreValid(IList<string> names) =>
         names.All(name =>
             !string.IsNullOrWhiteSpace(name)
@@ -162,7 +165,7 @@ internal static class DatabaseTelemetry
     {
         private readonly HashSet<string> sources = new(
             driverSources,
-            StringComparer.Ordinal
+            StringComparer.OrdinalIgnoreCase
         );
 
         public override void OnEnd(Activity data)

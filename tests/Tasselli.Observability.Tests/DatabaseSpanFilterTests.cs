@@ -214,6 +214,54 @@ public sealed class DatabaseSpanFilterTests
         Assert.Equal([0.5, 1, 2], bounds.Where(x => !double.IsInfinity(x)));
     }
 
+    // OpenTelemetry subscribes a source or meter whatever the case of its
+    // name, so the filter and the views must match the same way. The span
+    // has no db.* tag, so only its source makes it a database span.
+    [Theory]
+    [InlineData("Test.Driver", "test.driver")]
+    [InlineData("NPGSQL", null)]
+    public void ANameInAnotherCaseIsStillFiltered(
+        string name,
+        string? additional
+    )
+    {
+        using var source = new ActivitySource(name);
+        using var meter = new Meter(name);
+        Counter<long> count = meter.CreateCounter<long>("test.case.count");
+        using var probe = new TelemetryProbe(options =>
+        {
+            if (additional is null)
+            {
+                options.DatabaseProviders = DatabaseProviderTelemetry.Npgsql;
+            }
+            else
+            {
+                options.AdditionalDatabaseSources.Add(additional);
+                options.AdditionalDatabaseMeters.Add(additional);
+            }
+        });
+        string spanId;
+        using (Activity span = Start(source, "SELECT secret"))
+        {
+            span.SetTag("invented.tag", "secret");
+            spanId = span.SpanId.ToString();
+        }
+        count.Add(
+            1,
+            new TagList { { "server.address", "host" }, { "secret", "s" } }
+        );
+        probe.Flush();
+        SpanSnapshot exported = Assert.Single(probe.Spans, x =>
+            x.SpanId == spanId
+        );
+        Assert.Empty(exported.Tags);
+        Assert.Equal("database", exported.Name);
+        MetricSnapshot metric = Assert.Single(probe.Metrics, x =>
+            x.Name == "test.case.count"
+        );
+        Assert.Equal(["server.address"], Assert.Single(metric.Points).TagKeys);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData(" ")]
