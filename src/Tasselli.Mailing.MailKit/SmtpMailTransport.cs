@@ -85,10 +85,13 @@ public sealed class SmtpOptions
 
 public sealed class SmtpMailTransport(
     IOptions<SmtpOptions> options,
-    TimeProvider clock
+    TimeProvider clock,
+    MailAttachmentPolicy? attachmentPolicy = null
 ) : IMailTransport
 {
     private readonly SmtpOptions _options = RequireOptions(options);
+    private readonly MailAttachmentPolicy _policy = attachmentPolicy
+        ?? MailAttachmentPolicy.Default;
 
     public async Task<MailSubmission> SubmitAsync(
         OutgoingMail message,
@@ -97,7 +100,10 @@ public sealed class SmtpMailTransport(
     {
         try
         {
-            using MimeMessage mime = MailMessageComposer.Create(message);
+            using MimeMessage mime = MailMessageComposer.Create(
+                message,
+                _policy
+            );
             return await SmtpOperation.RunAsync(
                 submitting =>
                     SubmitMimeAsync(
@@ -308,7 +314,31 @@ public static class MailRegistration
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IMailTextDeriver, HtmlMailTextDeriver>();
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IValidateOptions<MailAttachmentOptions>,
+                SmtpAttachmentLimit
+            >()
+        );
         services.AddTransient<IMailTransport, SmtpMailTransport>();
         return services;
     }
+}
+
+internal sealed class SmtpAttachmentLimit(
+    IOptions<SmtpOptions> smtp,
+    IEnumerable<MailAttachmentsEnabled> enabled
+) : IValidateOptions<MailAttachmentOptions>
+{
+    public ValidateOptionsResult Validate(
+        string? name,
+        MailAttachmentOptions options
+    ) =>
+        enabled.Any()
+        && MailAttachmentPolicy.EncodedSize(options.MaximumTotalBytes)
+            > smtp.Value.MaximumMimeBytes
+            ? ValidateOptionsResult.Fail(
+                "MaximumTotalBytes does not fit the SMTP MaximumMimeBytes."
+            )
+            : ValidateOptionsResult.Success;
 }

@@ -34,13 +34,14 @@ internal static class GraphSendMail
         OutgoingMail message,
         MailSizeLimit mimeLimit,
         long maximumRequestBytes,
+        MailAttachmentPolicy policy,
         TimeProvider clock,
         Func<CancellationToken, Task<string>> authorize,
         Func<CancellationToken, Task> admit,
         CancellationToken cancellationToken
     )
     {
-        using MimeMessage mime = MailMessageComposer.Create(message);
+        using MimeMessage mime = MailMessageComposer.Create(message, policy);
         FormatOptions format = FormatOptions.Default.Clone();
         format.NewLineFormat = NewLineFormat.Dos;
         format.HiddenHeaders.Remove(HeaderId.Bcc);

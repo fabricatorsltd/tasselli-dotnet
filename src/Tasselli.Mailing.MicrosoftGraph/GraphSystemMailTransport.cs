@@ -42,11 +42,13 @@ public sealed class GraphSystemMailTransport : IMailTransport, IDisposable
     private readonly HttpClient _http;
     private readonly long _maximumMimeBytes;
     private readonly long _maximumRequestBytes;
+    private readonly MailAttachmentPolicy _policy;
 
     public GraphSystemMailTransport(
         IOptions<GraphSystemMailOptions> options,
         GraphApplicationTokenSource tokens,
-        TimeProvider clock
+        TimeProvider clock,
+        MailAttachmentPolicy? attachmentPolicy = null
     )
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -61,6 +63,7 @@ public sealed class GraphSystemMailTransport : IMailTransport, IDisposable
         }
         _tokens = tokens;
         _clock = clock;
+        _policy = attachmentPolicy ?? MailAttachmentPolicy.Default;
         _mailboxId = settings.MailboxId;
         _allowedSenders = [.. settings.AllowedSenders];
         _root = settings.Graph.ServiceRoot;
@@ -90,6 +93,7 @@ public sealed class GraphSystemMailTransport : IMailTransport, IDisposable
                 message,
                 new MailSizeLimit(_maximumMimeBytes),
                 _maximumRequestBytes,
+                _policy,
                 _clock,
                 async token =>
                 {
@@ -156,7 +160,31 @@ public static class GraphSystemMailRegistration
                 .Value.Application,
             provider.GetRequiredService<TimeProvider>()
         ));
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IValidateOptions<MailAttachmentOptions>,
+                GraphSystemAttachmentLimit
+            >()
+        );
         services.AddSingleton<IMailTransport, GraphSystemMailTransport>();
         return services;
     }
+}
+
+internal sealed class GraphSystemAttachmentLimit(
+    IOptions<GraphSystemMailOptions> graph,
+    IEnumerable<MailAttachmentsEnabled> enabled
+) : IValidateOptions<MailAttachmentOptions>
+{
+    public ValidateOptionsResult Validate(
+        string? name,
+        MailAttachmentOptions options
+    ) =>
+        enabled.Any()
+        && MailAttachmentPolicy.EncodedSize(options.MaximumTotalBytes)
+            > graph.Value.Graph.MaximumMimeBytes
+            ? ValidateOptionsResult.Fail(
+                "MaximumTotalBytes does not fit the Graph MaximumMimeBytes."
+            )
+            : ValidateOptionsResult.Success;
 }

@@ -74,11 +74,13 @@ public sealed class GoogleSystemMailTransport : IMailTransport, IDisposable
     private readonly Uri _root;
     private readonly HttpClient _http;
     private readonly long _maximumMimeBytes;
+    private readonly MailAttachmentPolicy _policy;
 
     public GoogleSystemMailTransport(
         IOptions<GoogleSystemMailOptions> options,
         GoogleServiceAccountTokenSource tokens,
-        TimeProvider clock
+        TimeProvider clock,
+        MailAttachmentPolicy? attachmentPolicy = null
     )
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -101,6 +103,7 @@ public sealed class GoogleSystemMailTransport : IMailTransport, IDisposable
         }
         _tokens = tokens;
         _clock = clock;
+        _policy = attachmentPolicy ?? MailAttachmentPolicy.Default;
         _mailboxId = settings.MailboxId;
         _allowedSenders = [.. settings.AllowedSenders];
         _root = settings.Gmail.ServiceRoot;
@@ -131,6 +134,7 @@ public sealed class GoogleSystemMailTransport : IMailTransport, IDisposable
                     GmailOptions.MaximumUploadBytes,
                     MailSizeLimitKind.ProviderMime
                 ),
+                _policy,
                 _clock,
                 async token =>
                 {
@@ -201,7 +205,31 @@ public static class GoogleSystemMailRegistration
                 provider.GetRequiredService<TimeProvider>()
             );
         });
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IValidateOptions<MailAttachmentOptions>,
+                GmailAttachmentLimit
+            >()
+        );
         services.AddSingleton<IMailTransport, GoogleSystemMailTransport>();
         return services;
     }
+}
+
+internal sealed class GmailAttachmentLimit(
+    IOptions<GoogleSystemMailOptions> google,
+    IEnumerable<MailAttachmentsEnabled> enabled
+) : IValidateOptions<MailAttachmentOptions>
+{
+    public ValidateOptionsResult Validate(
+        string? name,
+        MailAttachmentOptions options
+    ) =>
+        enabled.Any()
+        && MailAttachmentPolicy.EncodedSize(options.MaximumTotalBytes)
+            > google.Value.Gmail.MaximumMimeBytes
+            ? ValidateOptionsResult.Fail(
+                "MaximumTotalBytes does not fit the Gmail MaximumMimeBytes."
+            )
+            : ValidateOptionsResult.Success;
 }

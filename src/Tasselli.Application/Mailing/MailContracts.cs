@@ -22,6 +22,12 @@ public sealed record OutgoingMail(
     /// <summary>Images referenced from HtmlBody as cid:ContentId; each must be referenced.</summary>
     public ImmutableArray<MailInlineImage> InlineImages { get; init; } = [];
 
+    /// <summary>
+    /// Files sent as attachments, at most MailAttachment.MaximumCount. An
+    /// explicit default array fails the send, as for InlineImages.
+    /// </summary>
+    public ImmutableArray<MailAttachment> Attachments { get; init; } = [];
+
     /// <summary>Written as the RFC 2369 List-Unsubscribe header and, with OneClick, the RFC 8058 List-Unsubscribe-Post header.</summary>
     public MailListUnsubscribe? ListUnsubscribe { get; init; }
 

@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 using MimeKit;
 using Tasselli.Application.Mailing;
 
@@ -6,9 +7,26 @@ namespace Tasselli.Mailing;
 
 public static class MailMessageComposer
 {
-    public static MimeMessage Create(OutgoingMail message)
+    public static MimeMessage Create(OutgoingMail message) =>
+        Create(message, MailAttachmentPolicy.Default);
+
+    /// <summary>
+    /// Composes the mail. Attachments must be by value: a reference is
+    /// refused with ArgumentException, so a custom transport that composes
+    /// by itself cannot send a file nobody verified.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Reliability",
+        "CA2000:Dispose objects before losing scope",
+        Justification = "The message owns its parts; Create disposes it on failure."
+    )]
+    public static MimeMessage Create(
+        OutgoingMail message,
+        MailAttachmentPolicy policy
+    )
     {
         ArgumentNullException.ThrowIfNull(message);
+        ArgumentNullException.ThrowIfNull(policy);
         Check(message.MessageId, 200);
         Check(message.Subject, 500);
         if (
@@ -26,9 +44,20 @@ public static class MailMessageComposer
             || message.InlineImages.IsDefault
             || message.InlineImages.Length > MailInlineImage.MaximumCount
             || message.InlineImages.Length > 0 && message.HtmlBody is null
+            || message.Attachments.IsDefault
         )
         {
             throw new ArgumentException("Mail exceeds its submission bounds.");
+        }
+        if (
+            !policy.TryValidate(
+                message.Attachments,
+                false,
+                out ImmutableArray<string> fileNames
+            )
+        )
+        {
+            throw new ArgumentException("Invalid mail attachment.");
         }
         var mime = new MimeMessage();
         try
@@ -54,13 +83,16 @@ public static class MailMessageComposer
             {
                 AddListUnsubscribe(mime, unsubscribe);
             }
-            mime.Body = message.InlineImages.IsEmpty
+            MimeEntity body = message.InlineImages.IsEmpty
                 ? new BodyBuilder
                 {
                     TextBody = message.TextBody,
                     HtmlBody = message.HtmlBody,
                 }.ToMessageBody()
                 : Related(message);
+            mime.Body = message.Attachments.IsEmpty
+                ? body
+                : Mixed(body, message.Attachments, fileNames, policy);
             return mime;
         }
         catch
@@ -162,6 +194,66 @@ public static class MailMessageComposer
                 MailFailure.AuthenticationRequired
             );
         }
+    }
+
+    // The root is multipart/mixed: today's tree first, then one part per file.
+    private static Multipart Mixed(
+        MimeEntity body,
+        ImmutableArray<MailAttachment> attachments,
+        ImmutableArray<string> fileNames,
+        MailAttachmentPolicy policy
+    )
+    {
+        var mixed = new Multipart("mixed") { body };
+        try
+        {
+            for (int index = 0; index < attachments.Length; index++)
+            {
+                mixed.Add(
+                    AttachmentPart(
+                        attachments[index],
+                        fileNames[index],
+                        policy.AllowedMediaType(attachments[index].MediaType)!
+                    )
+                );
+            }
+            return mixed;
+        }
+        catch
+        {
+            mixed.Dispose();
+            throw;
+        }
+    }
+
+    // Base64 for every type, so line length and dot-stuffing never change the
+    // bytes. The disposition is fixed and no other header is written.
+    private static MimePart AttachmentPart(
+        MailAttachment attachment,
+        string fileName,
+        string mediaType
+    )
+    {
+        string[] type = mediaType.Split('/');
+        var part = new MimePart(type[0], type[1])
+        {
+            Content = new MimeContent(
+                new MemoryStream(
+                    ImmutableCollectionsMarshal.AsArray(attachment.Content)!,
+                    false
+                )
+            ),
+            ContentDisposition = new ContentDisposition(
+                ContentDisposition.Attachment
+            ),
+            ContentTransferEncoding = ContentEncoding.Base64,
+            FileName = fileName,
+        };
+        if (type[0] == "text")
+        {
+            part.ContentType.Charset = "utf-8";
+        }
+        return part;
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(

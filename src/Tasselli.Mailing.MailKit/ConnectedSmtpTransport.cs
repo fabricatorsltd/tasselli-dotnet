@@ -26,7 +26,8 @@ public sealed class ConnectedSmtpTransport(
     ISmtpConnectionSettingsSource settings,
     IMailConnectionAuthority authority,
     TimeProvider clock,
-    IMailAccessTokenSource? tokens = null
+    IMailAccessTokenSource? tokens = null,
+    MailAttachmentPolicy? attachmentPolicy = null
 ) : IMailConnectionTransport, IMailConnectionVerifier
 {
     private readonly SmtpConnectionAccess _access = new(
@@ -114,10 +115,14 @@ public sealed class ConnectedSmtpTransport(
             MailCapability.Send,
             cancellationToken
         );
-        using MimeMessage mime = MailMessageComposer.Create(message);
+        using MimeMessage mime = MailMessageComposer.Create(
+            message,
+            attachmentPolicy ?? MailAttachmentPolicy.Default
+        );
         var transport = new SmtpMailTransport(
             Options.Create(profile.Options),
-            clock
+            clock,
+            attachmentPolicy
         );
         return await SmtpOperation.RunAsync(
             submitting =>

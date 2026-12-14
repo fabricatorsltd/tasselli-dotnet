@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
 
@@ -46,6 +47,7 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
     private readonly HttpClient _http;
     private readonly long _maximumMimeBytes;
     private readonly long _maximumRequestBytes;
+    private readonly MailAttachmentPolicy _policy;
 
     public MailProvider Provider => MailProvider.MicrosoftGraph;
 
@@ -53,7 +55,8 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
         IOptions<GraphMailOptions> options,
         IMailConnectionAuthority authority,
         IMailAccessTokenSource tokens,
-        TimeProvider clock
+        TimeProvider clock,
+        MailAttachmentPolicy? attachmentPolicy = null
     )
     {
         GraphMailOptions settings = options.Value;
@@ -69,6 +72,7 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
         _authority = authority;
         _tokens = tokens;
         _clock = clock;
+        _policy = attachmentPolicy ?? MailAttachmentPolicy.Default;
         _maximumMimeBytes = settings.MaximumMimeBytes;
         _maximumRequestBytes = settings.MaximumRequestBytes;
         _http = new HttpClient(GraphSendMail.Handler, disposeHandler: false)
@@ -130,6 +134,7 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
                 MailSizeLimitKind.ConnectionMime
             ),
             _maximumRequestBytes,
+            _policy,
             _clock,
             async token =>
             {
@@ -173,7 +178,31 @@ public static class GraphMailRegistration
                 "Invalid Microsoft Graph mail configuration."
             )
             .ValidateOnStart();
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IValidateOptions<MailAttachmentOptions>,
+                GraphAttachmentLimit
+            >()
+        );
         services.AddScoped<IMailConnectionTransport, GraphMailTransport>();
         return services;
     }
+}
+
+internal sealed class GraphAttachmentLimit(
+    IOptions<GraphMailOptions> graph,
+    IEnumerable<MailAttachmentsEnabled> enabled
+) : IValidateOptions<MailAttachmentOptions>
+{
+    public ValidateOptionsResult Validate(
+        string? name,
+        MailAttachmentOptions options
+    ) =>
+        enabled.Any()
+        && MailAttachmentPolicy.EncodedSize(options.MaximumTotalBytes)
+            > graph.Value.MaximumMimeBytes
+            ? ValidateOptionsResult.Fail(
+                "MaximumTotalBytes does not fit the Graph MaximumMimeBytes."
+            )
+            : ValidateOptionsResult.Success;
 }
