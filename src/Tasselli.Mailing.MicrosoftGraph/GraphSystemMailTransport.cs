@@ -42,6 +42,7 @@ public sealed class GraphSystemMailTransport : IMailTransport, IDisposable
     private readonly HttpClient _http;
     private readonly long _maximumMimeBytes;
     private readonly long _maximumRequestBytes;
+    private readonly GraphLargeMessages? _large;
     private readonly MailAttachmentPolicy _policy;
     private readonly IMailAttachmentSource? _attachmentSource;
 
@@ -72,6 +73,9 @@ public sealed class GraphSystemMailTransport : IMailTransport, IDisposable
         _root = settings.Graph.ServiceRoot;
         _maximumMimeBytes = settings.Graph.MaximumMimeBytes;
         _maximumRequestBytes = settings.Graph.MaximumRequestBytes;
+        _large = settings.Graph.LargeMessages
+            ? new(settings.Graph.UploadChunkBytes)
+            : null;
         _http = new HttpClient(GraphSendMail.Handler, disposeHandler: false)
         {
             Timeout = TimeSpan.FromMilliseconds(
@@ -98,6 +102,7 @@ public sealed class GraphSystemMailTransport : IMailTransport, IDisposable
                 _maximumRequestBytes,
                 _policy,
                 _attachmentSource,
+                _large,
                 _clock,
                 async token =>
                 {

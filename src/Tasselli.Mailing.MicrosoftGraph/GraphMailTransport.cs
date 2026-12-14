@@ -18,6 +18,21 @@ public sealed class GraphMailOptions
     /// <summary>May lower the conservative 4 MB write-request ceiling.</summary>
     public long MaximumRequestBytes { get; set; } = 4_000_000;
 
+    /// <summary>
+    /// Sends a mail whose base64 MIME exceeds MaximumRequestBytes as a draft
+    /// with uploaded files, then sends the draft. Off by default; needs the
+    /// Mail.ReadWrite permission as well as Mail.Send, and MaximumRequestBytes
+    /// of 4,000,000. The draft shows in the mailbox's Drafts folder while the
+    /// files upload.
+    /// </summary>
+    public bool LargeMessages { get; set; }
+
+    /// <summary>
+    /// A multiple of 327,680 bytes, at most 3,932,160: the size of one range
+    /// of an upload session.
+    /// </summary>
+    public int UploadChunkBytes { get; set; } = 3_932_160;
+
     public bool IsValid() =>
         ServiceRoot is { IsAbsoluteUri: true }
         && ServiceRoot.UserInfo.Length == 0
@@ -27,6 +42,9 @@ public sealed class GraphMailOptions
         && TimeoutMilliseconds is >= 1000 and <= 60000
         && MaximumMimeBytes > 0
         && MaximumRequestBytes is > 0 and <= 4_000_000
+        && UploadChunkBytes is > 0 and <= 3_932_160
+        && UploadChunkBytes % 327_680 == 0
+        && (!LargeMessages || MaximumRequestBytes >= 4_000_000)
         && (
             ServiceRoot.Scheme == "https"
                 && ServiceRoot.Host == "graph.microsoft.com"
@@ -47,6 +65,7 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
     private readonly HttpClient _http;
     private readonly long _maximumMimeBytes;
     private readonly long _maximumRequestBytes;
+    private readonly GraphLargeMessages? _large;
     private readonly MailAttachmentPolicy _policy;
     private readonly IMailAttachmentSource? _attachmentSource;
 
@@ -78,6 +97,7 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
         _attachmentSource = attachmentSource;
         _maximumMimeBytes = settings.MaximumMimeBytes;
         _maximumRequestBytes = settings.MaximumRequestBytes;
+        _large = settings.LargeMessages ? new(settings.UploadChunkBytes) : null;
         _http = new HttpClient(GraphSendMail.Handler, disposeHandler: false)
         {
             Timeout = TimeSpan.FromMilliseconds(settings.TimeoutMilliseconds),
@@ -139,6 +159,7 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
             _maximumRequestBytes,
             _policy,
             _attachmentSource,
+            _large,
             _clock,
             async token =>
             {

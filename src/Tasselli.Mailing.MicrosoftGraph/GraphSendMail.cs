@@ -36,6 +36,7 @@ internal static class GraphSendMail
         long maximumRequestBytes,
         MailAttachmentPolicy policy,
         IMailAttachmentSource? attachmentSource,
+        GraphLargeMessages? large,
         TimeProvider clock,
         Func<CancellationToken, Task<string>> authorize,
         Func<CancellationToken, Task> admit,
@@ -64,6 +65,21 @@ internal static class GraphSendMail
             cancellationToken
         );
         long requestBytes = checked(4 * ((mimeBytes + 2) / 3));
+        if (requestBytes > maximumRequestBytes && large is not null)
+        {
+            return await new GraphLargeMail(
+                http,
+                root,
+                mailboxId,
+                attachments.Mail,
+                maximumRequestBytes,
+                policy,
+                large,
+                clock,
+                authorize,
+                admit
+            ).SubmitAsync(cancellationToken);
+        }
         MailMimeSize.RequireFits(
             requestBytes,
             new(maximumRequestBytes, MailSizeLimitKind.ProviderRequest)
@@ -89,10 +105,34 @@ internal static class GraphSendMail
         );
         await admit(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        HttpResponseMessage response;
+        HttpResponseMessage response = await SendFinalAsync(
+            http,
+            request,
+            cancellationToken
+        );
+        using (response)
+        {
+            if (response.StatusCode != HttpStatusCode.Accepted)
+            {
+                throw await FailureAsync(response, clock, cancellationToken);
+            }
+            return Accepted(response, message.MessageId, clock);
+        }
+    }
+
+    /// <summary>
+    /// Sends the request that hands the mail to Graph. A failure before any
+    /// byte left is Unavailable; once it may have left, the outcome is unknown.
+    /// </summary>
+    public static async Task<HttpResponseMessage> SendFinalAsync(
+        HttpClient http,
+        HttpRequestMessage request,
+        CancellationToken cancellationToken
+    )
+    {
         try
         {
-            response = await http.SendAsync(
+            return await http.SendAsync(
                 request,
                 HttpCompletionOption.ResponseHeadersRead,
                 cancellationToken
@@ -120,26 +160,26 @@ internal static class GraphSendMail
         {
             throw new MailSubmissionException(MailFailure.UnknownOutcome);
         }
-        using (response)
-        {
-            if (response.StatusCode != HttpStatusCode.Accepted)
-            {
-                throw await FailureAsync(response, clock, cancellationToken);
-            }
-            Guid? requestId =
-                response.Headers.TryGetValues(
-                    "request-id",
-                    out IEnumerable<string>? values
-                ) && Guid.TryParse(values.FirstOrDefault(), out Guid parsed)
-                    ? parsed
-                    : null;
-            return new MailSubmission(message.MessageId, clock.GetUtcNow())
-            {
-                ProviderRequestId = requestId,
-                Transport = MailTransportNames.Graph,
-            };
-        }
     }
+
+    public static MailSubmission Accepted(
+        HttpResponseMessage response,
+        string messageId,
+        TimeProvider clock
+    ) =>
+        new(messageId, clock.GetUtcNow())
+        {
+            ProviderRequestId = RequestId(response),
+            Transport = MailTransportNames.Graph,
+        };
+
+    public static Guid? RequestId(HttpResponseMessage response) =>
+        response.Headers.TryGetValues(
+            "request-id",
+            out IEnumerable<string>? values
+        ) && Guid.TryParse(values.FirstOrDefault(), out Guid parsed)
+            ? parsed
+            : null;
 
     public static TimeSpan? RetryAfter(
         HttpResponseMessage response,
@@ -227,7 +267,7 @@ internal static class GraphSendMail
         }
     }
 
-    private static async Task<MailSubmissionException> FailureAsync(
+    public static async Task<MailSubmissionException> FailureAsync(
         HttpResponseMessage response,
         TimeProvider clock,
         CancellationToken cancellationToken
