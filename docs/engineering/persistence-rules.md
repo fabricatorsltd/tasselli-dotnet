@@ -54,6 +54,7 @@ SQL Server" below means those tests cover it.
 | `NotificationDispatcher` (claims, mail fan-out, digests, retention) | Infrastructure | Run in tests; PostgreSQL also with two dispatchers that claim each delivery once, two fan-outs racing one digest insert and a digest attach while dispatchers claim | Run live on SQL Server 2022; a digest ends by primary key because a filtered statement deadlocked there |
 | `EfNotificationUnsubscriber` and the unsubscribe targets | Infrastructure | Run in tests; PostgreSQL also with both content types, the issued-before rules and the one-write-per-batch target rule | Run live on SQL Server 2022 |
 | `EfNotificationErasure` | Infrastructure | Run in tests; PostgreSQL also with a failing database, a rerun and the redaction of rows the subject wrote | Run live on SQL Server 2022 |
+| `EfPresenceStore` (`presence_entries`) | Infrastructure | Run in tests: every store operation, a failing database answering `Presence.Unavailable`; PostgreSQL also with concurrent beats of one client from two store instances (one row, the loser coalesced), concurrent joins at the session cap and two concurrent sweeps | DDL checked without filtered indexes, run live on SQL Server 2022 |
 
 The notification store follows the same rules. Its digest target stores an
 empty type instead of null, so that the unique index needs no filter and

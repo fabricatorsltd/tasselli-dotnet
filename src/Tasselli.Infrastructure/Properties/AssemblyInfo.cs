@@ -3,3 +3,4 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Tasselli.Tests")]
 [assembly: InternalsVisibleTo("Tasselli.Notifications.Tests")]
 [assembly: InternalsVisibleTo("Tasselli.Integrations.Tests")]
+[assembly: InternalsVisibleTo("Tasselli.Presence.Tests")]

@@ -28,6 +28,7 @@ internal static partial class SourceChecks
         "build",
         "src/Tasselli.Kernel/Common/Pagination",
         "src/Tasselli.Infrastructure/Mailing",
+        "src/Tasselli.Infrastructure/Presence",
     ];
     private static readonly string[] PortFolders =
     [

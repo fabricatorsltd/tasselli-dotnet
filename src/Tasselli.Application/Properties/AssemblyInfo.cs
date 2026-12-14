@@ -13,3 +13,5 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Tasselli.Authentication.Tests")]
 [assembly: InternalsVisibleTo("Tasselli.Integrations.Tests")]
 [assembly: InternalsVisibleTo("Tasselli.Tests")]
+[assembly: InternalsVisibleTo("Tasselli.Presence.Tests")]
+[assembly: InternalsVisibleTo("Tasselli.Presence.AspNetCore")]
