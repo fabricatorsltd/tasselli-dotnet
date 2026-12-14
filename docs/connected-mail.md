@@ -602,8 +602,9 @@ authority before the first write, as it does before `sendMail`, then runs:
    reported with the `request-id`, as `sendMail` is.
 
 The `uploadUrl` is pre-authenticated. The transport accepts it only when it is an
-absolute https URL on `outlook.office.com` with no user info (or, with
-`AllowUnencryptedLoopback`, the loopback host of the configured root). It sends
+absolute https URL on `outlook.office.com` or `outlook.office365.com`, on the
+default port, with no user info (or, with `AllowUnencryptedLoopback`, the
+loopback host of the configured root). It sends
 no `Authorization` header to it, follows no redirect, never logs or stores it and
 deletes the upload session when a later step fails; a refused URL fails with the
 `ProviderErrorCode` `UploadUrlRefused`. The URL's query carries the session

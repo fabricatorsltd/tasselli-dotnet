@@ -1246,7 +1246,10 @@ the release.
   `ProviderRequest` limit kind before any request; the alternative of keeping
   such a file in the draft MIME is not implemented. A refused upload URL fails
   with the `ProviderErrorCode` `UploadUrlRefused`, next to
-  `DraftMessageIdMismatch`. A cancellation or a timeout before the send call
+  `DraftMessageIdMismatch`. The RFC names only `outlook.office.com` as the
+  upload host, but a live run against a Microsoft 365 tenant got an
+  `uploadUrl` on `outlook.office365.com`, so the transport accepts exactly
+  these two hosts, over https on the default port. A cancellation or a timeout before the send call
   maps to `Unavailable`. The four unresolved questions about draft behaviour
   (Message-ID on a MIME draft, the exact upload minimum, `Bcc`, shared and
   delegated mailboxes) are not verified by the automated tests, which run

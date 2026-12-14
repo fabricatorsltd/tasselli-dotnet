@@ -661,8 +661,9 @@ l'autorità della connessione prima della prima scrittura, come fa prima di
    riportata con il `request-id`, come per `sendMail`.
 
 L'`uploadUrl` è preautenticato. Il trasporto lo accetta solo se è un URL https
-assoluto su `outlook.office.com` senza user info (oppure, con
-`AllowUnencryptedLoopback`, l'host di loopback della radice configurata). Non gli
+assoluto su `outlook.office.com` o `outlook.office365.com`, sulla porta
+predefinita, senza user info (oppure, con `AllowUnencryptedLoopback`, l'host di
+loopback della radice configurata). Non gli
 invia alcun header `Authorization`, non segue redirect, non lo registra né lo
 salva mai ed elimina la sessione di caricamento quando un passo successivo
 fallisce; un URL rifiutato fallisce con `ProviderErrorCode` `UploadUrlRefused`. La

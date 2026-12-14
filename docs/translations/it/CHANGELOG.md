@@ -185,8 +185,8 @@
   consueta, con la bozza eliminata, e solo la chiamata di invio può terminare in
   `UnknownOutcome`. Un file che non entra né in una richiesta né in una sessione di
   caricamento (sotto 3 MiB) fallisce con `MessageTooLarge`. L'URL di caricamento
-  preautenticato è accettato solo su `outlook.office.com`, non riceve header
-  `Authorization` né redirect, e un host non deve impostare
+  preautenticato è accettato solo su `outlook.office.com` e `outlook.office365.com`, non
+  riceve header `Authorization` né redirect, e un host non deve impostare
   `System.Net.Http.DisableUriRedaction`. Una bozza la cui eliminazione è fallita resta nella
   casella; la guida mostra come trovarla. Il comportamento di Message-ID, filtro e Bcc delle
   bozze Graph viene verificato contro un tenant di prova prima di una release, non dai test

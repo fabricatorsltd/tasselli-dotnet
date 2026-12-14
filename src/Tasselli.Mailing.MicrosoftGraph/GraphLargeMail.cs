@@ -71,6 +71,15 @@ internal sealed class GraphLargeMail(
         }
     }
 
+    // Graph's upload hosts over https on the default port. Uri lowercases the
+    // host, so a trailing dot, a suffix or an IDN lookalike does not match.
+    internal static bool IsGraphUploadUrl(Uri uri) =>
+        uri.UserInfo.Length == 0
+        && uri.Fragment.Length == 0
+        && uri.Scheme == Uri.UriSchemeHttps
+        && uri.Host is "outlook.office.com" or "outlook.office365.com"
+        && uri.IsDefaultPort;
+
     private async Task<MailSubmission> SubmitCoreAsync(
         CancellationToken cancellationToken
     )
@@ -749,21 +758,17 @@ internal sealed class GraphLargeMail(
             : null;
     }
 
-    // Pre-authenticated, so it is pinned: Graph's upload host over https, or
+    // Pre-authenticated, so it is pinned: Graph's upload hosts over https, or
     // the configured loopback root for a test server. Never logged or stored.
     private bool IsUploadUrl(Uri uri) =>
-        uri.UserInfo.Length == 0
-        && uri.Fragment.Length == 0
-        && (
-            uri.Scheme == Uri.UriSchemeHttps
-                && root.Scheme == Uri.UriSchemeHttps
-                && uri.Host == "outlook.office.com"
-                && uri.IsDefaultPort
-            || uri.Scheme == Uri.UriSchemeHttp
+        root.Scheme == Uri.UriSchemeHttps
+            ? IsGraphUploadUrl(uri)
+            : uri.UserInfo.Length == 0
+                && uri.Fragment.Length == 0
+                && uri.Scheme == Uri.UriSchemeHttp
                 && root.Scheme == Uri.UriSchemeHttp
                 && uri.Host == root.Host
-                && uri.Port == root.Port
-        );
+                && uri.Port == root.Port;
 
     // HttpClient.Timeout ends at the headers, so the body read has its own.
     private async Task<JsonDocument?> ReadJsonAsync(

@@ -629,6 +629,12 @@ public sealed class GraphLargeMailTests
     [InlineData("https://outlook.office.com.evil.example/upload/s?token=t")]
     [InlineData("https://user:pw@outlook.office.com/upload/s?token=t")]
     [InlineData("http://outlook.office.com/upload/s?token=t")]
+    [InlineData("https://outlook.office365.com.evil.example/upload/s?token=t")]
+    [InlineData("https://evil-outlook.office365.com/upload/s?token=t")]
+    [InlineData("https://user:pw@outlook.office365.com/upload/s?token=t")]
+    [InlineData("http://outlook.office365.com/upload/s?token=t")]
+    [InlineData("https://outlook.office365.com:8443/upload/s?token=t")]
+    [InlineData("https://outlook.office365.com./upload/s?token=t")]
     [InlineData("http://127.0.0.1:1/upload/session-1?token=t")]
     [InlineData("http://user:pw@{0}/upload/session-1?token=t")]
     [InlineData("https://{0}/upload/session-1?token=t")]
@@ -653,6 +659,31 @@ public sealed class GraphLargeMailTests
         Assert.Contains(server.Calls, call => call.Step == "delete draft");
         Assert.DoesNotContain("token", error.ToString());
     }
+
+    [Theory]
+    [InlineData("https://outlook.office.com/upload/s?token=t", true)]
+    [InlineData("https://outlook.office365.com/upload/s?token=t", true)]
+    [InlineData("https://OUTLOOK.Office365.com:443/api/v2.0/s?token=t", true)]
+    [InlineData("https://outlook.office365.com.evil.example/s?token=t", false)]
+    [InlineData("https://evil-outlook.office365.com/s?token=t", false)]
+    [InlineData("https://office365.com/s?token=t", false)]
+    [InlineData("https://user:pw@outlook.office365.com/s?token=t", false)]
+    [InlineData("https://user@outlook.office365.com/s?token=t", false)]
+    [InlineData("http://outlook.office365.com/s?token=t", false)]
+    [InlineData("http://outlook.office365.com:443/s?token=t", false)]
+    [InlineData("https://outlook.office365.com:8443/s?token=t", false)]
+    [InlineData("https://outlook.office365.com./s?token=t", false)]
+    [InlineData("https://outlook.office365.com/s?token=t#f", false)]
+    [InlineData("https://xn--outlk-qxea.office365.com/s?token=t", false)]
+    [InlineData("https://outl\u043e\u043ek.office365.com/s?token=t", false)]
+    public void OnlyTheGraphUploadHostsOverHttpsAreAccepted(
+        string address,
+        bool accepted
+    ) =>
+        Assert.Equal(
+            accepted,
+            GraphLargeMail.IsGraphUploadUrl(new Uri(address))
+        );
 
     [Fact]
     public async Task ARedirectFromTheUploadHostIsNotFollowedAndTheSessionIsDeleted()

@@ -170,9 +170,9 @@
   again; every failure before the send call is `Unavailable` or the usual mapping, with
   the draft deleted, and only the send call can end in `UnknownOutcome`. A file that fits
   neither one request nor an upload session (below 3 MiB) fails with `MessageTooLarge`. The
-  pre-authenticated upload URL is accepted only on `outlook.office.com`, gets no
-  `Authorization` header and no redirect, and a host must not set
-  `System.Net.Http.DisableUriRedaction`. A draft whose delete also failed stays in the
+  pre-authenticated upload URL is accepted only on `outlook.office.com` and
+  `outlook.office365.com`, gets no `Authorization` header and no redirect, and a host must
+  not set `System.Net.Http.DisableUriRedaction`. A draft whose delete also failed stays in the
   mailbox; the guide shows how to find it. The Message-ID, filter and Bcc behaviour of
   Graph drafts is checked against a test tenant before a release, not by the automated
   tests. (RFC 0004)
