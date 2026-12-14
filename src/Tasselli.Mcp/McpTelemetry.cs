@@ -76,7 +76,21 @@ internal static class McpTelemetry
         Meter.CreateHistogram<long>(
             "tasselli.mcp.tool.result.size",
             "By",
-            "UTF-8 size of a tool result, including results refused as too large."
+            "UTF-8 size of a tool result, including results refused as too large.",
+            advice: new InstrumentAdvice<long>
+            {
+                // Up to the 262144-byte result limit.
+                HistogramBucketBoundaries =
+                [
+                    256,
+                    1024,
+                    4096,
+                    16384,
+                    65536,
+                    131072,
+                    262144,
+                ],
+            }
         );
 
     public static readonly Counter<long> Refusals = Meter.CreateCounter<long>(
@@ -115,7 +129,7 @@ internal static class McpTelemetry
     public static bool IsRefusal(string code) => RefusalCodes.Contains(code);
 
     public static string ErrorType(Exception exception) =>
-        exception.GetType().FullName ?? exception.GetType().Name;
+        exception.GetType().Name;
 
     public static void RecordCall(
         string tool,

@@ -254,6 +254,11 @@ public sealed class McpTelemetryTests
                 probe.Unit("tasselli.mcp.tool.result.size")
             )
         );
+        // Results up to the limit fall in a bucket, not in +Inf.
+        Assert.Equal(
+            262144,
+            McpTelemetry.ResultSize.Advice!.HistogramBucketBoundaries![^1]
+        );
     }
 
     [Fact]
@@ -279,7 +284,7 @@ public sealed class McpTelemetryTests
         Assert.Equal(ActivityStatusCode.Error, span.Status);
         Assert.Null(span.StatusDescription);
         Assert.Equal(
-            typeof(InvalidOperationException).FullName,
+            typeof(InvalidOperationException).Name,
             span.GetTagItem("error.type")
         );
         Assert.Single(probe.Logs, x => x.Level == LogLevel.Warning);
@@ -319,7 +324,7 @@ public sealed class McpTelemetryTests
         );
 
         Assert.Equal(
-            typeof(McpDispatchException).FullName,
+            typeof(McpDispatchException).Name,
             Assert.Single(probe.Spans).GetTagItem("error.type")
         );
         Assert.DoesNotContain(probe.Everything(), text =>
