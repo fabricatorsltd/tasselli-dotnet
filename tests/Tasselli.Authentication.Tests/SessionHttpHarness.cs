@@ -669,6 +669,9 @@ public sealed partial class SessionHttpTests
     private static IResult StepUpSeen(AuthenticationActorScope scope) =>
         Results.Json(new { stepUp = scope.StepUp?.Assurance.ToString() });
 
+    // A JSON body sent exactly as written.
+    private sealed record RawJson(string Text);
+
     private sealed class UppercaseGuidConverter
         : System.Text.Json.Serialization.JsonConverter<Guid>
     {
@@ -1091,7 +1094,14 @@ public sealed partial class SessionHttpTests
             );
             if (body is not null)
             {
-                request.Content = JsonContent.Create(body);
+                // A body the test shapes byte by byte is sent as is.
+                request.Content = body is RawJson raw
+                    ? new StringContent(
+                        raw.Text,
+                        System.Text.Encoding.UTF8,
+                        "application/json"
+                    )
+                    : JsonContent.Create(body);
             }
             if (binding is not null)
             {
@@ -1158,7 +1168,8 @@ public sealed partial class SessionHttpTests
 
         public static async Task<Caller> LoginAsync(
             HttpFixture host,
-            SessionProfile profile
+            SessionProfile profile,
+            string client = "ios"
         )
         {
             var caller = new Caller { _host = host };
@@ -1177,7 +1188,7 @@ public sealed partial class SessionHttpTests
                 );
                 return caller;
             }
-            string binding = await host.NativeContextAsync("ios");
+            string binding = await host.NativeContextAsync(client);
             JsonElement proof = await host.JsonAsync(
                 "/fixture/native/primary",
                 new { },

@@ -109,7 +109,8 @@ public sealed record AuthenticationFactorsStateV2(
     bool Password,
     bool Totp,
     int Passkeys,
-    bool RecoveryCodes
+    bool RecoveryCodes,
+    int DeviceKeys
 );
 
 public sealed record AuthenticationMfaStateV2(
@@ -120,6 +121,10 @@ public sealed record AuthenticationMfaStateV2(
 {
     /// <summary>The factor kinds that count for compliance and may be newly enrolled.</summary>
     public ImmutableArray<string> AllowedFactors { get; init; } = [];
+
+    /// <summary>Since 0.36.0: written only when true, for a SetupRequired session: the subject's factor is a device key of another native client, so enrolling one here cannot succeed. Names no client, device or key.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FactorElsewhere { get; init; }
 }
 
 public sealed record AuthenticationPasswordStateV2(
@@ -216,9 +221,12 @@ public sealed class AuthenticationStateService(
         {
             throw AuthenticationPolicyEvaluator.Denied();
         }
+        // A device key counts on the native client that owns it.
+        string? clientId = AuthenticationPolicyEvaluator.NativeClientId(state);
         AuthenticationFactorState factors = await evaluator.FactorsAsync(
             subject,
-            cancellationToken
+            cancellationToken,
+            clientId: clientId
         );
         // Without the password services there is no password to
         // reauthenticate with.
@@ -238,7 +246,8 @@ public sealed class AuthenticationStateService(
             hasPassword,
             login.Assurance,
             now,
-            mfa
+            mfa,
+            clientId
         );
         // Inside impersonation the target's MFA setup is never asked for,
         // and tenant rules judge the staff's factors.
@@ -248,7 +257,8 @@ public sealed class AuthenticationStateService(
             requirements = requirements with { SetupRequired = false };
             tenantFactors = await evaluator.FactorsAsync(
                 actor.Subject,
-                cancellationToken
+                cancellationToken,
+                clientId: clientId
             );
         }
 
@@ -299,7 +309,8 @@ public sealed class AuthenticationStateService(
                 hasPassword,
                 factors.HasTotp,
                 factors.PasskeyCount,
-                factors.HasRecovery
+                factors.HasRecovery,
+                factors.DeviceKeyCount
             ),
             new(
                 requirements.MfaRequired,
@@ -312,8 +323,16 @@ public sealed class AuthenticationStateService(
                     [
                         StrongAuthenticationMethods.Totp,
                         StrongAuthenticationMethods.Passkey,
+                        StrongAuthenticationMethods.DeviceKey,
                     ]
                 ),
+                FactorElsewhere =
+                    requirements.SetupRequired
+                    && AuthenticationPolicyEvaluator.FactorElsewhere(
+                        factors,
+                        mfa,
+                        clientId
+                    ),
             },
             Names(
                 requirements.LoginMethods,
@@ -330,6 +349,7 @@ public sealed class AuthenticationStateService(
                     requirements.StepUpMethods,
                     [
                         StrongAuthenticationMethods.Passkey,
+                        StrongAuthenticationMethods.DeviceKey,
                         StrongAuthenticationMethods.Totp,
                         StrongAuthenticationMethods.Recovery,
                         StrongAuthenticationMethods.Primary,
@@ -352,6 +372,7 @@ public sealed class AuthenticationStateService(
                 tenantFactors,
                 login.Assurance,
                 now,
+                clientId,
                 cancellationToken
             ),
             truncated,
@@ -405,6 +426,7 @@ public sealed class AuthenticationStateService(
         AuthenticationFactorState factors,
         AuthenticationAssurance assurance,
         DateTimeOffset now,
+        string? clientId,
         CancellationToken cancellationToken
     )
     {
@@ -424,7 +446,8 @@ public sealed class AuthenticationStateService(
                     tenant.TenantId,
                     actor,
                     cancellationToken
-                )
+                ),
+                clientId
             );
             states.Add(
                 new(

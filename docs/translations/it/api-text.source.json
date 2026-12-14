@@ -158,6 +158,7 @@
   "Since 0.36.0: the rules of policy for a session of the native client clientId (null: a browser session or no session). A device key of that client raises the step-up level to MultiFactor, adds DeviceKey to the step-up methods and counts for compliance when policy.AllowedFactors includes it; a key of another client counts for none of them.",
   "Since 0.36.0: the tenant rule for a session of the native client clientId; a device key counts only on its own client and only when policy.AllowedFactors includes it.",
   "Since 0.36.0: verifies the signature of the message of a step-up challenge and mints a one-use MultiFactor proof, as a TOTP code does. A proof of an action challenge carries it and is redeemed only by that action's verification.",
+  "Since 0.36.0: written only when true, for a SetupRequired session: the subject's factor is a device key of another native client, so enrolling one here cannot succeed. Names no client, device or key.",
   "Since 0.36.0; a payload written before it reads as empty.",
   "Starts a native provider reauthentication, for example OidcLoginBridge.BeginNativeAsync with the OidcProvider of providerId; clientBinding is derived by Tasselli from the native session.",
   "Starts an empty payload.",

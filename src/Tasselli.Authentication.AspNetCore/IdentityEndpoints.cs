@@ -304,6 +304,13 @@ public static partial class IdentityEndpoints
         }
         MapFactors(group, routes);
         MapStepUp(group, routes);
+        if (
+            endpoints.ServiceProvider.GetService<DeviceKeyRegistered>()
+            is not null
+        )
+        {
+            MapDeviceKeys(group, routes);
+        }
         MapPasskeyLogin(group, "browser", SessionProfile.Browser);
         MapPasskeyLogin(group, "native", SessionProfile.Native);
         return group;
@@ -548,14 +555,31 @@ public static partial class IdentityEndpoints
                                 await service.ListFactorsAsync(
                                     http.RequestAborted
                                 )
-                            ).Select(factor => new
-                            {
-                                factor.Id,
-                                factor.Name,
-                                method = Name(factor.Method),
-                                factor.CreatedAt,
-                                factor.LastUsedAt,
-                            })
+                            ).Select(factor =>
+                                factor.Method
+                                == StrongAuthenticationMethods.DeviceKey
+                                    // The owning client and the attestation
+                                    // verdict belong to device keys only.
+                                    ? (object)
+                                        new
+                                        {
+                                            factor.Id,
+                                            factor.Name,
+                                            method = Name(factor.Method),
+                                            factor.CreatedAt,
+                                            factor.LastUsedAt,
+                                            factor.ClientId,
+                                            factor.Attestation,
+                                        }
+                                    : new
+                                    {
+                                        factor.Id,
+                                        factor.Name,
+                                        method = Name(factor.Method),
+                                        factor.CreatedAt,
+                                        factor.LastUsedAt,
+                                    }
+                            )
                         )
                 )
             )
@@ -1146,17 +1170,21 @@ public static partial class IdentityEndpoints
         {
             return new { signInAgainForMfa = false };
         }
+        // A device key counts on the client that owns it.
+        string? clientId = TasselliAssurance.NativeClientId(feature.Client);
         AuthenticationRequirements requirements = evaluator.Evaluate(
             facts,
             await evaluator.FactorsAsync(
                 login.Subject,
                 http.RequestAborted,
-                fresh: true
+                fresh: true,
+                clientId: clientId
             ),
             false,
             login.Assurance,
             evaluator.Now,
-            await evaluator.MfaPolicyAsync(login.Subject, http.RequestAborted)
+            await evaluator.MfaPolicyAsync(login.Subject, http.RequestAborted),
+            clientId
         );
         if (facts.Restriction is null && !requirements.SetupRequired)
         {

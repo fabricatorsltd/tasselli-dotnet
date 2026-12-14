@@ -991,6 +991,7 @@ public sealed partial class InteractiveSessionService(
                 is not (
                     StrongAuthenticationMethods.Totp
                     or StrongAuthenticationMethods.Passkey
+                    or StrongAuthenticationMethods.DeviceKey
                 )
         )
         {

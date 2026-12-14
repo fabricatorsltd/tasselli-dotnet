@@ -981,8 +981,22 @@ public static class SessionEndpoints
                 || forbiddenCodes?.Contains(error.Code) == true
                     ? 403
                 : 401;
+            // The device key hint of an MfaSetupRequired, only when true.
             return Results.Json(
-                new { code = error.Code, traceId = TasselliTraceId.Get(http) },
+                error.ClientError
+                    is MfaSetupRequiredError { FactorElsewhere: true }
+                    ? new
+                    {
+                        code = error.Code,
+                        factorElsewhere = true,
+                        traceId = TasselliTraceId.Get(http),
+                    }
+                    : (object)
+                        new
+                        {
+                            code = error.Code,
+                            traceId = TasselliTraceId.Get(http),
+                        },
                 statusCode: status
             );
         }

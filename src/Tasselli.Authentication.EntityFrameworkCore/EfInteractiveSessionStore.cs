@@ -1169,6 +1169,14 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         StrongAuthenticationMethods.Passkey => account
                             .Passkeys
                             .IsDefaultOrEmpty,
+                        // The key must be of the native client the session
+                        // is on.
+                        StrongAuthenticationMethods.DeviceKey => request
+                            .Client
+                            .Profile != SessionProfile.Native
+                            || !account.DeviceKeys.Any(key =>
+                                key.ClientId == request.Client.ClientId
+                            ),
                         _ => true,
                     }
                 )
