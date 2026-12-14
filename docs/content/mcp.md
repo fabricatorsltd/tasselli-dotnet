@@ -137,9 +137,31 @@ exporter runs:
   and `gen_ai.tool.name` are dropped from the metrics: the SDK records an
   unknown method with the caller's text. Tool calls still stand apart with
   `gen_ai.operation.name` = `execute_tool`.
+- Logs whose category starts with `ModelContextProtocol` keep only their
+  category, level, event id and trace ids in the OTLP export. The SDK writes
+  the client name and version, the method, the request id and exception
+  messages that quote the tool name at every level, so the body, the
+  formatted message, the attributes and the exception are removed. The
+  console and the other Serilog sinks still get the whole event.
 
 The filters run only in the providers that `AddTasselliObservability`
 configures; a second OpenTelemetry setup does not get them.
+
+### Caller trace context
+
+The SDK continues the trace named in `params._meta.traceparent` and
+`tracestate`. That would let any caller join our traces, choose the sampling
+decision and put its `tracestate` text on every span below. `MapTasselliMcp`
+removes `traceparent`, `tracestate`, `baggage`, `Correlation-Context` and
+`Request-Id` from `params._meta` before the SDK reads the body, so the SDK span
+nests under `tasselli.mcp.transport` and follows the HTTP request's trace and
+[trust policy](doc:observability#trust-incoming-trace-context). Other `_meta`
+fields are kept. To let callers continue their trace, for example an agent you
+run yourself:
+
+```csharp
+app.MapTasselliMcp("/mcp", "mcp", trustCallerTraceContext: true);
+```
 
 ### Authentication denials
 

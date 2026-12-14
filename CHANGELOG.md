@@ -56,6 +56,21 @@
 - MCP renames: the span `mcp.tool.call` is now `execute_tool {tool}` and the tag
   `mcp.tool.name` is now `gen_ai.tool.name`. Update trace queries and
   dashboards (#1).
+- Behavior change: `MapTasselliMcp` removes `traceparent`, `tracestate`,
+  `baggage`, `Correlation-Context` and `Request-Id` from `params._meta` before
+  the MCP SDK reads the request, so a caller no longer joins, samples or tags
+  the server's traces. The SDK span nests under `tasselli.mcp.transport`. The
+  new overload `MapTasselliMcp(route, policy, trustCallerTraceContext: true)`
+  keeps the caller's trace (#1).
+- The OTLP log export keeps only the category, level, event id and trace ids
+  of MCP SDK logs (categories `ModelContextProtocol*`): their body, formatted
+  message, attributes and exception carry the client name, method and tool
+  name the caller chose. Console and other Serilog sinks are unchanged (#1).
+- Without `AddTasselliHttpDiagnostics`, spans under the request activity that
+  ASP.NET Core starts outside OpenTelemetry were never sampled, so web hosts
+  exported no flow or MCP spans. That activity now counts as a root for
+  `TraceSamplingRatio`; a caller's `traceparent` flags still decide when it
+  continues one. Hosts with HTTP diagnostics are unchanged (#1).
 - Documentation: the observability and MCP guides, an OpenTelemetry Collector
   config, Prometheus alert rules and a Grafana dashboard under
   `docs/assets/observability` (#1).

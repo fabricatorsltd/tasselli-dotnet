@@ -280,6 +280,16 @@ Intestazioni, protocollo, timeout, compressione e certificati restano
 all'SDK, con le sue variabili `OTEL_EXPORTER_OTLP_*`, e il campionatore resta
 `TraceSamplingRatio`.
 
+Il campionatore segue lo span padre e applica `TraceSamplingRatio` a una
+radice. Senza `AddTasselliHttpDiagnostics`, ASP.NET Core avvia comunque una
+propria activity per la richiesta, fuori da OpenTelemetry e mai registrata;
+dalla 0.35.0 Tasselli la tratta come una radice, quindi i suoi span di flusso e
+MCP vengono esportati secondo il rapporto invece di andare persi. Quando
+quell'activity prosegue il `traceparent` di un chiamante, decide ancora il flag
+di campionamento del chiamante. L'activity stessa non viene mai esportata,
+quindi lo span Tasselli più alto di una richiesta del genere punta a un padre
+che il backend non ha.
+
 > **Intestazioni della piattaforma.** L'SDK applica
 > `OTEL_EXPORTER_OTLP_HEADERS` anche quando imposti `OtlpEndpoint`, quindi le
 > credenziali che una piattaforma destinava al proprio collector arrivano al
@@ -323,6 +333,9 @@ ripete in forma di testo, come li rende Serilog (gli argomenti stringa
 mantengono le virgolette: `hello "world"`). Una regola del collector che
 elimina o calcola l'hash di un attributo in base al nome non rimuove più il
 valore. Lascia l'opzione disattivata dove esistono regole di questo tipo.
+
+I log dell'SDK MCP escono senza corpo, attributi né eccezione, con o senza
+l'opzione (vedi la [telemetria MCP](doc:mcp#telemetry)).
 
 ## Aggiungere telemetria di runtime e del database
 

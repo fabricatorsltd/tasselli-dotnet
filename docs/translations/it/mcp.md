@@ -149,9 +149,32 @@ di qualsiasi exporter:
   registra un metodo sconosciuto con il testo del chiamante. Le chiamate agli
   strumenti restano distinguibili con `gen_ai.operation.name` =
   `execute_tool`.
+- I log la cui categoria inizia con `ModelContextProtocol` mantengono
+  nell'export OTLP solo categoria, livello, id dell'evento e id di traccia.
+  A ogni livello l'SDK scrive nome e versione del client, il metodo, l'id della
+  richiesta e messaggi di eccezione che citano il nome dello strumento, quindi
+  corpo, messaggio formattato, attributi ed eccezione vengono rimossi. La
+  console e gli altri sink Serilog ricevono comunque l'evento intero.
 
 I filtri agiscono solo nei provider che configura `AddTasselliObservability`;
 una seconda configurazione OpenTelemetry non li riceve.
+
+### Contesto di traccia del chiamante
+
+L'SDK prosegue la traccia indicata in `params._meta.traceparent` e
+`tracestate`. Così qualsiasi chiamante potrebbe unirsi alle nostre tracce,
+scegliere la decisione di campionamento e mettere il testo del suo
+`tracestate` su ogni span sottostante. `MapTasselliMcp` rimuove `traceparent`,
+`tracestate`, `baggage`, `Correlation-Context` e `Request-Id` da
+`params._meta` prima che l'SDK legga il corpo, quindi lo span dell'SDK si
+annida sotto `tasselli.mcp.transport` e segue la traccia e la
+[policy di fiducia](doc:observability#trust-incoming-trace-context) della
+richiesta HTTP. Gli altri campi di `_meta` restano. Per lasciare che i
+chiamanti proseguano la loro traccia, ad esempio un agente che gestisci tu:
+
+```csharp
+app.MapTasselliMcp("/mcp", "mcp", trustCallerTraceContext: true);
+```
 
 ### Rifiuti di autenticazione
 

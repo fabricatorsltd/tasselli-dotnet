@@ -254,6 +254,15 @@ traces and metrics to that address. `ServiceName` falls back to
 compression and certificates stay with the SDK's `OTEL_EXPORTER_OTLP_*`
 variables, and the sampler stays `TraceSamplingRatio`.
 
+The sampler follows the parent span, and applies `TraceSamplingRatio` to a
+root. Without `AddTasselliHttpDiagnostics`, ASP.NET Core still starts a request
+activity of its own, outside OpenTelemetry and never recorded; since 0.35.0
+Tasselli treats it as a root, so its flow and MCP spans are exported at the
+ratio instead of being dropped. When that activity continues a caller's
+`traceparent`, the caller's sampled flag still decides. The activity itself is
+never exported, so the top Tasselli span of such a request points to a parent
+that the backend does not have.
+
 > **Platform headers.** The SDK applies `OTEL_EXPORTER_OTLP_HEADERS` even when
 > you set `OtlpEndpoint`, so credentials a platform meant for its own
 > collector go to yours. Tasselli does not read or log them. If you set
@@ -294,6 +303,9 @@ log attributes; with the option the body repeats them in text, as Serilog
 renders it (string arguments keep their quotes: `hello "world"`). A collector
 rule that drops or hashes an attribute by name then no longer removes the
 value. Keep the option off wherever such rules exist.
+
+The MCP SDK's logs leave without body, attributes or exception, with or without
+the option (see [MCP telemetry](doc:mcp#telemetry)).
 
 ## Add runtime and database telemetry
 
