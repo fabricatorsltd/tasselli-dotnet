@@ -113,6 +113,10 @@ public sealed class ErrorWireShapeTests
                 new AccessPolicyUnavailableError(),
                 """{"code":"Authentication.AccessPolicyUnavailable","description":"The access policy is unavailable; try again later.","type":0}"""
             },
+            {
+                new PresenceUnavailableError(),
+                """{"code":"Presence.Unavailable","description":"Presence is unavailable; try again later.","type":0}"""
+            },
         };
 
     [Theory]
@@ -182,6 +186,10 @@ public sealed class ErrorWireShapeTests
         Assert.Equal(
             503,
             ErrorHttpStatus.Resolve(new AccessPolicyUnavailableError())
+        );
+        Assert.Equal(
+            503,
+            ErrorHttpStatus.Resolve(new PresenceUnavailableError())
         );
     }
 
