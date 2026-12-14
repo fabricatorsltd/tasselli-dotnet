@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OpenTelemetry.Exporter;
@@ -230,10 +231,15 @@ public static partial class ObservabilityRegistration
                     metricsBuilder.AddOtlpExporter(metrics.Configure);
                 }
             });
-        services.AddSingleton<IHostedService>(services => new ExportStartupLog(
-            services.GetRequiredService<ILoggerFactory>(),
-            [traces, metrics, logs]
-        ));
+        // Once, even when AddTasselliObservability runs twice.
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IHostedService, ExportStartupLog>(
+                services => new ExportStartupLog(
+                    services.GetRequiredService<ILoggerFactory>(),
+                    [traces, metrics, logs]
+                )
+            )
+        );
         if (logs.Enabled)
         {
             services.AddLogging(builder =>

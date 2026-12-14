@@ -313,6 +313,28 @@ public sealed class ConfigurationResolutionTests
     }
 
     [Fact]
+    public async Task CallingTwiceLogsEachStartupEventOnce()
+    {
+        var sink = new CapturingSink();
+        HostApplicationBuilder builder = Builder("");
+        for (int i = 0; i < 2; i++)
+        {
+            builder.AddTasselliObservability(
+                x =>
+                {
+                    x.ServiceName = "svc";
+                    x.EnableConsoleSink = false;
+                },
+                logger => logger.WriteTo.Sink(sink)
+            );
+        }
+        using IHost host = builder.Build();
+        await host.StartAsync();
+        Assert.Equal(3, Describe(sink).Count);
+        Assert.Equal(3, sink.Events.Count(IsExportEvent));
+    }
+
+    [Fact]
     public async Task OnlyTheLogsExporterTurnsOnSerilogProviders()
     {
         using IHost off = await StartAsync("OTEL_LOGS_EXPORTER=none", x =>
