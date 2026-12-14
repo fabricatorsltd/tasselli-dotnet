@@ -146,9 +146,13 @@ internal static class DatabaseTelemetry
         }
     }
 
+    // No wildcards: the span filter and the metric views match names
+    // exactly, so a pattern would subscribe names they do not cover.
     private static bool AreValid(IList<string> names) =>
         names.All(name =>
-            !string.IsNullOrWhiteSpace(name) && name.Length <= 200
+            !string.IsNullOrWhiteSpace(name)
+            && name.Length <= 200
+            && name.IndexOfAny(['*', '?']) < 0
         );
 
     // Removes everything from a database span that is not on the allowlist,

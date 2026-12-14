@@ -19,7 +19,8 @@
 - Nuove opzioni `IncludeRuntimeMetrics`, `IncludeDatabaseTraces`,
   `IncludeDatabaseMetrics`, `DatabaseProviders`, `AdditionalDatabaseSources`,
   `AdditionalDatabaseMeters` e `IncludeFormattedMessage`, tutte disattivate per
-  impostazione predefinita (RFC 0005).
+  impostazione predefinita (RFC 0005). I nomi dei driver aggiuntivi sono
+  esatti: un nome con `*` o `?` ferma l'avvio.
 - `DatabaseActivityInterceptor`, `AddTasselliDatabaseTracing<TContext>()` e
   `UseTasselliDatabaseTracing()` in `Tasselli.Observability.EntityFrameworkCore`
   registrano uno span `Tasselli.Database` per comando, senza testo SQL e senza

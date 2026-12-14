@@ -218,6 +218,9 @@ public sealed class DatabaseSpanFilterTests
     [InlineData("")]
     [InlineData(" ")]
     [InlineData("x201")]
+    [InlineData("*")]
+    [InlineData("Npgsql*")]
+    [InlineData("Test.Driver?")]
     public void AnInvalidAdditionalNameThrows(string name)
     {
         if (name == "x201")
