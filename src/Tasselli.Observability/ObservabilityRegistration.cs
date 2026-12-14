@@ -208,6 +208,7 @@ public static partial class ObservabilityRegistration
                             RemoveUrl(activity);
                     });
                 DatabaseTelemetry.ConfigureTracing(tracing, options);
+                McpSdkTelemetry.ConfigureTracing(tracing);
                 if (traces.Enabled)
                 {
                     tracing.AddOtlpExporter(traces.Configure);
@@ -223,6 +224,7 @@ public static partial class ObservabilityRegistration
                     metricsBuilder.AddMeter("System.Runtime");
                 }
                 DatabaseTelemetry.ConfigureMetrics(metricsBuilder, options);
+                McpSdkTelemetry.ConfigureMetrics(metricsBuilder);
                 if (metrics.Enabled)
                 {
                     metricsBuilder.AddOtlpExporter(metrics.Configure);
