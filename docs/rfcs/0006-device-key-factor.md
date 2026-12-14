@@ -1,10 +1,10 @@
 # RFC 0006: Device key factor for native apps
 
-- Status: Proposed
+- Status: Accepted
 - Target version: 0.36.0
 - Created: 2026-12-13
 - Discussion: [#7](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/7)
-- Tracking issue: None
+- Tracking issue: [#11](https://github.com/fabricatorsltd/tasselli-dotnet/issues/11)
 - Supersedes: None
 - Superseded by: None
 
