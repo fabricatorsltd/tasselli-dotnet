@@ -49,6 +49,13 @@ public interface ISessionEndChannel
     Task PublishAsync(SessionEnd end, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// A session end channel that removes stored data of the ended sessions and
+/// closes no hub connection. The realtime start check ignores it when it looks
+/// for a channel that reaches every hub process.
+/// </summary>
+public interface ISessionEndCleanup : ISessionEndChannel;
+
 // The account key K of a subject, the same text AuthenticationRules.SubjectKey
 // returns, for packages that match it without the authentication package.
 internal static class SessionSubjectKeys

@@ -263,7 +263,13 @@ internal sealed partial class RealtimeSessionSweep(
                 ["Invalid realtime configuration."]
             );
         }
-        if (channels.All(channel => channel is LocalSessionEndChannel))
+        // A cleanup channel removes stored data and closes no connection, so
+        // it never stands in for a channel that reaches every hub process.
+        if (
+            channels.All(channel =>
+                channel is LocalSessionEndChannel or ISessionEndCleanup
+            )
+        )
         {
             if (settings.RequireDistributedChannel)
             {
