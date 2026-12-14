@@ -35,6 +35,19 @@ public static class McpHttpRegistration
         this IEndpointRouteBuilder endpoints,
         string route,
         string authorizationPolicy
+    ) => MapTasselliMcp(endpoints, route, authorizationPolicy, false);
+
+    /// <summary>
+    /// Maps the MCP endpoint. Unless trustCallerTraceContext is true, the
+    /// trace context fields of params._meta (traceparent, tracestate, baggage)
+    /// are removed before the MCP SDK reads them, so a caller cannot join,
+    /// sample or tag the server's traces.
+    /// </summary>
+    public static IEndpointConventionBuilder MapTasselliMcp(
+        this IEndpointRouteBuilder endpoints,
+        string route,
+        string authorizationPolicy,
+        bool trustCallerTraceContext
     )
     {
         ArgumentNullException.ThrowIfNull(endpoints);
@@ -78,6 +91,13 @@ public static class McpHttpRegistration
                         feature.MaxRequestBodySize = maximum;
                     }
                     outcome = Allowed;
+                    if (!trustCallerTraceContext)
+                    {
+                        await McpCallerTraceContext.RemoveAsync(
+                            limited,
+                            maximum
+                        );
+                    }
                     await handler(limited);
                 }
                 try

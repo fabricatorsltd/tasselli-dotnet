@@ -54,6 +54,7 @@
   "Interval of a database after a pass with work or a work hint, and the base of the idle doubling; default 1 second.",
   "Mail for every type except signed-in and the impersonation notices; default true.",
   "Mail for signed-in as well (in-app only by default); needs Mail.",
+  "Maps the MCP endpoint. Unless trustCallerTraceContext is true, the trace context fields of params._meta (traceparent, tracestate, baggage) are removed before the MCP SDK reads them, so a caller cannot join, sample or tag the server's traces.",
   "Meter names of other database drivers, filtered like the known providers.",
   "Names a field with a stable key (lowercase letters, digits, '.', '_' and '-', at most 128) and optionally a presentation hint. Without it the field is stored under its property path. Adopting a key on a field that already has entries changes its name from the path to the key and splits its history.",
   "Notifies the target when a staff impersonation starts and ends, in-app only; off by default. The person can mute these two types.",

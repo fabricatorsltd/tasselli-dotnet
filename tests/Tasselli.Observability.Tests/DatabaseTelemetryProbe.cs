@@ -182,7 +182,10 @@ internal sealed record SpanSnapshot(
     Dictionary<string, object?> Tags,
     string[] Events,
     string SpanId,
-    string ParentSpanId
+    string ParentSpanId,
+    string TraceId,
+    string TraceState,
+    string[] Links
 )
 {
     public static SpanSnapshot Of(Activity activity) =>
@@ -194,15 +197,38 @@ internal sealed record SpanSnapshot(
             activity.TagObjects.ToDictionary(x => x.Key, x => x.Value),
             [.. activity.Events.Select(x => x.Name)],
             activity.SpanId.ToString(),
-            activity.ParentSpanId.ToString()
+            activity.ParentSpanId.ToString(),
+            activity.TraceId.ToString(),
+            activity.TraceStateString ?? "",
+            [
+                .. activity.Links.SelectMany(x =>
+                    new[]
+                    {
+                        x.Context.TraceId.ToString(),
+                        x.Context.SpanId.ToString(),
+                        x.Context.TraceState ?? "",
+                    }
+                ),
+            ]
         );
 
-    // Every string an exporter could send.
+    // Every string the OTLP exporter sends. It names the span with
+    // DisplayName; the OperationName the SDK set from the caller's text is
+    // not sent.
     public IEnumerable<string> Strings() =>
-        new[] { Name, StatusDescription ?? "" }
+        new[]
+        {
+            Name,
+            StatusDescription ?? "",
+            TraceId,
+            SpanId,
+            ParentSpanId,
+            TraceState,
+        }
             .Concat(Tags.Keys)
             .Concat(Tags.Values.Select(x => x?.ToString() ?? ""))
-            .Concat(Events);
+            .Concat(Events)
+            .Concat(Links);
 }
 
 internal sealed record MetricSnapshot(

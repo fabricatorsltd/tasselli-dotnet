@@ -146,6 +146,126 @@ public sealed class McpSdkTelemetryTests
         );
     }
 
+    // The SDK continues the trace in params._meta. By default it leaves the
+    // body first: no exported span carries the caller's trace id or state,
+    // and the SDK span nests under the transport span. Trusted, the SDK span
+    // and the tool span under it continue the caller's trace.
+    [Theory]
+    [InlineData(false, "01")]
+    [InlineData(false, "00")]
+    [InlineData(true, "01")]
+    public async Task CallerTraceContextInMetaFollowsTheOption(
+        bool trust,
+        string flags
+    )
+    {
+        string canary = Guid.NewGuid().ToString("N");
+        string traceId = ActivityTraceId.CreateRandom().ToHexString();
+        var spans = new ConcurrentQueue<SpanSnapshot>();
+        await using WebApplication app = await StartAsync(
+            spans,
+            new(),
+            trustCallerTraceContext: trust
+        );
+        using HttpClient http = app.GetTestClient();
+
+        await PostAsync(
+            http,
+            "tools/call",
+            new
+            {
+                name = "call_tool",
+                arguments = new
+                {
+                    toolId = "maker.app.read",
+                    version = "0",
+                    contractHash = new string('0', 64),
+                    arguments = new { },
+                },
+                _meta = new
+                {
+                    traceparent = $"00-{traceId}-{ActivitySpanId.CreateRandom().ToHexString()}-{flags}",
+                    tracestate = "canary=" + canary,
+                },
+            },
+            canary
+        );
+        TracerProvider tracer =
+            app.Services.GetRequiredService<TracerProvider>();
+        for (
+            int i = 0;
+            i < 100
+                && !(
+                    spans.Any(x => x.Source == Sdk)
+                    && spans.Any(x =>
+                        x.Name.StartsWith(
+                            "execute_tool ",
+                            StringComparison.Ordinal
+                        )
+                    )
+                    && spans.Any(x => x.Name == "tasselli.mcp.transport")
+                );
+            i++
+        )
+        {
+            await Task.Delay(50);
+            tracer.ForceFlush();
+        }
+
+        SpanSnapshot sdk = Assert.Single(spans, x => x.Source == Sdk);
+        Assert.Equal("tools/call call_tool", sdk.Name);
+        SpanSnapshot tool = Assert.Single(spans, x =>
+            x.Name.StartsWith("execute_tool ", StringComparison.Ordinal)
+        );
+        SpanSnapshot transport = Assert.Single(spans, x =>
+            x.Name == "tasselli.mcp.transport"
+        );
+        Assert.Equal(sdk.SpanId, tool.ParentSpanId);
+        Assert.NotEqual(traceId, transport.TraceId);
+        if (trust)
+        {
+            Assert.Equal(traceId, sdk.TraceId);
+            Assert.Equal(traceId, tool.TraceId);
+            return;
+        }
+        Assert.Equal(transport.SpanId, sdk.ParentSpanId);
+        Assert.Equal(transport.TraceId, tool.TraceId);
+        Assert.DoesNotContain(spans.SelectMany(x => x.Strings()), text =>
+            text.Contains(traceId, StringComparison.Ordinal)
+            || text.Contains(canary, StringComparison.Ordinal)
+        );
+    }
+
+    // A sampled parent in params._meta cannot force recording past
+    // TraceSamplingRatio.
+    [Fact]
+    public async Task CallerTraceContextInMetaCannotForceSampling()
+    {
+        var spans = new ConcurrentQueue<SpanSnapshot>();
+        await using WebApplication app = await StartAsync(
+            spans,
+            new(),
+            options => options.TraceSamplingRatio = 0
+        );
+        using HttpClient http = app.GetTestClient();
+
+        await PostAsync(
+            http,
+            "tools/list",
+            new
+            {
+                _meta = new
+                {
+                    traceparent = $"00-{ActivityTraceId.CreateRandom().ToHexString()}-{ActivitySpanId.CreateRandom().ToHexString()}-01",
+                },
+            },
+            "forced"
+        );
+        await WaitForTransportAsync(app, spans, exported: false);
+
+        Assert.Empty(spans);
+    }
+
     // The SDK logs the client name, the method and the exception of a failed
     // handler, which quotes the tool name. The OTLP copy keeps none of them;
     // the Serilog sinks still get the whole event.
@@ -255,7 +375,8 @@ public sealed class McpSdkTelemetryTests
         Action<ObservabilityOptions>? configure = null,
         Action<LoggerConfiguration>? configureLogger = null,
         Action<WebApplicationBuilder>? configureHost = null,
-        bool httpDiagnostics = true
+        bool httpDiagnostics = true,
+        bool trustCallerTraceContext = false
     )
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
@@ -308,7 +429,7 @@ public sealed class McpSdkTelemetryTests
         );
         WebApplication app = builder.Build();
         app.UseAuthorization();
-        app.MapTasselliMcp("/mcp", "mcp");
+        app.MapTasselliMcp("/mcp", "mcp", trustCallerTraceContext);
         await app.StartAsync();
         return app;
     }
