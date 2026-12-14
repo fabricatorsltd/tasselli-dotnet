@@ -34,7 +34,10 @@
   serie di metriche dei meter `Tasselli.Auditing`, `Tasselli.Authentication`,
   `Tasselli.Detection`, `Tasselli.Notifications`, `Tasselli.Realtime` e
   `Tasselli.Mcp`, e il meter e la sorgente `Experimental.ModelContextProtocol`
-  dell'SDK MCP (RFC 0005, #1).
+  dell'SDK MCP (RFC 0005, #1). Un processore di span e una view delle metriche
+  tolgono dalla telemetria dell'SDK i nomi di strumenti, prompt e risorse
+  inviati dal chiamante, gli id delle richieste e il testo degli errori; le
+  metriche dell'SDK perdono `mcp.method.name` e `gen_ai.tool.name` (#1).
 - Nuovi span sempre attivi per accesso, refresh, verifica rafforzata e
   cancellazione, sigillatura, checkpoint e verifica dell'audit, pubblicazione
   delle notifiche, consegna realtime e fan-out della posta, connessione,
@@ -46,7 +49,10 @@
   `tasselli.mcp.tool.result.size`, `tasselli.mcp.refusals`,
   `tasselli.mcp.catalog.searches` e `tasselli.mcp.transport.requests`, e un tag
   per il tipo di chiamante. `AddTasselliMcpHttp` registra anche le risposte 401
-  e 403 con un decoratore di `IPolicyEvaluator` (#1).
+  e 403 con un decoratore di `IPolicyEvaluator`, scrive un Warning all'avvio
+  quando un `IPolicyEvaluator` dell'host registrato dopo lo sostituisce, e
+  conta come `cancelled` una richiesta interrotta dal client. `error.type` è il
+  nome del tipo di eccezione senza namespace (#1).
 - Ridenominazioni MCP: lo span `mcp.tool.call` ora è `execute_tool {tool}` e il
   tag `mcp.tool.name` ora è `gen_ai.tool.name`. Aggiorna le query sulle tracce
   e i dashboard (#1).

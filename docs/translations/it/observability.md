@@ -436,7 +436,7 @@ meter o una sorgente di Tasselli esiste ma non è sottoscritto.
 | `Tasselli.Notifications` | `tasselli.notifications.*` | sì |
 | `Tasselli.Realtime` | `tasselli.realtime.*` | sì |
 | `Tasselli.Mcp` | `tasselli.mcp.*` (vedi [telemetria MCP](doc:mcp#telemetry)) | sì |
-| `Experimental.ModelContextProtocol` | le metriche dell'SDK MCP | sì |
+| `Experimental.ModelContextProtocol` | le metriche dell'SDK MCP, con il testo del chiamante filtrato da span e metriche (vedi [telemetria MCP](doc:mcp#telemetry)) | sì |
 
 Con l'aggiornamento alla 0.35.0 questi flussi di metriche si aggiungono agli
 host che già esportano. Valuta il costo del tuo backend di metriche prima del

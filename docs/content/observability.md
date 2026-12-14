@@ -401,7 +401,7 @@ exists but is not subscribed.
 | `Tasselli.Notifications` | `tasselli.notifications.*` | yes |
 | `Tasselli.Realtime` | `tasselli.realtime.*` | yes |
 | `Tasselli.Mcp` | `tasselli.mcp.*` (see [MCP telemetry](doc:mcp#telemetry)) | yes |
-| `Experimental.ModelContextProtocol` | the MCP SDK's own metrics | yes |
+| `Experimental.ModelContextProtocol` | the MCP SDK's own metrics, with caller text filtered out of spans and metrics (see [MCP telemetry](doc:mcp#telemetry)) | yes |
 
 Upgrading to 0.35.0 adds these metric series to hosts that already export.
 Check the cost of your metrics backend before you roll out.

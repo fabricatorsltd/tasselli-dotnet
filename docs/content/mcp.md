@@ -35,7 +35,8 @@ and source and to the MCP SDK's `Experimental.ModelContextProtocol` source and
 meter in every host that calls `AddTasselliObservability` (see
 [observability](doc:observability#know-what-tasselli-records)). Nothing here
 records a caller-supplied string: tool names are catalog ids or `unknown`, and
-every other tag is a closed set.
+every other tag is a closed set. The SDK's spans and metrics are filtered to
+the same rule, as described under "The SDK's own telemetry".
 
 ### Spans
 
@@ -48,12 +49,14 @@ every other tag is a closed set.
 `tasselli.mcp.caller.kind` is `anonymous`, `session`, `credential` or `other`;
 the kind comes from the principal only, never from its tenant, client, account or scope.
 `tasselli.mcp.transport.outcome` is `allowed`, `unauthenticated`, `forbidden`,
-`body_too_large` or `failed`. `error.type` is a refusal code
-(`Mcp.InvalidArguments`, `Mcp.ToolUnavailable`, `Mcp.ContractChanged`,
-`Mcp.OperationKeyRequired`, `Mcp.ResultTooLarge`, and for searches
-`Mcp.InvalidSearch` and `Mcp.CatalogChanged`) or the full name of the
-exception type. Every refusal now leaves an Error span, a metric and a Warning
-log.
+`body_too_large`, `failed` or `cancelled`. `cancelled` means the client went
+away during the request; it is not an error and logs nothing. `error.type` is a
+refusal code (`Mcp.InvalidArguments`, `Mcp.ToolUnavailable`,
+`Mcp.ContractChanged`, `Mcp.OperationKeyRequired`, `Mcp.ResultTooLarge`, and
+for searches `Mcp.InvalidSearch` and `Mcp.CatalogChanged`), a transport outcome
+for a refused request, or the name of the exception type without its namespace,
+such as `InvalidOperationException`. Every refusal now leaves an Error span, a
+metric and a Warning log.
 
 **Renamed in 0.35.0.** The span `mcp.tool.call` is now `execute_tool {tool}`
 and the tag `mcp.tool.name` is now `gen_ai.tool.name`, following the
@@ -64,7 +67,9 @@ trace queries and dashboards that use the old names.
 The warnings are `MCP tool {ToolId} refused with {Reason}`,
 `MCP tool {ToolId} failed with {ErrorType}`,
 `MCP catalog search refused with {Reason}` and
-`MCP catalog search failed with {ErrorType}`. A cancelled call logs nothing.
+`MCP catalog search failed with {ErrorType}` and, for a refused transport
+request, `MCP transport request refused with {Reason}`, where the reason is the
+transport outcome. A cancelled call logs nothing.
 
 ### Metrics
 
@@ -77,7 +82,9 @@ The warnings are `MCP tool {ToolId} refused with {Reason}`,
 | `tasselli.mcp.catalog.searches` | `{search}` | `tasselli.mcp.caller.kind`, `tasselli.mcp.call.outcome`, `error.type` |
 | `tasselli.mcp.transport.requests` | `{request}` | `tasselli.mcp.caller.kind`, `tasselli.mcp.transport.outcome` |
 
-The call duration histogram has buckets from 10 ms to 300 s.
+The call duration histogram has buckets from 10 ms to 300 s. The result size
+histogram has buckets from 256 B up to 262144 B, the result limit; a result
+refused as too large lands above the last bucket.
 
 **Cardinality.** The tool tag takes one value per catalog tool, at most 10000
 plus `unknown`. For a large catalog, drop it with a view on the same
@@ -110,10 +117,29 @@ Spans keep the tool name.
 ### The SDK's own telemetry
 
 The SDK adds `mcp.server.operation.duration` and `mcp.server.session.duration`
-and its own spans. Its span tags include `mcp.session.id` and
-`jsonrpc.request.id`, and its status description equals the `Mcp.*` code of a
-refusal. Both values identify a session or a request, not a person; drop them
-in your pipeline if your policy treats them as identifiers.
+and its own spans. As shipped, the SDK puts what the caller sent into them: the
+span name is `{method} {tool or prompt name}`, and the tool name, prompt name,
+resource URI, request id and the error message or tool output reach tags and
+the status description. `AddTasselliObservability` filters both before any
+exporter runs:
+
+- Spans keep only `mcp.method.name`, `gen_ai.tool.name`,
+  `gen_ai.operation.name`, `mcp.protocol.version`, `network.transport`,
+  `network.protocol.name`, `error.type` and `rpc.response.status_code`. A
+  method the SDK does not define becomes `_OTHER`; a tool other than
+  `search_tools` or `call_tool` becomes `unknown`. The span name is rebuilt
+  from them, such as `tools/call call_tool`. An Error span keeps its status
+  without a description. `mcp.session.id`, `jsonrpc.request.id`,
+  `gen_ai.prompt.name` and `mcp.resource.uri` are removed.
+- Metrics keep only `gen_ai.operation.name`, `mcp.protocol.version`,
+  `network.transport`, `network.protocol.name`, `error.type` and
+  `rpc.response.status_code`. A view cannot map values, so `mcp.method.name`
+  and `gen_ai.tool.name` are dropped from the metrics: the SDK records an
+  unknown method with the caller's text. Tool calls still stand apart with
+  `gen_ai.operation.name` = `execute_tool`.
+
+The filters run only in the providers that `AddTasselliObservability`
+configures; a second OpenTelemetry setup does not get them.
 
 ### Authentication denials
 
@@ -130,7 +156,7 @@ Two limits:
 
 - A host `IPolicyEvaluator` registered **after** `AddTasselliMcpHttp` replaces
   the decorator. Its answer is kept and the telemetry is lost. Register yours
-  first.
+  first. At start the host logs a Warning when this happens.
 - A rejection written by custom middleware before `UseAuthorization` is not
   covered.
 
