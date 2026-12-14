@@ -163,13 +163,13 @@ internal sealed class RealtimeSessionFilter(
         Activity? activity = RealtimeActivities.Source.StartActivity(
             RealtimeActivities.Connect
         );
-        RegistrationOutcome outcome = registry.Register(connection);
-        activity?.SetTag(
-            "tasselli.realtime.registration",
-            RealtimeActivities.Name(outcome)
-        );
         try
         {
+            RegistrationOutcome outcome = registry.Register(connection);
+            activity?.SetTag(
+                "tasselli.realtime.registration",
+                RealtimeActivities.Name(outcome)
+            );
             if (
                 outcome
                 is RegistrationOutcome.Recheck

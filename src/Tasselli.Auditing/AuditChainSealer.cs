@@ -167,12 +167,22 @@ public sealed class AuditChainSealer(
         }
         finally
         {
-            await source.ReleaseAsync(chainId, owner, CancellationToken.None);
-            if (activity is not null)
+            try
             {
-                activity.SetTag("tasselli.audit.sealed", total);
-                activity.SetTag("tasselli.audit.batches", batches);
-                activity.Dispose();
+                await source.ReleaseAsync(
+                    chainId,
+                    owner,
+                    CancellationToken.None
+                );
+            }
+            finally
+            {
+                if (activity is not null)
+                {
+                    activity.SetTag("tasselli.audit.sealed", total);
+                    activity.SetTag("tasselli.audit.batches", batches);
+                    activity.Dispose();
+                }
             }
         }
     }
