@@ -1,10 +1,10 @@
 # RFC 0003: Document presence
 
-- Status: Proposed
+- Status: Accepted
 - Target version: 0.35.0
 - Created: 2026-12-13
 - Discussion: [#4](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/4)
-- Tracking issue: None
+- Tracking issue: [#8](https://github.com/fabricatorsltd/tasselli-dotnet/issues/8)
 - Supersedes: None
 - Superseded by: None
 
@@ -812,13 +812,13 @@ Sources:
 
 ## Unresolved questions
 
-- **Erasure participant.** The `Erased` session end and the sweep remove a
-  subject's entries within `EntryLifetime + SweepInterval`. Recommendation:
-  no participant; say so in the erasure guide. Add one if a host needs the
-  erasure report to list the presence table.
-- **Viewing in impersonation.** Recommendation as written: read-only.
-  Alternative: write entries flagged as impersonated and show them as
-  "support".
+None. Settled at acceptance:
+
+- **Erasure participant.** None. The `Erased` session end and the sweep
+  remove a subject's entries within `EntryLifetime + SweepInterval`; the
+  erasure guide says so.
+- **Viewing in impersonation.** Read-only, as written: an impersonation
+  session reads presence and never writes entries.
 
 ## Future possibilities
 
