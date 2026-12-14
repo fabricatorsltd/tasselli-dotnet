@@ -323,7 +323,7 @@ public sealed record SearchProviderDescriptor(
     string Id, ImmutableArray<string> Permissions, ImmutableArray<string> Types)
 {
     // Overrides SearchOptions.ProviderTimeout and is overridden by
-    // SearchOptions.ProviderTimeouts; 100 ms to Deadline.
+    // SearchOptions.ProviderTimeouts; 100 ms to 15 s, cut to Deadline at use.
     public TimeSpan? Timeout { get; init; }
 }
 
@@ -430,11 +430,11 @@ prints a placeholder. Products may derive their own filters from
 Registration, in `Tasselli.Infrastructure`:
 
 - `AddTasselliSearch(Action<SearchOptions>?)` registers `ISearch` as scoped,
-  the options with `ValidateOnStart`, the singleton options snapshot and the
-  singleton that holds every provider's bulkhead and breaker,
-  `TimeProvider.System` unless one is registered, and `SearchStartCheck`.
-  The options validator checks values and ranges only; provider ids used as
-  keys are checked by `SearchStartCheck`.
+  the options, validated by `SearchStartCheck`, the singleton options
+  snapshot and the singleton that holds every provider's bulkhead and
+  breaker, `TimeProvider.System` unless one is registered, and
+  `SearchStartCheck`. An internal `SearchOptionsValidator` checks values and
+  ranges only; provider ids used as keys are checked by `SearchStartCheck`.
 - `AddTasselliSearchProvider<TProvider>(SearchProviderDescriptor)` registers
   the provider as scoped and adds its descriptor to the catalog. The
   descriptor is given at registration, so the catalog is known without
@@ -463,7 +463,8 @@ fails the start when:
   everybody without an error;
 - `PermissionCatalog` or `PermissionChecker` is not registered
   (`AddTasselliAuthorization` is missing);
-- a descriptor's `Timeout` is outside 100 ms to `Deadline`;
+- a descriptor's `Timeout` is outside 100 ms to 15 s;
+- a `SearchOptions` value is outside its range (`SearchOptionsValidator`);
 - a descriptor declares no type or more than 16, or a type that breaks the
   hit `Type` grammar;
 - a key of `SearchOptions.Weights` or `SearchOptions.ProviderTimeouts` is
@@ -484,7 +485,7 @@ public sealed class SearchOptions
     public int MinimumQueryLength { get; set; } = 2;                           // 1 to 10, after trimming
     public int MaximumQueryLength { get; set; } = 200;                         // 16 to 500
     public TimeSpan Deadline { get; set; } = TimeSpan.FromSeconds(2);          // 200 ms to 15 s
-    public TimeSpan ProviderTimeout { get; set; } = TimeSpan.FromSeconds(1);   // 100 ms to Deadline
+    public TimeSpan ProviderTimeout { get; set; } = TimeSpan.FromSeconds(1);   // 100 ms to 15 s; cut to Deadline at use
     public TimeSpan AuthorizationTimeout { get; set; } = TimeSpan.FromSeconds(2); // 100 ms to 10 s
     public int MaximumResultsPerProvider { get; set; } = 20;                   // 1 to 100
     public int MaximumResults { get; set; } = 50;                              // 1 to 200
@@ -492,7 +493,7 @@ public sealed class SearchOptions
     public int MaximumFiltersPerInterpreter { get; set; } = 4;                 // 1 to MaximumFilters
     public TimeSpan InterpreterBudget { get; set; } = TimeSpan.FromMilliseconds(20); // 1 ms to 500 ms, warning only
     public int MaximumConcurrentCalls { get; set; } = 16;                      // per provider and instance, 1 to 256
-    public int MaximumAbandonedCalls { get; set; } = 4;                        // per provider and instance, 1 to 64
+    public int MaximumAbandonedCalls { get; set; } = 4;                        // per provider and instance, 1 to MaximumConcurrentCalls
     public TimeSpan BreakDuration { get; set; } = TimeSpan.FromSeconds(30);    // 5 s to 5 min
     public IDictionary<string, double> Weights { get; } =                      // each > 0 and <= 10; default 1
         new Dictionary<string, double>(StringComparer.Ordinal);
@@ -515,9 +516,18 @@ keep a last valid value: after a reload, every read of `CurrentValue`
 validates again and throws while the configuration is invalid. Tasselli
 therefore keeps a singleton snapshot:
 
-- At construction it takes the value validated at start. It subscribes with
-  `OnChange`, and on each change it calls `Get(Options.DefaultName)` inside
-  a `try` that catches `OptionsValidationException`.
+- `SearchOptions` has no `IValidateOptions` and no `ValidateOnStart`.
+  `IOptionsMonitor<T>` validates before it calls `OnChange` listeners, so
+  an invalid reload would never reach the snapshot and would throw an
+  `AggregateException` into the configuration reload. The snapshot
+  subscribes with `ChangeToken.OnChange` to every
+  `IOptionsChangeTokenSource<SearchOptions>` whose name is
+  `Options.DefaultName`, and on each change builds the value with
+  `IOptionsFactory<SearchOptions>.Create(Options.DefaultName)` and runs
+  `SearchOptionsValidator`, both inside a `try`.
+- `SearchStartCheck` builds the snapshot in `StartingAsync` from the value
+  it validates. The snapshot keeps that start value alongside the published
+  one, and the guard holder takes its sizes from the start value.
 - On success it drops `Weights` and `ProviderTimeouts` keys that name no
   registered provider, logs a warning naming each dropped key, and
   publishes the filtered copy to a volatile field. Dropped keys are not
@@ -537,7 +547,10 @@ fixed for the life of the process. A reload that changes them is accepted
 for the other members and logs a warning that names them and says a
 restart is needed. `Deadline` is also the reference for the BFF's
 `timeoutMs`; the guide says that raising it live needs the BFF's timeout
-raised too, or the browser sees a timeout instead of `incomplete`.
+raised too, or the browser sees a timeout instead of `incomplete`. The same
+holds for the BFF's query length check when `MaximumQueryLength` changes. A
+caller outside a request creates a DI scope per search, as the guide shows,
+because `ISearch` and the availability are scoped.
 
 ### Search: one request
 
@@ -614,7 +627,7 @@ drops a hit because it does not match a filter.
 
 ### Search: fan-out
 
-Each allowed provider runs in its own DI scope created from
+Each allowed and enabled provider runs in its own DI scope created from
 `IServiceScopeFactory`. EF Core forbids concurrent use of one `DbContext`,
 and the request scope's context is shared by every scoped provider.
 
@@ -676,8 +689,14 @@ async Task ReleaseWhenDoneAsync(
   - **Bulkhead.** At most `MaximumConcurrentCalls` calls of one provider run
     at once, abandoned ones included. When the bulkhead is full, the
     provider is skipped for this request and listed in `incomplete`.
-  - **Breaker.** A call is abandoned when `WaitAsync` gives up on it and
-    stops being abandoned when its task ends. When `MaximumAbandonedCalls`
+  - **Breaker.** A call is abandoned when `WaitAsync` gives up on it
+    because of its provider timeout or `Deadline`, and stops being
+    abandoned when its task ends. A call that the caller cancelled holds its
+    bulkhead slot until it ends but does not count toward the breaker, so a
+    person typing fast cannot open it for everyone. The breaker is checked
+    before `bulkhead.TryEnter`, so a provider whose slots are all held by
+    abandoned calls is skipped with reason `breaker`, and a breaker skip
+    never takes a slot. When `MaximumAbandonedCalls`
     abandoned calls of one provider are running, the breaker opens: the
     provider is skipped and listed in `incomplete`. When `BreakDuration` has
     passed, calls resume only if fewer than `MaximumAbandonedCalls`
@@ -1490,15 +1509,19 @@ Targets a Kit minor after the Tasselli release that ships phases (a) and
     in the answer, the logs or the metrics;
   - a permission check that throws or times out answering 503 with no
     provider called;
-  - a permission id missing from the catalog, a duplicate id and an unknown
-    weight key failing the start;
+  - a permission id missing from the catalog, a duplicate id, an unknown
+    weight key and an unknown `ProviderTimeouts` key failing the start;
+  - caller aborts never opening the breaker, and the breaker skipping with
+    reason `breaker` when `MaximumAbandonedCalls` equals
+    `MaximumConcurrentCalls` and every slot is held by an abandoned call;
   - each permission id checked once per request;
   - availability: a provider it leaves out never constructed, called or
     named, exactly like a forbidden one; one call per request with only the
     allowed ids; an extra id it returns ignored; a throw or a timeout
     answering 503 with no provider called; a provider turned off and on
     between two requests; no availability registered meaning every allowed
-    provider runs;
+    provider runs; an empty set answering an empty 200 with no provider
+    constructed;
   - live options: a reload of `Weights`, `ProviderTimeouts`, `Deadline` and
     `MaximumResults` applied from the next request, one request that spans
     a reload using one snapshot, an invalid reload keeping the last valid
