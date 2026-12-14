@@ -21,11 +21,11 @@ filters. **Usage memory** keeps one aggregate row per person, scope and item
 used, with a frecency score: frequency with exponential time decay. It answers
 "frequently used" and "recent" after the product rechecks every item. Rows
 expire after 90 days without use. The person can delete them or opt out, and
-the subject erasure removes them. **A PostgreSQL package** adds trigram search
-helpers. The Kit side is an accessible command palette, a BFF module and a
-browser client that batches usage writes. Delivery comes in four phases: the
-search core, usage memory, the PostgreSQL package and the Kit. Nothing changes
-for a host that registers none of them.
+the subject erasure removes them. The guide shows trigram search on
+PostgreSQL as product code. The Kit side is an accessible command palette, a
+BFF module and a browser client that batches usage writes. Delivery comes in
+three phases: the search core, usage memory and the Kit. Nothing changes for
+a host that registers none of them.
 
 ## Motivation
 
@@ -282,7 +282,6 @@ possibilities](#future-possibilities)).
 | `Tasselli.Kernel` | `SearchUnavailableError` and `UsageUnavailableError`. |
 | `Tasselli.Infrastructure` | The search service and fan-out, the usage service, `EfUsageStore` and `MemoryUsageStore`, `UsageSweep`, the start checks, the erasure store and the meters. |
 | `Tasselli.Search.AspNetCore` (new) | `MapTasselliSearch` and `MapTasselliUsage`. References `Tasselli.Application` and `Tasselli.Kernel.AspNetCore`, as `Tasselli.Presence.AspNetCore` does. |
-| `Tasselli.Search.PostgreSql` (new, phase c) | Trigram and unaccent helpers over `Npgsql.EntityFrameworkCore.PostgreSQL`. |
 
 ### Scope
 
@@ -717,8 +716,8 @@ folded text gives the same answer on all three, which is why the guide
 example does that. Without escaping, a person who types `%` or
 `_` gets every row, which is a cost problem and a probe for row counts.
 `SearchText.Fold` gives products a folded copy of a column, kept on save, for
-accent-insensitive matching on any provider. The PostgreSQL package builds on
-it.
+accent-insensitive matching on any provider. The PostgreSQL example in the
+guide builds on it.
 
 ### Usage memory: public API
 
@@ -1470,18 +1469,6 @@ Targets a Kit minor after the Tasselli release that ships phases (a) and
     same `RerunAfter` and the same final status as a real run, and a legacy
     scope looking up the old key and reporting the same `RerunAfter`.
   - The registration refused without the store or over another context.
-- **PostgreSQL package**, `Category=Postgres` only:
-  - trigram matching with and without accents;
-  - the `<%` operator using the GIN index, checked with `EXPLAIN` in the
-    test (tests may use SQL text);
-  - the similarity exposed as a score from 0 to 1;
-  - the extension and the index present in a migration generated from the
-    model helpers.
-
-  The `Category=Postgres` suites also run against SQL Server when only
-  `TASSELLI_TEST_SQLSERVER` is set (`tests/Tasselli.Testing/TestServer.cs`).
-  These tests therefore use a new `PostgresOnlyFact` that skips when
-  `TestServer.UsesSqlServer` is true.
 - **HTTP.**
   - Golden route shapes, `no-store`, CSRF, every body cap (the search cap
     derived from `MaximumQueryLength`), the API key principal, the envelope
@@ -1514,7 +1501,7 @@ Targets a Kit minor after the Tasselli release that ships phases (a) and
 
 ### Delivery plan
 
-One RFC and one tracking issue, with four phases. Each phase ships on its
+One RFC and one tracking issue, with three phases. Each phase ships on its
 own, one commit per slice:
 
 1. **(a) Search core with interpreters**, in a Tasselli minor:
@@ -1533,10 +1520,7 @@ own, one commit per slice:
    - the erasure store at the `Product` stage, with `RerunAfter`;
    - `MapTasselliUsage`;
    - the guide section, and an erasure guide entry.
-3. **(c) `Tasselli.Search.PostgreSql`**, after the maintainers approve the
-   dependency (see [Unresolved questions](#unresolved-questions)). It can
-   ship in any minor after (a).
-4. **(d) The Kit**, in a Kit minor after the Tasselli release of (a) and
+3. **(c) The Kit**, in a Kit minor after the Tasselli release of (a) and
    (b):
    - the transport's abort change;
    - the BFF module;
@@ -1544,29 +1528,30 @@ own, one commit per slice:
    - the shortcuts module, the command palette and the catalog keys;
    - contract tests and guides.
 
-### The PostgreSQL package
+### PostgreSQL trigram search in the guide
 
-`Tasselli.Search.PostgreSql` references `Npgsql.EntityFrameworkCore.PostgreSQL`
-10.0.3, the version already pinned in `Directory.Packages.props`. In Npgsql's
-EF provider 10, the trigram translations (`EF.Functions.TrigramsSimilarity`,
-`TrigramsAreSimilar`, `TrigramsWordSimilarity`, `TrigramsAreWordSimilar` and
-the rest of `NpgsqlTrigramsDbFunctionsExtensions`) and
-`EF.Functions.Unaccent` are part of the main package. No plugin package and
-no `UseTrigrams()` call are needed. It would be the first provider-specific
-dependency of a package under `src/`, which is why it is a separate opt-in
-package and not part of the core.
+Tasselli ships no provider-specific search package. The guide
+`docs/content/search.md` has a PostgreSQL section with the code a product
+copies into its own provider. A product on PostgreSQL already references
+`Npgsql.EntityFrameworkCore.PostgreSQL`; in Npgsql's EF provider 10, the
+trigram translations (`EF.Functions.TrigramsWordSimilarity`,
+`TrigramsAreWordSimilar` and the rest of
+`NpgsqlTrigramsDbFunctionsExtensions`) and `EF.Functions.Unaccent` are part
+of the main package, with no plugin package and no `UseTrigrams()` call.
 
 ```csharp
-// Model: adds the extensions and a GIN trigram index to the host's model,
-// so the host's own generated migration creates them.
-modelBuilder.HasTasselliTrigramExtensions();          // HasPostgresExtension("pg_trgm"), ("unaccent")
+// Product model: the extension and a GIN trigram index, created by the
+// product's own generated migration.
+modelBuilder.HasPostgresExtension("pg_trgm");
 modelBuilder.Entity<Customer>()
-    .HasTrigramIndex(c => c.NameFolded);              // HasIndex(...).HasMethod("gin").HasOperators("gin_trgm_ops")
+    .HasIndex(c => c.NameFolded)
+    .HasMethod("gin")
+    .HasOperators("gin_trgm_ops");
 
-// Query: index-backed word similarity, the similarity as the score.
+// Product provider: index-backed word similarity, the similarity as the score.
 string folded = SearchText.Fold(query.Residual);
 var rows = await db.Customers
-    .WhereTrigramMatch(c => c.NameFolded, folded)     // folded <% column
+    .Where(c => EF.Functions.TrigramsAreWordSimilar(folded, c.NameFolded)) // folded <% column
     .Select(c => new
     {
         c.Id,
@@ -1583,33 +1568,31 @@ return rows
 
 The ordering and the limit run on an anonymous type, which EF translates;
 the `SearchHit` constructor runs in memory afterwards, on at most
-`query.Limit` rows.
+`query.Limit` rows. The guide section states:
 
-- **No SQL text in `src/`.** The helpers use only model APIs that take no
-  SQL (`HasPostgresExtension`, `HasMethod`, `HasOperators`) and EF
-  function translations. Tasselli ships no migration: the extension and
-  index DDL land in the host's own migration, generated from the host's
-  model. TAS0002 stays satisfied.
 - **Accent folding goes in a column, not an index expression.**
   `unaccent()` is `STABLE`, not `IMMUTABLE`, so PostgreSQL refuses it in an
   index expression. The supported path is a folded column that the product
   fills on save with `SearchText.Fold`, indexed with `gin_trgm_ops`, and
   queried with the folded text. A product that prefers `unaccent()` on
   small tables can call `EF.Functions.Unaccent` in a query without an
-  index. A product that wants an index over `unaccent()` must create an
-  immutable wrapper function in its own migration, by hand. Tasselli does
-  not, and the guide says so. `SearchText.Fold` and the `unaccent`
+  index. An index over `unaccent()` needs an immutable wrapper function in
+  the product's own migration. `SearchText.Fold` and the `unaccent`
   dictionary differ on a few letters (such as German sharp s and the `ae`
   ligature), and the guide lists them.
 - **Index use and thresholds.** A `similarity(...) > x` filter cannot use
-  the index, but the `%` and `<%` operators can. `WhereTrigramMatch` uses
-  `<%` (`TrigramsAreWordSimilar`), which matches a short query inside a
-  longer value. Its cut-off is the `pg_trgm.word_similarity_threshold`
-  setting (0.6 by default). Setting it per session needs SQL text, so the
-  helper does not. A host that wants another threshold sets it for its
-  database or role in its own migration (`ALTER DATABASE ... SET`).
+  the index, but the `%` and `<%` operators can. `TrigramsAreWordSimilar`
+  translates to `<%`, which matches a short query inside a longer value. Its
+  cut-off is the `pg_trgm.word_similarity_threshold` setting (0.6 by
+  default); a product that wants another threshold sets it for its database
+  or role in its own migration (`ALTER DATABASE ... SET`).
 - **Score.** `word_similarity`, which is 0 to 1, is the hit score. That
   fits the normalization rule without rescaling.
+
+Because the code is the product's, it lives outside `src/`, so TAS0002 and
+the Tasselli persistence rules do not apply to it, and Tasselli takes no
+dependency on Npgsql. The guide sample is not compiled or tested by
+Tasselli.
 
 ## Security considerations
 
@@ -1660,8 +1643,6 @@ record nothing a security review needs.
   check per distinct permission id. That is intended, but it costs.
 - Interpreters cannot be interrupted. A bad regex in product code can still
   stall a request thread, and Tasselli only logs it.
-- The PostgreSQL package ties a host to the Npgsql provider major version
-  that Tasselli pins.
 - Each provider runs in a scope of its own, so a product must set its
   request state through an initializer and keep its tenant accessors fail
   closed.
@@ -1720,8 +1701,13 @@ record nothing a security review needs.
 - **Running providers in the request scope.** No initializer would be
   needed, but parallel providers would share one `DbContext`, which EF Core
   forbids. Running them one by one would lose the point of the fan-out.
-- **pg_trgm in the core.** It would make every host carry Npgsql. A separate
-  package keeps the core provider-free, as the persistence rules require.
+- **pg_trgm in the core.** It would make every host carry Npgsql, and the
+  persistence rules keep the core provider-free.
+- **A `Tasselli.Search.PostgreSql` helper package.** Model and query helpers
+  over Npgsql would save each product a few lines. It would be the first
+  package under `src/` with a provider-specific production dependency and
+  would tie hosts to the Npgsql major that Tasselli pins. The guide example
+  gives products the same queries as their own code.
 - **A custom palette per product.** Every product would rebuild focus,
   keyboard, ARIA and cancellation and get them subtly wrong. The Kit owns
   the behavior, and the product keeps the look.
@@ -1771,17 +1757,7 @@ Sources:
   agreed there.
 - **Target version.** 0.36.0 already holds RFC 0006. Recommendation: (a)
   and (b) in 0.37.0. If the maintainers want smaller releases, (a) goes in
-  0.37.0 and (b) in 0.38.0. (c) follows its approval, and (d) comes in the
-  Kit minor after. The header stays "Not scheduled" until then.
-- **Approval of the Npgsql-based package.** `Tasselli.Search.PostgreSql`
-  would be the first package under `src/` with a provider-specific
-  production dependency (`Npgsql.EntityFrameworkCore.PostgreSQL`, already
-  pinned at 10.0.3 for tests). It needs maintainer approval under the
-  "no new production dependencies without approval" rule. Recommendation:
-  approve it as a separate opt-in package on the same major as the EF
-  Core pin, and record its upgrade notes in `CHANGELOG.md`. If it is not
-  approved, (c) is dropped, and the guide shows the same queries as
-  product code.
+  0.37.0 and (b) in 0.38.0. (c) comes in the Kit minor after. The header stays "Not scheduled" until then.
 - **Splitting the RFC.** Search, usage memory and the Kit could be three
   RFCs. Recommendation: keep one RFC while it is Proposed, because the
   scope port, the error pattern, the route package and the Kit palette tie
@@ -1799,7 +1775,8 @@ Sources:
 - Framework tenant erasure that calls every Tasselli store, usage included.
 - A personal data export, with its own decision on usage memory.
 - Search for workload principals (API keys), with an actor and no session.
-- A SQL Server full-text helper package, analogous to the PostgreSQL one.
+- Provider-specific helper packages (PostgreSQL trigram, SQL Server
+  full-text), if several products end up repeating the guide example.
 - A search index service as one more provider.
 - Combobox and listbox primitives in the Kit, extracted from the palette
   once a second component needs them.
