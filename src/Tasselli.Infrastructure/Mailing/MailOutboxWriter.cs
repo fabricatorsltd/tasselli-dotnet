@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
 using Tasselli.Application.Security.Secrets;
+using Tasselli.Tenancy;
 
 namespace Tasselli.Infrastructure.Mailing;
 
@@ -104,10 +105,15 @@ public sealed record MailOutboxOutcome(
 internal sealed class EfMailOutboxWriter(
     IOptions<MailOutboxOptions> options,
     IBinarySecretProtector protector,
-    TimeProvider clock
+    TimeProvider clock,
+    ITenantDatabaseRouter? router = null,
+    MailAttachmentPolicy? attachmentPolicy = null
 ) : IMailOutboxWriter
 {
     private const int MarkersPerRead = 64;
+
+    private readonly MailAttachmentPolicy _policy = attachmentPolicy
+        ?? MailAttachmentPolicy.Default;
 
     public async Task<MailOutboxEnqueueResult> EnqueueAsync(
         MailOutboxItem item,
@@ -120,6 +126,7 @@ internal sealed class EfMailOutboxWriter(
         MailOutboxOptions settings = options.Value;
         DateTimeOffset now = clock.GetUtcNow();
         Validate(item, settings, now);
+        RequireAttachments(item);
         if (item.DeduplicationKey is { } key)
         {
             RequireMarkers(context);
@@ -135,7 +142,14 @@ internal sealed class EfMailOutboxWriter(
         }
         long ticks = now.UtcTicks;
         var id = Guid.CreateVersion7(now);
-        byte[] envelope = MailOutboxEnvelope.Model(id, item);
+        bool withAttachments = !item.Attachments.IsEmpty;
+        byte[] envelope = MailOutboxEnvelope.Model(
+            id,
+            item,
+            withAttachments
+                ? await DatabaseAsync(context, cancellationToken)
+                : null
+        );
         if (envelope.Length > settings.MaximumPayloadBytes)
         {
             throw new ArgumentException(
@@ -154,9 +168,9 @@ internal sealed class EfMailOutboxWriter(
         {
             await context
                 .Set<MailOutboxRecord>()
+                .Where(OutboxStates.IsPending)
                 .Where(row =>
-                    row.State == MailOutboxState.Pending
-                    && row.SupersedeKey == supersede
+                    row.SupersedeKey == supersede
                     && (
                         row.CreatedUtcTicks < ticks
                         || row.CreatedUtcTicks == ticks && row.Id < id
@@ -188,7 +202,7 @@ internal sealed class EfMailOutboxWriter(
             Sender = item.Sender,
             FromAddress = item.From,
             MessageId = id.ToString("N") + "@" + settings.MessageIdDomain,
-            State = MailOutboxState.Pending,
+            State = OutboxStates.NewState(withAttachments),
             DueUtcTicks = Math.Max(item.NotBefore?.UtcTicks ?? ticks, ticks),
             SupersedeKey = item.SupersedeKey,
             DeduplicationKey = item.DeduplicationKey,
@@ -305,6 +319,7 @@ internal sealed class EfMailOutboxWriter(
             && item.Images.All(image =>
                 image is not null && !image.Content.IsDefault
             )
+            && !item.Attachments.IsDefault
             && item.Model.ValueKind == JsonValueKind.Object
             && (
                 item.Subject is null || NotificationKeys.IsSubject(item.Subject)
@@ -331,6 +346,39 @@ internal sealed class EfMailOutboxWriter(
             );
         }
     }
+
+    private void RequireAttachments(MailOutboxItem item)
+    {
+        if (item.Attachments.IsEmpty)
+        {
+            return;
+        }
+        if (!_policy.TryValidate(item.Attachments, true, out _))
+        {
+            throw new MailAttachmentException(MailAttachmentFailure.NotAllowed);
+        }
+        if (
+            item.Attachments.Where(file => file.Reference is null)
+                .Sum(file => file.Length)
+            > MailAttachment.MaximumStoredContentBytes
+        )
+        {
+            throw new MailAttachmentException(MailAttachmentFailure.TooLarge);
+        }
+    }
+
+    // The index of the database the context writes to: null on a host without
+    // a router, and a refusal when the router does not know the context.
+    private async Task<short?> DatabaseAsync(
+        DbContext context,
+        CancellationToken cancellationToken
+    ) =>
+        router is null
+            ? null
+            : await router.IndexOfAsync(context, cancellationToken)
+                ?? throw new InvalidOperationException(
+                    "The tenant database router does not know this context."
+                );
 
     private static async Task<MailOutboxMarkerRecord?> FindMarkerAsync(
         string key,

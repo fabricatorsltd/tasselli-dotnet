@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.Secrets;
+using Tasselli.Tenancy;
 
 namespace Tasselli.Infrastructure.Mailing;
 
@@ -28,7 +29,9 @@ public sealed class MailOutboxDispatcher<TContext>(
     IOptions<MailPreviewOptions> previewOptions,
     IBinarySecretProtector protector,
     TimeProvider clock,
-    ILogger<MailOutboxDispatcher<TContext>> logger
+    ILogger<MailOutboxDispatcher<TContext>> logger,
+    ITenantDatabaseRouter? router = null,
+    MailAttachmentPolicy? attachmentPolicy = null
 ) : BackgroundService
     where TContext : DbContext
 {
@@ -38,7 +41,13 @@ public sealed class MailOutboxDispatcher<TContext>(
     private readonly ConcurrentDictionary<string, long> _paused = new(
         StringComparer.Ordinal
     );
+    private readonly MailAttachmentPolicy _attachments = attachmentPolicy
+        ?? MailAttachmentPolicy.Default;
     private int _checked;
+
+    // The database this dispatcher reads: the account database of a router,
+    // or none on a host without one. A version 2 payload must name it.
+    private short? DatabaseIndex => router?.AccountDatabase.Index;
 
     /// <summary>Fails start when no IMailOutboxRenderer can be resolved.</summary>
     public override async Task StartAsync(CancellationToken cancellationToken)
@@ -229,19 +238,20 @@ public sealed class MailOutboxDispatcher<TContext>(
         long until,
         CancellationToken cancellationToken
     ) =>
-        set.Where(row =>
-                row.Id == id
-                && (
-                    row.State == MailOutboxState.Pending
-                        && row.DueUtcTicks <= now
-                    || row.State == MailOutboxState.Leased
-                        && row.LeaseExpiresUtcTicks <= now
-                )
+        set.Where(row => row.Id == id)
+            .Where(
+                OutboxStates
+                    .IsPending.And(row => row.DueUtcTicks <= now)
+                    .Or(
+                        OutboxStates.IsLeased.And(row =>
+                            row.LeaseExpiresUtcTicks <= now
+                        )
+                    )
             )
             .ExecuteUpdateAsync(
                 update =>
                     update
-                        .SetProperty(row => row.State, MailOutboxState.Leased)
+                        .SetProperty(row => row.State, OutboxStates.ToLeased)
                         .SetProperty(row => row.LeaseToken, token)
                         .SetProperty(row => row.LeaseExpiresUtcTicks, until)
                         .SetProperty(
@@ -270,11 +280,8 @@ public sealed class MailOutboxDispatcher<TContext>(
         long now,
         CancellationToken cancellationToken
     ) =>
-        set.Where(item =>
-                item.Id == id
-                && item.LeaseToken == token
-                && item.State == MailOutboxState.Leased
-            )
+        set.Where(item => item.Id == id && item.LeaseToken == token)
+            .Where(OutboxStates.IsLeased)
             .Where(Superseded(set))
             .ExecuteUpdateAsync(
                 update =>
@@ -357,7 +364,7 @@ public sealed class MailOutboxDispatcher<TContext>(
             row.Locale,
             row.Sender,
             row.MessageId,
-            row.State,
+            OutboxStates.Public(row.State),
             row.Attempts,
             row.CorrelationKey,
             row.Context,
@@ -414,19 +421,16 @@ public sealed class MailOutboxDispatcher<TContext>(
         );
         DbSet<MailOutboxRecord> set = context.Set<MailOutboxRecord>();
         var pending = await set.AsNoTracking()
-            .Where(row =>
-                row.State == MailOutboxState.Pending && row.DueUtcTicks <= now
-            )
+            .Where(OutboxStates.IsPending)
+            .Where(row => row.DueUtcTicks <= now)
             .OrderBy(row => row.DueUtcTicks)
             .ThenBy(row => row.Id)
             .Take(take)
             .Select(row => new { row.Id, row.Sender })
             .ToArrayAsync(cancellationToken);
         var expired = await set.AsNoTracking()
-            .Where(row =>
-                row.State == MailOutboxState.Leased
-                && row.LeaseExpiresUtcTicks <= now
-            )
+            .Where(OutboxStates.IsLeased)
+            .Where(row => row.LeaseExpiresUtcTicks <= now)
             .OrderBy(row => row.LeaseExpiresUtcTicks)
             .ThenBy(row => row.Id)
             .Take(take)
@@ -469,10 +473,8 @@ public sealed class MailOutboxDispatcher<TContext>(
         return won == 0
             ? []
             : await set.AsNoTracking()
-                .Where(row =>
-                    row.LeaseToken == token
-                    && row.State == MailOutboxState.Leased
-                )
+                .Where(row => row.LeaseToken == token)
+                .Where(OutboxStates.IsLeased)
                 .ToArrayAsync(cancellationToken);
     }
 
@@ -494,10 +496,8 @@ public sealed class MailOutboxDispatcher<TContext>(
             rows = await context
                 .Set<MailOutboxRecord>()
                 .AsNoTracking()
-                .Where(row =>
-                    row.State == MailOutboxState.Submitting
-                    && row.LeaseExpiresUtcTicks <= now
-                )
+                .Where(OutboxStates.IsSubmitting)
+                .Where(row => row.LeaseExpiresUtcTicks <= now)
                 .OrderBy(row => row.LeaseExpiresUtcTicks)
                 .Take(settings.BatchSize)
                 .Select(row => new MailOutboxRecord
@@ -533,7 +533,7 @@ public sealed class MailOutboxDispatcher<TContext>(
             );
             await MarkAsync(
                 row,
-                MailOutboxState.Submitting,
+                OutboxStates.Submitting,
                 outcome with
                 {
                     Log = Log(
@@ -579,7 +579,7 @@ public sealed class MailOutboxDispatcher<TContext>(
             Outcome exhausted = Terminal(row, "AttemptsExhausted", null);
             await MarkAsync(
                 row,
-                MailOutboxState.Leased,
+                OutboxStates.Leased,
                 exhausted with
                 {
                     Log = Log(row, exhausted.LogStatus, exhausted.Error),
@@ -616,6 +616,12 @@ public sealed class MailOutboxDispatcher<TContext>(
                 row.FromAddress,
                 row.Sender
             );
+            if (model.Versioned && model.Database != DatabaseIndex)
+            {
+                throw new CryptographicException(
+                    "The outbox payload was written to another database."
+                );
+            }
         }
         catch (Exception error)
         {
@@ -688,6 +694,7 @@ public sealed class MailOutboxDispatcher<TContext>(
         }
         OutgoingMail mail;
         Func<OutgoingMail, CancellationToken, Task<MailSubmission>> submit;
+        MailAttachmentResolution? resolution = null;
         try
         {
             mail = rendering.Mail.ToOutgoingMail(
@@ -701,8 +708,36 @@ public sealed class MailOutboxDispatcher<TContext>(
                 Bcc = model.Bcc,
                 ReplyTo = model.ReplyTo,
                 ListUnsubscribe = model.ListUnsubscribe,
+                Attachments = model.Attachments,
             };
             submit = Transport(row.Sender, services);
+            resolution = await MailAttachments.ResolveAsync(
+                mail,
+                services.GetService<IMailAttachmentSource>(),
+                _attachments,
+                DatabaseIndex,
+                new MailAttachmentResolveContext
+                {
+                    OutboxItemId = row.Id,
+                    AppId = row.AppId,
+                    ReleaseAfter = HalfOfLease(row),
+                },
+                stoppingToken
+            );
+            mail = resolution.Mail;
+        }
+        catch (MailAttachmentBusyException)
+        {
+            // The node's attachment memory is full: try again after a poll,
+            // without spending an attempt.
+            await ReleaseAsync(row, Now() + settings.PollInterval.Ticks);
+            return;
+        }
+        catch (OperationCanceledException)
+            when (stoppingToken.IsCancellationRequested)
+        {
+            await ReleaseAsync(row, Now());
+            return;
         }
         catch (Exception error)
         {
@@ -715,6 +750,7 @@ public sealed class MailOutboxDispatcher<TContext>(
             );
             return;
         }
+        using MailAttachmentResolution? held = resolution;
         if (stoppingToken.IsCancellationRequested)
         {
             await ReleaseAsync(row, Now());
@@ -741,6 +777,7 @@ public sealed class MailOutboxDispatcher<TContext>(
             }
             catch (Exception error)
             {
+                held?.Dispose();
                 await FailAsync(
                     row,
                     services,
@@ -751,6 +788,7 @@ public sealed class MailOutboxDispatcher<TContext>(
                 return;
             }
         }
+        held?.Dispose();
         await AcceptAsync(row, submission, rendering);
         if (previewOptions.Value.Enabled)
         {
@@ -776,6 +814,13 @@ public sealed class MailOutboxDispatcher<TContext>(
             );
         }
     }
+
+    // An item waits for the attachment memory at most half of what is left of
+    // its lease, so the lease outlives the wait.
+    private TimeSpan HalfOfLease(MailOutboxRecord row) =>
+        TimeSpan.FromTicks(
+            Math.Max(0, (row.LeaseExpiresUtcTicks ?? Now()) - Now()) / 2
+        );
 
     private static Func<
         OutgoingMail,
@@ -822,11 +867,8 @@ public sealed class MailOutboxDispatcher<TContext>(
         await using TContext context = await factory.CreateDbContextAsync();
         return await context
                 .Set<MailOutboxRecord>()
-                .Where(item =>
-                    item.Id == row.Id
-                    && item.LeaseToken == token
-                    && item.State == MailOutboxState.Leased
-                )
+                .Where(item => item.Id == row.Id && item.LeaseToken == token)
+                .Where(OutboxStates.IsLeased)
                 .ExecuteUpdateAsync(update =>
                     update
                         .SetProperty(item => item.RenderedPayload, stored)
@@ -857,15 +899,15 @@ public sealed class MailOutboxDispatcher<TContext>(
         return await set.Where(item =>
                     item.Id == row.Id
                     && item.LeaseToken == token
-                    && item.State == MailOutboxState.Leased
                     && item.LeaseExpiresUtcTicks > now
                 )
+                .Where(OutboxStates.IsLeased)
                 .Where(NotSuperseded(set))
                 .ExecuteUpdateAsync(update =>
                     update
                         .SetProperty(
                             item => item.State,
-                            MailOutboxState.Submitting
+                            OutboxStates.ToSubmitting
                         )
                         .SetProperty(
                             item => item.SubmissionStartedUtcTicks,
@@ -891,8 +933,8 @@ public sealed class MailOutboxDispatcher<TContext>(
     private Task ReleaseAsync(MailOutboxRecord row, long due) =>
         MarkAsync(
             row,
-            MailOutboxState.Leased,
-            new Outcome(MailOutboxState.Pending, "Released")
+            OutboxStates.Leased,
+            new Outcome(OutboxStates.Pending, "Released")
             {
                 Due = due,
                 ReleaseAttempt = true,
@@ -953,7 +995,7 @@ public sealed class MailOutboxDispatcher<TContext>(
         Outcome outcome = decision switch
         {
             MailRetryDecision.Retry when row.Attempts < settings.MaxAttempts =>
-                new Outcome(MailOutboxState.Pending, reason)
+                new Outcome(OutboxStates.Pending, reason)
                 {
                     Due =
                         Now()
@@ -982,7 +1024,7 @@ public sealed class MailOutboxDispatcher<TContext>(
         };
         await MarkAsync(
             row,
-            started ? MailOutboxState.Submitting : MailOutboxState.Leased,
+            started ? OutboxStates.Submitting : OutboxStates.Leased,
             outcome with
             {
                 Log = outcome.Logged
@@ -1016,7 +1058,7 @@ public sealed class MailOutboxDispatcher<TContext>(
         TimeSpan? retryAfter = null
     ) =>
         settings.ResendUnknownOutcome && row.Attempts < settings.MaxAttempts
-            ? new Outcome(MailOutboxState.Pending, reason)
+            ? new Outcome(OutboxStates.Pending, reason)
             {
                 Due = now + Backoff(row.Attempts, retryAfter, settings),
                 KeepToken = true,
@@ -1156,14 +1198,15 @@ public sealed class MailOutboxDispatcher<TContext>(
                         await context
                             .Set<MailOutboxRecord>()
                             .Where(item =>
-                                item.Id == row.Id
-                                && item.LeaseToken == token
-                                && (
-                                    item.State == MailOutboxState.Submitting
-                                    || item.State
+                                item.Id == row.Id && item.LeaseToken == token
+                            )
+                            .Where(
+                                OutboxStates
+                                    .IsSubmitting.Or(OutboxStates.IsPending)
+                                    .Or(item =>
+                                        item.State
                                         == MailOutboxState.UnknownOutcome
-                                    || item.State == MailOutboxState.Pending
-                                )
+                                    )
                             )
                             .ExecuteUpdateAsync(
                                 update =>
@@ -1272,10 +1315,9 @@ public sealed class MailOutboxDispatcher<TContext>(
             {
                 DbSet<MailOutboxRecord> set = context.Set<MailOutboxRecord>();
                 IQueryable<MailOutboxRecord> mine = set.Where(item =>
-                    item.Id == row.Id
-                    && item.LeaseToken == token
-                    && item.State == expected
-                );
+                        item.Id == row.Id && item.LeaseToken == token
+                    )
+                    .Where(OutboxStates.Is(expected));
                 if (expired is { } limit)
                 {
                     mine = mine.Where(item =>
@@ -1378,13 +1420,20 @@ public sealed class MailOutboxDispatcher<TContext>(
         bool notifyLater
     )
     {
-        update.SetProperty(item => item.State, outcome.Target);
+        if (outcome.Target == OutboxStates.Pending)
+        {
+            update.SetProperty(item => item.State, OutboxStates.ToPending);
+        }
+        else
+        {
+            update.SetProperty(item => item.State, outcome.Target);
+        }
         update.SetProperty(item => item.LastError, outcome.Error);
         update.SetProperty(item => item.NotifyPending, notifyLater);
         update.SetProperty(item => item.NotifyAttempts, notifyLater ? 1 : 0);
         if (
             outcome.Failure is not null
-            || outcome.Target != MailOutboxState.Pending
+            || outcome.Target != OutboxStates.Pending
         )
         {
             update.SetProperty(item => item.LastFailure, outcome.Failure);

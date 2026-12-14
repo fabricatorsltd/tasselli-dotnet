@@ -27,11 +27,21 @@ public static class MailOutboxRegistration
         services
             .AddOptions<MailOutboxOptions>()
             .Configure(configure)
-            .Validate(
-                options => options.IsValid(),
+            .Validate<IOptions<MailAttachmentOptions>>(
+                (options, attachments) =>
+                    options.IsValid(attachments.Value.SourceTimeout),
                 "Invalid mail outbox configuration."
             )
             .ValidateOnStart();
+        services.AddOptions<MailAttachmentOptions>();
+        services.TryAddSingleton(provider =>
+            MailAttachmentPolicy.From(
+                provider
+                    .GetRequiredService<IOptions<MailAttachmentOptions>>()
+                    .Value,
+                provider.GetRequiredService<TimeProvider>()
+            )
+        );
         services
             .AddOptions<MailPreviewOptions>()
             .Configure(options => configurePreviews?.Invoke(options))
@@ -75,8 +85,9 @@ public static class MailOutboxRegistration
         ArgumentNullException.ThrowIfNull(services);
         services
             .AddOptions<MailOutboxOptions>()
-            .Validate(
-                options => options.IsValidForDispatch(),
+            .Validate<IOptions<MailAttachmentOptions>>(
+                (options, attachments) =>
+                    options.IsValidForDispatch(attachments.Value.SourceTimeout),
                 "The mail outbox dispatcher needs a valid DefaultFrom."
             )
             .ValidateOnStart();

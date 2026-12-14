@@ -36,6 +36,15 @@ public sealed record MailOutboxItem(
     public MailListUnsubscribe? ListUnsubscribe { get; init; }
     public ImmutableArray<MailInlineImage> Images { get; init; } = [];
 
+    /// <summary>
+    /// Files sent with the mail, by value or by reference, at most
+    /// MailAttachment.MaximumCount. The writer checks them against the
+    /// attachment policy and refuses an item that does not fit. By-value
+    /// bytes are stored encrypted with the item; a reference is resolved and
+    /// verified against its SHA-256 on every attempt.
+    /// </summary>
+    public ImmutableArray<MailAttachment> Attachments { get; init; } = [];
+
     /// <summary>A newer item with the same key replaces this one until it is submitted.</summary>
     public string? SupersedeKey { get; init; }
 
@@ -56,6 +65,12 @@ public sealed record MailOutboxItem(
     public override string ToString() => "[mail outbox item]";
 }
 
+/// <summary>
+/// The stored value of each state is fixed. A row with attachments is queued,
+/// claimed and sending under other stored values that this enum does not
+/// name; entries and filters report and match them as Pending, Leased and
+/// Submitting.
+/// </summary>
 public enum MailOutboxState
 {
     Pending = 0,
@@ -321,8 +336,11 @@ public interface IMailFailureClassifier
 /// The default classifier. Database, timeout and I/O errors while preparing
 /// or rendering are retried, as is a missing template; other render errors
 /// fail. A transport UnknownOutcome stays unknown, Rejected and
-/// MessageTooLarge fail, and every other transport failure is retried. Any
-/// other error during submission, a cancellation included, is unknown.
+/// MessageTooLarge fail, and every other transport failure is retried. An
+/// attachment that is not allowed, does not match its digest or is too large
+/// fails; one the source cannot return yet is retried, a missing one only on
+/// the first attempt. Any other error during submission, a cancellation
+/// included, is unknown.
 /// </summary>
 public sealed class DefaultMailFailureClassifier(MailOutboxOptions options)
     : IMailFailureClassifier
@@ -350,6 +368,34 @@ public sealed class DefaultMailFailureClassifier(MailOutboxOptions options)
                     submission.RetryAfter,
                     Pause(submission)
                 ),
+            };
+        }
+        if (error is MailAttachmentException attachment)
+        {
+            return attachment.Failure switch
+            {
+                MailAttachmentFailure.Missing
+                    when !attachment.NoSource && context.Attempt <= 1 => new(
+                    MailRetryDecision.Retry,
+                    "AttachmentMissing"
+                ),
+                MailAttachmentFailure.Missing => new(
+                    MailRetryDecision.Fail,
+                    "AttachmentMissing"
+                ),
+                MailAttachmentFailure.Mismatch => new(
+                    MailRetryDecision.Fail,
+                    "AttachmentMismatch"
+                ),
+                MailAttachmentFailure.TooLarge => new(
+                    MailRetryDecision.Fail,
+                    "AttachmentTooLarge"
+                ),
+                MailAttachmentFailure.NotAllowed => new(
+                    MailRetryDecision.Fail,
+                    "AttachmentNotAllowed"
+                ),
+                _ => new(MailRetryDecision.Retry, "AttachmentUnavailable"),
             };
         }
         if (context.Stage == MailFailureStage.Submit)
@@ -417,8 +463,12 @@ public sealed class MailOutboxOptions
     public TimeSpan SubmitTimeout { get; set; } = TimeSpan.FromSeconds(60);
     public TimeSpan MaxClockSkew { get; set; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>At least twice SubmitTimeout plus MaxClockSkew.</summary>
-    public TimeSpan Lease { get; set; } = TimeSpan.FromMinutes(5);
+    /// <summary>
+    /// At least twice SubmitTimeout plus MailAttachment.MaximumCount times
+    /// MailAttachmentOptions.SourceTimeout plus MaxClockSkew: 7.5 minutes with
+    /// the defaults, so an item can wait for attachment memory for half of it.
+    /// </summary>
+    public TimeSpan Lease { get; set; } = TimeSpan.FromMinutes(10);
     public int MaxAttempts { get; set; } = 6;
     public TimeSpan BackOffBase { get; set; } = TimeSpan.FromSeconds(30);
     public TimeSpan BackOffMax { get; set; } = TimeSpan.FromHours(1);
@@ -449,7 +499,11 @@ public sealed class MailOutboxOptions
     /// <summary>Observer deliveries per item before the outbox gives up and logs the item id.</summary>
     public int MaxObserverAttempts { get; set; } = 10;
 
-    public bool IsValid() =>
+    /// <summary>Valid with the default MailAttachmentOptions.SourceTimeout.</summary>
+    public bool IsValid() => IsValid(new MailAttachmentOptions().SourceTimeout);
+
+    /// <summary>Valid against the configured MailAttachmentOptions.SourceTimeout.</summary>
+    public bool IsValid(TimeSpan attachmentSourceTimeout) =>
         MessageIdDomain is { Length: > 0 and <= 180 }
         && MessageIdDomain.All(character =>
             char.IsAsciiLetterOrDigit(character) || character is '.' or '-'
@@ -459,7 +513,10 @@ public sealed class MailOutboxOptions
         && Within(PollInterval, TimeSpan.FromMilliseconds(100), Minutes(5))
         && Within(SubmitTimeout, TimeSpan.FromSeconds(5), Minutes(10))
         && Within(MaxClockSkew, TimeSpan.Zero, Minutes(5))
-        && Lease >= 2 * SubmitTimeout + MaxClockSkew
+        && Lease
+            >= 2 * SubmitTimeout
+                + MailAttachment.MaximumCount * attachmentSourceTimeout
+                + MaxClockSkew
         && Lease <= TimeSpan.FromHours(1)
         && MaxAttempts is >= 1 and <= 50
         && BackOffBase > TimeSpan.Zero
@@ -488,7 +545,11 @@ public sealed class MailOutboxOptions
 
     /// <summary>The dispatcher also needs DefaultFrom.</summary>
     public bool IsValidForDispatch() =>
-        IsValid()
+        IsValidForDispatch(new MailAttachmentOptions().SourceTimeout);
+
+    /// <summary>The dispatcher also needs DefaultFrom.</summary>
+    public bool IsValidForDispatch(TimeSpan attachmentSourceTimeout) =>
+        IsValid(attachmentSourceTimeout)
         && DefaultFrom is { Length: > 0 and <= 320 }
         && !DefaultFrom.Any(char.IsControl);
 

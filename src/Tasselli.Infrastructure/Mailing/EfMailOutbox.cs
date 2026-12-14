@@ -84,9 +84,8 @@ public sealed class EfMailOutbox<TContext>(
         );
         return await context
                 .Set<MailOutboxRecord>()
-                .Where(row =>
-                    row.Id == id && row.State == MailOutboxState.Pending
-                )
+                .Where(row => row.Id == id)
+                .Where(OutboxStates.IsPending)
                 .ExecuteUpdateAsync(
                     update =>
                         update
@@ -114,6 +113,11 @@ public sealed class EfMailOutbox<TContext>(
             cancellationToken
         );
         DbSet<MailOutboxRecord> set = context.Set<MailOutboxRecord>();
+        MailOutboxState queued = await QueuedStateAsync(
+            set,
+            id,
+            cancellationToken
+        );
         // The lease token stays, so a late completion of the earlier attempt
         // still marks the item Accepted.
         int changed = await set.Where(row =>
@@ -124,7 +128,7 @@ public sealed class EfMailOutbox<TContext>(
             .ExecuteUpdateAsync(
                 update =>
                     update
-                        .SetProperty(row => row.State, MailOutboxState.Pending)
+                        .SetProperty(row => row.State, queued)
                         .SetProperty(row => row.Attempts, 0)
                         .SetProperty(row => row.DueUtcTicks, ticks)
                         .SetProperty(row => row.NotifyPending, false)
@@ -200,7 +204,7 @@ public sealed class EfMailOutbox<TContext>(
             .AsNoTracking();
         if (filter.State is { } state)
         {
-            rows = rows.Where(row => row.State == state);
+            rows = rows.Where(OutboxStates.Is(state));
         }
         if (filter.AppId is { } appId)
         {
@@ -249,7 +253,17 @@ public sealed class EfMailOutbox<TContext>(
                 new DateTimeOffset(row.CreatedUtcTicks, TimeSpan.Zero)
             ))
             .ToArrayAsync(cancellationToken);
-        return OffsetPage<MailOutboxEntry>.FromWindow(page, window);
+        return OffsetPage<MailOutboxEntry>.FromWindow(
+            page,
+            [
+                .. window.Select(entry =>
+                    entry with
+                    {
+                        State = OutboxStates.Public(entry.State),
+                    }
+                ),
+            ]
+        );
     }
 
     public async Task<MailKeyRingProbe> ProbeKeyRingAsync(
@@ -304,5 +318,46 @@ public sealed class EfMailOutbox<TContext>(
             }
         }
         return new(rows.Length, failed);
+    }
+
+    // A row whose payload is version 2 goes back to the stored value a 0.34.0
+    // node does not act on. A payload that cannot be read is treated the same
+    // way: only a 0.35.0 dispatcher claims it, and it then fails the item.
+    private async Task<MailOutboxState> QueuedStateAsync(
+        DbSet<MailOutboxRecord> set,
+        Guid id,
+        CancellationToken cancellationToken
+    )
+    {
+        byte[]? payload = await set.AsNoTracking()
+            .Where(row =>
+                row.Id == id
+                && row.State == MailOutboxState.UnknownOutcome
+                && row.Payload != null
+            )
+            .Select(row => row.Payload)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (payload is null)
+        {
+            return OutboxStates.Pending;
+        }
+        MailOutboxOptions settings = options.Value;
+        try
+        {
+            return MailOutboxEnvelope.HasAttachmentVersion(
+                protector.Unprotect(
+                    MailOutboxEnvelope.ModelScope(settings),
+                    payload,
+                    settings.MaximumPayloadBytes
+                )
+            )
+                ? OutboxStates.PendingWithAttachments
+                : OutboxStates.Pending;
+        }
+        catch (Exception error)
+            when (error is CryptographicException or ArgumentException)
+        {
+            return OutboxStates.PendingWithAttachments;
+        }
     }
 }

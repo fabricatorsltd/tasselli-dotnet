@@ -9,10 +9,14 @@ using Tasselli.Application.Security.Secrets;
 namespace Tasselli.Infrastructure.Mailing;
 
 // Version 1 envelope: [1][int32 header length][UTF-8 JSON header][image bytes].
-// The header binds the item id, so a payload copied to another row fails.
+// Version 2, written only for a model with attachments, adds the database
+// index and the attachments to the header and the by-value bytes after the
+// images. The header binds the item id, so a payload copied to another row
+// fails.
 internal static class MailOutboxEnvelope
 {
     private const byte Version = 1;
+    private const byte AttachmentVersion = 2;
     private const int MaximumDepth = 256;
 
     public static SecretProtectionScope ModelScope(MailOutboxOptions options) =>
@@ -26,7 +30,7 @@ internal static class MailOutboxEnvelope
         MailOutboxOptions options
     ) => new(options.ProtectionAuthority, ["preview", "v1"]);
 
-    public static byte[] Model(Guid id, MailOutboxItem item) =>
+    public static byte[] Model(Guid id, MailOutboxItem item, short? database) =>
         Model(
             id,
             item.Recipient,
@@ -37,8 +41,15 @@ internal static class MailOutboxEnvelope
             item.Bcc,
             item.ReplyTo,
             item.ListUnsubscribe,
-            item.Images
+            item.Images,
+            item.Attachments,
+            database
         );
+
+    // True for a decrypted model payload written as version 2, so a row that
+    // is requeued keeps a state a 0.34.0 node does not act on.
+    public static bool HasAttachmentVersion(byte[] plaintext) =>
+        plaintext.Length > 0 && plaintext[0] == AttachmentVersion;
 
     // The same envelope with other copy lists: the erasure removes a
     // subject from another recipient's queued mail.
@@ -59,7 +70,9 @@ internal static class MailOutboxEnvelope
             content.Bcc,
             content.ReplyTo,
             content.ListUnsubscribe,
-            content.Images
+            content.Images,
+            content.Attachments,
+            content.Database
         );
 
     public static ModelContent ReadModel(
@@ -68,7 +81,7 @@ internal static class MailOutboxEnvelope
         string recipient,
         string? from,
         string? sender
-    ) => Read(id, plaintext, (root, images) =>
+    ) => Read(id, plaintext, true, (root, parsed) =>
         {
             if (
                 root.GetProperty("recipient").GetString() != recipient
@@ -100,8 +113,13 @@ internal static class MailOutboxEnvelope
                 Strings(root, "bcc"),
                 Strings(root, "replyTo"),
                 unsubscribe,
-                images
-            );
+                parsed.Images
+            )
+            {
+                Attachments = parsed.Attachments,
+                Versioned = parsed.Versioned,
+                Database = parsed.Database,
+            };
         });
 
     public static byte[] Rendered(Guid id, MailOutboxRendering rendering) =>
@@ -118,11 +136,13 @@ internal static class MailOutboxEnvelope
                 writer.WriteString("text", mail.TextBody);
                 writer.WriteString("html", mail.HtmlBody);
             },
-            rendering.Images
+            rendering.Images,
+            [],
+            null
         );
 
     public static MailOutboxRendering ReadRendered(Guid id, byte[] plaintext) =>
-        Read(id, plaintext, (root, images) =>
+        Read(id, plaintext, false, (root, parsed) =>
             new MailOutboxRendering(
                 new(
                     root.GetProperty("locale").GetString()!,
@@ -136,7 +156,7 @@ internal static class MailOutboxEnvelope
                     LayoutRevision = root.GetProperty("layoutRevision")
                         .GetString(),
                 },
-                images
+                parsed.Images
             )
         );
 
@@ -150,7 +170,9 @@ internal static class MailOutboxEnvelope
         ImmutableArray<string> bcc,
         ImmutableArray<string> replyTo,
         MailListUnsubscribe? listUnsubscribe,
-        ImmutableArray<MailInlineImage> images
+        ImmutableArray<MailInlineImage> images,
+        ImmutableArray<MailAttachment> attachments,
+        short? database
     ) =>
         Write(
             id,
@@ -178,16 +200,22 @@ internal static class MailOutboxEnvelope
                     writer.WriteEndObject();
                 }
             },
-            images
+            images,
+            attachments,
+            database
         );
 
     private static byte[] Write(
         Guid id,
         Action<Utf8JsonWriter> body,
-        ImmutableArray<MailInlineImage> images
+        ImmutableArray<MailInlineImage> images,
+        ImmutableArray<MailAttachment> attachments,
+        short? database
     )
     {
         images = images.IsDefault ? [] : images;
+        attachments = attachments.IsDefault ? [] : attachments;
+        bool versioned = !attachments.IsEmpty;
         var header = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(header))
         {
@@ -205,12 +233,51 @@ internal static class MailOutboxEnvelope
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
+            if (versioned)
+            {
+                if (database is { } index)
+                {
+                    writer.WriteNumber("database", index);
+                }
+                else
+                {
+                    writer.WriteNull("database");
+                }
+                writer.WriteStartArray("attachments");
+                foreach (MailAttachment attachment in attachments)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("name", attachment.FileName);
+                    writer.WriteString("type", attachment.MediaType);
+                    if (attachment.Reference is { } reference)
+                    {
+                        writer.WriteStartObject("ref");
+                        writer.WriteString("kind", reference.Kind);
+                        writer.WriteString("id", reference.RecordId);
+                        writer.WriteString("revision", reference.Revision);
+                        writer.WriteNumber("length", reference.Length);
+                        writer.WriteString("sha256", reference.Sha256);
+                        writer.WriteEndObject();
+                    }
+                    else
+                    {
+                        writer.WriteNumber("length", attachment.Content.Length);
+                    }
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+            }
             writer.WriteEndObject();
         }
         long size =
             5L
             + header.WrittenCount
-            + images.Sum(image => (long)image.Content.Length);
+            + images.Sum(image => (long)image.Content.Length)
+            + attachments.Sum(attachment =>
+                attachment.Reference is null
+                    ? (long)attachment.Content.Length
+                    : 0L
+            );
         if (size > IBinarySecretProtector.MaximumPlaintextBytes)
         {
             throw new ArgumentException(
@@ -218,7 +285,7 @@ internal static class MailOutboxEnvelope
             );
         }
         byte[] payload = new byte[size];
-        payload[0] = Version;
+        payload[0] = versioned ? AttachmentVersion : Version;
         BinaryPrimitives.WriteInt32LittleEndian(
             payload.AsSpan(1),
             header.WrittenCount
@@ -230,18 +297,31 @@ internal static class MailOutboxEnvelope
             image.Content.AsSpan().CopyTo(payload.AsSpan(offset));
             offset += image.Content.Length;
         }
+        foreach (MailAttachment attachment in attachments)
+        {
+            if (attachment.Reference is null)
+            {
+                attachment.Content.AsSpan().CopyTo(payload.AsSpan(offset));
+                offset += attachment.Content.Length;
+            }
+        }
         return payload;
     }
 
     private static T Read<T>(
         Guid id,
         byte[] plaintext,
-        Func<JsonElement, ImmutableArray<MailInlineImage>, T> map
+        bool model,
+        Func<JsonElement, Parsed, T> map
     )
     {
         try
         {
-            if (plaintext.Length < 5 || plaintext[0] != Version)
+            if (
+                plaintext.Length < 5
+                || plaintext[0] != Version
+                    && !(model && plaintext[0] == AttachmentVersion)
+            )
             {
                 throw Unreadable();
             }
@@ -285,11 +365,30 @@ internal static class MailOutboxEnvelope
                 );
                 offset += size;
             }
+            bool versioned = plaintext[0] == AttachmentVersion;
+            ImmutableArray<MailAttachment> attachments = [];
+            short? database = null;
+            if (versioned)
+            {
+                (attachments, offset) = ReadAttachments(
+                    root,
+                    plaintext,
+                    offset
+                );
+                JsonElement stored = root.GetProperty("database");
+                database =
+                    stored.ValueKind == JsonValueKind.Null
+                        ? null
+                        : stored.GetInt16();
+            }
             if (offset != plaintext.Length)
             {
                 throw Unreadable();
             }
-            return map(root, images.ToImmutable());
+            return map(
+                root,
+                new(images.ToImmutable(), attachments, versioned, database)
+            );
         }
         catch (Exception error)
             when (error
@@ -302,6 +401,55 @@ internal static class MailOutboxEnvelope
         {
             throw Unreadable();
         }
+    }
+
+    private static (ImmutableArray<MailAttachment>, int) ReadAttachments(
+        JsonElement root,
+        byte[] plaintext,
+        int offset
+    )
+    {
+        ImmutableArray<MailAttachment>.Builder attachments =
+            ImmutableArray.CreateBuilder<MailAttachment>();
+        foreach (
+            JsonElement entry in root.GetProperty("attachments")
+                .EnumerateArray()
+        )
+        {
+            string name = entry.GetProperty("name").GetString()!;
+            string type = entry.GetProperty("type").GetString()!;
+            if (entry.TryGetProperty("ref", out JsonElement reference))
+            {
+                attachments.Add(
+                    MailAttachment.FromReference(
+                        name,
+                        type,
+                        new(
+                            reference.GetProperty("kind").GetString()!,
+                            reference.GetProperty("id").GetString()!,
+                            reference.GetProperty("revision").GetString()!,
+                            reference.GetProperty("length").GetInt64(),
+                            reference.GetProperty("sha256").GetString()!
+                        )
+                    )
+                );
+                continue;
+            }
+            int size = entry.GetProperty("length").GetInt32();
+            if (size < 0 || size > plaintext.Length - offset)
+            {
+                throw Unreadable();
+            }
+            attachments.Add(
+                MailAttachment.FromContent(
+                    name,
+                    type,
+                    [.. plaintext.AsSpan(offset, size)]
+                )
+            );
+            offset += size;
+        }
+        return (attachments.ToImmutable(), offset);
     }
 
     private static void Strings(
@@ -331,6 +479,13 @@ internal static class MailOutboxEnvelope
     private static CryptographicException Unreadable() =>
         new("The outbox payload is unreadable or belongs to another item.");
 
+    private sealed record Parsed(
+        ImmutableArray<MailInlineImage> Images,
+        ImmutableArray<MailAttachment> Attachments,
+        bool Versioned,
+        short? Database
+    );
+
     public sealed record ModelContent(
         JsonElement Model,
         ImmutableArray<string> Cc,
@@ -340,6 +495,13 @@ internal static class MailOutboxEnvelope
         ImmutableArray<MailInlineImage> Images
     )
     {
+        public ImmutableArray<MailAttachment> Attachments { get; init; } = [];
+
+        /// <summary>True for a version 2 payload, which names the database it was written to.</summary>
+        public bool Versioned { get; init; }
+
+        public short? Database { get; init; }
+
         public override string ToString() => "[mail outbox model]";
     }
 }
