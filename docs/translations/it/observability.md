@@ -335,7 +335,9 @@ elimina o calcola l'hash di un attributo in base al nome non rimuove più il
 valore. Lascia l'opzione disattivata dove esistono regole di questo tipo.
 
 I log dell'SDK MCP escono senza corpo, attributi né eccezione, con o senza
-l'opzione (vedi la [telemetria MCP](doc:mcp#telemetry)).
+l'opzione (vedi la [telemetria MCP](doc:mcp#telemetry)). La rimozione vale solo
+per gli exporter di log aggiunti dopo `AddTasselliObservability` sullo stesso
+provider: un exporter aggiunto prima riceve il record intero.
 
 ## Aggiungere telemetria di runtime e del database
 
@@ -389,11 +391,14 @@ stesso contesto, aggiungere una propria istanza di
 Quando qualcosa lancia un'eccezione dopo l'inizio dello span e prima che EF
 Core esegua il comando, per esempio il `CommandInitialized` di un interceptor
 successivo, nessun evento di EF Core lo segnala. Lo span si chiude allora con
-`error.type` `abandoned` e stato Error quando parte il comando successivo su
-quella connessione, oppure quando la connessione viene chiusa o eliminata,
-quindi la sua durata arriva fino a quel momento. In una chiamata sincrona resta
-anche `Activity.Current` su quel thread fino ad allora. Una connessione che non
-viene più usata, chiusa o eliminata lascia lo span aperto.
+`error.type` `abandoned` e stato Error quando EF Core chiude o elimina la
+connessione, oppure quando parte il comando successivo su di essa, quindi la
+sua durata arriva fino a quel momento. Con il pooling dei DbContext EF Core
+chiude la connessione senza un evento `ConnectionClosing`, e non chiude mai una
+connessione fornita dall'host: lì lo span si chiude al comando successivo su
+quella connessione. In una chiamata sincrona resta anche `Activity.Current` su
+quel thread fino ad allora. Una connessione che non viene più usata e che EF
+Core non chiude né elimina lascia lo span aperto.
 
 ### Per provider
 

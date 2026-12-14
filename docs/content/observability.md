@@ -305,7 +305,9 @@ rule that drops or hashes an attribute by name then no longer removes the
 value. Keep the option off wherever such rules exist.
 
 The MCP SDK's logs leave without body, attributes or exception, with or without
-the option (see [MCP telemetry](doc:mcp#telemetry)).
+the option (see [MCP telemetry](doc:mcp#telemetry)). The redaction covers only
+log exporters added after `AddTasselliObservability` on the same provider: an
+exporter added before it gets the whole record.
 
 ## Add runtime and database telemetry
 
@@ -357,10 +359,13 @@ command in `CommandInitialized` still records one span per command.
 When something throws after the span starts and before EF Core executes the
 command, such as a later interceptor's `CommandInitialized`, no EF Core event
 reports it. The span then ends with `error.type` `abandoned` and Error status
-when the next command starts on that connection, or when the connection closes
-or is disposed, so its duration runs until then. On a synchronous call it also
-stays `Activity.Current` on that thread until that moment. A connection that
-is never used, closed or disposed again keeps the span open.
+when EF Core closes or disposes the connection, or when the next command starts
+on it, so its duration runs until then. With DbContext pooling EF Core closes
+the connection without a `ConnectionClosing` event, and it never closes a
+connection the host supplies: there the span ends at the next command on that
+connection. On a synchronous call it also stays `Activity.Current` on that
+thread until that moment. A connection that is never used again and that EF
+Core never closes or disposes keeps the span open.
 
 ### Per provider
 

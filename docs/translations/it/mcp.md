@@ -157,7 +157,11 @@ di qualsiasi exporter:
   console e gli altri sink Serilog ricevono comunque l'evento intero.
 
 I filtri agiscono solo nei provider che configura `AddTasselliObservability`;
-una seconda configurazione OpenTelemetry non li riceve.
+una seconda configurazione OpenTelemetry non li riceve. Il filtro dei log vale
+solo per gli exporter di log aggiunti dopo `AddTasselliObservability` sullo
+stesso provider, e un exporter aggiunto prima riceve il record intero; con
+l'export OTLP dei log disattivato Tasselli non aggiunge alcun filtro, perché
+non esporta log.
 
 ### Contesto di traccia del chiamante
 

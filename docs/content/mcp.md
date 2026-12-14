@@ -145,7 +145,10 @@ exporter runs:
   console and the other Serilog sinks still get the whole event.
 
 The filters run only in the providers that `AddTasselliObservability`
-configures; a second OpenTelemetry setup does not get them.
+configures; a second OpenTelemetry setup does not get them. The log filter
+covers only log exporters added after `AddTasselliObservability` on the same
+provider, and an exporter added before it gets the whole record; with the OTLP
+log export off Tasselli adds no filter, as it exports no logs.
 
 ### Caller trace context
 
