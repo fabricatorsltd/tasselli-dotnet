@@ -469,6 +469,7 @@ meter o una sorgente di Tasselli esiste ma non è sottoscritto.
 | `Tasselli.Auditing` | `tasselli.audit.*` | sì |
 | `Tasselli.Authentication` | contatori dei flussi di accesso, sessione, access context, conferma delle azioni e cancellazione, come `tasselli.access.decisions` e `tasselli.erasure.runs` | sì |
 | `Tasselli.Detection` | `tasselli.detection.*` | |
+| `Tasselli.Mailing` | `tasselli.mail.*` (vedi [meter della posta](doc:background-work#mail-meter)) | |
 | `Tasselli.Notifications` | `tasselli.notifications.*` | sì |
 | `Tasselli.Realtime` | `tasselli.realtime.*` | sì |
 | `Tasselli.Mcp` | `tasselli.mcp.*` (vedi [telemetria MCP](doc:mcp#telemetry)) | sì |
@@ -640,6 +641,18 @@ metriche server di ASP.NET Core. I pannelli di saturazione richiedono
 `IncludeRuntimeMetrics`. Questi file sono stati scritti sui nomi delle metriche
 presenti nel codice e non sono stati eseguiti su un Prometheus e un Grafana
 reali: controlla ogni pannello dopo l'importazione.
+
+## Strumenti della posta
+
+Dalla 0.35.0 l'outbox della posta e il flusso Graph per mail grandi pubblicano
+contatori e un istogramma sul meter `Tasselli.Mailing`, come
+`tasselli.mail.outbox.completed` (tag `state`) e
+`tasselli.mail.attachments.failed` (tag `reason`). `AddTasselliObservability`
+sottoscrive il meter; un host con una propria configurazione OpenTelemetry aggiunge
+`AddMeter("Tasselli.Mailing")`. I tag sono nomi di enum limitati; nessuno contiene
+un indice di database, un tenant, un mittente, un indirizzo, un riferimento o il
+nome di un file. Il [meter della posta](doc:background-work#mail-meter) elenca ogni
+strumento.
 
 ## Verificare la distribuzione
 

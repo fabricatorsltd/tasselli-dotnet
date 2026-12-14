@@ -87,6 +87,20 @@ o troncamento automatico. Consulta il
 [riferimento sulla policy di dimensionamento](doc:connected-mail#rendering-and-message-size-policy)
 per scegliere i limiti dell'host e delle singole connessioni.
 
+## Allegare file
+
+Dalla 0.35.0 una mail porta fino a 10 allegati limitati, per valore o come
+riferimento a una revisione di un record che il tuo prodotto conserva, da una
+allowlist di media type (PDF, XML, testo semplice, CSV, PNG, JPEG, più i tipi che
+aggiungi). Gli allegati contano nei limiti MIME sopra, quindi aumenta
+`MaximumMimeBytes` insieme a `MailAttachmentOptions.MaximumTotalBytes`
+(`AddTasselliMailAttachments` fa fallire l'avvio quando il secondo non entra nel
+primo). Una mail Microsoft Graph oltre il limite di 4.000.000 byte per richiesta
+richiede il flusso `LargeMessages`, da attivare esplicitamente, e il permesso
+`Mail.ReadWrite`, limitato alle caselle mittenti. Il contenuto di un allegato resta
+una tua responsabilità: vedi [allegati](doc:connected-mail#attachments) e [mail
+grandi con Graph](doc:connected-mail#large-mail-over-microsoft-graph).
+
 ## Inviare da un flusso di lavoro persistente del prodotto
 
 Salva in modo atomico la modifica di business e l'intento nell'outbox.
@@ -95,7 +109,12 @@ corrente, esegue il rendering se necessario e invia fuori da quella
 transazione del database. Salva l'esito prima di avanzare nella coda.
 Dalla 0.24.0 lo fanno `AddTasselliMailOutbox` e
 `AddTasselliMailOutboxDispatcher`; consulta
-[l'outbox](doc:background-work#persist-before-delivery).
+[l'outbox](doc:background-work#persist-before-delivery). Con un database per
+tenant, `AddTasselliTenantMailOutboxDispatcher` invia l'outbox di ogni database del
+tuo router (vedi il [dispatcher per
+tenant](doc:background-work#dispatch-the-outbox-of-every-tenant-database)) e
+un'autorità di connessione riceve allora l'indice del database di ciascuna
+connessione.
 
 L'accettazione SMTP o Graph HTTP 202 indica che il provider ha
 accettato il messaggio per elaborarlo. Il recapito nella casella di
@@ -106,7 +125,7 @@ e idempotenza del prodotto. Un MessageId stabile supporta la
 correlazione, senza garantire la deduplicazione presso il provider.
 
 Per la posta in arrivo esistono contratti di lettura, cartella e cursore.
-Il polling Graph/IMAP, gli allegati e la sincronizzazione via webhook
+Il polling Graph/IMAP, gli allegati in ingresso e la sincronizzazione via webhook
 richiedono implementazioni separate. Per configurare una casella come
 «connessa per la lettura» occorre verificare il flusso di lettura.
 

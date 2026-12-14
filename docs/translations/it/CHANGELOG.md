@@ -107,6 +107,162 @@
   locale si comportano come prima quando accanto a quello locale c'è solo un canale di
   pulizia. (RFC 0003)
 
+- Allegati alla posta: `OutgoingMail.Attachments` e `MailOutboxItem.Attachments` accettano
+  fino a 10 record `MailAttachment`, creati con `MailAttachment.FromContent` (i byte viaggiano
+  con la mail) o `MailAttachment.FromReference` (un `MailAttachmentReference` con tipo, id del
+  record, revisione, lunghezza e SHA-256 che indica una revisione conservata). Un file viene
+  inviato con `Content-Disposition: attachment` in una radice `multipart/mixed`, codificato in
+  base64, dopo l'albero del corpo attuale; una mail senza allegati mantiene il proprio MIME
+  byte per byte. La allowlist predefinita è `application/pdf`, `application/xml`, `text/xml`,
+  `text/plain`, `text/csv`, `image/png` e `image/jpeg`, ciascuno legato alle proprie
+  estensioni, e PDF, PNG e JPEG vengono controllati sulla firma.
+  `MailAttachmentOptions.AdditionalMediaTypes` aggiunge tipi con le loro estensioni; l'avvio
+  fallisce per un tipo con parametri o per `text/html`, `application/xhtml+xml`,
+  `image/svg+xml`, `application/javascript`, `text/javascript`, `message/*`, `multipart/*` e
+  `application/octet-stream`. Il nome di un file ha da 1 a 120 caratteri, termina con
+  un'estensione del suo tipo, è unico nella mail senza distinzione tra maiuscole e
+  minuscole e rifiuta caratteri di controllo, di formato, separatori, a uso privato e
+  surrogati, noncaratteri, caratteri di percorso, un punto o uno spazio iniziale o finale e
+  nomi di dispositivo riservati; un nome non ASCII viene scritto con la codifica RFC 2231. I
+  limiti sono 10 file, 150.000.000 byte per file e `MaximumTotalBytes` (6 MiB per impostazione
+  predefinita) in totale, controllati prima di qualsiasi richiesta di token, e il MIME
+  completo deve comunque entrare in `MaximumMimeBytes` e nei limiti del provider
+  (`MessageTooLarge`). `AddTasselliMailAttachments` configura le opzioni e fa fallire
+  l'avvio quando la dimensione in base64 di `MaximumTotalBytes` supera `MaximumMimeBytes` di
+  un trasporto SMTP, Graph o Gmail registrato. La allowlist non rende un file innocuo: una
+  formula CSV, uno script in un file XML aperto in un browser o JavaScript in un PDF restano
+  responsabilità del prodotto, come spiega la guida. Nessuna modifica allo schema.
+  Migrazione: un `IMailTransport` o un `IMailConnectionTransport` personalizzato che compone
+  da sé il MIME deve aggiungere `OutgoingMail.Attachments` (`MailTransportAttachments`,
+  `MailMessageComposer.Create(mail, policy)`) oppure rifiutare una mail che li contiene;
+  altrimenti i file vengono scartati senza avviso. `SmtpMailTransport`,
+  `ConnectedSmtpTransport`, `GraphMailTransport`, `GraphSystemMailTransport` e
+  `GoogleSystemMailTransport` prendono nuovi parametri facoltativi nel costruttore, il che
+  rompe la compatibilità binaria: ricompila il codice che li costruisce. (RFC 0004)
+- Allegati per riferimento: l'host registra un `IMailAttachmentSource`, il cui
+  `OpenAsync(MailAttachmentRequest, ct)` restituisce i byte di una revisione nel database
+  indicato da `MailAttachmentRequest.DatabaseIndex`, oppure null. Tasselli legge al massimo la
+  lunghezza fissata in un unico buffer, confronta lunghezza e SHA-256 e fallisce con una
+  `MailAttachmentException` (`Missing`, `Mismatch`, `TooLarge`, `NotAllowed` o `Unavailable`)
+  invece di inviare altri byte. L'outbox risolve i riferimenti a ogni tentativo, dopo il
+  rendering e prima che l'elemento passi a `Submitting`, quindi un nuovo tentativo, un reinvio
+  e una rimessa in coda inviano i byte fissati all'accodamento oppure nulla. Il classificatore
+  predefinito aggiunge i motivi `AttachmentNotAllowed`, `AttachmentMissing`,
+  `AttachmentMismatch`, `AttachmentTooLarge` e `AttachmentUnavailable`: una revisione mancante
+  viene ritentata una volta al primo tentativo, poi fallisce, e una fonte che genera un errore
+  o supera `MailAttachmentOptions.SourceTimeout` (30 secondi) viene ritentata. I byte
+  referenziati sono tenuti in memoria entro `MailAttachmentOptions.MaximumInFlightBytes`
+  (256 MiB) per nodo, condiviso da entrambi i dispatcher e dagli invii diretti: un elemento
+  riserva in un solo passo tutta la sua lunghezza, attende in ordine, e un elemento del
+  dispatcher che attende metà del lease rimasto torna a `Pending` senza consumare un
+  tentativo, mentre un invio diretto fallisce con `MailFailure.Unavailable`. Il picco reale
+  per elemento è più alto della sua riserva: la composizione del MIME aggiunge copie base64,
+  circa tre volte i byte degli allegati in tutto.
+  `MailTransportAttachments.ResolveAsync` e la `MailAttachmentResolution` eliminabile sono il
+  passo che ogni adattatore esegue, e `MailMessageComposer.Create(mail, policy)` rifiuta un
+  riferimento. (RFC 0004)
+- Versione 2 del payload dell'outbox e stati di coda privati: una mail con allegati viene
+  salvata in un secondo formato di busta che registra il database in cui è stata scritta, e le
+  sue righe assumono i valori di stato 8, 9 e 10 per in coda, in lavorazione e in invio.
+  `MailOutboxState` non cambia, e `MailOutboxEntry.State` e `MailOutboxFilter.State` li
+  riportano e li confrontano come `Pending`, `Leased` e `Submitting`. Un nodo 0.34.0 agisce
+  solo su 0, 1 e 2, quindi non prende mai in carico, non ripulisce e non rinvia una riga del
+  genere: la mail attende un dispatcher 0.35.0 e non va persa. Un dispatcher rifiuta un
+  payload il cui database differisce da quello in cui ha letto la riga (`PayloadUnreadable`).
+  La posta senza allegati mantiene formato e stati precedenti. Aggiorna prima i nodi con il
+  dispatcher ed esegui la cancellazione del soggetto, `RequeueUnknownAsync` e la rimessa in
+  coda amministrativa solo sui nodi 0.35.0 durante la finestra: una cancellazione 0.34.0
+  salta queste righe e riporta comunque un successo, una rimessa in coda 0.34.0 imposta lo
+  stato 0 su una riga della versione 2 e un dispatcher 0.34.0 la fa poi fallire con
+  `PayloadUnreadable`, un writer 0.34.0 non le sostituisce e un `QueryAsync` 0.34.0 mostra i valori grezzi 8, 9 e 10
+  e non può annullarle. Una release successiva riscrive i valori privati in 0, 1 e 2. La
+  cancellazione conserva gli allegati della posta in coda di altri destinatari quando rimuove
+  il soggetto dalle loro liste di copia, ed eliminare o oscurare una riga ne rimuove i byte
+  per valore. (RFC 0004)
+- Mail grandi con Microsoft Graph: `GraphMailOptions.LargeMessages` (disattivato per
+  impostazione predefinita) invia come bozza nella casella mittente una mail il cui MIME in
+  base64 supera `MaximumRequestBytes`, aggiunge i suoi file grandi a intervalli di
+  `UploadChunkBytes` (un multiplo di 327.680, 3.932.160 per impostazione predefinita)
+  tramite sessioni di caricamento fino a 150 MB per file, e invia la bozza, per il trasporto
+  connesso e per il mittente solo applicazione. Il flusso richiede `Mail.ReadWrite` oltre a
+  `Mail.Send`, e un permesso applicativo con quel nome raggiunge ogni casella della
+  directory: limitalo alle caselle mittenti con Exchange RBAC for Applications o con una
+  Application Access Policy. `LargeMessages` richiede `MaximumRequestBytes` di almeno
+  4.000.000. Un primo passo elimina le bozze dei tentativi precedenti e cerca lo stesso
+  Message-ID in Posta inviata, un controllo al meglio che restituisce un'accettazione senza
+  inviare di nuovo; ogni errore prima della chiamata di invio è `Unavailable` o la mappatura
+  consueta, con la bozza eliminata, e solo la chiamata di invio può terminare in
+  `UnknownOutcome`. Un file che non entra né in una richiesta né in una sessione di
+  caricamento (sotto 3 MiB) fallisce con `MessageTooLarge`. L'URL di caricamento
+  preautenticato è accettato solo su `outlook.office.com`, non riceve header
+  `Authorization` né redirect, e un host non deve impostare
+  `System.Net.Http.DisableUriRedaction`. Una bozza la cui eliminazione è fallita resta nella
+  casella; la guida mostra come trovarla. Il comportamento di Message-ID, filtro e Bcc delle
+  bozze Graph viene verificato contro un tenant di prova prima di una release, non dai test
+  automatici. (RFC 0004)
+- Outbox della posta per tenant: `AddTasselliTenantMailOutboxDispatcher<TContext>` registra
+  un dispatcher ospitato che esegue una passata su ogni database dell'`ITenantDatabaseRouter`
+  con `TenantDatabasePasses`, un batch limitato per passata, così un tenant molto attivo non
+  fa attendere gli altri, con `MailOutboxTenantDispatcherOptions.DatabaseParallelism` (4) e
+  `IdleInterval` (30 secondi) accanto alle `MailOutboxOptions` che riusa. Collega un
+  suggerimento di lavoro a `TContext` (`AddTasselliTenantMailOutboxWorkHint<TOtherContext>` e
+  `MailOutboxWorkHintForwarder` coprono altri contesti), tiene le pause dei mittenti per
+  database e mittente (una pausa per il trasporto di sistema è condivisa), esegue la
+  manutenzione di ogni database con la propria pianificazione, salta un database che non
+  mappa l'outbox o la cui passata fallisce, e registra `ITenantMailOutbox.For(TenantDatabase)`
+  per accodare fuori da una richiesta di tenant. L'avvio fallisce quando è registrato anche
+  `AddTasselliMailOutboxDispatcher`. In un deploy progressivo dal dispatcher a database
+  singolo, due cicli eseguono passate sul database degli account finché i vecchi nodi non si
+  fermano; i claim restano condizionali, quindi nulla viene inviato due volte.
+  `MailOutboxEntry.DatabaseIndex`, `MailFailureContext.DatabaseIndex` e
+  `MailDispatchContext.DatabaseIndex` danno a renderer, risolutore di locale, classificatore e
+  observer il database dell'elemento. (RFC 0004)
+- Cancellazione della posta per tenant: `AddTasselliTenantMailErasure()` esegue la fase di
+  posta della cancellazione del soggetto su ogni database del router e riporta una voce per
+  database, `mail:<index>`, sotto il partecipante `tasselli.mail`; un database che fallisce
+  viene riportato `Failed` e il successivo viene eseguito comunque. L'avvio fallisce quando è
+  registrato anche `AddTasselliMailErasure<TContext>`. (RFC 0004)
+- Meter della posta: il meter `Tasselli.Mailing` pubblica i contatori
+  `tasselli.mail.outbox.claimed`, `tasselli.mail.outbox.completed` (tag `state`),
+  `tasselli.mail.outbox.sender_paused`, `tasselli.mail.attachments.resolved`,
+  `tasselli.mail.attachments.failed` (tag `reason`), `tasselli.mail.graph.large_messages`
+  (tag `outcome`) e `tasselli.mail.graph.drafts_deleted`, e l'istogramma
+  `tasselli.mail.attachments.bytes`. Nessun tag contiene un indice di database, tenant,
+  mittente, indirizzo, riferimento o nome di file. `AddTasselliObservability` sottoscrive il
+  meter. (RFC 0004)
+- Breaking: `IMailConnectionAuthority.ResolveAsync`, `IConnectedMailTransport.SubmitAsync` e
+  `IConnectedMailConnectionVerifier.VerifyAsync` prendono un `short? databaseIndex` subito
+  dopo l'ID di connessione, perché un ID di connessione è unico solo nel suo database. Un
+  nuovo `MailConnection.DatabaseIndex` porta il database in cui l'autorità ha letto la
+  connessione, e il trasporto connesso e il verificatore rifiutano una connessione il cui
+  indice differisce da quello richiesto con `MailFailure.InvalidConfiguration` (il
+  verificatore genera `MailConnectionVerificationException`). Migrazione: ogni autorità
+  aggiunge il parametro e imposta `MailConnection.DatabaseIndex` sul `databaseIndex` ricevuto
+  (null resta null). Un host con un router cerca l'ID solo nel database indicato. Anche un
+  host con `AddTasselliSingleTenantDatabase` ha un router, quindi il suo dispatcher
+  dell'outbox passa 0: lì un'autorità che lascia `DatabaseIndex` a null fa fallire ogni
+  invio connesso dell'outbox, e il classificatore predefinito lo ritenta fino a
+  `MaxAttempts`, quindi correggila per prima. Un `IConnectedMailTransport` o un verificatore personalizzato aggiunge
+  il parametro e lo passa. Il dispatcher per tenant passa l'indice del database che legge, il
+  dispatcher a database singolo `router.AccountDatabase.Index` (null senza router) e un invio
+  diretto il valore che indichi. (RFC 0004)
+- Breaking: il costruttore di `MailAccessToken` prende `short? databaseIndex` dopo l'ID di
+  connessione, e `MailMessageComposer.RequireToken` rifiuta con `InvalidConfiguration` un
+  token il cui `DatabaseIndex` differisce da quello della connessione. Migrazione: una fonte
+  dei token passa il `DatabaseIndex` della connessione nel token e usa come chiave della
+  cache `(DatabaseIndex, ConnectionId, ConnectionRevision)`; una cache con chiave il solo ID
+  di connessione consegna il token di un tenant a un altro appena gli ID si ripetono tra
+  database. (RFC 0004)
+- Breaking: `MailOutboxOptions.Lease` ha come valore predefinito 10 minuti invece di 5, e la
+  convalida richiede `Lease >= 2 * SubmitTimeout + 10 * MailAttachmentOptions.SourceTimeout +
+  MaxClockSkew`, cioè 7,5 minuti con i valori predefiniti. L'attesa della memoria degli
+  allegati dura fino a metà del lease rimasto e le letture la seguono, quindi anche con il
+  `Lease` minimo valido una fonte lenta può far scadere il lease prima di `Submitting`: nulla
+  viene inviato due volte, ma il tentativo è consumato. Migrazione: un host che imposta
+  `Lease` sotto quel valore non supera l'avvio; aumentalo, oppure riduci `SourceTimeout` (da
+  1 secondo a 5 minuti), e aumenta `Lease` quando le fonti sono lente. Un host che invia file da 150 MB aumenta anche `SubmitTimeout` e `Lease`.
+  (RFC 0004)
+
 ## 0.34.0 (2026-12-14)
 
 - Rinominare un fattore: `PATCH /factors/{factorId}` con `{name}` e

@@ -1185,3 +1185,94 @@ Sources:
 - In 0.36.0, maintenance rewrites the private outbox states 8, 9 and 10 to
   0, 1 and 2, and the state helper drops them.
 - Company scope on templates is not planned.
+
+## Implementation notes
+
+The implementation follows the RFC. These are the places where it differs or
+adds to it, written when slices 1 to 7 landed. The status stays Accepted until
+the release.
+
+- **Where the types live.** `MailAttachmentPolicy`, `MailAttachments` (with
+  `ResolveAsync`), `MailAttachmentResolveContext` and the memory budget are in
+  `Tasselli.Application`, not in `Tasselli.Mailing`, because the outbox
+  dispatchers in `Tasselli.Infrastructure` resolve references too and that
+  package does not depend on `Tasselli.Mailing`. `Tasselli.Mailing` keeps
+  `MailMessageComposer.Create(OutgoingMail, MailAttachmentPolicy)`,
+  `AddTasselliMailAttachments` and a thin
+  `MailTransportAttachments.ResolveAsync`, which the SMTP, Gmail and Graph
+  adapters call and which maps a failing source or a full budget to
+  `MailFailure.Unavailable`.
+- **A disposable result.** `MailAttachments.ResolveAsync` returns a
+  `MailAttachmentResolution`, not an `OutgoingMail`: its `Mail` holds the
+  verified bytes and disposing it returns the memory budget. The caller disposes
+  it after the transport returns or throws.
+- **Extra public members.** `MailAttachmentBusyException` (the budget stayed full
+  for the wait the caller allowed), `MailAttachmentException.NoSource` (a
+  `Missing` that no `IMailAttachmentSource` registration can fix, which the
+  classifier fails at once instead of retrying once),
+  `MailAttachmentPolicy.AllowedMediaType`, `MailAttachmentPolicy.From`,
+  `MailAttachmentPolicy.EncodedSize` and `TryValidate`,
+  `MailAttachmentResolveContext`, `MailTransportAttachments.ResolveAsync`, the
+  `IsValid(TimeSpan)` and `IsValidForDispatch(TimeSpan)` overloads of
+  `MailOutboxOptions`, and `MailOutboxWorkHintForwarder`.
+- **Registration.** `AddTasselliMailOutbox` registers the attachment options and
+  policy with their defaults, so an outbox item with attachments works without
+  `AddTasselliMailAttachments`; that call is needed to change the allowlist or
+  the bounds, and the start check of `MaximumTotalBytes` against
+  `MaximumMimeBytes` runs only when it was called. `AdditionalMediaTypes` for a
+  type that is already allowed adds extensions and keeps its format check.
+- **Writer refusal.** With an `ITenantDatabaseRouter` registered, an item with
+  attachments written in a context the router does not know throws
+  `InvalidOperationException`; an item without attachments is unaffected.
+- **Direct sends by system transports.** `IMailTransport` has no database
+  parameter, so the SMTP, Gmail and app-only Graph adapters resolve references
+  with a null database index. Only `IConnectedMailTransport.SubmitAsync` and the
+  outbox pass an index.
+- **File names.** A non-ASCII name is written with RFC 2231 encoding in
+  `iso-8859-1` when it is Latin-1 and in UTF-8 otherwise, the charset MimeKit
+  picks; an ASCII name is quoted.
+- **Graph large mail.** `LargeMessages` requires `MaximumRequestBytes` of at
+  least 4,000,000, and the start fails otherwise. A file that fits neither one
+  direct attachment request nor an upload session (the 3 MiB minimum), between
+  the direct limit and 3 MiB, fails with `MessageTooLarge` and the
+  `ProviderRequest` limit kind before any request; the alternative of keeping
+  such a file in the draft MIME is not implemented. A refused upload URL fails
+  with the `ProviderErrorCode` `UploadUrlRefused`, next to
+  `DraftMessageIdMismatch`. A cancellation or a timeout before the send call
+  maps to `Unavailable`. The four unresolved questions about draft behaviour
+  (Message-ID on a MIME draft, the exact upload minimum, `Bcc`, shared and
+  delegated mailboxes) are not verified by the automated tests, which run
+  against a loopback fake; they remain a release check against a test tenant.
+- **Token and connection ports.** In `MailAccessToken` the `databaseIndex`
+  parameter follows `connectionId` and precedes `connectionRevision`.
+  `IConnectedMailConnectionVerifier` throws
+  `MailConnectionVerificationException` with `InvalidConfiguration` for a
+  connection of another database, as the transport does with
+  `MailSubmissionException`. The migration differs from the text above: every
+  authority sets `MailConnection.DatabaseIndex` to the `databaseIndex` it was
+  given (null stays null), not only tenant hosts. `AddTasselliSingleTenantDatabase`
+  registers a router, so the single-database dispatcher passes
+  `router.AccountDatabase.Index` (0), and an authority that leaves the property
+  null fails with `InvalidConfiguration` and the mail ends `Failed`.
+- **Tenant erasure.** `AddTasselliTenantMailErasure()` reports the participant
+  `tasselli.mail` with the store `mail:<index>` for each database, as the
+  notification erasure reports its databases, rather than one store name for all.
+- **Meter.** The `reason` tag of `tasselli.mail.attachments.failed` is a
+  `MailAttachmentFailure` name or `Busy`; the `outcome` tag of
+  `tasselli.mail.graph.large_messages` is `Sent`, `AlreadySent` or `Failed`.
+- **Lease validation.** `MailOutboxOptions` takes the configured
+  `MailAttachmentOptions.SourceTimeout` when it validates `Lease`, through the
+  `IsValid(TimeSpan)` overloads, so lowering `SourceTimeout` lowers the bound.
+- **Memory peak.** The budget counts each referenced file once, but composing
+  the MIME adds base64 copies, so the real peak per item is roughly three times
+  the attachment bytes.
+
+**A bound that is not a guarantee.** The memory wait lasts up to half of the
+remaining lease and the reads of `SourceTimeout` follow it, so even at the
+minimum valid `Lease` a slow source can let the lease expire before the move to
+`Submitting`; with the defaults the wait (up to 5 minutes), ten reads (5
+minutes) and the rendering can together exceed the 10-minute lease. The move to `Submitting` is conditional on a live lease, so it
+refuses safely: nothing is sent, the item is claimed again later and that
+attempt is spent. The submission itself runs under the lease that the move to
+`Submitting` renews. A host that attaches many large files from a slow source
+raises `Lease`.

@@ -431,6 +431,7 @@ exists but is not subscribed.
 | `Tasselli.Auditing` | `tasselli.audit.*` | yes |
 | `Tasselli.Authentication` | counters of the sign-in, session, access, action confirmation and erasure flows, such as `tasselli.access.decisions` and `tasselli.erasure.runs` | yes |
 | `Tasselli.Detection` | `tasselli.detection.*` | |
+| `Tasselli.Mailing` | `tasselli.mail.*` (see [mail meter](doc:background-work#mail-meter)) | |
 | `Tasselli.Notifications` | `tasselli.notifications.*` | yes |
 | `Tasselli.Realtime` | `tasselli.realtime.*` | yes |
 | `Tasselli.Mcp` | `tasselli.mcp.*` (see [MCP telemetry](doc:mcp#telemetry)) | yes |
@@ -593,6 +594,17 @@ because Tasselli does not add ASP.NET Core server metrics. The saturation
 panels need `IncludeRuntimeMetrics`. These files were written against the
 metric names in the code and have not been run against a live Prometheus and
 Grafana, so check each panel after import.
+
+## Mail instruments
+
+Since 0.35.0 the mail outbox and the Graph large-mail flow publish counters and
+one histogram on the meter `Tasselli.Mailing`, such as
+`tasselli.mail.outbox.completed` (tag `state`) and
+`tasselli.mail.attachments.failed` (tag `reason`). `AddTasselliObservability`
+subscribes the meter; a host with its own OpenTelemetry setup adds
+`AddMeter("Tasselli.Mailing")`. Tags are bounded enum names; none carries a
+database index, a tenant, a sender, an address, a reference or a file name. The
+[mail meter](doc:background-work#mail-meter) lists every instrument.
 
 ## Verify your deployment
 

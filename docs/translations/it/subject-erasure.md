@@ -36,7 +36,7 @@ builder.Services.AddTasselliSecurityAlerts<DetectionDbContext>(options => { /* .
 
 builder.Services.AddTasselliSubjectErasure();
 builder.Services.AddTasselliIdentityErasure<AppDbContext>();
-builder.Services.AddTasselliMailErasure<AppDbContext>();              // Tasselli.Infrastructure
+builder.Services.AddTasselliMailErasure<AppDbContext>();              // Tasselli.Infrastructure; oppure AddTasselliTenantMailErasure() per ogni database del router
 builder.Services.AddTasselliNotificationErasure();                    // Tasselli.Infrastructure, ogni database del router
 builder.Services.AddTasselliDetectionErasure<DetectionDbContext>();   // Tasselli.Detection.EntityFrameworkCore
 builder.Services.AddTasselliLegacySessionErasure<AppDbContext>();     // sessioni di refresh legacy
@@ -58,6 +58,18 @@ soggetto restano.
 
 Una fase che non registri non viene eseguita né riportata. Registra una fase
 per ogni pacchetto Tasselli che conserva dati nel tuo host.
+
+Con un database per tenant, registra `AddTasselliTenantMailErasure()` al posto di
+`AddTasselliMailErasure<TContext>()` (dalla 0.35.0). Esegue i passi sulla posta su
+ogni database del tuo `ITenantDatabaseRouter` e riporta una voce per indice di
+database, come `mail:3`, sotto il partecipante `tasselli.mail`, così il report ha la
+stessa forma per ogni soggetto. Un database che fallisce viene riportato `Failed`
+con `Erasure.ParticipantFailed` e il successivo viene eseguito comunque; riesegui
+con lo stesso `ErasureId`. L'avvio fallisce quando sono presenti entrambe le
+registrazioni, perché il router elenca anche il database degli account. Richiede
+`AddTasselliMailOutbox` e il ruolo di accesso `Application`. Durante un
+[aggiornamento dalla 0.34.0](doc:background-work#upgrade-to-0350) esegui la
+cancellazione solo sui nodi 0.35.0.
 
 ## Prima di chiamarlo
 
@@ -249,6 +261,7 @@ ogni blocco: la cancellazione è completa quando lo è ogni sua parte.
 | Righe di outbox a una grafia indicata con la chiave di un altro soggetto (dalla 0.33.0) | Non toccate; contate in `Protected` |
 | Righe del log delle consegne a una grafia indicata la cui riga di outbox è ancora salvata e ha la chiave di un altro soggetto (dalla 0.33.0) | Non toccate; contate in `Protected`. Quando l'appartenenza non si può dimostrare (il log non mappa `OutboxItemId`, la riga non lo ha, oppure la sua riga di outbox è già stata eliminata) la riga viene oscurata per grafia, come per la posta senza chiave |
 | Anteprime di quelle righe | Anonimizzate: indirizzi e `PreviewTexts` sostituiti, scadenza invariata |
+| Allegati per valore di una riga di posta eliminata o oscurata (dalla 0.35.0) | Rimossi insieme al payload. Gli allegati referenziati sono byte conservati dal tuo host: li cancella il tuo partecipante |
 | Il soggetto in Cc, Ccn o Rispondi-a della posta in coda di altre persone | Tolto, nome visualizzato compreso; la posta viene comunque inviata. Le voci sono confrontate come testo (ignorando maiuscole, spazi interni, virgolette, commenti, parentesi angolari e punti finali), quindi sparisce anche una grafia che i parser di posta leggono in modo diverso; una voce che nessun parser legge ma che contiene ancora la parte locale del soggetto resta ed è contata `Unreadable`. Viene tolta anche una voce il cui nome visualizzato contiene l'indirizzo del soggetto (`"ada@example.com" <bob@example.com>`), quindi quel destinatario perde la copia |
 | Notifiche indirizzate al soggetto, con tutto ciò che ne dipende, in ogni database elencato dal router (dalla 0.32.0) | Eliminate |
 | Notifiche scritte dal soggetto, che lo menzionano o che lo nominano come staff nella chiave sorgente | Conservate; autore, menzione e riferimento nella chiave sorgente rimossi, `MailAddresses` e `PreviewTexts` sostituiti in titoli e testi, parametri svuotati, link conservato; snapshot dell'indirizzo delle consegne uguali a `MailAddresses` rimossi |
@@ -462,8 +475,9 @@ ha come chiave il tuo id utente):
   tramite i tuoi dati, conserva quella corrispondenza finché `EraseAsync` non
   restituisce `Completed`, così l'evento finisce nella catena del tenant del
   soggetto;
-- con un database per tenant, registra un partecipante di posta e uno di
-  prodotto per ogni contesto di tenant, oppure uno che scorre i tuoi tenant;
+- con un database per tenant, registra `AddTasselliTenantMailErasure()` per la
+  posta e un partecipante di prodotto per ogni contesto di tenant, oppure uno che
+  scorre i tuoi tenant;
 - oscura le colonne shadow che hai aggiunto all'outbox o al log delle
   consegne.
 
@@ -530,6 +544,8 @@ indica l'indirizzo di un terzo con della posta, e il tentativo genera comunque
 | Righe del log delle consegne di posta con chiave la cui riga di outbox è già stata eliminata, a una grafia che non hai indicato | `DeliveryLogRetention`, oppure una tua pulizia |
 | Testi di anteprima di 1 o 2 caratteri (`PreviewTextsSkipped`) | Il tuo partecipante, oppure accettati |
 | Dati personali in modelli, oggetti, contesti o chiavi della posta di altre persone | Fino all'invio o alla pulizia |
+| Nomi di file e byte per valore degli allegati nella posta in coda di altre persone che citano il soggetto (dalla 0.35.0) | Fino a quando quella posta viene inviata e ripulita dopo `CompletedRetention`; la cancellazione non li legge |
+| I byte a cui punta un riferimento di allegato (dalla 0.35.0) | Il tuo partecipante; Tasselli non ne conserva copie |
 | Anteprime di posta altrui che citano il soggetto, nomi che non hai passato | Retention delle anteprime, al massimo 365 giorni |
 | Anteprime della posta del soggetto la cui riga di outbox è già stata eliminata, compresa una riga trattenuta per un'anteprima non decifrabile | Retention delle anteprime, al massimo 365 giorni; le nuove anteprime mascherano per impostazione predefinita gli indirizzi dell'elemento |
 | Segnali sotto una chiave di detection ruotata | Contati come `Unreadable`; eliminali come indica la guida di detection |

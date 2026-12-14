@@ -552,6 +552,58 @@ Un relay che accetta posta solo in base all'indirizzo IP è la configurazione
 descritta nella prima sezione: controlla `dkim=pass` e `dmarc=pass` nelle
 intestazioni recapitate prima di farci affidamento.
 
+## Inviare file
+
+Dalla 0.35.0 una mail di sistema può portare fino a 10 allegati, per valore o come
+riferimento a una revisione di un record che il tuo prodotto conserva (vedi
+[allegati](doc:connected-mail#attachments) per la allowlist, le regole sui nomi dei
+file e i limiti). Gli allegati fanno parte del MIME, quindi contano nel budget MIME
+del mittente: `MaximumMimeBytes` è di 10 MiB per SMTP, Gmail e Graph per
+impostazione predefinita, che contiene circa 7,3 MiB di file grezzi, e il valore
+predefinito di `MailAttachmentOptions.MaximumTotalBytes` è di 6 MiB. Aumenta
+entrambi insieme: `AddTasselliMailAttachments` fa fallire l'avvio quando i file non
+possono entrare nel budget.
+
+Inviare un documento è anche una decisione di fiducia. Tasselli invia i byte che il
+tuo prodotto ha prodotto e non li sanifica mai: una cella CSV che inizia con `=`,
+`+`, `-` o `@` viene eseguita come formula nel foglio di calcolo del destinatario,
+un file XML aperto in un browser può eseguire script tramite un foglio di stile e un
+PDF può contenere JavaScript. Neutralizzali o rimuovili quando generi il file.
+
+### File grandi da Microsoft 365
+
+Graph accetta al massimo 4.000.000 byte in una richiesta `sendMail`, circa 2,1 MiB di
+contenuto grezzo. Per mail più grandi attiva esplicitamente il flusso con bozza, che
+crea la mail come bozza nella casella mittente, carica i file e invia la bozza:
+
+```csharp
+builder.Services.AddTasselliGraphSystemMail(options =>
+{
+    // MailboxId, AllowedSenders and Application as above
+    options.Graph.LargeMessages = true;
+    options.Graph.MaximumMimeBytes = 60L * 1024 * 1024;
+});
+```
+
+Il flusso richiede `Mail.ReadWrite` oltre a `Mail.Send`, e un permesso applicativo con
+quel nome copre ogni casella della directory se non lo limiti. Fallo nella modalità
+A: aggiungi una seconda assegnazione di ruolo sullo stesso management scope e non
+aggiungere `Mail.ReadWrite` in Entra, perché i permessi di Entra e di RBAC si
+sommano.
+
+```powershell
+New-ManagementRoleAssignment -App <client-id> -Role "Application Mail.ReadWrite" -CustomResourceScope "Example noreply"
+Test-ServicePrincipalAuthorization -Identity <client-id> -Resource noreply@example.com
+```
+
+Nella modalità B un `Mail.ReadWrite` su tutto il tenant consente a un certificato
+sottratto di leggere e modificare qualsiasi casella, un'esposizione molto più ampia
+di `Mail.Send`. Se devi restare nella modalità B, limita il permesso con una
+Application Access Policy e passa prima alla modalità A. La bozza compare nella
+cartella Bozze del mittente per i secondi che dura il caricamento. Le regole sui
+nuovi tentativi, la tabella degli esiti e come trovare una bozza residua sono in
+[mail grandi con Graph](doc:connected-mail#large-mail-over-microsoft-graph).
+
 ## Aggiungere l'intestazione List-Unsubscribe
 
 Disponibile dalla **0.23.0**. La posta da cui il destinatario può disiscriversi, come una newsletter o un
@@ -653,6 +705,8 @@ Errori frequenti e loro significato più probabile:
 | `InvalidConfiguration` del token Google con `invalid_grant` | L'utente della casella non esiste, l'orologio dell'host è errato oppure la chiave è stata eliminata o disabilitata |
 | `Throttled` di Gmail, con un 429 o un 403 con motivo di limite di frequenza | È esaurita una quota di invio o dell'API; attendi `RetryAfter` |
 | `MessageTooLarge` | Il messaggio MIME supera il limite dell'host o del provider |
+| `MessageTooLarge` per una mail con file su Graph | La mail supera la richiesta da 4.000.000 byte e `LargeMessages` è disattivato, oppure un file è tra circa 2,9 MB e 3 MiB, che né una richiesta diretta né una sessione di caricamento accettano |
+| `AccessDenied` di Graph solo su una mail grande | `Mail.ReadWrite` manca o non copre la casella; `Mail.Send` da solo non può creare la bozza |
 | `UnknownOutcome` | Il provider potrebbe aver accettato il messaggio; riconcilia prima di inviarlo di nuovo |
 
 Nessun nuovo tentativo è automatico. Un messaggio recapitato nella posta
@@ -677,5 +731,7 @@ reputazione o di contenuto, non di autenticazione.
   segreti o da variabili d'ambiente protette. Tasselli oscura opzioni, token e
   fonti dei token in `ToString` e non include mai segreti, asserzioni o corpi delle
   risposte del provider nelle eccezioni.
+- Se abiliti le mail grandi su Microsoft 365, mantieni `Mail.ReadWrite` limitato alla
+  casella mittente. Senza limiti, legge e scrive ogni casella del tenant.
 - Rimuovi il vecchio connettore di relay o le credenziali SMTP quando il nuovo
   mittente funziona.

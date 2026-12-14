@@ -520,6 +520,55 @@ recipients per user a day
 A relay that accepts mail by IP address only is the setup from the first section:
 check the delivered headers for `dkim=pass` and `dmarc=pass` before you rely on it.
 
+## Send files
+
+Since 0.35.0 a system mail can carry up to 10 attachments, by value or by
+reference to a record revision your product stores (see
+[attachments](doc:connected-mail#attachments) for the allowlist, the file name
+rules and the limits). Attachments are part of the MIME, so they count toward
+the sender's MIME budget: `MaximumMimeBytes` is 10 MiB for SMTP, Gmail and Graph
+by default, which holds about 7.3 MiB of raw files, and the default
+`MailAttachmentOptions.MaximumTotalBytes` is 6 MiB. Raise both together, and
+`AddTasselliMailAttachments` fails the start when the files cannot fit the budget.
+
+Sending a document is also a trust decision. Tasselli sends the bytes your product
+produced and never sanitizes them: a CSV cell that starts with `=`, `+`, `-` or
+`@` runs as a formula in the recipient's spreadsheet, an XML file opened in a
+browser can run script through a stylesheet, and a PDF can carry JavaScript.
+Escape or strip them when you generate the file.
+
+### Large files from Microsoft 365
+
+Graph accepts at most 4,000,000 bytes in one `sendMail` request, about 2.1 MiB of
+raw content. For larger mail, opt in to the draft flow, which creates the mail as
+a draft in the sender mailbox, uploads the files and sends the draft:
+
+```csharp
+builder.Services.AddTasselliGraphSystemMail(options =>
+{
+    // MailboxId, AllowedSenders and Application as above
+    options.Graph.LargeMessages = true;
+    options.Graph.MaximumMimeBytes = 60L * 1024 * 1024;
+});
+```
+
+The flow needs `Mail.ReadWrite` in addition to `Mail.Send`, and an application
+permission with that name covers every mailbox in the directory unless you scope
+it. Do it in Mode A: add a second role assignment over the same management scope
+and do not add `Mail.ReadWrite` in Entra, because Entra and RBAC grants add up.
+
+```powershell
+New-ManagementRoleAssignment -App <client-id> -Role "Application Mail.ReadWrite" -CustomResourceScope "Example noreply"
+Test-ServicePrincipalAuthorization -Identity <client-id> -Resource noreply@example.com
+```
+
+In Mode B a tenant-wide `Mail.ReadWrite` lets a leaked certificate read and
+change any mailbox, which is a much larger exposure than `Mail.Send`. If you
+must stay in Mode B, restrict the grant with an Application Access Policy and move
+to Mode A first. The draft shows in the sender's Drafts folder for the seconds
+the upload takes. The retry rules, the outcome table and how to find a leftover
+draft are in [large mail over Graph](doc:connected-mail#large-mail-over-microsoft-graph).
+
 ## Add a List-Unsubscribe header
 
 Available since **0.23.0**. Mail that a recipient can opt out of, such as a newsletter or a digest, can carry
@@ -617,6 +666,8 @@ Common failures and what they usually mean:
 | Google token `InvalidConfiguration` with `invalid_grant` | The mailbox user does not exist, the host clock is wrong, or the key was deleted or disabled |
 | Gmail `Throttled`, with a 429 or a 403 rate-limit reason | A sending or API quota is exhausted; wait for `RetryAfter` |
 | `MessageTooLarge` | The MIME message exceeds the host budget or the provider limit |
+| `MessageTooLarge` for a mail with files over Graph | The mail exceeds the 4,000,000-byte request and `LargeMessages` is off, or a file is between about 2.9 MB and 3 MiB, which neither a direct request nor an upload session accepts |
+| Graph `AccessDenied` on a large mail only | `Mail.ReadWrite` is missing or does not cover the mailbox; `Mail.Send` alone cannot create the draft |
 | `UnknownOutcome` | The provider may have accepted the message; reconcile before sending again |
 
 Nothing is retried automatically. A message delivered to junk with all three
@@ -639,4 +690,6 @@ results passing is a reputation or content problem, not an authentication one.
   variables. Tasselli redacts the options, tokens and token sources in
   `ToString` and never includes secrets, assertions or provider bodies in
   exceptions.
+- Keep `Mail.ReadWrite` scoped to the sender mailbox if you enable large mail on
+  Microsoft 365. Unscoped, it reads and writes every mailbox in the tenant.
 - Remove the old relay connector or SMTP credentials once the new sender works.

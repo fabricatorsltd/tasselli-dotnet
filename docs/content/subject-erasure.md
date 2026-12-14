@@ -34,7 +34,7 @@ builder.Services.AddTasselliSecurityAlerts<DetectionDbContext>(options => { /* .
 
 builder.Services.AddTasselliSubjectErasure();
 builder.Services.AddTasselliIdentityErasure<AppDbContext>();
-builder.Services.AddTasselliMailErasure<AppDbContext>();              // Tasselli.Infrastructure
+builder.Services.AddTasselliMailErasure<AppDbContext>();              // Tasselli.Infrastructure; or AddTasselliTenantMailErasure() for every router database
 builder.Services.AddTasselliNotificationErasure();                    // Tasselli.Infrastructure, every router database
 builder.Services.AddTasselliDetectionErasure<DetectionDbContext>();   // Tasselli.Detection.EntityFrameworkCore
 builder.Services.AddTasselliLegacySessionErasure<AppDbContext>();     // legacy refresh sessions
@@ -56,6 +56,17 @@ signals stay.
 
 A stage you do not register is not run and not reported. Register a stage for
 every Tasselli package that stores data in your host.
+
+With a database per tenant, register `AddTasselliTenantMailErasure()` in place of
+`AddTasselliMailErasure<TContext>()` (since 0.35.0). It runs the mail steps on
+each database of your `ITenantDatabaseRouter` and reports one entry per database
+index, such as `mail:3`, under the participant `tasselli.mail`, so the report has
+the same shape for every subject. A database that fails is reported `Failed` with
+`Erasure.ParticipantFailed` and the next one still runs; run again with the same
+`ErasureId`. Start fails when both registrations are present, because the router
+lists the account database too. It needs `AddTasselliMailOutbox` and the
+`Application` access role. During an [upgrade from 0.34.0](doc:background-work#upgrade-to-0350)
+run the erasure only on 0.35.0 nodes.
 
 ## Before you call it
 
@@ -235,6 +246,7 @@ of every slice: the erasure is complete when each part of it was.
 | Outbox rows at a named spelling keyed to another subject (since 0.33.0) | Untouched; counted in `Protected` |
 | Delivery log rows at a named spelling whose outbox row is still stored and keyed to another subject (since 0.33.0) | Untouched; counted in `Protected`. When ownership cannot be proven (the log does not map `OutboxItemId`, the row has none, or its outbox row was already purged) the row is redacted by spelling, as for mail without a key |
 | Mail previews of those rows | Anonymized: addresses and `PreviewTexts` replaced, expiry unchanged |
+| By-value attachments of a deleted or redacted mail row (since 0.35.0) | Removed with the payload. Referenced attachments are the host's own stored bytes: your participant erases them |
 | The subject in Cc, Bcc or Reply-To of other people's queued mail | Removed, display name included; the mail is still sent. Entries are compared as text (case, inner whitespace, quotes, comments, angle brackets and trailing dots ignored), so a spelling the mail parsers read differently goes too; an entry no parser reads that still carries the subject's local part stays and is counted `Unreadable`. An entry whose display name holds the subject's address (`"ada@example.com" <bob@example.com>`) is removed too, so that recipient loses the copy |
 | Notifications addressed to the subject, with everything that hangs from them, in every database the router lists (since 0.32.0) | Deleted |
 | Notifications the subject wrote, that mention it or that name it as staff in their source key | Kept; author, mention and source key reference removed, `MailAddresses` and `PreviewTexts` replaced in titles and texts, parameters emptied, link kept; delivery address snapshots matching `MailAddresses` cleared |
@@ -432,8 +444,9 @@ table, your own mail, product attempt limits, anything keyed by your user id):
 - when your partition resolver derives a tenant from the subject key through
   your data, keep that mapping until `EraseAsync` returns `Completed`, so the
   event lands in the subject's tenant chain;
-- with a database per tenant, register one mail and one product participant
-  per tenant context, or one that iterates your tenants;
+- with a database per tenant, register `AddTasselliTenantMailErasure()` for the
+  mail and one product participant per tenant context, or one that iterates your
+  tenants;
 - redact any shadow columns you added to the outbox or the delivery log.
 
 ```csharp
@@ -497,6 +510,8 @@ party's address with mail can see it, and the attempt still raises
 | Delivery log rows of keyed mail whose outbox row was already purged, at a spelling you did not name | `DeliveryLogRetention`, or your own purge |
 | Preview texts of 1 or 2 characters (`PreviewTextsSkipped`) | Your participant, or accepted |
 | Personal data in mail models, subjects, contexts or keys of other people's mail | Until sent or purged |
+| File names and by-value attachment bytes in other people's queued mail that mention the subject (since 0.35.0) | Until that mail is sent and purged after `CompletedRetention`; the erasure does not read them |
+| Bytes an attachment reference points to (since 0.35.0) | Your participant; Tasselli stores no copy |
 | Previews of other people's mail that mention the subject, names you did not pass | Preview retention, at most 365 days |
 | Previews of the subject's mail whose outbox row was already purged, including a row held for an undecryptable preview | Preview retention, at most 365 days; new previews mask the item's addresses by default |
 | Signals under a rotated detection key | Counted `Unreadable`; delete them as the detection guide says |

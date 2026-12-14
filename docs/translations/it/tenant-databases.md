@@ -4,8 +4,8 @@
 contratto che notifiche e audit trail condividono per trovare il database di
 uno scope, di un indice o di un contesto. Un host con un solo database registra
 il router integrato; un host con un database per tenant implementa
-`ITenantDatabaseRouter` una sola volta per entrambe le funzionalità.
-Disponibile dalla **0.32.0**.
+`ITenantDatabaseRouter` una sola volta per ogni funzionalità che lo usa: notifiche,
+audit trail e, dalla 0.35.0, l'outbox della posta. Disponibile dalla **0.32.0**.
 
 Il pacchetto referenzia EF Core e le astrazioni di DI, logging e hosting, e
 nessun altro pacchetto Tasselli.
@@ -128,6 +128,39 @@ un'eccezione, l'elenco precedente viene mantenuto e l'errore registrato. Il
 costo del polling cresce con il numero di database: con 1 000 database inattivi
 e un tetto di 30 secondi un nodo esegue circa 33 passate al secondo, ognuna con
 le query del proprio proprietario.
+
+## Posta
+
+Dalla 0.35.0 l'outbox della posta è la terza funzionalità che usa il router. Un
+host con un database per tenant registra:
+
+```csharp
+builder.Services.AddTasselliTenantMailOutboxDispatcher<TenantDb>();
+builder.Services.AddTasselliTenantMailErasure();
+```
+
+`AddTasselliTenantMailOutboxDispatcher<TContext>` esegue una passata su ogni
+database con `TenantDatabasePasses`, un batch limitato per passata, e collega il
+suggerimento di lavoro a `TContext`; `ITenantMailOutbox.For(database)` accoda su un
+solo database da fuori di una richiesta di tenant. `AddTasselliTenantMailErasure()`
+esegue la cancellazione della posta su ogni database e riporta una voce per indice,
+come `mail:3`. Entrambe richiedono il ruolo di accesso `Application` e sostituiscono
+`AddTasselliMailOutboxDispatcher` e `AddTasselliMailErasure`, che l'avvio rifiuta
+accanto a loro, perché il router elenca anche il database degli account. Vedi [il
+dispatcher per tenant](doc:background-work#dispatch-the-outbox-of-every-tenant-database).
+
+Per la posta il router risponde di più che per le altre funzionalità:
+
+- Un ID di connessione è unico solo nel suo database. Tasselli passa l'indice di
+  ogni elemento alla tua `IMailConnectionAuthority`, alla tua fonte dei token e al
+  tuo `IMailAttachmentSource`, e nessuno di loro può cercare in un altro database.
+  Vedi [indice del database](doc:connected-mail#database-index).
+- `IndexOfAsync` deve rispondere per il contesto che un writer possiede: il writer
+  rifiuta un elemento con allegati, con `InvalidOperationException`, quando risponde
+  null, perché l'elemento registra il database in cui è stato scritto.
+- L'indice registrato in un payload con allegati deve coincidere con il database in
+  cui il dispatcher legge la riga, quindi un indice non viene mai riutilizzato per
+  un altro tenant.
 
 ## Suggerimenti di lavoro
 

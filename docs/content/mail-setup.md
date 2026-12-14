@@ -74,13 +74,31 @@ provider quota. Oversize messages are rejected, not split or truncated automatic
 Use the [size-policy reference](doc:connected-mail#rendering-and-message-size-policy)
 when selecting host and per-connection limits.
 
+## Attach files
+
+Since 0.35.0 a mail carries up to 10 bounded attachments, by value or as a
+reference to a record revision your product stores, from an allowlist of media
+types (PDF, XML, plain text, CSV, PNG, JPEG, plus the types you add). The
+attachments count toward the MIME limits above, so raise `MaximumMimeBytes`
+together with `MailAttachmentOptions.MaximumTotalBytes` (`AddTasselliMailAttachments`
+fails the start when the second does not fit the first). A Microsoft Graph mail
+over the 4,000,000-byte request ceiling needs the opt-in `LargeMessages` flow and
+the `Mail.ReadWrite` permission, scoped to the sending mailboxes. The content of
+an attachment stays your responsibility: see
+[attachments](doc:connected-mail#attachments) and
+[large mail over Graph](doc:connected-mail#large-mail-over-microsoft-graph).
+
 ## Submit from a durable product workflow
 
 Persist the business change and outbox intent atomically. A worker then leases the
 item, resolves current authority, renders if needed and submits outside that database
 transaction. Persist the outcome before advancing the queue. Since 0.24.0
 `AddTasselliMailOutbox` and `AddTasselliMailOutboxDispatcher` do this for
-you; see [the outbox](doc:background-work#persist-before-delivery).
+you; see [the outbox](doc:background-work#persist-before-delivery). With one
+database per tenant, `AddTasselliTenantMailOutboxDispatcher` sends the outbox of
+every database of your router (see
+[tenant dispatcher](doc:background-work#dispatch-the-outbox-of-every-tenant-database)),
+and a connection authority then receives the database index of each connection.
 
 SMTP acceptance or Graph HTTP 202 means accepted for processing, not delivered to
 an inbox. A disconnect after submission may be `UnknownOutcome`; preserve that
@@ -89,7 +107,7 @@ reconciliation/idempotency policy. A stable MessageId supports correlation but i
 not a provider-guaranteed deduplication key.
 
 Incoming mail is a separate boundary: reader/folder/cursor contracts exist, while
-Graph/IMAP polling, attachments and webhook synchronization are not implemented.
+Graph/IMAP polling, incoming attachments and webhook synchronization are not implemented.
 Do not configure a mailbox as "connected for reading" based only on successful send.
 
 Next: [full mail contract](doc:connected-mail), [background execution](doc:background-work),

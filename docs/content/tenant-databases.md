@@ -4,7 +4,8 @@
 contract notifications and the audit trail share to find the database of a
 scope, an index or a context. A host with one database registers the built-in
 router; a host with a database per tenant implements `ITenantDatabaseRouter`
-once for both features. Available since **0.32.0**.
+once for every feature that uses it: notifications, the audit trail and, since
+0.35.0, the mail outbox. Available since **0.32.0**.
 
 The package references EF Core and the DI, logging and hosting abstractions,
 and no other Tasselli package.
@@ -121,6 +122,38 @@ or `AllAsync` throws, the previous list is kept and the error is logged.
 Polling cost grows with the number of databases: with 1 000 idle databases and
 a 30-second ceiling a node runs about 33 passes per second, each with the
 queries of its owner.
+
+## Mail
+
+Since 0.35.0 the mail outbox is the third feature on the router. A host with a
+database per tenant registers:
+
+```csharp
+builder.Services.AddTasselliTenantMailOutboxDispatcher<TenantDb>();
+builder.Services.AddTasselliTenantMailErasure();
+```
+
+`AddTasselliTenantMailOutboxDispatcher<TContext>` passes every database with
+`TenantDatabasePasses`, one bounded batch per pass, and attaches the work hint to
+`TContext`; `ITenantMailOutbox.For(database)` enqueues into one database from
+outside a tenant request. `AddTasselliTenantMailErasure()` runs the mail erasure
+on every database and reports one entry per index, such as `mail:3`. Both require
+the `Application` access role and replace `AddTasselliMailOutboxDispatcher` and
+`AddTasselliMailErasure`, which the start refuses next to them, because the
+router lists the account database too. See
+[the tenant dispatcher](doc:background-work#dispatch-the-outbox-of-every-tenant-database).
+
+The router answers more for mail than for the other features:
+
+- A connection id is unique only within its database. Tasselli passes the index
+  of each item to your `IMailConnectionAuthority`, your token source and your
+  `IMailAttachmentSource`, and none of them may look in another database. See
+  [database index](doc:connected-mail#database-index).
+- `IndexOfAsync` must answer for the context a writer holds: the writer refuses an
+  item with attachments, with `InvalidOperationException`, when it answers null,
+  since the item records the database it was written to.
+- The index recorded in an attachment payload must equal the database the
+  dispatcher reads the row in, so an index is never reused for another tenant.
 
 ## Work hints
 

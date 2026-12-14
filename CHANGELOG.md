@@ -97,6 +97,151 @@
   `RequireDistributedChannel` and the local-only warning behave as before when only a
   cleanup channel is added next to the local one. (RFC 0003)
 
+- Mail attachments: `OutgoingMail.Attachments` and `MailOutboxItem.Attachments` take up to
+  10 `MailAttachment` records, made with `MailAttachment.FromContent` (the bytes travel
+  with the mail) or `MailAttachment.FromReference` (a `MailAttachmentReference` of kind,
+  record id, revision, length and SHA-256 that names a stored revision). A file is sent
+  with `Content-Disposition: attachment` in a `multipart/mixed` root, base64 encoded,
+  after the body tree of today; a mail without attachments keeps its MIME byte for byte.
+  The default allowlist is `application/pdf`, `application/xml`, `text/xml`, `text/plain`,
+  `text/csv`, `image/png` and `image/jpeg`, each bound to its extensions, and PDF, PNG and
+  JPEG are checked for their signature. `MailAttachmentOptions.AdditionalMediaTypes` adds
+  types with their extensions; the start fails for a type with parameters or for
+  `text/html`, `application/xhtml+xml`, `image/svg+xml`, `application/javascript`,
+  `text/javascript`, `message/*`, `multipart/*` and `application/octet-stream`. A file
+  name has 1 to 120 characters, ends with an extension of its type, is unique in the mail
+  ignoring case, and refuses control, format, separator, private-use and surrogate
+  characters, noncharacters, path characters, a leading or trailing dot or space and
+  reserved device names; a non-ASCII name is written with RFC 2231 encoding. Bounds are 10
+  files, 150,000,000 bytes per file and `MaximumTotalBytes` (6 MiB by default) together,
+  checked before any token request, and the complete MIME still has to fit
+  `MaximumMimeBytes` and the provider limits (`MessageTooLarge`). `AddTasselliMailAttachments`
+  configures the options and fails the start when the base64 size of `MaximumTotalBytes`
+  exceeds the `MaximumMimeBytes` of a registered SMTP, Graph or Gmail transport. The
+  allowlist does not make a file harmless: a CSV formula, script in an XML file opened in a
+  browser or JavaScript in a PDF stays the product's responsibility, as the guide says. No
+  schema change. Migration: a custom `IMailTransport` or `IMailConnectionTransport` that
+  composes MIME itself must add `OutgoingMail.Attachments` (`MailTransportAttachments`,
+  `MailMessageComposer.Create(mail, policy)`) or refuse a mail that has them; otherwise the
+  files are dropped silently. `SmtpMailTransport`, `ConnectedSmtpTransport`,
+  `GraphMailTransport`, `GraphSystemMailTransport` and `GoogleSystemMailTransport` take new
+  optional constructor parameters, which breaks binary compatibility: recompile code that
+  constructs them. (RFC 0004)
+- Attachments by reference: the host registers an `IMailAttachmentSource`, whose
+  `OpenAsync(MailAttachmentRequest, ct)` returns the bytes of a revision in the database
+  named by `MailAttachmentRequest.DatabaseIndex`, or null. Tasselli reads at most the
+  pinned length into one buffer, compares the length and the SHA-256 and fails with a
+  `MailAttachmentException` (`Missing`, `Mismatch`, `TooLarge`, `NotAllowed` or
+  `Unavailable`) rather than send other bytes. The outbox resolves references on every
+  attempt, after rendering and before the item moves to `Submitting`, so a retry, a
+  resend and a requeue send the bytes pinned at enqueue or nothing. The default classifier
+  adds the reasons `AttachmentNotAllowed`, `AttachmentMissing`, `AttachmentMismatch`,
+  `AttachmentTooLarge` and `AttachmentUnavailable`: a missing revision is retried once on
+  the first attempt, then fails, and a source that throws or exceeds
+  `MailAttachmentOptions.SourceTimeout` (30 seconds) is retried. Referenced bytes are held
+  in memory under the node-wide `MailAttachmentOptions.MaximumInFlightBytes` (256 MiB), shared
+  by both dispatchers and direct sends: an item reserves its whole length in one step, waits
+  in order, and a dispatcher item that waits half its remaining lease goes back to `Pending`
+  without spending an attempt, while a direct send fails with `MailFailure.Unavailable`.
+  The real peak per item is higher than its reservation: composing the MIME adds base64
+  copies, roughly three times the attachment bytes in all.
+  `MailTransportAttachments.ResolveAsync` and the disposable `MailAttachmentResolution` are
+  the step every adapter runs, and `MailMessageComposer.Create(mail, policy)` refuses a
+  reference. (RFC 0004)
+- Outbox payload version 2 and private queue states: a mail with attachments is stored in a
+  second envelope layout that records the database it was written to, and its rows take
+  the state values 8, 9 and 10 for queued, claimed and sending. `MailOutboxState` does not
+  change and `MailOutboxEntry.State` and `MailOutboxFilter.State` report and match them as
+  `Pending`, `Leased` and `Submitting`. A 0.34.0 node acts only on 0, 1 and 2, so it never
+  claims, sweeps or resends such a row: the mail waits until a 0.35.0 dispatcher runs and is
+  not lost. A dispatcher refuses a payload whose database differs from the database it read
+  the row in (`PayloadUnreadable`). Mail without attachments keeps the previous layout and
+  states. Upgrade the dispatcher nodes first and run the subject erasure,
+  `RequeueUnknownAsync` and the admin requeue only on 0.35.0 nodes during the window: a
+  0.34.0 erasure skips these rows and still reports success, a 0.34.0 requeue sets state 0 on
+  a version 2 row and a 0.34.0 dispatcher then fails it with `PayloadUnreadable`, a 0.34.0
+  writer does not supersede them, and a 0.34.0 `QueryAsync` shows the raw values 8, 9 and 10
+  and cannot cancel them. A later release rewrites the private values to 0, 1 and 2.
+  The erasure keeps the attachments of other recipients' queued mail when it removes the
+  subject from their copy lists, and deleting or redacting a row removes its by-value bytes.
+  (RFC 0004)
+- Large mail over Microsoft Graph: `GraphMailOptions.LargeMessages` (off by default) sends a
+  mail whose base64 MIME exceeds `MaximumRequestBytes` as a draft in the sending mailbox,
+  adds its large files in `UploadChunkBytes` ranges (a multiple of 327,680, 3,932,160 by
+  default) through upload sessions of up to 150 MB per file, and sends the draft, for the
+  connected transport and the app-only sender. The flow needs `Mail.ReadWrite` as well as
+  `Mail.Send`, and an application permission of that name reaches every mailbox of the
+  directory: scope it to the sending mailboxes with Exchange RBAC for Applications or an
+  Application Access Policy. `LargeMessages` requires `MaximumRequestBytes` of at least
+  4,000,000. A first step deletes drafts of earlier attempts and looks for the same
+  Message-ID in Sent Items, a best-effort check that returns an acceptance without sending
+  again; every failure before the send call is `Unavailable` or the usual mapping, with
+  the draft deleted, and only the send call can end in `UnknownOutcome`. A file that fits
+  neither one request nor an upload session (below 3 MiB) fails with `MessageTooLarge`. The
+  pre-authenticated upload URL is accepted only on `outlook.office.com`, gets no
+  `Authorization` header and no redirect, and a host must not set
+  `System.Net.Http.DisableUriRedaction`. A draft whose delete also failed stays in the
+  mailbox; the guide shows how to find it. The Message-ID, filter and Bcc behaviour of
+  Graph drafts is checked against a test tenant before a release, not by the automated
+  tests. (RFC 0004)
+- Tenant mail outbox: `AddTasselliTenantMailOutboxDispatcher<TContext>` registers a
+  hosted dispatcher that passes every database of the `ITenantDatabaseRouter` with
+  `TenantDatabasePasses`, one bounded batch per pass, so a busy tenant cannot starve the
+  others, with `MailOutboxTenantDispatcherOptions.DatabaseParallelism` (4) and `IdleInterval`
+  (30 seconds) next to the `MailOutboxOptions` it reuses. It attaches a work hint to `TContext`
+  (`AddTasselliTenantMailOutboxWorkHint<TOtherContext>` and `MailOutboxWorkHintForwarder` cover
+  other contexts), keeps sender pauses per database and sender (a pause for the system
+  transport is shared), runs the maintenance of each database on its own schedule, skips a
+  database that does not map the outbox or whose pass fails, and registers
+  `ITenantMailOutbox.For(TenantDatabase)` for enqueuing outside a tenant request. The start
+  fails when `AddTasselliMailOutboxDispatcher` is registered as well. In a rolling deploy from
+  the single-database dispatcher, two loops pass the account database until the old nodes
+  stop; claims stay conditional, so nothing is sent twice. `MailOutboxEntry.DatabaseIndex`,
+  `MailFailureContext.DatabaseIndex` and `MailDispatchContext.DatabaseIndex` give a
+  renderer, locale resolver, classifier and observer the database of the item. (RFC 0004)
+- Tenant mail erasure: `AddTasselliTenantMailErasure()` runs the mail stage of the subject
+  erasure on every database of the router and reports one entry per database, `mail:<index>`,
+  under the participant `tasselli.mail`; a database that fails is reported `Failed` and the next
+  one still runs. Start fails when `AddTasselliMailErasure<TContext>` is registered as well.
+  (RFC 0004)
+- Mail meter: the meter `Tasselli.Mailing` publishes the counters `tasselli.mail.outbox.claimed`,
+  `tasselli.mail.outbox.completed` (tag `state`), `tasselli.mail.outbox.sender_paused`,
+  `tasselli.mail.attachments.resolved`, `tasselli.mail.attachments.failed` (tag `reason`),
+  `tasselli.mail.graph.large_messages` (tag `outcome`) and `tasselli.mail.graph.drafts_deleted`,
+  and the histogram `tasselli.mail.attachments.bytes`. No tag carries a database index, tenant,
+  sender, address, reference or file name. `AddTasselliObservability` subscribes the meter.
+  (RFC 0004)
+- Breaking: `IMailConnectionAuthority.ResolveAsync`, `IConnectedMailTransport.SubmitAsync` and
+  `IConnectedMailConnectionVerifier.VerifyAsync` take a `short? databaseIndex` right after the
+  connection id, because a connection id is unique only within its database. A new
+  `MailConnection.DatabaseIndex` carries the database the authority read the connection in, and
+  the connected transport and the verifier refuse a connection whose index differs from the
+  one they asked for with `MailFailure.InvalidConfiguration` (the verifier throws
+  `MailConnectionVerificationException`). Migration: every authority adds the parameter and
+  sets `MailConnection.DatabaseIndex` to the `databaseIndex` it was given (null stays null).
+  A host with a router looks the id up only in the named database. A host with
+  `AddTasselliSingleTenantDatabase` has a router too, so its outbox dispatcher passes 0: an
+  authority there that leaves `DatabaseIndex` null fails every connected send from the outbox,
+  and the default classifier retries that until `MaxAttempts`, so fix it first. A custom
+  `IConnectedMailTransport` or verifier adds the parameter and passes it on. The tenant
+  dispatcher passes the index of the database it reads, the single-database dispatcher
+  `router.AccountDatabase.Index` (null without a router), and a direct send the value you
+  give. (RFC 0004)
+- Breaking: the `MailAccessToken` constructor takes `short? databaseIndex` after the connection
+  id, and `MailMessageComposer.RequireToken` refuses a token whose `DatabaseIndex` differs from
+  the connection's with `InvalidConfiguration`. Migration: a token source passes the connection's
+  `DatabaseIndex` into the token and keys its cache on `(DatabaseIndex, ConnectionId,
+  ConnectionRevision)`; a cache keyed by connection id alone hands one tenant's token to
+  another once ids repeat across databases. (RFC 0004)
+- Breaking: `MailOutboxOptions.Lease` defaults to 10 minutes instead of 5, and validation
+  requires `Lease >= 2 * SubmitTimeout + 10 * MailAttachmentOptions.SourceTimeout + MaxClockSkew`,
+  which is 7.5 minutes with the defaults. The wait for attachment memory lasts up to half of
+  the remaining lease and the reads follow it, so even at the minimum valid `Lease` a slow
+  source can let the lease expire before `Submitting`: nothing is sent twice, but the attempt
+  is spent. Migration: a host that sets `Lease` below that fails the start; raise it, or lower
+  `SourceTimeout` (1 second to 5 minutes), and raise `Lease` when sources are slow. A host that sends 150 MB files also raises
+  `SubmitTimeout` and `Lease`. (RFC 0004)
+
 ## 0.34.0 (2026-12-14)
 
 - Rename a factor: `PATCH /factors/{factorId}` with `{name}` and

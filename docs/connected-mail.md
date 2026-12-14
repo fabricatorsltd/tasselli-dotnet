@@ -67,8 +67,9 @@ Current submission bounds are 50 total To/Cc/Bcc recipients, 10 ReplyTo addresse
 The published 0.16.0 adapter also limits each text/HTML body to 1 Mi characters;
 version 0.17.0 replaces that bound with the byte policy below.
 Header/address controls and default immutable collections
-are rejected before external submission. No arbitrary headers or attachments are accepted;
-the only extra body parts are the bounded [inline images](doc:connected-mail#inline-images).
+are rejected before external submission. No arbitrary headers are accepted; the only
+extra body parts are the bounded [inline images](doc:connected-mail#inline-images) and,
+since 0.35.0, the bounded [attachments](doc:connected-mail#attachments).
 SMTP keeps blind recipients in its envelope without exposing a Bcc wire header;
 Graph receives the Bcc MIME header for its own recipient processing. Bcc is not
 included in incoming/public projections. Since 0.22.0, AllowedSenders entries are
@@ -214,12 +215,452 @@ produces a default array that fails the send. An outbox that persists
 `OutgoingMail` should store image bytes as base64 or as references to stored
 assets, and rebuild the images before sending.
 
+## Attachments
+
+Available since **0.35.0**. `OutgoingMail.Attachments` and
+`MailOutboxItem.Attachments` are init-only `ImmutableArray<MailAttachment>`
+members that default to empty. Existing constructors, deconstruction and the
+redacted `ToString` are unchanged, and a mail without attachments keeps its MIME
+byte for byte. An attachment is a file sent as its own body part with
+`Content-Disposition: attachment`; an [inline image](doc:connected-mail#inline-images)
+is the HTML's own picture. An explicit `null` produces a default array that fails
+the send, as for `InlineImages`.
+
+### Attach by value or by reference
+
+`MailAttachment` has no public constructor. The two factories are the only
+shapes, so exactly one of `Content` and `Reference` is set.
+
+```csharp
+var mail = new OutgoingMail(messageId, from, [to], subject, text, html)
+{
+    Attachments = [MailAttachment.FromContent("statement.pdf", "application/pdf", bytes)],
+};
+await transport.SubmitAsync(mail, ct);
+```
+
+`FromContent` carries the bytes and wraps your array without a copy. Use it for
+small files that exist only for this mail. `FromReference` carries no bytes: it
+names a record revision your product stores, and Tasselli asks your
+`IMailAttachmentSource` for the bytes when the mail is sent.
+
+```csharp
+MailAttachment.FromReference(
+    "R-2026-0142.pdf",
+    "application/pdf",
+    new MailAttachmentReference("report.pdf", report.Id, report.Revision, pdf.Length, pdf.Sha256Hex));
+```
+
+| `MailAttachmentReference` member | Rule |
+| --- | --- |
+| `Kind` | 1 to 64 characters of `[a-z0-9.-]`; tells your source which store to read |
+| `RecordId` | 1 to 128 characters of `[A-Za-z0-9._:-]` |
+| `Revision` | 1 to 64 characters of the same alphabet as `RecordId` |
+| `Length` | 1 to `MailAttachment.MaximumContentBytes` (150,000,000) |
+| `Sha256` | exactly 64 lower-case hex characters, the digest of the bytes you pinned |
+
+The source returns the bytes of that revision in the database Tasselli names, and
+nothing else:
+
+```csharp
+sealed class ReportAttachmentSource(TenantDbFactory databases) : IMailAttachmentSource
+{
+    public async Task<Stream?> OpenAsync(MailAttachmentRequest request, CancellationToken ct)
+    {
+        if (request.DatabaseIndex is not { } index) return null;
+        await using TenantDb db = await databases.OpenAsync(index, ct);
+        return await Reports.OpenFileAsync(db, request.Reference, ct); // null when unknown
+    }
+}
+```
+
+`MailAttachmentRequest` carries the reference, the `DatabaseIndex` of the item
+(see [database index](doc:connected-mail#database-index)), and, for an outbox
+item, the `OutboxItemId` and `AppId`. Look the reference up only in the
+database it names: a source that searches another database can send one tenant's
+document to another tenant's recipient. Return `null` for an unknown revision.
+The caller disposes the stream.
+
+Tasselli resolves a reference in this order, in the outbox after rendering and
+before the item moves to `Submitting`, and in a direct send before it composes:
+
+1. It reserves the whole referenced length from the node's memory budget in one
+   step (below).
+2. It calls `OpenAsync`, then reads at most `Length + 1` bytes into one buffer of
+   `Length` bytes while hashing them. `MailAttachmentOptions.SourceTimeout` covers
+   the open call and the whole read.
+3. It compares the length and then the SHA-256 with the reference.
+4. It applies the format check and the bounds again on the resolved bytes.
+
+Every attempt resolves again, so a retry, a `ResendUnknownOutcome` resend or a
+`RequeueUnknownAsync` sends exactly the bytes pinned at enqueue, or nothing. The
+referenced bytes must be durable before the outbox row commits: store them in the
+same transaction, or commit them first. A failure is a `MailAttachmentException`
+whose `Failure` is one of the values below; the outbox classifier turns it into
+the reason stored on the row.
+
+| Outcome | `MailAttachmentFailure` | Outbox verdict and reason |
+| --- | --- | --- |
+| No `IMailAttachmentSource` registered | `Missing`, with `NoSource` true | Fail, `AttachmentMissing` |
+| `OpenAsync` returns null on the item's first attempt | `Missing` | Retry once, `AttachmentMissing` |
+| `OpenAsync` returns null on a later attempt | `Missing` | Fail, `AttachmentMissing` |
+| More or fewer bytes than `Length`, or another digest | `Mismatch` | Fail, `AttachmentMismatch` |
+| The bounds or the format check fail on the resolved bytes | `TooLarge` or `NotAllowed` | Fail, `AttachmentTooLarge` or `AttachmentNotAllowed` |
+| The source throws, or `SourceTimeout` passes | `Unavailable`, the error as inner exception | Retry, `AttachmentUnavailable` |
+
+The one retry of `Missing` covers a host that commits the bytes just after the
+row, or a read replica that lags. After that, a missing or changed revision never
+becomes right by waiting. The source's own exception is never stored or logged,
+only its type. A direct send surfaces the same `MailAttachmentException`, except
+that a failing source and a budget that stays full for `SourceTimeout` become a
+`MailSubmissionException` with `MailFailure.Unavailable`.
+
+`MailTransportAttachments.ResolveAsync(mail, source, policy, databaseIndex, ct)`
+is the step every Tasselli adapter runs before it composes. It returns a
+`MailAttachmentResolution` whose `Mail` holds the verified bytes; dispose it after
+the transport returns or throws, because that returns the memory budget. A custom
+transport that composes by itself uses it too: `MailMessageComposer.Create(mail,
+policy)` accepts by-value attachments only and throws `ArgumentException` for a
+reference, so it cannot send a file nobody verified.
+
+### Media types and file names
+
+The default allowlist and the extensions a file name must end with:
+
+| Media type | Extensions | Format check |
+| --- | --- | --- |
+| `application/pdf` | `.pdf` | starts with `%PDF-` |
+| `application/xml`, `text/xml` | `.xml` | none, never parsed |
+| `text/plain` | `.txt` | none |
+| `text/csv` | `.csv` | none |
+| `image/png` | `.png` | the PNG signature |
+| `image/jpeg` | `.jpg`, `.jpeg` | the JPEG signature |
+
+The media type is compared ignoring case and written lower-case. Tasselli writes
+`charset=utf-8` on every `text/*` type and no other parameter; you cannot choose
+another charset. The format check catches a caller that labels the wrong file.
+It is not a safety control: a PDF that starts with `%PDF-` can still carry
+JavaScript.
+
+To allow more, call `AddTasselliMailAttachments` and add types with their
+extensions:
+
+```csharp
+builder.Services.AddTasselliMailAttachments(options =>
+{
+    options.AdditionalMediaTypes["application/zip"] = [".zip"];
+});
+```
+
+Each type needs at least one extension (a dot and 1 to 15 lower-case letters or
+digits, at most 16 extensions per type). The start fails when an added type has
+parameters, is not a `type/subtype` token, or is one Tasselli refuses because a
+client may run or render it as active content: `text/html`,
+`application/xhtml+xml`, `image/svg+xml`, `application/javascript`,
+`text/javascript`, any `message/*` or `multipart/*`, and
+`application/octet-stream`. Adding extensions to a type that is already allowed
+extends it and keeps its format check; a new type has none. Tasselli never opens
+an archive or any other attachment.
+
+A file name is checked in this order, and the first rule it breaks refuses the
+attachment:
+
+- a lone surrogate or a noncharacter (U+FDD0 to U+FDEF and every code point
+  ending in FFFE or FFFF) is refused, then the name is normalized to NFC;
+- 1 to 120 characters, ending with an extension listed for its media type,
+  compared ignoring case;
+- no character of the Unicode categories Cc, Cf, Zl, Zp, Co or Cs. Cf covers the
+  bidirectional controls and the zero-width characters, so `report‮fdp.exe`
+  cannot pass as a PDF;
+- none of `/ \ : * ? " < > |`;
+- it does not start with `.` or a space and does not end with `.` or a space;
+- its stem, the part before the first dot, is not a reserved device name
+  ignoring case: `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0` to
+  `COM9`, `LPT0` to `LPT9`, and `COM` or `LPT` followed by a superscript 1, 2
+  or 3;
+- it is unique within the message ignoring case.
+
+An ASCII name is written quoted. Any other name is written with RFC 2231
+parameter encoding in both `Content-Disposition: attachment; filename*=` and
+`Content-Type; name*=`, in `iso-8859-1` for a Latin-1 name and in UTF-8
+otherwise. Every attachment uses base64 transfer encoding, text and XML
+included, so line length and dot-stuffing never change its bytes. The
+disposition is always `attachment`; no `Content-ID`, `Content-Description` or
+other header is written, and no member lets a caller set one.
+
+### Limits and defaults
+
+| Bound | Default | Where it comes from |
+| --- | --- | --- |
+| Attachments per mail | 10 | `MailAttachment.MaximumCount`; inline images keep their own limit of 10 |
+| File name length | 120 characters | `MailAttachment.MaximumFileNameLength` |
+| One file | 150,000,000 bytes | `MailAttachment.MaximumContentBytes` |
+| All attachments of one mail | 6 MiB | `MailAttachmentOptions.MaximumTotalBytes`, 1 to 150,000,000; inline images keep their own 4 MiB |
+| By-value bytes of one outbox item | 8 MiB | `MailAttachment.MaximumStoredContentBytes`; larger files go by reference |
+| Referenced bytes held in memory per node | 256 MiB | `MailAttachmentOptions.MaximumInFlightBytes`, from `MaximumTotalBytes` to 4 GiB |
+| One source call, open and read | 30 s | `MailAttachmentOptions.SourceTimeout`, 1 s to 5 min |
+
+The checks run in this order, before any token request or network call:
+
+1. At most 10 attachments, each within the file and name rules.
+2. Each file at most 150,000,000 bytes, and all together at most `MaximumTotalBytes`.
+3. The complete MIME against the transport's `MaximumMimeBytes`, the connection's
+   ceiling and, for SMTP, the server's `SIZE`, as for any mail.
+4. For Graph, the request ceiling, or the [large-mail flow](doc:connected-mail#large-mail-over-microsoft-graph).
+
+A failure in 1 or 2, or a shape rule, is `ArgumentException` for a direct send
+and `MailAttachmentException` with `NotAllowed` or `TooLarge` from the outbox
+writer and the resolver. A failure in 3 or 4 is `MailSubmissionException` with
+`MessageTooLarge`, which the outbox classifier fails without a retry. Nothing is
+truncated, split or sent without its file.
+
+Base64 with CRLF line breaks adds about 37%, so the raw bytes that fit are fewer
+than the budget:
+
+| Transport | Bound that applies | Raw attachments, bodies and images included |
+| --- | --- | --- |
+| SMTP and connected SMTP | `MaximumMimeBytes`, 10 MiB by default | about 7.3 MiB |
+| Gmail system sender | `Gmail.MaximumMimeBytes`, 10 MiB by default | about 7.3 MiB |
+| Graph without `LargeMessages` | 4,000,000-byte request | about 2.1 MiB |
+| Graph with `LargeMessages` | `MaximumMimeBytes` and the mailbox's own size limit | up to the MIME budget |
+
+The 6 MiB default of `MaximumTotalBytes` leaves about 1.8 MiB for bodies and
+images under the 10 MiB MIME default. To send more, raise both:
+
+```csharp
+builder.Services.AddTasselliMailAttachments(options =>
+{
+    options.MaximumTotalBytes = 20 * 1024 * 1024;
+});
+builder.Services.AddTasselliMail(options =>
+{
+    options.Host = "smtp.example.test";
+    options.MaximumMimeBytes = 30L * 1024 * 1024; // room for 20 MiB of files in base64
+});
+```
+
+`AddTasselliMailAttachments` fails the start when the base64 size of
+`MaximumTotalBytes` (`4 * ceil(n / 3) * 78 / 76`) exceeds the `MaximumMimeBytes`
+of a registered Tasselli SMTP, Graph or Gmail transport. A connection ceiling or
+a server `SIZE` can still be lower and is checked for each mail. Without
+`AddTasselliMailAttachments` the defaults above apply and that start check does
+not run.
+
+### Memory budget
+
+Verifying before sending means holding the file: streaming from the source while
+hashing would detect a mismatch only after the bytes had left. Resolution makes
+one buffer of `Length` per file. The dispatchers run several items at once, so
+the per-mail bound is not enough: `MaximumInFlightBytes` is a node-wide budget for
+referenced bytes, shared by the outbox dispatchers and by direct sends through the
+Tasselli adapters. By-value bytes are not in it; they travel decrypted with the
+envelope and stay bounded by `MaximumPayloadBytes` times the items in flight.
+
+- An item reserves the sum of its references' lengths at once, before the first
+  `OpenAsync`, so it never holds part of the budget while it waits for the rest.
+- When a reservation does not fit, it queues behind earlier ones in order, so
+  small items cannot starve a large one. A dispatcher item waits at most half of
+  its remaining lease, then goes back to `Pending` due after `PollInterval`
+  without spending an attempt. The reads come after the wait, so even at the
+  minimum valid `Lease` a slow source can let the lease expire before the item
+  moves to `Submitting`: nothing is sent twice, but the attempt is spent. Raise
+  `Lease` when your sources are slow. A direct send waits at most `SourceTimeout`, then
+  fails with `MailFailure.Unavailable` (`MailAttachmentBusyException` inside the
+  attachment step).
+- An item that cannot fit an empty budget fails at once with `AttachmentTooLarge`.
+  The start check keeps `MaximumInFlightBytes` at or above `MaximumTotalBytes`, so
+  a valid item always fits.
+- The reservation is released after the transport returns or throws, on every
+  path, including a cancellation and a lost lease.
+- The budget counts each file once, but the real peak per item is higher:
+  composing the MIME adds base64 copies, roughly three times the attachment
+  bytes in all. Size the process memory for that.
+
+### What the allowlist does not protect
+
+The allowlist does not make a file harmless to its reader. Tasselli sends the
+bytes your product produced and does not sanitize them, so the risks below stay
+with the product:
+
+- **CSV formulas.** A cell that starts with `=`, `+`, `-` or `@` runs as a formula
+  when the recipient opens the file in a spreadsheet. Escape such cells when you
+  write the export, or send a format that has no formulas.
+- **Scripts in XML.** An XML file that a recipient opens in a browser can run
+  script through a stylesheet it references. Do not emit stylesheet references
+  or other active content in XML you mail.
+- **JavaScript in PDF.** A file that starts with `%PDF-` can still embed script
+  and actions. Generate PDFs from your own renderer and strip active content you
+  do not need.
+
+A file name or a document body can also carry personal data. The outbox preview
+holds the rendered body only and neither lists nor stores attachments, and the
+subject erasure does not read file names or by-value bytes; see
+[subject erasure](doc:subject-erasure#what-remains).
+
+### MIME structure
+
+Without attachments the tree is unchanged. With attachments the root is
+`multipart/mixed`: its first part is the tree of today (the text part, or
+`multipart/alternative` with the related HTML and images), followed by one part
+per attachment in the order given. SMTP, connected SMTP, connected Graph, the
+app-only Graph sender and the Gmail sender all compose through
+`MailMessageComposer.Create(mail, policy)`; the overload without a policy uses
+`MailAttachmentPolicy.Default`.
+
+## Large mail over Microsoft Graph
+
+Available since **0.35.0**, off by default. Graph's `sendMail` takes the whole
+MIME as base64 in one request of at most 4,000,000 bytes, which leaves about
+2.1 MiB of raw content. Microsoft documents a separate flow for files up to
+150 MB: create a draft, add the files to it and send the draft. Tasselli
+implements it for connected Graph and the app-only Graph sender behind
+`GraphMailOptions.LargeMessages`:
+
+```csharp
+builder.Services.Configure<GraphMailOptions>(options =>
+{
+    options.LargeMessages = true;
+    options.MaximumMimeBytes = 60L * 1024 * 1024;
+});
+```
+
+For the app-only sender set `options.Graph.LargeMessages` in
+`AddTasselliGraphSystemMail`. Without `LargeMessages` nothing changes: a mail over
+the request ceiling fails with `MessageTooLarge`. With it, only a mail whose
+`4 * ceil(mime / 3)` exceeds `MaximumRequestBytes` takes the new route; every
+other mail still goes through `sendMail`, attachments or not.
+
+| `GraphMailOptions` member | Default | Rule |
+| --- | --- | --- |
+| `LargeMessages` | `false` | needs the `Mail.ReadWrite` permission as well as `Mail.Send`; start fails when `MaximumRequestBytes` is below 4,000,000 |
+| `UploadChunkBytes` | 3,932,160 | a multiple of 327,680 and at most 3,932,160; the size of one range of an upload session |
+
+`MaximumRequestBytes` can only be lowered below its 4,000,000 default, so with
+`LargeMessages` leave it alone. The whole MIME must still fit `MaximumMimeBytes`
+and the connection's ceiling.
+
+### Permission and exposure
+
+The flow creates, reads and deletes drafts in the sending mailbox, so the
+application or the user needs `Mail.ReadWrite`, not only `Mail.Send`. As an
+application permission, `Mail.ReadWrite` in Entra reads and writes every mailbox
+of the directory. Never grant it unscoped. Scope the application to the sending
+mailboxes, with Exchange RBAC for Applications (recommended) or, for a grant made
+in Entra, an Application Access Policy:
+
+```powershell
+New-ManagementRoleAssignment -App <client-id> -Role "Application Mail.ReadWrite" -CustomResourceScope "Example noreply"
+Test-ServicePrincipalAuthorization -Identity <client-id> -Resource noreply@example.com
+```
+
+Use the scope you created for `Application Mail.Send` in the
+[transactional mail guide](doc:transactional-mail#mode-a-restrict-the-app-with-rbac-for-applications)
+and do not add the Entra `Mail.ReadWrite` permission, because Entra and RBAC
+grants add up. For a delegated connection the user grants `Mail.ReadWrite`
+through your consent flow; keep the connection limited to the mailbox it
+selects. Microsoft lists a known issue for large attachments in shared and
+delegated mailboxes, so test those connections before you enable the flow for
+them.
+
+The draft is visible in the mailbox's Drafts folder for the seconds the upload
+takes, and mailbox retention and journaling can see it. Enable the flow only
+where that exposure is acceptable.
+
+### The four steps
+
+When a mail takes the large route, the transport re-checks the connection's
+authority before the first write, as it does before `sendMail`, then runs:
+
+1. **Leftovers.** It lists the mailbox's drafts whose `internetMessageId` equals
+   the mail's Message-ID (`GET users/{id}/mailFolders/drafts/messages` with
+   `$filter` and `$select=id`, at most 5) and deletes them. Then it looks for the
+   same Message-ID in Sent Items. If it finds it, an earlier attempt sent the mail
+   and the transport returns a `MailSubmission` without sending again. This check
+   is best effort: Exchange copies a sent mail to Sent Items asynchronously, so a
+   miss proves nothing and the duplicate warning for `ResendUnknownOutcome` still
+   applies. `ProviderMessageId` stays null, because a Graph message id is longer
+   than the 64 characters the delivery log keeps; `ProviderRequestId` carries the
+   `request-id` of the lookup.
+   For a direct send, give every mail its own `MessageId`: a draft left by
+   another mail with the same Message-ID is deleted here, and a match in Sent
+   Items stops this mail from being sent.
+2. **Draft.** It composes the MIME without the attachments that go by upload and
+   posts it to `users/{id}/messages` as `text/plain` base64, within
+   `MaximumRequestBytes`. Attachments stay in the draft MIME, smallest first,
+   while the request fits. The response must carry `isDraft` true and the
+   expected `internetMessageId`; otherwise the draft is deleted and the mail
+   fails with `Rejected` and the `ProviderErrorCode` `DraftMessageIdMismatch`,
+   which the default classifier fails without a retry.
+3. **Files.** Each remaining file is added with `POST .../attachments` as a
+   `fileAttachment` when that JSON request fits `MaximumRequestBytes`, or
+   otherwise through `createUploadSession`, then `PUT` ranges of
+   `UploadChunkBytes` in order until the final 201. Graph's smallest upload
+   session is 3 MiB: a file that fits neither a direct request nor an upload
+   session, between about 2.9 MB and 3 MiB with the default ceiling, fails with
+   `MessageTooLarge` and the `ProviderRequest` limit kind before any request.
+4. **Send.** `POST users/{id}/messages/{draft}/send`; 202 is acceptance and is
+   reported with the `request-id`, as `sendMail` is.
+
+The `uploadUrl` is pre-authenticated. The transport accepts it only when it is an
+absolute https URL on `outlook.office.com` with no user info (or, with
+`AllowUnencryptedLoopback`, the loopback host of the configured root). It sends
+no `Authorization` header to it, follows no redirect, never logs or stores it and
+deletes the upload session when a later step fails; a refused URL fails with the
+`ProviderErrorCode` `UploadUrlRefused`. The URL's query carries the session
+token. .NET records `url.full` with the query redacted by default, and Tasselli
+relies on that: do not turn it off with `System.Net.Http.DisableUriRedaction`.
+
+### Outcomes
+
+The transport contract still holds: every failure other than `UnknownOutcome`
+means the mail was not sent.
+
+| Failure in | Classified as | Cleanup |
+| --- | --- | --- |
+| Steps 1 to 3: a 401, 403, 413 or 429, or another 4xx except 408 | The usual mapping: `AuthenticationRequired`, `AccessDenied`, `MessageTooLarge`, `Throttled` with `RetryAfter`, `Rejected` | Delete the draft, best effort |
+| Steps 1 to 3: a 408, any 5xx, a redirect, a timeout, a cancellation or a lost connection | `Unavailable`, never `UnknownOutcome`: nothing is sent until step 4 | Delete the draft, best effort |
+| Step 4: an HTTP error status | The usual mapping | Delete the draft, best effort |
+| Step 4: a timeout or a lost connection | `UnknownOutcome` | None: the draft may be in flight |
+
+This is stricter than the single request in one respect: a timeout before step 4
+is retried instead of left unknown. A crash in the middle leaves the outbox item
+`Submitting`; the lease sweep marks it `UnknownOutcome`, and with
+`ResendUnknownOutcome` the next attempt starts at step 1, which removes the
+orphan draft and finds a mail that was in fact sent.
+
+The outbox's `SubmitTimeout` bounds the whole flow and `TimeoutMilliseconds`
+bounds each request. A 150 MB file takes about 39 requests; at 50 Mbit/s the
+upload takes about 25 seconds. A host that sends such files raises
+`SubmitTimeout` and, with it, `Lease`. The mailbox's own maximum send size still
+applies (Exchange Online lets administrators set up to 150 MB); a refusal is
+`MessageTooLarge` or `Rejected` and is not retried.
+
+A draft whose item never runs again, because it failed for good or was
+abandoned and its delete also failed, stays in the mailbox. Find such drafts
+with `GET users/{id}/mailFolders/drafts/messages?$select=id,internetMessageId,createdDateTime`
+and keep those older than your `SubmitTimeout` whose `internetMessageId` ends
+with `@` and your outbox's `MessageIdDomain`. The meter counts deleted drafts in
+`tasselli.mail.graph.drafts_deleted` (see
+[the mail meter](doc:background-work#mail-meter)).
+
+Tasselli's own tests run the flow against a loopback fake. Whether Graph keeps
+the MIME `Message-ID` as `internetMessageId` on a draft, supports the `$filter`
+on it, keeps `Bcc` from MIME as a blind recipient and keeps headers such as
+`List-Unsubscribe` and `In-Reply-To` on the sent mail is checked against a test
+tenant before each release, not by the automated suite; check it in yours before
+you rely on the duplicate check.
+
+SMTP, connected SMTP and the Gmail sender need no new flow: attachments are part
+of the MIME, which the MIME budget and the server's `SIZE` (SMTP) or the 35 MiB
+media upload (Gmail) already bound.
+
 ## Product authority and credentials
 
 Register `AddTasselliConnectedSmtp` and/or `AddTasselliGraphMail`, then resolve
 `IConnectedMailTransport` inside the product's authorized execution scope. Its
-SubmitAsync receives an opaque connection selector and an OutgoingMail request.
-Unknown/denied selectors return Unavailable. Duplicate provider registration fails
+SubmitAsync receives an opaque connection selector, the
+[database index](doc:connected-mail#database-index) of that connection and an
+OutgoingMail request. Unknown/denied selectors return Unavailable. Duplicate provider registration fails
 instead of choosing an arbitrary provider.
 
 The host must supply `IMailConnectionAuthority`. ResolveAsync binds the caller and
@@ -249,13 +690,62 @@ acquire/cache tokens through the host's trusted OAuth implementation, serialize 
 protect persistence, recheck scopes/audience and fence disconnects. Tasselli does
 not implement MSAL acquisition, a refresh-token database or a consent callback here.
 MailAccessToken is runtime-only, redacts ToString, and does not serialize its bearer
-value. Its lease is bound to connection ID, revision, audience and an expiry at least
-30 seconds away. Do not accept a lease or connection snapshot from a public API.
+value. Its lease is bound to connection ID, database index, revision, audience and an
+expiry at least 30 seconds away. Do not accept a lease or connection snapshot from a public API.
 
 The Graph adapter is scoped, so user/tenant authorities and token sources cannot
 become singleton-captured state. Its pooled socket handler carries no default bearer
 header or cookies; authorization is assigned per request. Resolve service ports from
 a scope, including in background workers, and dispose scopes/transports correctly.
+
+### Database index
+
+Since 0.35.0 every port that can read tenant data receives the database index of
+the item it works for. A connection id is unique only within its database, so the
+index is explicit: Tasselli never takes it from the request that happens to run
+the send.
+
+| Host | Index passed |
+| --- | --- |
+| No `ITenantDatabaseRouter` registered | null |
+| A router, single-database outbox dispatcher | `router.AccountDatabase.Index` (0 for the built-in router) |
+| A router, [tenant outbox dispatcher](doc:background-work#dispatch-the-outbox-of-every-tenant-database) | the index of the database being passed |
+| A direct send | the value you pass, null by default |
+
+The index reaches `IMailConnectionAuthority.ResolveAsync(connectionId,
+databaseIndex, capability, ct)`, `IConnectedMailTransport.SubmitAsync(connectionId,
+databaseIndex, message, ct)`, `IConnectedMailConnectionVerifier.VerifyAsync(connectionId,
+databaseIndex, ct)`, `MailAttachmentRequest.DatabaseIndex`, `MailOutboxEntry.DatabaseIndex`
+and `MailFailureContext.DatabaseIndex`. Every authority sets
+`MailConnection.DatabaseIndex` to the `databaseIndex` it was given, and null
+stays null. A host with `AddTasselliSingleTenantDatabase` has a router, so its
+outbox dispatcher passes 0: an authority that leaves the property null there
+fails every connected send from the outbox with `InvalidConfiguration`.
+
+What a host with a router must do:
+
+- **The authority** looks the connection id up only in the named database, sets
+  `MailConnection.DatabaseIndex` to it and returns null when that database holds
+  none (the send then fails as `Unavailable`, like any unknown id). It must set
+  the property: the transport compares it with the index it asked for and refuses
+  a different value with `MailFailure.InvalidConfiguration`, because the authority
+  answered but from the wrong database, which is a host bug. The default outbox
+  classifier retries it until `MaxAttempts`, so a fixed authority lets queued mail
+  go out; an authority that never sets the property fails every connected send
+  that names a database. `ConnectedMailConnectionVerifier` applies the same check and throws
+  `MailConnectionVerificationException` with `InvalidConfiguration`.
+  `EnsureCurrentAsync` needs no parameter: it reads `MailConnection.DatabaseIndex`.
+- **The token source** copies the connection's index into the token: the
+  `MailAccessToken` constructor takes `databaseIndex` right after the connection
+  id. `MailMessageComposer.RequireToken` refuses a token whose `DatabaseIndex`
+  differs from the connection's with `InvalidConfiguration`. Key your token cache
+  on `(DatabaseIndex, ConnectionId, ConnectionRevision)`: a cache keyed by
+  connection id alone hands tenant A's token to tenant B as soon as ids repeat
+  across databases.
+- **A renderer or locale resolver** reads the index from `MailOutboxEntry.DatabaseIndex`.
+  `MailDispatchContext.DatabaseIndex` holds it for code that opens the database
+  itself without reading the entry; it is set for the item being dispatched and
+  null outside a dispatch, in a direct send and in a task that outlives the item.
 
 ## App-only Microsoft Graph sender
 

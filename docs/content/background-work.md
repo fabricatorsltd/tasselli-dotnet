@@ -126,6 +126,80 @@ and its index: generate the migration, which holds one `AddColumn` and one
 `Ignore(r => r.SubjectKey)` in the `customize` hook; it then stores no key
 and the erasure matches its mail by spelling only.
 
+### Attach files to a queued mail
+
+Since 0.35.0 `MailOutboxItem.Attachments` takes the same `MailAttachment` records
+as a direct send (see [attachments](doc:connected-mail#attachments) for the
+allowlist, file names and limits). Inside the transaction that closes the
+period, with the PDF and the CSV export of that revision stored in the same
+transaction:
+
+```csharp
+var item = new MailOutboxItem("reports", "report.ready", contact.Email, model)
+{
+    CorrelationKey = $"report:{report.Id}:{report.Revision}",
+    Attachments =
+    [
+        MailAttachment.FromReference("R-2026-0142.pdf", "application/pdf",
+            new("report.pdf", report.Id, report.Revision, pdf.Length, pdf.Sha256Hex)),
+        MailAttachment.FromReference("R-2026-0142.csv", "text/csv",
+            new("report.csv", report.Id, report.Revision, csv.Length, csv.Sha256Hex)),
+    ],
+};
+await writer.EnqueueAsync(item, db, ct);
+await db.SaveChangesAsync(ct);
+```
+
+Register `AddTasselliMailAttachments` when you change the allowlist or the
+bounds, and your `IMailAttachmentSource` for references:
+
+```csharp
+builder.Services.AddTasselliMailAttachments(options =>
+{
+    options.MaximumTotalBytes = 20 * 1024 * 1024;
+});
+builder.Services.AddSingleton<IMailAttachmentSource, ReportAttachmentSource>();
+```
+
+- **By value or by reference.** `MailAttachment.FromContent` stores the bytes in
+  the encrypted model payload, up to 8 MiB for one item
+  (`MailAttachment.MaximumStoredContentBytes`); the whole payload must still fit
+  `MaximumPayloadBytes`, 12 MiB by default, which leaves about 7 MiB for files
+  next to a 1 MiB model and 4 MiB of images. Larger files go by reference. A
+  reference stores only `(kind, record id, revision)`, the length and the
+  SHA-256, and your source returns the bytes when the mail is sent.
+- **Durable before the row.** The dispatcher may claim the row a moment after
+  the commit, so store the referenced bytes in the same transaction or commit
+  them first.
+- **Writer refusals.** `EnqueueAsync` throws `MailAttachmentException` with
+  `NotAllowed` when the attachments break the policy (count, names, media types,
+  limits, references) and with `TooLarge` when the by-value bytes pass 8 MiB.
+  With an `ITenantDatabaseRouter` registered it also throws
+  `InvalidOperationException` when the router does not know the context, because
+  the item must record the database it was written to.
+- **Resolution.** The dispatcher resolves references after rendering and before
+  the item moves to `Submitting`, as a `Prepare` failure, so a resolution failure
+  is never an unknown outcome. The rendered payload holds no attachment bytes, so
+  every attempt resolves again and the digest pins them: a retry, a resend or a
+  requeue sends the bytes pinned at enqueue, or nothing. If the stored report
+  changed after enqueue the item fails with `AttachmentMismatch`; if the mail
+  does not fit the sender's transport it fails with `MessageTooLarge`.
+- **Memory.** Referenced bytes are held in memory while the mail is sent,
+  within the node-wide `MailAttachmentOptions.MaximumInFlightBytes` budget (256
+  MiB by default). An item that cannot get memory waits at most half its
+  remaining lease and then goes back to `Pending`, due after `PollInterval`,
+  without spending an attempt. The peak per item is higher than its reserved
+  length: composing the MIME adds base64 copies, roughly three times the
+  attachment bytes in all, so leave headroom above `MaximumInFlightBytes`.
+- **Previews and erasure.** The preview holds the rendered body only and never
+  lists or stores attachments. See [erase a subject's mail](doc:background-work#erase-a-subjects-mail).
+
+The failure reasons stored on the row and passed to the observer are
+`AttachmentNotAllowed`, `AttachmentMissing`, `AttachmentMismatch`,
+`AttachmentTooLarge` and `AttachmentUnavailable`, next to the existing ones.
+`MailFailure` gains no value, so a custom classifier that switches on it keeps
+its behaviour.
+
 ### Deduplicate and supersede
 
 - **Deduplication.** An item with a `DeduplicationKey` also writes a marker. A
@@ -162,7 +236,8 @@ and submits. Every later attempt sends the same content.
 
 The back-off doubles from `BackOffBase` up to `BackOffMax`, with 20% jitter,
 and honours a Retry-After up to `MaxRetryAfter`. A 429, an SMTP 421 or an
-explicit Retry-After pauses that sender on the node; other senders continue.
+explicit Retry-After pauses that sender on the node; other senders continue (with
+the tenant dispatcher, the pause holds for that sender in that database).
 Every submission attempt writes one delivery log row.
 
 ### Classify failures
@@ -172,7 +247,11 @@ or `Submit`) and decides `Retry`, `Fail` or `Unknown`. The default classifier
 retries database, timeout and I/O errors while rendering and a missing
 template, fails other render errors and unreadable payloads, keeps a transport
 `UnknownOutcome` unknown, fails `Rejected` and `MessageTooLarge`, and retries
-every other transport failure.
+every other transport failure. Since 0.35.0 it also fails an attachment that is not
+allowed, does not match its digest or is too large, retries one that the source
+cannot return yet (`AttachmentUnavailable`), and retries a missing one only on the
+item's first attempt (`AttachmentMissing`), unless no `IMailAttachmentSource` is
+registered, which fails at once.
 
 After the item reached `Submitting`, the dispatcher accepts a `Retry` only for
 an error known to mean that nothing was sent:
@@ -206,8 +285,9 @@ of this option:
 - A receiver may get the mail twice. Deduplication by Message-ID is not
   guaranteed by any mailbox provider.
 - A node that is slow but alive can be outlived by its lease, and another node
-  may resend in parallel. `Lease` must be at least twice `SubmitTimeout` plus
-  `MaxClockSkew`, which makes this rare, not impossible.
+  may resend in parallel. `Lease` must be at least twice `SubmitTimeout` plus ten
+  times `MailAttachmentOptions.SourceTimeout` plus `MaxClockSkew`, which makes this
+  rare, not impossible.
 - Microsoft Graph keeps the caller's Message-ID on the wire (verified with a
   live canary). The Gmail API path is not verified; the log stores the
   provider message id either way.
@@ -331,8 +411,19 @@ the account key is cleared, and every non-null `LastError`, `Error` and
 `ProviderErrorCode` becomes `erased:<ErasureId>`. A completed row is never cancelled or abandoned, so its
 retention deadline does not move. Rows in flight are left for a retry after
 the lease. Queued mail of other recipients loses the subject's Cc, Bcc and
-Reply-To entries and is still sent. An observer redelivery of a redacted row
-sees the placeholder as recipient.
+Reply-To entries and is still sent, and keeps its attachments. An observer
+redelivery of a redacted row sees the placeholder as recipient.
+
+Deleting or redacting a row removes its by-value attachment bytes with the
+payload. The erasure does not read file names or by-value bytes: a file in another
+recipient's queued mail that mentions the subject stays until that row is sent and
+purged after `CompletedRetention`. Referenced bytes belong to your product, so your
+own participant erases them. With one database per tenant, register
+`AddTasselliTenantMailErasure()` instead: it runs these steps on every database of
+the router and reports one entry per database, for example `mail:3`, under the
+participant `tasselli.mail`. A database that fails is reported `Failed` and the
+next one still runs; rerun the erasure with the same `ErasureId`. Start fails when
+`AddTasselliMailErasure<TContext>` is registered as well.
 
 ### Options
 
@@ -342,7 +433,7 @@ sees the placeholder as recipient.
 | `DefaultFrom` | required by the dispatcher | |
 | `BatchSize`, `Parallelism` | 10, 1 | 1-100, 1-16 |
 | `PollInterval`, `SubmitTimeout` | 5 s, 60 s | |
-| `Lease`, `MaxClockSkew` | 5 min, 30 s | `Lease` at least `2 * SubmitTimeout + MaxClockSkew` |
+| `Lease`, `MaxClockSkew` | 10 min, 30 s | `Lease` at least `2 * SubmitTimeout + 10 * SourceTimeout + MaxClockSkew`, 7.5 min with the defaults; at most 1 h |
 | `MaxAttempts` | 6 | 1-50 |
 | `BackOffBase`, `BackOffMax`, `MaxRetryAfter` | 30 s, 1 h, 1 h | 24 h or less |
 | `ResendUnknownOutcome` | false | |
@@ -357,6 +448,14 @@ An `UnknownOutcome` item keeps its payload for `UnknownPayloadRetention`, so it
 can be requeued, and is purged with the other completed items after
 `CompletedRetention`.
 
+`MailOutboxOptions` validates `Lease` against the configured
+`MailAttachmentOptions.SourceTimeout`, 30 seconds by default. The memory wait
+lasts up to half of the remaining lease, and the reads come after it, so even at
+the minimum valid `Lease` a slow source can let the lease expire before the item
+moves to `Submitting`. That move is conditional on a live lease, so it refuses
+safely: nothing is sent twice, the item is claimed again later and that attempt
+is spent. Raise `Lease` when your attachment sources are slow.
+
 ### Isolation and connection pools
 
 Each claim and mark is one statement keyed by the item id and its lease token,
@@ -370,6 +469,156 @@ string differs, for example by `Application Name`.
 `ProbeKeyRingAsync(sampleSize)` decrypts stored payloads. Run it before you
 change the Data Protection application name, certificate or key storage; an
 unreadable payload fails its item with `PayloadUnreadable`.
+
+### Dispatch the outbox of every tenant database
+
+Available since **0.35.0**. A host with one database per tenant writes the outbox
+row inside the tenant transaction, because `IMailOutboxWriter.EnqueueAsync`
+works on any context. `AddTasselliTenantMailOutboxDispatcher<TContext>` sends
+those rows: it passes every database of your
+[`ITenantDatabaseRouter`](doc:tenant-databases#a-database-per-tenant) with
+`TenantDatabasePasses`, as the notification dispatcher does.
+
+```csharp
+builder.Services.AddTasselliMailOutbox<TenantDb>(options =>
+{
+    options.MessageIdDomain = "mail.example.com";
+    options.DefaultFrom = "Example <noreply@example.com>";
+});
+builder.Services.AddTasselliTenantMailOutboxDispatcher<TenantDb>(options =>
+{
+    options.DatabaseParallelism = 4;
+});
+```
+
+Use it instead of `AddTasselliMailOutboxDispatcher<TContext>`. The router lists
+the account database too, so two loops would pass it: the start fails when both
+dispatchers are registered. The call requires an `ITenantDatabaseRouter` and
+`RequireTenantDatabaseAccess(Application)`, and `DefaultFrom`. It reuses
+`MailOutboxOptions` (`BatchSize`, `Parallelism`, `Lease`, back-off, retention and
+`PollInterval`) and adds:
+
+| `MailOutboxTenantDispatcherOptions` | Default | Rule |
+| --- | --- | --- |
+| `DatabaseParallelism` | 4 | 1 to 256 databases passed at the same time |
+| `IdleInterval` | 30 s | the ceiling of the interval, which doubles while a database finds no work; `PollInterval` to 1 day |
+
+Each pass handles one database: it opens a context with
+`router.OpenAsync(database, Application)`, sweeps expired `Submitting` rows,
+claims at most `BatchSize` due items and processes them with `Parallelism`, then
+runs that database's own maintenance when its `MaintenanceInterval` is due. A
+database whose context does not map the outbox is logged once and skipped; a
+database whose pass throws is skipped for the passes' `FailureDelay`, and the
+other databases continue. A database that claimed an item is passed again at once,
+after the other due databases, so one busy tenant cannot starve the rest: with `D`
+databases due, one waits at most `ceil(D / DatabaseParallelism)` batch durations.
+One batch lasts at most about `ceil(BatchSize / Parallelism)` times
+`SubmitTimeout`, plus rendering and the attachment source calls. Polling cost grows
+with the number of databases; see
+[passes over every database](doc:tenant-databases#passes-over-every-database).
+
+- **Work hint.** `AddTasselliTenantMailOutboxDispatcher` attaches a
+  `TenantDatabaseWorkHintInterceptor<MailOutboxRecord>` to `TContext`, so a save
+  that commits outbox rows passes that database at once on the writing node. A
+  second context type, such as an account context, gets it with
+  `AddTasselliTenantMailOutboxWorkHint<TOtherContext>()` after the dispatcher; for
+  context options built by hand add the registered `MailOutboxWorkHintForwarder`
+  as an interceptor. Other nodes rely on polling.
+- **Pauses.** A throttled sender is paused per node and in memory, keyed by
+  `(database index, sender)`. A pause for the system transport (no sender) is
+  shared by every database, because they all use the same mailbox; a pause for a
+  connection holds only that tenant's connection.
+- **Connected mail.** The dispatcher gives the database index of the pass to
+  `IMailConnectionAuthority`, to `IConnectedMailTransport` and to your
+  `IMailAttachmentSource`; see [database index](doc:connected-mail#database-index).
+  `MailOutboxEntry.DatabaseIndex` and `MailFailureContext.DatabaseIndex` carry it
+  to the renderer, the locale resolver, the classifier and the observer, and
+  `MailDispatchContext.DatabaseIndex` holds it for code that opens the database
+  itself.
+- **Several nodes.** Every state change is a conditional statement, so dispatchers
+  on several nodes can share a tenant database without sending twice.
+- **Enqueue from outside the tenant request.** `ITenantMailOutbox.For(TenantDatabase)`
+  returns an `IMailOutbox` on one database, `EnqueueAndSaveAsync` included, saving
+  in a context the router opens there. Use it from a job that is not in a tenant
+  scope.
+
+```csharp
+IMailOutbox outbox = tenantOutbox.For(database);
+await outbox.EnqueueAndSaveAsync(item, ct);
+```
+
+An item with attachments records the index of the database it was written to,
+and the dispatcher refuses a payload whose recorded index differs from the
+database it read the row in (`PayloadUnreadable`). A payload copied between
+databases is never sent, and no reference is resolved in the wrong one. Moving
+from the single-database dispatcher to the tenant dispatcher in a rolling deploy
+runs two loops on the account database while old and new nodes coexist; the start
+check sees one process only. Claims stay conditional, so nothing is sent twice,
+but that database is passed twice as often until the old nodes stop.
+
+### Mail meter
+
+The meter `Tasselli.Mailing` publishes these instruments. Tags are bounded enum
+names and transport names; none carries a database index, a tenant, a sender,
+an address, a reference or a file name.
+
+| Instrument | Type | Tag | Counts |
+| --- | --- | --- | --- |
+| `tasselli.mail.outbox.claimed` | counter | none | Items claimed for a send attempt |
+| `tasselli.mail.outbox.completed` | counter | `state` | Items that ended, by `MailOutboxState` name |
+| `tasselli.mail.outbox.sender_paused` | counter | none | Sender pauses set after a failed send |
+| `tasselli.mail.attachments.resolved` | counter | none | Attachments resolved by reference |
+| `tasselli.mail.attachments.failed` | counter | `reason` | Attachments that could not be resolved: a `MailAttachmentFailure` name, or `Busy` when the memory budget stayed full |
+| `tasselli.mail.attachments.bytes` | histogram, `By` | none | Size of each attachment resolved by reference |
+| `tasselli.mail.graph.large_messages` | counter | `outcome` | Graph large mail by `Sent`, `AlreadySent` or `Failed` |
+| `tasselli.mail.graph.drafts_deleted` | counter | none | Graph drafts of earlier or failed attempts that were deleted |
+
+`AddTasselliObservability` subscribes it; a host with its own OpenTelemetry setup
+adds `AddMeter("Tasselli.Mailing")`. A rising
+`attachments.failed` with `Busy` says the node's attachment memory is too small for
+the mail you queue; `Mismatch` says a stored revision changed after enqueue.
+Logs carry the item id, the database index, the attempt, the state and exception
+types, never an address, a file name or a reference.
+
+### Upgrade to 0.35.0
+
+No table or column changes: attachments live inside the encrypted payload and the
+tenant dispatcher uses the existing outbox mapping in each tenant context. Apply
+`MailOutboxConfiguration` and the marker mapping to the tenant context that the
+tenant dispatcher opens. The 0.35.0 release changes some signatures and one
+default; the changelog of 0.35.0 lists the migration for each.
+
+A mail with attachments is written in a second payload layout and queued under
+three stored state values, 8, 9 and 10, that `MailOutboxState` does not name: they
+stand for `Pending`, `Leased` and `Submitting`. `MailOutboxEntry.State` and
+`MailOutboxFilter.State` report and match them as `Pending`, `Leased` and
+`Submitting`, so your code never sees them. A 0.34.0 node acts only on 0, 1 and 2,
+so it never claims, sweeps or resends such a row: mail with attachments is not lost
+on a mixed cluster, it waits until a 0.35.0 dispatcher runs. Mail without
+attachments keeps the old layout and states, so mail queued before and during the
+upgrade is unaffected.
+
+For a deploy that mixes versions:
+
+1. **Upgrade the dispatcher nodes first.** Mail with attachments waits for a 0.35.0
+   dispatcher, so the order is dispatchers, then writers.
+2. **Run subject erasure only on 0.35.0 nodes.** The 0.34.0 erasure selects queued
+   rows by public state, skips the rows in states 8 to 10 and still reports
+   success. Rerun it after the upgrade if it ran in the window.
+3. **Expect 0.34.0 nodes to show raw values.** A 0.34.0 `QueryAsync` shows 8, 9 or
+   10 for these rows and its `CancelAsync` returns false for them; a 0.34.0 writer
+   does not supersede a row in state 8 that has the same supersede key.
+4. **Requeue only on 0.35.0 nodes.** Run `RequeueUnknownAsync` and the admin
+   requeue only on 0.35.0 nodes in the window. A 0.34.0 requeue sets state 0 on a
+   row in the second layout, and a 0.34.0 dispatcher then claims it and fails it
+   with `PayloadUnreadable`.
+
+A later release rewrites the private values back to 0, 1 and 2 in maintenance and
+drops them.
+
+The default `Lease` rises from 5 to 10 minutes, and `MailOutboxOptions.IsValid`
+now requires `Lease >= 2 * SubmitTimeout + 10 * SourceTimeout + MaxClockSkew`, which
+is 7.5 minutes with the defaults. A host that set `Lease` below that fails the start.
 
 ## Render reviewed templates
 
