@@ -147,7 +147,7 @@ public sealed class DatabaseActivityInterceptor
         int result
     )
     {
-        End(command, null);
+        End(command, eventData, null);
         return result;
     }
 
@@ -158,7 +158,7 @@ public sealed class DatabaseActivityInterceptor
         CancellationToken cancellationToken = default
     )
     {
-        End(command, null);
+        End(command, eventData, null);
         return ValueTask.FromResult(result);
     }
 
@@ -168,7 +168,7 @@ public sealed class DatabaseActivityInterceptor
         object? result
     )
     {
-        End(command, null);
+        End(command, eventData, null);
         return result;
     }
 
@@ -179,7 +179,7 @@ public sealed class DatabaseActivityInterceptor
         CancellationToken cancellationToken = default
     )
     {
-        End(command, null);
+        End(command, eventData, null);
         return ValueTask.FromResult(result);
     }
 
@@ -189,7 +189,7 @@ public sealed class DatabaseActivityInterceptor
         InterceptionResult result
     )
     {
-        End(command, null);
+        End(command, eventData.CommandId, null);
         return result;
     }
 
@@ -199,7 +199,7 @@ public sealed class DatabaseActivityInterceptor
         InterceptionResult result
     )
     {
-        End(command, null);
+        End(command, eventData.CommandId, null);
         return ValueTask.FromResult(result);
     }
 
@@ -209,14 +209,14 @@ public sealed class DatabaseActivityInterceptor
         InterceptionResult result
     )
     {
-        End(command, null);
+        End(command, eventData.CommandId, null);
         return result;
     }
 
     public override void CommandFailed(
         DbCommand command,
         CommandErrorEventData eventData
-    ) => End(command, ErrorType(eventData.Exception));
+    ) => End(command, eventData, ErrorType(eventData.Exception));
 
     public override Task CommandFailedAsync(
         DbCommand command,
@@ -224,14 +224,14 @@ public sealed class DatabaseActivityInterceptor
         CancellationToken cancellationToken = default
     )
     {
-        End(command, ErrorType(eventData.Exception));
+        End(command, eventData, ErrorType(eventData.Exception));
         return Task.CompletedTask;
     }
 
     public override void CommandCanceled(
         DbCommand command,
         CommandEndEventData eventData
-    ) => End(command, nameof(OperationCanceledException));
+    ) => End(command, eventData, nameof(OperationCanceledException));
 
     public override Task CommandCanceledAsync(
         DbCommand command,
@@ -239,7 +239,7 @@ public sealed class DatabaseActivityInterceptor
         CancellationToken cancellationToken = default
     )
     {
-        End(command, nameof(OperationCanceledException));
+        End(command, eventData, nameof(OperationCanceledException));
         return Task.CompletedTask;
     }
 
@@ -381,6 +381,40 @@ public sealed class DatabaseActivityInterceptor
             Commands.Add(command, activity);
         }
         Opening.AddOrUpdate(connection, pending with { Command = command });
+    }
+
+    // An interceptor before this one may throw in its Executing event after
+    // a later one replaced the command, so Executing never moved the span:
+    // move it now, or the command would end with no span to end.
+    private static void End(
+        DbCommand command,
+        CommandEventData eventData,
+        string? errorType
+    ) => End(command, eventData.Connection, eventData.CommandId, errorType);
+
+    private static void End(
+        DbCommand command,
+        Guid commandId,
+        string? errorType
+    ) => End(command, command.Connection, commandId, errorType);
+
+    private static void End(
+        DbCommand command,
+        DbConnection? connection,
+        Guid commandId,
+        string? errorType
+    )
+    {
+        if (
+            connection is not null
+            && Opening.TryGetValue(connection, out Pending? pending)
+            && pending.Id == commandId
+        )
+        {
+            Adopt(connection, pending, command);
+            Opening.Remove(connection);
+        }
+        End(command, errorType);
     }
 
     // A non-query or scalar command opens its connection after

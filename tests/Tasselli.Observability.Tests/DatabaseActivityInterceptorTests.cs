@@ -223,6 +223,50 @@ public sealed class DatabaseActivityInterceptorTests
         );
     }
 
+    // An earlier interceptor that throws in its Executing event after a later
+    // one replaced the command: the span ends at once with the real error.
+    // The connection belongs to the test, so no close would end it.
+    [Fact]
+    public async Task AnEarlierInterceptorThatThrowsKeepsTheErrorOfAReplacedCommand()
+    {
+        await using var connection = new SqliteConnection(
+            "Data Source=:memory:"
+        );
+        await connection.OpenAsync();
+        DbContextOptionsBuilder<ProbeContext> options =
+            new DbContextOptionsBuilder<ProbeContext>()
+                .UseSqlite(connection)
+                .AddInterceptors(new ThrowOnExecuting());
+        options.UseTasselliDatabaseTracing().AddInterceptors(new WrapCommand());
+        await using var db = new ProbeContext(options.Options);
+        using var log = new SpanLog(Source);
+        Activity? before = Activity.Current;
+        Assert.Throws<InvalidOperationException>(() =>
+            db.Database.ExecuteSqlRaw("SELECT 1")
+        );
+        Assert.Single(log.Stopped);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            db.Database.ExecuteSqlRawAsync("SELECT 1")
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            db.Database.SqlQueryRaw<int>("SELECT 1 AS \"Value\"").ToList()
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            db.Database.SqlQueryRaw<int>("SELECT 1 AS \"Value\"").ToListAsync()
+        );
+        Assert.Same(before, Activity.Current);
+        Assert.Equal(4, log.Started.Count);
+        Assert.Equal(4, log.Stopped.Count);
+        Assert.All(log.Stopped, span =>
+        {
+            Assert.Equal(ActivityStatusCode.Error, span.Status);
+            Assert.Equal(
+                nameof(InvalidOperationException),
+                span.GetTagItem("error.type")
+            );
+        });
+    }
+
     // With no next command, disposing the context ends the span.
     [Fact]
     public async Task DisposingTheContextEndsAnAbandonedSpan()
@@ -467,6 +511,39 @@ public sealed class DatabaseActivityInterceptorTests
             }
             return result;
         }
+    }
+
+    private sealed class ThrowOnExecuting : DbCommandInterceptor
+    {
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result
+        ) => throw new InvalidOperationException("Earlier interceptor.");
+
+        public override ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        ) => throw new InvalidOperationException("Earlier interceptor.");
+
+        public override InterceptionResult<int> NonQueryExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result
+        ) => throw new InvalidOperationException("Earlier interceptor.");
+
+        public override ValueTask<
+            InterceptionResult<int>
+        > NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        ) => throw new InvalidOperationException("Earlier interceptor.");
     }
 
     private sealed class WrapCommand : DbCommandInterceptor
