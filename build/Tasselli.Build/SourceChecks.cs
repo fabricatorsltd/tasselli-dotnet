@@ -35,6 +35,7 @@ internal static partial class SourceChecks
         "Localization",
         "Mailing",
         "Notifications",
+        "Presence",
         "Scheduling",
         "Security/StrongAuthentication",
         "Security/OpenIdConnect",
