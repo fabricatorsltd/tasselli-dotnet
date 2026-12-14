@@ -7,6 +7,8 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -511,6 +513,115 @@ public sealed class McpTelemetryTests
         }
     }
 
+    [Theory]
+    [InlineData(null, 401, "unauthenticated", "anonymous")]
+    [InlineData("forbid", 403, "forbidden", "session")]
+    public async Task AMiddlewareDenialOfTheMcpEndpointIsRecordedOnce(
+        string? principal,
+        int status,
+        string outcome,
+        string kind
+    )
+    {
+        using var probe = new Probe();
+        await using TransportHost host = await TransportHost.StartAsync(
+            strict: true
+        );
+
+        using HttpResponseMessage response = await host.PostAsync(
+            principal,
+            "{}"
+        );
+
+        Assert.Equal(status, (int)response.StatusCode);
+        AssertRecordedOnce(probe, outcome, kind);
+    }
+
+    [Fact]
+    public async Task ADenialOfAnotherEndpointIsNotRecorded()
+    {
+        using var probe = new Probe();
+        await using TransportHost host = await TransportHost.StartAsync(
+            strict: true
+        );
+
+        using HttpResponseMessage response = await host.PostAsync(
+            null,
+            "{}",
+            "/other"
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(probe.Spans);
+        Assert.Empty(probe.Measurements);
+    }
+
+    [Fact]
+    public async Task AHostHandlerRegisteredBeforeStillAnswersAndTheDenialIsRecorded()
+    {
+        using var probe = new Probe();
+        var custom = new TeapotHandler();
+        await using TransportHost host = await TransportHost.StartAsync(
+            strict: true,
+            before: services =>
+                services.AddSingleton<IAuthorizationMiddlewareResultHandler>(
+                    custom
+                )
+        );
+
+        using HttpResponseMessage response = await host.PostAsync(
+            "forbid",
+            "{}"
+        );
+
+        Assert.Equal((HttpStatusCode)418, response.StatusCode);
+        Assert.Equal(1, custom.Calls);
+        AssertRecordedOnce(probe, "forbidden", "session");
+    }
+
+    [Fact]
+    public async Task AHostHandlerRegisteredAfterStillAnswersAndTheDenialIsRecorded()
+    {
+        using var probe = new Probe();
+        var custom = new TeapotHandler();
+        await using TransportHost host = await TransportHost.StartAsync(
+            strict: true,
+            after: services =>
+                services.AddSingleton<IAuthorizationMiddlewareResultHandler>(
+                    custom
+                )
+        );
+
+        using HttpResponseMessage response = await host.PostAsync(
+            "forbid",
+            "{}"
+        );
+
+        Assert.Equal((HttpStatusCode)418, response.StatusCode);
+        Assert.Equal(1, custom.Calls);
+        AssertRecordedOnce(probe, "forbidden", "session");
+    }
+
+    [Fact]
+    public async Task AHostPolicyEvaluatorRegisteredAfterKeepsItsAnswerButIsNotRecorded()
+    {
+        using var probe = new Probe();
+        await using TransportHost host = await TransportHost.StartAsync(
+            strict: true,
+            after: services =>
+                services.AddSingleton<IPolicyEvaluator, DenyingEvaluator>()
+        );
+
+        using HttpResponseMessage response = await host.PostAsync(
+            "session",
+            "{}"
+        );
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(probe.Spans);
+        Assert.Empty(probe.Measurements);
+    }
+
     [Fact]
     public async Task AnOversizedBodyIsARefusedTransportRequest()
     {
@@ -541,6 +652,37 @@ public sealed class McpTelemetryTests
                 )
                 .Tags["tasselli.mcp.refusal.reason"]
         );
+    }
+
+    private static void AssertRecordedOnce(
+        Probe probe,
+        string outcome,
+        string kind
+    )
+    {
+        Activity span = Assert.Single(probe.Spans);
+        Assert.Equal("tasselli.mcp.transport", span.OperationName);
+        Assert.Equal(
+            outcome,
+            span.GetTagItem("tasselli.mcp.transport.outcome")
+        );
+        Assert.Equal(kind, span.GetTagItem("tasselli.mcp.caller.kind"));
+        Assert.Equal(outcome, span.GetTagItem("error.type"));
+        Assert.Equal(ActivityStatusCode.Error, span.Status);
+        Assert.Null(span.StatusDescription);
+        Assert.Equal(
+            outcome,
+            Assert
+                .Single(probe.Measurements, x =>
+                    x.Instrument == "tasselli.mcp.transport.requests"
+                )
+                .Tags["tasselli.mcp.transport.outcome"]
+        );
+        Measurement refusal = Assert.Single(probe.Measurements, x =>
+            x.Instrument == "tasselli.mcp.refusals"
+        );
+        Assert.Equal("transport", refusal.Tags["tasselli.mcp.operation"]);
+        Assert.Equal(outcome, refusal.Tags["tasselli.mcp.refusal.reason"]);
     }
 
     private static ClaimsPrincipal Principal(
@@ -760,7 +902,11 @@ public sealed class McpTelemetryTests
             _client = host.GetTestClient();
         }
 
-        public static async Task<TransportHost> StartAsync()
+        public static async Task<TransportHost> StartAsync(
+            bool strict = false,
+            Action<IServiceCollection>? before = null,
+            Action<IServiceCollection>? after = null
+        )
         {
             IHost host = await new HostBuilder()
                 .ConfigureWebHost(web =>
@@ -776,20 +922,29 @@ public sealed class McpTelemetryTests
                                 >("header", null);
                             services
                                 .AddAuthorizationBuilder()
-                                .AddPolicy("mcp", policy => policy
-                                        .AddAuthenticationSchemes("header")
-                                        // The middleware evaluates first
-                                        // and passes; the adapter evaluates
-                                        // a second time and decides.
-                                        .RequireAssertion(context =>
-                                            context.Resource is HttpContext http
-                                            && (
-                                                http.Items.TryAdd("seen", true)
-                                                || context.User.HasClaim(x =>
-                                                    x.Type == "allowed"
-                                                )
+                                .AddPolicy("mcp", policy =>
+                                {
+                                    policy.AddAuthenticationSchemes("header");
+                                    if (strict)
+                                    {
+                                        // The middleware itself denies.
+                                        policy.RequireClaim("allowed");
+                                        return;
+                                    }
+                                    // The middleware evaluates first and
+                                    // passes; the adapter evaluates a second
+                                    // time and decides.
+                                    policy.RequireAssertion(context =>
+                                        context.Resource is HttpContext http
+                                        && (
+                                            http.Items.TryAdd("seen", true)
+                                            || context.User.HasClaim(x =>
+                                                x.Type == "allowed"
                                             )
-                                        ));
+                                        )
+                                    );
+                                });
+                            before?.Invoke(services);
                             var authority = new Authority();
                             services.AddSingleton<IMcpCallerBinder>(authority);
                             services.AddSingleton<IMcpToolAuthorization>(
@@ -810,6 +965,7 @@ public sealed class McpTelemetryTests
                                     ),
                                 ])
                             );
+                            after?.Invoke(services);
                         })
                         .Configure(app =>
                         {
@@ -817,8 +973,12 @@ public sealed class McpTelemetryTests
                             app.UseAuthentication();
                             app.UseAuthorization();
                             app.UseEndpoints(endpoints =>
-                                endpoints.MapTasselliMcp("/mcp", "mcp")
-                            );
+                            {
+                                endpoints.MapTasselliMcp("/mcp", "mcp");
+                                endpoints
+                                    .MapPost("/other", () => Results.Ok())
+                                    .RequireAuthorization("mcp");
+                            });
                         })
                 )
                 .StartAsync();
@@ -827,10 +987,11 @@ public sealed class McpTelemetryTests
 
         public async Task<HttpResponseMessage> PostAsync(
             string? principal,
-            string body
+            string body,
+            string path = "/mcp"
         )
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+            using var request = new HttpRequestMessage(HttpMethod.Post, path)
             {
                 Content = new StringContent(
                     body,
@@ -852,6 +1013,42 @@ public sealed class McpTelemetryTests
             _client.Dispose();
             await _host.StopAsync();
             _host.Dispose();
+        }
+    }
+
+    private sealed class DenyingEvaluator : IPolicyEvaluator
+    {
+        public Task<AuthenticateResult> AuthenticateAsync(
+            AuthorizationPolicy policy,
+            HttpContext context
+        ) => Task.FromResult(AuthenticateResult.NoResult());
+
+        public Task<PolicyAuthorizationResult> AuthorizeAsync(
+            AuthorizationPolicy policy,
+            AuthenticateResult authenticationResult,
+            HttpContext context,
+            object? resource
+        ) => Task.FromResult(PolicyAuthorizationResult.Forbid());
+    }
+
+    private sealed class TeapotHandler : IAuthorizationMiddlewareResultHandler
+    {
+        public int Calls { get; private set; }
+
+        public Task HandleAsync(
+            RequestDelegate next,
+            HttpContext context,
+            AuthorizationPolicy policy,
+            PolicyAuthorizationResult authorizeResult
+        )
+        {
+            Calls++;
+            if (authorizeResult.Succeeded)
+            {
+                return next(context);
+            }
+            context.Response.StatusCode = 418;
+            return Task.CompletedTask;
         }
     }
 

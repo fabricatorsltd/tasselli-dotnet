@@ -13,20 +13,23 @@ namespace Tasselli.Mcp.AspNetCore;
 
 public static class McpHttpRegistration
 {
-    private const string Allowed = "allowed";
-    private const string Unauthenticated = "unauthenticated";
-    private const string Forbidden = "forbidden";
-    private const string BodyTooLarge = "body_too_large";
+    private const string Allowed = McpTransportOutcome.Allowed;
+    private const string Unauthenticated = McpTransportOutcome.Unauthenticated;
+    private const string Forbidden = McpTransportOutcome.Forbidden;
+    private const string BodyTooLarge = McpTransportOutcome.BodyTooLarge;
 
     public static IMcpServerBuilder AddTasselliMcpHttp(
         this IServiceCollection services,
         McpToolCatalog catalog
-    ) =>
-        services
+    )
+    {
+        McpPolicyEvaluator.Decorate(services);
+        return services
             .AddTasselliMcp(catalog)
             .WithHttpTransport(options =>
                 options.SessionMode = HttpServerSessionMode.Stateless
             );
+    }
 
     public static IEndpointConventionBuilder MapTasselliMcp(
         this IEndpointRouteBuilder endpoints,
@@ -39,7 +42,8 @@ public static class McpHttpRegistration
         ArgumentException.ThrowIfNullOrWhiteSpace(authorizationPolicy);
         IEndpointConventionBuilder builder = endpoints
             .MapMcp(route)
-            .RequireAuthorization(authorizationPolicy);
+            .RequireAuthorization(authorizationPolicy)
+            .WithMetadata(McpEndpointMarker.Instance);
         builder.Finally(endpoint =>
         {
             RequestDelegate handler = endpoint.RequestDelegate!;
@@ -51,6 +55,9 @@ public static class McpHttpRegistration
                     McpTelemetry.Activities.StartActivity(
                         "tasselli.mcp.transport"
                     );
+                // The wrapper records its own decision; the policy evaluator
+                // decorator must not count the same one again.
+                context.Items[McpPolicyEvaluator.WrapperKey] = true;
                 string outcome = McpTelemetry.Failed;
                 string kind = McpCallerKind.Anonymous;
                 string? errorType = null;
@@ -97,13 +104,11 @@ public static class McpHttpRegistration
                             context,
                             context
                         );
-                    if (decision.Challenged)
+                    if (decision.Challenged || decision.Forbidden)
                     {
-                        outcome = Unauthenticated;
-                    }
-                    else if (decision.Forbidden)
-                    {
-                        outcome = Forbidden;
+                        outcome = decision.Challenged
+                            ? Unauthenticated
+                            : Forbidden;
                     }
                     IAuthorizationMiddlewareResultHandler results =
                         context.RequestServices.GetRequiredService<IAuthorizationMiddlewareResultHandler>();
