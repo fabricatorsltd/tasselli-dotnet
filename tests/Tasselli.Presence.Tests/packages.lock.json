@@ -2,6 +2,22 @@
   "version": 2,
   "dependencies": {
     "net10.0": {
+      "Microsoft.AspNetCore.SignalR.Client": {
+        "type": "Direct",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "mmv6w8Gt10Nqd7kz29V0IqnzrcYUeokmt1nufabfOth50LXYB2KNCzqCAfP9GO+iDc3iRuReX418uAnJjuma/A==",
+        "dependencies": {
+          "Microsoft.AspNetCore.Http.Connections.Client": "10.0.15",
+          "Microsoft.AspNetCore.SignalR.Client.Core": "10.0.15"
+        }
+      },
+      "Microsoft.AspNetCore.TestHost": {
+        "type": "Direct",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "mQWzQqmw2DX3Ofm9S46WkFVRFmKyy6bMwsToAoDdQcK1paSQ6LT8BY3O4VXm1dRTSEIn/4x5A+Q4tzD9jgwJ9Q=="
+      },
       "Microsoft.EntityFrameworkCore.Sqlite": {
         "type": "Direct",
         "requested": "[10.0.15, )",
@@ -101,6 +117,16 @@
         "type": "Transitive",
         "resolved": "2.0.0",
         "contentHash": "oWbRv/BTztKJxKFr3FBurWBBCgE1+nUTm3pwtA3Yg7Xeo4wDpaLstAwqx8HeQG3/b9yOs2qykpqfbNPJ40McIw=="
+      },
+      "Microsoft.AspNetCore.Http.Connections.Client": {
+        "type": "Transitive",
+        "resolved": "10.0.15",
+        "contentHash": "TxR1UiKDHUrKzVmiPrlF5QWROgk1GqmIAxUioZi1QaLi5fAhAgcjbs1odpoKDSfv8RxJXTPmAoQLgObZwighlg=="
+      },
+      "Microsoft.AspNetCore.SignalR.Client.Core": {
+        "type": "Transitive",
+        "resolved": "10.0.15",
+        "contentHash": "z19Lex/ADfsq2XiJoFV1RkVqgmk3P4HTEzDdQmWHxf0Tv5jhzMZXrIxUIure193M1b0mgsQoLbK3bivcQkqKvw=="
       },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "Transitive",
@@ -376,6 +402,19 @@
           "Tasselli.Kernel": "[0.34.0, )"
         }
       },
+      "tasselli.authentication": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Application": "[0.34.0, )"
+        }
+      },
+      "tasselli.authentication.aspnetcore": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Authentication": "[0.34.0, )",
+          "Tasselli.Kernel.AspNetCore": "[0.34.0, )"
+        }
+      },
       "tasselli.caching.fusioncache": {
         "type": "Project",
         "dependencies": {
@@ -397,6 +436,26 @@
       },
       "tasselli.kernel": {
         "type": "Project"
+      },
+      "tasselli.kernel.aspnetcore": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Kernel": "[0.34.0, )"
+        }
+      },
+      "tasselli.presence.aspnetcore": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Application": "[0.34.0, )",
+          "Tasselli.Kernel.AspNetCore": "[0.34.0, )",
+          "Tasselli.Realtime.SignalR": "[0.34.0, )"
+        }
+      },
+      "tasselli.realtime.signalr": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Application": "[0.34.0, )"
+        }
       },
       "tasselli.tenancy.entityframeworkcore": {
         "type": "Project",
