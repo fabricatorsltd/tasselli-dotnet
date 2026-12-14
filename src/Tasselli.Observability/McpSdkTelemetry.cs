@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using OpenTelemetry;
+using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
@@ -8,9 +9,12 @@ namespace Tasselli.Observability;
 // The MCP SDK names its spans "{method} {target}" and tags them and its
 // metrics with the tool name, prompt name, resource URI and request id the
 // caller sent, and puts exception messages or tool output in the status.
-// These hooks keep only bounded values before any exporter runs.
+// These hooks keep only bounded values before any exporter runs. Its logs
+// carry the same text at every level, the client name and version included,
+// so the OTLP copy keeps only the category, level and event id.
 internal static class McpSdkTelemetry
 {
+    internal const string LogCategory = "ModelContextProtocol";
     internal const string Other = "_OTHER";
     internal const string UnknownTool = "unknown";
 
@@ -91,12 +95,38 @@ internal static class McpSdkTelemetry
     public static void ConfigureTracing(TracerProviderBuilder tracing) =>
         tracing.AddProcessor(new McpSdkSpanFilter());
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Reliability",
+        "CA2000:Dispose objects before losing scope",
+        Justification = "The logger provider owns and disposes its processors."
+    )]
+    public static void ConfigureLogging(OpenTelemetryLoggerOptions logging) =>
+        logging.AddProcessor(new McpSdkLogFilter());
+
     public static void ConfigureMetrics(MeterProviderBuilder metrics) =>
         metrics.AddView(instrument =>
             instrument.Meter.Name == TelemetryNames.McpSdk
                 ? new MetricStreamConfiguration { TagKeys = MetricTags }
                 : null
         );
+
+    private sealed class McpSdkLogFilter : BaseProcessor<LogRecord>
+    {
+        public override void OnEnd(LogRecord data)
+        {
+            if (
+                data.CategoryName is not { } category
+                || !category.StartsWith(LogCategory, StringComparison.Ordinal)
+            )
+            {
+                return;
+            }
+            data.Body = null;
+            data.FormattedMessage = null;
+            data.Attributes = null;
+            data.Exception = null;
+        }
+    }
 
     private sealed class McpSdkSpanFilter : BaseProcessor<Activity>
     {

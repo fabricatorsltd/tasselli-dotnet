@@ -256,6 +256,8 @@ public static partial class ObservabilityRegistration
                     logging.IncludeFormattedMessage =
                         options.IncludeFormattedMessage;
                     logging.IncludeScopes = false;
+                    // Before the exporter, which sees the redacted record.
+                    McpSdkTelemetry.ConfigureLogging(logging);
                     logging.AddOtlpExporter(logs.Configure);
                 })
             );

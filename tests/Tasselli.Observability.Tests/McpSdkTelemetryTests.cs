@@ -1,14 +1,20 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using OpenTelemetry;
+using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 using Tasselli.Mcp;
 using Tasselli.Mcp.AspNetCore;
 using Tasselli.Mcp.Contracts;
@@ -140,6 +146,74 @@ public sealed class McpSdkTelemetryTests
         );
     }
 
+    // The SDK logs the client name, the method and the exception of a failed
+    // handler, which quotes the tool name. The OTLP copy keeps none of them;
+    // the Serilog sinks still get the whole event.
+    [Fact]
+    public async Task CallerTextNeverReachesTheLogExport()
+    {
+        string canary = Guid.NewGuid().ToString("N");
+        using var records = new LogCapture();
+        var events = new EventCapture();
+        await using WebApplication app = await StartAsync(
+            new(),
+            new(),
+            options =>
+            {
+                options.OtlpEndpoint = new Uri("http://127.0.0.1:9");
+                options.IncludeFormattedMessage = true;
+            },
+            logger => logger.WriteTo.Sink(events),
+            builder =>
+                builder.Logging.AddOpenTelemetry(options =>
+                    options.AddProcessor(records)
+                )
+        );
+        using HttpClient http = app.GetTestClient();
+
+        await PostAsync(
+            http,
+            "tools/call",
+            new { name = "tool-" + canary, arguments = new { } },
+            canary
+        );
+        await PostAsync(http, "method-" + canary, new { }, canary);
+        for (
+            int i = 0;
+            i < 100
+                && !(
+                    events.Texts.Any(x =>
+                        x.Contains("tool-" + canary, StringComparison.Ordinal)
+                    )
+                    && events.Texts.Any(x =>
+                        x.Contains("method-" + canary, StringComparison.Ordinal)
+                    )
+                );
+            i++
+        )
+        {
+            await Task.Delay(50);
+        }
+
+        Assert.Contains(events.Texts, x =>
+            x.Contains("tool-" + canary, StringComparison.Ordinal)
+        );
+        LogSnapshot[] sdk =
+        [
+            .. records.Logs.Where(x =>
+                x.Category.StartsWith(
+                    "ModelContextProtocol",
+                    StringComparison.Ordinal
+                )
+            ),
+        ];
+        Assert.Contains(sdk, x => x.Level == LogLevel.Warning);
+        Assert.Contains(sdk, x => x.Level == LogLevel.Information);
+        Assert.DoesNotContain(records.Logs.SelectMany(x => x.Texts), text =>
+            text.Contains(canary, StringComparison.Ordinal)
+        );
+    }
+
     private static async Task PostAsync(
         HttpClient http,
         string method,
@@ -177,19 +251,30 @@ public sealed class McpSdkTelemetryTests
 
     private static async Task<WebApplication> StartAsync(
         ConcurrentQueue<SpanSnapshot> spans,
-        ConcurrentQueue<MetricPoints> metrics
+        ConcurrentQueue<MetricPoints> metrics,
+        Action<ObservabilityOptions>? configure = null,
+        Action<LoggerConfiguration>? configureLogger = null,
+        Action<WebApplicationBuilder>? configureHost = null,
+        bool httpDiagnostics = true
     )
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.AddTasselliObservability(options =>
-        {
-            options.ServiceName = "mcp-sdk-fixture";
-            options.EnableConsoleSink = false;
-        });
+        builder.AddTasselliObservability(
+            options =>
+            {
+                options.ServiceName = "mcp-sdk-fixture";
+                options.EnableConsoleSink = false;
+                configure?.Invoke(options);
+            },
+            configureLogger
+        );
         // A real host has the server span, so the SDK spans have a sampled
         // parent.
-        builder.Services.AddTasselliHttpDiagnostics();
+        if (httpDiagnostics)
+        {
+            builder.Services.AddTasselliHttpDiagnostics();
+        }
         builder.Services.ConfigureOpenTelemetryTracerProvider(tracing =>
             tracing.AddProcessor(
                 new SimpleActivityExportProcessor(new SpanExporter(spans))
@@ -200,6 +285,7 @@ public sealed class McpSdkTelemetryTests
                 new BaseExportingMetricReader(new MetricExporter(metrics))
             )
         );
+        configureHost?.Invoke(builder);
         builder
             .Services.AddAuthorizationBuilder()
             .AddPolicy("mcp", policy => policy.RequireAssertion(_ => true));
@@ -248,6 +334,57 @@ public sealed class McpSdkTelemetryTests
             ToolDescriptor tool,
             CancellationToken cancellationToken
         ) => Task.FromResult(true);
+    }
+
+    private sealed record LogSnapshot(
+        string Category,
+        LogLevel Level,
+        string[] Texts
+    );
+
+    // Registered after Tasselli's processors: it sees what the OTLP exporter
+    // sends.
+    private sealed class LogCapture : BaseProcessor<LogRecord>
+    {
+        public ConcurrentQueue<LogSnapshot> Logs { get; } = new();
+
+        public override void OnEnd(LogRecord data)
+        {
+            var texts = new List<string>
+            {
+                data.Body ?? "",
+                data.FormattedMessage ?? "",
+                data.Exception?.ToString() ?? "",
+            };
+            foreach (
+                KeyValuePair<string, object?> attribute in data.Attributes ?? []
+            )
+            {
+                texts.Add(attribute.Key);
+                texts.Add(attribute.Value?.ToString() ?? "");
+            }
+            Logs.Enqueue(
+                new LogSnapshot(
+                    data.CategoryName ?? "",
+                    data.LogLevel,
+                    [.. texts]
+                )
+            );
+        }
+    }
+
+    private sealed class EventCapture : ILogEventSink
+    {
+        public ConcurrentQueue<string> Texts { get; } = new();
+
+        public void Emit(LogEvent logEvent)
+        {
+            Texts.Enqueue(
+                logEvent.RenderMessage(CultureInfo.InvariantCulture)
+                    + " "
+                    + logEvent.Exception?.ToString()
+            );
+        }
     }
 
     private sealed class SpanExporter(ConcurrentQueue<SpanSnapshot> sink)
