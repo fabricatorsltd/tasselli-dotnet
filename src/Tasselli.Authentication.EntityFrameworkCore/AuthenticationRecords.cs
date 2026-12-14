@@ -17,6 +17,9 @@ public sealed class AuthenticationAccountRecord
     public bool? HasRecovery { get; set; }
     public long? CredentialVersion { get; set; }
 
+    // Null on rows written before 0.36.0, which read as zero keys.
+    public int? DeviceKeyCount { get; set; }
+
     // Null when no password change is required; written only by 0.26 code.
     public long? PasswordChangeRequiredUtcTicks { get; set; }
 }

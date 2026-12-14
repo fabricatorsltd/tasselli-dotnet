@@ -172,6 +172,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 row.PasskeyCount,
                 row.HasRecovery,
                 row.CredentialVersion,
+                row.DeviceKeyCount,
                 row.PasswordChangeRequiredUtcTicks,
             })
             .ToArrayAsync(cancellationToken);
@@ -200,6 +201,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 {
                     PasswordChangeRequired =
                         row.PasswordChangeRequiredUtcTicks is not null,
+                    DeviceKeyCount = row.DeviceKeyCount ?? 0,
                 };
             }
         }
@@ -274,6 +276,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             int? passkeyCount = account.Passkeys.Length;
             bool? hasRecovery = !account.RecoveryHashes.IsEmpty;
             long? credentialVersion = account.CredentialVersion;
+            int? deviceKeyCount = account.DeviceKeys.Length;
             long version = row.Version;
             updated += await context
                 .Set<AuthenticationAccountRecord>()
@@ -298,6 +301,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                             .SetProperty(
                                 value => value.HasRecovery,
                                 hasRecovery
+                            )
+                            .SetProperty(
+                                value => value.DeviceKeyCount,
+                                deviceKeyCount
                             )
                             .SetProperty(
                                 value => value.CredentialVersion,
@@ -377,6 +384,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         .SetProperty(value => value.HasTotp, (bool?)null)
                         .SetProperty(value => value.PasskeyCount, (int?)null)
                         .SetProperty(value => value.HasRecovery, (bool?)null)
+                        .SetProperty(value => value.DeviceKeyCount, (int?)null)
                         .SetProperty(
                             value => value.CredentialVersion,
                             (long?)null
@@ -468,7 +476,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             account.Passkeys.Length,
             !account.RecoveryHashes.IsEmpty,
             account.CredentialVersion
-        );
+        )
+        {
+            DeviceKeyCount = account.DeviceKeys.Length,
+        };
 }
 
 /// <summary>Result of EfStrongAuthenticationStore.ProbeKeyRingAsync: Sampled is the number of account payloads it tried to decrypt and Failed the number that did not decrypt; Sampled is 0 when no account row exists.</summary>

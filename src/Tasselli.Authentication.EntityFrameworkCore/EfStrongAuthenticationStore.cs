@@ -13,6 +13,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
 ) : IStrongAuthenticationStore, IInteractiveSessionStore
     where TContext : DbContext
 {
+    private const string DeviceKeyIndexPrefix = "device-key:";
+
     private bool? _sessionsMapped;
 
     /// <summary>True when TContext maps the interactive sessions, so a password change or a factor commit can revoke the subject's other sessions.</summary>
@@ -70,6 +72,17 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
         string credential = AuthenticationRules.Hash(
             AuthenticationRules.Text(credentialId, 2048)
         );
+        // Device key index rows share this table under a prefix a commit
+        // refuses in a passkey id, so a caller's value cannot reach one.
+        if (
+            credentialId.StartsWith(
+                DeviceKeyIndexPrefix,
+                StringComparison.Ordinal
+            )
+        )
+        {
+            return null;
+        }
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
@@ -280,6 +293,19 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
             AuthenticationRules.ActorKey(actor);
         }
         string key = AuthenticationRules.SubjectKey(commit.Account.Subject);
+        // A passkey id with the device key prefix, which a custom
+        // IPasskeyVerifier could return, would take a device key's index row.
+        if (
+            commit.Account.Passkeys.Any(passkey =>
+                passkey.Id.StartsWith(
+                    DeviceKeyIndexPrefix,
+                    StringComparison.Ordinal
+                )
+            )
+        )
+        {
+            throw InvalidState();
+        }
         AuthenticationAccount changed = commit.Account with
         {
             Version = checked(commit.ExpectedAccountVersion + 1),
@@ -311,6 +337,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
                 bool? hasTotp = changed.Totp is not null;
                 int? passkeyCount = changed.Passkeys.Length;
                 bool? hasRecovery = !changed.RecoveryHashes.IsEmpty;
+                int? deviceKeyCount = changed.DeviceKeys.Length;
                 int claimed = await context
                     .Set<AuthenticationAccountRecord>()
                     .Where(row =>
@@ -344,6 +371,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
                                 .SetProperty(
                                     row => row.HasRecovery,
                                     hasRecovery
+                                )
+                                .SetProperty(
+                                    row => row.DeviceKeyCount,
+                                    deviceKeyCount
                                 )
                                 .SetProperty(
                                     row => row.CredentialVersion,
@@ -501,6 +532,31 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
                     AuthenticationRules.Hash(passkey.Id)
                 ),
             ];
+            string[] deviceKeys =
+            [
+                .. changed.DeviceKeys.Select(deviceKey =>
+                    DeviceKeyIndexHash(deviceKey.Id)
+                ),
+            ];
+            // A public key enrolled on another account is a refusal of its
+            // own, as the service's check of this account's keys is.
+            if (
+                !competingInsert
+                && deviceKeys.Length > 0
+                && await read.Set<AuthenticationCredentialRecord>()
+                    .AnyAsync(
+                        row =>
+                            row.AuthorityHash == realm
+                            && row.AccountKey != key
+                            && deviceKeys.Contains(row.CredentialHash),
+                        cancellationToken
+                    )
+            )
+            {
+                throw new StrongAuthenticationException(
+                    "Authentication.FactorAlreadyExists"
+                );
+            }
             bool competingCredential =
                 await read.Set<AuthenticationCredentialRecord>()
                     .AnyAsync(
@@ -588,6 +644,9 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
             .. account.Passkeys.Select(passkey =>
                 AuthenticationRules.Hash(passkey.Id)
             ),
+            .. account.DeviceKeys.Select(deviceKey =>
+                DeviceKeyIndexHash(deviceKey.Id)
+            ),
         ];
         await context
             .Set<AuthenticationCredentialRecord>()
@@ -640,6 +699,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
         row.HasTotp = account.Totp is not null;
         row.PasskeyCount = account.Passkeys.Length;
         row.HasRecovery = !account.RecoveryHashes.IsEmpty;
+        row.DeviceKeyCount = account.DeviceKeys.Length;
         row.CredentialVersion = account.CredentialVersion;
     }
 
@@ -657,6 +717,9 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
     private T Unprotect<T>(string purpose, string value) =>
         JsonSerializer.Deserialize<T>(protector.Unprotect(purpose, value))
         ?? throw InvalidState();
+
+    private static string DeviceKeyIndexHash(string id) =>
+        AuthenticationRules.Hash(DeviceKeyIndexPrefix + id);
 
     private static AuthenticationAuditRecord Audit(
         string authority,

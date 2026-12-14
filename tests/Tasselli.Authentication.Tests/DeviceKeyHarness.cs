@@ -21,7 +21,7 @@ internal sealed class DeviceKeyHarness : IAsyncDisposable
 
     private readonly List<IDisposable> _keys = [];
 
-    public StrongAuthenticationTests.AuthenticationFixture F { get; } = new();
+    public StrongAuthenticationTests.AuthenticationFixture F { get; }
     public DeviceKeyOptions Options { get; }
     public RecordingLimiter Limiter { get; } = new();
     public FakeAttestation Attestation { get; } = new();
@@ -33,8 +33,12 @@ internal sealed class DeviceKeyHarness : IAsyncDisposable
     public bool ActionsRegistered { get; set; } = true;
     public StrongAuthenticationService Service { get; set; } = null!;
 
-    public DeviceKeyHarness(Action<DeviceKeyOptions>? configure = null)
+    public DeviceKeyHarness(
+        Action<DeviceKeyOptions>? configure = null,
+        bool postgres = false
+    )
     {
+        F = new(postgres);
         Options = new() { Clients = [Client, "android"] };
         configure?.Invoke(Options);
         F.Authority.Actor = F.Authority.Actor with { ClientId = Client };

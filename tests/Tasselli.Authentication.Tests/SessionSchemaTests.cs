@@ -21,6 +21,7 @@ public sealed class SessionSchemaTests
         ("authentication_accounts", "PasskeyCount"),
         ("authentication_accounts", "HasRecovery"),
         ("authentication_accounts", "CredentialVersion"),
+        ("authentication_accounts", "DeviceKeyCount"),
     ];
 
     [Fact]
@@ -542,7 +543,8 @@ public sealed class SessionSchemaTests
                 .Ignore(value => value.HasTotp)
                 .Ignore(value => value.PasskeyCount)
                 .Ignore(value => value.HasRecovery)
-                .Ignore(value => value.CredentialVersion);
+                .Ignore(value => value.CredentialVersion)
+                .Ignore(value => value.DeviceKeyCount);
         }
     }
 
