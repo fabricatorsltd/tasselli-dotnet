@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using OpenTelemetry.Exporter;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
@@ -10,13 +12,29 @@ using Serilog;
 using Serilog.Core;
 using Serilog.Events;
 using Serilog.Formatting.Compact;
+using ILogger = Microsoft.Extensions.Logging.ILogger;
 
 namespace Tasselli.Observability;
 
 public sealed class ObservabilityOptions
 {
+    /// <summary>
+    /// The service name of the resource. When blank, the
+    /// <c>OTEL_SERVICE_NAME</c> variable is used; with neither, registration
+    /// throws.
+    /// </summary>
     public string ServiceName { get; set; } = "";
     public string ServiceVersion { get; set; } = "";
+
+    /// <summary>
+    /// The base URI of the OTLP collector, with the meaning of
+    /// <c>OTEL_EXPORTER_OTLP_ENDPOINT</c>, and it wins over the endpoint
+    /// variables. Over http/protobuf the signal path (<c>v1/traces</c>,
+    /// <c>v1/metrics</c>, <c>v1/logs</c>) is appended, so do not include it;
+    /// over gRPC the URI is used as given. The off switches
+    /// <c>OTEL_SDK_DISABLED</c> and <c>OTEL_&lt;SIGNAL&gt;_EXPORTER=none</c>
+    /// still win.
+    /// </summary>
     public Uri? OtlpEndpoint { get; set; }
     public double TraceSamplingRatio { get; set; } = 1;
     public bool EnableConsoleSink { get; set; } = true;
@@ -69,7 +87,7 @@ public sealed class ObservabilityOptions
     public bool IncludeFormattedMessage { get; set; }
 }
 
-public static class ObservabilityRegistration
+public static partial class ObservabilityRegistration
 {
     public const string SourceName = "Tasselli.Observability";
 
@@ -88,7 +106,12 @@ public static class ObservabilityRegistration
         ArgumentNullException.ThrowIfNull(configure);
         var options = new ObservabilityOptions();
         configure(options);
-        Register(builder.Services, options, configureLogger);
+        Register(
+            builder.Services,
+            builder.Configuration,
+            options,
+            configureLogger
+        );
         return builder;
     }
 
@@ -105,7 +128,7 @@ public static class ObservabilityRegistration
             {
                 var options = new ObservabilityOptions();
                 configure(context, options);
-                Register(services, options, logger =>
+                Register(services, context.Configuration, options, logger =>
                     configureLogger?.Invoke(context, logger)
                 );
             }
@@ -114,13 +137,14 @@ public static class ObservabilityRegistration
 
     private static void Register(
         IServiceCollection services,
+        IConfiguration configuration,
         ObservabilityOptions options,
         Action<LoggerConfiguration>? configureLogger
     )
     {
+        string serviceName = ResolveServiceName(options, configuration);
         if (
-            string.IsNullOrWhiteSpace(options.ServiceName)
-            || options.ServiceName.Length > 100
+            serviceName.Length > 100
             || options.ServiceVersion.Length > 100
             || options.TraceSamplingRatio is < 0 or > 1
             || double.IsNaN(options.TraceSamplingRatio)
@@ -133,6 +157,9 @@ public static class ObservabilityRegistration
         {
             throw new ArgumentException("Invalid observability configuration.");
         }
+        SignalExport traces = ResolveSignal(options, configuration, "traces");
+        SignalExport metrics = ResolveSignal(options, configuration, "metrics");
+        SignalExport logs = ResolveSignal(options, configuration, "logs");
         DatabaseTelemetry.Validate(options);
         services.AddLogging(logging => logging.ClearProviders());
         bool includeFrameworkRequests = options.IncludeFrameworkRequestLogs;
@@ -151,13 +178,13 @@ public static class ObservabilityRegistration
                 }
                 configureLogger?.Invoke(logger);
             },
-            writeToProviders: options.OtlpEndpoint is not null
+            writeToProviders: logs.Enabled
         );
         services
             .AddOpenTelemetry()
             .ConfigureResource(resource =>
                 resource.AddService(
-                    options.ServiceName,
+                    serviceName,
                     serviceVersion: options.ServiceVersion
                 )
             )
@@ -181,31 +208,31 @@ public static class ObservabilityRegistration
                             RemoveUrl(activity);
                     });
                 DatabaseTelemetry.ConfigureTracing(tracing, options);
-                if (options.OtlpEndpoint is not null)
+                if (traces.Enabled)
                 {
-                    tracing.AddOtlpExporter(x =>
-                        x.Endpoint = options.OtlpEndpoint
-                    );
+                    tracing.AddOtlpExporter(traces.Configure);
                 }
             })
-            .WithMetrics(metrics =>
+            .WithMetrics(metricsBuilder =>
             {
-                metrics
+                metricsBuilder
                     .AddMeter([.. TelemetryNames.Meters])
                     .AddHttpClientInstrumentation();
                 if (options.IncludeRuntimeMetrics)
                 {
-                    metrics.AddMeter("System.Runtime");
+                    metricsBuilder.AddMeter("System.Runtime");
                 }
-                DatabaseTelemetry.ConfigureMetrics(metrics, options);
-                if (options.OtlpEndpoint is not null)
+                DatabaseTelemetry.ConfigureMetrics(metricsBuilder, options);
+                if (metrics.Enabled)
                 {
-                    metrics.AddOtlpExporter(x =>
-                        x.Endpoint = options.OtlpEndpoint
-                    );
+                    metricsBuilder.AddOtlpExporter(metrics.Configure);
                 }
             });
-        if (options.OtlpEndpoint is not null)
+        services.AddSingleton<IHostedService>(services => new ExportStartupLog(
+            services.GetRequiredService<ILoggerFactory>(),
+            [traces, metrics, logs]
+        ));
+        if (logs.Enabled)
         {
             services.AddLogging(builder =>
                 builder.AddOpenTelemetry(logging =>
@@ -214,19 +241,95 @@ public static class ObservabilityRegistration
                         ResourceBuilder
                             .CreateDefault()
                             .AddService(
-                                options.ServiceName,
+                                serviceName,
                                 serviceVersion: options.ServiceVersion
                             )
                     );
                     logging.IncludeFormattedMessage =
                         options.IncludeFormattedMessage;
                     logging.IncludeScopes = false;
-                    logging.AddOtlpExporter(x =>
-                        x.Endpoint = options.OtlpEndpoint
-                    );
+                    logging.AddOtlpExporter(logs.Configure);
                 })
             );
         }
+    }
+
+    private static string ResolveServiceName(
+        ObservabilityOptions options,
+        IConfiguration configuration
+    )
+    {
+        string? name = string.IsNullOrWhiteSpace(options.ServiceName)
+            ? configuration["OTEL_SERVICE_NAME"]
+            : options.ServiceName;
+        return string.IsNullOrWhiteSpace(name)
+            ? throw new ArgumentException(
+                "Invalid observability configuration."
+            )
+            : name;
+    }
+
+    private static SignalExport ResolveSignal(
+        ObservabilityOptions options,
+        IConfiguration configuration,
+        string signal
+    )
+    {
+        string exporterVariable = $"OTEL_{signal.ToUpperInvariant()}_EXPORTER";
+        if (
+            string.Equals(
+                configuration["OTEL_SDK_DISABLED"]?.Trim(),
+                "true",
+                StringComparison.OrdinalIgnoreCase
+            )
+        )
+        {
+            return SignalExport.Off(signal, "OTEL_SDK_DISABLED");
+        }
+        if (
+            string.Equals(
+                configuration[exporterVariable]?.Trim(),
+                "none",
+                StringComparison.OrdinalIgnoreCase
+            )
+        )
+        {
+            return SignalExport.Off(signal, exporterVariable + "=none");
+        }
+        if (options.OtlpEndpoint is { } endpoint)
+        {
+            return SignalExport.FromOption(signal, endpoint);
+        }
+        foreach (
+            string variable in (string[])
+                [
+                    $"OTEL_EXPORTER_OTLP_{signal.ToUpperInvariant()}_ENDPOINT",
+                    "OTEL_EXPORTER_OTLP_ENDPOINT",
+                ]
+        )
+        {
+            string? value = configuration[variable];
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                continue;
+            }
+            if (
+                !Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? uri)
+                || uri.Scheme is not ("http" or "https")
+            )
+            {
+                throw new ArgumentException(
+                    "Invalid observability configuration."
+                );
+            }
+            return SignalExport.FromVariable(
+                signal,
+                variable,
+                uri,
+                variable != "OTEL_EXPORTER_OTLP_ENDPOINT"
+            );
+        }
+        return SignalExport.Off(signal, "no endpoint");
     }
 
     private static void RemoveUrl(Activity activity)
@@ -253,6 +356,127 @@ public static class ObservabilityRegistration
             || category == "Microsoft.EntityFrameworkCore.Database.Command"
         )
         && logEvent.Level < LogEventLevel.Error;
+
+    private sealed record SignalExport(
+        string Signal,
+        bool Enabled,
+        string Source,
+        Uri? Endpoint,
+        Uri? OptionEndpoint,
+        Uri? ExactEndpoint = null
+    )
+    {
+        public static SignalExport Off(string signal, string reason) =>
+            new(signal, false, reason, null, null);
+
+        public static SignalExport FromOption(string signal, Uri endpoint) =>
+            new(
+                signal,
+                true,
+                nameof(ObservabilityOptions.OtlpEndpoint),
+                endpoint,
+                endpoint
+            );
+
+        public static SignalExport FromVariable(
+            string signal,
+            string variable,
+            Uri endpoint,
+            bool signalSpecific
+        ) =>
+            new(
+                signal,
+                true,
+                variable,
+                endpoint,
+                null,
+                signalSpecific ? endpoint : null
+            );
+
+        // A base URI the host chose gets the signal path when the exporter
+        // speaks http/protobuf. The general variable is left to the SDK. A
+        // signal variable is set as given, because the SDK does not read it
+        // from the host configuration (OpenTelemetry 1.21.0).
+        public void Configure(OtlpExporterOptions exporter)
+        {
+            if (ExactEndpoint is not null)
+            {
+                exporter.Endpoint = ExactEndpoint;
+                return;
+            }
+            if (OptionEndpoint is null)
+            {
+                return;
+            }
+            if (exporter.Protocol != OtlpExportProtocol.HttpProtobuf)
+            {
+                exporter.Endpoint = OptionEndpoint;
+                return;
+            }
+            var builder = new UriBuilder(OptionEndpoint);
+            builder.Path = builder.Path.TrimEnd('/') + "/v1/" + Signal;
+            exporter.Endpoint = builder.Uri;
+        }
+    }
+
+    private sealed class ExportStartupLog(
+        ILoggerFactory loggerFactory,
+        IReadOnlyList<SignalExport> signals
+    ) : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            ILogger logger = loggerFactory.CreateLogger(SourceName);
+            foreach (SignalExport signal in signals)
+            {
+                if (signal.Endpoint is null)
+                {
+                    ExportLog.Off(logger, signal.Signal, signal.Source);
+                }
+                else
+                {
+                    ExportLog.On(
+                        logger,
+                        signal.Signal,
+                        signal.Source,
+                        signal.Endpoint.Scheme,
+                        signal.Endpoint.Host,
+                        signal.Endpoint.Port
+                    );
+                }
+            }
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+    }
+
+    private static partial class ExportLog
+    {
+        [LoggerMessage(
+            Level = LogLevel.Information,
+            Message = "Telemetry export for {Signal} is on, from {Source}, to {Scheme}://{Host}:{Port}."
+        )]
+        public static partial void On(
+            ILogger logger,
+            string signal,
+            string source,
+            string scheme,
+            string host,
+            int port
+        );
+
+        [LoggerMessage(
+            Level = LogLevel.Information,
+            Message = "Telemetry export for {Signal} is off: {Reason}."
+        )]
+        public static partial void Off(
+            ILogger logger,
+            string signal,
+            string reason
+        );
+    }
 
     private sealed class TraceCorrelationEnricher : ILogEventEnricher
     {
