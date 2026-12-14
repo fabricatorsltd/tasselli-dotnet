@@ -43,6 +43,8 @@ SQL Server" below means those tests cover it.
 | `EfOidcLoginIntentStore`, `EfExternalLoginIntentStore` | Authentication.EntityFrameworkCore | Run in tests, with concurrent consumers; PostgreSQL also from two store instances | DDL checked, run live on SQL Server 2022 |
 | `EfMailTemplateStore` | Infrastructure | Run in tests | DDL and commands checked, run live on SQL Server 2022 |
 | `EfMailOutbox`, `MailOutboxDispatcher` and markers | Infrastructure | Run in tests; PostgreSQL also with concurrent dispatchers | DDL and commands checked, run live on SQL Server 2022 |
+| `MailOutboxTenantDispatcher` and `ITenantMailOutbox` | Infrastructure | Run in tests over several SQLite databases: one batch per pass, pauses per database and sender, the database index passed on; PostgreSQL also with two nodes sharing one tenant database without double sends | Run live on SQL Server 2022 |
+| `TenantMailErasure` | Infrastructure | Run in tests: one report entry per database, a failing database reported and the next one still run; PostgreSQL also over several databases | Run live on SQL Server 2022 |
 | `EfMailDeliveryLog` | Infrastructure | Run in tests | DDL, commands and an existing-table mapping checked, no live server |
 | `EfMailPreviewStore` | Infrastructure | SQLite in tests | DDL checked, no live server |
 | Password store (`EfStrongAuthenticationStore` password operations) and `EfAuthenticationAttemptLimiter` | Authentication.EntityFrameworkCore | Run in tests; PostgreSQL also with concurrent logins, writes and an account-row race | DDL checked, run live on SQL Server 2022 |

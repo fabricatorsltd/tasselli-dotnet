@@ -14,6 +14,7 @@ internal static class TelemetryNames
         "Tasselli.Auditing",
         "Tasselli.Authentication",
         "Tasselli.Detection",
+        "Tasselli.Mailing",
         "Tasselli.Mcp",
         "Tasselli.Notifications",
         "Tasselli.Presence",

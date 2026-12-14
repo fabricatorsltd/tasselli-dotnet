@@ -151,6 +151,7 @@ internal sealed class MailTenantFixture : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        Router.Failing.Clear();
         if (Server)
         {
             foreach (TenantDatabase database in Router.Databases)
@@ -202,6 +203,8 @@ internal sealed class MailTenantRouter(
 
     public HashSet<short> Unmapped { get; } = [];
 
+    public HashSet<short> Failing { get; } = [];
+
     public IEnumerable<TenantDatabase> Databases =>
         options.Keys.Order().Select(index => new TenantDatabase(index));
 
@@ -250,6 +253,10 @@ internal sealed class MailTenantRouter(
     )
     {
         Opens.AddOrUpdate(database.Index, 1, (_, count) => count + 1);
+        if (Failing.Contains(database.Index))
+        {
+            throw new InvalidOperationException("The database is down.");
+        }
         // The caller owns and disposes the context.
 #pragma warning disable CA2000
         if (Unmapped.Contains(database.Index))

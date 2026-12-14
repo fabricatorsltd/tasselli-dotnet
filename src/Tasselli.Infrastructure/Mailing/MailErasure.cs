@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq.Expressions;
 using System.Net;
 using System.Security.Cryptography;
@@ -8,10 +9,13 @@ using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.Secrets;
+using Tasselli.Tenancy;
 
 namespace Tasselli.Infrastructure.Mailing;
 
@@ -34,10 +38,49 @@ public static class MailErasureRegistration
     {
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton(new MailErasureKind(false));
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IHostedService,
+                MailDispatcherStartCheck
+            >()
+        );
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<
                 ISubjectErasureStore,
                 EfMailErasure<TContext>
+            >()
+        );
+        return services;
+    }
+
+    /// <summary>
+    /// Runs the mail erasure of AddTasselliMailErasure on every database of
+    /// the ITenantDatabaseRouter and reports one entry per database, with the
+    /// participant tasselli.mail and the store name mail: and the database
+    /// index, such as mail:3. A database that fails is reported Failed and
+    /// the next one still runs; rerun the erasure with the same ErasureId.
+    /// Requires AddTasselliMailOutbox. Start fails when
+    /// AddTasselliMailErasure is registered as well.
+    /// </summary>
+    public static IServiceCollection AddTasselliTenantMailErasure(
+        this IServiceCollection services
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddSingleton(TimeProvider.System);
+        services.RequireTenantDatabaseAccess(TenantDatabaseAccess.Application);
+        services.AddSingleton(new MailErasureKind(true));
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IHostedService,
+                MailDispatcherStartCheck
+            >()
+        );
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                ISubjectErasureStore,
+                TenantMailErasure
             >()
         );
         return services;
@@ -57,23 +100,18 @@ public static class MailErasureRegistration
 // non-null error text of a found row becomes erased:<ErasureId>, which
 // resolves to the one erasure event. A row in flight (Leased, Submitting)
 // is left for a retry. Probe runs every read and writes nothing.
-internal sealed partial class EfMailErasure<TContext>(
-    IDbContextFactory<TContext> factory,
+internal sealed partial class MailErasureCore(
+    Func<CancellationToken, ValueTask<DbContext>> open,
     IOptions<MailOutboxOptions> options,
     IBinarySecretProtector protector,
     TimeProvider clock
-) : ISubjectErasureStore
-    where TContext : DbContext
+)
 {
     internal const string Placeholder = "erased@erased.invalid";
-    private const string Name = "tasselli.mail";
+    internal const string Name = "tasselli.mail";
     private const int CopyPage = 200;
 
     private static readonly MailOutboxState[] Queued = OutboxStates.Queued;
-
-    string ISubjectErasureStore.Name => Name;
-
-    public SubjectErasureStage Stage => SubjectErasureStage.Mail;
 
     public async Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
         SubjectErasureScope scope,
@@ -88,11 +126,7 @@ internal sealed partial class EfMailErasure<TContext>(
         bool previews;
         bool keyed;
         bool linked;
-        await using (
-            TContext context = await factory.CreateDbContextAsync(
-                cancellationToken
-            )
-        )
+        await using (DbContext context = await open(cancellationToken))
         {
             outbox = Maps<MailOutboxRecord>(context);
             markers = Maps<MailOutboxMarkerRecord>(context);
@@ -133,8 +167,7 @@ internal sealed partial class EfMailErasure<TContext>(
         {
             if (match.Protected is { } others)
             {
-                await using TContext context =
-                    await factory.CreateDbContextAsync(cancellationToken);
+                await using DbContext context = await open(cancellationToken);
                 counts.Protected = await context
                     .Set<MailOutboxRecord>()
                     .CountAsync(others, cancellationToken);
@@ -162,9 +195,7 @@ internal sealed partial class EfMailErasure<TContext>(
         }
         if (markers && !scope.MailMarkerKeys.IsEmpty && !scope.Probe)
         {
-            await using TContext context = await factory.CreateDbContextAsync(
-                cancellationToken
-            );
+            await using DbContext context = await open(cancellationToken);
             counts.Markers += await context
                 .Set<MailOutboxMarkerRecord>()
                 .Where(
@@ -218,8 +249,6 @@ internal sealed partial class EfMailErasure<TContext>(
         ];
     }
 
-    public override string ToString() => "[mail erasure]";
-
     private static bool Maps<T>(DbContext context)
         where T : class => context.Model.FindEntityType(typeof(T)) is not null;
 
@@ -252,16 +281,18 @@ internal sealed partial class EfMailErasure<TContext>(
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await using TContext strategyContext =
-                await factory.CreateDbContextAsync(cancellationToken);
+            await using DbContext strategyContext = await open(
+                cancellationToken
+            );
             Guid from = after;
             bool paged = started;
             Guid? last = await strategyContext
                 .Database.CreateExecutionStrategy()
                 .ExecuteAsync(async () =>
                 {
-                    await using TContext context =
-                        await factory.CreateDbContextAsync(cancellationToken);
+                    await using DbContext context = await open(
+                        cancellationToken
+                    );
                     await using IDbContextTransaction transaction =
                         await context.Database.BeginTransactionAsync(
                             cancellationToken
@@ -398,7 +429,7 @@ internal sealed partial class EfMailErasure<TContext>(
     // retry finds the preview again: it is never sent again, its payloads
     // go and its error text is replaced.
     private async Task HoldRowAsync(
-        TContext context,
+        DbContext context,
         OwnRow row,
         string token,
         bool probe,
@@ -449,7 +480,7 @@ internal sealed partial class EfMailErasure<TContext>(
     }
 
     private async Task OwnRowAsync(
-        TContext context,
+        DbContext context,
         OwnRow row,
         string token,
         bool probe,
@@ -626,7 +657,7 @@ internal sealed partial class EfMailErasure<TContext>(
     // as a whole word, becomes the masked text. Only Ciphertext changes, so
     // the preview keeps its expiry.
     private async Task<HashSet<Guid>> PreviewsAsync(
-        TContext context,
+        DbContext context,
         SubjectErasureScope scope,
         OwnRow[] own,
         MailOutboxOptions settings,
@@ -774,9 +805,7 @@ internal sealed partial class EfMailErasure<TContext>(
         CancellationToken cancellationToken
     )
     {
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
+        await using DbContext context = await open(cancellationToken);
         Guid after = Guid.Empty;
         bool started = false;
         while (true)
@@ -814,7 +843,7 @@ internal sealed partial class EfMailErasure<TContext>(
     }
 
     private async Task CopyAsync(
-        TContext context,
+        DbContext context,
         MailOutboxRecord row,
         SubjectErasureScope scope,
         MailOutboxOptions settings,
@@ -970,9 +999,7 @@ internal sealed partial class EfMailErasure<TContext>(
         CancellationToken cancellationToken
     )
     {
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
+        await using DbContext context = await open(cancellationToken);
         IQueryable<MailDeliveryLogRecord> found = context
             .Set<MailDeliveryLogRecord>()
             .Where(
@@ -1235,4 +1262,133 @@ internal sealed partial class EfMailErasure<TContext>(
                 expression.Body
             );
     }
+}
+
+// The mail stage over the one database a host without a router has.
+internal sealed class EfMailErasure<TContext>(
+    IDbContextFactory<TContext> factory,
+    IOptions<MailOutboxOptions> options,
+    IBinarySecretProtector protector,
+    TimeProvider clock
+) : ISubjectErasureStore
+    where TContext : DbContext
+{
+    internal const string Placeholder = MailErasureCore.Placeholder;
+
+    private readonly MailErasureCore _core = new(
+        async cancellationToken =>
+            await factory.CreateDbContextAsync(cancellationToken),
+        options,
+        protector,
+        clock
+    );
+
+    string ISubjectErasureStore.Name => MailErasureCore.Name;
+
+    public SubjectErasureStage Stage => SubjectErasureStage.Mail;
+
+    public Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+        SubjectErasureScope scope,
+        CancellationToken cancellationToken
+    ) => _core.EraseAsync(scope, cancellationToken);
+
+    public override string ToString() => "[mail erasure]";
+}
+
+// The mail stage over every database of the router: the erasure of one
+// database is the single-database one, reported as one entry whose store is
+// mail:<index>. A database that throws is Failed and the next still runs.
+internal sealed class TenantMailErasure(
+    ITenantDatabaseRouter router,
+    IOptions<MailOutboxOptions> options,
+    IBinarySecretProtector protector,
+    TimeProvider clock,
+    ILogger<TenantMailErasure> logger
+) : ISubjectErasureStore
+{
+    string ISubjectErasureStore.Name => MailErasureCore.Name;
+
+    public SubjectErasureStage Stage => SubjectErasureStage.Mail;
+
+    public async Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+        SubjectErasureScope scope,
+        CancellationToken cancellationToken
+    )
+    {
+        ImmutableArray<SubjectErasureStoreReport>.Builder reports =
+            ImmutableArray.CreateBuilder<SubjectErasureStoreReport>();
+        await foreach (
+            TenantDatabase database in router.AllAsync(cancellationToken)
+        )
+        {
+            string store =
+                "mail:" + database.Index.ToString(CultureInfo.InvariantCulture);
+            try
+            {
+                var core = new MailErasureCore(
+                    token =>
+                        router.OpenAsync(
+                            database,
+                            TenantDatabaseAccess.Application,
+                            token
+                        ),
+                    options,
+                    protector,
+                    clock
+                );
+                reports.Add(
+                    Combine(
+                        store,
+                        await core.EraseAsync(scope, cancellationToken)
+                    )
+                );
+            }
+            catch (Exception error)
+                when (error is not OperationCanceledException
+                    || !cancellationToken.IsCancellationRequested
+                )
+            {
+                logger.LogError(
+                    "Mail erasure of database {Index} failed with {ErrorType}; rerun the erasure with the same ErasureId.",
+                    database.Index,
+                    error.GetType().Name
+                );
+                reports.Add(
+                    new(
+                        MailErasureCore.Name,
+                        store,
+                        SubjectErasureOutcome.Failed
+                    )
+                    {
+                        ErrorCode = SubjectErasureErrors.ParticipantFailed,
+                    }
+                );
+            }
+        }
+        return reports.ToImmutable();
+    }
+
+    public override string ToString() => "[tenant mail erasure]";
+
+    // Skipped only when the database maps none of the mail tables.
+    private static SubjectErasureStoreReport Combine(
+        string store,
+        ImmutableArray<SubjectErasureStoreReport> parts
+    ) =>
+        new(
+            MailErasureCore.Name,
+            store,
+            parts.All(part => part.Outcome == SubjectErasureOutcome.Skipped)
+                ? SubjectErasureOutcome.Skipped
+                : SubjectErasureOutcome.Done
+        )
+        {
+            Deleted = parts.Sum(part => part.Deleted),
+            Redacted = parts.Sum(part => part.Redacted),
+            Pending = parts.Sum(part => part.Pending),
+            Unreadable = parts.Sum(part => part.Unreadable),
+            MatchedBySubjectKey = parts.Sum(part => part.MatchedBySubjectKey),
+            MatchedByText = parts.Sum(part => part.MatchedByText),
+            Protected = parts.Sum(part => part.Protected),
+        };
 }

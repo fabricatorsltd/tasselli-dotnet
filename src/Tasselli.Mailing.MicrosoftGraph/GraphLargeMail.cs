@@ -44,10 +44,34 @@ internal sealed class GraphLargeMail(
         "users/" + Uri.EscapeDataString(mailboxId) + "/messages";
     private readonly string _folders =
         "users/" + Uri.EscapeDataString(mailboxId) + "/mailFolders/";
+    private string _outcome = "Sent";
     private SortedSet<int>? _inDraft;
     private Uri? _session;
 
     public async Task<MailSubmission> SubmitAsync(
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            MailSubmission sent = await SubmitCoreAsync(cancellationToken);
+            GraphMailTelemetry.LargeMessages.Add(
+                1,
+                new KeyValuePair<string, object?>("outcome", _outcome)
+            );
+            return sent;
+        }
+        catch
+        {
+            GraphMailTelemetry.LargeMessages.Add(
+                1,
+                new KeyValuePair<string, object?>("outcome", "Failed")
+            );
+            throw;
+        }
+    }
+
+    private async Task<MailSubmission> SubmitCoreAsync(
         CancellationToken cancellationToken
     )
     {
@@ -77,6 +101,7 @@ internal sealed class GraphLargeMail(
             );
             if (sent is not null)
             {
+                _outcome = "AlreadySent";
                 return sent;
             }
             draft = await CreateDraftAsync(
@@ -191,6 +216,12 @@ internal sealed class GraphLargeMail(
             HttpStatusCode.NoContent,
             HttpStatusCode.NotFound
         );
+        if (
+            response.StatusCode is HttpStatusCode.OK or HttpStatusCode.NoContent
+        )
+        {
+            GraphMailTelemetry.DraftsDeleted.Add(1);
+        }
     }
 
     // Step 2: a MIME draft that holds as many files as fit one request.
@@ -649,6 +680,10 @@ internal sealed class GraphLargeMail(
                 HttpCompletionOption.ResponseHeadersRead,
                 window.Token
             );
+            if (response.IsSuccessStatusCode)
+            {
+                GraphMailTelemetry.DraftsDeleted.Add(1);
+            }
         }
         catch (Exception)
         {

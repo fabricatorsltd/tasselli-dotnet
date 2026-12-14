@@ -407,6 +407,7 @@ internal sealed class MailOutboxWorker(
                 // A lock conflict or deadlock loses this claim only.
             }
         }
+        MailTelemetry.OutboxClaimed.Add(won);
         return won == 0
             ? []
             : await set.AsNoTracking()
@@ -924,6 +925,7 @@ internal sealed class MailOutboxWorker(
             TimeSpan bounded =
                 pause < settings.MaxRetryAfter ? pause : settings.MaxRetryAfter;
             pauses.Hold(databaseIndex, row.Sender, Now() + bounded.Ticks);
+            MailTelemetry.SenderPaused.Add(1);
         }
         var failure = error as MailSubmissionException;
         string reason =
@@ -1130,13 +1132,14 @@ internal sealed class MailOutboxWorker(
         for (int attempt = 1; ; attempt++)
         {
             using var bound = new CancellationTokenSource(MarkTimeout, clock);
+            int matched = 0;
             try
             {
                 await TransactAsync(
                     async context =>
                     {
                         long now = Now();
-                        await context
+                        matched = await context
                             .Set<MailOutboxRecord>()
                             .Where(item =>
                                 item.Id == row.Id && item.LeaseToken == token
@@ -1183,6 +1186,16 @@ internal sealed class MailOutboxWorker(
                     },
                     bound.Token
                 );
+                if (matched > 0)
+                {
+                    MailTelemetry.OutboxCompleted.Add(
+                        1,
+                        new KeyValuePair<string, object?>(
+                            "state",
+                            nameof(MailOutboxState.Accepted)
+                        )
+                    );
+                }
                 return;
             }
             catch (Exception error)
@@ -1251,6 +1264,7 @@ internal sealed class MailOutboxWorker(
                 ? null
                 : scope.ServiceProvider.GetService<IMailOutboxObserver>();
         bool observerFailed = false;
+        string? completed = null;
         await TransactAsync(
             async context =>
             {
@@ -1306,6 +1320,10 @@ internal sealed class MailOutboxWorker(
                     // Another claim or the sweeper owns the item now.
                     return false;
                 }
+                completed =
+                    superseded ? nameof(MailOutboxState.Superseded)
+                    : outcome.Complete ? outcome.Target.ToString()
+                    : null;
                 if (outcome.Log is { } log)
                 {
                     MailDeliveryLogRows.Add(context, log);
@@ -1345,12 +1363,20 @@ internal sealed class MailOutboxWorker(
                 catch (Exception)
                 {
                     observerFailed = true;
+                    completed = null;
                     return false;
                 }
                 return true;
             },
             cancellationToken
         );
+        if (completed is not null)
+        {
+            MailTelemetry.OutboxCompleted.Add(
+                1,
+                new KeyValuePair<string, object?>("state", completed)
+            );
+        }
         return observerFailed;
     }
 

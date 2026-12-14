@@ -111,13 +111,16 @@ public static class MailOutboxTenantRegistration
     }
 }
 
-// Marks which outbox dispatcher a registration added, so the start check can
-// refuse both: the router lists the account database too, and two loops would
-// pass it.
+// Marks which outbox dispatcher, or mail erasure, a registration added, so
+// the start check can refuse both: the router lists the account database too,
+// and two loops would pass it, two erasures would erase it twice.
 internal sealed record MailDispatcherKind(bool Tenant);
 
+internal sealed record MailErasureKind(bool Tenant);
+
 internal sealed class MailDispatcherStartCheck(
-    IEnumerable<MailDispatcherKind> kinds
+    IEnumerable<MailDispatcherKind> kinds,
+    IEnumerable<MailErasureKind> erasures
 ) : IHostedLifecycleService
 {
     public Task StartingAsync(CancellationToken cancellationToken)
@@ -130,6 +133,16 @@ internal sealed class MailDispatcherStartCheck(
         {
             throw new InvalidOperationException(
                 "Register either AddTasselliMailOutboxDispatcher or AddTasselliTenantMailOutboxDispatcher, not both: the tenant dispatcher also passes the account database."
+            );
+        }
+        MailErasureKind[] erasing = [.. erasures];
+        if (
+            erasing.Any(kind => kind.Tenant)
+            && erasing.Any(kind => !kind.Tenant)
+        )
+        {
+            throw new InvalidOperationException(
+                "Register either AddTasselliMailErasure or AddTasselliTenantMailErasure, not both: the tenant erasure also erases the account database."
             );
         }
         return Task.CompletedTask;

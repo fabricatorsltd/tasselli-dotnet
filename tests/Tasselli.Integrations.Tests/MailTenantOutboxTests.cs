@@ -1,11 +1,14 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Diagnostics.Metrics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Mailing;
+using Tasselli.Application.Security.Erasure;
+using Tasselli.Authentication;
 using Tasselli.Infrastructure.Mailing;
 using Tasselli.Kernel.Common.Pagination;
 
@@ -299,6 +302,22 @@ public sealed class MailTenantOutboxTests
     }
 
     [Fact]
+    public async Task ARouterFailureReachesThePassesInsteadOfMeaningUnmapped()
+    {
+        await using var fixture = new MailTenantFixture(2);
+        await fixture.InitializeAsync();
+        await using ServiceProvider provider = fixture.Services(
+            new RecordingTransport()
+        );
+        fixture.Router.Failing.Add(1);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await provider
+                .GetRequiredService<MailOutboxTenantDispatcher>()
+                .PassAsync(fixture.Database(1), default)
+        );
+    }
+
+    [Fact]
     public async Task MaintenanceIsDuePerDatabaseOnTheClock()
     {
         await using var fixture = new MailTenantFixture(3);
@@ -342,6 +361,54 @@ public sealed class MailTenantOutboxTests
         clock.Advance(TimeSpan.FromMinutes(35));
         Assert.False(await dispatcher.PassAsync(fixture.Database(2), default));
         Assert.Empty(await fixture.RowsAsync(2));
+    }
+
+    [Fact]
+    public async Task TheHostedLoopSendsPastAFailingAndABusyDatabase()
+    {
+        await using var fixture = new MailTenantFixture(4);
+        await fixture.InitializeAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            configure: options => options.BatchSize = 1,
+            tenant: options => options.DatabaseParallelism = 1
+        );
+        ITenantMailOutbox outbox =
+            provider.GetRequiredService<ITenantMailOutbox>();
+        for (int item = 0; item < 20; item++)
+        {
+            await outbox
+                .For(fixture.Database(1))
+                .EnqueueAndSaveAsync(
+                    MailTenantFixture.Item($"u{item}@example.test")
+                );
+        }
+        MailEnqueueResult other = await outbox
+            .For(fixture.Database(2))
+            .EnqueueAndSaveAsync(MailTenantFixture.Item("other@example.test"));
+        fixture.Router.Failing.Add(3);
+        MailOutboxTenantDispatcher dispatcher =
+            provider.GetRequiredService<MailOutboxTenantDispatcher>();
+        await dispatcher.StartAsync(default);
+        try
+        {
+            await WaitAsync(() => transport.Sent.Count == 21);
+        }
+        finally
+        {
+            await dispatcher.StopAsync(default);
+        }
+        Assert.True(fixture.Router.Opens.GetValueOrDefault((short)3) > 0);
+        // Database 2 is passed before database 1 reruns its found work.
+        Assert.InRange(
+            transport
+                .Sent.Select(mail => mail.MessageId)
+                .ToList()
+                .IndexOf(other.MessageId),
+            0,
+            2
+        );
     }
 
     [Fact]
@@ -407,6 +474,125 @@ public sealed class MailTenantOutboxTests
                 services.AddTasselliMailOutboxDispatcher<MailOutboxContext>()
         );
         await StartingAsync(single);
+    }
+
+    [Fact]
+    public async Task StartRefusesBothMailErasures()
+    {
+        await using var fixture = new MailTenantFixture(2);
+        await fixture.InitializeAsync();
+        await using ServiceProvider both = fixture.Services(
+            new RecordingTransport(),
+            extra: services =>
+            {
+                services.AddTasselliMailErasure<MailOutboxContext>();
+                services.AddTasselliTenantMailErasure();
+            }
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            StartingAsync(both)
+        );
+        await using ServiceProvider tenant = fixture.Services(
+            new RecordingTransport(),
+            extra: services => services.AddTasselliTenantMailErasure()
+        );
+        await StartingAsync(tenant);
+    }
+
+    [Fact]
+    public Task SqliteTenantErasureReportsOneEntryPerDatabase() =>
+        ErasureAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerTenantErasureReportsOneEntryPerDatabase() =>
+        ErasureAsync(true);
+
+    [Fact]
+    public async Task TheMeterCountsWithoutTenantOrDatabaseTags()
+    {
+        await using var fixture = new MailTenantFixture(3);
+        await fixture.InitializeAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            extra: services =>
+                services.AddSingleton<IMailAttachmentSource>(
+                    new IndexedSource()
+                )
+        );
+        var measurements = new ConcurrentQueue<(string Name, string[] Tags)>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Meter.Name == "Tasselli.Mailing")
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (instrument, _, tags, _) =>
+                measurements.Enqueue(
+                    (
+                        instrument.Name,
+                        [
+                            .. tags.ToArray()
+                                .Select(tag => tag.Key + "=" + tag.Value),
+                        ]
+                    )
+                )
+        );
+        listener.Start();
+        ITenantMailOutbox outbox =
+            provider.GetRequiredService<ITenantMailOutbox>();
+        await outbox
+            .For(fixture.Database(2))
+            .EnqueueAndSaveAsync(MailTenantFixture.Item());
+        byte[] bytes = Bytes(30);
+        (
+            (IndexedSource)provider.GetRequiredService<IMailAttachmentSource>()
+        ).Bytes = bytes;
+        await outbox
+            .For(fixture.Database(1))
+            .EnqueueAndSaveAsync(
+                MailTenantFixture.Item("cy@example.test") with
+                {
+                    Attachments = [Reference("a.csv", "r1", bytes)],
+                }
+            );
+        await outbox
+            .For(fixture.Database(1))
+            .EnqueueAndSaveAsync(
+                MailTenantFixture.Item("di@example.test") with
+                {
+                    Attachments = [Reference("b.csv", "r2", Bytes(7))],
+                }
+            );
+        MailOutboxTenantDispatcher dispatcher =
+            provider.GetRequiredService<MailOutboxTenantDispatcher>();
+        await dispatcher.PassAsync(fixture.Database(2), default);
+        await dispatcher.PassAsync(fixture.Database(1), default);
+        string[] names = [.. measurements.Select(m => m.Name).Distinct()];
+        Assert.Contains("tasselli.mail.outbox.claimed", names);
+        Assert.Contains("tasselli.mail.outbox.completed", names);
+        Assert.Contains("tasselli.mail.attachments.resolved", names);
+        Assert.Contains("tasselli.mail.attachments.bytes", names);
+        Assert.Contains("tasselli.mail.attachments.failed", names);
+        Assert.Contains(measurements, m =>
+            m.Name == "tasselli.mail.outbox.completed"
+            && m.Tags.SequenceEqual(["state=Accepted"])
+        );
+        Assert.Contains(measurements, m =>
+            m.Name == "tasselli.mail.attachments.failed"
+            && m.Tags.SequenceEqual(["reason=Mismatch"])
+        );
+        Assert.All(measurements, m =>
+            Assert.DoesNotContain(m.Tags, tag =>
+                tag.StartsWith("database", StringComparison.Ordinal)
+                || tag.StartsWith("tenant", StringComparison.Ordinal)
+                || tag.StartsWith("sender", StringComparison.Ordinal)
+                || tag.Contains("example.test", StringComparison.Ordinal)
+            )
+        );
     }
 
     [Fact]
@@ -487,6 +673,76 @@ public sealed class MailTenantOutboxTests
             last.Count(row => row.State == MailOutboxState.Accepted)
         );
         Assert.Single(last, row => row.State == MailOutboxState.Pending);
+    }
+
+    private static async Task ErasureAsync(bool server)
+    {
+        await using var fixture = new MailTenantFixture(4, server);
+        await fixture.InitializeAsync();
+        await using ServiceProvider provider = fixture.Services(
+            new RecordingTransport(),
+            extra: services => services.AddTasselliTenantMailErasure()
+        );
+        ITenantMailOutbox outbox =
+            provider.GetRequiredService<ITenantMailOutbox>();
+        const string subject = "erase.me@example.invalid";
+        foreach (int index in new[] { 0, 1, 2 })
+        {
+            await outbox
+                .For(fixture.Database(index))
+                .EnqueueAndSaveAsync(MailTenantFixture.Item(subject));
+        }
+        await outbox
+            .For(fixture.Database(1))
+            .EnqueueAndSaveAsync(
+                MailTenantFixture.Item("keep@example.invalid")
+            );
+        ISubjectErasureStore store = Assert.Single(
+            provider.GetServices<ISubjectErasureStore>()
+        );
+        var scope = new SubjectErasureScope(
+            Guid.NewGuid(),
+            "cloud",
+            TestUserIds.Of("user-1").ToString("D"),
+            AuthenticationRules.SubjectKey(
+                new("cloud", TestUserIds.Of("user-1"))
+            ),
+            DateTimeOffset.UtcNow
+        )
+        {
+            MailAddresses = [subject],
+        };
+
+        fixture.Router.Failing.Add(3);
+        ImmutableArray<SubjectErasureStoreReport> reports =
+            await store.EraseAsync(scope, default);
+        Assert.Equal(
+            ["mail:0", "mail:1", "mail:2", "mail:3"],
+            reports.Select(r => r.Store)
+        );
+        Assert.All(reports, report =>
+            Assert.Equal("tasselli.mail", report.Participant)
+        );
+        Assert.Equal(
+            [
+                SubjectErasureOutcome.Done,
+                SubjectErasureOutcome.Done,
+                SubjectErasureOutcome.Done,
+                SubjectErasureOutcome.Failed,
+            ],
+            reports.Select(r => r.Outcome)
+        );
+        Assert.All(reports.Take(3), report => Assert.Equal(1, report.Deleted));
+        Assert.Equal(
+            SubjectErasureErrors.ParticipantFailed,
+            reports[3].ErrorCode
+        );
+        Assert.Empty(await fixture.RowsAsync(0));
+        Assert.Equal(
+            "keep@example.invalid",
+            Assert.Single(await fixture.RowsAsync(1)).Recipient
+        );
+        Assert.Empty(await fixture.RowsAsync(2));
     }
 
     private static async Task TwoNodesAsync(bool server)

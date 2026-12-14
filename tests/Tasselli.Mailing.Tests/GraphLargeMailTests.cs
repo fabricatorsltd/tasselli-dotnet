@@ -333,6 +333,38 @@ public sealed class GraphLargeMailTests
     }
 
     [Fact]
+    public async Task OnlyADraftThatWasDeletedIsCounted()
+    {
+        long deleted = 0;
+        using var meters = new MeterListener();
+        meters.InstrumentPublished = (instrument, listener) =>
+        {
+            if (instrument.Name == "tasselli.mail.graph.drafts_deleted")
+            {
+                listener.EnableMeasurementEvents(instrument);
+            }
+        };
+        meters.SetMeasurementEventCallback<long>(
+            (_, value, _, _) => Interlocked.Add(ref deleted, value)
+        );
+        meters.Start();
+        await using LargeGraphServer server =
+            await LargeGraphServer.StartAsync();
+        server.Leftovers.AddRange(["old-1", "old-2"]);
+        server.Override = call =>
+            call.Step == "delete draft"
+            && call.Path.EndsWith("/old-1", StringComparison.Ordinal)
+                ? new(404)
+                : null;
+        await SendAsync(
+            server,
+            Ceiling,
+            Mail(LargeGraphServer.Pdf("a.pdf", 3_200_000))
+        );
+        Assert.Equal(1, Interlocked.Read(ref deleted));
+    }
+
+    [Fact]
     public async Task AMailFoundInSentItemsIsAcceptedWithoutSendingAgain()
     {
         await using LargeGraphServer server =

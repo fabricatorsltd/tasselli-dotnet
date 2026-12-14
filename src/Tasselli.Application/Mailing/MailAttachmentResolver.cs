@@ -86,6 +86,47 @@ public static class MailAttachments
         CancellationToken cancellationToken
     )
     {
+        try
+        {
+            return await ResolveCoreAsync(
+                mail,
+                source,
+                policy,
+                databaseIndex,
+                context,
+                cancellationToken
+            );
+        }
+        catch (MailAttachmentException error)
+        {
+            MailTelemetry.AttachmentsFailed.Add(
+                1,
+                new KeyValuePair<string, object?>(
+                    "reason",
+                    error.Failure.ToString()
+                )
+            );
+            throw;
+        }
+        catch (MailAttachmentBusyException)
+        {
+            MailTelemetry.AttachmentsFailed.Add(
+                1,
+                new KeyValuePair<string, object?>("reason", "Busy")
+            );
+            throw;
+        }
+    }
+
+    private static async Task<MailAttachmentResolution> ResolveCoreAsync(
+        OutgoingMail mail,
+        IMailAttachmentSource? source,
+        MailAttachmentPolicy policy,
+        short? databaseIndex,
+        MailAttachmentResolveContext context,
+        CancellationToken cancellationToken
+    )
+    {
         ArgumentNullException.ThrowIfNull(mail);
         ArgumentNullException.ThrowIfNull(policy);
         ArgumentNullException.ThrowIfNull(context);
@@ -125,25 +166,30 @@ public static class MailAttachments
                 );
             foreach (MailAttachment attachment in mail.Attachments)
             {
+                if (attachment.Reference is not { } reference)
+                {
+                    resolved.Add(attachment);
+                    continue;
+                }
                 resolved.Add(
-                    attachment.Reference is { } reference
-                        ? MailAttachment.FromContent(
-                            attachment.FileName,
-                            attachment.MediaType,
-                            await ReadAsync(
-                                source,
-                                new(
-                                    reference,
-                                    databaseIndex,
-                                    context.OutboxItemId,
-                                    context.AppId
-                                ),
-                                policy.SourceTimeout,
-                                cancellationToken
-                            )
+                    MailAttachment.FromContent(
+                        attachment.FileName,
+                        attachment.MediaType,
+                        await ReadAsync(
+                            source,
+                            new(
+                                reference,
+                                databaseIndex,
+                                context.OutboxItemId,
+                                context.AppId
+                            ),
+                            policy.SourceTimeout,
+                            cancellationToken
                         )
-                        : attachment
+                    )
                 );
+                MailTelemetry.AttachmentsResolved.Add(1);
+                MailTelemetry.AttachmentBytes.Record(reference.Length);
             }
             ImmutableArray<MailAttachment> files = resolved.MoveToImmutable();
             if (!policy.TryValidate(files, false, out _))
