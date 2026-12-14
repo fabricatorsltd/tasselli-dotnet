@@ -191,6 +191,15 @@ public sealed class McpSdkTelemetryTests
         {
             Assert.Equal(traceId, transport[0].TraceId);
         }
+        if (exported && flags is null)
+        {
+            // Under the request activity: the root ratio decided, not a
+            // missing parent.
+            Assert.NotEqual(
+                default(ActivitySpanId).ToHexString(),
+                transport[0].ParentSpanId
+            );
+        }
         if (exported)
         {
             Assert.Contains(spans, x => x.Source == Sdk);
