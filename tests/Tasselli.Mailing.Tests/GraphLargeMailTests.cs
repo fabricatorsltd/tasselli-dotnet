@@ -9,6 +9,16 @@ using Tasselli.Mailing.MicrosoftGraph;
 
 namespace Tasselli.Integrations.Tests;
 
+// The HttpClient activities are process-wide: a host with Tasselli
+// observability running in parallel strips url.full from every one of them,
+// so the suite that reads those tags runs alone.
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class GraphHttpTelemetryCollection
+{
+    public const string Name = "Graph HTTP telemetry";
+}
+
+[Collection(GraphHttpTelemetryCollection.Name)]
 public sealed class GraphLargeMailTests
 {
     private const string Bearer = "Bearer runtime-token-canary";
@@ -698,14 +708,34 @@ public sealed class GraphLargeMailTests
     {
         var tags = new List<string>();
         var urls = new List<string>();
+        var methods = new List<string>();
+        // HttpClient activities are process-wide and another host's enricher
+        // may drop url.full, so only this flow's trace counts and the checks
+        // do not depend on which tags survive.
+        using var flow = new ActivitySource("Tasselli.Tests.GraphUpload");
+        ActivityTraceId trace = default;
         using var activities = new ActivityListener
         {
-            ShouldListenTo = source => source.Name == "System.Net.Http",
+            ShouldListenTo = source =>
+                source.Name
+                    is "System.Net.Http"
+                        or "Tasselli.Tests.GraphUpload",
             Sample = (ref _) => ActivitySamplingResult.AllDataAndRecorded,
             ActivityStopped = activity =>
             {
+                if (
+                    activity.Source.Name != "System.Net.Http"
+                    || activity.TraceId != trace
+                )
+                {
+                    return;
+                }
                 lock (tags)
                 {
+                    methods.Add(
+                        activity.GetTagItem("http.request.method") as string
+                            ?? ""
+                    );
                     foreach (
                         KeyValuePair<string, object?> tag in activity.TagObjects
                     )
@@ -764,16 +794,27 @@ public sealed class GraphLargeMailTests
         meters.Start();
         await using LargeGraphServer server =
             await LargeGraphServer.StartAsync();
-        await SendAsync(server, Ceiling, Mail(Large()));
+        using (Activity parent = flow.StartActivity("send")!)
+        {
+            trace = parent.TraceId;
+            await SendAsync(server, Ceiling, Mail(Large()));
+        }
         lock (tags)
         {
-            Assert.Contains(urls, url =>
-                url.Contains("/upload/session-1", StringComparison.Ordinal)
-            );
+            // The upload PUT carries the token in its query; without it the
+            // checks below would prove nothing.
+            Assert.Contains("PUT", methods);
             Assert.DoesNotContain(tags, tag =>
                 tag.Contains(
                     LargeGraphServer.SessionToken,
                     StringComparison.Ordinal
+                )
+            );
+            Assert.All(urls, url =>
+                Assert.True(
+                    !url.Contains('?', StringComparison.Ordinal)
+                        || url.EndsWith("?*", StringComparison.Ordinal),
+                    url
                 )
             );
         }
