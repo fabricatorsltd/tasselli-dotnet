@@ -28,6 +28,112 @@ Tasselli.Mcp.AspNetCore maps authenticated stateless Streamable HTTP. Configure
 the host's authentication and policy before mapping it. A connector is not a
 trusted native app simply because it can obtain an OAuth token.
 
+## Telemetry
+
+Available since **0.35.0**. Tasselli subscribes to the `Tasselli.Mcp` meter
+and source and to the MCP SDK's `Experimental.ModelContextProtocol` source and
+meter in every host that calls `AddTasselliObservability` (see
+[observability](doc:observability#know-what-tasselli-records)). Nothing here
+records a caller-supplied string: tool names are catalog ids or `unknown`, and
+every other tag is a closed set.
+
+### Spans
+
+| Span | Tags |
+| --- | --- |
+| `execute_tool {tool}`, a child of the SDK's `tools/call call_tool` span | `gen_ai.operation.name` = `execute_tool`; `gen_ai.tool.name`; `tasselli.mcp.caller.kind`; `error.type` on failure |
+| `tasselli.mcp.catalog.search` | `tasselli.mcp.caller.kind`, `tasselli.mcp.search.result_count`; `error.type` on failure |
+| `tasselli.mcp.transport` | `tasselli.mcp.transport.outcome`, `tasselli.mcp.caller.kind`; `error.type` on failure |
+
+`tasselli.mcp.caller.kind` is `anonymous`, `session`, `credential` or `other`;
+the kind comes from the principal only, never from its tenant, client, account or scope.
+`tasselli.mcp.transport.outcome` is `allowed`, `unauthenticated`, `forbidden`,
+`body_too_large` or `failed`. `error.type` is a refusal code
+(`Mcp.InvalidArguments`, `Mcp.ToolUnavailable`, `Mcp.ContractChanged`,
+`Mcp.OperationKeyRequired`, `Mcp.ResultTooLarge`, and for searches
+`Mcp.InvalidSearch` and `Mcp.CatalogChanged`) or the full name of the
+exception type. Every refusal now leaves an Error span, a metric and a Warning
+log.
+
+**Renamed in 0.35.0.** The span `mcp.tool.call` is now `execute_tool {tool}`
+and the tag `mcp.tool.name` is now `gen_ai.tool.name`, following the
+OpenTelemetry conventions for generative AI tools. The tag is set before
+authorization, so a refused call carries its catalog id or `unknown`. Update
+trace queries and dashboards that use the old names.
+
+The warnings are `MCP tool {ToolId} refused with {Reason}`,
+`MCP tool {ToolId} failed with {ErrorType}`,
+`MCP catalog search refused with {Reason}` and
+`MCP catalog search failed with {ErrorType}`. A cancelled call logs nothing.
+
+### Metrics
+
+| Instrument | Unit | Tags |
+| --- | --- | --- |
+| `tasselli.mcp.tool.calls` | `{call}` | `gen_ai.tool.name`, `tasselli.mcp.caller.kind`, `tasselli.mcp.call.outcome` (`success`, `refused`, `failed`, `cancelled`), `error.type` |
+| `tasselli.mcp.tool.call.duration` | `s` | the same |
+| `tasselli.mcp.tool.result.size` | `By` | `gen_ai.tool.name`, `tasselli.mcp.caller.kind` |
+| `tasselli.mcp.refusals` | `{refusal}` | `tasselli.mcp.operation` (`call`, `search`, `transport`), `tasselli.mcp.refusal.reason`, `tasselli.mcp.caller.kind`, and the tool for calls |
+| `tasselli.mcp.catalog.searches` | `{search}` | `tasselli.mcp.caller.kind`, `tasselli.mcp.call.outcome`, `error.type` |
+| `tasselli.mcp.transport.requests` | `{request}` | `tasselli.mcp.caller.kind`, `tasselli.mcp.transport.outcome` |
+
+The call duration histogram has buckets from 10 ms to 300 s.
+
+**Cardinality.** The tool tag takes one value per catalog tool, at most 10000
+plus `unknown`. For a large catalog, drop it with a view on the same
+OpenTelemetry providers; do not add a second setup:
+
+```csharp
+builder.Services
+    .AddOpenTelemetry()
+    .WithMetrics(metrics =>
+        metrics.AddView(
+            instrument =>
+                instrument.Meter.Name == "Tasselli.Mcp"
+                && instrument.Name is "tasselli.mcp.tool.calls"
+                    or "tasselli.mcp.tool.call.duration"
+                    or "tasselli.mcp.tool.result.size"
+                ? new MetricStreamConfiguration
+                {
+                    TagKeys =
+                    [
+                        "tasselli.mcp.caller.kind",
+                        "tasselli.mcp.call.outcome",
+                        "error.type",
+                    ],
+                }
+                : null));
+```
+
+Spans keep the tool name.
+
+### The SDK's own telemetry
+
+The SDK adds `mcp.server.operation.duration` and `mcp.server.session.duration`
+and its own spans. Its span tags include `mcp.session.id` and
+`jsonrpc.request.id`, and its status description equals the `Mcp.*` code of a
+refusal. Both values identify a session or a request, not a person; drop them
+in your pipeline if your policy treats them as identifiers.
+
+### Authentication denials
+
+`AddTasselliMcpHttp` wraps the registered `IPolicyEvaluator`. When the
+decision for an MCP endpoint is challenged or forbidden, it records a
+`tasselli.mcp.transport` span with outcome `unauthenticated` or `forbidden`,
+the caller kind and `error.type`, plus one `tasselli.mcp.transport.requests`
+and one `tasselli.mcp.refusals` count. The answer is unchanged. Host
+authorization result handlers can run in any order, and
+`AddTasselliAuthorizationResults` can come before or after; denials are still
+recorded.
+
+Two limits:
+
+- A host `IPolicyEvaluator` registered **after** `AddTasselliMcpHttp` replaces
+  the decorator. Its answer is kept and the telemetry is lost. Register yours
+  first.
+- A rejection written by custom middleware before `UseAuthorization` is not
+  covered.
+
 ## Contribution contract
 
 Our own apps and third-party apps follow the same contribution rules. Keep tool

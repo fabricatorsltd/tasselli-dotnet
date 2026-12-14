@@ -8,9 +8,11 @@ input sensibili.
 
 AddTasselliObservability configura il formato JSON compatto di Serilog,
 la correlazione delle tracce e le risorse OpenTelemetry. Fornisci ServiceName
-e ServiceVersion. Gli exporter OTLP si attivano solo quando configuri
-esplicitamente OtlpEndpoint. Un worker che produce log può usare questo
-pacchetto indipendentemente dagli adattatori ASP.NET o EF.
+e ServiceVersion. Ogni exporter OTLP si attiva con OtlpEndpoint o con le
+variabili `OTEL_*` standard; vedi
+[scegliere dove vanno i dati di telemetria](doc:observability#choose-where-telemetry-goes).
+Un worker che produce log può usare questo pacchetto indipendentemente dagli
+adattatori ASP.NET o EF.
 
 AddTasselliHttpDiagnostics e UseTasselliRequestDiagnosticsWithPolicy aggiungono
 misurazioni delle richieste. L'interceptor EF facoltativo misura la durata
@@ -249,6 +251,359 @@ duplicare i log di completamento. Per i comandi SQL falliti rimane attivo
 l'oscuramento predefinito dei parametri di EF. I valori letterali nelle query
 SQL e EnableSensitiveDataLogging possono comunque esporre dati. La pulizia
 del testo SQL resta a carico del prodotto.
+
+## Scegliere dove vanno i dati di telemetria
+
+Disponibile dalla **0.35.0**. `AddTasselliObservability` risolve ogni segnale
+(tracce, metriche, log) una sola volta, quando lo chiami, a partire dalla
+configurazione del builder. Le fonti di configurazione che aggiungi dopo la
+chiamata non vengono viste: aggiungi prima variabili d'ambiente, file e
+segreti. Per ogni segnale vince la prima regola applicabile:
+
+1. `OTEL_SDK_DISABLED=true`, oppure `OTEL_TRACES_EXPORTER=none`,
+   `OTEL_METRICS_EXPORTER=none` o `OTEL_LOGS_EXPORTER=none` (senza distinzione
+   tra maiuscole e minuscole) disattiva quel segnale, anche se `OtlpEndpoint`
+   è impostato.
+2. `ObservabilityOptions.OtlpEndpoint`.
+3. `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`
+   o `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`. Tasselli usa il valore esattamente
+   come è scritto e non aggiunge alcun percorso.
+4. `OTEL_EXPORTER_OTLP_ENDPOINT`, gestita dall'SDK OpenTelemetry.
+5. Nulla: il segnale non ha exporter. Serilog scrive allora sui provider di
+   logging solo se l'esportazione dei log è attiva.
+
+Un endpoint deve essere un URI assoluto `http` o `https`, altrimenti l'avvio
+genera un'eccezione. Le variabili abilitano l'esportazione: una piattaforma
+che ne inietta una avvia l'invio di log, tracce e metriche a quell'indirizzo.
+`ServiceName` ripiega su `OTEL_SERVICE_NAME` se lo lasci vuoto.
+Intestazioni, protocollo, timeout, compressione e certificati restano
+all'SDK, con le sue variabili `OTEL_EXPORTER_OTLP_*`, e il campionatore resta
+`TraceSamplingRatio`.
+
+> **Intestazioni della piattaforma.** L'SDK applica
+> `OTEL_EXPORTER_OTLP_HEADERS` anche quando imposti `OtlpEndpoint`, quindi le
+> credenziali che una piattaforma destinava al proprio collector arrivano al
+> tuo. Tasselli non le legge né le registra. Se imposti `OtlpEndpoint`,
+> imposta o svuota anche quella variabile.
+
+All'avvio dell'host Tasselli scrive un evento Information per segnale,
+categoria `Tasselli.Observability`:
+
+```text
+Telemetry export for traces is on, from OTEL_EXPORTER_OTLP_ENDPOINT, to https://collector.internal:4318.
+Telemetry export for logs is off: no endpoint.
+```
+
+Il motivo di un segnale disattivato è `no endpoint`, `OTEL_SDK_DISABLED` o
+`OTEL_<SIGNAL>_EXPORTER=none`. L'evento indica la fonte e l'host, mai un
+percorso o un'intestazione. Controllalo a ogni modifica della distribuzione.
+
+### `OtlpEndpoint` è un URI di base
+
+`OtlpEndpoint` ora ha il significato di `OTEL_EXPORTER_OTLP_ENDPOINT`. Con
+`HttpProtobuf`, il valore predefinito, Tasselli aggiunge `v1/traces`,
+`v1/metrics` e `v1/logs`. Con `Grpc` usa l'URI così com'è.
+
+**Migrazione.** Prima della 0.35.0 dovevi scrivere il percorso del segnale
+nell'opzione. Eliminalo, altrimenti ogni segnale viene inviato a
+`.../v1/traces/v1/traces`:
+
+```csharp
+// prima della 0.35.0
+options.OtlpEndpoint = new Uri("http://collector:4318/v1/traces");
+// dalla 0.35.0
+options.OtlpEndpoint = new Uri("http://collector:4318");
+```
+
+### Il messaggio formattato
+
+`IncludeFormattedMessage` è disattivata per impostazione predefinita. I valori
+degli argomenti escono già come attributi del log; con l'opzione il corpo li
+ripete in forma di testo, come li rende Serilog (gli argomenti stringa
+mantengono le virgolette: `hello "world"`). Una regola del collector che
+elimina o calcola l'hash di un attributo in base al nome non rimuove più il
+valore. Lascia l'opzione disattivata dove esistono regole di questo tipo.
+
+## Aggiungere telemetria di runtime e del database
+
+Ogni opzione qui sotto è disattivata per impostazione predefinita: un host che
+non ne imposta nessuna non vede cambiamenti.
+
+| Opzione | Aggiunge |
+| --- | --- |
+| `IncludeRuntimeMetrics` | il meter .NET `System.Runtime`: CPU, memoria, GC, thread pool, contesa sui lock e numero di eccezioni. Nessun dato delle richieste. |
+| `IncludeDatabaseTraces` | gli span `Tasselli.Database` dell'interceptor EF Core |
+| `IncludeDatabaseMetrics` | il meter `Microsoft.EntityFrameworkCore` |
+| `DatabaseProviders` | span e metriche del driver: `Npgsql`, `SqlClient` o entrambi (flag) |
+| `AdditionalDatabaseSources`, `AdditionalDatabaseMeters` | le sorgenti di activity e i meter di un altro driver, filtrati come quelli noti. I nomi non devono essere vuoti e hanno al massimo 200 caratteri. |
+
+### Span dei comandi
+
+Installa `Tasselli.Observability.EntityFrameworkCore` e registra
+l'interceptor per **ogni** DbContext dell'host il cui lavoro deve comparire
+nelle tracce: i contesti di identità, detection, notifiche e audit, e ogni
+contesto dei moduli. Un contesto che costruisci a mano, per esempio da una
+factory, richiede `UseTasselliDatabaseTracing()` nelle sue opzioni.
+
+```csharp
+builder.AddTasselliObservability(options =>
+{
+    options.ServiceName = "orders";
+    options.IncludeDatabaseTraces = true;
+    options.IncludeDatabaseMetrics = true;
+    options.IncludeRuntimeMetrics = true;
+    options.DatabaseProviders = DatabaseProviderTelemetry.Npgsql;
+});
+builder.Services.AddTasselliDatabaseTracing<OrdersContext>();
+```
+
+Ogni comando, `SaveChanges` e operazione di massa ottiene uno span da
+`DatabaseActivityInterceptor`. I suoi tag sono `db.system.name` (`sqlite`,
+`postgresql`, `microsoft.sql_server` oppure `other_sql`), `db.operation.name`
+(`SELECT`, `UPDATE` o `DELETE`, quando EF Core lo sa) e, in caso di errore,
+`error.type`. Uno span fallito ha stato Error e nessuna descrizione. Non
+contiene mai testo SQL, parametri o eventi di eccezione.
+
+### Per provider
+
+| Provider | Span dei comandi | Span e metriche del driver |
+| --- | --- | --- |
+| SQLite | sì | nessuno: il driver non ha telemetria |
+| PostgreSQL | sì | imposta `DatabaseProviders = Npgsql`: sorgente e meter `Npgsql` |
+| SQL Server | sì | imposta `DatabaseProviders = SqlClient`: `OpenTelemetry.Instrumentation.SqlClient` 1.21.0, dipendenza di `Tasselli.Observability` |
+| Altro | sì | indica sorgente e meter in `AdditionalDatabaseSources` e `AdditionalDatabaseMeters` |
+
+Il meter di EF Core ha `microsoft.entityframeworkcore.active_dbcontexts`,
+`queries`, `savechanges`, `compiled_query_cache_hits`,
+`compiled_query_cache_misses`, `execution_strategy_operation_failures` e
+`optimistic_concurrency_failures`, senza tag. Dopo le view di Tasselli,
+Npgsql riporta `db.client.operation.duration` (tag `db.system.name`,
+`server.address`, `server.port`) e `db.client.connection.count` (tag
+`db.client.connection.state`).
+
+### Il filtro del driver
+
+Gli span del driver possono citare SQL e valori, quindi un filtro viene
+eseguito prima degli exporter che aggiunge Tasselli. Si registra solo quando
+un'opzione del database è attiva.
+
+- Uno span del driver conserva solo questi tag: `db.system.name`,
+  `db.system`, `db.operation.name`, `db.operation`, `db.collection.name`,
+  `db.response.status_code`, `db.operation.batch.size`, `server.address`,
+  `server.port` e `error.type`. Il suo nome viene ricostruito da questi.
+- Uno span del driver fallito non viene esportato: uno con evento o tag di
+  eccezione, descrizione di stato o stato Error. Lo span del comando mostra
+  comunque l'errore. L'evento `received-first-response` di Npgsql viene
+  conservato.
+- Le metriche del driver conservano gli stessi tag più
+  `db.client.connection.state`. I nomi del pool e della data source non
+  escono dal processo.
+
+Il filtro **non protegge** in questi casi, quindi evitali:
+
+- Un exporter o un `ActivityListener` registrato prima di
+  `AddTasselliObservability`, o fuori dai provider OpenTelemetry, vede gli
+  span del driver senza filtro.
+- Un processor che aggiungi dopo quello di Tasselli e ignora `Recorded` può
+  ancora leggere gli eventi di uno span fallito.
+- Una view di metriche che aggiungi sullo stesso strumento del driver crea un
+  secondo flusso, con i tag che quella view conserva.
+
+Gli span dei comandi non dipendono da nessuno di questi casi.
+
+### Una sola pipeline
+
+Chiama `AddTasselliObservability` una volta sola e non aggiungere una seconda
+configurazione OpenTelemetry o un secondo exporter per gli stessi segnali. Una
+seconda configurazione duplica la telemetria e aggira il filtro e le liste di
+tag consentiti. Per estendere la pipeline, chiama
+`AddOpenTelemetry().WithMetrics(...)` o `.WithTracing(...)` dopo Tasselli
+sullo stesso builder: configura gli stessi provider.
+
+## Sapere cosa registra Tasselli
+
+Tasselli si sottoscrive a questi meter e a queste sorgenti di activity in ogni
+host che chiama `AddTasselliObservability`. Un nome il cui pacchetto non è
+caricato dall'host non produce nulla. Un test fa fallire la build quando un
+meter o una sorgente di Tasselli esiste ma non è sottoscritto.
+
+| Nome | Meter | Sorgente |
+| --- | --- | --- |
+| `Tasselli.Observability` | `tasselli.http.response_start.duration` (ms; tag `http.route`, `http.response.status_code`) | |
+| `Tasselli.Auditing` | `tasselli.audit.*` | sì |
+| `Tasselli.Authentication` | contatori dei flussi di accesso, sessione, access context, conferma delle azioni e cancellazione, come `tasselli.access.decisions` e `tasselli.erasure.runs` | sì |
+| `Tasselli.Detection` | `tasselli.detection.*` | |
+| `Tasselli.Notifications` | `tasselli.notifications.*` | sì |
+| `Tasselli.Realtime` | `tasselli.realtime.*` | sì |
+| `Tasselli.Mcp` | `tasselli.mcp.*` (vedi [telemetria MCP](doc:mcp#telemetry)) | sì |
+| `Experimental.ModelContextProtocol` | le metriche dell'SDK MCP | sì |
+
+Con l'aggiornamento alla 0.35.0 questi flussi di metriche si aggiungono agli
+host che già esportano. Valuta il costo del tuo backend di metriche prima del
+rilascio.
+
+I contatori non hanno unità, salvo dove indicato. Due strumenti su cui
+creare allarmi: `tasselli.audit.seal_lag` (istogramma, `s`) è il tempo che
+passa da quando una voce di audit viene registrata a quando viene sigillata, e
+`tasselli.audit.verification_failures` conta i problemi di verifica. I
+fallimenti delle notifiche sono `tasselli.notifications.realtime.failed`,
+`mail.failed`, `mail.errors`, `security.failed`, `digest.failed` e
+`digest.errors`, con il solo tipo di errore come tag.
+
+### Span dei flussi
+
+Ogni span qui sotto è sempre attivo. In caso di errore ha stato Error senza
+descrizione, più `error.type`. I cicli in background emettono uno span solo
+quando trovano lavoro.
+
+| Sorgente | Span | Tag |
+| --- | --- | --- |
+| `Tasselli.Authentication` | `tasselli.authentication.login` | `tasselli.login.step`, `.method`, `.factor`, `.outcome`, `tasselli.error.code` |
+| | `tasselli.authentication.refresh` | `tasselli.refresh.outcome` |
+| | `tasselli.authentication.step_up` | `tasselli.step_up.phase`, `.method`, `.assurance` |
+| | `tasselli.authentication.erasure` | `tasselli.erasure.kind`, `.status`, `.stores`, `.stores_failed`, `.error_code` |
+| `Tasselli.Auditing` | `tasselli.audit.seal` | `tasselli.audit.sealed`, `.batches` |
+| | `tasselli.audit.checkpoint` | `tasselli.audit.final`, `.anchors`, `.written` |
+| | `tasselli.audit.verify` | `tasselli.audit.input`, `.entries_checked`, `.checkpoints_verified`, `.issues`, `.first_issue` |
+| `Tasselli.Notifications` | `tasselli.notifications.publish` | `tasselli.notification.trusted`, `.type`, `.duplicate` |
+| | `tasselli.notifications.realtime_delivery` | `tasselli.notifications.claimed`, `.sent` |
+| | `tasselli.notifications.mail_fan_out` | `tasselli.notifications.found` |
+| `Tasselli.Realtime` | `tasselli.realtime.connect` | `tasselli.realtime.registration`, `.outcome` |
+| | `tasselli.realtime.session_check` | `tasselli.realtime.outcome` |
+| | `tasselli.realtime.session_end` | `tasselli.realtime.aborted`, `.raised` |
+
+Non sono strumentati: i servizi di link via email, reimpostazione della
+password e conferma dell'email, i digest, l'invio della posta, i passaggi di
+conservazione e gli endpoint di annullamento dell'iscrizione.
+
+### Tenere i dati personali fuori dai tag
+
+I valori dei tag appartengono a insiemi chiusi: esiti, tipi, conteggi, id di
+catalogo e tipi di errore. Mai un indirizzo email, un id di soggetto o di
+tenant, un token, un percorso, una query o testo libero. Un test controlla
+ogni span dei flussi rispetto a un'unica lista di tag consentiti. Se aggiungi
+uno span o una metrica, segui la stessa regola: un tag che non puoi
+enumerare non appartiene alla telemetria.
+
+## Inviare la telemetria a Prometheus, Tempo e Loki
+
+La [configurazione del collector](https://github.com/fabricatorsltd/tasselli-dotnet/blob/main/docs/assets/observability/otel-collector.yaml)
+riceve OTLP e instrada ogni segnale. Esegui con essa la distribuzione contrib
+dell'OpenTelemetry Collector, poi punta l'host al collector:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+```
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+  batch: {}
+exporters:
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    add_metric_suffixes: true
+    resource_to_telemetry_conversion:
+      enabled: true
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/tempo]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/loki]
+```
+
+Il file nel repository aggiunge commenti e una
+[configurazione di scraping di Prometheus](https://github.com/fabricatorsltd/tasselli-dotnet/blob/main/docs/assets/observability/prometheus.yml).
+L'impostazione TLS `insecure` vale solo per una rete locale.
+
+### I nomi in Prometheus
+
+Il dashboard e le regole di allarme dipendono dal modo in cui i nomi delle
+metriche arrivano in Prometheus. Presuppongono la traduzione dell'exporter
+Prometheus del collector con `add_metric_suffixes: true` (la strategia
+OpenTelemetry-Prometheus "con suffissi"):
+
+- i punti nei nomi e nelle etichette diventano trattini bassi;
+- l'unità viene aggiunta: `s` dà `_seconds`, `ms` dà `_milliseconds`, `By` dà
+  `_bytes`; le unità tra parentesi graffe, come `{call}`, vengono eliminate;
+- i contatori terminano con `_total`; gli istogrammi aggiungono `_bucket`,
+  `_sum` e `_count`;
+- gli attributi della risorsa diventano etichette grazie a
+  `resource_to_telemetry_conversion`, quindi filtri su `service_name`.
+
+Così `tasselli.audit.seal_lag` (`s`) diventa
+`tasselli_audit_seal_lag_seconds_bucket`, `tasselli.mcp.tool.calls` diventa
+`tasselli_mcp_tool_calls_total` e `dotnet.thread_pool.queue.length` diventa
+`dotnet_thread_pool_queue_length`. Lascia la temporalità OTLP sul valore
+cumulativo predefinito.
+
+Se cambi strategia, per esempio per conservare i punti originali, le query
+smettono di corrispondere e devi riscriverle.
+
+### Prometheus 3 senza collector
+
+Prometheus 3 può ricevere direttamente metriche OTLP, quindi un host che ha
+bisogno solo delle metriche non richiede un collector. Avvia Prometheus con
+`--web.enable-otlp-receiver`, mantieni la traduzione predefinita (escape con
+trattini bassi e suffissi, gli stessi nomi di sopra), promuovi gli attributi
+della risorsa su cui filtra il dashboard e punta solo il segnale delle
+metriche:
+
+```yaml
+otlp:
+  promote_resource_attributes: [service.name, service.version]
+```
+
+```bash
+OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://prometheus:9090/api/v1/otlp/v1/metrics
+OTEL_EXPORTER_OTLP_METRICS_PROTOCOL=http/protobuf
+```
+
+Tasselli usa una variabile di endpoint di segnale così com'è, quindi il
+percorso resta intatto. Verifica i nomi delle opzioni sulla versione di
+Prometheus che esegui.
+
+### Dashboard e allarmi
+
+- [Dashboard Grafana](https://github.com/fabricatorsltd/tasselli-dotnet/blob/main/docs/assets/observability/tasselli-dashboard.json):
+  tempo fino all'inizio della risposta e rapporto di 5xx, saturazione del
+  runtime (CPU, working set, GC, coda del thread pool, contesa sui lock,
+  eccezioni), ritardo di sigillatura dell'audit e fallimenti di verifica,
+  fallimenti delle notifiche, chiamate, rifiuti e durata MCP. Importalo e
+  scegli l'origine dati Prometheus.
+- [Regole di allarme](https://github.com/fabricatorsltd/tasselli-dotnet/blob/main/docs/assets/observability/tasselli-alerts.yaml):
+  caricale con `rule_files`. Le soglie sono punti di partenza.
+
+I pannelli di latenza ed errori richiedono
+`UseTasselliRequestDiagnosticsWithPolicy`, perché Tasselli non aggiunge le
+metriche server di ASP.NET Core. I pannelli di saturazione richiedono
+`IncludeRuntimeMetrics`. Questi file sono stati scritti sui nomi delle metriche
+presenti nel codice e non sono stati eseguiti su un Prometheus e un Grafana
+reali: controlla ogni pannello dopo l'importazione.
 
 ## Verificare la distribuzione
 
