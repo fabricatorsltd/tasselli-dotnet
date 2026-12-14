@@ -1221,9 +1221,17 @@ the release.
   the bounds, and the start check of `MaximumTotalBytes` against
   `MaximumMimeBytes` runs only when it was called. `AdditionalMediaTypes` for a
   type that is already allowed adds extensions and keeps its format check.
-- **Writer refusal.** With an `ITenantDatabaseRouter` registered, an item with
-  attachments written in a context the router does not know throws
-  `InvalidOperationException`; an item without attachments is unaffected.
+- **No mixed-version protection.** Following the 0.x compatibility policy, the
+  implementation ships none of the mixed-version machinery described above: no
+  private states 8 to 10, no state helper and no source-scan test, so rows with
+  attachments use `Pending`, `Leased` and `Submitting` and `RequeueUnknownAsync`
+  always returns a row to `Pending`. The writer emits v2 for every item; v1
+  payloads queued before the upgrade are still read and sent, and an erasure
+  rewrite keeps the version it read. No deployment order is documented and no
+  0.36.0 state rewrite is needed.
+- **Writer refusal.** With an `ITenantDatabaseRouter` registered, any item
+  written in a context the router does not know throws
+  `InvalidOperationException`, because every payload records its database.
 - **Direct sends by system transports.** `IMailTransport` has no database
   parameter, so the SMTP, Gmail and app-only Graph adapters resolve references
   with a null database index. Only `IConnectedMailTransport.SubmitAsync` and the

@@ -67,9 +67,7 @@ stessa forma per ogni soggetto. Un database che fallisce viene riportato `Failed
 con `Erasure.ParticipantFailed` e il successivo viene eseguito comunque; riesegui
 con lo stesso `ErasureId`. L'avvio fallisce quando sono presenti entrambe le
 registrazioni, perché il router elenca anche il database degli account. Richiede
-`AddTasselliMailOutbox` e il ruolo di accesso `Application`. Durante un
-[aggiornamento dalla 0.34.0](doc:background-work#upgrade-to-0350) esegui la
-cancellazione solo sui nodi 0.35.0.
+`AddTasselliMailOutbox` e il ruolo di accesso `Application`.
 
 ## Prima di chiamarlo
 

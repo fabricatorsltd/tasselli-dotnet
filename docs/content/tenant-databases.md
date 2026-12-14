@@ -149,10 +149,10 @@ The router answers more for mail than for the other features:
   of each item to your `IMailConnectionAuthority`, your token source and your
   `IMailAttachmentSource`, and none of them may look in another database. See
   [database index](doc:connected-mail#database-index).
-- `IndexOfAsync` must answer for the context a writer holds: the writer refuses an
-  item with attachments, with `InvalidOperationException`, when it answers null,
+- `IndexOfAsync` must answer for the context a writer holds: the mail outbox
+  writer refuses any item, with `InvalidOperationException`, when it answers null,
   since the item records the database it was written to.
-- The index recorded in an attachment payload must equal the database the
+- The index recorded in an outbox payload must equal the database the
   dispatcher reads the row in, so an index is never reused for another tenant.
 
 ## Work hints

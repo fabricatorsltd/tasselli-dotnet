@@ -148,23 +148,15 @@
   `MailTransportAttachments.ResolveAsync` and the disposable `MailAttachmentResolution` are
   the step every adapter runs, and `MailMessageComposer.Create(mail, policy)` refuses a
   reference. (RFC 0004)
-- Outbox payload version 2 and private queue states: a mail with attachments is stored in a
-  second envelope layout that records the database it was written to, and its rows take
-  the state values 8, 9 and 10 for queued, claimed and sending. `MailOutboxState` does not
-  change and `MailOutboxEntry.State` and `MailOutboxFilter.State` report and match them as
-  `Pending`, `Leased` and `Submitting`. A 0.34.0 node acts only on 0, 1 and 2, so it never
-  claims, sweeps or resends such a row: the mail waits until a 0.35.0 dispatcher runs and is
-  not lost. A dispatcher refuses a payload whose database differs from the database it read
-  the row in (`PayloadUnreadable`). Mail without attachments keeps the previous layout and
-  states. Upgrade the dispatcher nodes first and run the subject erasure,
-  `RequeueUnknownAsync` and the admin requeue only on 0.35.0 nodes during the window: a
-  0.34.0 erasure skips these rows and still reports success, a 0.34.0 requeue sets state 0 on
-  a version 2 row and a 0.34.0 dispatcher then fails it with `PayloadUnreadable`, a 0.34.0
-  writer does not supersede them, and a 0.34.0 `QueryAsync` shows the raw values 8, 9 and 10
-  and cannot cancel them. A later release rewrites the private values to 0, 1 and 2.
-  The erasure keeps the attachments of other recipients' queued mail when it removes the
-  subject from their copy lists, and deleting or redacting a row removes its by-value bytes.
-  (RFC 0004)
+- Outbox payload version 2: every new outbox item is stored in a second envelope layout
+  that records the database it was written to and holds the attachments. A dispatcher
+  refuses a payload whose database differs from the database it read the row in
+  (`PayloadUnreadable`). Items queued before the upgrade in the first layout are still read
+  and sent. With an `ITenantDatabaseRouter` registered, the writer refuses any item written
+  in a context the router does not know (`InvalidOperationException`), with or without
+  attachments. The erasure keeps the attachments of other recipients' queued mail when it
+  removes the subject from their copy lists, and deleting or redacting a row removes its
+  by-value bytes. (RFC 0004)
 - Large mail over Microsoft Graph: `GraphMailOptions.LargeMessages` (off by default) sends a
   mail whose base64 MIME exceeds `MaximumRequestBytes` as a draft in the sending mailbox,
   adds its large files in `UploadChunkBytes` ranges (a multiple of 327,680, 3,932,160 by
@@ -194,9 +186,7 @@
   transport is shared), runs the maintenance of each database on its own schedule, skips a
   database that does not map the outbox or whose pass fails, and registers
   `ITenantMailOutbox.For(TenantDatabase)` for enqueuing outside a tenant request. The start
-  fails when `AddTasselliMailOutboxDispatcher` is registered as well. In a rolling deploy from
-  the single-database dispatcher, two loops pass the account database until the old nodes
-  stop; claims stay conditional, so nothing is sent twice. `MailOutboxEntry.DatabaseIndex`,
+  fails when `AddTasselliMailOutboxDispatcher` is registered as well. `MailOutboxEntry.DatabaseIndex`,
   `MailFailureContext.DatabaseIndex` and `MailDispatchContext.DatabaseIndex` give a
   renderer, locale resolver, classifier and observer the database of the item. (RFC 0004)
 - Tenant mail erasure: `AddTasselliTenantMailErasure()` runs the mail stage of the subject

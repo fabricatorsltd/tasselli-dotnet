@@ -156,9 +156,9 @@ Per la posta il router risponde di più che per le altre funzionalità:
   tuo `IMailAttachmentSource`, e nessuno di loro può cercare in un altro database.
   Vedi [indice del database](doc:connected-mail#database-index).
 - `IndexOfAsync` deve rispondere per il contesto che un writer possiede: il writer
-  rifiuta un elemento con allegati, con `InvalidOperationException`, quando risponde
-  null, perché l'elemento registra il database in cui è stato scritto.
-- L'indice registrato in un payload con allegati deve coincidere con il database in
+  dell'outbox della posta rifiuta qualsiasi elemento, con `InvalidOperationException`,
+  quando risponde null, perché l'elemento registra il database in cui è stato scritto.
+- L'indice registrato in un payload dell'outbox deve coincidere con il database in
   cui il dispatcher legge la riga, quindi un indice non viene mai riutilizzato per
   un altro tenant.
 

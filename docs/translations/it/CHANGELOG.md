@@ -161,24 +161,15 @@
   `MailTransportAttachments.ResolveAsync` e la `MailAttachmentResolution` eliminabile sono il
   passo che ogni adattatore esegue, e `MailMessageComposer.Create(mail, policy)` rifiuta un
   riferimento. (RFC 0004)
-- Versione 2 del payload dell'outbox e stati di coda privati: una mail con allegati viene
-  salvata in un secondo formato di busta che registra il database in cui è stata scritta, e le
-  sue righe assumono i valori di stato 8, 9 e 10 per in coda, in lavorazione e in invio.
-  `MailOutboxState` non cambia, e `MailOutboxEntry.State` e `MailOutboxFilter.State` li
-  riportano e li confrontano come `Pending`, `Leased` e `Submitting`. Un nodo 0.34.0 agisce
-  solo su 0, 1 e 2, quindi non prende mai in carico, non ripulisce e non rinvia una riga del
-  genere: la mail attende un dispatcher 0.35.0 e non va persa. Un dispatcher rifiuta un
-  payload il cui database differisce da quello in cui ha letto la riga (`PayloadUnreadable`).
-  La posta senza allegati mantiene formato e stati precedenti. Aggiorna prima i nodi con il
-  dispatcher ed esegui la cancellazione del soggetto, `RequeueUnknownAsync` e la rimessa in
-  coda amministrativa solo sui nodi 0.35.0 durante la finestra: una cancellazione 0.34.0
-  salta queste righe e riporta comunque un successo, una rimessa in coda 0.34.0 imposta lo
-  stato 0 su una riga della versione 2 e un dispatcher 0.34.0 la fa poi fallire con
-  `PayloadUnreadable`, un writer 0.34.0 non le sostituisce e un `QueryAsync` 0.34.0 mostra i valori grezzi 8, 9 e 10
-  e non può annullarle. Una release successiva riscrive i valori privati in 0, 1 e 2. La
-  cancellazione conserva gli allegati della posta in coda di altri destinatari quando rimuove
-  il soggetto dalle loro liste di copia, ed eliminare o oscurare una riga ne rimuove i byte
-  per valore. (RFC 0004)
+- Versione 2 del payload dell'outbox: ogni nuovo elemento dell'outbox viene salvato in un
+  secondo formato di busta che registra il database in cui è stato scritto e contiene gli
+  allegati. Un dispatcher rifiuta un payload il cui database differisce da quello in cui ha
+  letto la riga (`PayloadUnreadable`). Gli elementi messi in coda prima dell'aggiornamento
+  nel primo formato vengono ancora letti e inviati. Con un `ITenantDatabaseRouter`
+  registrato, il writer rifiuta qualsiasi elemento scritto in un contesto che il router non
+  conosce (`InvalidOperationException`), con o senza allegati. La cancellazione conserva gli
+  allegati della posta in coda di altri destinatari quando rimuove il soggetto dalle loro
+  liste di copia, ed eliminare o oscurare una riga ne rimuove i byte per valore. (RFC 0004)
 - Mail grandi con Microsoft Graph: `GraphMailOptions.LargeMessages` (disattivato per
   impostazione predefinita) invia come bozza nella casella mittente una mail il cui MIME in
   base64 supera `MaximumRequestBytes`, aggiunge i suoi file grandi a intervalli di
@@ -211,10 +202,7 @@
   manutenzione di ogni database con la propria pianificazione, salta un database che non
   mappa l'outbox o la cui passata fallisce, e registra `ITenantMailOutbox.For(TenantDatabase)`
   per accodare fuori da una richiesta di tenant. L'avvio fallisce quando è registrato anche
-  `AddTasselliMailOutboxDispatcher`. In un deploy progressivo dal dispatcher a database
-  singolo, due cicli eseguono passate sul database degli account finché i vecchi nodi non si
-  fermano; i claim restano condizionali, quindi nulla viene inviato due volte.
-  `MailOutboxEntry.DatabaseIndex`, `MailFailureContext.DatabaseIndex` e
+  `AddTasselliMailOutboxDispatcher`. `MailOutboxEntry.DatabaseIndex`, `MailFailureContext.DatabaseIndex` e
   `MailDispatchContext.DatabaseIndex` danno a renderer, risolutore di locale, classificatore e
   observer il database dell'elemento. (RFC 0004)
 - Cancellazione della posta per tenant: `AddTasselliTenantMailErasure()` esegue la fase di

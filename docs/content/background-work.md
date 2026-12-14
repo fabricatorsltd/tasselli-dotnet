@@ -547,14 +547,10 @@ IMailOutbox outbox = tenantOutbox.For(database);
 await outbox.EnqueueAndSaveAsync(item, ct);
 ```
 
-An item with attachments records the index of the database it was written to,
-and the dispatcher refuses a payload whose recorded index differs from the
-database it read the row in (`PayloadUnreadable`). A payload copied between
-databases is never sent, and no reference is resolved in the wrong one. Moving
-from the single-database dispatcher to the tenant dispatcher in a rolling deploy
-runs two loops on the account database while old and new nodes coexist; the start
-check sees one process only. Claims stay conditional, so nothing is sent twice,
-but that database is passed twice as often until the old nodes stop.
+Every new item records the index of the database it was written to, and the
+dispatcher refuses a payload whose recorded index differs from the database it
+read the row in (`PayloadUnreadable`). A payload copied between databases is never
+sent, and no reference is resolved in the wrong one.
 
 ### Mail meter
 
@@ -588,33 +584,8 @@ tenant dispatcher uses the existing outbox mapping in each tenant context. Apply
 tenant dispatcher opens. The 0.35.0 release changes some signatures and one
 default; the changelog of 0.35.0 lists the migration for each.
 
-A mail with attachments is written in a second payload layout and queued under
-three stored state values, 8, 9 and 10, that `MailOutboxState` does not name: they
-stand for `Pending`, `Leased` and `Submitting`. `MailOutboxEntry.State` and
-`MailOutboxFilter.State` report and match them as `Pending`, `Leased` and
-`Submitting`, so your code never sees them. A 0.34.0 node acts only on 0, 1 and 2,
-so it never claims, sweeps or resends such a row: mail with attachments is not lost
-on a mixed cluster, it waits until a 0.35.0 dispatcher runs. Mail without
-attachments keeps the old layout and states, so mail queued before and during the
-upgrade is unaffected.
-
-For a deploy that mixes versions:
-
-1. **Upgrade the dispatcher nodes first.** Mail with attachments waits for a 0.35.0
-   dispatcher, so the order is dispatchers, then writers.
-2. **Run subject erasure only on 0.35.0 nodes.** The 0.34.0 erasure selects queued
-   rows by public state, skips the rows in states 8 to 10 and still reports
-   success. Rerun it after the upgrade if it ran in the window.
-3. **Expect 0.34.0 nodes to show raw values.** A 0.34.0 `QueryAsync` shows 8, 9 or
-   10 for these rows and its `CancelAsync` returns false for them; a 0.34.0 writer
-   does not supersede a row in state 8 that has the same supersede key.
-4. **Requeue only on 0.35.0 nodes.** Run `RequeueUnknownAsync` and the admin
-   requeue only on 0.35.0 nodes in the window. A 0.34.0 requeue sets state 0 on a
-   row in the second layout, and a 0.34.0 dispatcher then claims it and fails it
-   with `PayloadUnreadable`.
-
-A later release rewrites the private values back to 0, 1 and 2 in maintenance and
-drops them.
+Every new item is written in a second payload layout that records its database;
+mail queued in the old layout before the upgrade is still read and sent.
 
 The default `Lease` rises from 5 to 10 minutes, and `MailOutboxOptions.IsValid`
 now requires `Lease >= 2 * SubmitTimeout + 10 * SourceTimeout + MaxClockSkew`, which

@@ -65,8 +65,7 @@ the same shape for every subject. A database that fails is reported `Failed` wit
 `Erasure.ParticipantFailed` and the next one still runs; run again with the same
 `ErasureId`. Start fails when both registrations are present, because the router
 lists the account database too. It needs `AddTasselliMailOutbox` and the
-`Application` access role. During an [upgrade from 0.34.0](doc:background-work#upgrade-to-0350)
-run the erasure only on 0.35.0 nodes.
+`Application` access role.
 
 ## Before you call it
 
