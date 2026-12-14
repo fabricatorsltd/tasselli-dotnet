@@ -77,7 +77,7 @@ public static class McpHttpRegistration
                 string? errorType = null;
                 async Task LimitedRequest(HttpContext limited)
                 {
-                    const long maximum = 262144;
+                    const int maximum = 262144;
                     if (limited.Request.ContentLength > maximum)
                     {
                         limited.Response.StatusCode =
@@ -92,12 +92,18 @@ public static class McpHttpRegistration
                         feature.MaxRequestBodySize = maximum;
                     }
                     outcome = Allowed;
-                    if (!trustCallerTraceContext)
-                    {
-                        await McpCallerTraceContext.RemoveAsync(
+                    if (
+                        !trustCallerTraceContext
+                        && !await McpCallerTraceContext.RemoveAsync(
                             limited,
                             maximum
-                        );
+                        )
+                    )
+                    {
+                        limited.Response.StatusCode =
+                            StatusCodes.Status413PayloadTooLarge;
+                        outcome = BodyTooLarge;
+                        return;
                     }
                     await handler(limited);
                 }

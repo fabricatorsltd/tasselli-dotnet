@@ -693,8 +693,12 @@ public sealed class McpTelemetryTests
         Assert.Empty(probe.Measurements);
     }
 
-    [Fact]
-    public async Task AnOversizedBodyIsARefusedTransportRequest()
+    // The test server has no request body size feature, so a chunked body
+    // is stopped by the buffer that reads params._meta.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnOversizedBodyIsARefusedTransportRequest(bool chunked)
     {
         using var probe = new Probe();
         await using TransportHost host = await TransportHost.StartAsync(
@@ -703,7 +707,11 @@ public sealed class McpTelemetryTests
 
         using HttpResponseMessage response = await host.PostAsync(
             "session",
-            new string('a', 300000)
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\","
+                + "\"params\":{\"_meta\":{\"x\":\""
+                + new string('a', 300000)
+                + "\"}}}",
+            chunked: chunked
         );
 
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
@@ -1090,16 +1098,19 @@ public sealed class McpTelemetryTests
         public async Task<HttpResponseMessage> PostAsync(
             string? principal,
             string body,
-            string path = "/mcp"
+            string path = "/mcp",
+            bool chunked = false
         )
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, path)
             {
-                Content = new StringContent(
-                    body,
-                    Encoding.UTF8,
-                    "application/json"
-                ),
+                Content = chunked
+                    ? new ChunkedContent(body)
+                    : new StringContent(
+                        body,
+                        Encoding.UTF8,
+                        "application/json"
+                    ),
             };
             request.Headers.Accept.ParseAdd("application/json");
             request.Headers.Accept.ParseAdd("text/event-stream");
@@ -1115,6 +1126,29 @@ public sealed class McpTelemetryTests
             _client.Dispose();
             await _host.StopAsync();
             _host.Dispose();
+        }
+    }
+
+    // No length, so the body arrives without a Content-Length.
+    private sealed class ChunkedContent : HttpContent
+    {
+        private readonly byte[] body;
+
+        public ChunkedContent(string body)
+        {
+            this.body = Encoding.UTF8.GetBytes(body);
+            Headers.ContentType = new("application/json");
+        }
+
+        protected override Task SerializeToStreamAsync(
+            Stream stream,
+            TransportContext? context
+        ) => stream.WriteAsync(body).AsTask();
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
         }
     }
 

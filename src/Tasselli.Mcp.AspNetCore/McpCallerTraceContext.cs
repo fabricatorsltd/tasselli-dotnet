@@ -21,6 +21,8 @@ internal static class McpCallerTraceContext
                 typeof(JsonRpcMessage)
             );
 
+    private const string BufferLimitExceeded = "Buffer limit exceeded.";
+
     private static readonly string[] Fields =
     [
         "traceparent",
@@ -30,16 +32,19 @@ internal static class McpCallerTraceContext
         "Request-Id",
     ];
 
-    public static async Task RemoveAsync(HttpContext context, long maximum)
+    // False when the body outgrew maximum while it was buffered.
+    public static async Task<bool> RemoveAsync(HttpContext context, int maximum)
     {
         HttpRequest request = context.Request;
         if (
             !HttpMethods.IsPost(request.Method) || !request.HasJsonContentType()
         )
         {
-            return;
+            return true;
         }
-        request.EnableBuffering(bufferThreshold: 30720, bufferLimit: maximum);
+        // In memory up to the limit: the limit is checked first, so nothing
+        // spills to a file.
+        request.EnableBuffering(bufferThreshold: maximum, bufferLimit: maximum);
         JsonRpcMessage? message;
         try
         {
@@ -52,6 +57,15 @@ internal static class McpCallerTraceContext
         {
             // The SDK reads the same bytes and answers the error itself.
             message = null;
+        }
+        catch (IOException ex)
+            when (!context.RequestAborted.IsCancellationRequested
+                && ex.Message == BufferLimitExceeded
+            )
+        {
+            // FileBufferingReadStream, on a server that does not enforce
+            // the request body size itself.
+            return false;
         }
         JsonNode? parameters = message switch
         {
@@ -77,7 +91,7 @@ internal static class McpCallerTraceContext
         if (!removed)
         {
             request.Body.Position = 0;
-            return;
+            return true;
         }
         byte[] body = JsonSerializer.SerializeToUtf8Bytes(
             message!,
@@ -88,5 +102,6 @@ internal static class McpCallerTraceContext
         request.Body = stream;
         request.ContentLength = body.Length;
         request.ContentType = "application/json";
+        return true;
     }
 }
