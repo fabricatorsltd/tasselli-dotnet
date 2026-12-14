@@ -23,8 +23,10 @@
 - `DatabaseActivityInterceptor`, `AddTasselliDatabaseTracing<TContext>()` and
   `UseTasselliDatabaseTracing()` in `Tasselli.Observability.EntityFrameworkCore`
   record one `Tasselli.Database` span per command, with no SQL text and no
-  parameters, even when either method is called twice. Driver spans nest under
-  it with any number of interceptors (RFC 0005).
+  parameters, even when either method is called twice, the host adds its own
+  instance or another interceptor replaces the command. Driver spans nest under
+  it with any number of interceptors. A span whose command never reached
+  execution ends with `error.type` `abandoned` (RFC 0005).
 - Driver spans and metrics of Npgsql and SqlClient are filtered to an allowlist
   of tags before export; failed driver spans are not exported (RFC 0005).
 - New package dependency `OpenTelemetry.Instrumentation.SqlClient` 1.21.0 in

@@ -39,7 +39,7 @@ public static class DatabaseTracingRegistration
     )
     {
         ArgumentNullException.ThrowIfNull(builder);
-        // A second interceptor would record a second span per command.
+        // Instances share their spans, so one is enough.
         bool present =
             builder
                 .Options.FindExtension<CoreOptionsExtension>()

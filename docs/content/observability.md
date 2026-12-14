@@ -338,8 +338,17 @@ The span starts once EF Core has built the command, so driver spans nest under
 it even when the context has other interceptors. For a non-query or scalar
 command it also covers opening the connection, and a failed open ends it with
 `error.type`. Calling `AddTasselliDatabaseTracing` or
-`UseTasselliDatabaseTracing` more than once for a context still records one
-span per command.
+`UseTasselliDatabaseTracing` more than once for a context, adding your own
+`DatabaseActivityInterceptor` instance, or an interceptor that replaces the
+command in `CommandInitialized` still records one span per command.
+
+When something throws after the span starts and before EF Core executes the
+command, such as a later interceptor's `CommandInitialized`, no EF Core event
+reports it. The span then ends with `error.type` `abandoned` and Error status
+when the next command starts on that connection, or when the connection closes
+or is disposed, so its duration runs until then. On a synchronous call it also
+stays `Activity.Current` on that thread until that moment. A connection that
+is never used, closed or disposed again keeps the span open.
 
 ### Per provider
 

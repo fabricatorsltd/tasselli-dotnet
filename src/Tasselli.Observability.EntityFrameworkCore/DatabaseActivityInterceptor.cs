@@ -16,14 +16,23 @@ public sealed class DatabaseActivityInterceptor
     : DbCommandInterceptor,
         IDbConnectionInterceptor
 {
+    // The error.type of a span whose command never reached its execute call.
+    private const string Abandoned = "abandoned";
+
     private static readonly ActivitySource Source = new(
         ObservabilityRegistration.DatabaseSourceName
     );
 
-    private readonly ConditionalWeakTable<object, Activity> commands = [];
+    // Shared by every instance, so a second interceptor in the same context
+    // finds the span of the first instead of starting another.
+    private static readonly ConditionalWeakTable<object, Activity> Commands =
+    [];
 
-    // Commands whose span started before their connection opened.
-    private readonly ConditionalWeakTable<DbConnection, object> opening = [];
+    // The command whose span started in CommandInitialized and has not run.
+    private static readonly ConditionalWeakTable<
+        DbConnection,
+        Pending
+    > Opening = [];
 
     // The span starts here, not in the Executing events: EF Core raises this
     // one synchronously inside ExecuteReaderAsync and the others, so the
@@ -36,14 +45,34 @@ public sealed class DatabaseActivityInterceptor
     {
         if (
             eventData.ExecuteMethod
-            is DbCommandMethod.ExecuteReader
+            is not (
+                DbCommandMethod.ExecuteReader
                 or DbCommandMethod.ExecuteNonQuery
                 or DbCommandMethod.ExecuteScalar
+            )
         )
         {
-            Start(result, eventData.Context, eventData.CommandSource);
-            opening.AddOrUpdate(eventData.Connection, result);
+            return result;
         }
+        DbConnection connection = eventData.Connection;
+        if (Opening.TryGetValue(connection, out Pending? pending))
+        {
+            if (pending.Id == eventData.CommandId)
+            {
+                Adopt(connection, pending, result);
+                return result;
+            }
+            // An exception between this event and the execute call of the
+            // previous command, such as a later interceptor throwing, left
+            // its span open.
+            Opening.Remove(connection);
+            End(pending.Command, Abandoned);
+        }
+        Start(result, eventData.Context, eventData.CommandSource);
+        Opening.AddOrUpdate(
+            connection,
+            new Pending(result, eventData.CommandId)
+        );
         return result;
     }
 
@@ -244,6 +273,49 @@ public sealed class DatabaseActivityInterceptor
         return Task.CompletedTask;
     }
 
+    // A command that never reached its execute call, such as one whose
+    // connection failed to open outside EF Core's open handler, ends when its
+    // connection closes or is disposed.
+    InterceptionResult IDbConnectionInterceptor.ConnectionClosing(
+        DbConnection connection,
+        ConnectionEventData eventData,
+        InterceptionResult result
+    )
+    {
+        EndOpening(connection, Abandoned);
+        return result;
+    }
+
+    ValueTask<InterceptionResult> IDbConnectionInterceptor.ConnectionClosingAsync(
+        DbConnection connection,
+        ConnectionEventData eventData,
+        InterceptionResult result
+    )
+    {
+        EndOpening(connection, Abandoned);
+        return ValueTask.FromResult(result);
+    }
+
+    InterceptionResult IDbConnectionInterceptor.ConnectionDisposing(
+        DbConnection connection,
+        ConnectionEventData eventData,
+        InterceptionResult result
+    )
+    {
+        EndOpening(connection, Abandoned);
+        return result;
+    }
+
+    ValueTask<InterceptionResult> IDbConnectionInterceptor.ConnectionDisposingAsync(
+        DbConnection connection,
+        ConnectionEventData eventData,
+        InterceptionResult result
+    )
+    {
+        EndOpening(connection, Abandoned);
+        return ValueTask.FromResult(result);
+    }
+
     internal static string SystemName(string? provider) =>
         provider switch
         {
@@ -269,28 +341,60 @@ public sealed class DatabaseActivityInterceptor
             ? nameof(OperationCanceledException)
             : exception.GetType().Name;
 
-    // Normally a no-op: the span started in CommandInitialized.
-    private void Executing(DbCommand command, CommandEventData eventData)
+    // Normally a no-op: the span started in CommandInitialized. A later
+    // interceptor may have replaced the command there; its span moves over.
+    private static void Executing(DbCommand command, CommandEventData eventData)
     {
-        opening.Remove(eventData.Connection);
-        if (!commands.TryGetValue(command, out _))
+        DbConnection connection = eventData.Connection;
+        if (Opening.TryGetValue(connection, out Pending? pending))
+        {
+            if (pending.Id == eventData.CommandId)
+            {
+                Adopt(connection, pending, command);
+            }
+            else
+            {
+                End(pending.Command, Abandoned);
+            }
+            Opening.Remove(connection);
+        }
+        if (!Commands.TryGetValue(command, out _))
         {
             Start(command, eventData.Context, eventData.CommandSource);
         }
     }
 
+    private static void Adopt(
+        DbConnection connection,
+        Pending pending,
+        DbCommand command
+    )
+    {
+        if (ReferenceEquals(pending.Command, command))
+        {
+            return;
+        }
+        if (Commands.TryGetValue(pending.Command, out Activity? activity))
+        {
+            Commands.Remove(pending.Command);
+            End(command, null);
+            Commands.Add(command, activity);
+        }
+        Opening.AddOrUpdate(connection, pending with { Command = command });
+    }
+
     // A non-query or scalar command opens its connection after
     // CommandInitialized; when that open fails no command event follows.
-    private void EndOpening(DbConnection connection, string errorType)
+    private static void EndOpening(DbConnection connection, string errorType)
     {
-        if (opening.TryGetValue(connection, out object? command))
+        if (Opening.TryGetValue(connection, out Pending? pending))
         {
-            opening.Remove(connection);
-            End(command, errorType);
+            Opening.Remove(connection);
+            End(pending.Command, errorType);
         }
     }
 
-    private void Start(
+    private static void Start(
         DbCommand command,
         DbContext? context,
         CommandSource commandSource
@@ -319,25 +423,30 @@ public sealed class DatabaseActivityInterceptor
                 activity.SetTag("db.operation.name", operation);
             }
         }
-        commands.Add(command, activity);
+        Commands.Add(command, activity);
     }
 
-    private void End(object command, string? errorType)
+    private static void End(object command, string? errorType)
     {
-        if (!commands.TryGetValue(command, out Activity? activity))
+        if (!Commands.TryGetValue(command, out Activity? activity))
         {
             return;
         }
-        commands.Remove(command);
+        Commands.Remove(command);
         if (errorType is not null)
         {
             activity.SetTag("error.type", errorType);
             activity.SetStatus(ActivityStatusCode.Error);
         }
+        // Stop makes the span's previous activity current, which is wrong
+        // when the span ends in another async flow.
+        Activity? current = Activity.Current;
         activity.Stop();
-        if (Activity.Current == activity)
+        if (current != activity)
         {
-            Activity.Current = activity.Parent;
+            Activity.Current = current;
         }
     }
+
+    private sealed record Pending(DbCommand Command, Guid Id);
 }

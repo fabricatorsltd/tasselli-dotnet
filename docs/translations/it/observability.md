@@ -369,7 +369,18 @@ driver vi si annidano anche quando il contesto ha altri interceptor. Per un
 comando non-query o scalare copre anche l'apertura della connessione, e
 un'apertura fallita lo chiude con `error.type`. Chiamare
 `AddTasselliDatabaseTracing` o `UseTasselliDatabaseTracing` più volte per lo
-stesso contesto registra comunque uno span per comando.
+stesso contesto, aggiungere una propria istanza di
+`DatabaseActivityInterceptor` o un interceptor che sostituisce il comando in
+`CommandInitialized` registra comunque uno span per comando.
+
+Quando qualcosa lancia un'eccezione dopo l'inizio dello span e prima che EF
+Core esegua il comando, per esempio il `CommandInitialized` di un interceptor
+successivo, nessun evento di EF Core lo segnala. Lo span si chiude allora con
+`error.type` `abandoned` e stato Error quando parte il comando successivo su
+quella connessione, oppure quando la connessione viene chiusa o eliminata,
+quindi la sua durata arriva fino a quel momento. In una chiamata sincrona resta
+anche `Activity.Current` su quel thread fino ad allora. Una connessione che non
+viene più usata, chiusa o eliminata lascia lo span aperto.
 
 ### Per provider
 

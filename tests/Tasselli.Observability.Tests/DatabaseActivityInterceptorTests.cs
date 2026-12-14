@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
+using System.Data;
+using System.Data.Common;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -139,6 +142,113 @@ public sealed class DatabaseActivityInterceptorTests
         });
     }
 
+    // A later interceptor that replaces the command in CommandInitialized
+    // must not get the command a second span.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SqliteAReplacedCommandKeepsOneSpan(
+        bool anotherInterceptor
+    )
+    {
+        await using var database = ProbeDatabase.Sqlite();
+        var seen = new ConcurrentQueue<ActivitySpanId>();
+        database.OnDriverCall(() =>
+            seen.Enqueue(
+                Activity.Current?.Source.Name == Source
+                    ? Activity.Current.SpanId
+                    : default
+            )
+        );
+        IInterceptor[] extra = anotherInterceptor
+            ? [new WrapCommand(), new RequestTimingDbInterceptor()]
+            : [new WrapCommand()];
+        await using ProbeContext db = await database.SeedAsync(extra);
+        using var log = new SpanLog(Source);
+        Activity? before = Activity.Current;
+        await db.Database.ExecuteSqlRawAsync("SELECT tasselli_probe()");
+        db.Database.ExecuteSqlRaw("SELECT tasselli_probe()");
+        _ = await db
+            .Database.SqlQueryRaw<int>("SELECT tasselli_probe() AS \"Value\"")
+            .ToListAsync();
+        _ = db
+            .Database.SqlQueryRaw<int>("SELECT tasselli_probe() AS \"Value\"")
+            .ToList();
+        Assert.Same(before, Activity.Current);
+        Assert.Equal(4, log.Started.Count);
+        Assert.Equal(4, log.Stopped.Count);
+        Assert.Equal(log.Stopped.Select(x => x.SpanId), seen);
+    }
+
+    // A later interceptor that throws in CommandInitialized leaves the span
+    // open; the next command on the connection ends it.
+    [Fact]
+    public async Task ALaterInterceptorThatThrowsDoesNotLeaveASpanOpen()
+    {
+        await using var database = ProbeDatabase.Sqlite();
+        var thrower = new ThrowOnInitialized();
+        await using ProbeContext db = await database.SeedAsync(thrower);
+        using var log = new SpanLog(Source);
+        Activity? before = Activity.Current;
+        thrower.Armed = true;
+        Assert.Throws<InvalidOperationException>(() =>
+            db.Database.ExecuteSqlRaw("SELECT 1")
+        );
+        db.Database.ExecuteSqlRaw("SELECT 1");
+        Assert.Same(before, Activity.Current);
+        thrower.Armed = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            db.Database.ExecuteSqlRawAsync("SELECT 1")
+        );
+        _ = await db.Items.ToListAsync();
+        Assert.Same(before, Activity.Current);
+        Assert.Equal(4, log.Started.Count);
+        Assert.Equal(4, log.Stopped.Count);
+        Activity[] spans = [.. log.Stopped];
+        string?[] errors = ["abandoned", null, "abandoned", null];
+        Assert.Equal(
+            errors,
+            spans.Select(x => (string?)x.GetTagItem("error.type"))
+        );
+        ActivityStatusCode[] statuses =
+        [
+            ActivityStatusCode.Error,
+            ActivityStatusCode.Unset,
+            ActivityStatusCode.Error,
+            ActivityStatusCode.Unset,
+        ];
+        Assert.Equal(statuses, spans.Select(x => x.Status));
+        Assert.DoesNotContain(spans, x =>
+            spans.Any(parent => parent.SpanId == x.ParentSpanId)
+        );
+    }
+
+    // With no next command, disposing the context ends the span.
+    [Fact]
+    public async Task DisposingTheContextEndsAnAbandonedSpan()
+    {
+        var thrower = new ThrowOnInitialized();
+        DbContextOptionsBuilder<ProbeContext> options =
+            new DbContextOptionsBuilder<ProbeContext>().UseSqlite(
+                "Data Source=:memory:"
+            );
+        options.UseTasselliDatabaseTracing().AddInterceptors(thrower);
+        using var log = new SpanLog(Source);
+        Activity? before = Activity.Current;
+        await using (var db = new ProbeContext(options.Options))
+        {
+            thrower.Armed = true;
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                db.Database.ExecuteSqlRawAsync("SELECT 1")
+            );
+            Assert.Empty(log.Stopped);
+        }
+        Activity span = Assert.Single(log.Stopped);
+        Assert.Single(log.Started);
+        Assert.Equal("abandoned", span.GetTagItem("error.type"));
+        Assert.Same(before, Activity.Current);
+    }
+
     [Fact]
     public async Task RegisteringTwiceKeepsOneSpanPerCommand()
     {
@@ -166,8 +276,17 @@ public sealed class DatabaseActivityInterceptorTests
                 .AddInterceptors(new DatabaseActivityInterceptor());
         ownOptions.UseTasselliDatabaseTracing();
         await using var own = new ProbeContext(ownOptions.Options);
+        DbContextOptionsBuilder<ProbeContext> afterOptions =
+            new DbContextOptionsBuilder<ProbeContext>().UseSqlite(connection);
+        afterOptions
+            .UseTasselliDatabaseTracing()
+            .AddInterceptors(
+                new WrapCommand(),
+                new DatabaseActivityInterceptor()
+            );
+        await using var after = new ProbeContext(afterOptions.Options);
         await registered.Database.EnsureCreatedAsync();
-        foreach (ProbeContext db in new[] { registered, twice, own })
+        foreach (ProbeContext db in new[] { registered, twice, own, after })
         {
             using var log = new SpanLog(Source);
             _ = await db.Items.ToListAsync();
@@ -331,4 +450,122 @@ public sealed class DatabaseActivityInterceptorTests
 
     private static IEnumerable<string> Strings(Activity span) =>
         SpanSnapshot.Of(span).Strings();
+
+    private sealed class ThrowOnInitialized : DbCommandInterceptor
+    {
+        public bool Armed { get; set; }
+
+        public override DbCommand CommandInitialized(
+            CommandEndEventData eventData,
+            DbCommand result
+        )
+        {
+            if (Armed)
+            {
+                Armed = false;
+                throw new InvalidOperationException("Later interceptor.");
+            }
+            return result;
+        }
+    }
+
+    private sealed class WrapCommand : DbCommandInterceptor
+    {
+        public override DbCommand CommandInitialized(
+            CommandEndEventData eventData,
+            DbCommand result
+        ) => new WrappedCommand(result);
+    }
+
+    // Passes every call to the command EF Core built.
+    private sealed class WrappedCommand(DbCommand inner) : DbCommand
+    {
+        [AllowNull]
+        public override string CommandText
+        {
+            get => inner.CommandText;
+            [SuppressMessage(
+                "Security",
+                "CA2100",
+                Justification = "It passes on the text EF Core set."
+            )]
+            set => inner.CommandText = value;
+        }
+
+        public override int CommandTimeout
+        {
+            get => inner.CommandTimeout;
+            set => inner.CommandTimeout = value;
+        }
+
+        public override CommandType CommandType
+        {
+            get => inner.CommandType;
+            set => inner.CommandType = value;
+        }
+
+        public override bool DesignTimeVisible
+        {
+            get => inner.DesignTimeVisible;
+            set => inner.DesignTimeVisible = value;
+        }
+
+        public override UpdateRowSource UpdatedRowSource
+        {
+            get => inner.UpdatedRowSource;
+            set => inner.UpdatedRowSource = value;
+        }
+
+        protected override DbConnection? DbConnection
+        {
+            get => inner.Connection;
+            set => inner.Connection = value;
+        }
+
+        protected override DbParameterCollection DbParameterCollection =>
+            inner.Parameters;
+
+        protected override DbTransaction? DbTransaction
+        {
+            get => inner.Transaction;
+            set => inner.Transaction = value;
+        }
+
+        public override void Cancel() => inner.Cancel();
+
+        public override int ExecuteNonQuery() => inner.ExecuteNonQuery();
+
+        public override Task<int> ExecuteNonQueryAsync(
+            CancellationToken cancellationToken
+        ) => inner.ExecuteNonQueryAsync(cancellationToken);
+
+        public override object? ExecuteScalar() => inner.ExecuteScalar();
+
+        public override Task<object?> ExecuteScalarAsync(
+            CancellationToken cancellationToken
+        ) => inner.ExecuteScalarAsync(cancellationToken);
+
+        public override void Prepare() => inner.Prepare();
+
+        protected override DbParameter CreateDbParameter() =>
+            inner.CreateParameter();
+
+        protected override DbDataReader ExecuteDbDataReader(
+            CommandBehavior behavior
+        ) => inner.ExecuteReader(behavior);
+
+        protected override Task<DbDataReader> ExecuteDbDataReaderAsync(
+            CommandBehavior behavior,
+            CancellationToken cancellationToken
+        ) => inner.ExecuteReaderAsync(behavior, cancellationToken);
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                inner.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
 }

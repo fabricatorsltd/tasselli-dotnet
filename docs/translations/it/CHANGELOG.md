@@ -25,8 +25,11 @@
 - `DatabaseActivityInterceptor`, `AddTasselliDatabaseTracing<TContext>()` e
   `UseTasselliDatabaseTracing()` in `Tasselli.Observability.EntityFrameworkCore`
   registrano uno span `Tasselli.Database` per comando, senza testo SQL e senza
-  parametri, anche se uno dei due metodi viene chiamato due volte. Gli span del
-  driver vi si annidano con qualsiasi numero di interceptor (RFC 0005).
+  parametri, anche se uno dei due metodi viene chiamato due volte, l'host
+  aggiunge una propria istanza o un altro interceptor sostituisce il comando.
+  Gli span del driver vi si annidano con qualsiasi numero di interceptor. Uno
+  span il cui comando non arriva all'esecuzione si chiude con `error.type`
+  `abandoned` (RFC 0005).
 - Gli span e le metriche dei driver Npgsql e SqlClient vengono filtrati su una
   lista di tag consentiti prima dell'esportazione; gli span falliti del driver
   non vengono esportati (RFC 0005).
