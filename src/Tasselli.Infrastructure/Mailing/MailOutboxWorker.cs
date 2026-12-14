@@ -210,20 +210,19 @@ internal sealed class MailOutboxWorker(
         long until,
         CancellationToken cancellationToken
     ) =>
-        set.Where(row => row.Id == id)
-            .Where(
-                OutboxStates
-                    .IsPending.And(row => row.DueUtcTicks <= now)
-                    .Or(
-                        OutboxStates.IsLeased.And(row =>
-                            row.LeaseExpiresUtcTicks <= now
-                        )
-                    )
+        set.Where(row =>
+                row.Id == id
+                && (
+                    row.State == MailOutboxState.Pending
+                        && row.DueUtcTicks <= now
+                    || row.State == MailOutboxState.Leased
+                        && row.LeaseExpiresUtcTicks <= now
+                )
             )
             .ExecuteUpdateAsync(
                 update =>
                     update
-                        .SetProperty(row => row.State, OutboxStates.ToLeased)
+                        .SetProperty(row => row.State, MailOutboxState.Leased)
                         .SetProperty(row => row.LeaseToken, token)
                         .SetProperty(row => row.LeaseExpiresUtcTicks, until)
                         .SetProperty(
@@ -252,8 +251,11 @@ internal sealed class MailOutboxWorker(
         long now,
         CancellationToken cancellationToken
     ) =>
-        set.Where(item => item.Id == id && item.LeaseToken == token)
-            .Where(OutboxStates.IsLeased)
+        set.Where(item =>
+                item.Id == id
+                && item.LeaseToken == token
+                && item.State == MailOutboxState.Leased
+            )
             .Where(Superseded(set))
             .ExecuteUpdateAsync(
                 update =>
@@ -336,7 +338,7 @@ internal sealed class MailOutboxWorker(
             row.Locale,
             row.Sender,
             row.MessageId,
-            OutboxStates.Public(row.State),
+            row.State,
             row.Attempts,
             row.CorrelationKey,
             row.Context,
@@ -358,16 +360,19 @@ internal sealed class MailOutboxWorker(
         await using DbContext context = await open(cancellationToken);
         DbSet<MailOutboxRecord> set = context.Set<MailOutboxRecord>();
         var pending = await set.AsNoTracking()
-            .Where(OutboxStates.IsPending)
-            .Where(row => row.DueUtcTicks <= now)
+            .Where(row =>
+                row.State == MailOutboxState.Pending && row.DueUtcTicks <= now
+            )
             .OrderBy(row => row.DueUtcTicks)
             .ThenBy(row => row.Id)
             .Take(take)
             .Select(row => new { row.Id, row.Sender })
             .ToArrayAsync(cancellationToken);
         var expired = await set.AsNoTracking()
-            .Where(OutboxStates.IsLeased)
-            .Where(row => row.LeaseExpiresUtcTicks <= now)
+            .Where(row =>
+                row.State == MailOutboxState.Leased
+                && row.LeaseExpiresUtcTicks <= now
+            )
             .OrderBy(row => row.LeaseExpiresUtcTicks)
             .ThenBy(row => row.Id)
             .Take(take)
@@ -411,8 +416,10 @@ internal sealed class MailOutboxWorker(
         return won == 0
             ? []
             : await set.AsNoTracking()
-                .Where(row => row.LeaseToken == token)
-                .Where(OutboxStates.IsLeased)
+                .Where(row =>
+                    row.LeaseToken == token
+                    && row.State == MailOutboxState.Leased
+                )
                 .ToArrayAsync(cancellationToken);
     }
 
@@ -430,8 +437,10 @@ internal sealed class MailOutboxWorker(
             rows = await context
                 .Set<MailOutboxRecord>()
                 .AsNoTracking()
-                .Where(OutboxStates.IsSubmitting)
-                .Where(row => row.LeaseExpiresUtcTicks <= now)
+                .Where(row =>
+                    row.State == MailOutboxState.Submitting
+                    && row.LeaseExpiresUtcTicks <= now
+                )
                 .OrderBy(row => row.LeaseExpiresUtcTicks)
                 .Take(settings.BatchSize)
                 .Select(row => new MailOutboxRecord
@@ -467,7 +476,7 @@ internal sealed class MailOutboxWorker(
             );
             await MarkAsync(
                 row,
-                OutboxStates.Submitting,
+                MailOutboxState.Submitting,
                 outcome with
                 {
                     Log = Log(
@@ -518,7 +527,7 @@ internal sealed class MailOutboxWorker(
             Outcome exhausted = Terminal(row, "AttemptsExhausted", null);
             await MarkAsync(
                 row,
-                OutboxStates.Leased,
+                MailOutboxState.Leased,
                 exhausted with
                 {
                     Log = Log(row, exhausted.LogStatus, exhausted.Error),
@@ -807,8 +816,11 @@ internal sealed class MailOutboxWorker(
         await using DbContext context = await open(CancellationToken.None);
         return await context
                 .Set<MailOutboxRecord>()
-                .Where(item => item.Id == row.Id && item.LeaseToken == token)
-                .Where(OutboxStates.IsLeased)
+                .Where(item =>
+                    item.Id == row.Id
+                    && item.LeaseToken == token
+                    && item.State == MailOutboxState.Leased
+                )
                 .ExecuteUpdateAsync(update =>
                     update
                         .SetProperty(item => item.RenderedPayload, stored)
@@ -840,14 +852,14 @@ internal sealed class MailOutboxWorker(
                     item.Id == row.Id
                     && item.LeaseToken == token
                     && item.LeaseExpiresUtcTicks > now
+                    && item.State == MailOutboxState.Leased
                 )
-                .Where(OutboxStates.IsLeased)
                 .Where(NotSuperseded(set))
                 .ExecuteUpdateAsync(update =>
                     update
                         .SetProperty(
                             item => item.State,
-                            OutboxStates.ToSubmitting
+                            MailOutboxState.Submitting
                         )
                         .SetProperty(
                             item => item.SubmissionStartedUtcTicks,
@@ -873,8 +885,8 @@ internal sealed class MailOutboxWorker(
     private Task ReleaseAsync(MailOutboxRecord row, long due) =>
         MarkAsync(
             row,
-            OutboxStates.Leased,
-            new Outcome(OutboxStates.Pending, "Released")
+            MailOutboxState.Leased,
+            new Outcome(MailOutboxState.Pending, "Released")
             {
                 Due = due,
                 ReleaseAttempt = true,
@@ -939,7 +951,7 @@ internal sealed class MailOutboxWorker(
         Outcome outcome = decision switch
         {
             MailRetryDecision.Retry when row.Attempts < settings.MaxAttempts =>
-                new Outcome(OutboxStates.Pending, reason)
+                new Outcome(MailOutboxState.Pending, reason)
                 {
                     Due =
                         Now()
@@ -968,7 +980,7 @@ internal sealed class MailOutboxWorker(
         };
         await MarkAsync(
             row,
-            started ? OutboxStates.Submitting : OutboxStates.Leased,
+            started ? MailOutboxState.Submitting : MailOutboxState.Leased,
             outcome with
             {
                 Log = outcome.Logged
@@ -1003,7 +1015,7 @@ internal sealed class MailOutboxWorker(
         TimeSpan? retryAfter = null
     ) =>
         settings.ResendUnknownOutcome && row.Attempts < settings.MaxAttempts
-            ? new Outcome(OutboxStates.Pending, reason)
+            ? new Outcome(MailOutboxState.Pending, reason)
             {
                 Due = now + Backoff(row.Attempts, retryAfter, settings),
                 KeepToken = true,
@@ -1142,15 +1154,14 @@ internal sealed class MailOutboxWorker(
                         matched = await context
                             .Set<MailOutboxRecord>()
                             .Where(item =>
-                                item.Id == row.Id && item.LeaseToken == token
-                            )
-                            .Where(
-                                OutboxStates
-                                    .IsSubmitting.Or(OutboxStates.IsPending)
-                                    .Or(item =>
-                                        item.State
+                                item.Id == row.Id
+                                && item.LeaseToken == token
+                                && (
+                                    item.State == MailOutboxState.Submitting
+                                    || item.State
                                         == MailOutboxState.UnknownOutcome
-                                    )
+                                    || item.State == MailOutboxState.Pending
+                                )
                             )
                             .ExecuteUpdateAsync(
                                 update =>
@@ -1270,9 +1281,10 @@ internal sealed class MailOutboxWorker(
             {
                 DbSet<MailOutboxRecord> set = context.Set<MailOutboxRecord>();
                 IQueryable<MailOutboxRecord> mine = set.Where(item =>
-                        item.Id == row.Id && item.LeaseToken == token
-                    )
-                    .Where(OutboxStates.Is(expected));
+                    item.Id == row.Id
+                    && item.LeaseToken == token
+                    && item.State == expected
+                );
                 if (expired is { } limit)
                 {
                     mine = mine.Where(item =>
@@ -1387,20 +1399,13 @@ internal sealed class MailOutboxWorker(
         bool notifyLater
     )
     {
-        if (outcome.Target == OutboxStates.Pending)
-        {
-            update.SetProperty(item => item.State, OutboxStates.ToPending);
-        }
-        else
-        {
-            update.SetProperty(item => item.State, outcome.Target);
-        }
+        update.SetProperty(item => item.State, outcome.Target);
         update.SetProperty(item => item.LastError, outcome.Error);
         update.SetProperty(item => item.NotifyPending, notifyLater);
         update.SetProperty(item => item.NotifyAttempts, notifyLater ? 1 : 0);
         if (
             outcome.Failure is not null
-            || outcome.Target != OutboxStates.Pending
+            || outcome.Target != MailOutboxState.Pending
         )
         {
             update.SetProperty(item => item.LastFailure, outcome.Failure);

@@ -142,13 +142,10 @@ internal sealed class EfMailOutboxWriter(
         }
         long ticks = now.UtcTicks;
         var id = Guid.CreateVersion7(now);
-        bool withAttachments = !item.Attachments.IsEmpty;
         byte[] envelope = MailOutboxEnvelope.Model(
             id,
             item,
-            withAttachments
-                ? await DatabaseAsync(context, cancellationToken)
-                : null
+            await DatabaseAsync(context, cancellationToken)
         );
         if (envelope.Length > settings.MaximumPayloadBytes)
         {
@@ -168,9 +165,9 @@ internal sealed class EfMailOutboxWriter(
         {
             await context
                 .Set<MailOutboxRecord>()
-                .Where(OutboxStates.IsPending)
                 .Where(row =>
-                    row.SupersedeKey == supersede
+                    row.State == MailOutboxState.Pending
+                    && row.SupersedeKey == supersede
                     && (
                         row.CreatedUtcTicks < ticks
                         || row.CreatedUtcTicks == ticks && row.Id < id
@@ -202,7 +199,7 @@ internal sealed class EfMailOutboxWriter(
             Sender = item.Sender,
             FromAddress = item.From,
             MessageId = id.ToString("N") + "@" + settings.MessageIdDomain,
-            State = OutboxStates.NewState(withAttachments),
+            State = MailOutboxState.Pending,
             DueUtcTicks = Math.Max(item.NotBefore?.UtcTicks ?? ticks, ticks),
             SupersedeKey = item.SupersedeKey,
             DeduplicationKey = item.DeduplicationKey,

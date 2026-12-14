@@ -111,7 +111,13 @@ internal sealed partial class MailErasureCore(
     internal const string Name = "tasselli.mail";
     private const int CopyPage = 200;
 
-    private static readonly MailOutboxState[] Queued = OutboxStates.Queued;
+    private static readonly MailOutboxState[] Queued =
+    [
+        MailOutboxState.Pending,
+        MailOutboxState.UnknownOutcome,
+        MailOutboxState.Leased,
+        MailOutboxState.Submitting,
+    ];
 
     public async Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
         SubjectErasureScope scope,
@@ -437,7 +443,7 @@ internal sealed partial class MailErasureCore(
         CancellationToken cancellationToken
     )
     {
-        if (InFlight(row.State))
+        if (row.State is MailOutboxState.Leased or MailOutboxState.Submitting)
         {
             counts.Pending++;
             return;
@@ -448,8 +454,10 @@ internal sealed partial class MailErasureCore(
         }
         Guid id = row.Id;
         MailOutboxState state = row.State;
-        bool queued = OutboxStates.Public(state) == OutboxStates.Pending;
-        MailOutboxState next = queued ? MailOutboxState.Cancelled : state;
+        MailOutboxState next =
+            state == MailOutboxState.Pending
+                ? MailOutboxState.Cancelled
+                : state;
         long now = clock.GetUtcNow().UtcTicks;
         int changed = await context
             .Set<MailOutboxRecord>()
@@ -460,7 +468,10 @@ internal sealed partial class MailErasureCore(
                         .SetProperty(value => value.State, next)
                         .SetProperty(
                             value => value.CompletedUtcTicks,
-                            value => queued ? now : value.CompletedUtcTicks
+                            value =>
+                                state == MailOutboxState.Pending
+                                    ? now
+                                    : value.CompletedUtcTicks
                         )
                         .SetProperty(value => value.Payload, (byte[]?)null)
                         .SetProperty(
@@ -488,7 +499,7 @@ internal sealed partial class MailErasureCore(
         CancellationToken cancellationToken
     )
     {
-        if (InFlight(row.State))
+        if (row.State is MailOutboxState.Leased or MailOutboxState.Submitting)
         {
             counts.Pending++;
             return;
@@ -504,13 +515,15 @@ internal sealed partial class MailErasureCore(
         long now = clock.GetUtcNow().UtcTicks;
         int changed;
         bool deleted = false;
-        switch (OutboxStates.Public(row.State))
+        switch (row.State)
         {
-            case OutboxStates.Pending when row.UnknownAttempts == 0:
+            case MailOutboxState.Pending when row.UnknownAttempts == 0:
                 // Unsent: removed while still Pending, so a lease taken
                 // since the read wins and the row is retried.
-                changed = await item.Where(OutboxStates.IsPending)
-                    .Where(value => value.UnknownAttempts == 0)
+                changed = await item.Where(value =>
+                        value.State == MailOutboxState.Pending
+                        && value.UnknownAttempts == 0
+                    )
                     .ExecuteDeleteAsync(cancellationToken);
                 deleted = true;
                 break;
@@ -522,11 +535,13 @@ internal sealed partial class MailErasureCore(
                     .ExecuteDeleteAsync(cancellationToken);
                 deleted = true;
                 break;
-            case OutboxStates.Pending:
+            case MailOutboxState.Pending:
                 // Possibly sent: cancelled like CancelAsync, which sets its
                 // first retention deadline, and redacted, never deleted.
-                changed = await item.Where(OutboxStates.IsPending)
-                    .Where(value => value.UnknownAttempts > 0)
+                changed = await item.Where(value =>
+                        value.State == MailOutboxState.Pending
+                        && value.UnknownAttempts > 0
+                    )
                     .ExecuteUpdateAsync(
                         update =>
                             update
@@ -901,7 +916,7 @@ internal sealed partial class MailErasureCore(
         {
             return;
         }
-        if (InFlight(row.State))
+        if (row.State is MailOutboxState.Leased or MailOutboxState.Submitting)
         {
             // The dispatcher already holds the decrypted model; a retry
             // after the lease handles the row if it comes back.
@@ -1105,12 +1120,6 @@ internal sealed partial class MailErasureCore(
             ),
         };
     }
-
-    // Leased or Submitting under either stored value.
-    private static bool InFlight(MailOutboxState state) =>
-        OutboxStates.Public(state)
-            is OutboxStates.Leased
-                or OutboxStates.Submitting;
 
     private readonly record struct OwnRow(
         Guid Id,

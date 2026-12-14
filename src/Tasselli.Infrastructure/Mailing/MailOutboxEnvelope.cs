@@ -9,10 +9,11 @@ using Tasselli.Application.Security.Secrets;
 namespace Tasselli.Infrastructure.Mailing;
 
 // Version 1 envelope: [1][int32 header length][UTF-8 JSON header][image bytes].
-// Version 2, written only for a model with attachments, adds the database
-// index and the attachments to the header and the by-value bytes after the
-// images. The header binds the item id, so a payload copied to another row
-// fails.
+// Version 2, written for every new model, adds the database index and the
+// attachments to the header and the by-value bytes after the images. A
+// version 1 model queued before 0.35.0 is still read, and an erasure rewrite
+// keeps its version. The header binds the item id, so a payload copied to
+// another row fails.
 internal static class MailOutboxEnvelope
 {
     private const byte Version = 1;
@@ -43,13 +44,9 @@ internal static class MailOutboxEnvelope
             item.ListUnsubscribe,
             item.Images,
             item.Attachments,
-            database
+            database,
+            true
         );
-
-    // True for a decrypted model payload written as version 2, so a row that
-    // is requeued keeps a state a 0.34.0 node does not act on.
-    public static bool HasAttachmentVersion(byte[] plaintext) =>
-        plaintext.Length > 0 && plaintext[0] == AttachmentVersion;
 
     // The same envelope with other copy lists: the erasure removes a
     // subject from another recipient's queued mail.
@@ -72,7 +69,8 @@ internal static class MailOutboxEnvelope
             content.ListUnsubscribe,
             content.Images,
             content.Attachments,
-            content.Database
+            content.Database,
+            content.Versioned
         );
 
     public static ModelContent ReadModel(
@@ -138,7 +136,8 @@ internal static class MailOutboxEnvelope
             },
             rendering.Images,
             [],
-            null
+            null,
+            false
         );
 
     public static MailOutboxRendering ReadRendered(Guid id, byte[] plaintext) =>
@@ -172,7 +171,8 @@ internal static class MailOutboxEnvelope
         MailListUnsubscribe? listUnsubscribe,
         ImmutableArray<MailInlineImage> images,
         ImmutableArray<MailAttachment> attachments,
-        short? database
+        short? database,
+        bool versioned
     ) =>
         Write(
             id,
@@ -202,7 +202,8 @@ internal static class MailOutboxEnvelope
             },
             images,
             attachments,
-            database
+            database,
+            versioned
         );
 
     private static byte[] Write(
@@ -210,12 +211,12 @@ internal static class MailOutboxEnvelope
         Action<Utf8JsonWriter> body,
         ImmutableArray<MailInlineImage> images,
         ImmutableArray<MailAttachment> attachments,
-        short? database
+        short? database,
+        bool versioned
     )
     {
         images = images.IsDefault ? [] : images;
         attachments = attachments.IsDefault ? [] : attachments;
-        bool versioned = !attachments.IsEmpty;
         var header = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(header))
         {

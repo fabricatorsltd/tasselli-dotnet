@@ -65,12 +65,6 @@ public sealed record MailOutboxItem(
     public override string ToString() => "[mail outbox item]";
 }
 
-/// <summary>
-/// The stored value of each state is fixed. A row with attachments is queued,
-/// claimed and sending under other stored values that this enum does not
-/// name; entries and filters report and match them as Pending, Leased and
-/// Submitting.
-/// </summary>
 public enum MailOutboxState
 {
     Pending = 0,

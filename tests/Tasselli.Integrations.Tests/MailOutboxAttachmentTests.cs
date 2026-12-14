@@ -45,22 +45,6 @@ public sealed class MailOutboxAttachmentTests
         MissingAsync(true);
 
     [Fact]
-    public Task SqliteTheOldNodeStatementsNeverTouchTheThreePrivateStates() =>
-        MixedAsync(false);
-
-    [PostgresFact, Trait("Category", "Postgres")]
-    public Task PostgresTheOldNodeStatementsNeverTouchTheThreePrivateStates() =>
-        MixedAsync(true);
-
-    [Fact]
-    public Task SqliteRequeueKeepsTheStateOfTheEnvelopeVersion() =>
-        RequeueAsync(false);
-
-    [PostgresFact, Trait("Category", "Postgres")]
-    public Task PostgresRequeueKeepsTheStateOfTheEnvelopeVersion() =>
-        RequeueAsync(true);
-
-    [Fact]
     public Task SqliteTheErasureKeepsTheAttachmentsOfOtherRecipientsMail() =>
         ErasureAsync(false);
 
@@ -207,7 +191,7 @@ public sealed class MailOutboxAttachmentTests
     }
 
     [Fact]
-    public async Task TheWriterRefusesAnAttachmentWhenTheRouterKnowsNoIndex()
+    public async Task TheWriterRefusesAnItemWhenTheRouterKnowsNoIndex()
     {
         await using var fixture = new MailOutboxFixture();
         await fixture.InitializeAsync();
@@ -227,10 +211,9 @@ public sealed class MailOutboxAttachmentTests
                 }
             )
         );
-        MailEnqueueResult plain = await outbox.EnqueueAndSaveAsync(
-            MailOutboxFixture.Item()
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            outbox.EnqueueAndSaveAsync(MailOutboxFixture.Item())
         );
-        Assert.False(plain.Duplicate);
     }
 
     [Fact]
@@ -350,7 +333,7 @@ public sealed class MailOutboxAttachmentTests
         Assert.Equal(1, await dispatching);
         Assert.Empty(transport.Sent);
         MailOutboxRecord released = await RowAsync(fixture, queued.ItemId);
-        Assert.Equal(OutboxStates.PendingWithAttachments, released.State);
+        Assert.Equal(MailOutboxState.Pending, released.State);
         Assert.Equal(0, released.Attempts);
         Assert.Null(released.LeaseToken);
         Assert.True(
@@ -548,7 +531,7 @@ public sealed class MailOutboxAttachmentTests
     }
 
     [Fact]
-    public void TheEnvelopeRoundTripsMixedFormsAndStaysVersionOneWithoutFiles()
+    public void TheEnvelopeRoundTripsMixedFormsAndStillReadsVersionOne()
     {
         var id = Guid.NewGuid();
         MailAttachment reference = Reference("rows.csv", "r1", Bytes(30));
@@ -585,10 +568,12 @@ public sealed class MailOutboxAttachmentTests
             MailOutboxFixture.Item(),
             null
         );
-        Assert.Equal(1, plain[0]);
+        Assert.Equal(2, plain[0]);
+        byte[] first = VersionOne(id, item.Recipient, plain);
+        Assert.Equal(1, first[0]);
         MailOutboxEnvelope.ModelContent old = MailOutboxEnvelope.ReadModel(
             id,
-            plain,
+            first,
             item.Recipient,
             null,
             null
@@ -613,7 +598,10 @@ public sealed class MailOutboxAttachmentTests
             new RecordingTransport()
         );
         IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
-        await outbox.EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        MailEnqueueResult plain = await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item()
+        );
+        await RewriteAsVersionOneAsync(fixture, provider, plain.ItemId);
         await outbox.EnqueueAndSaveAsync(
             MailOutboxFixture.Item("bob@example.test") with
             {
@@ -623,6 +611,32 @@ public sealed class MailOutboxAttachmentTests
         MailKeyRingProbe probe = await outbox.ProbeKeyRingAsync(10);
         Assert.Equal(2, probe.Sampled);
         Assert.Equal(0, probe.Failed);
+    }
+
+    [Fact]
+    public async Task AVersionOneRowQueuedBeforeTheUpgradeIsStillSent()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            extra: services =>
+                services.AddSingleton<ITenantDatabaseRouter>(
+                    new FakeRouter(0, 0)
+                )
+        );
+        MailEnqueueResult queued = await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        await RewriteAsVersionOneAsync(fixture, provider, queued.ItemId);
+        Assert.Equal(1, await Dispatcher(provider).DispatchOnceAsync());
+        Assert.Single(transport.Sent);
+        Assert.Equal(
+            MailOutboxState.Accepted,
+            (await RowAsync(fixture, queued.ItemId)).State
+        );
     }
 
     [Fact]
@@ -736,70 +750,6 @@ public sealed class MailOutboxAttachmentTests
         }
     }
 
-    [Fact]
-    public void NoStoreSourceNamesAStatePublicValueOutsideTheStateHelper()
-    {
-        string directory = AppContext.BaseDirectory;
-        while (!File.Exists(Path.Combine(directory, "Tasselli.slnx")))
-        {
-            directory = Path.GetDirectoryName(directory)!;
-        }
-        string[] files = Directory.GetFiles(
-            Path.Combine(
-                directory,
-                "src",
-                "Tasselli.Infrastructure",
-                "Mailing"
-            ),
-            "*.cs"
-        );
-        Assert.NotEmpty(files);
-        string[] offenders =
-        [
-            .. files
-                .Where(file => Path.GetFileName(file) != "OutboxStates.cs")
-                .Where(file =>
-                    System.Text.RegularExpressions.Regex.IsMatch(
-                        File.ReadAllText(file),
-                        @"MailOutboxState\s*\.\s*(Pending|Leased|Submitting)\b"
-                            + @"|\bState\s*[!=]=\s*OutboxStates\s*\.\s*"
-                            + @"(Pending|Leased|Submitting)\b",
-                        System.Text.RegularExpressions.RegexOptions.None,
-                        TimeSpan.FromSeconds(5)
-                    )
-                )
-                .Select(Path.GetFileName)!,
-        ];
-        Assert.Empty(offenders);
-    }
-
-    [Fact]
-    public void ThePrivateStatesMapBackToTheirPublicOnes()
-    {
-        Assert.Equal((MailOutboxState)8, OutboxStates.PendingWithAttachments);
-        Assert.Equal((MailOutboxState)9, OutboxStates.LeasedWithAttachments);
-        Assert.Equal(
-            (MailOutboxState)10,
-            OutboxStates.SubmittingWithAttachments
-        );
-        Assert.Equal(
-            MailOutboxState.Pending,
-            OutboxStates.Public((MailOutboxState)8)
-        );
-        Assert.Equal(
-            MailOutboxState.Leased,
-            OutboxStates.Public((MailOutboxState)9)
-        );
-        Assert.Equal(
-            MailOutboxState.Submitting,
-            OutboxStates.Public((MailOutboxState)10)
-        );
-        Assert.Equal(
-            MailOutboxState.Accepted,
-            OutboxStates.Public(MailOutboxState.Accepted)
-        );
-    }
-
     private static async Task SendsAsync(bool postgres)
     {
         await using var fixture = new MailOutboxFixture(postgres);
@@ -823,7 +773,7 @@ public sealed class MailOutboxAttachmentTests
             }
         );
         MailOutboxRecord row = await RowAsync(fixture, queued.ItemId);
-        Assert.Equal(OutboxStates.PendingWithAttachments, row.State);
+        Assert.Equal(MailOutboxState.Pending, row.State);
         var page = (OffsetPaginationRequest)
             PaginationParser.Parse(new(Page: 1, PageSize: 5)).Value;
         MailOutboxEntry entry = Assert.Single(
@@ -932,7 +882,7 @@ public sealed class MailOutboxAttachmentTests
             );
         Assert.Equal(1, await Dispatcher(provider).DispatchOnceAsync());
         MailOutboxRecord first = await RowAsync(fixture, queued.ItemId);
-        Assert.Equal(OutboxStates.PendingWithAttachments, first.State);
+        Assert.Equal(MailOutboxState.Pending, first.State);
         Assert.Equal("AttachmentMissing", first.LastError);
         Assert.Equal(1, first.Attempts);
         fixture.Clock.Advance(TimeSpan.FromHours(2));
@@ -958,200 +908,6 @@ public sealed class MailOutboxAttachmentTests
         MailOutboxRecord immediate = await RowAsync(fixture, none.ItemId);
         Assert.Equal(MailOutboxState.Failed, immediate.State);
         Assert.Equal(1, immediate.Attempts);
-    }
-
-    // The statements below are the 0.34.0 claim and sweep over the public
-    // states, as the previous dispatcher runs them.
-    private static async Task MixedAsync(bool postgres)
-    {
-        await using var fixture = new MailOutboxFixture(postgres);
-        await fixture.InitializeAsync();
-        await fixture.SeedTemplatesAsync();
-        var transport = new RecordingTransport();
-        await using ServiceProvider provider = fixture.Services(
-            transport,
-            options => options.ResendUnknownOutcome = true
-        );
-        IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
-        long past = fixture.Clock.GetUtcNow().UtcTicks - 1;
-        long now = fixture.Clock.GetUtcNow().UtcTicks;
-        var ids = new List<Guid>();
-        foreach (
-            MailOutboxState state in new[]
-            {
-                (MailOutboxState)8,
-                (MailOutboxState)9,
-                (MailOutboxState)10,
-            }
-        )
-        {
-            Guid id = (
-                await outbox.EnqueueAndSaveAsync(
-                    MailOutboxFixture.Item(
-                        "u" + (int)state + "@example.test"
-                    ) with
-                    {
-                        Attachments = [Csv("a.csv", 20)],
-                    }
-                )
-            ).ItemId;
-            ids.Add(id);
-            (int claimed, int swept) = await OldNodeAsync(
-                fixture,
-                id,
-                state,
-                past,
-                now
-            );
-            Assert.Equal(0, claimed);
-            Assert.Equal(0, swept);
-            Assert.Equal(state, (await RowAsync(fixture, id)).State);
-        }
-        // QueryAsync names them Pending, Leased and Submitting.
-        var page = (OffsetPaginationRequest)
-            PaginationParser.Parse(new(Page: 1, PageSize: 10)).Value;
-        MailOutboxEntry[] entries =
-        [
-            .. (await outbox.QueryAsync(new(), page)).Items,
-        ];
-        Assert.Equal(
-            [
-                MailOutboxState.Pending,
-                MailOutboxState.Leased,
-                MailOutboxState.Submitting,
-            ],
-            [
-                .. ids.Select(id =>
-                        entries.Single(entry => entry.Id == id).State
-                    )
-                    .Order(),
-            ]
-        );
-        // A 0.35.0 dispatcher claims the expired claim, resends the expired
-        // submission and sends the queued one, each keeping its private state.
-        Assert.Equal(2, await Dispatcher(provider).DispatchOnceAsync());
-        Assert.Equal(
-            OutboxStates.PendingWithAttachments,
-            (await RowAsync(fixture, ids[2])).State
-        );
-        fixture.Clock.Advance(TimeSpan.FromHours(2));
-        Assert.Equal(1, await Dispatcher(provider).DispatchOnceAsync());
-        Assert.Equal(3, transport.Sent.Count);
-        foreach (Guid id in ids)
-        {
-            Assert.Equal(
-                MailOutboxState.Accepted,
-                (await RowAsync(fixture, id)).State
-            );
-        }
-    }
-
-    private static async Task<(int Claimed, int Swept)> OldNodeAsync(
-        MailOutboxFixture fixture,
-        Guid id,
-        MailOutboxState raw,
-        long past,
-        long now
-    )
-    {
-        await using MailOutboxContext context = fixture.CreateDbContext();
-        await context
-            .Set<MailOutboxRecord>()
-            .Where(row => row.Id == id)
-            .ExecuteUpdateAsync(update =>
-                update
-                    .SetProperty(row => row.State, raw)
-                    .SetProperty(row => row.Attempts, 1)
-                    .SetProperty(row => row.LeaseToken, Guid.NewGuid())
-                    .SetProperty(row => row.LeaseExpiresUtcTicks, past)
-                    .SetProperty(row => row.DueUtcTicks, past)
-            );
-        int claimed = await context
-            .Set<MailOutboxRecord>()
-            .Where(row =>
-                row.Id == id
-                && (
-                    row.State == MailOutboxState.Pending
-                        && row.DueUtcTicks <= now
-                    || row.State == MailOutboxState.Leased
-                        && row.LeaseExpiresUtcTicks <= now
-                )
-            )
-            .ExecuteUpdateAsync(update =>
-                update.SetProperty(row => row.State, MailOutboxState.Leased)
-            );
-        int swept = await context
-            .Set<MailOutboxRecord>()
-            .Where(row =>
-                row.Id == id
-                && row.State == MailOutboxState.Submitting
-                && row.LeaseExpiresUtcTicks <= now
-            )
-            .ExecuteUpdateAsync(update =>
-                update.SetProperty(
-                    row => row.State,
-                    MailOutboxState.UnknownOutcome
-                )
-            );
-        return (claimed, swept);
-    }
-
-    private static async Task RequeueAsync(bool postgres)
-    {
-        await using var fixture = new MailOutboxFixture(postgres);
-        await fixture.InitializeAsync();
-        await fixture.SeedTemplatesAsync();
-        await using ServiceProvider provider = fixture.Services(
-            new RecordingTransport()
-        );
-        IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
-        Guid withFiles = (
-            await outbox.EnqueueAndSaveAsync(
-                MailOutboxFixture.Item() with
-                {
-                    Attachments = [Csv("a.csv", 10)],
-                }
-            )
-        ).ItemId;
-        Guid plain = (
-            await outbox.EnqueueAndSaveAsync(
-                MailOutboxFixture.Item("bob@example.test")
-            )
-        ).ItemId;
-        await using (MailOutboxContext context = fixture.CreateDbContext())
-        {
-            await context
-                .Set<MailOutboxRecord>()
-                .ExecuteUpdateAsync(update =>
-                    update
-                        .SetProperty(
-                            row => row.State,
-                            MailOutboxState.UnknownOutcome
-                        )
-                        .SetProperty(row => row.CompletedUtcTicks, 1L)
-                );
-        }
-        Assert.Equal(
-            MailRequeueResult.Requeued,
-            await outbox.RequeueUnknownAsync(withFiles)
-        );
-        Assert.Equal(
-            MailRequeueResult.Requeued,
-            await outbox.RequeueUnknownAsync(plain)
-        );
-        Assert.Equal(
-            OutboxStates.PendingWithAttachments,
-            (await RowAsync(fixture, withFiles)).State
-        );
-        Assert.Equal(
-            MailOutboxState.Pending,
-            (await RowAsync(fixture, plain)).State
-        );
-        Assert.True(await outbox.CancelAsync(withFiles));
-        Assert.Equal(
-            MailOutboxState.Cancelled,
-            (await RowAsync(fixture, withFiles)).State
-        );
     }
 
     private static async Task ErasureAsync(bool postgres)
@@ -1186,7 +942,7 @@ public sealed class MailOutboxAttachmentTests
         ).ItemId;
         await mail.EraseAsync(mail.Scope(AddressA));
         MailOutboxRecord after = await mail.RowAsync(kept);
-        Assert.Equal(OutboxStates.PendingWithAttachments, after.State);
+        Assert.Equal(MailOutboxState.Pending, after.State);
         MailOutboxEnvelope.ModelContent model = mail.Model(after);
         Assert.Equal([AddressC], [.. model.Cc]);
         Assert.True(model.Versioned);
@@ -1205,6 +961,63 @@ public sealed class MailOutboxAttachmentTests
         OutgoingMail sent = Assert.Single(mail.Transport.Sent);
         Assert.Empty(sent.Cc);
         Assert.Equal([.. file.Content], [.. sent.Attachments[0].Content]);
+    }
+
+    // The payload a 0.34.0 writer stored for the same plain item.
+    private static byte[] VersionOne(Guid id, string recipient, byte[] model)
+    {
+        MailOutboxEnvelope.ModelContent content = MailOutboxEnvelope.ReadModel(
+            id,
+            model,
+            recipient,
+            null,
+            null
+        );
+        Assert.Empty(content.Attachments);
+        return MailOutboxEnvelope.Model(
+            id,
+            recipient,
+            null,
+            null,
+            content with
+            {
+                Versioned = false,
+            }
+        );
+    }
+
+    private static async Task RewriteAsVersionOneAsync(
+        MailOutboxFixture fixture,
+        ServiceProvider provider,
+        Guid id
+    )
+    {
+        IBinarySecretProtector protector =
+            provider.GetRequiredService<IBinarySecretProtector>();
+        MailOutboxOptions settings = provider
+            .GetRequiredService<IOptions<MailOutboxOptions>>()
+            .Value;
+        MailOutboxRecord row = await RowAsync(fixture, id);
+        byte[] payload = protector.Protect(
+            MailOutboxEnvelope.ModelScope(settings),
+            VersionOne(
+                id,
+                row.Recipient,
+                protector.Unprotect(
+                    MailOutboxEnvelope.ModelScope(settings),
+                    row.Payload!,
+                    settings.MaximumPayloadBytes
+                )
+            ),
+            settings.MaximumPayloadBytes
+        );
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        await context
+            .Set<MailOutboxRecord>()
+            .Where(item => item.Id == id)
+            .ExecuteUpdateAsync(update =>
+                update.SetProperty(item => item.Payload, payload)
+            );
     }
 
     private static async Task AssertBudgetFreeAsync(
