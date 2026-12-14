@@ -146,6 +146,120 @@ public sealed class McpSdkTelemetryTests
         );
     }
 
+    // Without HTTP instrumentation ASP.NET Core still starts a request
+    // activity, unrecorded and outside OpenTelemetry. The transport span
+    // under it follows the ratio as a root, or the flags of a remote parent.
+    [Theory]
+    [InlineData(1.0, null, true)]
+    [InlineData(0.0, null, false)]
+    [InlineData(0.0, "01", true)]
+    [InlineData(1.0, "00", false)]
+    public async Task TransportSpanWithoutHttpDiagnosticsFollowsTheSampler(
+        double ratio,
+        string? flags,
+        bool exported
+    )
+    {
+        var spans = new ConcurrentQueue<SpanSnapshot>();
+        await using WebApplication app = await StartAsync(
+            spans,
+            new(),
+            options => options.TraceSamplingRatio = ratio,
+            httpDiagnostics: false
+        );
+        using HttpClient http = app.GetTestClient();
+
+        string traceId = ActivityTraceId.CreateRandom().ToHexString();
+        await PostAsync(
+            http,
+            "tools/list",
+            new { },
+            "transport",
+            traceParent: flags is null
+                ? null
+                : $"00-{traceId}-{ActivitySpanId.CreateRandom().ToHexString()}-{flags}"
+        );
+        await WaitForTransportAsync(app, spans, exported);
+
+        SpanSnapshot[] transport =
+        [
+            .. spans.Where(x => x.Name == "tasselli.mcp.transport"),
+        ];
+        Assert.Equal(exported ? 1 : 0, transport.Length);
+        Assert.DoesNotContain(spans, x => x.Source == "Microsoft.AspNetCore");
+        if (exported && flags is not null)
+        {
+            Assert.Equal(traceId, transport[0].TraceId);
+        }
+        if (exported)
+        {
+            Assert.Contains(spans, x => x.Source == Sdk);
+        }
+        else
+        {
+            Assert.Empty(spans);
+        }
+    }
+
+    // With HTTP instrumentation the server span decides, as before: the
+    // transport span nests under it, and a remote unsampled parent hides the
+    // whole request.
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("00", false)]
+    public async Task TransportSpanWithHttpDiagnosticsFollowsTheServerSpan(
+        string? flags,
+        bool exported
+    )
+    {
+        var spans = new ConcurrentQueue<SpanSnapshot>();
+        await using WebApplication app = await StartAsync(
+            spans,
+            new(),
+            configureHost: builder =>
+                builder.Services.AddTasselliRequestCorrelation(options =>
+                    options.IncomingTraceContext = TraceContextTrust.Any
+                )
+        );
+        using HttpClient http = app.GetTestClient();
+
+        await PostAsync(
+            http,
+            "tools/list",
+            new { },
+            "transport",
+            traceParent: flags is null
+                ? null
+                : $"00-{ActivityTraceId.CreateRandom().ToHexString()}-{ActivitySpanId.CreateRandom().ToHexString()}-{flags}"
+        );
+        await WaitForTransportAsync(app, spans, exported);
+
+        if (!exported)
+        {
+            Assert.Empty(spans);
+            return;
+        }
+        // The server span ends after the response.
+        TracerProvider tracer =
+            app.Services.GetRequiredService<TracerProvider>();
+        for (
+            int i = 0;
+            i < 100 && !spans.Any(x => x.Source == "Microsoft.AspNetCore");
+            i++
+        )
+        {
+            await Task.Delay(50);
+            tracer.ForceFlush();
+        }
+        SpanSnapshot server = Assert.Single(spans, x =>
+            x.Source == "Microsoft.AspNetCore"
+        );
+        SpanSnapshot transport = Assert.Single(spans, x =>
+            x.Name == "tasselli.mcp.transport"
+        );
+        Assert.Equal(server.SpanId, transport.ParentSpanId);
+    }
+
     // The SDK continues the trace in params._meta. By default it leaves the
     // body first: no exported span carries the caller's trace id or state,
     // and the SDK span nests under the transport span. Trusted, the SDK span
@@ -334,12 +448,35 @@ public sealed class McpSdkTelemetryTests
         );
     }
 
+    // An exported transport span ends the wait; a missing one is given a
+    // second to show up.
+    private static async Task WaitForTransportAsync(
+        WebApplication app,
+        ConcurrentQueue<SpanSnapshot> spans,
+        bool exported
+    )
+    {
+        TracerProvider tracer =
+            app.Services.GetRequiredService<TracerProvider>();
+        for (
+            int i = 0;
+            i < (exported ? 100 : 20)
+                && !spans.Any(x => x.Name == "tasselli.mcp.transport");
+            i++
+        )
+        {
+            await Task.Delay(50);
+            tracer.ForceFlush();
+        }
+    }
+
     private static async Task PostAsync(
         HttpClient http,
         string method,
         object parameters,
         string canary,
-        string? version = null
+        string? version = null,
+        string? traceParent = null
     )
     {
         string body = JsonSerializer.Serialize(
@@ -364,6 +501,10 @@ public sealed class McpSdkTelemetryTests
         if (version is not null)
         {
             request.Headers.Add("MCP-Protocol-Version", version);
+        }
+        if (traceParent is not null)
+        {
+            request.Headers.Add("traceparent", traceParent);
         }
         using HttpResponseMessage response = await http.SendAsync(request);
         _ = await response.Content.ReadAsStringAsync();

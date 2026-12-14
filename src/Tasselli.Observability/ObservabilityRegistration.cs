@@ -192,13 +192,7 @@ public static partial class ObservabilityRegistration
             .WithTracing(tracing =>
             {
                 tracing
-                    .SetSampler(
-                        new ParentBasedSampler(
-                            new TraceIdRatioBasedSampler(
-                                options.TraceSamplingRatio
-                            )
-                        )
-                    )
+                    .SetSampler(new TraceSampler(options.TraceSamplingRatio))
                     .AddSource([.. TelemetryNames.Sources])
                     .AddHttpClientInstrumentation(x =>
                     {
