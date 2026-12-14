@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Tasselli.Observability.EntityFrameworkCore;
@@ -38,6 +39,12 @@ public static class DatabaseTracingRegistration
     )
     {
         ArgumentNullException.ThrowIfNull(builder);
-        return builder.AddInterceptors(Interceptor);
+        // A second interceptor would record a second span per command.
+        bool present =
+            builder
+                .Options.FindExtension<CoreOptionsExtension>()
+                ?.Interceptors?.OfType<DatabaseActivityInterceptor>()
+                .Any() == true;
+        return present ? builder : builder.AddInterceptors(Interceptor);
     }
 }

@@ -364,6 +364,13 @@ Ogni comando, `SaveChanges` e operazione di massa ottiene uno span da
 `error.type`. Uno span fallito ha stato Error e nessuna descrizione. Non
 contiene mai testo SQL, parametri o eventi di eccezione.
 
+Lo span inizia quando EF Core ha costruito il comando, quindi gli span del
+driver vi si annidano anche quando il contesto ha altri interceptor. Per un
+comando non-query o scalare copre anche l'apertura della connessione, e
+un'apertura fallita lo chiude con `error.type`. Chiamare
+`AddTasselliDatabaseTracing` o `UseTasselliDatabaseTracing` più volte per lo
+stesso contesto registra comunque uno span per comando.
+
 ### Per provider
 
 | Provider | Span dei comandi | Span e metriche del driver |

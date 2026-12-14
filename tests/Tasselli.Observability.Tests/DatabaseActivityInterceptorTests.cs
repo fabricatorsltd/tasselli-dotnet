@@ -1,6 +1,11 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Observability;
+using Tasselli.Observability.EntityFrameworkCore;
 
 #pragma warning disable CA1849 // The cases run the synchronous paths on purpose.
 
@@ -60,6 +65,117 @@ public sealed class DatabaseActivityInterceptorTests
     [PostgresFact, Trait("Category", "Postgres")]
     public Task ServerCancelledCommandEndsItsSpan() =>
         CancelledCommandEndsItsSpan(ProbeDatabase.Server());
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SqliteDriverCallsRunUnderTheCommandSpan(
+        bool anotherInterceptor
+    )
+    {
+        await using var database = ProbeDatabase.Sqlite();
+        var seen = new ConcurrentQueue<ActivitySpanId>();
+        database.OnDriverCall(() =>
+            seen.Enqueue(
+                Activity.Current?.Source.Name == Source
+                    ? Activity.Current.SpanId
+                    : default
+            )
+        );
+        // Two interceptors make EF Core await the Executing events in a
+        // composite.
+        IInterceptor[] extra = anotherInterceptor
+            ? [new RequestTimingDbInterceptor()]
+            : [];
+        await using ProbeContext db = await database.SeedAsync(extra);
+        using var log = new SpanLog(Source);
+        Activity? before = Activity.Current;
+        await db.Database.ExecuteSqlRawAsync("SELECT tasselli_probe()");
+        db.Database.ExecuteSqlRaw("SELECT tasselli_probe()");
+        _ = await db
+            .Database.SqlQueryRaw<int>("SELECT tasselli_probe() AS \"Value\"")
+            .ToListAsync();
+        _ = db
+            .Database.SqlQueryRaw<int>("SELECT tasselli_probe() AS \"Value\"")
+            .ToList();
+        Assert.Same(before, Activity.Current);
+        Assert.Equal(4, log.Stopped.Count);
+        Assert.Equal(log.Started.Count, log.Stopped.Count);
+        Assert.Equal(log.Stopped.Select(x => x.SpanId), seen);
+    }
+
+    [Fact]
+    public async Task AFailedOpenEndsTheCommandSpan()
+    {
+        string path = Path.Combine(
+            Path.GetTempPath(),
+            Guid.NewGuid().ToString("N"),
+            "missing.db"
+        );
+        DbContextOptionsBuilder<ProbeContext> options =
+            new DbContextOptionsBuilder<ProbeContext>().UseSqlite(
+                "Data Source=" + path + ";Mode=ReadOnly"
+            );
+        options
+            .UseTasselliDatabaseTracing()
+            .AddInterceptors(new RequestTimingDbInterceptor());
+        await using var db = new ProbeContext(options.Options);
+        using var log = new SpanLog(Source);
+        Activity? before = Activity.Current;
+        await Assert.ThrowsAsync<SqliteException>(() =>
+            db.Database.ExecuteSqlRawAsync("SELECT 1")
+        );
+        Assert.Throws<SqliteException>(() =>
+            db.Database.ExecuteSqlRaw("SELECT 1")
+        );
+        Assert.Same(before, Activity.Current);
+        await Assert.ThrowsAsync<SqliteException>(() => db.Items.ToListAsync());
+        Assert.Equal(2, log.Stopped.Count);
+        Assert.Equal(log.Started.Count, log.Stopped.Count);
+        Assert.All(log.Stopped, span =>
+        {
+            Assert.Equal(ActivityStatusCode.Error, span.Status);
+            Assert.Equal("SqliteException", span.GetTagItem("error.type"));
+        });
+    }
+
+    [Fact]
+    public async Task RegisteringTwiceKeepsOneSpanPerCommand()
+    {
+        await using var connection = new SqliteConnection(
+            "Data Source=:memory:"
+        );
+        await connection.OpenAsync();
+        var services = new ServiceCollection();
+        services.AddDbContext<ProbeContext>(options =>
+            options.UseSqlite(connection).UseTasselliDatabaseTracing()
+        );
+        services.AddTasselliDatabaseTracing<ProbeContext>();
+        services.AddTasselliDatabaseTracing<ProbeContext>();
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        await using AsyncServiceScope scope = provider.CreateAsyncScope();
+        ProbeContext registered =
+            scope.ServiceProvider.GetRequiredService<ProbeContext>();
+        DbContextOptionsBuilder<ProbeContext> twiceOptions =
+            new DbContextOptionsBuilder<ProbeContext>().UseSqlite(connection);
+        twiceOptions.UseTasselliDatabaseTracing().UseTasselliDatabaseTracing();
+        await using var twice = new ProbeContext(twiceOptions.Options);
+        DbContextOptionsBuilder<ProbeContext> ownOptions =
+            new DbContextOptionsBuilder<ProbeContext>()
+                .UseSqlite(connection)
+                .AddInterceptors(new DatabaseActivityInterceptor());
+        ownOptions.UseTasselliDatabaseTracing();
+        await using var own = new ProbeContext(ownOptions.Options);
+        await registered.Database.EnsureCreatedAsync();
+        foreach (ProbeContext db in new[] { registered, twice, own })
+        {
+            using var log = new SpanLog(Source);
+            _ = await db.Items.ToListAsync();
+            db.Database.ExecuteSqlRaw("SELECT 1");
+            Assert.Equal(2, log.Stopped.Count);
+            Assert.Equal(log.Started.Count, log.Stopped.Count);
+        }
+    }
 
     private static async Task QueriesGetOneSpanEach(ProbeDatabase database)
     {

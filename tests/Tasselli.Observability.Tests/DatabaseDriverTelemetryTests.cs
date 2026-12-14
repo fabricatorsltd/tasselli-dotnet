@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Tasselli.Observability;
+using Tasselli.Observability.EntityFrameworkCore;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -54,6 +56,12 @@ public sealed class DatabaseDriverTelemetryTests
     [PostgresFact, Trait("Category", "Postgres")]
     public Task DriverSpansNestUnderTheCommandSpanWithAllowedTags() =>
         DriverSpansKeepOnlyAllowedTags([]);
+
+    // Two interceptors make EF Core await the Executing events in a
+    // composite; the driver spans must still nest.
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task DriverSpansNestUnderTheCommandSpanWithAnotherInterceptor() =>
+        DriverSpansKeepOnlyAllowedTags([], new RequestTimingDbInterceptor());
 
     [PostgresFact, Trait("Category", "Postgres")]
     public async Task SqlClientSwitchesAndConventionsStillKeepOnlyAllowedTags()
@@ -227,11 +235,12 @@ public sealed class DatabaseDriverTelemetryTests
     }
 
     private static async Task DriverSpansKeepOnlyAllowedTags(
-        (string Name, string? Value)[] environment
+        (string Name, string? Value)[] environment,
+        params IInterceptor[] interceptors
     )
     {
         await using var database = ProbeDatabase.Server();
-        await using ProbeContext db = await database.SeedAsync();
+        await using ProbeContext db = await database.SeedAsync(interceptors);
         using var variables = new EnvironmentScope(environment);
         using var probe = new TelemetryProbe(options =>
         {

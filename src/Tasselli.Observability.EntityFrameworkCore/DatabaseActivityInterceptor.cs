@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Tasselli.Observability.EntityFrameworkCore;
@@ -11,7 +12,9 @@ namespace Tasselli.Observability.EntityFrameworkCore;
 /// on failure, the exception type. It never reads the command text or its
 /// parameters, so it works on every relational provider.
 /// </summary>
-public sealed class DatabaseActivityInterceptor : DbCommandInterceptor
+public sealed class DatabaseActivityInterceptor
+    : DbCommandInterceptor,
+        IDbConnectionInterceptor
 {
     private static readonly ActivitySource Source = new(
         ObservabilityRegistration.DatabaseSourceName
@@ -19,13 +22,38 @@ public sealed class DatabaseActivityInterceptor : DbCommandInterceptor
 
     private readonly ConditionalWeakTable<object, Activity> commands = [];
 
+    // Commands whose span started before their connection opened.
+    private readonly ConditionalWeakTable<DbConnection, object> opening = [];
+
+    // The span starts here, not in the Executing events: EF Core raises this
+    // one synchronously inside ExecuteReaderAsync and the others, so the
+    // driver call runs under the span even when two or more interceptors
+    // make EF Core await the Executing events in a composite.
+    public override DbCommand CommandInitialized(
+        CommandEndEventData eventData,
+        DbCommand result
+    )
+    {
+        if (
+            eventData.ExecuteMethod
+            is DbCommandMethod.ExecuteReader
+                or DbCommandMethod.ExecuteNonQuery
+                or DbCommandMethod.ExecuteScalar
+        )
+        {
+            Start(result, eventData.Context, eventData.CommandSource);
+            opening.AddOrUpdate(eventData.Connection, result);
+        }
+        return result;
+    }
+
     public override InterceptionResult<DbDataReader> ReaderExecuting(
         DbCommand command,
         CommandEventData eventData,
         InterceptionResult<DbDataReader> result
     )
     {
-        Start(command, eventData);
+        Executing(command, eventData);
         return result;
     }
 
@@ -38,7 +66,7 @@ public sealed class DatabaseActivityInterceptor : DbCommandInterceptor
         CancellationToken cancellationToken = default
     )
     {
-        Start(command, eventData);
+        Executing(command, eventData);
         return ValueTask.FromResult(result);
     }
 
@@ -48,7 +76,7 @@ public sealed class DatabaseActivityInterceptor : DbCommandInterceptor
         InterceptionResult<int> result
     )
     {
-        Start(command, eventData);
+        Executing(command, eventData);
         return result;
     }
 
@@ -59,7 +87,7 @@ public sealed class DatabaseActivityInterceptor : DbCommandInterceptor
         CancellationToken cancellationToken = default
     )
     {
-        Start(command, eventData);
+        Executing(command, eventData);
         return ValueTask.FromResult(result);
     }
 
@@ -69,7 +97,7 @@ public sealed class DatabaseActivityInterceptor : DbCommandInterceptor
         InterceptionResult<object> result
     )
     {
-        Start(command, eventData);
+        Executing(command, eventData);
         return result;
     }
 
@@ -80,7 +108,7 @@ public sealed class DatabaseActivityInterceptor : DbCommandInterceptor
         CancellationToken cancellationToken = default
     )
     {
-        Start(command, eventData);
+        Executing(command, eventData);
         return ValueTask.FromResult(result);
     }
 
@@ -186,6 +214,36 @@ public sealed class DatabaseActivityInterceptor : DbCommandInterceptor
         return Task.CompletedTask;
     }
 
+    void IDbConnectionInterceptor.ConnectionFailed(
+        DbConnection connection,
+        ConnectionErrorEventData eventData
+    ) => EndOpening(connection, ErrorType(eventData.Exception));
+
+    Task IDbConnectionInterceptor.ConnectionFailedAsync(
+        DbConnection connection,
+        ConnectionErrorEventData eventData,
+        CancellationToken cancellationToken
+    )
+    {
+        EndOpening(connection, ErrorType(eventData.Exception));
+        return Task.CompletedTask;
+    }
+
+    void IDbConnectionInterceptor.ConnectionCanceled(
+        DbConnection connection,
+        ConnectionEndEventData eventData
+    ) => EndOpening(connection, nameof(OperationCanceledException));
+
+    Task IDbConnectionInterceptor.ConnectionCanceledAsync(
+        DbConnection connection,
+        ConnectionEndEventData eventData,
+        CancellationToken cancellationToken
+    )
+    {
+        EndOpening(connection, nameof(OperationCanceledException));
+        return Task.CompletedTask;
+    }
+
     internal static string SystemName(string? provider) =>
         provider switch
         {
@@ -211,15 +269,40 @@ public sealed class DatabaseActivityInterceptor : DbCommandInterceptor
             ? nameof(OperationCanceledException)
             : exception.GetType().Name;
 
-    private void Start(DbCommand command, CommandEventData eventData)
+    // Normally a no-op: the span started in CommandInitialized.
+    private void Executing(DbCommand command, CommandEventData eventData)
+    {
+        opening.Remove(eventData.Connection);
+        if (!commands.TryGetValue(command, out _))
+        {
+            Start(command, eventData.Context, eventData.CommandSource);
+        }
+    }
+
+    // A non-query or scalar command opens its connection after
+    // CommandInitialized; when that open fails no command event follows.
+    private void EndOpening(DbConnection connection, string errorType)
+    {
+        if (opening.TryGetValue(connection, out object? command))
+        {
+            opening.Remove(connection);
+            End(command, errorType);
+        }
+    }
+
+    private void Start(
+        DbCommand command,
+        DbContext? context,
+        CommandSource commandSource
+    )
     {
         End(command, null);
         if (!Source.HasListeners())
         {
             return;
         }
-        string system = SystemName(eventData.Context?.Database.ProviderName);
-        string? operation = Operation(eventData.CommandSource);
+        string system = SystemName(context?.Database.ProviderName);
+        string? operation = Operation(commandSource);
         Activity? activity = Source.StartActivity(
             operation ?? system,
             ActivityKind.Client
@@ -239,7 +322,7 @@ public sealed class DatabaseActivityInterceptor : DbCommandInterceptor
         commands.Add(command, activity);
     }
 
-    private void End(DbCommand command, string? errorType)
+    private void End(object command, string? errorType)
     {
         if (!commands.TryGetValue(command, out Activity? activity))
         {

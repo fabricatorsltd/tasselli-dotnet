@@ -71,6 +71,15 @@ internal sealed class ProbeDatabase : IAsyncDisposable
     public static ProbeDatabase Server() =>
         new(null, TestServer.ConnectionString(TestServer.NewDatabase("obs")));
 
+    // SQLite only: a tasselli_probe() SQL function that runs inside the
+    // driver call, where a driver would start its span.
+    public void OnDriverCall(Action call) =>
+        sqlite!.CreateFunction("tasselli_probe", () =>
+        {
+            call();
+            return 1;
+        });
+
     public ProbeContext Create(params IInterceptor[] interceptors)
     {
         var builder = new DbContextOptionsBuilder<ProbeContext>();

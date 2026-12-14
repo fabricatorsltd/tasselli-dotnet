@@ -334,6 +334,13 @@ Each command, `SaveChanges` and bulk operation gets one span from
 `error.type`. A failed span has Error status and no description. It never
 carries SQL text, parameters or an exception event.
 
+The span starts once EF Core has built the command, so driver spans nest under
+it even when the context has other interceptors. For a non-query or scalar
+command it also covers opening the connection, and a failed open ends it with
+`error.type`. Calling `AddTasselliDatabaseTracing` or
+`UseTasselliDatabaseTracing` more than once for a context still records one
+span per command.
+
 ### Per provider
 
 | Provider | Command spans | Driver spans and metrics |
