@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.35.0 (non rilasciata)
+
+- **Modifica incompatibile:** `ObservabilityOptions.OtlpEndpoint` ora è un URI
+  di base con il significato di `OTEL_EXPORTER_OTLP_ENDPOINT`. Con
+  `HttpProtobuf` Tasselli aggiunge `v1/traces`, `v1/metrics` e `v1/logs`; con
+  `Grpc` usa l'URI così com'è. Elimina dall'opzione il percorso del segnale,
+  come `/v1/traces`, altrimenti ogni segnale viene inviato a un percorso
+  raddoppiato (RFC 0005).
+- `AddTasselliObservability` legge le variabili standard `OTEL_*` dalla
+  configurazione del builder, una sola volta, alla chiamata. Per ogni
+  segnale, `OTEL_SDK_DISABLED=true` o `OTEL_<SIGNAL>_EXPORTER=none` prevale su
+  tutto, poi `OtlpEndpoint`, poi `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT`
+  (usata così com'è) e `OTEL_EXPORTER_OTLP_ENDPOINT`. Un host che imposta una
+  di queste variabili ora esporta quel segnale; un endpoint non valido ferma
+  l'avvio. `ServiceName` ripiega su `OTEL_SERVICE_NAME`. Ogni segnale scrive
+  un evento all'avvio con la fonte e l'host (RFC 0005).
+- Nuove opzioni `IncludeRuntimeMetrics`, `IncludeDatabaseTraces`,
+  `IncludeDatabaseMetrics`, `DatabaseProviders`, `AdditionalDatabaseSources`,
+  `AdditionalDatabaseMeters` e `IncludeFormattedMessage`, tutte disattivate per
+  impostazione predefinita (RFC 0005).
+- `DatabaseActivityInterceptor`, `AddTasselliDatabaseTracing<TContext>()` e
+  `UseTasselliDatabaseTracing()` in `Tasselli.Observability.EntityFrameworkCore`
+  registrano uno span `Tasselli.Database` per comando, senza testo SQL e senza
+  parametri (RFC 0005).
+- Gli span e le metriche dei driver Npgsql e SqlClient vengono filtrati su una
+  lista di tag consentiti prima dell'esportazione; gli span falliti del driver
+  non vengono esportati (RFC 0005).
+- Nuova dipendenza `OpenTelemetry.Instrumentation.SqlClient` 1.21.0 in
+  `Tasselli.Observability` (RFC 0005).
+- Ogni meter e ogni sorgente di activity di Tasselli ora è sottoscritto, e un
+  test fallisce quando uno non lo è. Gli host che già esportano ricevono le
+  serie di metriche dei meter `Tasselli.Auditing`, `Tasselli.Authentication`,
+  `Tasselli.Detection`, `Tasselli.Notifications`, `Tasselli.Realtime` e
+  `Tasselli.Mcp`, e il meter e la sorgente `Experimental.ModelContextProtocol`
+  dell'SDK MCP (RFC 0005, #1).
+- Nuovi span sempre attivi per accesso, refresh, verifica rafforzata e
+  cancellazione, sigillatura, checkpoint e verifica dell'audit, pubblicazione
+  delle notifiche, consegna realtime e fan-out della posta, connessione,
+  controllo e fine sessione realtime. I tag sono consentiti da una lista e non
+  contengono dati personali (#1).
+- MCP: ogni rifiuto lascia uno span in errore, una metrica e un log Warning.
+  Nuovi span `tasselli.mcp.catalog.search` e `tasselli.mcp.transport`, nuovi
+  strumenti `tasselli.mcp.tool.calls`, `tasselli.mcp.tool.call.duration`,
+  `tasselli.mcp.tool.result.size`, `tasselli.mcp.refusals`,
+  `tasselli.mcp.catalog.searches` e `tasselli.mcp.transport.requests`, e un tag
+  per il tipo di chiamante. `AddTasselliMcpHttp` registra anche le risposte 401
+  e 403 con un decoratore di `IPolicyEvaluator` (#1).
+- Ridenominazioni MCP: lo span `mcp.tool.call` ora è `execute_tool {tool}` e il
+  tag `mcp.tool.name` ora è `gen_ai.tool.name`. Aggiorna le query sulle tracce
+  e i dashboard (#1).
+- Documentazione: le guide su osservabilità e MCP, una configurazione
+  dell'OpenTelemetry Collector, regole di allarme Prometheus e un dashboard
+  Grafana in `docs/assets/observability` (#1).
+
 ## 0.34.0 (2026-12-14)
 
 - Rinominare un fattore: `PATCH /factors/{factorId}` con `{name}` e
