@@ -26,11 +26,57 @@ public sealed class ObservabilityOptions
     /// Tasselli already supplies sanitized request completion events.
     /// </summary>
     public bool IncludeFrameworkRequestLogs { get; set; }
+
+    /// <summary>
+    /// Subscribes to the .NET <c>System.Runtime</c> meter: GC, memory, CPU,
+    /// thread pool, lock contention and exception counts.
+    /// </summary>
+    public bool IncludeRuntimeMetrics { get; set; }
+
+    /// <summary>
+    /// Exports the <c>Tasselli.Database</c> command spans that
+    /// <c>AddTasselliDatabaseTracing</c> records.
+    /// </summary>
+    public bool IncludeDatabaseTraces { get; set; }
+
+    /// <summary>
+    /// Subscribes to the <c>Microsoft.EntityFrameworkCore</c> meter.
+    /// </summary>
+    public bool IncludeDatabaseMetrics { get; set; }
+
+    /// <summary>
+    /// Driver spans and metrics of the known database providers, filtered to
+    /// an allowlist of tags.
+    /// </summary>
+    public DatabaseProviderTelemetry DatabaseProviders { get; set; }
+
+    /// <summary>
+    /// Activity source names of other database drivers, filtered like the
+    /// known providers.
+    /// </summary>
+    public IList<string> AdditionalDatabaseSources { get; } = [];
+
+    /// <summary>
+    /// Meter names of other database drivers, filtered like the known
+    /// providers.
+    /// </summary>
+    public IList<string> AdditionalDatabaseMeters { get; } = [];
+
+    /// <summary>
+    /// Adds the formatted message to exported log records. Argument values
+    /// already leave as attributes; the body repeats them as text.
+    /// </summary>
+    public bool IncludeFormattedMessage { get; set; }
 }
 
 public static class ObservabilityRegistration
 {
     public const string SourceName = "Tasselli.Observability";
+
+    /// <summary>
+    /// The activity source of the database command spans.
+    /// </summary>
+    public const string DatabaseSourceName = "Tasselli.Database";
 
     public static IHostApplicationBuilder AddTasselliObservability(
         this IHostApplicationBuilder builder,
@@ -87,6 +133,7 @@ public static class ObservabilityRegistration
         {
             throw new ArgumentException("Invalid observability configuration.");
         }
+        DatabaseTelemetry.Validate(options);
         services.AddLogging(logging => logging.ClearProviders());
         bool includeFrameworkRequests = options.IncludeFrameworkRequestLogs;
         services.AddSerilog(
@@ -124,7 +171,7 @@ public static class ObservabilityRegistration
                             )
                         )
                     )
-                    .AddSource(SourceName, "Tasselli.Mcp")
+                    .AddSource([.. TelemetryNames.Sources])
                     .AddHttpClientInstrumentation(x =>
                     {
                         x.RecordException = false;
@@ -133,6 +180,7 @@ public static class ObservabilityRegistration
                         x.EnrichWithHttpResponseMessage = (activity, _) =>
                             RemoveUrl(activity);
                     });
+                DatabaseTelemetry.ConfigureTracing(tracing, options);
                 if (options.OtlpEndpoint is not null)
                 {
                     tracing.AddOtlpExporter(x =>
@@ -143,12 +191,13 @@ public static class ObservabilityRegistration
             .WithMetrics(metrics =>
             {
                 metrics
-                    .AddMeter(
-                        SourceName,
-                        "Tasselli.Mcp",
-                        "Tasselli.Authentication"
-                    )
+                    .AddMeter([.. TelemetryNames.Meters])
                     .AddHttpClientInstrumentation();
+                if (options.IncludeRuntimeMetrics)
+                {
+                    metrics.AddMeter("System.Runtime");
+                }
+                DatabaseTelemetry.ConfigureMetrics(metrics, options);
                 if (options.OtlpEndpoint is not null)
                 {
                     metrics.AddOtlpExporter(x =>
@@ -169,7 +218,8 @@ public static class ObservabilityRegistration
                                 serviceVersion: options.ServiceVersion
                             )
                     );
-                    logging.IncludeFormattedMessage = false;
+                    logging.IncludeFormattedMessage =
+                        options.IncludeFormattedMessage;
                     logging.IncludeScopes = false;
                     logging.AddOtlpExporter(x =>
                         x.Endpoint = options.OtlpEndpoint
