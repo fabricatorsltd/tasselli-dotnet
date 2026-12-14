@@ -71,6 +71,10 @@ orchestration and no usage memory.
   catalog id, the permissions it needs and a time limit. It receives the
   query, the filters and the scope. It filters rows itself and returns hits
   with a score from 0 to 1.
+- **Availability:** an optional host callback that says, per request and
+  scope, which registered providers take part. It turns a connector on or
+  off without a restart. A provider that is off behaves as if it were not
+  registered.
 - **Interpreter:** product code that recognizes a pattern in the query text
   and turns it into a typed filter, such as an amount or a date range.
   Providers may use a filter or ignore it.
@@ -106,6 +110,7 @@ builder.Services.AddTasselliSearchProvider<CustomerSearch>(
 builder.Services.AddTasselliSearchProvider<InvoiceSearch>(
     new("invoices", ["invoices.read"], ["invoice"]));
 builder.Services.AddScoped<ISearchProviderScopeInitializer, TenantScopeInitializer>();
+builder.Services.AddScoped<ISearchProviderAvailability, ConnectorAvailability>(); // optional
 builder.Services.AddTasselliSearchInterpreter<InvoiceNumberInterpreter>();
 builder.Services.AddTasselliSearchInterpreter<AmountInterpreter>();
 
@@ -317,7 +322,8 @@ namespace Tasselli.Application.Search;
 public sealed record SearchProviderDescriptor(
     string Id, ImmutableArray<string> Permissions, ImmutableArray<string> Types)
 {
-    // Overrides SearchOptions.ProviderTimeout; 100 ms to Deadline.
+    // Overrides SearchOptions.ProviderTimeout and is overridden by
+    // SearchOptions.ProviderTimeouts; 100 ms to Deadline.
     public TimeSpan? Timeout { get; init; }
 }
 
@@ -328,6 +334,18 @@ public interface ISearchProviderScopeInitializer
 {
     ValueTask InitializeAsync(
         IServiceProvider services, WorkScope scope, SearchCaller caller,
+        CancellationToken cancellationToken);
+}
+
+// Optional. Resolved from the same scope as ISearch, once per search, and
+// only when at least one provider is allowed. providerIds is an immutable
+// copy of the allowed ids in catalog order. Returns the ids that take part
+// in this scope; ids it does not return are off, and a null set is a
+// failure. Not registered: every allowed provider takes part.
+public interface ISearchProviderAvailability
+{
+    ValueTask<IReadOnlySet<string>> GetEnabledAsync(
+        WorkScope scope, IReadOnlyCollection<string> providerIds,
         CancellationToken cancellationToken);
 }
 
@@ -365,7 +383,7 @@ public sealed record SearchResult(
 
 public sealed record SearchAnswer(
     ImmutableArray<SearchResult> Results,
-    ImmutableArray<string> Incomplete,    // allowed provider ids that timed out or failed
+    ImmutableArray<string> Incomplete,    // allowed and enabled provider ids that timed out or failed
     bool Truncated);
 
 public sealed record SearchCaller(
@@ -411,14 +429,25 @@ prints a placeholder. Products may derive their own filters from
 
 Registration, in `Tasselli.Infrastructure`:
 
-- `AddTasselliSearch(Action<SearchOptions>?)` registers `ISearch`, the options
-  with `ValidateOnStart`, `TimeProvider.System` unless one is registered, and
-  `SearchStartCheck`.
+- `AddTasselliSearch(Action<SearchOptions>?)` registers `ISearch` as scoped,
+  the options with `ValidateOnStart`, the singleton options snapshot and the
+  singleton that holds every provider's bulkhead and breaker,
+  `TimeProvider.System` unless one is registered, and `SearchStartCheck`.
+  The options validator checks values and ranges only; provider ids used as
+  keys are checked by `SearchStartCheck`.
 - `AddTasselliSearchProvider<TProvider>(SearchProviderDescriptor)` registers
   the provider as scoped and adds its descriptor to the catalog. The
   descriptor is given at registration, so the catalog is known without
   resolving a provider.
 - `AddTasselliSearchInterpreter<TInterpreter>()` registers a singleton.
+- `ISearchProviderAvailability` is registered by the host as scoped, like
+  the initializer. As with any service, the last registration wins.
+
+The catalog stays closed: every provider, connector or not, is registered at
+start. What changes without a restart is which of them take part
+(availability) and how they run (options, below). A host that registers no
+availability and never reloads its options sees the behavior of a fixed
+catalog.
 
 ### Search: catalog and start check
 
@@ -437,7 +466,8 @@ fails the start when:
 - a descriptor's `Timeout` is outside 100 ms to `Deadline`;
 - a descriptor declares no type or more than 16, or a type that breaks the
   hit `Type` grammar;
-- a key of `SearchOptions.Weights` is not a registered provider id.
+- a key of `SearchOptions.Weights` or `SearchOptions.ProviderTimeouts` is
+  not a registered provider id.
 
 `MapTasselliSearch` throws `InvalidOperationException` when `ISearch`,
 `IWorkScopeSource` or `IPermissionRequestBinder` is missing, as
@@ -466,11 +496,48 @@ public sealed class SearchOptions
     public TimeSpan BreakDuration { get; set; } = TimeSpan.FromSeconds(30);    // 5 s to 5 min
     public IDictionary<string, double> Weights { get; } =                      // each > 0 and <= 10; default 1
         new Dictionary<string, double>(StringComparer.Ordinal);
+    public IDictionary<string, TimeSpan> ProviderTimeouts { get; } =           // each 100 ms to 15 s
+        new Dictionary<string, TimeSpan>(StringComparer.Ordinal);
 }
 ```
 
-`AuthorizationTimeout` bounds the scope source, the binder and all
-permission checks of one request together.
+`AuthorizationTimeout` bounds the scope source, the binder, the
+availability call and all permission checks of one request together.
+
+**Provider timeout.** A provider's timeout is the first that is set of
+`ProviderTimeouts[id]`, the descriptor's `Timeout` and `ProviderTimeout`,
+then cut to the time left before the request's `Deadline`. The fan-out uses
+this rule. A reload that shortens `Deadline` therefore shortens every
+provider's timeout with it instead of being rejected.
+
+**Options change without a restart.** `IOptionsMonitor<T>` alone cannot
+keep a last valid value: after a reload, every read of `CurrentValue`
+validates again and throws while the configuration is invalid. Tasselli
+therefore keeps a singleton snapshot:
+
+- At construction it takes the value validated at start. It subscribes with
+  `OnChange`, and on each change it calls `Get(Options.DefaultName)` inside
+  a `try` that catches `OptionsValidationException`.
+- On success it drops `Weights` and `ProviderTimeouts` keys that name no
+  registered provider, logs a warning naming each dropped key, and
+  publishes the filtered copy to a volatile field. Dropped keys are not
+  counted as a rejection, because the snapshot was accepted.
+- On failure it keeps the published snapshot, logs one warning with the
+  failing member names and counts `tasselli.search.options.rejected` once
+  for that change.
+- The route reads the published snapshot once per request and passes it to
+  the service through an internal overload, so the route's caps, the
+  binder, the scope resolution and the search all use one configuration.
+  `ISearch.SearchAsync`, called directly, reads the snapshot itself.
+
+`MaximumConcurrentCalls`, `MaximumAbandonedCalls` and `BreakDuration` size
+the bulkheads and breakers, which the singleton guard holder creates from
+the snapshot validated at start, for every provider at once. They stay
+fixed for the life of the process. A reload that changes them is accepted
+for the other members and logs a warning that names them and says a
+restart is needed. `Deadline` is also the reference for the BFF's
+`timeoutMs`; the guide says that raising it live needs the BFF's timeout
+raised too, or the browser sees a timeout instead of `incomplete`.
 
 ### Search: one request
 
@@ -490,9 +557,21 @@ permission checks of one request together.
    answers `Search.Unavailable` (503) and no provider runs. A partial answer
    here would have to drop providers whose check failed, and the person
    could not tell "forbidden" from "check failed". Failing closed keeps both
-   invisible. With no allowed provider the answer is an empty 200.
+   invisible. With no allowed provider the answer is an empty 200 and
+   availability is not called: the caller already knows their own
+   permissions. Otherwise, when `ISearchProviderAvailability` is
+   registered, call it once with the allowed ids, cut with `WaitAsync` at
+   what is left of the same `AuthorizationTimeout`, as the permission
+   checks are. The enabled set is `allowed.Where(returned.Contains)`, so
+   ids it was not asked for are ignored and the host's set comparer cannot
+   add any. Allowed providers it leaves out are dropped exactly as
+   forbidden ones are: not constructed, not called, not in `incomplete`,
+   not in the metrics. If it throws, returns null or the timeout passes,
+   the whole search answers `Search.Unavailable` with no provider called,
+   for the same reason as a failed permission check. With no enabled
+   provider the answer is an empty 200.
 3. **Interpret** (below), producing `Filters` and `Residual`.
-4. **Fan out** (below) to the allowed providers only.
+4. **Fan out** (below) to the allowed and enabled providers only.
 5. **Merge and rank** (below), cut to `limit`, and return.
 
 The binder call and the scope resolution happen at the route, before step 1,
@@ -582,8 +661,7 @@ async Task ReleaseWhenDoneAsync(
 
 - **Deadline.** `overall` is linked to the caller's token, which the route
   sets to `HttpContext.RequestAborted`, and cancels after `Deadline`. The
-  provider timeout is the descriptor's `Timeout` or `ProviderTimeout`, cut
-  to the time left before the deadline.
+  provider timeout follows the rule in [Search: options](#search-options).
 - **Outcomes.** A provider that times out or throws is recorded as
   incomplete by catalog id, and the others go on. Its exception is logged
   with the provider id and the exception type only, never the message: a
@@ -1222,7 +1300,7 @@ added to `TelemetryNames`:
 
 | Instrument or span | Tags |
 | --- | --- |
-| Span `tasselli.search` | `tasselli.search.providers` (allowed count), `tasselli.search.filters` (count), `tasselli.search.result_count`, `tasselli.search.incomplete` (count); `error.type` on failure |
+| Span `tasselli.search` | `tasselli.search.providers` (allowed and enabled count), `tasselli.search.filters` (count), `tasselli.search.result_count`, `tasselli.search.incomplete` (count); `error.type` on failure |
 | Span `tasselli.search.provider`, a child | `tasselli.search.provider` (catalog id), `tasselli.search.provider.outcome` (`success`, `timeout`, `failed`, `cancelled`) |
 | `tasselli.search.requests` | `tasselli.search.outcome` (`success`, `refused`, `failed`, `cancelled`), `error.type` |
 | `tasselli.search.duration` (s) | the same |
@@ -1231,6 +1309,7 @@ added to `TelemetryNames`:
 | `tasselli.search.provider.skipped` | `tasselli.search.provider`, `tasselli.search.skip.reason` (`bulkhead`, `breaker`, `initializer`) |
 | `tasselli.search.invalid_hits` | `tasselli.search.provider` |
 | `tasselli.search.interpreter.failures` and `.interpreter.slow` | `tasselli.search.interpreter` (catalog id) |
+| `tasselli.search.options.rejected` | none |
 
 **Meter `Tasselli.Usage`**, also listed: `tasselli.usage.events` (tag
 `tasselli.usage.result`: `counted`, `coalesced`, `ignored`),
@@ -1413,7 +1492,35 @@ Targets a Kit minor after the Tasselli release that ships phases (a) and
     provider called;
   - a permission id missing from the catalog, a duplicate id and an unknown
     weight key failing the start;
-  - each permission id checked once per request.
+  - each permission id checked once per request;
+  - availability: a provider it leaves out never constructed, called or
+    named, exactly like a forbidden one; one call per request with only the
+    allowed ids; an extra id it returns ignored; a throw or a timeout
+    answering 503 with no provider called; a provider turned off and on
+    between two requests; no availability registered meaning every allowed
+    provider runs;
+  - live options: a reload of `Weights`, `ProviderTimeouts`, `Deadline` and
+    `MaximumResults` applied from the next request, one request that spans
+    a reload using one snapshot, an invalid reload keeping the last valid
+    snapshot and counting `options.rejected`, an unknown provider key
+    ignored after start, and the bulkhead and breaker sizes unchanged by a
+    reload;
+  - a bad reload logged and counted once, not once per request, with
+    requests still served from the last valid snapshot;
+  - one snapshot used by the route and the service when a reload lands
+    between them;
+  - availability returning null answering 503; with no allowed provider,
+    availability not called and an empty 200; an availability that ignores
+    its token answering 503 at `AuthorizationTimeout` without waiting for
+    it; availability not called when a permission check fails;
+  - a disabled provider's id, set to a canary value, absent from logs, span
+    tags, the `providers` count and the error body;
+  - a reload lowering `Deadline` below a descriptor `Timeout` capping that
+    provider's timeout, and the precedence `ProviderTimeouts`, then the
+    descriptor, then `ProviderTimeout`;
+  - a reload changing only the bulkhead and breaker members logging the
+    restart warning, with providers first called after it using the start
+    sizes.
 - **Ranking.** Weights, ties by weight and then registration order,
   deduplication of one (type, id) from two providers that both declare the
   type, keeping one provider's fields whole, a hit of an undeclared type
@@ -1599,7 +1706,8 @@ Tasselli.
 | Threat | Effect if unhandled | Control in this design |
 | --- | --- | --- |
 | Cross-tenant search or usage | A caller searches or reads memory of another tenant, company or app | The scope comes from `IWorkScopeSource` on the server, never from the request. Providers receive it in `SearchQuery.Scope`. Usage rows are keyed by the scope key, so another scope's rows never match. |
-| Leaking that a provider exists | A person learns that a module they may not use is installed, or its id | A forbidden provider is never constructed or called, and its id appears nowhere: not in `incomplete`, an error, a header, a count or the time taken. `incomplete` lists only allowed providers. A failed permission check answers 503 for the whole search, so "failed" and "forbidden" are never distinguishable per provider. |
+| Leaking that a provider exists | A person learns that a module they may not use is installed, or its id | A forbidden provider is never constructed or called, and its id appears nowhere: not in `incomplete`, an error, a header, a count or the time taken. `incomplete` lists only allowed and enabled providers. A failed permission check answers 503 for the whole search, so "failed" and "forbidden" are never distinguishable per provider. |
+| Availability leaking a connector | A person learns that a connector exists but is off in this scope, or a failed availability call drops it silently and the person reads that as "no results" | A provider that is off is treated as forbidden: never called and never named. A failed or slow availability call answers 503 for the whole search, as a failed permission check does. Availability runs only on the allowed ids, so it cannot turn on a provider the person may not use. Turning a provider off takes effect from the next request: searches already past availability, and abandoned calls, still run to their end, so a host that needs a hard stop for compliance also stops the connector at its source. |
 | Enumeration through counts | Result counts reveal rows the person cannot see | Row-level filtering is the provider's job, inside its database query. The answer has no per-provider counts and no total, only `truncated`. The guide requires filtering in the query, not after it. |
 | Enumeration through timing | Response time reveals hidden rows or forbidden modules | Forbidden providers are not called, so timing reflects only the caller's own permissions, which the caller already knows. Each provider is capped by its timeout and the request by `Deadline`. A provider that fetches hidden rows and drops them later can still leak through its own latency; the guide calls this out, and it is the provider's to fix. |
 | Query in logs | A tax code or a name typed into search reaches access logs, traces or log storage | The query is in a POST body, never in a URL. It never reaches spans, tags, logs or metrics, and neither does the interpreter output. Records have redacted `ToString`. Provider exceptions are logged by type only. The guide asks hosts to exclude the prefix from body logging. Tested with canary values. |
@@ -1701,6 +1809,14 @@ record nothing a security review needs.
 - **Running providers in the request scope.** No initializer would be
   needed, but parallel providers would share one `DbContext`, which EF Core
   forbids. Running them one by one would lose the point of the fan-out.
+- **Registering providers at runtime.** A registry with `Register` and
+  `Unregister` would let a connector appear without a restart. It would move
+  the start checks into each registration, open the set of provider ids that
+  metrics carry, need a policy for calls in flight on a removed provider and
+  differ between nodes unless the registry is shared. Tasselli has no
+  runtime plugin model today. Availability and live options cover turning a
+  registered connector on or off and changing how it runs, which keeps the
+  catalog closed.
 - **pg_trgm in the core.** It would make every host carry Npgsql, and the
   persistence rules keep the core provider-free.
 - **A `Tasselli.Search.PostgreSql` helper package.** Model and query helpers
@@ -1778,6 +1894,9 @@ Sources:
 - Provider-specific helper packages (PostgreSQL trigram, SQL Server
   full-text), if several products end up repeating the guide example.
 - A search index service as one more provider.
+- A runtime provider registry, and several configured instances of one
+  connector type (two external sources of the same kind) each with its own
+  id, timeout and breaker, if Tasselli gains a runtime plugin model.
 - Combobox and listbox primitives in the Kit, extracted from the palette
   once a second component needs them.
 - A `characterShortcuts` member in the Kit's accessibility preferences, with
