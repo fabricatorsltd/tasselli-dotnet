@@ -194,32 +194,15 @@ public sealed class DatabaseDriverTelemetryTests
             metric =>
                 Assert.All(metric.Points, point => Assert.Empty(point.TagKeys))
         );
-        // The view sets no buckets, so a driver histogram keeps the
-        // instrument's advice instead of the SDK millisecond defaults.
-        double[] sdkDefaults =
-        [
-            0,
-            5,
-            10,
-            25,
-            50,
-            75,
-            100,
-            250,
-            500,
-            750,
-            1000,
-            2500,
-            5000,
-            7500,
-            10000,
-        ];
+        // The view sets no buckets, so the driver histogram keeps the advice
+        // of Npgsql 10.0.3 and SqlClient instrumentation 1.21.0.
         MetricSnapshot duration = Assert.Single(driver, x =>
             x.Name == "db.client.operation.duration"
         );
+        Assert.NotEmpty(duration.Points);
         Assert.All(duration.Points, point =>
-            Assert.NotEqual(
-                sdkDefaults,
+            Assert.Equal(
+                [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10],
                 point.Bounds!.Where(x => !double.IsInfinity(x))
             )
         );
@@ -273,8 +256,19 @@ public sealed class DatabaseDriverTelemetryTests
         Assert.DoesNotContain(probe.Spans.SelectMany(x => x.Strings()), x =>
             x.Contains(ProbeDatabase.Secret, StringComparison.Ordinal)
         );
-        Assert.All(driver.SelectMany(x => x.Events), name =>
-            Assert.Equal("received-first-response", name)
-        );
+        // Npgsql marks the first response of a reader; SqlClient adds no
+        // events.
+        string[] events = [.. driver.SelectMany(x => x.Events)];
+        if (TestServer.UsesSqlServer)
+        {
+            Assert.Empty(events);
+        }
+        else
+        {
+            Assert.Contains("received-first-response", events);
+            Assert.All(events, name =>
+                Assert.Equal("received-first-response", name)
+            );
+        }
     }
 }
