@@ -32,6 +32,7 @@ version independently of the owning package's compatibility requirements.
 | OpenTelemetry.Extensions.Hosting | 1.21.0 |
 | OpenTelemetry.Instrumentation.AspNetCore | 1.21.0 |
 | OpenTelemetry.Instrumentation.Http | 1.21.0 |
+| OpenTelemetry.Instrumentation.SqlClient | 1.21.0 |
 | OpenTelemetry.Exporter.OpenTelemetryProtocol | 1.21.0 |
 | Cronos | 0.13.0 |
 | MailKit | 5.0.0 |
