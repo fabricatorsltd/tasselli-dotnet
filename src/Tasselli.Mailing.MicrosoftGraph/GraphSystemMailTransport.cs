@@ -43,12 +43,14 @@ public sealed class GraphSystemMailTransport : IMailTransport, IDisposable
     private readonly long _maximumMimeBytes;
     private readonly long _maximumRequestBytes;
     private readonly MailAttachmentPolicy _policy;
+    private readonly IMailAttachmentSource? _attachmentSource;
 
     public GraphSystemMailTransport(
         IOptions<GraphSystemMailOptions> options,
         GraphApplicationTokenSource tokens,
         TimeProvider clock,
-        MailAttachmentPolicy? attachmentPolicy = null
+        MailAttachmentPolicy? attachmentPolicy = null,
+        IMailAttachmentSource? attachmentSource = null
     )
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -64,6 +66,7 @@ public sealed class GraphSystemMailTransport : IMailTransport, IDisposable
         _tokens = tokens;
         _clock = clock;
         _policy = attachmentPolicy ?? MailAttachmentPolicy.Default;
+        _attachmentSource = attachmentSource;
         _mailboxId = settings.MailboxId;
         _allowedSenders = [.. settings.AllowedSenders];
         _root = settings.Graph.ServiceRoot;
@@ -94,6 +97,7 @@ public sealed class GraphSystemMailTransport : IMailTransport, IDisposable
                 new MailSizeLimit(_maximumMimeBytes),
                 _maximumRequestBytes,
                 _policy,
+                _attachmentSource,
                 _clock,
                 async token =>
                 {

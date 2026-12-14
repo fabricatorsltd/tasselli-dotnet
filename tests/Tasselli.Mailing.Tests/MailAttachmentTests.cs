@@ -931,12 +931,12 @@ public sealed partial class MailAttachmentTests
     }
 
     [Fact]
-    public async Task GraphSystemRefusesAReferenceBeforeAnyNetworkCall()
+    public async Task AnAdapterWithoutASourceRefusesAReferenceBeforeAnyNetworkCall()
     {
         await using GraphServer server = await GraphServer.StartAsync();
         var authority = new MailAuthority();
         using GraphMailTransport transport = server.Transport(authority);
-        await Assert.ThrowsAsync<ArgumentException>(() =>
+        await Assert.ThrowsAsync<MailAttachmentException>(() =>
             transport.SubmitAsync(
                 authority.Connection,
                 Message() with

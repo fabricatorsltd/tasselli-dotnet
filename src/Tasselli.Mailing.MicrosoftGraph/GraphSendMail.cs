@@ -35,13 +35,25 @@ internal static class GraphSendMail
         MailSizeLimit mimeLimit,
         long maximumRequestBytes,
         MailAttachmentPolicy policy,
+        IMailAttachmentSource? attachmentSource,
         TimeProvider clock,
         Func<CancellationToken, Task<string>> authorize,
         Func<CancellationToken, Task> admit,
         CancellationToken cancellationToken
     )
     {
-        using MimeMessage mime = MailMessageComposer.Create(message, policy);
+        using MailAttachmentResolution attachments =
+            await MailTransportAttachments.ResolveAsync(
+                message,
+                attachmentSource,
+                policy,
+                null,
+                cancellationToken
+            );
+        using MimeMessage mime = MailMessageComposer.Create(
+            attachments.Mail,
+            policy
+        );
         FormatOptions format = FormatOptions.Default.Clone();
         format.NewLineFormat = NewLineFormat.Dos;
         format.HiddenHeaders.Remove(HeaderId.Bcc);

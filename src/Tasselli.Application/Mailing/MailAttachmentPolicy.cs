@@ -24,7 +24,7 @@ public sealed class MailAttachmentPolicy
 
     /// <summary>The built-in allowlist and the default bounds.</summary>
     public static MailAttachmentPolicy Default { get; } =
-        new(new MailAttachmentOptions());
+        new(new MailAttachmentOptions(), TimeProvider.System);
 
     public long MaximumTotalBytes { get; }
 
@@ -32,7 +32,12 @@ public sealed class MailAttachmentPolicy
 
     public TimeSpan SourceTimeout { get; }
 
-    private MailAttachmentPolicy(MailAttachmentOptions options)
+    internal MailAttachmentBudget Budget { get; }
+
+    private MailAttachmentPolicy(
+        MailAttachmentOptions options,
+        TimeProvider clock
+    )
     {
         _rules = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -59,13 +64,17 @@ public sealed class MailAttachmentPolicy
         MaximumTotalBytes = options.MaximumTotalBytes;
         MaximumInFlightBytes = options.MaximumInFlightBytes;
         SourceTimeout = options.SourceTimeout;
+        Budget = new(options.MaximumInFlightBytes, clock);
     }
 
-    public static MailAttachmentPolicy From(MailAttachmentOptions options)
+    public static MailAttachmentPolicy From(
+        MailAttachmentOptions options,
+        TimeProvider? clock = null
+    )
     {
         ArgumentNullException.ThrowIfNull(options);
         return options.IsValid()
-            ? new(options)
+            ? new(options, clock ?? TimeProvider.System)
             : throw new ArgumentException(
                 "Invalid mail attachment options.",
                 nameof(options)

@@ -48,6 +48,7 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
     private readonly long _maximumMimeBytes;
     private readonly long _maximumRequestBytes;
     private readonly MailAttachmentPolicy _policy;
+    private readonly IMailAttachmentSource? _attachmentSource;
 
     public MailProvider Provider => MailProvider.MicrosoftGraph;
 
@@ -56,7 +57,8 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
         IMailConnectionAuthority authority,
         IMailAccessTokenSource tokens,
         TimeProvider clock,
-        MailAttachmentPolicy? attachmentPolicy = null
+        MailAttachmentPolicy? attachmentPolicy = null,
+        IMailAttachmentSource? attachmentSource = null
     )
     {
         GraphMailOptions settings = options.Value;
@@ -73,6 +75,7 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
         _tokens = tokens;
         _clock = clock;
         _policy = attachmentPolicy ?? MailAttachmentPolicy.Default;
+        _attachmentSource = attachmentSource;
         _maximumMimeBytes = settings.MaximumMimeBytes;
         _maximumRequestBytes = settings.MaximumRequestBytes;
         _http = new HttpClient(GraphSendMail.Handler, disposeHandler: false)
@@ -135,6 +138,7 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
             ),
             _maximumRequestBytes,
             _policy,
+            _attachmentSource,
             _clock,
             async token =>
             {

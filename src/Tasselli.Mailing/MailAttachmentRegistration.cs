@@ -28,11 +28,13 @@ public static class MailAttachmentRegistration
             )
             .ValidateOnStart();
         services.TryAddSingleton<MailAttachmentsEnabled>();
+        services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(provider =>
             MailAttachmentPolicy.From(
                 provider
                     .GetRequiredService<IOptions<MailAttachmentOptions>>()
-                    .Value
+                    .Value,
+                provider.GetRequiredService<TimeProvider>()
             )
         );
         return services;

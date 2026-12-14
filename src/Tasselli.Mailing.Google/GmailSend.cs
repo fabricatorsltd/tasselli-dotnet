@@ -38,12 +38,24 @@ internal static class GmailSend
         OutgoingMail message,
         MailSizeLimit mimeLimit,
         MailAttachmentPolicy policy,
+        IMailAttachmentSource? attachmentSource,
         TimeProvider clock,
         Func<CancellationToken, Task<string>> authorize,
         CancellationToken cancellationToken
     )
     {
-        using MimeMessage mime = MailMessageComposer.Create(message, policy);
+        using MailAttachmentResolution attachments =
+            await MailTransportAttachments.ResolveAsync(
+                message,
+                attachmentSource,
+                policy,
+                null,
+                cancellationToken
+            );
+        using MimeMessage mime = MailMessageComposer.Create(
+            attachments.Mail,
+            policy
+        );
         FormatOptions format = FormatOptions.Default.Clone();
         format.NewLineFormat = NewLineFormat.Dos;
         // Gmail delivers to the Bcc header recipients.

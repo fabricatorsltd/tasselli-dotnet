@@ -75,12 +75,14 @@ public sealed class GoogleSystemMailTransport : IMailTransport, IDisposable
     private readonly HttpClient _http;
     private readonly long _maximumMimeBytes;
     private readonly MailAttachmentPolicy _policy;
+    private readonly IMailAttachmentSource? _attachmentSource;
 
     public GoogleSystemMailTransport(
         IOptions<GoogleSystemMailOptions> options,
         GoogleServiceAccountTokenSource tokens,
         TimeProvider clock,
-        MailAttachmentPolicy? attachmentPolicy = null
+        MailAttachmentPolicy? attachmentPolicy = null,
+        IMailAttachmentSource? attachmentSource = null
     )
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -104,6 +106,7 @@ public sealed class GoogleSystemMailTransport : IMailTransport, IDisposable
         _tokens = tokens;
         _clock = clock;
         _policy = attachmentPolicy ?? MailAttachmentPolicy.Default;
+        _attachmentSource = attachmentSource;
         _mailboxId = settings.MailboxId;
         _allowedSenders = [.. settings.AllowedSenders];
         _root = settings.Gmail.ServiceRoot;
@@ -135,6 +138,7 @@ public sealed class GoogleSystemMailTransport : IMailTransport, IDisposable
                     MailSizeLimitKind.ProviderMime
                 ),
                 _policy,
+                _attachmentSource,
                 _clock,
                 async token =>
                 {

@@ -86,7 +86,8 @@ public sealed class SmtpOptions
 public sealed class SmtpMailTransport(
     IOptions<SmtpOptions> options,
     TimeProvider clock,
-    MailAttachmentPolicy? attachmentPolicy = null
+    MailAttachmentPolicy? attachmentPolicy = null,
+    IMailAttachmentSource? attachmentSource = null
 ) : IMailTransport
 {
     private readonly SmtpOptions _options = RequireOptions(options);
@@ -100,8 +101,16 @@ public sealed class SmtpMailTransport(
     {
         try
         {
+            using MailAttachmentResolution attachments =
+                await MailTransportAttachments.ResolveAsync(
+                    message,
+                    attachmentSource,
+                    _policy,
+                    null,
+                    cancellationToken
+                );
             using MimeMessage mime = MailMessageComposer.Create(
-                message,
+                attachments.Mail,
                 _policy
             );
             return await SmtpOperation.RunAsync(
