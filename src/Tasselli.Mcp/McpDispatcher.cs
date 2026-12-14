@@ -16,8 +16,6 @@ public sealed class McpDispatcher(
     ILogger<McpDispatcher> logger
 )
 {
-    private static readonly ActivitySource Activities = new("Tasselli.Mcp");
-
     public async Task<ToolSearchResult> SearchAsync(
         ClaimsPrincipal user,
         string? query = null,
@@ -29,84 +27,143 @@ public sealed class McpDispatcher(
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (
-            query?.Length > 200
-            || owner?.Length > 128
-            || offset is < 0 or > 10000
-            || limit is < 1 or > 20
-        )
-        {
-            throw new McpDispatchException("Mcp.InvalidSearch");
-        }
-        McpCaller caller = await binder.BindAsync(user, cancellationToken);
-        string[] terms = (query ?? "").Split(
-            ' ',
-            StringSplitOptions.RemoveEmptyEntries
-                | StringSplitOptions.TrimEntries
+        string kind = McpCallerKind.Of(user);
+        using Activity? activity = McpTelemetry.Activities.StartActivity(
+            "tasselli.mcp.catalog.search"
         );
-        var visible = new List<ToolDescriptor>();
-        foreach (IMcpTool tool in catalog.Tools)
+        activity?.SetTag(McpTelemetry.CallerKindTag, kind);
+        string outcome = McpTelemetry.Failed;
+        string? errorType = null;
+        try
         {
-            ToolDescriptor descriptor = tool.Descriptor;
-            string searchable = descriptor.Id + " " + descriptor.Summary;
             if (
-                (owner is null || descriptor.Owner == owner)
-                && terms.All(term =>
-                    searchable.Contains(
-                        term,
-                        StringComparison.OrdinalIgnoreCase
+                query?.Length > 200
+                || owner?.Length > 128
+                || offset is < 0 or > 10000
+                || limit is < 1 or > 20
+            )
+            {
+                throw new McpDispatchException("Mcp.InvalidSearch");
+            }
+            McpCaller caller = await binder.BindAsync(user, cancellationToken);
+            string[] terms = (query ?? "").Split(
+                ' ',
+                StringSplitOptions.RemoveEmptyEntries
+                    | StringSplitOptions.TrimEntries
+            );
+            var visible = new List<ToolDescriptor>();
+            foreach (IMcpTool tool in catalog.Tools)
+            {
+                ToolDescriptor descriptor = tool.Descriptor;
+                string searchable = descriptor.Id + " " + descriptor.Summary;
+                if (
+                    (owner is null || descriptor.Owner == owner)
+                    && terms.All(term =>
+                        searchable.Contains(
+                            term,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    )
+                    && await authorization.AllowsAsync(
+                        caller,
+                        descriptor,
+                        cancellationToken
                     )
                 )
-                && await authorization.AllowsAsync(
-                    caller,
-                    descriptor,
-                    cancellationToken
+                {
+                    visible.Add(descriptor);
+                }
+            }
+            string revision = Convert.ToHexStringLower(
+                SHA256.HashData(
+                    Encoding.UTF8.GetBytes(
+                        catalog.Revision
+                            + "\0"
+                            + caller.ScopeKey
+                            + "\0"
+                            + query
+                            + "\0"
+                            + owner
+                            + "\0"
+                            + string.Join(
+                                ':',
+                                visible.Select(x => x.ContractHash)
+                            )
+                    )
                 )
+            );
+            if (
+                (offset > 0 || catalogRevision is not null)
+                && catalogRevision != revision
             )
             {
-                visible.Add(descriptor);
+                throw new McpDispatchException("Mcp.CatalogChanged");
             }
-        }
-        string revision = Convert.ToHexStringLower(
-            SHA256.HashData(
-                Encoding.UTF8.GetBytes(
-                    catalog.Revision
-                        + "\0"
-                        + caller.ScopeKey
-                        + "\0"
-                        + query
-                        + "\0"
-                        + owner
-                        + "\0"
-                        + string.Join(':', visible.Select(x => x.ContractHash))
-                )
-            )
-        );
-        if (
-            (offset > 0 || catalogRevision is not null)
-            && catalogRevision != revision
-        )
-        {
-            throw new McpDispatchException("Mcp.CatalogChanged");
-        }
-        var page = new List<ToolDescriptor>();
-        int position = offset,
-            length = 0;
-        for (; position < visible.Count && page.Count < limit; position++)
-        {
-            int itemLength = JsonSerializer.Serialize(visible[position]).Length;
-            if (length + itemLength > 250000)
+            var page = new List<ToolDescriptor>();
+            int position = offset,
+                length = 0;
+            for (; position < visible.Count && page.Count < limit; position++)
             {
-                break;
+                int itemLength = JsonSerializer
+                    .Serialize(visible[position])
+                    .Length;
+                if (length + itemLength > 250000)
+                {
+                    break;
+                }
+                page.Add(visible[position]);
+                length += itemLength;
             }
-            page.Add(visible[position]);
-            length += itemLength;
+            var result = new ToolSearchResult(
+                [.. page],
+                revision,
+                position < visible.Count ? position : null
+            );
+            activity?.SetTag(McpTelemetry.ResultCountTag, page.Count);
+            outcome = McpTelemetry.Success;
+            return result;
         }
-        return new(
-            [.. page],
-            revision,
-            position < visible.Count ? position : null
-        );
+        catch (McpDispatchException ex) when (McpTelemetry.IsRefusal(ex.Code))
+        {
+            outcome = McpTelemetry.Refused;
+            errorType = ex.Code;
+            if (logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning(
+                    "MCP catalog search refused with {Reason}",
+                    ex.Code
+                );
+            }
+            throw;
+        }
+        catch (OperationCanceledException ex)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            outcome = McpTelemetry.Cancelled;
+            errorType = McpTelemetry.ErrorType(ex);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            errorType = McpTelemetry.ErrorType(ex);
+            if (logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning(
+                    "MCP catalog search failed with {ErrorType}",
+                    errorType
+                );
+            }
+            throw;
+        }
+        finally
+        {
+            if (outcome != McpTelemetry.Success)
+            {
+                activity?.SetStatus(ActivityStatusCode.Error);
+                activity?.SetTag(McpTelemetry.ErrorTag, errorType);
+            }
+            McpTelemetry.RecordSearch(kind, outcome, errorType);
+        }
     }
 
     public async Task<JsonElement> CallAsync(
@@ -120,58 +177,69 @@ public sealed class McpDispatcher(
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (
-            toolId.Length > 128
-            || version.Length > 80
-            || contractHash.Length != 64
-            || operationKey is not null
-                && (
-                    operationKey.Length > 200
-                    || operationKey.Any(char.IsControl)
-                )
-            || arguments.ValueKind != JsonValueKind.Object
-            || arguments.GetRawText().Length > 65536
-        )
-        {
-            throw new McpDispatchException("Mcp.InvalidArguments");
-        }
-        using Activity? activity = Activities.StartActivity("mcp.tool.call");
-        McpCaller caller = await binder.BindAsync(user, cancellationToken);
+        // The tool name of a span, a metric and a log is the catalog id or
+        // "unknown": toolId is chosen by the caller and has no bound.
         IMcpTool? tool = catalog.Tools.FirstOrDefault(x =>
             x.Descriptor.Id == toolId
         );
-        if (
-            tool is null
-            || !await authorization.AllowsAsync(
-                caller,
-                tool.Descriptor,
-                cancellationToken
-            )
-        )
-        {
-            throw new McpDispatchException("Mcp.ToolUnavailable");
-        }
-        if (
-            version != tool.Descriptor.Version
-            || contractHash != tool.Descriptor.ContractHash
-        )
-        {
-            throw new McpDispatchException("Mcp.ContractChanged");
-        }
-        if (
-            !tool.Descriptor.ReadOnly
-            && (
-                string.IsNullOrWhiteSpace(operationKey)
-                || operationKey.Length > 200
-                || operationKey.Any(char.IsControl)
-            )
-        )
-        {
-            throw new McpDispatchException("Mcp.OperationKeyRequired");
-        }
-        activity?.SetTag("mcp.tool.name", toolId);
+        string name = tool?.Descriptor.Id ?? McpTelemetry.UnknownTool;
+        string kind = McpCallerKind.Of(user);
+        long started = Stopwatch.GetTimestamp();
+        using Activity? activity = McpTelemetry.Activities.StartActivity(
+            "execute_tool " + name
+        );
+        activity?.SetTag(McpTelemetry.OperationTag, "execute_tool");
+        activity?.SetTag(McpTelemetry.ToolTag, name);
+        activity?.SetTag(McpTelemetry.CallerKindTag, kind);
+        string outcome = McpTelemetry.Failed;
+        string? errorType = null;
         try
         {
+            if (
+                toolId.Length > 128
+                || version.Length > 80
+                || contractHash.Length != 64
+                || operationKey is not null
+                    && (
+                        operationKey.Length > 200
+                        || operationKey.Any(char.IsControl)
+                    )
+                || arguments.ValueKind != JsonValueKind.Object
+                || arguments.GetRawText().Length > 65536
+            )
+            {
+                throw new McpDispatchException("Mcp.InvalidArguments");
+            }
+            McpCaller caller = await binder.BindAsync(user, cancellationToken);
+            if (
+                tool is null
+                || !await authorization.AllowsAsync(
+                    caller,
+                    tool.Descriptor,
+                    cancellationToken
+                )
+            )
+            {
+                throw new McpDispatchException("Mcp.ToolUnavailable");
+            }
+            if (
+                version != tool.Descriptor.Version
+                || contractHash != tool.Descriptor.ContractHash
+            )
+            {
+                throw new McpDispatchException("Mcp.ContractChanged");
+            }
+            if (
+                !tool.Descriptor.ReadOnly
+                && (
+                    string.IsNullOrWhiteSpace(operationKey)
+                    || operationKey.Length > 200
+                    || operationKey.Any(char.IsControl)
+                )
+            )
+            {
+                throw new McpDispatchException("Mcp.OperationKeyRequired");
+            }
             JsonElement result = await tool.InvokeAsync(
                 caller with
                 {
@@ -181,28 +249,80 @@ public sealed class McpDispatcher(
                 services,
                 cancellationToken
             );
-            if (result.GetRawText().Length > 262144)
+            string raw = result.GetRawText();
+            if (McpTelemetry.ResultSize.Enabled)
+            {
+                McpTelemetry.ResultSize.Record(
+                    Encoding.UTF8.GetByteCount(raw),
+                    new KeyValuePair<string, object?>(
+                        McpTelemetry.ToolTag,
+                        name
+                    ),
+                    new KeyValuePair<string, object?>(
+                        McpTelemetry.CallerKindTag,
+                        kind
+                    )
+                );
+            }
+            if (raw.Length > 262144)
             {
                 throw new McpDispatchException("Mcp.ResultTooLarge");
             }
+            outcome = McpTelemetry.Success;
             if (logger.IsEnabled(LogLevel.Information))
             {
-                logger.LogInformation("MCP tool {ToolId} completed", toolId);
+                logger.LogInformation("MCP tool {ToolId} completed", name);
             }
             return result;
         }
+        catch (McpDispatchException ex) when (McpTelemetry.IsRefusal(ex.Code))
+        {
+            outcome = McpTelemetry.Refused;
+            errorType = ex.Code;
+            if (logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning(
+                    "MCP tool {ToolId} refused with {Reason}",
+                    name,
+                    ex.Code
+                );
+            }
+            throw;
+        }
+        catch (OperationCanceledException ex)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            outcome = McpTelemetry.Cancelled;
+            errorType = McpTelemetry.ErrorType(ex);
+            throw;
+        }
         catch (Exception ex)
         {
-            activity?.SetStatus(ActivityStatusCode.Error);
+            errorType = McpTelemetry.ErrorType(ex);
             if (logger.IsEnabled(LogLevel.Warning))
             {
                 logger.LogWarning(
                     "MCP tool {ToolId} failed with {ErrorType}",
-                    toolId,
-                    ex.GetType().Name
+                    name,
+                    errorType
                 );
             }
             throw;
+        }
+        finally
+        {
+            if (outcome != McpTelemetry.Success)
+            {
+                activity?.SetStatus(ActivityStatusCode.Error);
+                activity?.SetTag(McpTelemetry.ErrorTag, errorType);
+            }
+            McpTelemetry.RecordCall(
+                name,
+                kind,
+                outcome,
+                errorType,
+                Stopwatch.GetElapsedTime(started).TotalSeconds
+            );
         }
     }
 }
