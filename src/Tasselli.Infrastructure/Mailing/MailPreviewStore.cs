@@ -106,8 +106,8 @@ internal static partial class MailPreviewCapture
 {
     private static readonly TimeSpan CaptureTimeout = TimeSpan.FromSeconds(30);
 
-    public static async Task CaptureAsync<TContext>(
-        IDbContextFactory<TContext> factory,
+    public static async Task CaptureAsync(
+        Func<CancellationToken, ValueTask<DbContext>> open,
         IServiceProvider services,
         MailPreviewOptions previews,
         IBinarySecretProtector protector,
@@ -120,7 +120,6 @@ internal static partial class MailPreviewCapture
         ILogger logger,
         CancellationToken stoppingToken
     )
-        where TContext : DbContext
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
             stoppingToken
@@ -133,9 +132,7 @@ internal static partial class MailPreviewCapture
             {
                 return;
             }
-            await using TContext context = await factory.CreateDbContextAsync(
-                cancellationToken
-            );
+            await using DbContext context = await open(cancellationToken);
             if (context.Model.FindEntityType(typeof(MailPreviewRecord)) is null)
             {
                 return;
