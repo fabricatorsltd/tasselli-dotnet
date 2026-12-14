@@ -35,11 +35,11 @@ public sealed class McpTelemetryCollection
 public sealed class McpTelemetryTests
 {
     private const string Hostile = "Hostile.Tool.7f3a-do-not-export";
-    private static readonly string[] collection = new[]
-    {
+    private static readonly string[] HostileIdCodes =
+    [
         "Mcp.ToolUnavailable",
         "Mcp.InvalidArguments",
-    };
+    ];
 
     [Fact]
     public void CallerKindClaimsEqualTheAuthenticationConstants()
@@ -193,7 +193,10 @@ public sealed class McpTelemetryTests
                 "anonymous",
                 span.GetTagItem("tasselli.mcp.caller.kind")
             );
-            Assert.Contains((string?)span.GetTagItem("error.type"), collection);
+            Assert.Contains(
+                (string?)span.GetTagItem("error.type"),
+                HostileIdCodes
+            );
         }
         Assert.Equal(4, probe.Logs.Count);
         foreach ((_, string message) in probe.Logs)
@@ -635,6 +638,11 @@ public sealed class McpTelemetryTests
             string Message
         )> _logs = new();
 
+        public ILogger<McpDispatcher> Logger { get; }
+        public List<Activity> Spans => [.. _stopped];
+        public List<Measurement> Measurements => [.. _measured];
+        public List<(LogLevel Level, string Message)> Logs => [.. _logs];
+
         public Probe()
         {
             Logger = new CaptureLogger(_logs);
@@ -657,11 +665,6 @@ public sealed class McpTelemetryTests
             _meters.SetMeasurementEventCallback<double>(Record);
             _meters.Start();
         }
-
-        public ILogger<McpDispatcher> Logger { get; }
-        public List<Activity> Spans => [.. _stopped];
-        public List<Measurement> Measurements => [.. _measured];
-        public List<(LogLevel Level, string Message)> Logs => [.. _logs];
 
         public string? Unit(string instrument) => _units[instrument];
 
@@ -742,7 +745,9 @@ public sealed class McpTelemetryTests
         ) => logs.Enqueue((logLevel, formatter(state, exception)));
     }
 
-    // A real MapTasselliMcp endpoint over the test server. The scheme reads
+    // A real MapTasselliMcp endpoint over the test server. UseAuthorization
+    // answers a denial itself before the adapter runs, as in a real host; the
+    // policy here lets the middleware pass so the adapter's own decision shows. The scheme reads
     // the principal from a header, so the policy outcome is chosen per call.
     private sealed class TransportHost : IAsyncDisposable
     {
@@ -771,12 +776,20 @@ public sealed class McpTelemetryTests
                                 >("header", null);
                             services
                                 .AddAuthorizationBuilder()
-                                .AddPolicy("mcp", policy =>
-                                    policy
+                                .AddPolicy("mcp", policy => policy
                                         .AddAuthenticationSchemes("header")
-                                        .RequireAuthenticatedUser()
-                                        .RequireClaim("allowed")
-                                );
+                                        // The middleware evaluates first
+                                        // and passes; the adapter evaluates
+                                        // a second time and decides.
+                                        .RequireAssertion(context =>
+                                            context.Resource is HttpContext http
+                                            && (
+                                                http.Items.TryAdd("seen", true)
+                                                || context.User.HasClaim(x =>
+                                                    x.Type == "allowed"
+                                                )
+                                            )
+                                        ));
                             var authority = new Authority();
                             services.AddSingleton<IMcpCallerBinder>(authority);
                             services.AddSingleton<IMcpToolAuthorization>(
