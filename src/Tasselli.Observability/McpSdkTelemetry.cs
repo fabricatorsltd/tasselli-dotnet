@@ -105,7 +105,11 @@ internal static class McpSdkTelemetry
 
     public static void ConfigureMetrics(MeterProviderBuilder metrics) =>
         metrics.AddView(instrument =>
-            instrument.Meter.Name == TelemetryNames.McpSdk
+            string.Equals(
+                instrument.Meter.Name,
+                TelemetryNames.McpSdk,
+                StringComparison.OrdinalIgnoreCase
+            )
                 ? new MetricStreamConfiguration { TagKeys = MetricTags }
                 : null
         );
@@ -116,7 +120,10 @@ internal static class McpSdkTelemetry
         {
             if (
                 data.CategoryName is not { } category
-                || !category.StartsWith(LogCategory, StringComparison.Ordinal)
+                || !category.StartsWith(
+                    LogCategory,
+                    StringComparison.OrdinalIgnoreCase
+                )
             )
             {
                 return;
@@ -132,7 +139,13 @@ internal static class McpSdkTelemetry
     {
         public override void OnEnd(Activity data)
         {
-            if (data.Source.Name != TelemetryNames.McpSdk)
+            if (
+                !string.Equals(
+                    data.Source.Name,
+                    TelemetryNames.McpSdk,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
             {
                 return;
             }
