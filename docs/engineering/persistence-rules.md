@@ -11,8 +11,9 @@ into a statement.
 `scripts/verify.sh verify` fails when a file under `src/` uses `FromSql*`,
 `ExecuteSql*`, `SqlQuery*`, `CreateCommand`, `CommandText`, a provider command
 type (`SqlCommand`, `NpgsqlCommand`, `SqliteCommand`, `MySqlCommand`,
-`OracleCommand`) or `DbCommand` other than as a parameter. EF interceptor
-overrides receive a `DbCommand` parameter and may read timing, never its text.
+`OracleCommand`) or `DbCommand` other than as a parameter or an override
+return type. EF interceptor overrides receive and return a `DbCommand` and may
+read timing, never its text.
 Model APIs that take SQL text are rejected as well: `ToSqlQuery`,
 `HasCheckConstraint`, `ToFunction`, `HasDefaultValueSql` and
 `HasComputedColumnSql` with arguments, and `HasFilter` with anything but

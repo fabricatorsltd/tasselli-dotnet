@@ -351,8 +351,10 @@ internal static partial class SourceChecks
     }
 
     // TAS0002: packages reach the database only through EF Core queries and
-    // ExecuteUpdate/ExecuteDelete. A DbCommand parameter is allowed because EF
-    // interceptor overrides receive one; reading or building SQL is not. Model
+    // ExecuteUpdate/ExecuteDelete. A DbCommand parameter, also the last one
+    // alone on its line before the closing parenthesis, and an override return
+    // type are allowed because EF interceptor overrides receive and return
+    // one; reading or building SQL is not. Model
     // APIs that take SQL text are rejected too; HasFilter(null) only removes
     // SQL Server's default unique-index filter.
     private static void VerifyNoHandWrittenSql()
@@ -363,8 +365,14 @@ internal static partial class SourceChecks
                     + "entity.HasCheckConstraint(\"ck\", \"x > 0\");\n"
                     + "index.HasFilter(\"[x] IS NOT NULL\");\n"
                     + "index.HasFilter(null);\n"
-                    + "column.HasDefaultValueSql();"
-            ).Count != 3
+                    + "column.HasDefaultValueSql();\n"
+                    + "public override DbCommand CommandCreated(\n"
+                    + "    DbCommand result\n"
+                    + ")\n"
+                    + "DbCommand made = Build();\n"
+                    + "DbCommand cmd\n"
+                    + "    = conn.CreateCommand();"
+            ).Count != 6
         )
         {
             throw new InvalidOperationException("TAS0002 self-check failed.");
@@ -406,9 +414,14 @@ internal static partial class SourceChecks
         for (int i = 0; i < text.Length; i++)
         {
             string line = text[i].TrimStart();
+            // A last parameter alone on its line is followed by ")".
+            string next =
+                i + 1 < text.Length && text[i + 1].TrimStart().StartsWith(')')
+                    ? ")"
+                    : "";
             if (
                 !line.StartsWith("//", StringComparison.Ordinal)
-                && RawSql().IsMatch(line)
+                && RawSql().IsMatch(line.TrimEnd() + next)
             )
             {
                 lines.Add(i + 1);
@@ -418,7 +431,7 @@ internal static partial class SourceChecks
     }
 
     [GeneratedRegex(
-        @"\b(FromSql\w*|ExecuteSql\w*|SqlQuery\w*|ToSqlQuery|HasCheckConstraint|ToFunction|CreateCommand|CommandText|(Npgsql|Sqlite|Sql|MySql|Oracle)Command)\b|\bDbCommand\b(?!\s+\w+\s*[,)])|\b(HasDefaultValueSql|HasComputedColumnSql)\b(?!\s*\(\s*\))|\bHasFilter\b(?!\s*\(\s*null\s*\))"
+        @"\b(FromSql\w*|ExecuteSql\w*|SqlQuery\w*|ToSqlQuery|HasCheckConstraint|ToFunction|CreateCommand|CommandText|(Npgsql|Sqlite|Sql|MySql|Oracle)Command)\b|(?<!\boverride\s+)\bDbCommand\b(?!\s+\w+\s*[,)])|\b(HasDefaultValueSql|HasComputedColumnSql)\b(?!\s*\(\s*\))|\bHasFilter\b(?!\s*\(\s*null\s*\))"
     )]
     private static partial Regex RawSql();
 
