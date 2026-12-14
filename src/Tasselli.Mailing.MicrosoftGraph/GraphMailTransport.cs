@@ -159,6 +159,7 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
             _maximumRequestBytes,
             _policy,
             _attachmentSource,
+            connection.DatabaseIndex,
             _large,
             _clock,
             async token =>

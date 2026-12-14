@@ -327,7 +327,7 @@ internal sealed class MailOutboxWorker(
         return text.Length > 512 ? text[..512] : text;
     }
 
-    private static MailOutboxEntry Entry(MailOutboxRecord row) =>
+    private MailOutboxEntry Entry(MailOutboxRecord row) =>
         new(
             row.Id,
             row.AppId,
@@ -341,7 +341,10 @@ internal sealed class MailOutboxWorker(
             row.CorrelationKey,
             row.Context,
             new DateTimeOffset(row.CreatedUtcTicks, TimeSpan.Zero)
-        );
+        )
+        {
+            DatabaseIndex = DatabaseIndex,
+        };
 
     private long Now() => clock.GetUtcNow().UtcTicks;
 
@@ -485,14 +488,19 @@ internal sealed class MailOutboxWorker(
     {
         try
         {
+            // Cleared when the item ends, so work that outlives it reads null.
+            using IDisposable ambient = MailDispatchContext.Begin(
+                DatabaseIndex
+            );
             await ProcessCoreAsync(row, settings, stoppingToken);
         }
         catch (Exception error)
         {
             // The lease expires and another claim retries or sweeps the item.
             logger.LogError(
-                "Mail outbox item {ItemId} failed with {ErrorType}.",
+                "Mail outbox item {ItemId} in database {DatabaseIndex} failed with {ErrorType}.",
                 row.Id,
+                DatabaseIndex,
                 error.GetType().Name
             );
         }
@@ -640,7 +648,7 @@ internal sealed class MailOutboxWorker(
                 ListUnsubscribe = model.ListUnsubscribe,
                 Attachments = model.Attachments,
             };
-            submit = Transport(row.Sender, services);
+            submit = Transport(row.Sender, DatabaseIndex, services);
             resolution = await MailAttachments.ResolveAsync(
                 mail,
                 services.GetService<IMailAttachmentSource>(),
@@ -756,7 +764,7 @@ internal sealed class MailOutboxWorker(
         OutgoingMail,
         CancellationToken,
         Task<MailSubmission>
-    > Transport(string? sender, IServiceProvider services)
+    > Transport(string? sender, short? index, IServiceProvider services)
     {
         if (sender is null)
         {
@@ -771,7 +779,8 @@ internal sealed class MailOutboxWorker(
             ?? throw new MailSubmissionException(
                 MailFailure.InvalidConfiguration
             );
-        return (mail, token) => connected.SubmitAsync(sender, mail, token);
+        return (mail, token) =>
+            connected.SubmitAsync(sender, index, mail, token);
     }
 
     private async Task<bool> StoreRenderingAsync(
@@ -887,7 +896,10 @@ internal sealed class MailOutboxWorker(
             stage,
             error,
             started
-        );
+        )
+        {
+            DatabaseIndex = DatabaseIndex,
+        };
         MailFailureVerdict? verdict;
         try
         {
@@ -969,8 +981,9 @@ internal sealed class MailOutboxWorker(
             }
         );
         logger.LogWarning(
-            "Mail outbox item {ItemId} attempt {Attempt} ended {State} with {Failure} {StatusCode}.",
+            "Mail outbox item {ItemId} in database {DatabaseIndex} attempt {Attempt} ended {State} with {Failure} {StatusCode}.",
             row.Id,
+            DatabaseIndex,
             row.Attempts,
             outcome.Target,
             failure?.Failure,

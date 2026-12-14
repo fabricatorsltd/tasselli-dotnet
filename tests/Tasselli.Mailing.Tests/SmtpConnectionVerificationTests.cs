@@ -48,7 +48,8 @@ public sealed class SmtpConnectionVerificationTests
             Options(first.Port, "first", "first-password")
         );
         MailConnectionVerification original = await verifier.VerifyAsync(
-            authority.Connection.Id
+            authority.Connection.Id,
+            null
         );
         Assert.Equal(1, original.ConnectionRevision);
         AssertNoMail(first);
@@ -64,7 +65,8 @@ public sealed class SmtpConnectionVerificationTests
         );
         authority.Connection = authority.Connection with { Revision = 2 };
         MailConnectionVerification changed = await verifier.VerifyAsync(
-            authority.Connection.Id
+            authority.Connection.Id,
+            null
         );
         Assert.Equal(2, changed.ConnectionRevision);
         AssertNoMail(second);
@@ -81,6 +83,7 @@ public sealed class SmtpConnectionVerificationTests
         authority.Connection = authority.Connection with { Revision = 3 };
         MailSubmission sent = await sender.SubmitAsync(
             authority.Connection.Id,
+            null,
             new(
                 "dynamic@example.test",
                 "sender@example.test",
@@ -120,7 +123,7 @@ public sealed class SmtpConnectionVerificationTests
         using ServiceProvider provider = Provider(authority);
         MailConnectionVerification result = await provider
             .GetRequiredService<IConnectedMailConnectionVerifier>()
-            .VerifyAsync(authority.Connection.Id);
+            .VerifyAsync(authority.Connection.Id, null);
         Assert.Equal(authority.Connection.Revision, result.ConnectionRevision);
         Assert.Equal(MailProvider.Smtp, result.Provider);
         AssertNoMail(server);
@@ -150,7 +153,7 @@ public sealed class SmtpConnectionVerificationTests
             await Assert.ThrowsAsync<MailConnectionVerificationException>(() =>
                 provider
                     .GetRequiredService<IConnectedMailConnectionVerifier>()
-                    .VerifyAsync(authority.Connection.Id)
+                    .VerifyAsync(authority.Connection.Id, null)
             );
         Assert.Equal(MailFailure.AuthenticationRequired, error.Failure);
         Assert.DoesNotContain(
@@ -174,14 +177,14 @@ public sealed class SmtpConnectionVerificationTests
             provider.GetRequiredService<IConnectedMailConnectionVerifier>();
         MailConnectionVerificationException denied =
             await Assert.ThrowsAsync<MailConnectionVerificationException>(() =>
-                verifier.VerifyAsync(authority.Connection.Id)
+                verifier.VerifyAsync(authority.Connection.Id, null)
             );
         Assert.Equal(MailFailure.Unavailable, denied.Failure);
         Assert.Equal(0, authority.Rechecks);
         using var stop = new CancellationTokenSource();
         await stop.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            verifier.VerifyAsync(authority.Connection.Id, stop.Token)
+            verifier.VerifyAsync(authority.Connection.Id, null, stop.Token)
         );
         Assert.Equal(0, authority.Rechecks);
     }
@@ -198,7 +201,7 @@ public sealed class SmtpConnectionVerificationTests
             await Assert.ThrowsAsync<MailConnectionVerificationException>(() =>
                 provider
                     .GetRequiredService<IConnectedMailConnectionVerifier>()
-                    .VerifyAsync(authority.Connection.Id)
+                    .VerifyAsync(authority.Connection.Id, null)
             );
         Assert.Equal(MailFailure.Unavailable, denied.Failure);
         Assert.Empty(server.Commands);
@@ -235,7 +238,7 @@ public sealed class SmtpConnectionVerificationTests
             provider.GetRequiredService<IConnectedMailConnectionVerifier>();
         if (accepted)
         {
-            await verifier.VerifyAsync(authority.Connection.Id);
+            await verifier.VerifyAsync(authority.Connection.Id, null);
             Assert.True(server.Encrypted);
         }
         else
@@ -243,7 +246,7 @@ public sealed class SmtpConnectionVerificationTests
             MailConnectionVerificationException error =
                 await Assert.ThrowsAsync<MailConnectionVerificationException>(
                     () =>
-                        verifier.VerifyAsync(authority.Connection.Id)
+                        verifier.VerifyAsync(authority.Connection.Id, null)
                 );
             Assert.Equal(MailFailure.Unavailable, error.Failure);
             Assert.Equal(MailTransportCause.Tls, error.Diagnostics!.Cause);

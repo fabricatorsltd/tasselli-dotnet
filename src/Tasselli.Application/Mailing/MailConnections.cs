@@ -48,14 +48,28 @@ public sealed record MailConnection(
     /// <summary>Optional trusted connection ceiling; never raises a host limit.</summary>
     public long? MaximumMimeBytes { get; init; }
 
+    /// <summary>
+    /// The database the authority read the connection in; null on a host
+    /// without tenant databases. A tenant authority must set it.
+    /// </summary>
+    public short? DatabaseIndex { get; init; }
+
     public override string ToString() => "[mail connection]";
 }
 
 /// <summary>Resolve current ownership/grants from trusted product context; deny absent access.</summary>
 public interface IMailConnectionAuthority
 {
+    /// <summary>
+    /// The connection with this id in the named database, with
+    /// MailConnection.DatabaseIndex set to it; null when that database holds
+    /// none. A connection id is unique only within its database, so never
+    /// search another one. databaseIndex is null on a host without tenant
+    /// databases.
+    /// </summary>
     Task<MailConnection?> ResolveAsync(
         string connectionId,
+        short? databaseIndex,
         MailCapability capability,
         CancellationToken cancellationToken
     );
@@ -74,10 +88,13 @@ public interface IConnectedMailTransport
     /// Throws MailSubmissionException for a known outcome. A failure other
     /// than UnknownOutcome must mean the mail was not sent. Report anything
     /// that might have reached the server, a cancellation or timeout after
-    /// sending started included, as UnknownOutcome.
+    /// sending started included, as UnknownOutcome. databaseIndex names the
+    /// database the connection lives in, null on a host without tenant
+    /// databases; it is never taken from the running request.
     /// </summary>
     Task<MailSubmission> SubmitAsync(
         string connectionId,
+        short? databaseIndex,
         OutgoingMail message,
         CancellationToken cancellationToken = default
     );
@@ -105,6 +122,7 @@ public enum MailTokenAudience
 /// <summary>Runtime-only bearer lease. Never serialize, persist or log its revealed value.</summary>
 public sealed class MailAccessToken(
     string connectionId,
+    short? databaseIndex,
     long connectionRevision,
     MailTokenAudience audience,
     DateTimeOffset expiresAt,
@@ -114,6 +132,10 @@ public sealed class MailAccessToken(
     private readonly string _value = value;
 
     public string ConnectionId { get; } = connectionId;
+
+    /// <summary>The database of the connection the token was issued for; key a token cache on it.</summary>
+    public short? DatabaseIndex { get; } = databaseIndex;
+
     public long ConnectionRevision { get; } = connectionRevision;
     public MailTokenAudience Audience { get; } = audience;
     public DateTimeOffset ExpiresAt { get; } = expiresAt;

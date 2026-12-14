@@ -14,6 +14,7 @@ public sealed class ConnectedMailConnectionVerifier(
 
     public async Task<MailConnectionVerification> VerifyAsync(
         string connectionId,
+        short? databaseIndex,
         CancellationToken cancellationToken = default
     )
     {
@@ -25,6 +26,7 @@ public sealed class ConnectedMailConnectionVerifier(
         }
         MailConnection? connection = await authority.ResolveAsync(
             connectionId,
+            databaseIndex,
             MailCapability.VerifyConnection,
             cancellationToken
         );
@@ -39,6 +41,12 @@ public sealed class ConnectedMailConnectionVerifier(
         {
             throw new MailConnectionVerificationException(
                 MailFailure.Unavailable
+            );
+        }
+        if (connection.DatabaseIndex != databaseIndex)
+        {
+            throw new MailConnectionVerificationException(
+                MailFailure.InvalidConfiguration
             );
         }
         return await verifier.VerifyAsync(connection, cancellationToken);

@@ -16,6 +16,7 @@ public sealed class ConnectedMailTransport(
 
     public async Task<MailSubmission> SubmitAsync(
         string connectionId,
+        short? databaseIndex,
         OutgoingMail message,
         CancellationToken cancellationToken = default
     )
@@ -27,12 +28,19 @@ public sealed class ConnectedMailTransport(
         }
         MailConnection? connection = await authority.ResolveAsync(
             connectionId,
+            databaseIndex,
             MailCapability.Send,
             cancellationToken
         );
         if (connection is null || connection.Id != connectionId)
         {
             throw new MailSubmissionException(MailFailure.Unavailable);
+        }
+        if (connection.DatabaseIndex != databaseIndex)
+        {
+            // The authority answered, but from another database: a host bug,
+            // not an unknown id.
+            throw new MailSubmissionException(MailFailure.InvalidConfiguration);
         }
         if (
             !_transports.TryGetValue(

@@ -118,7 +118,7 @@ public sealed class ConnectedSmtpTransport(
                 message,
                 attachmentSource,
                 policy,
-                null,
+                connection.DatabaseIndex,
                 cancellationToken
             );
         ResolvedSmtpConnection profile = await _access.ResolveAsync(

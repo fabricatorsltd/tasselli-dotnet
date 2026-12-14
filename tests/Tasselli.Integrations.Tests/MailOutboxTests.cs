@@ -735,6 +735,7 @@ public sealed class MailOutboxTests
         Assert.Single(transport.Sent);
         Assert.Equal(other.MessageId, Assert.Single(connected.Sent).MessageId);
         Assert.Equal("conn-1", connected.Connection);
+        Assert.Null(Assert.Single(connected.Databases));
     }
 
     [Fact]
@@ -1988,14 +1989,25 @@ internal sealed class RecordingConnectedTransport : IConnectedMailTransport
     public System.Collections.Concurrent.ConcurrentQueue<OutgoingMail> Sent { get; } =
         new();
     public string? Connection { get; private set; }
+    public System.Collections.Concurrent.ConcurrentQueue<short?> Databases { get; } =
+        new();
+
+    // Returns null to accept the mail or throws to refuse it.
+    public Func<short?, MailSubmission?>? Behavior { get; set; }
 
     public Task<MailSubmission> SubmitAsync(
         string connectionId,
+        short? databaseIndex,
         OutgoingMail message,
         CancellationToken cancellationToken = default
     )
     {
         Connection = connectionId;
+        Databases.Enqueue(databaseIndex);
+        if (Behavior?.Invoke(databaseIndex) is { } custom)
+        {
+            return Task.FromResult(custom);
+        }
         Sent.Enqueue(message);
         return Task.FromResult(
             new MailSubmission(message.MessageId, DateTimeOffset.UnixEpoch)

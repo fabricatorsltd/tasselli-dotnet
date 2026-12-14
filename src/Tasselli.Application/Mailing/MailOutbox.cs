@@ -99,6 +99,9 @@ public sealed record MailOutboxEntry(
     DateTimeOffset CreatedAt
 )
 {
+    /// <summary>The database the row was read in; set by the dispatcher, null on a host without tenant databases.</summary>
+    public short? DatabaseIndex { get; init; }
+
     public override string ToString() => "[mail outbox entry]";
 }
 
@@ -306,6 +309,9 @@ public sealed record MailFailureContext(
     bool SubmissionStarted
 )
 {
+    /// <summary>The database of the row; set by the dispatcher, null on a host without tenant databases.</summary>
+    public short? DatabaseIndex { get; init; }
+
     public override string ToString() => "[mail failure context]";
 }
 

@@ -14,8 +14,10 @@ public sealed record MailConnectionVerification(
 /// <summary>Checks an authorized connection selector without submitting a message.</summary>
 public interface IConnectedMailConnectionVerifier
 {
+    /// <summary>databaseIndex names the database of the connection; null on a host without tenant databases.</summary>
     Task<MailConnectionVerification> VerifyAsync(
         string connectionId,
+        short? databaseIndex,
         CancellationToken cancellationToken = default
     );
 }

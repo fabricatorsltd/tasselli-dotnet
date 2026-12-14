@@ -179,6 +179,12 @@ public static class MailMessageComposer
         DateTimeOffset now
     )
     {
+        if (token.DatabaseIndex != connection.DatabaseIndex)
+        {
+            // A token cache keyed by connection id alone would hand one
+            // tenant's token to another: a host bug, not an expired token.
+            throw new MailSubmissionException(MailFailure.InvalidConfiguration);
+        }
         if (
             token.ConnectionId != connection.Id
             || token.ConnectionRevision != connection.Revision

@@ -69,7 +69,7 @@ public sealed class ConnectedSmtpTests
         };
         MailSubmission receipt = await provider
             .GetRequiredService<IConnectedMailTransport>()
-            .SubmitAsync("fixture", message);
+            .SubmitAsync("fixture", null, message);
         Assert.Equal(message.MessageId, receipt.MessageId);
         Assert.Equal(MailTransportNames.Smtp, receipt.Transport);
         string wire = await server.Body.Task.WaitAsync(
@@ -159,12 +159,12 @@ public sealed class ConnectedSmtpTests
         var router = new ConnectedMailTransport(authority, []);
         MailSubmissionException error =
             await Assert.ThrowsAsync<MailSubmissionException>(() =>
-                router.SubmitAsync("fixture", Message())
+                router.SubmitAsync("fixture", null, Message())
             );
         Assert.Equal(MailFailure.Unavailable, error.Failure);
         authority.Active = true;
         error = await Assert.ThrowsAsync<MailSubmissionException>(() =>
-            router.SubmitAsync("unknown", Message())
+            router.SubmitAsync("unknown", null, Message())
         );
         Assert.Equal(MailFailure.Unavailable, error.Failure);
     }

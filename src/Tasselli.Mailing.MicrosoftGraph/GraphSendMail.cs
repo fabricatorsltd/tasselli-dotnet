@@ -36,6 +36,7 @@ internal static class GraphSendMail
         long maximumRequestBytes,
         MailAttachmentPolicy policy,
         IMailAttachmentSource? attachmentSource,
+        short? databaseIndex,
         GraphLargeMessages? large,
         TimeProvider clock,
         Func<CancellationToken, Task<string>> authorize,
@@ -48,7 +49,7 @@ internal static class GraphSendMail
                 message,
                 attachmentSource,
                 policy,
-                null,
+                databaseIndex,
                 cancellationToken
             );
         using MimeMessage mime = MailMessageComposer.Create(

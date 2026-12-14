@@ -40,11 +40,11 @@ public sealed class GraphMailTests
         secondAuthority.Active = false;
         await first
             .ServiceProvider.GetRequiredService<IConnectedMailTransport>()
-            .SubmitAsync("fixture", Message());
+            .SubmitAsync("fixture", null, Message());
         await Assert.ThrowsAsync<MailSubmissionException>(() =>
             second
                 .ServiceProvider.GetRequiredService<IConnectedMailTransport>()
-                .SubmitAsync("fixture", Message())
+                .SubmitAsync("fixture", null, Message())
         );
         Assert.Single(server.Requests);
         Assert.Equal(1, firstAuthority.Rechecks);
@@ -92,7 +92,7 @@ public sealed class GraphMailTests
         };
         MailSubmission receipt = await provider
             .GetRequiredService<IConnectedMailTransport>()
-            .SubmitAsync(authority.Connection.Id, message);
+            .SubmitAsync(authority.Connection.Id, null, message);
         Assert.Equal(message.MessageId, receipt.MessageId);
         Assert.Equal(MailTransportNames.Graph, receipt.Transport);
         Assert.Equal(
@@ -260,6 +260,7 @@ public sealed class GraphMailTests
             Token = () =>
                 new(
                     invalid == "connection" ? "other" : "fixture",
+                    null,
                     invalid == "revision" ? 0 : 1,
                     invalid == "audience"
                         ? MailTokenAudience.Imap
@@ -351,6 +352,7 @@ public sealed class GraphMailTests
     {
         var token = new MailAccessToken(
             "fixture",
+            null,
             1,
             MailTokenAudience.MicrosoftGraph,
             DateTimeOffset.UtcNow,

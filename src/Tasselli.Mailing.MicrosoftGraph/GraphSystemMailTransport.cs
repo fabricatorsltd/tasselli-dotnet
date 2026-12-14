@@ -102,6 +102,7 @@ public sealed class GraphSystemMailTransport : IMailTransport, IDisposable
                 _maximumRequestBytes,
                 _policy,
                 _attachmentSource,
+                null,
                 _large,
                 _clock,
                 async token =>

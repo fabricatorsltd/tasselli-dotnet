@@ -91,6 +91,13 @@ public static class MailOutboxRegistration
                 "The mail outbox dispatcher needs a valid DefaultFrom."
             )
             .ValidateOnStart();
+        services.AddSingleton(new MailDispatcherKind(false));
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IHostedService,
+                MailDispatcherStartCheck
+            >()
+        );
         services.TryAddSingleton<MailOutboxDispatcher<TContext>>();
         services.AddSingleton<IHostedService>(provider =>
             provider.GetRequiredService<MailOutboxDispatcher<TContext>>()

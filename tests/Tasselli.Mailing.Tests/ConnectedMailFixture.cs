@@ -35,12 +35,14 @@ internal sealed class MailAuthority
 
     public Task<MailConnection?> ResolveAsync(
         string connectionId,
+        short? databaseIndex,
         MailCapability capability,
         CancellationToken cancellationToken
     ) =>
         Task.FromResult(
             Active
             && connectionId == Connection.Id
+            && databaseIndex == Connection.DatabaseIndex
             && Connection.Capabilities.HasFlag(capability)
                 ? Connection
                 : null
@@ -76,6 +78,7 @@ internal sealed class MailAuthority
             Token?.Invoke()
                 ?? new MailAccessToken(
                     connection.Id,
+                    connection.DatabaseIndex,
                     connection.Revision,
                     audience,
                     DateTimeOffset.UtcNow.AddMinutes(5),
