@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Security.Cryptography;
 using System.Text;
@@ -279,18 +280,22 @@ public sealed class LoginFlowService
         switch (result.Status)
         {
             case PasswordLoginStatus.Failed:
-                throw new StrongAuthenticationException(
-                    "Authentication.InvalidCredentials"
+                throw Refused(
+                    new StrongAuthenticationException(
+                        "Authentication.InvalidCredentials"
+                    )
                 );
             case PasswordLoginStatus.Throttled:
-                throw new StrongAuthenticationException(
-                    "Authentication.AttemptsExceeded"
-                )
-                {
-                    RetryAfterSeconds = result.RetryAfterSeconds ?? 1,
-                };
+                throw Refused(
+                    new StrongAuthenticationException(
+                        "Authentication.AttemptsExceeded"
+                    )
+                    {
+                        RetryAfterSeconds = result.RetryAfterSeconds ?? 1,
+                    }
+                );
             case PasswordLoginStatus.Blocked when !result.HasSecondFactor:
-                throw Blocked(result.BlockedReason);
+                throw Refused(Blocked(result.BlockedReason));
         }
         if (
             result
@@ -395,116 +400,19 @@ public sealed class LoginFlowService
         CancellationToken ct = default
     )
     {
-        CheckStart(start);
-        (LoginContinuation current, LoginStep? replayed) = await OpenAsync(
-            continuation,
-            start.Client,
-            start,
-            ct
-        );
-        if (replayed is not null)
+        using Activity? activity = StartLogin("finish", null, null);
+        try
         {
-            return replayed;
-        }
-        LoginAccessState? access = current.Access;
-        if (current.Deferred)
-        {
-            // The finish request is a step of its own: judged again, and the
-            // stricter of it and the callback applies.
-            access = await StepAccessAsync(
-                current.Access,
-                true,
-                current.Subject,
-                current.PrimaryMethod,
-                ct
-            );
-            current = current with { Access = access };
-            if (
-                LoginAccess.Denies(access)
-                && !await HasFactorAsync(current.Subject, ct)
-            )
-            {
-                await Continuations()
-                    .DiscardAsync(
-                        current.Id,
-                        _clock.GetUtcNow(),
-                        CancellationToken.None
-                    );
-                throw NoFactorDenied(current.PrimaryMethod);
-            }
-        }
-        StrongAuthenticationMethods deferredMethods = current.Deferred
-            ? await MethodsAsync(
-                current.Subject,
-                current.VerifiedAt,
-                current.Epoch,
-                start.Client,
-                current.Resolution,
-                access,
-                ct
-            )
-            : StrongAuthenticationMethods.None;
-        if (
-            current.Deferred
-            && deferredMethods != StrongAuthenticationMethods.None
-        )
-        {
-            // A second factor is needed: a new continuation carries the
-            // finish request's options (the payload is written once). Only
-            // the caller that wins the reserve replaces it.
-            DateTimeOffset now = _clock.GetUtcNow();
-            string requestHash = RequestHash(start.RequestId);
-            RequireNotInFlight(current, requestHash, now);
-            if (current.ChallengeId is not null)
-            {
-                // Another finish already took the handoff.
-                throw Error("Authentication.InvalidProof");
-            }
-            await ReserveAsync(current, "deferred", requestHash, now, null, ct);
-            await Continuations().DiscardAsync(current.Id, now, ct);
-            return await StartAsync(
-                current.Subject,
-                current.PrimaryMethod,
-                current.VerifiedAt,
-                current.Epoch,
-                start,
-                current.Resolution,
-                current.ExternalIdentity,
-                current.EmailLinkLogin,
-                null,
-                ct,
-                null,
-                access,
-                true
+            return Outcome(
+                activity,
+                await FinishCoreAsync(continuation, start, ct)
             );
         }
-        if (
-            !current.Deferred
-            && current.Methods != StrongAuthenticationMethods.None
-        )
+        catch (Exception error)
+            when (AuthenticationActivities.Fail(activity, error))
         {
-            return new(LoginStepStatus.SecondFactorRequired, current.Subject)
-            {
-                Continuation = continuation,
-                ExpiresAt = current.ExpiresAt,
-                Methods = current.Methods,
-                RememberFactorScope = OfferedScope(
-                    current.Access,
-                    current.Methods
-                ),
-            };
+            throw;
         }
-        if (current.Deferred && LoginAccess.RequiresMultiFactor(access))
-        {
-            // No factor to ask for: a restricted session, or a refusal.
-            await SetupRestrictionAsync(current.Subject, ct);
-        }
-        // A deferred continuation finishes on its own row, so a retry of a
-        // lost response finds the receipt under the token it holds.
-        return await FinishPrimaryAsync(current, start, null, ct) with
-        {
-            Continuation = continuation,
-        };
     }
 
     /// <summary>Totp or Recovery as the second factor; reserves an attempt right before the code is verified.</summary>
@@ -516,145 +424,25 @@ public sealed class LoginFlowService
         CancellationToken ct = default
     )
     {
-        CheckStart(start);
-        if (
-            method
-            is not (
-                StrongAuthenticationMethods.Totp
-                or StrongAuthenticationMethods.Recovery
-            )
-        )
-        {
-            throw Error("Authentication.MethodUnavailable");
-        }
-        AuthenticationRules.Text(code, 64);
-        (LoginContinuation current, LoginStep? replayed) = await OpenAsync(
-            continuation,
-            start.Client,
-            start,
-            ct
-        );
-        if (replayed is not null)
-        {
-            return replayed;
-        }
-        RequireOffered(current, method);
-        // The factor step is judged again, before any attempt is spent, and
-        // the stricter of it and the primary applies after the code verified.
-        LoginAccessState? access = await StepAccessAsync(
-            current.Access,
-            true,
-            current.Subject,
-            current.PrimaryMethod,
-            ct
-        );
-        bool decoy = Decoys.TryMatchSubject(current.Subject, out Guid entryId);
-        string requestHash = RequestHash(start.RequestId);
-        DateTimeOffset now = _clock.GetUtcNow();
-        RequireNotInFlight(current, requestHash, now);
-        Acquired acquired = await AcquireAsync(
-            current.Subject,
-            start.NetworkPartition,
-            now,
-            ct
-        );
-        AuthenticationActor actor = Actor(current, start.Client);
-        AuthenticationPolicy? policy = await OverrideAsync(current, ct);
-        AuthenticationOptions challenge = await _actorScope.RunAsAsync(
-            actor,
-            () =>
-                _proofs.BeginVerificationAsync(
-                    method,
-                    AuthenticationPurpose.Login,
-                    current.Epoch,
-                    policy,
-                    ct
-                )
-        );
-        LoginContinuation reserved = await ReserveAsync(
-            current,
-            challenge.ChallengeId,
-            requestHash,
-            now,
-            acquired,
-            ct
-        );
-        AuthenticationTicket? proof;
+        using Activity? activity = StartLogin("second_factor", null, method);
         try
         {
-            proof = await _actorScope.RunAsAsync(actor, () =>
-                _proofs.CompleteVerificationAsync(
-                    challenge.ChallengeId,
+            return Outcome(
+                activity,
+                await CompleteSecondFactorCoreAsync(
+                    continuation,
+                    method,
                     code,
-                    AuthenticationPurpose.Login,
-                    current.Epoch,
-                    policy,
-                    policy is null && !decoy,
+                    start,
                     ct
                 )
             );
         }
-        catch (StrongAuthenticationException error)
-            when (error.Code == "Authentication.InvalidProof")
+        catch (Exception error)
+            when (AuthenticationActivities.Fail(activity, error))
         {
-            // The attempt is spent; the requestId is free again, so the
-            // client can resubmit it with the correct code.
-            if (decoy)
-            {
-                ReportDecoy(
-                    AuthenticationAttemptMethod.SecondFactor,
-                    AuthenticationAttemptOutcome.Rejected,
-                    current.Subject,
-                    entryId,
-                    start.NetworkPartition
-                );
-            }
-            await Continuations()
-                .TryReleaseRequestAsync(
-                    current.Id,
-                    reserved.Version,
-                    CancellationToken.None
-                );
             throw;
         }
-        if (decoy)
-        {
-            // Reached only when the code verified. Nothing was minted, and a
-            // decoy never signs in: the code is answered, and its request
-            // released, as a wrong one.
-            ReportDecoy(
-                AuthenticationAttemptMethod.SecondFactor,
-                AuthenticationAttemptOutcome.ProofVerified,
-                current.Subject,
-                entryId,
-                start.NetworkPartition
-            );
-            await Continuations()
-                .TryReleaseRequestAsync(
-                    current.Id,
-                    reserved.Version,
-                    CancellationToken.None
-                );
-            throw Error("Authentication.InvalidProof");
-        }
-        await ReleaseAsync(acquired.Released, now);
-        // The local challenge, not the re-read row, which a concurrent
-        // caller may have reserved since.
-        return await RememberAsync(
-            await CompleteAsync(
-                reserved,
-                challenge.ChallengeId,
-                proof,
-                start,
-                access,
-                ct
-            ),
-            current,
-            method,
-            start,
-            access,
-            ct
-        );
     }
 
     /// <summary>Begins the passkey second factor; the attempt is reserved here and the completion must name this challenge.</summary>
@@ -718,95 +506,37 @@ public sealed class LoginFlowService
         CancellationToken ct = default
     )
     {
-        CheckStart(start);
-        AuthenticationRules.Text(challengeId, 128);
-        (LoginContinuation current, LoginStep? replayed) = await OpenAsync(
-            continuation,
-            start.Client,
-            start,
-            ct
+        using Activity? activity = StartLogin(
+            "second_factor",
+            null,
+            StrongAuthenticationMethods.Passkey
         );
-        if (replayed is not null)
-        {
-            return replayed;
-        }
-        RequireOffered(current, StrongAuthenticationMethods.Passkey);
-        if (
-            current.ChallengeId != challengeId
-            || current.ReservedAt is not { } reservedAt
-        )
-        {
-            throw Error("Authentication.InvalidProof");
-        }
-        LoginAccessState? access = await StepAccessAsync(
-            current.Access,
-            true,
-            current.Subject,
-            current.PrimaryMethod,
-            ct
-        );
-        AuthenticationPolicy? policy = await OverrideAsync(current, ct);
-        bool decoy = Decoys.TryMatchSubject(current.Subject, out Guid entryId);
-        AuthenticationTicket? proof;
         try
         {
-            proof = await _actorScope.RunAsAsync(
-                Actor(current, start.Client),
-                () =>
-                    _proofs.CompletePasskeyLoginAsync(
-                        challengeId,
-                        credentialJson,
-                        current.Epoch,
-                        policy,
-                        policy is null && !decoy,
-                        ct
-                    )
+            return Outcome(
+                activity,
+                await CompletePasskeySecondFactorCoreAsync(
+                    continuation,
+                    challengeId,
+                    credentialJson,
+                    start,
+                    ct
+                )
             );
         }
-        catch (StrongAuthenticationException) when (decoy)
+        catch (Exception error)
+            when (AuthenticationActivities.Fail(activity, error))
         {
-            ReportDecoy(
-                AuthenticationAttemptMethod.SecondFactor,
-                AuthenticationAttemptOutcome.Rejected,
-                current.Subject,
-                entryId,
-                start.NetworkPartition
-            );
             throw;
         }
-        if (decoy)
-        {
-            // Reached only when the assertion verified; nothing was minted.
-            // The refusal path of a failed assertion releases nothing.
-            ReportDecoy(
-                AuthenticationAttemptMethod.SecondFactor,
-                AuthenticationAttemptOutcome.ProofVerified,
-                current.Subject,
-                entryId,
-                start.NetworkPartition
-            );
-            return await CompleteAsync(
-                current,
-                challengeId,
-                null,
-                start,
-                access,
-                ct
-            );
-        }
-        // The begin acquired the attempt at the time it reserved. Only the
-        // subject keys are given back: the begin's network is not stored, so
-        // the pair key it took stays counted.
-        await ReleaseAsync(Keys(current.Subject, null, false), reservedAt);
-        return await RememberAsync(
-            await CompleteAsync(current, challengeId, proof, start, access, ct),
-            current,
-            StrongAuthenticationMethods.Passkey,
-            start,
-            access,
-            ct
-        );
     }
+
+    // No admission registered for a runtime identity: refused.
+    internal static async Task<bool> IsActiveAsync(
+        IExternalAccountAdmission? admission,
+        ExternalAccountNamespace account,
+        CancellationToken ct
+    ) => admission is not null && await admission.IsActiveAsync(account, ct);
 
     // OIDC callback, no linked account: the validated identity behind a
     // single-use registration handle bound to the client context. The rows
@@ -870,13 +600,6 @@ public sealed class LoginFlowService
             expires
         );
     }
-
-    // No admission registered for a runtime identity: refused.
-    internal static async Task<bool> IsActiveAsync(
-        IExternalAccountAdmission? admission,
-        ExternalAccountNamespace account,
-        CancellationToken ct
-    ) => admission is not null && await admission.IsActiveAsync(account, ct);
 
     // Check order as for continuations (token, binding, application,
     // unconsumed, unexpired): a caller without the handle or the client
@@ -954,91 +677,36 @@ public sealed class LoginFlowService
         bool laterStep = false
     )
     {
-        CheckStart(start);
-        CheckPrimary(subject, method, epoch);
-        // Judged before anything about the account is read, so a policy that
-        // cannot be read is 503 for every primary alike.
-        LoginAccessState? access = await StepAccessAsync(
-            carried,
-            laterStep,
-            subject,
-            method,
-            ct
-        );
-        if (LoginAccess.Denies(access) && !await HasFactorAsync(subject, ct))
+        // The finish of a deferred login is traced by FinishAsync.
+        using Activity? activity = laterStep
+            ? null
+            : StartLogin("primary", method, null);
+        try
         {
-            // A Deny for a subject without a factor answers as the primary's
-            // rejection, whether or not the account is blocked.
-            throw NoFactorDenied(method);
-        }
-        StrongAuthenticationMethods methods = await MethodsAsync(
-            subject,
-            verifiedAt,
-            epoch,
-            start.Client,
-            resolution,
-            access,
-            ct
-        );
-        if (
-            methods == StrongAuthenticationMethods.None
-            && LoginAccess.RequiresMultiFactor(access)
-        )
-        {
-            // No factor to ask for: a restricted session, or a refusal now.
-            await SetupRestrictionAsync(subject, ct);
-        }
-        DateTimeOffset now = _clock.GetUtcNow();
-        (LoginContinuation created, string issued) = New(
-            subject,
-            method,
-            verifiedAt,
-            epoch,
-            AuthenticationRules.Hash(start.Client.Binding),
-            methods,
-            now,
-            token
-        );
-        created = created with
-        {
-            Persistent = start.Persistent,
-            ProductContext = start.ProductContext,
-            ExternalIdentity = external,
-            EmailLinkLogin = emailLinkLogin,
-            Resolution = resolution,
-            Access = access,
-        };
-        await Continuations().CreateAsync(created, ct);
-        if (methods != StrongAuthenticationMethods.None)
-        {
-            // A remembered factor the client presented may stand for the
-            // second factor; anything that does not hold asks for it.
-            if (
-                await RememberedLoginAsync(
-                    created,
+            return Outcome(
+                activity,
+                await StartCoreAsync(
+                    subject,
+                    method,
+                    verifiedAt,
+                    epoch,
                     start,
                     resolution,
-                    access,
+                    external,
+                    emailLinkLogin,
+                    minted,
+                    token,
+                    carried,
+                    laterStep,
                     ct
-                ) is
-                { } remembered
-            )
-            {
-                return remembered with { Continuation = issued };
-            }
-            return new(LoginStepStatus.SecondFactorRequired, subject)
-            {
-                Continuation = issued,
-                ExpiresAt = created.ExpiresAt,
-                Methods = methods,
-                RememberFactorScope = OfferedScope(access, methods),
-            };
+                )
+            );
         }
-        // The token lets a caller resend after a lost response.
-        return await FinishPrimaryAsync(created, start, minted, ct) with
+        catch (Exception error)
+            when (AuthenticationActivities.Fail(activity, error))
         {
-            Continuation = issued,
-        };
+            throw;
+        }
     }
 
     /// <summary>
@@ -1198,6 +866,474 @@ public sealed class LoginFlowService
         {
             throw Error("Authentication.InvalidInput");
         }
+    }
+
+    private async Task<LoginStep> FinishCoreAsync(
+        string continuation,
+        LoginStart start,
+        CancellationToken ct
+    )
+    {
+        CheckStart(start);
+        (LoginContinuation current, LoginStep? replayed) = await OpenAsync(
+            continuation,
+            start.Client,
+            start,
+            ct
+        );
+        if (replayed is not null)
+        {
+            return replayed;
+        }
+        LoginAccessState? access = current.Access;
+        if (current.Deferred)
+        {
+            // The finish request is a step of its own: judged again, and the
+            // stricter of it and the callback applies.
+            access = await StepAccessAsync(
+                current.Access,
+                true,
+                current.Subject,
+                current.PrimaryMethod,
+                ct
+            );
+            current = current with { Access = access };
+            if (
+                LoginAccess.Denies(access)
+                && !await HasFactorAsync(current.Subject, ct)
+            )
+            {
+                await Continuations()
+                    .DiscardAsync(
+                        current.Id,
+                        _clock.GetUtcNow(),
+                        CancellationToken.None
+                    );
+                throw NoFactorDenied(current.PrimaryMethod);
+            }
+        }
+        StrongAuthenticationMethods deferredMethods = current.Deferred
+            ? await MethodsAsync(
+                current.Subject,
+                current.VerifiedAt,
+                current.Epoch,
+                start.Client,
+                current.Resolution,
+                access,
+                ct
+            )
+            : StrongAuthenticationMethods.None;
+        if (
+            current.Deferred
+            && deferredMethods != StrongAuthenticationMethods.None
+        )
+        {
+            // A second factor is needed: a new continuation carries the
+            // finish request's options (the payload is written once). Only
+            // the caller that wins the reserve replaces it.
+            DateTimeOffset now = _clock.GetUtcNow();
+            string requestHash = RequestHash(start.RequestId);
+            RequireNotInFlight(current, requestHash, now);
+            if (current.ChallengeId is not null)
+            {
+                // Another finish already took the handoff.
+                throw Error("Authentication.InvalidProof");
+            }
+            await ReserveAsync(current, "deferred", requestHash, now, null, ct);
+            await Continuations().DiscardAsync(current.Id, now, ct);
+            return await StartAsync(
+                current.Subject,
+                current.PrimaryMethod,
+                current.VerifiedAt,
+                current.Epoch,
+                start,
+                current.Resolution,
+                current.ExternalIdentity,
+                current.EmailLinkLogin,
+                null,
+                ct,
+                null,
+                access,
+                true
+            );
+        }
+        if (
+            !current.Deferred
+            && current.Methods != StrongAuthenticationMethods.None
+        )
+        {
+            return new(LoginStepStatus.SecondFactorRequired, current.Subject)
+            {
+                Continuation = continuation,
+                ExpiresAt = current.ExpiresAt,
+                Methods = current.Methods,
+                RememberFactorScope = OfferedScope(
+                    current.Access,
+                    current.Methods
+                ),
+            };
+        }
+        if (current.Deferred && LoginAccess.RequiresMultiFactor(access))
+        {
+            // No factor to ask for: a restricted session, or a refusal.
+            await SetupRestrictionAsync(current.Subject, ct);
+        }
+        // A deferred continuation finishes on its own row, so a retry of a
+        // lost response finds the receipt under the token it holds.
+        return await FinishPrimaryAsync(current, start, null, ct) with
+        {
+            Continuation = continuation,
+        };
+    }
+
+    private async Task<LoginStep> CompleteSecondFactorCoreAsync(
+        string continuation,
+        StrongAuthenticationMethods method,
+        string code,
+        LoginStart start,
+        CancellationToken ct
+    )
+    {
+        CheckStart(start);
+        if (
+            method
+            is not (
+                StrongAuthenticationMethods.Totp
+                or StrongAuthenticationMethods.Recovery
+            )
+        )
+        {
+            throw Error("Authentication.MethodUnavailable");
+        }
+        AuthenticationRules.Text(code, 64);
+        (LoginContinuation current, LoginStep? replayed) = await OpenAsync(
+            continuation,
+            start.Client,
+            start,
+            ct
+        );
+        if (replayed is not null)
+        {
+            return replayed;
+        }
+        RequireOffered(current, method);
+        // The factor step is judged again, before any attempt is spent, and
+        // the stricter of it and the primary applies after the code verified.
+        LoginAccessState? access = await StepAccessAsync(
+            current.Access,
+            true,
+            current.Subject,
+            current.PrimaryMethod,
+            ct
+        );
+        bool decoy = Decoys.TryMatchSubject(current.Subject, out Guid entryId);
+        string requestHash = RequestHash(start.RequestId);
+        DateTimeOffset now = _clock.GetUtcNow();
+        RequireNotInFlight(current, requestHash, now);
+        Acquired acquired = await AcquireAsync(
+            current.Subject,
+            start.NetworkPartition,
+            now,
+            ct
+        );
+        AuthenticationActor actor = Actor(current, start.Client);
+        AuthenticationPolicy? policy = await OverrideAsync(current, ct);
+        AuthenticationOptions challenge = await _actorScope.RunAsAsync(
+            actor,
+            () =>
+                _proofs.BeginVerificationAsync(
+                    method,
+                    AuthenticationPurpose.Login,
+                    current.Epoch,
+                    policy,
+                    ct
+                )
+        );
+        LoginContinuation reserved = await ReserveAsync(
+            current,
+            challenge.ChallengeId,
+            requestHash,
+            now,
+            acquired,
+            ct
+        );
+        AuthenticationTicket? proof;
+        try
+        {
+            proof = await _actorScope.RunAsAsync(actor, () =>
+                _proofs.CompleteVerificationAsync(
+                    challenge.ChallengeId,
+                    code,
+                    AuthenticationPurpose.Login,
+                    current.Epoch,
+                    policy,
+                    policy is null && !decoy,
+                    ct
+                )
+            );
+        }
+        catch (StrongAuthenticationException error)
+            when (error.Code == "Authentication.InvalidProof")
+        {
+            // The attempt is spent; the requestId is free again, so the
+            // client can resubmit it with the correct code.
+            if (decoy)
+            {
+                ReportDecoy(
+                    AuthenticationAttemptMethod.SecondFactor,
+                    AuthenticationAttemptOutcome.Rejected,
+                    current.Subject,
+                    entryId,
+                    start.NetworkPartition
+                );
+            }
+            await Continuations()
+                .TryReleaseRequestAsync(
+                    current.Id,
+                    reserved.Version,
+                    CancellationToken.None
+                );
+            throw;
+        }
+        if (decoy)
+        {
+            // Reached only when the code verified. Nothing was minted, and a
+            // decoy never signs in: the code is answered, and its request
+            // released, as a wrong one.
+            ReportDecoy(
+                AuthenticationAttemptMethod.SecondFactor,
+                AuthenticationAttemptOutcome.ProofVerified,
+                current.Subject,
+                entryId,
+                start.NetworkPartition
+            );
+            await Continuations()
+                .TryReleaseRequestAsync(
+                    current.Id,
+                    reserved.Version,
+                    CancellationToken.None
+                );
+            throw Error("Authentication.InvalidProof");
+        }
+        await ReleaseAsync(acquired.Released, now);
+        // The local challenge, not the re-read row, which a concurrent
+        // caller may have reserved since.
+        return await RememberAsync(
+            await CompleteAsync(
+                reserved,
+                challenge.ChallengeId,
+                proof,
+                start,
+                access,
+                ct
+            ),
+            current,
+            method,
+            start,
+            access,
+            ct
+        );
+    }
+
+    private async Task<LoginStep> CompletePasskeySecondFactorCoreAsync(
+        string continuation,
+        string challengeId,
+        string credentialJson,
+        LoginStart start,
+        CancellationToken ct
+    )
+    {
+        CheckStart(start);
+        AuthenticationRules.Text(challengeId, 128);
+        (LoginContinuation current, LoginStep? replayed) = await OpenAsync(
+            continuation,
+            start.Client,
+            start,
+            ct
+        );
+        if (replayed is not null)
+        {
+            return replayed;
+        }
+        RequireOffered(current, StrongAuthenticationMethods.Passkey);
+        if (
+            current.ChallengeId != challengeId
+            || current.ReservedAt is not { } reservedAt
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+        LoginAccessState? access = await StepAccessAsync(
+            current.Access,
+            true,
+            current.Subject,
+            current.PrimaryMethod,
+            ct
+        );
+        AuthenticationPolicy? policy = await OverrideAsync(current, ct);
+        bool decoy = Decoys.TryMatchSubject(current.Subject, out Guid entryId);
+        AuthenticationTicket? proof;
+        try
+        {
+            proof = await _actorScope.RunAsAsync(
+                Actor(current, start.Client),
+                () =>
+                    _proofs.CompletePasskeyLoginAsync(
+                        challengeId,
+                        credentialJson,
+                        current.Epoch,
+                        policy,
+                        policy is null && !decoy,
+                        ct
+                    )
+            );
+        }
+        catch (StrongAuthenticationException) when (decoy)
+        {
+            ReportDecoy(
+                AuthenticationAttemptMethod.SecondFactor,
+                AuthenticationAttemptOutcome.Rejected,
+                current.Subject,
+                entryId,
+                start.NetworkPartition
+            );
+            throw;
+        }
+        if (decoy)
+        {
+            // Reached only when the assertion verified; nothing was minted.
+            // The refusal path of a failed assertion releases nothing.
+            ReportDecoy(
+                AuthenticationAttemptMethod.SecondFactor,
+                AuthenticationAttemptOutcome.ProofVerified,
+                current.Subject,
+                entryId,
+                start.NetworkPartition
+            );
+            return await CompleteAsync(
+                current,
+                challengeId,
+                null,
+                start,
+                access,
+                ct
+            );
+        }
+        // The begin acquired the attempt at the time it reserved. Only the
+        // subject keys are given back: the begin's network is not stored, so
+        // the pair key it took stays counted.
+        await ReleaseAsync(Keys(current.Subject, null, false), reservedAt);
+        return await RememberAsync(
+            await CompleteAsync(current, challengeId, proof, start, access, ct),
+            current,
+            StrongAuthenticationMethods.Passkey,
+            start,
+            access,
+            ct
+        );
+    }
+
+    private async Task<LoginStep> StartCoreAsync(
+        AuthenticationSubject subject,
+        LoginMethods method,
+        DateTimeOffset verifiedAt,
+        LoginEpoch epoch,
+        LoginStart start,
+        AccountResolution? resolution,
+        OidcExternalIdentity? external,
+        string? emailLinkLogin,
+        AuthenticationTicket? minted,
+        (Guid Id, string Secret)? token,
+        LoginAccessState? carried,
+        bool laterStep,
+        CancellationToken ct
+    )
+    {
+        CheckStart(start);
+        CheckPrimary(subject, method, epoch);
+        // Judged before anything about the account is read, so a policy that
+        // cannot be read is 503 for every primary alike.
+        LoginAccessState? access = await StepAccessAsync(
+            carried,
+            laterStep,
+            subject,
+            method,
+            ct
+        );
+        if (LoginAccess.Denies(access) && !await HasFactorAsync(subject, ct))
+        {
+            // A Deny for a subject without a factor answers as the primary's
+            // rejection, whether or not the account is blocked.
+            throw NoFactorDenied(method);
+        }
+        StrongAuthenticationMethods methods = await MethodsAsync(
+            subject,
+            verifiedAt,
+            epoch,
+            start.Client,
+            resolution,
+            access,
+            ct
+        );
+        if (
+            methods == StrongAuthenticationMethods.None
+            && LoginAccess.RequiresMultiFactor(access)
+        )
+        {
+            // No factor to ask for: a restricted session, or a refusal now.
+            await SetupRestrictionAsync(subject, ct);
+        }
+        DateTimeOffset now = _clock.GetUtcNow();
+        (LoginContinuation created, string issued) = New(
+            subject,
+            method,
+            verifiedAt,
+            epoch,
+            AuthenticationRules.Hash(start.Client.Binding),
+            methods,
+            now,
+            token
+        );
+        created = created with
+        {
+            Persistent = start.Persistent,
+            ProductContext = start.ProductContext,
+            ExternalIdentity = external,
+            EmailLinkLogin = emailLinkLogin,
+            Resolution = resolution,
+            Access = access,
+        };
+        await Continuations().CreateAsync(created, ct);
+        if (methods != StrongAuthenticationMethods.None)
+        {
+            // A remembered factor the client presented may stand for the
+            // second factor; anything that does not hold asks for it.
+            if (
+                await RememberedLoginAsync(
+                    created,
+                    start,
+                    resolution,
+                    access,
+                    ct
+                ) is
+                { } remembered
+            )
+            {
+                return remembered with { Continuation = issued };
+            }
+            return new(LoginStepStatus.SecondFactorRequired, subject)
+            {
+                Continuation = issued,
+                ExpiresAt = created.ExpiresAt,
+                Methods = methods,
+                RememberFactorScope = OfferedScope(access, methods),
+            };
+        }
+        // The token lets a caller resend after a lost response.
+        return await FinishPrimaryAsync(created, start, minted, ct) with
+        {
+            Continuation = issued,
+        };
     }
 
     // Queued by the observer, never awaited: no I/O on the match path.
@@ -2098,6 +2234,53 @@ public sealed class LoginFlowService
             Encoding.ASCII.GetBytes(left),
             Encoding.ASCII.GetBytes(right)
         );
+
+    private static Activity? StartLogin(
+        string step,
+        LoginMethods? method,
+        StrongAuthenticationMethods? factor
+    )
+    {
+        Activity? activity = AuthenticationActivities.Source.StartActivity(
+            AuthenticationActivities.Login
+        );
+        activity?.SetTag("tasselli.login.step", step);
+        if (method is { } primary)
+        {
+            activity?.SetTag("tasselli.login.method", primary.ToString());
+        }
+        if (factor is { } second)
+        {
+            activity?.SetTag("tasselli.login.factor", second.ToString());
+        }
+        return activity;
+    }
+
+    private static LoginStep Outcome(Activity? activity, LoginStep step)
+    {
+        activity?.SetTag(
+            "tasselli.login.outcome",
+            step.Status == LoginStepStatus.SignedIn
+                ? "signed_in"
+                : "second_factor_required"
+        );
+        return step;
+    }
+
+    // The password result overload throws before any step runs: the span of
+    // that refusal is recorded here.
+    private static StrongAuthenticationException Refused(
+        StrongAuthenticationException error
+    )
+    {
+        using Activity? activity = StartLogin(
+            "primary",
+            LoginMethods.Password,
+            null
+        );
+        AuthenticationActivities.Fail(activity, error);
+        return error;
+    }
 
     private static StrongAuthenticationException Blocked(string? reason) =>
         new(AccountBlockedError.DefaultCode)

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Security.Cryptography;
@@ -251,6 +252,11 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             NotificationTelemetry.RealtimeUnsent.Add(claimed.Count);
             return moved;
         }
+        using Activity? activity = NotificationActivities.Source.StartActivity(
+            NotificationActivities.RealtimeDelivery
+        );
+        activity?.SetTag("tasselli.notifications.claimed", claimed.Count);
+        int sent = 0;
         int failed = 0;
         foreach (InboxNotice notice in claimed)
         {
@@ -276,6 +282,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                     .SendAsync(notice, timeout.Token)
                     .WaitAsync(_options.PublishTimeout, cancellationToken);
                 NotificationTelemetry.RealtimeSent.Add(1);
+                sent++;
             }
             catch (Exception error)
                 when (error is not OperationCanceledException
@@ -300,6 +307,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 );
             }
         }
+        activity?.SetTag("tasselli.notifications.sent", sent);
         return moved;
     }
 
@@ -316,6 +324,8 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         {
             _held.Remove(database.Index, out lease);
         }
+        // Started once a lease is held, so an idle pass leaves no span.
+        Activity? activity = null;
         try
         {
             await using DbContext context = await _router.OpenAsync(
@@ -328,6 +338,9 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             {
                 return false;
             }
+            activity = NotificationActivities.Source.StartActivity(
+                NotificationActivities.MailFanOut
+            );
             await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
             (bool found, bool keep) = await PageAsync(
                 scope.ServiceProvider,
@@ -343,6 +356,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                     _held[database.Index] = lease;
                 }
             }
+            activity?.SetTag("tasselli.notifications.found", found);
             return found;
         }
         catch (Exception error)
@@ -350,6 +364,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 || !cancellationToken.IsCancellationRequested
             )
         {
+            NotificationActivities.Fail(activity, error);
             NotificationTelemetry.FanOutErrors.Add(
                 1,
                 new KeyValuePair<string, object?>("error", error.GetType().Name)
@@ -360,6 +375,10 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 error.GetType().Name
             );
             return false;
+        }
+        finally
+        {
+            activity?.Dispose();
         }
     }
 

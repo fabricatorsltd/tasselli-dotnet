@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
@@ -107,6 +108,13 @@ public sealed class RealtimeConnectionRegistry
     {
         ArgumentNullException.ThrowIfNull(end);
         ArgumentNullException.ThrowIfNull(end.Subject);
+        using Activity? activity = RealtimeActivities.Source.StartActivity(
+            RealtimeActivities.SessionEnd
+        );
+        activity?.SetTag(
+            "tasselli.realtime.raised",
+            end.Reason == SessionEndReasons.Raised
+        );
         string subject = SessionSubjectKeys.Of(end.Subject);
         string? session = end.SessionId?.ToString("N");
         string? keep = end.KeepSessionId?.ToString("N");
@@ -152,6 +160,7 @@ public sealed class RealtimeConnectionRegistry
             }
         }
         Applied.Add(1);
+        activity?.SetTag("tasselli.realtime.aborted", matched.Count);
         foreach (RealtimeConnection connection in matched)
         {
             Abort(connection);

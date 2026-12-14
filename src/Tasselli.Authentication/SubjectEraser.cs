@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Detection;
@@ -77,6 +78,28 @@ internal sealed class SubjectEraser : ISubjectEraser
     }
 
     public async Task<SubjectErasureReport> EraseAsync(
+        SubjectErasureRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        using Activity? activity = SubjectErasureTelemetry.Start("subject");
+        try
+        {
+            return SubjectErasureTelemetry.Outcome(
+                activity,
+                await EraseCoreAsync(request, cancellationToken)
+            );
+        }
+        catch (Exception error)
+            when (AuthenticationActivities.Fail(activity, error))
+        {
+            throw;
+        }
+    }
+
+    public override string ToString() => "[subject eraser]";
+
+    private async Task<SubjectErasureReport> EraseCoreAsync(
         SubjectErasureRequest request,
         CancellationToken cancellationToken
     )
@@ -205,8 +228,6 @@ internal sealed class SubjectEraser : ISubjectEraser
         }
         return report;
     }
-
-    public override string ToString() => "[subject eraser]";
 
     // Fail closed: only an exact, committed, post-claim match confirms. The
     // gate's own exception is never copied anywhere.
@@ -931,4 +952,47 @@ internal sealed class SubjectErasureRun(
 internal static class SubjectErasureTelemetry
 {
     public static readonly Meter Meter = new("Tasselli.Authentication");
+
+    public static Activity? Start(string kind)
+    {
+        Activity? activity = AuthenticationActivities.Source.StartActivity(
+            AuthenticationActivities.Erasure
+        );
+        activity?.SetTag("tasselli.erasure.kind", kind);
+        return activity;
+    }
+
+    // The status, the refusal code and store counts only. A decoy run
+    // reports like any other run and adds nothing here.
+    public static SubjectErasureReport Outcome(
+        Activity? activity,
+        SubjectErasureReport report
+    )
+    {
+        if (activity is not null)
+        {
+            activity.SetTag(
+                "tasselli.erasure.status",
+                report.Status switch
+                {
+                    SubjectErasureStatus.Completed => "completed",
+                    SubjectErasureStatus.Incomplete => "incomplete",
+                    SubjectErasureStatus.Refused => "refused",
+                    _ => "unknown",
+                }
+            );
+            activity.SetTag("tasselli.erasure.stores", report.Stores.Length);
+            activity.SetTag(
+                "tasselli.erasure.stores_failed",
+                report.Stores.Count(store =>
+                    store.Outcome == SubjectErasureOutcome.Failed
+                )
+            );
+            if (report.ErrorCode is { } code)
+            {
+                activity.SetTag("tasselli.erasure.error_code", code);
+            }
+        }
+        return report;
+    }
 }

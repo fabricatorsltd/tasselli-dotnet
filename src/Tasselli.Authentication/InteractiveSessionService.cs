@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
@@ -826,138 +827,27 @@ public sealed partial class InteractiveSessionService(
         CancellationToken cancellationToken
     )
     {
-        ValidateClient(client);
-        string hash = SecretHash(token);
-        SessionState state = await store.ReadSessionAsync(
-            hash,
-            true,
-            _options.ApplicationId,
-            client,
-            clock.GetUtcNow(),
-            cancellationToken
-        ) ?? throw Invalid();
-        SessionPrincipal principal = await PrincipalAsync(
-            state.Authentication.Subject,
-            cancellationToken
-        );
-        DateTimeOffset? limit = null;
-        ImmutableArray<string> actorRoles = [];
-        if (state.Actor is { } actor)
+        using Activity? activity =
+            AuthenticationActivities.Source.StartActivity(
+                AuthenticationActivities.Refresh
+            );
+        try
         {
-            (limit, SessionPrincipal staff) = await ReauthorizeAsync(
-                state,
-                actor,
-                principal,
-                cancellationToken
-            );
-            actorRoles = staff.Roles;
-        }
-        RefreshAccessOutcome decided = access is null
-            ? RefreshAccessOutcome.Continue
-            : await access(
-                new(state, principal.Roles, actorRoles),
-                cancellationToken
-            );
-        if (decided == RefreshAccessOutcome.Unavailable)
-        {
-            throw new StrongAuthenticationException(
-                AccessPolicyUnavailableError.DefaultCode
-            );
-        }
-        if (
-            decided
-            is RefreshAccessOutcome.Revoke
-                or RefreshAccessOutcome.RequireMultiFactor
-        )
-        {
-            // The host's policy ended the session: no refresh token of it
-            // stays usable, so the client signs in again. The decision is
-            // taken, so a client that goes away cannot stop the revoke.
-            await store.RevokeSessionAsync(
-                state,
-                state.Id,
-                clock.GetUtcNow(),
-                false,
-                CancellationToken.None
-            );
-            await PublishAsync(
-                state.Authentication.Subject,
-                state.Id,
-                SessionEndReasons.AccessPolicy
-            );
-            await EmitAsync(
-                SecurityEventKind.ImpersonationEnded,
-                state,
-                CancellationToken.None
-            );
-            throw decided == RefreshAccessOutcome.Revoke
-                ? Invalid()
-                : new StrongAuthenticationException(
-                    "Authentication.MfaLoginRequired"
-                );
-        }
-        SessionGrant? grant = await store.RefreshSessionAsync(
-            new(
-                hash,
-                SecretHash(requestId),
-                _options.ApplicationId,
+            SessionGrant grant = await RefreshCoreAsync(
+                token,
+                requestId,
                 client,
-                NewCredentials(),
-                principal.Policy,
-                clock.GetUtcNow(),
-                _options.AccessLifetime,
-                _options.RefreshLifetime,
-                _options.RetryWindow
-            )
-            {
-                AbsoluteLimit = limit,
-            },
-            cancellationToken
-        );
-        if (grant is null)
-        {
-            // The EF store answers null after committing a replay revoke; any
-            // null means the session cannot be renewed, so a close is safe.
-            await PublishAsync(
-                state.Authentication.Subject,
-                state.Id,
-                SessionEndReasons.Replay
+                access,
+                cancellationToken
             );
-            throw Invalid();
+            activity?.SetTag("tasselli.refresh.outcome", "refreshed");
+            return grant;
         }
-        // A store that ignores the limit must not extend the impersonation.
-        if (limit is { } until && grant.Session.AbsoluteExpiresAt > until)
+        catch (Exception error)
+            when (AuthenticationActivities.Fail(activity, error))
         {
-            await EndAsync(grant.Session, cancellationToken);
+            throw;
         }
-        SessionState refreshed = grant.Session;
-        // After the rotation, as a context the product no longer allows is
-        // cleared, so the refresh issues no assertion for it. A grant whose
-        // context is not the one access judged (a retry answered with the
-        // grant saved before an earlier clear, or a selection made since the
-        // read) is cleared too, so no context reaches the grant unjudged.
-        if (
-            decided == RefreshAccessOutcome.ClearContext
-            || access is not null
-                && decided != RefreshAccessOutcome.Unjudged
-                && refreshed.ContextId is not null
-                && refreshed.ContextId != state.ContextId
-        )
-        {
-            await ClearContextAsync(
-                refreshed,
-                new(refreshed.Profile, refreshed.ClientId, grant.Binding),
-                CancellationToken.None
-            );
-            refreshed = refreshed with { ContextId = null };
-        }
-        return grant with
-        {
-            Session = Elevated(
-                Restrict(refreshed, principal),
-                principal.Policy
-            ),
-        };
     }
 
     // The elevation with its access check (RFC 0002): the callback runs after
@@ -972,68 +862,39 @@ public sealed partial class InteractiveSessionService(
         CancellationToken cancellationToken
     )
     {
-        AuthenticationRules.Text(proof, 128);
-        SessionIdentity identity = await AuthenticateAsync(
-            accessToken,
-            client,
-            cancellationToken
-        );
-        if (identity.Session.Actor is not null)
-        {
-            throw StrongAuthenticationException.ImpersonationRefused(
-                ImpersonationActions.StepUp
+        using Activity? activity =
+            AuthenticationActivities.Source.StartActivity(
+                AuthenticationActivities.StepUp
             );
-        }
-        identity.RequireUnrestricted();
-        SessionPrincipal principal = await PrincipalAsync(
-            identity.Session.Authentication.Subject,
-            cancellationToken
-        );
-        // The principal is read again here, so a restriction added since
-        // AuthenticateAsync must stop the request before the proof is consumed.
-        if (principal.Restriction is not null)
-        {
-            throw new StrongAuthenticationException(
-                "Authentication.SessionRestricted"
-            );
-        }
-        if (principal.Policy.ElevationLifetime is null)
-        {
-            throw new StrongAuthenticationException(
-                "Authentication.ElevationUnavailable"
-            );
-        }
-        if (access is not null)
-        {
-            await access(
-                new(identity.Session, principal.Roles),
-                cancellationToken
-            );
-        }
-        SessionState state;
+        activity?.SetTag("tasselli.step_up.phase", "elevate");
         try
         {
-            state = await store.ElevateSessionAsync(
-                new(
-                    identity.Session,
-                    client,
-                    AuthenticationRules.Hash(proof),
-                    principal.Policy,
-                    clock.GetUtcNow()
-                )
-                {
-                    StepUpZoneId = stepUpZoneId,
-                },
+            SessionState state = await ElevateCoreAsync(
+                accessToken,
+                client,
+                proof,
+                access,
+                stepUpZoneId,
                 cancellationToken
             );
+            if (state.Elevation is { } elevation)
+            {
+                activity?.SetTag(
+                    "tasselli.step_up.method",
+                    elevation.Method.ToString()
+                );
+                activity?.SetTag(
+                    "tasselli.step_up.assurance",
+                    elevation.Assurance.ToString()
+                );
+            }
+            return state;
         }
-        catch (NotSupportedException)
+        catch (Exception error)
+            when (AuthenticationActivities.Fail(activity, error))
         {
-            throw new StrongAuthenticationException(
-                "Authentication.ElevationUnavailable"
-            );
+            throw;
         }
-        return Elevated(Restrict(state, principal), principal.Policy);
     }
 
     // A selection the product no longer allows is cleared at refresh.
@@ -1194,6 +1055,225 @@ public sealed partial class InteractiveSessionService(
                 principal.Policy
             ),
         };
+    }
+
+    private async Task<SessionGrant> RefreshCoreAsync(
+        string token,
+        string requestId,
+        SessionClient client,
+        Func<
+            RefreshAccessContext,
+            CancellationToken,
+            ValueTask<RefreshAccessOutcome>
+        >? access,
+        CancellationToken cancellationToken
+    )
+    {
+        ValidateClient(client);
+        string hash = SecretHash(token);
+        SessionState state = await store.ReadSessionAsync(
+            hash,
+            true,
+            _options.ApplicationId,
+            client,
+            clock.GetUtcNow(),
+            cancellationToken
+        ) ?? throw Invalid();
+        SessionPrincipal principal = await PrincipalAsync(
+            state.Authentication.Subject,
+            cancellationToken
+        );
+        DateTimeOffset? limit = null;
+        ImmutableArray<string> actorRoles = [];
+        if (state.Actor is { } actor)
+        {
+            (limit, SessionPrincipal staff) = await ReauthorizeAsync(
+                state,
+                actor,
+                principal,
+                cancellationToken
+            );
+            actorRoles = staff.Roles;
+        }
+        RefreshAccessOutcome decided = access is null
+            ? RefreshAccessOutcome.Continue
+            : await access(
+                new(state, principal.Roles, actorRoles),
+                cancellationToken
+            );
+        if (decided == RefreshAccessOutcome.Unavailable)
+        {
+            throw new StrongAuthenticationException(
+                AccessPolicyUnavailableError.DefaultCode
+            );
+        }
+        if (
+            decided
+            is RefreshAccessOutcome.Revoke
+                or RefreshAccessOutcome.RequireMultiFactor
+        )
+        {
+            // The host's policy ended the session: no refresh token of it
+            // stays usable, so the client signs in again. The decision is
+            // taken, so a client that goes away cannot stop the revoke.
+            await store.RevokeSessionAsync(
+                state,
+                state.Id,
+                clock.GetUtcNow(),
+                false,
+                CancellationToken.None
+            );
+            await PublishAsync(
+                state.Authentication.Subject,
+                state.Id,
+                SessionEndReasons.AccessPolicy
+            );
+            await EmitAsync(
+                SecurityEventKind.ImpersonationEnded,
+                state,
+                CancellationToken.None
+            );
+            throw decided == RefreshAccessOutcome.Revoke
+                ? Invalid()
+                : new StrongAuthenticationException(
+                    "Authentication.MfaLoginRequired"
+                );
+        }
+        SessionGrant? grant = await store.RefreshSessionAsync(
+            new(
+                hash,
+                SecretHash(requestId),
+                _options.ApplicationId,
+                client,
+                NewCredentials(),
+                principal.Policy,
+                clock.GetUtcNow(),
+                _options.AccessLifetime,
+                _options.RefreshLifetime,
+                _options.RetryWindow
+            )
+            {
+                AbsoluteLimit = limit,
+            },
+            cancellationToken
+        );
+        if (grant is null)
+        {
+            // The EF store answers null after committing a replay revoke; any
+            // null means the session cannot be renewed, so a close is safe.
+            await PublishAsync(
+                state.Authentication.Subject,
+                state.Id,
+                SessionEndReasons.Replay
+            );
+            throw Invalid();
+        }
+        // A store that ignores the limit must not extend the impersonation.
+        if (limit is { } until && grant.Session.AbsoluteExpiresAt > until)
+        {
+            await EndAsync(grant.Session, cancellationToken);
+        }
+        SessionState refreshed = grant.Session;
+        // After the rotation, as a context the product no longer allows is
+        // cleared, so the refresh issues no assertion for it. A grant whose
+        // context is not the one access judged (a retry answered with the
+        // grant saved before an earlier clear, or a selection made since the
+        // read) is cleared too, so no context reaches the grant unjudged.
+        if (
+            decided == RefreshAccessOutcome.ClearContext
+            || access is not null
+                && decided != RefreshAccessOutcome.Unjudged
+                && refreshed.ContextId is not null
+                && refreshed.ContextId != state.ContextId
+        )
+        {
+            await ClearContextAsync(
+                refreshed,
+                new(refreshed.Profile, refreshed.ClientId, grant.Binding),
+                CancellationToken.None
+            );
+            refreshed = refreshed with { ContextId = null };
+        }
+        return grant with
+        {
+            Session = Elevated(
+                Restrict(refreshed, principal),
+                principal.Policy
+            ),
+        };
+    }
+
+    private async Task<SessionState> ElevateCoreAsync(
+        string accessToken,
+        SessionClient client,
+        string proof,
+        Func<ElevateAccessContext, CancellationToken, ValueTask>? access,
+        string? stepUpZoneId,
+        CancellationToken cancellationToken
+    )
+    {
+        AuthenticationRules.Text(proof, 128);
+        SessionIdentity identity = await AuthenticateAsync(
+            accessToken,
+            client,
+            cancellationToken
+        );
+        if (identity.Session.Actor is not null)
+        {
+            throw StrongAuthenticationException.ImpersonationRefused(
+                ImpersonationActions.StepUp
+            );
+        }
+        identity.RequireUnrestricted();
+        SessionPrincipal principal = await PrincipalAsync(
+            identity.Session.Authentication.Subject,
+            cancellationToken
+        );
+        // The principal is read again here, so a restriction added since
+        // AuthenticateAsync must stop the request before the proof is consumed.
+        if (principal.Restriction is not null)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.SessionRestricted"
+            );
+        }
+        if (principal.Policy.ElevationLifetime is null)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.ElevationUnavailable"
+            );
+        }
+        if (access is not null)
+        {
+            await access(
+                new(identity.Session, principal.Roles),
+                cancellationToken
+            );
+        }
+        SessionState state;
+        try
+        {
+            state = await store.ElevateSessionAsync(
+                new(
+                    identity.Session,
+                    client,
+                    AuthenticationRules.Hash(proof),
+                    principal.Policy,
+                    clock.GetUtcNow()
+                )
+                {
+                    StepUpZoneId = stepUpZoneId,
+                },
+                cancellationToken
+            );
+        }
+        catch (NotSupportedException)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.ElevationUnavailable"
+            );
+        }
+        return Elevated(Restrict(state, principal), principal.Policy);
     }
 
     private async Task<SessionGrant> StartAsync(

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Erasure;
@@ -30,6 +31,28 @@ internal sealed class LegacySubjectEraser(
     private readonly SubjectErasureStages _stages = new(stores, []);
 
     public async Task<SubjectErasureReport> EraseLegacyAsync(
+        LegacySubjectErasureRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        using Activity? activity = SubjectErasureTelemetry.Start("legacy");
+        try
+        {
+            return SubjectErasureTelemetry.Outcome(
+                activity,
+                await EraseLegacyCoreAsync(request, cancellationToken)
+            );
+        }
+        catch (Exception error)
+            when (AuthenticationActivities.Fail(activity, error))
+        {
+            throw;
+        }
+    }
+
+    public override string ToString() => "[legacy subject eraser]";
+
+    private async Task<SubjectErasureReport> EraseLegacyCoreAsync(
         LegacySubjectErasureRequest request,
         CancellationToken cancellationToken
     )
@@ -142,8 +165,6 @@ internal sealed class LegacySubjectEraser(
         );
         return report with { TenantVerified = binding.TenantVerified };
     }
-
-    public override string ToString() => "[legacy subject eraser]";
 
     private SubjectErasureScope? Scope(
         LegacySubjectErasureRequest request,

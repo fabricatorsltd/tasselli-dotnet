@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Tasselli.Application.Notifications;
 using Tasselli.Tenancy;
@@ -28,11 +29,42 @@ internal sealed class NotificationPublisher(
         CancellationToken cancellationToken
     )
     {
+        using Activity? activity = NotificationActivities.Source.StartActivity(
+            NotificationActivities.Publish
+        );
+        activity?.SetTag("tasselli.notification.trusted", trusted);
+        try
+        {
+            InboxPublishResult result = await PublishCoreAsync(
+                publication,
+                trusted,
+                activity,
+                cancellationToken
+            );
+            activity?.SetTag("tasselli.notification.duplicate", result.Duplicate);
+            return result;
+        }
+        catch (Exception error)
+            when (NotificationActivities.Fail(activity, error))
+        {
+            throw;
+        }
+    }
+
+    private async Task<InboxPublishResult> PublishCoreAsync(
+        InboxPublication publication,
+        bool trusted,
+        Activity? activity,
+        CancellationToken cancellationToken
+    )
+    {
         PreparedInboxPublication prepared = await writer.PrepareCoreAsync(
             publication,
             trusted,
             cancellationToken
         );
+        // The type was checked against the catalog by the preparation.
+        activity?.SetTag("tasselli.notification.type", publication.Type);
         TenantDatabase database = (
             publication.Scope == NotificationKeys.AccountScope
                 ? router.AccountDatabase

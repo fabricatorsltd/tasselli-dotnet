@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Authentication;
@@ -56,6 +57,47 @@ internal sealed partial class RealtimeSessionChecks(
         CancellationToken cancellationToken
     )
     {
+        using Activity? activity = RealtimeActivities.Source.StartActivity(
+            RealtimeActivities.Check
+        );
+        SessionCheck check = await CheckCoreAsync(
+            connection,
+            activity,
+            cancellationToken
+        );
+        activity?.SetTag(
+            "tasselli.realtime.outcome",
+            RealtimeActivities.Name(check)
+        );
+        return check;
+    }
+
+    internal async Task SweepOneAsync(
+        RealtimeConnectionRegistry registry,
+        RealtimeConnection connection,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!registry.Contains(connection) || NearExpiry(connection))
+        {
+            return;
+        }
+        if (
+            await CheckAsync(connection, cancellationToken)
+            == SessionCheck.Ended
+        )
+        {
+            Failures.Add(1);
+            RealtimeConnectionRegistry.Abort(connection);
+        }
+    }
+
+    private async Task<SessionCheck> CheckCoreAsync(
+        RealtimeConnection connection,
+        Activity? activity,
+        CancellationToken cancellationToken
+    )
+    {
         try
         {
             await using AsyncServiceScope scope = scopes.CreateAsyncScope();
@@ -86,30 +128,11 @@ internal sealed partial class RealtimeSessionChecks(
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception error)
         {
+            RealtimeActivities.Fail(activity, error);
             Errors.Add(1);
             return SessionCheck.Unknown;
-        }
-    }
-
-    internal async Task SweepOneAsync(
-        RealtimeConnectionRegistry registry,
-        RealtimeConnection connection,
-        CancellationToken cancellationToken
-    )
-    {
-        if (!registry.Contains(connection) || NearExpiry(connection))
-        {
-            return;
-        }
-        if (
-            await CheckAsync(connection, cancellationToken)
-            == SessionCheck.Ended
-        )
-        {
-            Failures.Add(1);
-            RealtimeConnectionRegistry.Abort(connection);
         }
     }
 }
@@ -135,7 +158,16 @@ internal sealed class RealtimeSessionFilter(
             await next(context);
             return;
         }
+        // Registration and the session check only: the hub's own connect
+        // handler runs after the span ends.
+        Activity? activity = RealtimeActivities.Source.StartActivity(
+            RealtimeActivities.Connect
+        );
         RegistrationOutcome outcome = registry.Register(connection);
+        activity?.SetTag(
+            "tasselli.realtime.registration",
+            RealtimeActivities.Name(outcome)
+        );
         try
         {
             if (
@@ -165,18 +197,34 @@ internal sealed class RealtimeSessionFilter(
                     ),
                 };
             }
+            activity?.SetTag(
+                "tasselli.realtime.outcome",
+                RealtimeActivities.Name(outcome)
+            );
             if (outcome == RegistrationOutcome.Revoked)
             {
+                activity?.Dispose();
+                activity = null;
                 // The one place SignalR sends a named close: an exception
                 // from OnConnectedAsync reaches the client as the close error.
                 throw new HubException(RevokedCode);
             }
+            activity?.Dispose();
+            activity = null;
             await next(context);
+        }
+        catch (Exception error) when (RealtimeActivities.Fail(activity, error))
+        {
+            throw;
         }
         catch
         {
             registry.Remove(connection);
             throw;
+        }
+        finally
+        {
+            activity?.Dispose();
         }
     }
 

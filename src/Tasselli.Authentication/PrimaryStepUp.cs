@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Tasselli.Application.Security.StrongAuthentication;
 
 namespace Tasselli.Authentication;
@@ -38,6 +39,30 @@ public sealed partial class StrongAuthenticationService
         long expectedSessionVersion,
         bool recentProviderSession,
         CancellationToken cancellationToken = default
+    )
+    {
+        using Activity? activity = StartStepUp("primary");
+        try
+        {
+            return await CompletePrimaryStepUpCoreAsync(
+                expectedCredentialVersion,
+                expectedSessionVersion,
+                recentProviderSession,
+                cancellationToken
+            );
+        }
+        catch (Exception error)
+            when (AuthenticationActivities.Fail(activity, error))
+        {
+            throw;
+        }
+    }
+
+    private async Task<AuthenticationTicket> CompletePrimaryStepUpCoreAsync(
+        long expectedCredentialVersion,
+        long expectedSessionVersion,
+        bool recentProviderSession,
+        CancellationToken cancellationToken
     )
     {
         AuthenticationActor actor = await ActorAsync(cancellationToken);

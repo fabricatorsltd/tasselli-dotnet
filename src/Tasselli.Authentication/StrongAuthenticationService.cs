@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -544,15 +545,26 @@ public sealed partial class StrongAuthenticationService(
         string challengeId,
         string credentialJson,
         CancellationToken cancellationToken = default
-    ) =>
-        (
-            await CompletePasskeyAsync(
-                challengeId,
-                credentialJson,
-                AuthenticationPurpose.StepUp,
-                cancellationToken
-            )
-        )!;
+    )
+    {
+        using Activity? activity = StartStepUp("passkey");
+        try
+        {
+            return (
+                await CompletePasskeyAsync(
+                    challengeId,
+                    credentialJson,
+                    AuthenticationPurpose.StepUp,
+                    cancellationToken
+                )
+            )!;
+        }
+        catch (Exception error)
+            when (AuthenticationActivities.Fail(activity, error))
+        {
+            throw;
+        }
+    }
 
     public async Task<ImmutableArray<string>> RegenerateRecoveryCodesAsync(
         CancellationToken cancellationToken = default
@@ -1159,6 +1171,108 @@ public sealed partial class StrongAuthenticationService(
         CancellationToken cancellationToken
     )
     {
+        // The login flow's second factor is traced as part of the login.
+        using Activity? activity =
+            purpose == AuthenticationPurpose.StepUp
+                ? StartStepUp("verify")
+                : null;
+        try
+        {
+            return await CompleteVerificationCoreAsync(
+                challengeId,
+                code,
+                purpose,
+                epoch,
+                policyOverride,
+                mint,
+                cancellationToken
+            );
+        }
+        catch (Exception error)
+            when (AuthenticationActivities.Fail(activity, error))
+        {
+            throw;
+        }
+    }
+
+    // The proof an enrollment challenge recorded at its begin, read before
+    // the completion consumes it: only for this actor's subject and session
+    // binding, the enrollment's purpose and method, while it is current.
+    internal async Task<ChallengeStepUp?> RecordedStepUpAsync(
+        string challengeId,
+        AuthenticationPurpose purpose,
+        StrongAuthenticationMethods method,
+        CancellationToken token
+    )
+    {
+        if (
+            string.IsNullOrWhiteSpace(challengeId)
+            || challengeId.Length > 128
+            || challengeId.Any(char.IsControl)
+        )
+        {
+            return null;
+        }
+        AuthenticationActor actor = await ActorAsync(token);
+        AuthenticationChallenge? challenge = await store.ReadChallengeAsync(
+            challengeId,
+            token
+        );
+        DateTimeOffset now = clock.GetUtcNow();
+        return
+            challenge?.StepUp is { } recorded
+            && challenge.Authority == _options.Authority
+            && challenge.SessionBinding == actor.SessionBinding
+            && challenge.Subject is not null
+            && challenge.Subject == actor.Subject
+            && challenge.Purpose == purpose
+            && challenge.Method == method
+            && challenge.CreatedAt <= now
+            && now < challenge.ExpiresAt
+            ? recorded
+            : null;
+    }
+
+    // For the step-up header: the session must be at the account's security
+    // version. A proof below the level or the session's own assurance is
+    // spent and gives null, so the request goes on as one without a proof:
+    // the step-up overlay never applies a proof that would lower the actor.
+    internal Task<VerifiedAuthentication?> RedeemStepUpAsync(
+        string token,
+        AuthenticationSubject subject,
+        AssuranceRequirement? minimum,
+        AuthenticationAssurance sessionAssurance,
+        CancellationToken cancellationToken
+    ) =>
+        RedeemCoreAsync(
+            token,
+            subject,
+            AuthenticationPurpose.StepUp,
+            minimum,
+            sessionAssurance,
+            true,
+            cancellationToken
+        );
+
+    private static Activity? StartStepUp(string phase)
+    {
+        Activity? activity = AuthenticationActivities.Source.StartActivity(
+            AuthenticationActivities.StepUp
+        );
+        activity?.SetTag("tasselli.step_up.phase", phase);
+        return activity;
+    }
+
+    private async Task<AuthenticationTicket?> CompleteVerificationCoreAsync(
+        string challengeId,
+        string code,
+        AuthenticationPurpose purpose,
+        LoginEpoch? epoch,
+        AuthenticationPolicy? policyOverride,
+        bool mint,
+        CancellationToken cancellationToken
+    )
+    {
         AuthenticationActor actor = await ActorAsync(cancellationToken);
         AuthenticationSubject subject = RequireSubject(actor);
         CheckVerificationPurpose(purpose);
@@ -1278,65 +1392,6 @@ public sealed partial class StrongAuthenticationService(
             cancellationToken
         );
     }
-
-    // The proof an enrollment challenge recorded at its begin, read before
-    // the completion consumes it: only for this actor's subject and session
-    // binding, the enrollment's purpose and method, while it is current.
-    internal async Task<ChallengeStepUp?> RecordedStepUpAsync(
-        string challengeId,
-        AuthenticationPurpose purpose,
-        StrongAuthenticationMethods method,
-        CancellationToken token
-    )
-    {
-        if (
-            string.IsNullOrWhiteSpace(challengeId)
-            || challengeId.Length > 128
-            || challengeId.Any(char.IsControl)
-        )
-        {
-            return null;
-        }
-        AuthenticationActor actor = await ActorAsync(token);
-        AuthenticationChallenge? challenge = await store.ReadChallengeAsync(
-            challengeId,
-            token
-        );
-        DateTimeOffset now = clock.GetUtcNow();
-        return
-            challenge?.StepUp is { } recorded
-            && challenge.Authority == _options.Authority
-            && challenge.SessionBinding == actor.SessionBinding
-            && challenge.Subject is not null
-            && challenge.Subject == actor.Subject
-            && challenge.Purpose == purpose
-            && challenge.Method == method
-            && challenge.CreatedAt <= now
-            && now < challenge.ExpiresAt
-            ? recorded
-            : null;
-    }
-
-    // For the step-up header: the session must be at the account's security
-    // version. A proof below the level or the session's own assurance is
-    // spent and gives null, so the request goes on as one without a proof:
-    // the step-up overlay never applies a proof that would lower the actor.
-    internal Task<VerifiedAuthentication?> RedeemStepUpAsync(
-        string token,
-        AuthenticationSubject subject,
-        AssuranceRequirement? minimum,
-        AuthenticationAssurance sessionAssurance,
-        CancellationToken cancellationToken
-    ) =>
-        RedeemCoreAsync(
-            token,
-            subject,
-            AuthenticationPurpose.StepUp,
-            minimum,
-            sessionAssurance,
-            true,
-            cancellationToken
-        );
 
     // A host's own redemption never sees the spent path: its floor is None and
     // a proof below its level is refused before anything is spent.

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Tasselli.Application.Auditing;
 
 namespace Tasselli.Auditing;
@@ -88,6 +89,9 @@ public sealed class AuditChainSealer(
         ArgumentNullException.ThrowIfNull(source);
         RequireOwner(owner);
         long total = 0;
+        int batches = 0;
+        // Started once a batch is found, so an idle pass leaves no span.
+        Activity? activity = null;
         try
         {
             while (true)
@@ -112,6 +116,10 @@ public sealed class AuditChainSealer(
                     );
                 if (batch.Count > 0)
                 {
+                    activity ??= AuditActivities.Source.StartActivity(
+                        AuditActivities.Seal
+                    );
+                    batches++;
                     List<AuditSeal> seals = Link(head, batch, now);
                     if (
                         !await source.CommitAsync(
@@ -153,9 +161,19 @@ public sealed class AuditChainSealer(
                 }
             }
         }
+        catch (Exception error) when (AuditActivities.Fail(activity, error))
+        {
+            throw;
+        }
         finally
         {
             await source.ReleaseAsync(chainId, owner, CancellationToken.None);
+            if (activity is not null)
+            {
+                activity.SetTag("tasselli.audit.sealed", total);
+                activity.SetTag("tasselli.audit.batches", batches);
+                activity.Dispose();
+            }
         }
     }
 
@@ -267,48 +285,63 @@ public sealed class AuditChainSealer(
             return null;
         }
         _refused.TryRemove((database, chainId), out _);
-        byte[] payload = AuditHashes.CheckpointPayload(
-            chainId,
-            head.Sequence,
-            head.ChainHash,
-            now,
-            keyId,
-            signer.Algorithm
+        // Only a checkpoint that is signed has a span.
+        using Activity? activity = AuditActivities.Source.StartActivity(
+            AuditActivities.Checkpoint
         );
-        byte[] signature = await signer.SignAsync(
-            keyId,
-            payload,
-            cancellationToken
-        );
-        var checkpoint = new AuditCheckpoint(
-            Guid.CreateVersion7(),
-            chainId,
-            head.Sequence,
-            head.ChainHash,
-            now,
-            keyId,
-            signer.Algorithm,
-            AuditChainVerifier.Encode(signature)
-        );
-        if (!await source.AddCheckpointAsync(checkpoint, cancellationToken))
+        activity?.SetTag("tasselli.audit.final", final);
+        activity?.SetTag("tasselli.audit.anchors", _anchors.Length);
+        try
         {
-            // Another sealer signed this head first; a close reuses its one.
-            return final
-                ? await CheckpointAsync(
-                    source,
-                    chainId,
-                    database,
-                    true,
-                    cancellationToken
-                )
-                : null;
+            byte[] payload = AuditHashes.CheckpointPayload(
+                chainId,
+                head.Sequence,
+                head.ChainHash,
+                now,
+                keyId,
+                signer.Algorithm
+            );
+            byte[] signature = await signer.SignAsync(
+                keyId,
+                payload,
+                cancellationToken
+            );
+            var checkpoint = new AuditCheckpoint(
+                Guid.CreateVersion7(),
+                chainId,
+                head.Sequence,
+                head.ChainHash,
+                now,
+                keyId,
+                signer.Algorithm,
+                AuditChainVerifier.Encode(signature)
+            );
+            if (!await source.AddCheckpointAsync(checkpoint, cancellationToken))
+            {
+                // Another sealer signed this head first; a close reuses its one.
+                activity?.SetTag("tasselli.audit.written", false);
+                return final
+                    ? await CheckpointAsync(
+                        source,
+                        chainId,
+                        database,
+                        true,
+                        cancellationToken
+                    )
+                    : null;
+            }
+            activity?.SetTag("tasselli.audit.written", true);
+            return await AnchorAsync(
+                source,
+                checkpoint,
+                final ? database : null,
+                cancellationToken
+            );
         }
-        return await AnchorAsync(
-            source,
-            checkpoint,
-            final ? database : null,
-            cancellationToken
-        );
+        catch (Exception error) when (AuditActivities.Fail(activity, error))
+        {
+            throw;
+        }
     }
 
     // A legacy chain's final checkpoint names the database it closes in, so
