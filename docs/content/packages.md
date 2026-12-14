@@ -29,6 +29,7 @@ only in the integration layer that actually needs it.
 | Operation audit trail (since 0.27.0) | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Reference](doc:api.tasselli.auditing) |
 | Per-tenant databases (since 0.32.0) | `Tasselli.Tenancy.EntityFrameworkCore` | [Tenant databases](doc:tenant-databases) |
 | Notification inbox routes, hub and one-click unsubscribe route (since 0.32.0) | `Tasselli.Notifications.AspNetCore` | [Notifications](doc:notifications#http-routes) |
+| Document presence routes and hub, with the service and stores in `Tasselli.Infrastructure` (since 0.35.0) | `Tasselli.Presence.AspNetCore` | [Document presence](doc:presence#http-routes) |
 | Intrusion detection (since 0.28.0) | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoys and alerts](doc:intrusion-detection) |
 | Security drill CLI (since 0.28.0) | `Tasselli.Detection.Drill.Tool` | [Drill](doc:security-drill) |
 | Offline audit export verification CLI (since 0.29.0) | `Tasselli.Auditing.Tool` | [Verify an export](doc:audit-trail#verify-an-export) |

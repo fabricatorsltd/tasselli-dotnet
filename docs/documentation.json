@@ -174,6 +174,23 @@
       ]
     },
     {
+      "id": "presence",
+      "title": "Show who else has a record open",
+      "summary": "Register document presence, authorize who may see a resource, beat, leave and read over HTTP, watch changes on the hub and understand expiry, session end and erasure.",
+      "group": "Application contracts",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/presence.md",
+      "keywords": [
+        "presence",
+        "beat",
+        "snapshot",
+        "editing",
+        "realtime",
+        "sweep"
+      ]
+    },
+    {
       "id": "pagination",
       "title": "Paginate by page, range or cursor",
       "summary": "Normalize bounded requests and build look-ahead results without mandatory totals.",

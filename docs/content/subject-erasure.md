@@ -239,6 +239,7 @@ of every slice: the erasure is complete when each part of it was.
 | Notifications addressed to the subject, with everything that hangs from them, in every database the router lists (since 0.32.0) | Deleted |
 | Notifications the subject wrote, that mention it or that name it as staff in their source key | Kept; author, mention and source key reference removed, `MailAddresses` and `PreviewTexts` replaced in titles and texts, parameters emptied, link kept; delivery address snapshots matching `MailAddresses` cleared |
 | The subject's notification reads, watermarks, preferences, digest settings, digests, recipient rows and unsubscribe targets | Deleted |
+| Document presence entries of the subject (`presence_entries`, since 0.35.0) | Presence adds no erasure participant: the `Erased` session end and the presence sweep remove them within `EntryLifetime + SweepInterval` (see [Document presence](doc:presence#subject-erasure)) |
 | Legacy `RefreshSessions` and `UserSessionCounters` | Deleted for `LegacyTokenUserId` |
 | `authentication_audit`, `authentication_audit_action`, `authentication_audit_access`, access chain | Kept; one `Authentication.SubjectErased` event added. The action detail rows hold digests and codes only, and redacting them would break the chain hash |
 | Audit trail entries (change log) | Kept until their chain is retired; actor keys stay computable from the user id (see [the audit trail](doc:audit-trail#erasure-and-the-audit-trail)) |

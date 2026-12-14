@@ -76,6 +76,26 @@
 - Documentation: the observability and MCP guides, an OpenTelemetry Collector
   config, Prometheus alert rules and a Grafana dashboard under
   `docs/assets/observability` (#1).
+- Document presence: `AddTasselliPresence` registers `IPresence`, a sweep on every
+  instance and a session end channel, with `AddTasselliPresenceStore<TContext>` (EF
+  Core, over `AddDbContextFactory`) or `AddTasselliPresenceMemoryStore` (one instance
+  only) as the store and your own `IPresenceAuthorizer` and `IPresenceScopeSource`.
+  The new `Tasselli.Presence.AspNetCore` package maps `MapTasselliPresence` (beat,
+  leave and read routes) behind an authorization policy and a rate limit policy that
+  must be partitioned per session or subject, and `MapTasselliPresenceHub` with
+  `Watch`, `Unwatch` and content-free `changed` notices (`AddTasselliPresenceHub`).
+  The authorizer gives each caller a presence group and the groups it may see, so
+  entries and notices of other groups never leave the server. The host must generate
+  a migration for the new table `presence_entries` and apply
+  `PresenceEntryConfiguration` in its context. A host that does not register presence
+  sees no change. (RFC 0003)
+- `PresenceUnavailableError` (`Presence.Unavailable`) in the Kernel: a scope source,
+  authorizer or store that fails or times out answers 503 through `ToApiResult` and
+  `UseTasselliExceptionHandler`, next to `AccessPolicyUnavailableError`. (RFC 0003)
+- `ISessionEndCleanup`, a marker for a session end channel that removes stored data
+  and closes no hub connection. The realtime start check ignores such channels, so
+  `RequireDistributedChannel` and the local-only warning behave as before when only a
+  cleanup channel is added next to the local one. (RFC 0003)
 
 ## 0.34.0 (2026-12-14)
 

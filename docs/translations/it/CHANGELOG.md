@@ -85,6 +85,27 @@
 - Documentazione: le guide su osservabilità e MCP, una configurazione
   dell'OpenTelemetry Collector, regole di allarme Prometheus e un dashboard
   Grafana in `docs/assets/observability` (#1).
+- Presenza sui documenti: `AddTasselliPresence` registra `IPresence`, uno sweep su ogni
+  istanza e un canale di fine sessione, con `AddTasselliPresenceStore<TContext>` (EF
+  Core, su `AddDbContextFactory`) o `AddTasselliPresenceMemoryStore` (una sola istanza)
+  come store e i tuoi `IPresenceAuthorizer` e `IPresenceScopeSource`. Il nuovo pacchetto
+  `Tasselli.Presence.AspNetCore` mappa `MapTasselliPresence` (route di beat, uscita e
+  lettura) dietro una policy di autorizzazione e una policy di rate limit che deve essere
+  partizionata per sessione o soggetto, e `MapTasselliPresenceHub` con `Watch`, `Unwatch`
+  e avvisi `changed` privi di contenuto (`AddTasselliPresenceHub`). L'autorizzatore dà a
+  ogni chiamante un gruppo di presenza e i gruppi che può vedere, così voci e avvisi di
+  altri gruppi non lasciano mai il server. L'host deve generare una migrazione per la
+  nuova tabella `presence_entries` e applicare `PresenceEntryConfiguration` nel proprio
+  contesto. Un host che non registra la presenza non vede nessun cambiamento. (RFC 0003)
+- `PresenceUnavailableError` (`Presence.Unavailable`) nel Kernel: un sorgente dello
+  scope, un autorizzatore o uno store che fallisce o va in timeout risponde 503 tramite
+  `ToApiResult` e `UseTasselliExceptionHandler`, accanto a `AccessPolicyUnavailableError`.
+  (RFC 0003)
+- `ISessionEndCleanup`, un marcatore per un canale di fine sessione che rimuove dati
+  conservati e non chiude nessuna connessione dell'hub. Il controllo di avvio realtime
+  ignora questi canali, quindi `RequireDistributedChannel` e l'avviso di solo canale
+  locale si comportano come prima quando accanto a quello locale c'è solo un canale di
+  pulizia. (RFC 0003)
 
 ## 0.34.0 (2026-12-14)
 
