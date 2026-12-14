@@ -35,8 +35,67 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/release-gate.sh
 
-  publish:
+  # EUProvGuard 1.3.0 reads a central-package-managed .csproj as a package with
+  # no version and matches every advisory of it, so each shipped project's lock
+  # file is scanned alone; source analysis runs once over src and tools.
+  supply-chain:
     needs: release
+    if: needs.release.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    env:
+      EUPROVGUARD_VERSION: v1.3.0
+      EUPROVGUARD_SHA256: a054edeae1d9b8cac0bfd2cdb43562c606a8292e9c4c72fe54667b972e6f23d5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+          persist-credentials: false
+
+      - name: Install EUProvGuard
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/euprovguard" \
+            "https://github.com/fabricatorsltd/euprovguard/releases/download/$EUPROVGUARD_VERSION/euprovguard-linux-amd64"
+          echo "$EUPROVGUARD_SHA256  $RUNNER_TEMP/euprovguard" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/euprovguard"
+
+      - name: Scan the shipped dependencies and source
+        env:
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          reports="$RUNNER_TEMP/supply-chain"
+          mkdir -p "$reports/locks"
+          failed=0
+          for lock in src/*/packages.lock.json tools/*/packages.lock.json; do
+            project=$(basename "$(dirname "$lock")")
+            mkdir -p "$reports/locks/$project"
+            cp "$lock" "$reports/locks/$project/"
+            if ! "$RUNNER_TEMP/euprovguard" -path "$reports/locks/$project" -name "$project" \
+                -version-tag "$RELEASE_TAG" -sast=false -workers 2 -fail-on-findings \
+                -output "$reports/$project.sbom.json" -text-report "$reports/$project.txt"; then
+              echo "::error::EUProvGuard found open vulnerabilities in $project."
+              failed=1
+            fi
+          done
+          for root in src tools; do
+            if ! "$RUNNER_TEMP/euprovguard" -path "$root" -name "tasselli-$root" -workers 2 -fail-on-findings \
+                -output "$reports/sast-$root.sbom.json" -text-report "$reports/sast-$root.txt"; then
+              echo "::error::EUProvGuard found open source findings in $root."
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Preserve the scan reports
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: supply-chain-${{ needs.release.outputs.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/supply-chain/
+          if-no-files-found: ignore
+
+  publish:
+    needs: [release, supply-chain]
     if: needs.release.outputs.ready == 'true'
     outputs:
       artifact_id: ${{ steps.packages.outputs.artifact-id }}
