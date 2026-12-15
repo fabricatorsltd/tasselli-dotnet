@@ -14,7 +14,9 @@
   `OTEL_EXPORTER_OTLP_ENDPOINT`. A host that sets one of these variables now
   exports that signal; an invalid endpoint stops startup. `ServiceName` falls
   back to `OTEL_SERVICE_NAME`. Each signal logs one startup event naming the
-  source and host (RFC 0005).
+  source and host. An endpoint over `http` to a host that is not loopback logs one
+  Warning per host and port, since `OTEL_EXPORTER_OTLP_HEADERS` travel to it in
+  cleartext (RFC 0005).
 - New options `IncludeRuntimeMetrics`, `IncludeDatabaseTraces`,
   `IncludeDatabaseMetrics`, `DatabaseProviders`, `AdditionalDatabaseSources`,
   `AdditionalDatabaseMeters` and `IncludeFormattedMessage`, all off by default
@@ -38,7 +40,9 @@
   the MCP SDK's `Experimental.ModelContextProtocol` meter and source (RFC 0005,
   #1). A span processor and a metric view remove the caller's tool, prompt and
   resource names, request ids and error text from the SDK's telemetry; the SDK
-  metrics lose `mcp.method.name` and `gen_ai.tool.name` (#1).
+  metrics lose `mcp.method.name`, `gen_ai.tool.name` and `mcp.protocol.version`; the SDK spans
+  keep `mcp.protocol.version` only for a version ModelContextProtocol 2.4.0 supports and
+  `_OTHER` otherwise (#1).
 - New always-on flow spans for login, refresh, step-up and erasure, audit
   seal, checkpoint and verify, notification publish, realtime delivery and mail
   fan-out, and realtime connect, session check and session end. Tags are
@@ -60,7 +64,9 @@
   `baggage`, `Correlation-Context` and `Request-Id` from `params._meta` before
   the MCP SDK reads the request, so a caller no longer joins, samples or tags
   the server's traces through `params._meta`; HTTP headers follow the request
-  correlation trust policy. The SDK span nests under `tasselli.mcp.transport`.
+  correlation trust policy when the host registers request correlation
+  (`AddTasselliRequestCorrelation` or `AddTasselliHttpDiagnostics`), otherwise ASP.NET
+  Core's default propagator accepts the caller's `traceparent` and `baggage`. The SDK span nests under `tasselli.mcp.transport`.
   The new overload
   `MapTasselliMcp(route, policy, trustCallerTraceContext: true)` keeps the
   caller's trace (#1).
@@ -83,7 +89,12 @@
   The new `Tasselli.Presence.AspNetCore` package maps `MapTasselliPresence` (beat,
   leave and read routes) behind an authorization policy and a rate limit policy that
   must be partitioned per session or subject, and `MapTasselliPresenceHub` with
-  `Watch`, `Unwatch` and content-free `changed` notices (`AddTasselliPresenceHub`).
+  `Watch`, `Unwatch` and content-free `changed` notices (`AddTasselliPresenceHub`). A
+  session watches on at most `MaximumResourcesPerSession` hub connections of an instance:
+  a further `Watch` throws `Presence.Unavailable` before the scope source and the
+  authorizer run. The periodic check drops a watch and sends `denied` when the authorizer
+  refuses, or after three checks in a row where it throws, times out or answers an
+  invalid access.
   The authorizer gives each caller a presence group and the groups it may see, so
   entries and notices of other groups never leave the server. The host must generate
   a migration for the new table `presence_entries` and apply
@@ -168,7 +179,9 @@
   4,000,000. A first step deletes drafts of earlier attempts and looks for the same
   Message-ID in Sent Items, a best-effort check that returns an acceptance without sending
   again; every failure before the send call is `Unavailable` or the usual mapping, with
-  the draft deleted, and only the send call can end in `UnknownOutcome`. A file that fits
+  the draft deleted, and only the send call can end in `UnknownOutcome`. The connection is
+  admitted again after the uploads, right before the send call, so one disabled or revoked
+  during the uploads sends nothing. A file that fits
   neither one request nor an upload session (below 3 MiB) fails with `MessageTooLarge`. The
   pre-authenticated upload URL is accepted only on `outlook.office.com` and
   `outlook.office365.com`, gets no `Authorization` header and no redirect, and a host must
@@ -192,7 +205,9 @@
 - Tenant mail erasure: `AddTasselliTenantMailErasure()` runs the mail stage of the subject
   erasure on every database of the router and reports one entry per database, `mail:<index>`,
   under the participant `tasselli.mail`; a database that fails is reported `Failed` and the next
-  one still runs. Start fails when `AddTasselliMailErasure<TContext>` is registered as well.
+  one still runs. Start fails when `AddTasselliMailErasure<TContext>` is registered as well,
+  and when `AddTasselliTenantMailOutboxDispatcher<TContext>` is registered with
+  `AddTasselliMailErasure<TContext>`, which would erase one database only.
   (RFC 0004)
 - Mail meter: the meter `Tasselli.Mailing` publishes the counters `tasselli.mail.outbox.claimed`,
   `tasselli.mail.outbox.completed` (tag `state`), `tasselli.mail.outbox.sender_paused`,
@@ -288,13 +303,16 @@
 - Attestation: `DeviceKeyAttestationMode` (`None`, `Optional`, `Required`) and the host port
   `IDeviceKeyAttestationVerifier` receive the key, the enroll message and the evidence a client
   sends; Tasselli parses none of it. A rejected verdict refuses the enrollment, and a verifier that
-  throws or runs over 10 seconds answers 503 and enrolls nothing. (RFC 0006)
+  throws, runs over 10 seconds or returns an invalid verdict answers 503, enrolls nothing and is
+  audited and signalled. (RFC 0006)
 - Audit, signals and counters: step-up, action and login with a key write
   `Authentication.DeviceKeyVerified` instead of `Authentication.Verified`; enrollment writes
   `Authentication.DeviceKeyEnrolled` or `Authentication.RecoveryDeviceKeyEnrolled`, and a refused
-  attestation `Authentication.DeviceKeyAttestationRejected`. The signals
+  attestation `Authentication.DeviceKeyAttestationRejected`, a verifier failure
+  `Authentication.DeviceKeyAttestationUnavailable`. The signals
   `tasselli.device-key.signature` (Medium), `tasselli.device-key.foreign` (High) and
-  `tasselli.device-key.attestation` (Medium) are raised at most once per subject, rule and hour per
+  `tasselli.device-key.attestation` (Medium) and `tasselli.device-key.attestation-unavailable` (Low)
+  are raised at most once per subject, rule and hour per
   process, and the counters `tasselli.device_key.enrollments` (`outcome`) and
   `tasselli.device_key.verifications` (`purpose`, `outcome`) join the `Tasselli.Authentication`
   meter. Counters carry no key id, subject or client; signals carry the subject key and no key id,
@@ -304,7 +322,9 @@
   the refusal unchanged. (RFC 0006)
 - Breaking: `FactorResetScope.All` changes from 7 to 15 because `FactorResetScope.DeviceKeys` is 8, so
   a trusted factor reset with `All` now removes device keys too. Migration: pass
-  `Totp | Passkeys | Recovery` where a reset must keep keys. (RFC 0006)
+  `Totp | Passkeys | Recovery` where a reset must keep keys. Enum constants are compiled into the
+  caller, so a host or admin package built against 0.34 must be recompiled, not only
+  package-bumped: a stale build still passes 7 for `All`, and its reset keeps device keys. (RFC 0006)
 - Breaking: the positional record `AuthenticationFactorsStateV2` gains `DeviceKeys`, so its
   constructor changes. Migration: pass the count where the record is built. (RFC 0006)
 - Breaking: `ISessionPrincipalSource` gains a `ResolveAsync` overload that takes the native client

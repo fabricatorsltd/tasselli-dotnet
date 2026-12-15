@@ -15,7 +15,9 @@
   (usata così com'è) e `OTEL_EXPORTER_OTLP_ENDPOINT`. Un host che imposta una
   di queste variabili ora esporta quel segnale; un endpoint non valido ferma
   l'avvio. `ServiceName` ripiega su `OTEL_SERVICE_NAME`. Ogni segnale scrive
-  un evento all'avvio con la fonte e l'host (RFC 0005).
+  un evento all'avvio con la fonte e l'host. Un endpoint in `http` verso un host
+  che non è loopback scrive un Warning per host e porta, perché
+  `OTEL_EXPORTER_OTLP_HEADERS` gli arrivano in chiaro (RFC 0005).
 - Nuove opzioni `IncludeRuntimeMetrics`, `IncludeDatabaseTraces`,
   `IncludeDatabaseMetrics`, `DatabaseProviders`, `AdditionalDatabaseSources`,
   `AdditionalDatabaseMeters` e `IncludeFormattedMessage`, tutte disattivate per
@@ -43,7 +45,9 @@
   dell'SDK MCP (RFC 0005, #1). Un processore di span e una view delle metriche
   tolgono dalla telemetria dell'SDK i nomi di strumenti, prompt e risorse
   inviati dal chiamante, gli id delle richieste e il testo degli errori; le
-  metriche dell'SDK perdono `mcp.method.name` e `gen_ai.tool.name` (#1).
+  metriche dell'SDK perdono `mcp.method.name`, `gen_ai.tool.name` e
+  `mcp.protocol.version`; gli span dell'SDK tengono `mcp.protocol.version` solo per
+  una versione supportata da ModelContextProtocol 2.4.0, altrimenti `_OTHER` (#1).
 - Nuovi span sempre attivi per accesso, refresh, verifica rafforzata e
   cancellazione, sigillatura, checkpoint e verifica dell'audit, pubblicazione
   delle notifiche, consegna realtime e fan-out della posta, connessione,
@@ -67,7 +71,10 @@
   `params._meta` prima che l'SDK MCP legga la richiesta, quindi un chiamante
   non si unisce più alle tracce del server, né le campiona o le etichetta,
   attraverso `params._meta`; gli header HTTP seguono la policy di fiducia della
-  correlazione delle richieste. Lo span dell'SDK si annida sotto
+  correlazione delle richieste quando l'host la registra
+  (`AddTasselliRequestCorrelation` o `AddTasselliHttpDiagnostics`), altrimenti il
+  propagatore predefinito di ASP.NET Core accetta `traceparent` e `baggage` del
+  chiamante. Lo span dell'SDK si annida sotto
   `tasselli.mcp.transport`. Il nuovo overload
   `MapTasselliMcp(route, policy, trustCallerTraceContext: true)` mantiene la
   traccia del chiamante (#1).
@@ -92,7 +99,12 @@
   `Tasselli.Presence.AspNetCore` mappa `MapTasselliPresence` (route di beat, uscita e
   lettura) dietro una policy di autorizzazione e una policy di rate limit che deve essere
   partizionata per sessione o soggetto, e `MapTasselliPresenceHub` con `Watch`, `Unwatch`
-  e avvisi `changed` privi di contenuto (`AddTasselliPresenceHub`). L'autorizzatore dà a
+  e avvisi `changed` privi di contenuto (`AddTasselliPresenceHub`). Una sessione osserva
+  su al massimo `MaximumResourcesPerSession` connessioni hub di un'istanza: un `Watch` in
+  più lancia `Presence.Unavailable` prima che girino la fonte dello scope e
+  l'autorizzatore. Il controllo periodico toglie un'osservazione e invia `denied` quando
+  l'autorizzatore rifiuta, o dopo tre controlli di fila in cui lancia un'eccezione, va in
+  timeout o risponde con un accesso non valido. L'autorizzatore dà a
   ogni chiamante un gruppo di presenza e i gruppi che può vedere, così voci e avvisi di
   altri gruppi non lasciano mai il server. L'host deve generare una migrazione per la
   nuova tabella `presence_entries` e applicare `PresenceEntryConfiguration` nel proprio
@@ -183,7 +195,9 @@
   Message-ID in Posta inviata, un controllo al meglio che restituisce un'accettazione senza
   inviare di nuovo; ogni errore prima della chiamata di invio è `Unavailable` o la mappatura
   consueta, con la bozza eliminata, e solo la chiamata di invio può terminare in
-  `UnknownOutcome`. Un file che non entra né in una richiesta né in una sessione di
+  `UnknownOutcome`. La connessione viene ammessa di nuovo dopo i caricamenti, subito prima
+  della chiamata di invio, così una connessione disattivata o revocata durante i caricamenti
+  non invia nulla. Un file che non entra né in una richiesta né in una sessione di
   caricamento (sotto 3 MiB) fallisce con `MessageTooLarge`. L'URL di caricamento
   preautenticato è accettato solo su `outlook.office.com` e `outlook.office365.com`, non
   riceve header `Authorization` né redirect, e un host non deve impostare
@@ -209,7 +223,9 @@
   posta della cancellazione del soggetto su ogni database del router e riporta una voce per
   database, `mail:<index>`, sotto il partecipante `tasselli.mail`; un database che fallisce
   viene riportato `Failed` e il successivo viene eseguito comunque. L'avvio fallisce quando è
-  registrato anche `AddTasselliMailErasure<TContext>`. (RFC 0004)
+  registrato anche `AddTasselliMailErasure<TContext>`, e quando
+  `AddTasselliTenantMailOutboxDispatcher<TContext>` è registrato con
+  `AddTasselliMailErasure<TContext>`, che cancellerebbe un solo database. (RFC 0004)
 - Meter della posta: il meter `Tasselli.Mailing` pubblica i contatori
   `tasselli.mail.outbox.claimed`, `tasselli.mail.outbox.completed` (tag `state`),
   `tasselli.mail.outbox.sender_paused`, `tasselli.mail.attachments.resolved`,
@@ -311,14 +327,17 @@
 - Attestazione: `DeviceKeyAttestationMode` (`None`, `Optional`, `Required`) e la porta dell'host
   `IDeviceKeyAttestationVerifier` ricevono la chiave, il messaggio di registrazione e l'evidenza
   che un client invia; Tasselli non ne interpreta nulla. Un verdetto negativo rifiuta la
-  registrazione, e un verificatore che lancia un'eccezione o supera i 10 secondi risponde 503 e non
-  registra nulla. (RFC 0006)
+  registrazione, e un verificatore che lancia un'eccezione, supera i 10 secondi o restituisce un
+  verdetto non valido risponde 503, non registra nulla e viene registrato nell'audit e segnalato.
+  (RFC 0006)
 - Audit, segnali e contatori: verifica rafforzata, azione e login con una chiave scrivono
   `Authentication.DeviceKeyVerified` invece di `Authentication.Verified`; la registrazione scrive
   `Authentication.DeviceKeyEnrolled` o `Authentication.RecoveryDeviceKeyEnrolled`, e un'attestazione
-  rifiutata `Authentication.DeviceKeyAttestationRejected`. I segnali
+  rifiutata `Authentication.DeviceKeyAttestationRejected`, un errore del verificatore
+  `Authentication.DeviceKeyAttestationUnavailable`. I segnali
   `tasselli.device-key.signature` (Medium), `tasselli.device-key.foreign` (High) e
-  `tasselli.device-key.attestation` (Medium) sono emessi al massimo una volta per soggetto, regola e
+  `tasselli.device-key.attestation` (Medium) e `tasselli.device-key.attestation-unavailable` (Low)
+  sono emessi al massimo una volta per soggetto, regola e
   ora per processo, e i contatori `tasselli.device_key.enrollments` (`outcome`) e
   `tasselli.device_key.verifications` (`purpose`, `outcome`) si uniscono al meter
   `Tasselli.Authentication`. I contatori non portano id di chiave, soggetto o client; i segnali
@@ -329,7 +348,10 @@
   ricerca che solleva un'eccezione non emette alcun segnale e lascia invariato il rifiuto. (RFC 0006)
 - Breaking: `FactorResetScope.All` passa da 7 a 15 perché `FactorResetScope.DeviceKeys` vale 8, quindi
   un reset attendibile dei fattori con `All` ora rimuove anche le chiavi del dispositivo.
-  Migrazione: passa `Totp | Passkeys | Recovery` dove un reset deve mantenere le chiavi. (RFC 0006)
+  Migrazione: passa `Totp | Passkeys | Recovery` dove un reset deve mantenere le chiavi. Le costanti
+  enum vengono compilate nel chiamante, quindi un host o un pacchetto di amministrazione compilato
+  sulla 0.34 va ricompilato, non basta aggiornare il pacchetto: una build vecchia passa ancora 7
+  per `All` e il suo reset mantiene le chiavi del dispositivo. (RFC 0006)
 - Breaking: il record posizionale `AuthenticationFactorsStateV2` acquisisce `DeviceKeys`, quindi il suo
   costruttore cambia. Migrazione: passa il conteggio dove il record viene costruito. (RFC 0006)
 - Breaking: `ISessionPrincipalSource` acquisisce un overload di `ResolveAsync` che prende l'id del
