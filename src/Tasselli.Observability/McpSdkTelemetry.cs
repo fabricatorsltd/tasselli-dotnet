@@ -18,7 +18,8 @@ internal static class McpSdkTelemetry
     internal const string Other = "_OTHER";
     internal const string UnknownTool = "unknown";
 
-    // The span tags kept; the values of the first two are mapped below.
+    // The span tags kept; the values of the first two and of the protocol
+    // version are mapped below.
     internal static readonly string[] SpanTags =
     [
         "mcp.method.name",
@@ -31,12 +32,12 @@ internal static class McpSdkTelemetry
         "rpc.response.status_code",
     ];
 
-    // A view cannot map values, so the method and tool names leave the
-    // metrics: an unknown method is recorded with the caller's text.
+    // A view cannot map values, so the method and tool names and the protocol
+    // version leave the metrics: an unknown method is recorded with the
+    // caller's text.
     internal static readonly string[] MetricTags =
     [
         "gen_ai.operation.name",
-        "mcp.protocol.version",
         "network.transport",
         "network.protocol.name",
         "error.type",
@@ -48,6 +49,19 @@ internal static class McpSdkTelemetry
     {
         "search_tools",
         "call_tool",
+    };
+
+    // The protocol versions of ModelContextProtocol 2.4.0
+    // (McpProtocolVersions.SupportedProtocolVersions).
+    private static readonly HashSet<string> Versions = new(
+        StringComparer.Ordinal
+    )
+    {
+        "2024-11-05",
+        "2025-03-26",
+        "2025-06-18",
+        "2025-11-25",
+        "2026-07-28",
     };
 
     // The methods of ModelContextProtocol 2.4.0 (RequestMethods and
@@ -153,6 +167,9 @@ internal static class McpSdkTelemetry
             string? tool = data.GetTagItem("gen_ai.tool.name") is null
                 ? null
                 : Bounded(data, "gen_ai.tool.name", Tools, UnknownTool);
+            string? version = data.GetTagItem("mcp.protocol.version") is null
+                ? null
+                : Bounded(data, "mcp.protocol.version", Versions, Other);
             List<string>? remove = null;
             foreach (KeyValuePair<string, object?> tag in data.TagObjects)
             {
@@ -169,6 +186,10 @@ internal static class McpSdkTelemetry
             if (tool is not null)
             {
                 Replace(data, "gen_ai.tool.name", tool);
+            }
+            if (version is not null)
+            {
+                Replace(data, "mcp.protocol.version", version);
             }
             if (data.Status == ActivityStatusCode.Error)
             {

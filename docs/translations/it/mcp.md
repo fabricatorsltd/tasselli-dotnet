@@ -136,16 +136,17 @@ di qualsiasi exporter:
 - Gli span mantengono solo `mcp.method.name`, `gen_ai.tool.name`,
   `gen_ai.operation.name`, `mcp.protocol.version`, `network.transport`,
   `network.protocol.name`, `error.type` e `rpc.response.status_code`. Un
-  metodo che l'SDK non definisce diventa `_OTHER`; uno strumento diverso da
-  `search_tools` o `call_tool` diventa `unknown`. Il nome dello span viene
+  metodo o una versione del protocollo che l'SDK non definisce diventa
+  `_OTHER`; uno strumento diverso da `search_tools` o `call_tool` diventa
+  `unknown`. Il nome dello span viene
   ricostruito da questi valori, ad esempio `tools/call call_tool`. Uno span in
   errore mantiene lo stato senza descrizione. `mcp.session.id`,
   `jsonrpc.request.id`, `gen_ai.prompt.name` e `mcp.resource.uri` vengono
   rimossi.
-- Le metriche mantengono solo `gen_ai.operation.name`, `mcp.protocol.version`,
-  `network.transport`, `network.protocol.name`, `error.type` e
-  `rpc.response.status_code`. Una view non può mappare i valori, quindi
-  `mcp.method.name` e `gen_ai.tool.name` vengono tolti dalle metriche: l'SDK
+- Le metriche mantengono solo `gen_ai.operation.name`, `network.transport`,
+  `network.protocol.name`, `error.type` e `rpc.response.status_code`. Una
+  view non può mappare i valori, quindi `mcp.method.name`, `gen_ai.tool.name`
+  e `mcp.protocol.version` vengono tolti dalle metriche: l'SDK
   registra un metodo sconosciuto con il testo del chiamante. Le chiamate agli
   strumenti restano distinguibili con `gen_ai.operation.name` =
   `execute_tool`.

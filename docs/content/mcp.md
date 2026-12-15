@@ -126,15 +126,15 @@ exporter runs:
 - Spans keep only `mcp.method.name`, `gen_ai.tool.name`,
   `gen_ai.operation.name`, `mcp.protocol.version`, `network.transport`,
   `network.protocol.name`, `error.type` and `rpc.response.status_code`. A
-  method the SDK does not define becomes `_OTHER`; a tool other than
-  `search_tools` or `call_tool` becomes `unknown`. The span name is rebuilt
+  method or protocol version the SDK does not define becomes `_OTHER`; a tool
+  other than `search_tools` or `call_tool` becomes `unknown`. The span name is rebuilt
   from them, such as `tools/call call_tool`. An Error span keeps its status
   without a description. `mcp.session.id`, `jsonrpc.request.id`,
   `gen_ai.prompt.name` and `mcp.resource.uri` are removed.
-- Metrics keep only `gen_ai.operation.name`, `mcp.protocol.version`,
-  `network.transport`, `network.protocol.name`, `error.type` and
-  `rpc.response.status_code`. A view cannot map values, so `mcp.method.name`
-  and `gen_ai.tool.name` are dropped from the metrics: the SDK records an
+- Metrics keep only `gen_ai.operation.name`, `network.transport`,
+  `network.protocol.name`, `error.type` and `rpc.response.status_code`. A view
+  cannot map values, so `mcp.method.name`, `gen_ai.tool.name` and
+  `mcp.protocol.version` are dropped from the metrics: the SDK records an
   unknown method with the caller's text. Tool calls still stand apart with
   `gen_ai.operation.name` = `execute_tool`.
 - Logs whose category starts with `ModelContextProtocol` keep only their

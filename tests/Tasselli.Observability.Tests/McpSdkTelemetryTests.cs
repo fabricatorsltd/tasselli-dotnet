@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Security.Claims;
 using System.Text;
@@ -34,7 +35,6 @@ public sealed class McpSdkTelemetryTests
     private static readonly string[] MetricTags =
     [
         "gen_ai.operation.name",
-        "mcp.protocol.version",
         "network.transport",
         "network.protocol.name",
         "error.type",
@@ -46,6 +46,7 @@ public sealed class McpSdkTelemetryTests
         .. MetricTags,
         "mcp.method.name",
         "gen_ai.tool.name",
+        "mcp.protocol.version",
     ];
 
     [Fact]
@@ -143,6 +144,52 @@ public sealed class McpSdkTelemetryTests
                 .SelectMany(x => x.Values)
                 .Select(x => x?.ToString() ?? ""),
             text => text.Contains(canary, StringComparison.Ordinal)
+        );
+    }
+
+    // The SDK validates the protocol version header today; the filter does
+    // not rely on it.
+    [Theory]
+    [InlineData("2025-06-18", "2025-06-18")]
+    [InlineData("9999-01-01", "_OTHER")]
+    public async Task ProtocolVersionIsBoundedOnSpansAndLeavesTheMetrics(
+        string sent,
+        string kept
+    )
+    {
+        var spans = new ConcurrentQueue<SpanSnapshot>();
+        var metrics = new ConcurrentQueue<MetricPoints>();
+        await using WebApplication app = await StartAsync(
+            spans,
+            metrics,
+            options => options.TraceSamplingRatio = 1.0
+        );
+        using var source = new ActivitySource(Sdk);
+        using var meter = new Meter(Sdk);
+        Histogram<double> duration = meter.CreateHistogram<double>(
+            "tasselli.test.mcp.duration"
+        );
+
+        using (Activity? activity = source.StartActivity("ping"))
+        {
+            Assert.NotNull(activity);
+            activity.SetTag("mcp.method.name", "ping");
+            activity.SetTag("mcp.protocol.version", sent);
+        }
+        duration.Record(
+            1,
+            new KeyValuePair<string, object?>("mcp.protocol.version", sent)
+        );
+        app.Services.GetRequiredService<TracerProvider>().ForceFlush();
+        app.Services.GetRequiredService<MeterProvider>().ForceFlush();
+
+        SpanSnapshot span = Assert.Single(spans, x => x.Source == Sdk);
+        Assert.Equal(kept, span.Tags["mcp.protocol.version"]);
+        MetricPoints recorded = Assert.Single(metrics, x =>
+            x.Name == "tasselli.test.mcp.duration"
+        );
+        Assert.DoesNotContain(recorded.Tags.SelectMany(x => x.Keys), key =>
+            key == "mcp.protocol.version"
         );
     }
 
