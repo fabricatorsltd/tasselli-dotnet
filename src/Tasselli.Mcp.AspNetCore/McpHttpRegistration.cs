@@ -42,7 +42,10 @@ public static class McpHttpRegistration
     /// trace context fields of params._meta (traceparent, tracestate, baggage)
     /// are removed before the MCP SDK reads them, so a caller cannot join,
     /// sample or tag the server's traces through params._meta; HTTP headers
-    /// follow the request correlation trust policy.
+    /// follow the request correlation trust policy when the host registers it
+    /// (AddTasselliRequestCorrelation or AddTasselliHttpDiagnostics), and
+    /// otherwise the ASP.NET Core default propagator, which accepts the
+    /// caller's traceparent and baggage.
     /// </summary>
     public static IEndpointConventionBuilder MapTasselliMcp(
         this IEndpointRouteBuilder endpoints,

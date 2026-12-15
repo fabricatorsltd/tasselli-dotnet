@@ -158,8 +158,11 @@ decision and put its `tracestate` text on every span below. `MapTasselliMcp`
 removes `traceparent`, `tracestate`, `baggage`, `Correlation-Context` and
 `Request-Id` from `params._meta` before the SDK reads the body, so the SDK span
 nests under `tasselli.mcp.transport` and follows the HTTP request's trace and
-[trust policy](doc:observability#trust-incoming-trace-context). Other `_meta`
-fields are kept. To let callers continue their trace, for example an agent you
+[trust policy](doc:observability#trust-incoming-trace-context). That policy
+applies only when the host registers request correlation, through
+`AddTasselliRequestCorrelation` or `AddTasselliHttpDiagnostics`; without it the
+ASP.NET Core default propagator accepts the caller's `traceparent` and
+`baggage` headers. Other `_meta` fields are kept. To let callers continue their trace, for example an agent you
 run yourself:
 
 ```csharp

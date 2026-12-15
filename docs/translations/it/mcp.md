@@ -174,7 +174,11 @@ scegliere la decisione di campionamento e mettere il testo del suo
 `params._meta` prima che l'SDK legga il corpo, quindi lo span dell'SDK si
 annida sotto `tasselli.mcp.transport` e segue la traccia e la
 [policy di fiducia](doc:observability#trust-incoming-trace-context) della
-richiesta HTTP. Gli altri campi di `_meta` restano. Per lasciare che i
+richiesta HTTP. Quella policy vale solo quando l'host registra la correlazione
+delle richieste, con `AddTasselliRequestCorrelation` o
+`AddTasselliHttpDiagnostics`; senza, il propagatore predefinito di ASP.NET Core
+accetta le intestazioni `traceparent` e `baggage` del chiamante. Gli altri campi
+di `_meta` restano. Per lasciare che i
 chiamanti proseguano la loro traccia, ad esempio un agente che gestisci tu:
 
 ```csharp
