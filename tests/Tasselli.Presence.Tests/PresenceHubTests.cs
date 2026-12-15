@@ -220,6 +220,84 @@ public sealed class PresenceHubTests
     }
 
     [Fact]
+    public async Task ARefusedWatchAtTheCapFreesItsCount()
+    {
+        await using PresenceHost host = await PresenceHost.StartAsync(
+            services =>
+                services.Configure<PresenceOptions>(options =>
+                    options.MaximumResourcesPerSession = 2
+                )
+        );
+        await using Watcher first = await Watcher.StartAsync(
+            host,
+            PresenceHost.Caller(1)
+        );
+        await using Watcher second = await Watcher.StartAsync(
+            host,
+            PresenceHost.Caller(1)
+        );
+        await using Watcher third = await Watcher.StartAsync(
+            host,
+            PresenceHost.Caller(1)
+        );
+        await using Watcher fourth = await Watcher.StartAsync(
+            host,
+            PresenceHost.Caller(1)
+        );
+        await first.Connection.InvokeAsync("Watch", "order", "8812");
+        await second.Connection.InvokeAsync("Watch", "order", "8812");
+
+        host.Clock.Now += TimeSpan.FromSeconds(2);
+        await AssertRefusedAsync(
+            second,
+            PresenceErrors.Denied,
+            "order",
+            "88 12"
+        );
+        await third.Connection.InvokeAsync("Watch", "order", "8812");
+        await AssertRefusedAsync(
+            third,
+            PresenceErrors.Unavailable,
+            "order",
+            "8812"
+        );
+        await fourth.Connection.InvokeAsync("Watch", "order", "8812");
+    }
+
+    [Fact]
+    public async Task AWatchDroppedByTheCheckFreesItsCount()
+    {
+        await using PresenceHost host = await PresenceHost.StartAsync(
+            services =>
+                services.Configure<PresenceOptions>(options =>
+                    options.MaximumResourcesPerSession = 1
+                )
+        );
+        await using Watcher anna = await Watcher.StartAsync(
+            host,
+            PresenceHost.Caller(1)
+        );
+        await anna.Connection.InvokeAsync("Watch", "order", "8812");
+        host.Authorizer.Answer = (_, _, _) =>
+            throw new InvalidOperationException("down");
+        await CheckAsync(host);
+        await CheckAsync(host);
+        await CheckAsync(host);
+        await anna.DeniedAsync();
+        PresenceWatches watches =
+            host.App.Services.GetRequiredService<PresenceWatches>();
+        Assert.Equal(0, watches.Count);
+
+        host.Authorizer.Answer = (_, _, _) =>
+            ValueTask.FromResult(PresenceAccess.Shared);
+        await using Watcher again = await Watcher.StartAsync(
+            host,
+            PresenceHost.Caller(1)
+        );
+        await again.Connection.InvokeAsync("Watch", "order", "8812");
+    }
+
+    [Fact]
     public async Task AnOlderWatchOfAConnectionNeverReleasesTheNewerClaim()
     {
         await using PresenceHost host = await PresenceHost.StartAsync(
