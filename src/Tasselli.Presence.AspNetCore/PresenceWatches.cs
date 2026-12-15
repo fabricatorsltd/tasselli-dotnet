@@ -146,11 +146,24 @@ public sealed partial class PresenceWatches(
                 // leaves nothing joined that a leave or the check misses.
                 Watch watch = new(subject, resource, key, Names(key, access));
                 slot.Current = watch;
-                foreach (string group in watch.Groups)
+                try
                 {
-                    await groups
-                        .AddToGroupAsync(connectionId, group, cancellationToken)
+                    foreach (string group in watch.Groups)
+                    {
+                        await groups
+                            .AddToGroupAsync(
+                                connectionId,
+                                group,
+                                cancellationToken
+                            )
+                            .ConfigureAwait(false);
+                    }
+                }
+                catch
+                {
+                    await LeaveAsync(slot, connectionId, groups)
                         .ConfigureAwait(false);
+                    throw;
                 }
                 return null;
             }

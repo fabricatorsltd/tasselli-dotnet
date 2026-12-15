@@ -241,6 +241,27 @@ public sealed class PresenceHubTests
     }
 
     [Fact]
+    public async Task AJoinThatFailsLeavesNoWatch()
+    {
+        await using PresenceHost host = await PresenceHost.StartAsync();
+        PresenceWatches watches =
+            host.App.Services.GetRequiredService<PresenceWatches>();
+        FailingGroups groups = new();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            watches.WatchAsync(
+                "c-1",
+                Subject(1),
+                new PresenceResource("t-42", "c-7", "crm", "order", "8812"),
+                groups,
+                default
+            )
+        );
+        Assert.Equal(0, watches.Count);
+        Assert.Single(groups.Removed);
+    }
+
+    [Fact]
     public async Task TheCheckDropsAWatchTheAuthorizerNowRefuses()
     {
         await using PresenceHost host = await PresenceHost.StartAsync();
@@ -506,6 +527,27 @@ public sealed class PresenceHubTests
             watcher.Connection.InvokeAsync("Watch", type, id)
         );
         Assert.EndsWith(code, refused.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class FailingGroups : IGroupManager
+    {
+        public List<string> Removed { get; } = [];
+
+        public Task AddToGroupAsync(
+            string connectionId,
+            string groupName,
+            CancellationToken cancellationToken = default
+        ) => throw new InvalidOperationException("down");
+
+        public Task RemoveFromGroupAsync(
+            string connectionId,
+            string groupName,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Removed.Add(groupName);
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class Watcher : IAsyncDisposable
