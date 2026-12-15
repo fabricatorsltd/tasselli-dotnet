@@ -315,6 +315,9 @@ endpoint, perché le intestazioni OTLP gli arrivano in chiaro:
 Telemetry export to http://collector.internal:4318 is not encrypted: the OTLP headers are sent in cleartext.
 ```
 
+Un cluster che esporta in `http` semplice verso un nome DNS di servizio, come
+`http://otel-collector:4318`, scrive questo Warning a ogni avvio.
+
 ### `OtlpEndpoint` è un URI di base
 
 `OtlpEndpoint` ora ha il significato di `OTEL_EXPORTER_OTLP_ENDPOINT`. Con

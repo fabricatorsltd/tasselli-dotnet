@@ -287,6 +287,9 @@ endpoint, since the OTLP headers travel to it in cleartext:
 Telemetry export to http://collector.internal:4318 is not encrypted: the OTLP headers are sent in cleartext.
 ```
 
+A cluster that exports over plain `http` to a service DNS name, such as
+`http://otel-collector:4318`, logs this Warning on every start.
+
 ### `OtlpEndpoint` is a base URI
 
 `OtlpEndpoint` now means what `OTEL_EXPORTER_OTLP_ENDPOINT` means. Over
