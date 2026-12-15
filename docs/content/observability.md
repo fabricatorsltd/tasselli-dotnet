@@ -280,6 +280,13 @@ The reason of an off signal is `no endpoint`, `OTEL_SDK_DISABLED` or
 `OTEL_<SIGNAL>_EXPORTER=none`. The event names the source and the host, never
 a path or a header. Check it after every deployment change.
 
+An `http` endpoint whose host is not loopback also logs one Warning per
+endpoint, since the OTLP headers travel to it in cleartext:
+
+```text
+Telemetry export to http://collector.internal:4318 is not encrypted: the OTLP headers are sent in cleartext.
+```
+
 ### `OtlpEndpoint` is a base URI
 
 `OtlpEndpoint` now means what `OTEL_EXPORTER_OTLP_ENDPOINT` means. Over

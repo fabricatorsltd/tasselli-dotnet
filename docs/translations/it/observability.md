@@ -308,6 +308,13 @@ Il motivo di un segnale disattivato è `no endpoint`, `OTEL_SDK_DISABLED` o
 `OTEL_<SIGNAL>_EXPORTER=none`. L'evento indica la fonte e l'host, mai un
 percorso o un'intestazione. Controllalo a ogni modifica della distribuzione.
 
+Un endpoint `http` il cui host non è loopback scrive anche un evento Warning per
+endpoint, perché le intestazioni OTLP gli arrivano in chiaro:
+
+```text
+Telemetry export to http://collector.internal:4318 is not encrypted: the OTLP headers are sent in cleartext.
+```
+
 ### `OtlpEndpoint` è un URI di base
 
 `OtlpEndpoint` ora ha il significato di `OTEL_EXPORTER_OTLP_ENDPOINT`. Con

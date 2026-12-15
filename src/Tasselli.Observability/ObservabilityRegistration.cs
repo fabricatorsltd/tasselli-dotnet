@@ -449,6 +449,26 @@ public static partial class ObservabilityRegistration
                     );
                 }
             }
+            // The OTLP headers go to every endpoint; over http to another
+            // host they travel in cleartext.
+            foreach (
+                Uri endpoint in signals
+                    .Select(signal => signal.Endpoint)
+                    .OfType<Uri>()
+                    .Where(endpoint =>
+                        endpoint.Scheme == Uri.UriSchemeHttp
+                        && !endpoint.IsLoopback
+                    )
+                    .DistinctBy(endpoint => (endpoint.Host, endpoint.Port))
+            )
+            {
+                ExportLog.Cleartext(
+                    logger,
+                    endpoint.Scheme,
+                    endpoint.Host,
+                    endpoint.Port
+                );
+            }
             return Task.CompletedTask;
         }
 
@@ -466,6 +486,17 @@ public static partial class ObservabilityRegistration
             ILogger logger,
             string signal,
             string source,
+            string scheme,
+            string host,
+            int port
+        );
+
+        [LoggerMessage(
+            Level = LogLevel.Warning,
+            Message = "Telemetry export to {Scheme}://{Host}:{Port} is not encrypted: the OTLP headers are sent in cleartext."
+        )]
+        public static partial void Cleartext(
+            ILogger logger,
             string scheme,
             string host,
             int port

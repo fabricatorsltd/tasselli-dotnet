@@ -313,6 +313,32 @@ public sealed class ConfigurationResolutionTests
     }
 
     [Fact]
+    public async Task CleartextEndpointToAnotherHostWarnsOncePerEndpoint()
+    {
+        var sink = new CapturingSink();
+        using IHost host = await StartAsync(
+            General
+                + "=http://collector.example:4317;"
+                + TracesVariable
+                + "=http://localhost:4318",
+            Named,
+            sink
+        );
+        LogEvent warning = Assert.Single(sink.Events, IsCleartextEvent);
+        Assert.Equal("http", Text(warning, "Scheme"));
+        Assert.Equal("collector.example", Text(warning, "Host"));
+        Assert.Equal("4317", Text(warning, "Port"));
+
+        var secure = new CapturingSink();
+        using IHost other = await StartAsync(
+            General + "=https://collector.example:4317",
+            Named,
+            secure
+        );
+        Assert.DoesNotContain(secure.Events, IsCleartextEvent);
+    }
+
+    [Fact]
     public async Task CallingTwiceLogsEachStartupEventOnce()
     {
         var sink = new CapturingSink();
@@ -570,6 +596,14 @@ public sealed class ConfigurationResolutionTests
         )
         && c is ScalarValue { Value: Category }
         && value.Properties.ContainsKey("Signal");
+
+    private static bool IsCleartextEvent(LogEvent value) =>
+        value.Level == LogEventLevel.Warning
+        && value.Properties.TryGetValue(
+            "SourceContext",
+            out LogEventPropertyValue? c
+        )
+        && c is ScalarValue { Value: Category };
 
     private static Dictionary<string, string> Describe(CapturingSink sink)
     {
