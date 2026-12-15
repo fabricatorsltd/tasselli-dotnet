@@ -1,0 +1,5 @@
+{
+  "title": "Paginare per pagina, intervallo di posizioni o cursore",
+  "summary": "Normalizza le richieste, applica limiti e usa una riga aggiuntiva per rilevare la pagina successiva, con totali facoltativi.",
+  "group": "Contratti applicativi"
+}

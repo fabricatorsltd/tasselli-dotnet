@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.35.0 (non rilasciata)
+## 0.35.0 (2026-12-15)
 
 - **Modifica incompatibile:** `ObservabilityOptions.OtlpEndpoint` ora è un URI
   di base con il significato di `OTEL_EXPORTER_OTLP_ENDPOINT`. Con

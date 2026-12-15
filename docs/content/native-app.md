@@ -2,7 +2,7 @@
 
 Sign people in to an iOS or Android app, keep them signed in behind Face ID,
 Touch ID or the Android biometric prompt, and keep sensitive actions behind a
-real factor. This guide uses Tasselli 0.34.0. The calls are plain HTTPS, so the
+real factor. This guide uses Tasselli 0.35.0. The calls are plain HTTPS, so the
 same sequence works from Swift, Kotlin, Flutter, React Native or Capacitor.
 Platform code appears only where the platform decides the outcome: secure
 storage and cookies.

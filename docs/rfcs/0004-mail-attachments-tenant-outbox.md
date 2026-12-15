@@ -1,6 +1,6 @@
 # RFC 0004: Mail attachments and a tenant outbox dispatcher
 
-- Status: Accepted
+- Status: Implemented
 - Target version: 0.35.0
 - Created: 2026-12-13
 - Discussion: [#5](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/5)

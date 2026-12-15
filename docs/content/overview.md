@@ -22,7 +22,19 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.34.0**. An endpoint can
+This bundle describes **0.35.0**. [Document presence](doc:presence) shows who
+else has a record open, with beat, leave and read routes and a hub that sends
+content-free change notices; it adds one table that the host migrates. Mail can
+carry [attachments](doc:connected-mail#attachments) by value or by reference, a
+[tenant dispatcher](doc:background-work#dispatch-the-outbox-of-every-tenant-database)
+sends the outbox of every tenant database, and Microsoft Graph can send large
+mail as a draft with upload sessions. Observability reads the standard `OTEL_*`
+variables to [choose where telemetry goes](doc:observability#choose-where-telemetry-goes),
+and `OtlpEndpoint` is now a base URI. A native app can
+[use a device key as a factor](doc:native-app#use-a-device-key-as-a-factor) for
+step-up, action confirmation and an optional login second factor, with one
+nullable column that the host migrates.
+In version 0.34.0 an endpoint can
 [confirm a sensitive action](doc:action-confirmation) with a typed phrase,
 fresh authentication or both, and spend a one-use ticket in the handler's
 transaction. [Conditional access](doc:conditional-access) names trusted network

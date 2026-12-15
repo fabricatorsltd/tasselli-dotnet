@@ -1,6 +1,6 @@
 # Tasselli capability status
 
-Release candidate: **0.34.0**. Consumer upgrades and product deployment remain
+Release candidate: **0.35.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
 ## SQL Server verification
@@ -45,6 +45,26 @@ Other editions, case-sensitive collations and Azure SQL are not verified.
 CI status: the `sqlserver` job is configured but has not run. It runs on
 pushes to `main`, pull requests and manual dispatch, so a branch push alone
 does not start it; confirmation is the first successful run of that job.
+
+Version **0.35.0** adds document presence (RFC 0003): `AddTasselliPresence`
+with an EF or single-instance memory store, host `IPresenceAuthorizer` and
+`IPresenceScopeSource` ports, beat, leave and read routes and a hub with
+content-free `changed` notices. It adds mail attachments by value or by
+reference, a tenant mail outbox dispatcher and tenant mail erasure over every
+database of an `ITenantDatabaseRouter`, and Microsoft Graph large mail as a
+draft with upload sessions (RFC 0004). Observability reads the standard
+`OTEL_*` variables per signal and adds opt-in runtime and database telemetry
+(RFC 0005); `OtlpEndpoint` is now a base URI, so a host that set a signal path
+such as `/v1/traces` removes it. Native apps get a device key factor (RFC 0006):
+a P-256 key in the Secure Enclave or the Android Keystore that signs for
+step-up, action confirmation and an optional login second factor. Breaking
+changes include the mail connection ports and `MailAccessToken`, which take a
+database index, a `MailOutboxOptions.Lease` default of 10 minutes with a
+stricter rule, and `FactorResetScope.All`, which now covers device keys.
+Schema change: Tasselli ships no migrations, and the host generates its own for
+the new table `presence_entries` (only with presence) and the nullable
+`DeviceKeyCount` column of `authentication_accounts`. Mail attachments and the
+tenant dispatcher change no table. See [the changelog](../CHANGELOG.md).
 
 Version **0.34.0** adds action confirmation (RFC 0001): an endpoint marked with
 `RequireTasselliActionConfirmation` answers a no-store 403 challenge until the

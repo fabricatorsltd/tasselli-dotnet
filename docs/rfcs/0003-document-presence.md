@@ -1,6 +1,6 @@
 # RFC 0003: Document presence
 
-- Status: Accepted
+- Status: Implemented
 - Target version: 0.35.0
 - Created: 2026-12-13
 - Discussion: [#4](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/4)

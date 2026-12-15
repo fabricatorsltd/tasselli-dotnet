@@ -366,13 +366,13 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.34.0, )"
+          "Tasselli.Kernel": "[0.35.0, )"
         }
       },
       "tasselli.auditing": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.34.0, )"
+          "Tasselli.Application": "[0.35.0, )"
         }
       },
       "tasselli.auditing.analyzers": {
@@ -381,37 +381,37 @@
       "tasselli.auditing.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Auditing": "[0.34.0, )",
-          "Tasselli.Kernel.AspNetCore": "[0.34.0, )"
+          "Tasselli.Auditing": "[0.35.0, )",
+          "Tasselli.Kernel.AspNetCore": "[0.35.0, )"
         }
       },
       "tasselli.auditing.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )",
-          "Tasselli.Auditing": "[0.34.0, )",
-          "Tasselli.Tenancy.EntityFrameworkCore": "[0.34.0, )"
+          "Tasselli.Auditing": "[0.35.0, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.35.0, )"
         }
       },
       "tasselli.authentication": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.34.0, )"
+          "Tasselli.Application": "[0.35.0, )"
         }
       },
       "tasselli.authentication.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Authentication": "[0.34.0, )",
-          "Tasselli.Kernel.AspNetCore": "[0.34.0, )"
+          "Tasselli.Authentication": "[0.35.0, )",
+          "Tasselli.Kernel.AspNetCore": "[0.35.0, )"
         }
       },
       "tasselli.authentication.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )",
-          "Tasselli.Auditing": "[0.34.0, )",
-          "Tasselli.Authentication": "[0.34.0, )"
+          "Tasselli.Auditing": "[0.35.0, )",
+          "Tasselli.Authentication": "[0.35.0, )"
         }
       },
       "tasselli.kernel": {
@@ -420,13 +420,13 @@
       "tasselli.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.34.0, )"
+          "Tasselli.Kernel": "[0.35.0, )"
         }
       },
       "tasselli.security.dataprotection": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.34.0, )"
+          "Tasselli.Application": "[0.35.0, )"
         }
       },
       "tasselli.tenancy.entityframeworkcore": {

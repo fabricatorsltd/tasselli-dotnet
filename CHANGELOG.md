@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.35.0 (unreleased)
+## 0.35.0 (2026-12-15)
 
 - **Breaking:** `ObservabilityOptions.OtlpEndpoint` is now a base URI with the
   meaning of `OTEL_EXPORTER_OTLP_ENDPOINT`. Over `HttpProtobuf` Tasselli

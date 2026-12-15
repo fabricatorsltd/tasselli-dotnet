@@ -1,6 +1,6 @@
 # RFC 0005: Observability options
 
-- Status: Accepted
+- Status: Implemented
 - Target version: 0.35.0
 - Created: 2026-12-13
 - Discussion: [#6](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/6)

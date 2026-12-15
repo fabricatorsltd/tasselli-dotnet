@@ -2,7 +2,7 @@
 
 Fai accedere le persone a un'app iOS o Android, tienile connesse dietro Face ID,
 Touch ID o il prompt biometrico di Android, e tieni le azioni sensibili dietro un
-fattore reale. Questa guida usa Tasselli 0.34.0. Le chiamate sono semplice HTTPS,
+fattore reale. Questa guida usa Tasselli 0.35.0. Le chiamate sono semplice HTTPS,
 quindi la stessa sequenza funziona da Swift, Kotlin, Flutter, React Native o
 Capacitor. Il codice di piattaforma compare solo dove è la piattaforma a decidere
 l'esito: archiviazione sicura e cookie.
