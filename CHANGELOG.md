@@ -232,6 +232,103 @@
   `SourceTimeout` (1 second to 5 minutes), and raise `Lease` when sources are slow. A host that sends 150 MB files also raises
   `SubmitTimeout` and `Lease`. (RFC 0004)
 
+- Device key factor for native apps: `StrongAuthenticationMethods.DeviceKey` (16) is a P-256
+  key that an iOS or Android app creates in the Secure Enclave or the Android Keystore,
+  registers from a fresh native session and later uses to sign a fixed nine-line message
+  (`tasselli-device-key/1`, ES256, ASN.1 DER). A verified signature mints the same one-use
+  proof as a TOTP code, at MultiFactor, so `X-Tasselli-Step-Up`, `RequireTasselliAssurance`
+  and action confirmation tickets work unchanged. It is never PhishingResistant and never a
+  sign-in on its own. `AddTasselliDeviceKeys` registers `DeviceKeyOptions` (`Clients`,
+  `MaximumPerSubject` 5, `AllowLoginSecondFactor`, `Attestation`, `MaximumAttestationBytes`,
+  `EnrollmentLimit`) and `MapTasselliIdentity` maps `POST /factors/device-keys/enrollment`,
+  `.../enrollment/complete`, `/step-up/device-key` and `/step-up/device-key/complete` for a
+  native session of a listed client. Keys live in the protected account payload; the host
+  generates a migration for the nullable `DeviceKeyCount` column of `authentication_accounts`,
+  and a row written before reads as zero keys. A host that does not register it sees no other
+  change. See the native app guide for the message, the Swift and Kotlin samples and the
+  errors. (RFC 0006)
+- A key counts for factor management on every client, and for step-up, the action challenge,
+  login and MFA compliance only on the native client that owns it, and for compliance only when
+  the subject's `AllowedFactors` include `DeviceKey`. `Mfa.AllowedFactors` accepts `DeviceKey`;
+  the default stays `Totp | Passkey`. A first key under required MFA issues recovery codes in the
+  same completion and answers 409 `Authentication.RecoveryUnavailable` when recovery sessions or
+  factor replacement are off, and a host that sets `Mfa.Required` or `RequiredRoles` with
+  `DeviceKey` allowed needs `AllowRecoverySessions` and `AllowRecoveryFactorReplacement`, or the
+  start fails. `replaces` removes a key of the same client in the commit that adds its
+  replacement. A bootstrap enrollment (a subject with no factor) needs `DeviceKey` in
+  `AllowedFactors` and the identity policy evaluator; without either it answers 403
+  `Authentication.MethodUnavailable`. (RFC 0006)
+- Action confirmation: a challenge lists `deviceKey` in `methods` for a session of the client
+  that owns a key. `POST /step-up/device-key` takes `actionChallengeId` and the proof it mints
+  carries `AuthenticationCompletion.ActionChallengeId`: `POST /action-confirmations/verify`
+  accepts a device key proof only for that challenge and refuses an unbound one with 400
+  `Authentication.InvalidProof` without spending it, and every other redemption refuses a bound
+  proof the same way (`/elevate` with the EF store included). The ticket and its audit detail
+  record the method `deviceKey`. `RedeemStepUpAsync` gains an optional `actionChallengeId`. (RFC 0006)
+- Login on this device: the native password login body takes an optional `deviceKey` key id.
+  With `AllowLoginSecondFactor`, a subject that holds that key on the login's client gets
+  `secondFactorRequired` with `deviceKey` first; an unknown or absent key is ignored. The
+  routes are `POST /login/native/second-factor/device-key` and `.../complete`. When MFA is
+  required and the key is the subject's only allowed factor (global, role, tenant or an RFC 0002
+  `RequireMultiFactor` rule), the owning client must sign or use a recovery code, whatever the
+  option says; any other client gets a SetupRequired session or 403
+  `Authentication.MfaSetupRequired` with `factorElsewhere: true`, also in the flat body of the
+  session `/login` route, in `/state` as `mfa.factorElsewhere` and from the action filter when
+  MFA is not required. A device key never offers or issues a remembered factor, and a remembered
+  grant of another kind never replaces a required key. New Kernel error
+  `MfaSetupRequiredError`. (RFC 0006)
+- Wire: `/state` `factors.deviceKeys` counts the subject's keys on every client and
+  `stepUp.methods` lists `deviceKey` for a session of an owning client. `GET /factors` lists a key as
+  `method: "deviceKey"` with `clientId` and `attestation`, and `PATCH` and `DELETE /factors/{id}`
+  take a key id. New codes: `Authentication.AttestationRejected` (400),
+  `Authentication.AttestationUnavailable` (503), `Authentication.RecoveryUnavailable` (409) and
+  `Authentication.ActionChallengeExpired` (409) on the identity routes. The enrollment completion
+  body is limited to 4 KB plus the base64url length of `MaximumAttestationBytes`. No device key
+  value reaches a browser session. (RFC 0006)
+- Attestation: `DeviceKeyAttestationMode` (`None`, `Optional`, `Required`) and the host port
+  `IDeviceKeyAttestationVerifier` receive the key, the enroll message and the evidence a client
+  sends; Tasselli parses none of it. A rejected verdict refuses the enrollment, and a verifier that
+  throws or runs over 10 seconds answers 503 and enrolls nothing. (RFC 0006)
+- Audit, signals and counters: step-up, action and login with a key write
+  `Authentication.DeviceKeyVerified` instead of `Authentication.Verified`; enrollment writes
+  `Authentication.DeviceKeyEnrolled` or `Authentication.RecoveryDeviceKeyEnrolled`, and a refused
+  attestation `Authentication.DeviceKeyAttestationRejected`. The signals
+  `tasselli.device-key.signature` (Medium), `tasselli.device-key.foreign` (High) and
+  `tasselli.device-key.attestation` (Medium) are raised at most once per subject, rule and hour per
+  process, and the counters `tasselli.device_key.enrollments` (`outcome`) and
+  `tasselli.device_key.verifications` (`purpose`, `outcome`) join the `Tasselli.Authentication`
+  meter. Counters carry no key id, subject or client; signals carry the subject key and no key id,
+  client or address. `IStrongAuthenticationStore` gains the default method `HoldsDeviceKeyAsync`,
+  which only the foreign signal reads: a custom store keeps the default `false` and never raises the
+  foreign signal for another account's key, and a lookup that throws raises no signal and leaves
+  the refusal unchanged. (RFC 0006)
+- Breaking: `FactorResetScope.All` changes from 7 to 15 because `FactorResetScope.DeviceKeys` is 8, so
+  a trusted factor reset with `All` now removes device keys too. Migration: pass
+  `Totp | Passkeys | Recovery` where a reset must keep keys. (RFC 0006)
+- Breaking: the positional record `AuthenticationFactorsStateV2` gains `DeviceKeys`, so its
+  constructor changes. Migration: pass the count where the record is built. (RFC 0006)
+- Breaking: `ISessionPrincipalSource` gains a `ResolveAsync` overload that takes the native client
+  id, a default method that calls the old one. Migration: a custom source that judges MFA overrides
+  it; one that does not ignores device keys, which fails closed. (RFC 0006)
+- Breaking: the method name of an action verification can now be `deviceKey`. Migration: a custom
+  `IActionConfirmationStore` that validates `ActionVerification.Method` with `[a-z0-9.-]` accepts
+  `[A-Za-z0-9.-]`. (RFC 0006)
+- Migration: `StrongAuthenticationMethods` has a new value, so code that switches over it needs a
+  case; `AuthenticationFactorState`, `AuthenticationFactor`, `AuthenticationFactorSummary` and
+  `AuthenticationActor` gain members (`DeviceKeyCount`, `ClientId`), and a host
+  `IStrongAuthenticationStore` that does not implement summaries keeps working through the payload
+  fallback; a custom `IStrongAuthenticationAuthority` that builds its own policies adds `DeviceKey`
+  to its step-up methods and sets `AuthenticationActor.ClientId`, or device keys answer
+  `Authentication.MethodUnavailable` on that host. (RFC 0006)
+- Notes on edges: a blocked subject whose only factor is a key of the login's client is told it is
+  blocked after the key signs; the deferred OIDC callback has no native client, so a `Deny` for a
+  subject whose only factor is a key ends it as a rejected login; under an RFC 0002
+  `RequireMultiFactor` rule a recovery-code session is revoked at its next refresh, as for TOTP
+  subjects, so the replacement key is enrolled from it. (RFC 0006)
+- Documentation: a device key section in the native app guide with Swift and Kotlin samples, the
+  routes in the identity guide, the contracts and audit codes in the strong authentication guide,
+  and the signals and counters in the intrusion detection and observability guides. (RFC 0006)
+
 ## 0.34.0 (2026-12-14)
 
 - Rename a factor: `PATCH /factors/{factorId}` with `{name}` and

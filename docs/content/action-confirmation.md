@@ -44,7 +44,7 @@ Each action chooses either requirement, both or neither:
    shows it, so it does nothing against someone who holds the session.
 2. **Recent authentication.** One assurance level and a maximum age, met
    through the account's own methods: a password when it has one, a passkey,
-   TOTP or a linked identity provider. A password is never asked of a
+   TOTP, a device key of a native app (0.35.0) or a linked identity provider. A password is never asked of a
    passkey-only or SSO-only user, because the challenge lists only the methods
    the account can use.
 
@@ -359,7 +359,7 @@ here are invented:
 | `resource`, `count` | The first target as resolved, and how many targets there are |
 | `phrase` | What to type, or null when none is required |
 | `assurance` | The effective requirement, or null; `level` is `primary`, `multiFactor` or `phishingResistant` |
-| `methods` | The step-up methods that meet that level for this account, in the vocabulary of `stepUp.methods` in `/state`: `passkey`, `totp`, `primary`. For `primary`, read the `reauthentication` block of `/state` for the password and providers. Empty when `assurance` is null |
+| `methods` | The step-up methods that meet that level for this account, in the vocabulary of `stepUp.methods` in `/state`: `passkey`, `totp`, `deviceKey` (0.35.0, only for a session of the native client that owns a key), `primary`. For `primary`, read the `reauthentication` block of `/state` for the password and providers. Empty when `assurance` is null |
 | `attemptsLeft` | Phrase mismatches left before the challenge locks |
 | `expiresAt` | When the challenge stops being accepted |
 
@@ -367,7 +367,12 @@ here are invented:
 `RequireTasselliAssurance` entry on the endpoint and its groups and with the
 host step-up policy, taking the strictest level and the shortest age. When the
 account has no passkey or TOTP and the level is above Primary, the answer is
-403 `Authentication.MfaSetupRequired` and no row is written. A state mismatch
+403 `Authentication.MfaSetupRequired` and no row is written. A device key of the
+session's client counts as a factor here. When the account's only factor is a device
+key of another native client, the refusal carries `factorElsewhere: true`, also when
+MFA is not required: a key counts for management on every client, so enrolling a second
+factor elsewhere is a dead end (see
+[the native app guide](doc:native-app#let-another-client-say-where-the-key-is)). A state mismatch
 between challenge and use is an ordinary fresh challenge with reason
 `changed` and raises no signal.
 
@@ -398,8 +403,9 @@ acknowledgement-only challenge: sending one answers 400
 `Authentication.InvalidInput`. A step-up proof travels in `X-Tasselli-Step-Up`,
 never in the body; the route takes no password or code of its own. The client
 gets the proof from the existing routes: `/step-up/totp/complete`,
-`/step-up/passkey/complete`, `/reauthentication/password` or the provider
-reauthentication (see [the identity routes](doc:identity-http#routes)).
+`/step-up/passkey/complete`, `/step-up/device-key/complete` (0.35.0),
+`/reauthentication/password` or the provider reauthentication (see
+[the identity routes](doc:identity-http#routes)).
 
 The route runs these steps in order:
 
@@ -435,6 +441,34 @@ refuses a restricted session, an impersonation session (409
 `Authentication.ActionConfirmationUnavailable` and logs an error; a database
 error of the store answers the same 503 and issues no ticket. Put your HTTP
 rate limiter in front of it; the row limits below are in addition.
+
+### Prove an action with a device key
+
+Since 0.35.0 a native app can answer the challenge with a device key. It calls
+`POST /auth/identity/step-up/device-key` with `{keyId, actionChallengeId}`, where
+`actionChallengeId` is the challenge's `challengeId`. Tasselli loads that challenge for
+this subject and session, open and unexpired (409 `Authentication.ActionChallengeExpired`
+otherwise, 400 `Authentication.InvalidInput` when action confirmation is not registered),
+and builds a message that names the action and the challenge id. The app signs it, and the
+completion mints a MultiFactor proof that carries the action challenge id.
+
+- The verification accepts a device key proof only when it is bound to its own
+  `challengeId`. An unbound device key proof answers 400 `Authentication.InvalidProof`
+  and is not spent; it stays valid for the assurance wrapper and `/elevate`. TOTP and
+  passkey proofs are accepted unbound, as before.
+- Every other redemption (the assurance wrapper, `/elevate`, an enrollment carry, tenant
+  MFA) answers 400 `Authentication.InvalidProof` for a proof bound to an action, without
+  spending it. So a signature for one action cannot be spent on another endpoint or
+  another action.
+- The message names the action and its challenge, not the resource or the payload;
+  those stay bound by the digests of the challenge row. The ticket and the audit detail
+  record the method `deviceKey`.
+- An elevation window opened with an unbound device key proof still satisfies an action
+  whose policy sets `AllowElevation`, as any window does.
+
+A custom `IActionConfirmationStore` that validates `ActionVerification.Method` must accept
+uppercase letters, because the method name is `deviceKey`: the rule is now
+`[A-Za-z0-9.-]`, where 0.34.0 accepted `[a-z0-9.-]`.
 
 ## The ticket
 
@@ -581,6 +615,10 @@ action name, except for `not-configured`, which carries the route pattern:
 | `tasselli.action.unconsumed` | High | A handler returned without consuming |
 | `tasselli.action.not-configured` | Medium | The expected header reached an endpoint without an action |
 | `tasselli.action.challenge.limit` | Low | A subject hit the challenge window; once an hour per subject and action on each node |
+
+The device key proofs raise their own signals and counters, listed in
+[intrusion detection](doc:intrusion-detection#device-key-signals) and
+[observability](doc:observability#device-key-counters).
 
 The meter `Tasselli.Authentication` publishes three counters. The `action` tag
 is your action name:

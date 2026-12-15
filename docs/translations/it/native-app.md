@@ -28,12 +28,18 @@ non conta lo sblocco come fattore.
   dell'accesso originale che ha creato la sessione.
 - Una verifica rafforzata o una [conferma di azione](doc:action-confirmation)
   richiede un accesso recente o una prova dalle route di verifica rafforzata: una
-  passkey, un codice TOTP, oppure una riautenticazione con password quando il
-  requisito è Primary. Lo sblocco non è nessuna di queste.
+  passkey, un codice TOTP, una firma con chiave del dispositivo, oppure una
+  riautenticazione con password quando il requisito è Primary. Lo sblocco non è
+  nessuna di queste.
 - Una passkey è un'altra cosa. È un fattore WebAuthn che il dispositivo sblocca
   anch'esso con la biometria, e Tasselli ne verifica la firma. Usala per
   l'accesso su un nuovo dispositivo e per la verifica rafforzata. Lo sblocco di
   questa guida non ne ha bisogno.
+- Una [chiave del dispositivo](doc:native-app#use-a-device-key-as-a-factor) è una
+  terza cosa (0.35.0). L'app firma un messaggio di Tasselli con una chiave protetta
+  dal controllo biometrico, e Tasselli verifica la firma. Usala quando lo stesso gesto
+  deve confermare un passaggio sensibile, senza nessun foglio di sistema alla
+  registrazione.
 
 Quando il tuo prodotto dice "Accedi con Face ID", intende "apri la sessione
 salvata". Formula così la schermata se l'account ha anche una passkey, perché le
@@ -54,7 +60,9 @@ Sul dispositivo ti servono:
   [tieni i cookie fuori dalle richieste native](doc:native-app#keep-cookies-out-of-native-requests));
 - un'archiviazione sicura che possa richiedere la biometria in lettura;
 - per le passkey, l'API passkey della piattaforma (AuthenticationServices su iOS,
-  Credential Manager su Android).
+  Credential Manager su Android);
+- per le chiavi del dispositivo, il Secure Enclave su iOS o l'Android Keystore con
+  una biometria forte.
 
 ## Configura l'host
 
@@ -272,6 +280,11 @@ modelBuilder.ApplyConfiguration(new AuthenticationAuditAccessSourceConfiguration
 modelBuilder.ApplyConfiguration(new RememberedFactorConfiguration());
 ```
 
+Dalla 0.35.0 `AuthenticationAccountConfiguration` mappa anche una colonna
+`DeviceKeyCount`, annullabile, su `authentication_accounts`. Genera una migrazione
+per essa anche se l'app non usa nessuna chiave del dispositivo: una riga scritta
+prima risulta con zero chiavi.
+
 Le sei configurazioni indicate in
 [sessioni browser e Capacitor](doc:mobile-authentication#required-host-composition)
 sono il minimo per le sessioni e l'autenticazione forte. Lo store delle password,
@@ -424,6 +437,7 @@ predefinita e consente 5 tentativi.
 | --- | --- | --- |
 | TOTP | `POST /auth/identity/login/native/second-factor/totp` | `{continuation, code, requestId, rememberFactor?}` |
 | Passkey | `POST .../second-factor/passkey`, esegui la cerimonia della piattaforma con `publicKey`, poi `POST .../second-factor/passkey/complete` | `{continuation}`, poi `{continuation, challengeId, credential, requestId, rememberFactor?}` |
+| Chiave del dispositivo (0.35.0) | `POST .../second-factor/device-key`, firma il `message`, poi `POST .../second-factor/device-key/complete` | `{continuation, keyId}`, poi `{continuation, challengeId, signature, requestId}`; vedi [accedi su questo dispositivo](doc:native-app#sign-in-on-this-device) |
 | Codice di recupero | `POST .../second-factor/recovery` | `{continuation, code, requestId}`: fa accedere con una sessione Recovery degradata, solo quando l'host consente le sessioni di recupero |
 
 Usa un nuovo `requestId` per la chiamata del secondo fattore, come per ogni nuova
@@ -887,7 +901,7 @@ una concessione che non ha ammesso la sessione corrente.
 {
   "version": 2,
   "session": { "id": "...", "assurance": "primary", "authenticatedAt": "...", "absoluteExpiresAt": "..." },
-  "factors": { "password": true, "totp": false, "passkeys": 1, "recoveryCodes": false },
+  "factors": { "password": true, "totp": false, "passkeys": 1, "recoveryCodes": false, "deviceKeys": 0 },
   "stepUp": { "assurance": "multiFactor", "methods": ["passkey"] },
   "features": { "actionConfirmation": true }
 }
@@ -897,6 +911,13 @@ I valori qui sono inventati e la risposta reale ha più membri: vedi
 [leggi lo stato di autenticazione](doc:identity-http#read-the-authentication-state).
 Leggi `features.actionConfirmation` prima di inviare una scrittura che la persona
 non ha ancora confermato: un host senza conferma di azione lo omette.
+
+`factors.deviceKeys` conta le chiavi del dispositivo dell'account su ogni client.
+`stepUp.methods` elenca `deviceKey` dopo `passkey` solo per una sessione di un
+client che possiede una chiave, e `mfa.allowedFactors` può elencare `deviceKey`. Per
+una sessione SetupRequired, `mfa.factorElsewhere` è scritto solo quando è vero: il
+fattore del soggetto è una chiave del dispositivo di un altro client (vedi
+[lascia che un altro client dica dov'è la chiave](doc:native-app#let-another-client-say-where-the-key-is)).
 
 ## Tieni i cookie fuori dalle richieste native
 
@@ -972,6 +993,7 @@ challenge.
 | --- | --- | --- |
 | Passkey | `POST /auth/identity/step-up/passkey` con `{}`, esegui la cerimonia, `POST .../step-up/passkey/complete` con `{challengeId, credential}` | PhishingResistant; Primary senza verifica dell'utente |
 | TOTP | `POST /auth/identity/step-up/totp` con `{}`, poi `POST .../step-up/totp/complete` con `{challengeId, code}` | MultiFactor |
+| Chiave del dispositivo (0.35.0) | `POST /auth/identity/step-up/device-key` con `{keyId}`, firma il `message`, `POST .../step-up/device-key/complete` con `{challengeId, signature}` | MultiFactor |
 | Password | `POST /auth/identity/reauthentication/password` con `{password}` | Primary |
 
 Ogni route di completamento risponde `{ "proof": "...", "assurance": "...", "expiresAt": "..." }`.
@@ -983,7 +1005,7 @@ predefinita: leggi `expiresAt`. Due prove in una richiesta rispondono 400
 
 Una prova con password soddisfa solo un requisito **Primary**. Quando l'endpoint
 richiede MultiFactor, la ripetizione con una prova con password risponde di nuovo
-401, e l'app deve usare una passkey o TOTP.
+401, e l'app deve usare una passkey, TOTP o una chiave del dispositivo.
 
 Un codice TOTP è accettato nel proprio passo di 30 secondi, e il codice del passo
 precedente durante i primi 10 secondi del successivo; un codice del passo
@@ -1053,6 +1075,856 @@ inviarla di nuovo. Un 409 `Authentication.ActionChallengeExpired` al passo 4
 significa ripartire dal passo 1. Vedi [conferma un'azione sensibile](doc:action-confirmation)
 per ogni codice.
 
+## Usa una chiave del dispositivo come fattore
+
+Dalla 0.35.0 (RFC 0006). Una **chiave del dispositivo** è una coppia di chiavi P-256
+che l'app crea nel Secure Enclave di iOS o nell'Android Keystore, che la piattaforma
+rilascia solo dopo un controllo biometrico e che l'app registra sull'account come
+fattore con il nome di metodo `deviceKey`. Tasselli verifica una firma di quella
+chiave, quindi il fattore è un fattore vero: una firma verificata emette la stessa
+prova monouso di un codice TOTP, a livello MultiFactor, e `X-Tasselli-Step-Up`,
+`RequireTasselliAssurance` e i ticket di conferma di azione funzionano senza
+modifiche.
+
+Usala quando l'app tiene già la sessione dietro Face ID, Touch ID o il prompt di
+Android e lo stesso gesto deve confermare un passaggio sensibile ("conferma
+l'esportazione con Face ID"). Rispetto a una passkey, alla registrazione non mostra
+nessun foglio di sistema e prova questo dispositivo, non il titolare dell'account
+ovunque la passkey si sia sincronizzata.
+
+- È MultiFactor, mai PhishingResistant.
+- Conta solo sul client nativo da cui è stata registrata (il client proprietario).
+- Non è mai un accesso a sé stante. Al login può essere solo un secondo fattore,
+  dopo la password.
+- Tasselli non richiede nessun SDK sul dispositivo. Le chiamate sono JSON su HTTPS
+  con l'header di binding, e il lavoro di piattaforma è una generazione di chiave e
+  una firma.
+
+### Configura l'host
+
+```csharp
+builder.Services.AddStrongAuthentication(options =>
+{
+    // ...
+    options.Methods |= StrongAuthenticationMethods.DeviceKey;
+});
+builder.Services.AddTasselliIdentity(options =>
+{
+    options.StepUpMethods |= StrongAuthenticationMethods.DeviceKey;
+    options.Mfa.AllowedFactors |= StrongAuthenticationMethods.DeviceKey;
+    // Serve con Mfa.Required o RequiredRoles: altrimenti l'avvio fallisce.
+    options.AllowRecoveryFactorReplacement = true;
+});
+builder.Services.AddTasselliDeviceKeys(options =>
+{
+    options.Clients = ["ios", "android"]; // id dei client nativi, almeno uno
+    options.MaximumPerSubject = 5;
+    // options.AllowLoginSecondFactor = true;                       // spento per impostazione predefinita
+    // options.Attestation = DeviceKeyAttestationMode.Optional;     // None per impostazione predefinita
+});
+```
+
+Quando `AddTasselliDeviceKeys` è registrato, `MapTasselliIdentity` mappa le quattro
+route di registrazione e verifica rafforzata e `MapTasselliLogin` mappa le due route
+di login native. Le route di login rispondono a una chiave solo come
+[descritto sotto](doc:native-app#sign-in-on-this-device).
+
+| Opzione | Predefinito | Significato |
+| --- | --- | --- |
+| `Clients` | nessuno | Da 1 a 20 id di client nativi di `SessionHttpOptions.NativeClients`, ciascuno di 1-128 caratteri `[A-Za-z0-9._-]` (l'id è una riga del messaggio firmato) |
+| `MaximumPerSubject` | 5 | Da 1 a 20 chiavi per account, su tutti i client |
+| `AllowLoginSecondFactor` | false | Permette a un login con password che nomina una chiave di richiederla come secondo fattore |
+| `Attestation` | `None` | `None`, `Optional` o `Required`; vedi [attestazione](doc:native-app#add-attestation-optional) |
+| `MaximumAttestationBytes` | 16 KB | Da 1 KB a 64 KB di evidenza di attestazione |
+| `EnrollmentLimit` | 10 all'ora | Inizi di registrazione per soggetto; richiede un `IAuthenticationAttemptLimiter`, che lo store delle password registra |
+
+L'avvio fallisce quando `DeviceKey` è in `StrongAuthenticationOptions.Methods` senza
+`AddTasselliDeviceKeys` o al contrario, quando un client elencato non è un client
+nativo, quando una modalità di attestazione diversa da `None` non ha un
+`IDeviceKeyAttestationVerifier`, quando non c'è nessun
+`IAuthenticationAttemptLimiter` registrato o quando un valore è fuori dai limiti.
+`DeviceKey` in `StepUpMethods` richiede che sia anche in `Methods`.
+
+Aggiungere `DeviceKey` a `Mfa.AllowedFactors` permette a chi non ha ancora nessun
+fattore di registrare una chiave da una sessione fresca con password. Senza, quella
+prima registrazione risponde 403 `Authentication.MethodUnavailable`. Fa anche contare
+la chiave ai fini della conformità MFA sul client proprietario. La registrazione di
+bootstrap richiede il valutatore delle policy di identità che registra
+`AddTasselliIdentity`: un host che ne è privo risponde 403
+`Authentication.MethodUnavailable` anche lì.
+
+Le chiavi stanno nel payload protetto dell'account con gli altri fattori, quindi non
+c'è nessuna tabella nuova. `authentication_accounts` acquisisce una colonna di
+riepilogo `DeviceKeyCount`, annullabile: genera una migrazione con i tuoi strumenti.
+Una riga scritta prima della 0.35.0 risulta con zero chiavi, e il backfill dei
+riepiloghi dei fattori riempie la colonna.
+
+### Sappi dove conta una chiave
+
+| Decisione | Conta |
+| --- | --- |
+| Gestione dei fattori (registrare, rinominare, rimuovere, codici di recupero, controllo di bootstrap) | Su ogni client |
+| Livello della verifica rafforzata, `stepUp.methods`, i metodi di una sfida di azione | Sulle sessioni del client proprietario |
+| Secondo fattore al login | Sul client proprietario, come miglioria o come requisito |
+| Conformità MFA (globale, ruoli, tenant) | Sul client proprietario, e solo quando `AllowedFactors` include `DeviceKey` |
+| Viste di directory e `ReadFactorSummariesAsync` | Mai: riportano `DeviceKeyCount` e non hanno un client |
+
+La gestione conta ovunque perché chi ruba una password non possa registrare un TOTP
+sul web con una sessione Primary fresca e poi verificare ovunque. La verifica
+rafforzata conta solo sul client proprietario perché una sessione web non può usare
+la chiave: la chiave non alza a MultiFactor la verifica rafforzata web di quella
+persona.
+
+Il client di una sessione lo sceglie chi chiama: chi conosce la password può aprire
+una sessione come un altro client elencato, o come browser, dove la chiave non
+conta. Quindi la chiave alza solo due cose: gli endpoint e le azioni che dichiarano
+MultiFactor in modo esplicito (`RequireTasselliAssurance`, l'`Assurance` di
+un'azione), che nessuna scelta di client abbassa, e le sessioni del proprio client.
+Dichiara MultiFactor in modo esplicito sugli endpoint sensibili invece di affidarti
+al livello di verifica rafforzata che implicano i fattori registrati.
+
+### Leggi il messaggio firmato
+
+Ogni route di avvio restituisce `message`, il base64url senza padding dei byte da
+firmare. Il messaggio è ASCII, un `nome:valore` per riga, ogni riga termina con LF
+(0x0A), nove righe in quest'ordine, senza spazi e senza ritorno a capo:
+
+| Riga | Valore |
+| --- | --- |
+| 1 | `tasselli-device-key/1`, la stringa di separazione di dominio e la versione |
+| 2 | `purpose:` poi `enroll`, `step-up`, `action` o `login` |
+| 3 | `client:` l'id del client nativo proprietario |
+| 4 | `key:` l'id della chiave, oppure `-` per `enroll` |
+| 5 | `binding:` 64 caratteri esadecimali minuscoli, un hash del binding di sessione che il client non vede mai |
+| 6 | `challenge:` l'id della sfida, 43 caratteri base64url |
+| 7 | `expires:` la scadenza, UTC, `yyyy-MM-ddTHH:mm:ssZ` |
+| 8 | `action:` il nome dell'azione per `action`, altrimenti `-` |
+| 9 | `confirmation:` l'id di 22 caratteri della sfida di azione per `action`, altrimenti `-` |
+
+Un messaggio `action`, 310 byte:
+
+```text
+tasselli-device-key/1
+purpose:action
+client:ios
+key:QgYThLcNFDazubfCXnW3g8Id28fdxm-X9QZ5AukPCbQ
+binding:fad93029fa073c363a538979d4562e90edf3560d061f217ec21572f93897700d
+challenge:Q2hhbGxlbmdlLWlkLWV4YW1wbGUtMDEyMzQ1Njc4OTA
+expires:2026-12-13T10:05:00Z
+action:project.delete
+confirmation:q3J0Q2xkYm9yZ2l4aWV6Yw
+```
+
+Prima di firmare, l'app controlla che la riga 1 sia `tasselli-device-key/1`, la
+riga 2 sia lo scopo che ha chiesto, la riga 3 sia il proprio id di client, la riga 4
+sia il proprio id di chiave (tranne che per `enroll`) e, per `action`, la riga 8
+sia l'azione del 403 a cui sta rispondendo. Poi firma i byte esattamente come
+decodificati. Non dovrebbe rifiutare in base a `expires`, perché gli orologi dei
+dispositivi si spostano: la scadenza la fa rispettare il server. Un'app che firma
+solo messaggi che superano questi controlli non trasforma mai la propria chiave in
+un oracolo di firma per altro.
+
+Le codifiche sono rigorose, così una chiave ha un solo id e una firma ha una sola
+forma di byte accettata:
+
+- **Algoritmo.** ECDSA su P-256 con SHA-256 sui byte del messaggio (ES256). Calcola
+  l'hash il dispositivo; non farlo prima.
+- **Firma.** ASN.1 DER, `SEQUENCE { INTEGER r, INTEGER s }`, da 8 a 72 byte, in
+  base64url senza padding. La restituiscono sia `SecKeyCreateSignature` di iOS con
+  `.ecdsaSignatureMessageX962SHA256` sia `Signature` di Android con
+  `SHA256withECDSA`. Una coppia grezza `r || s` è rifiutata con 400
+  `Authentication.InvalidProof`. Tasselli accetta sia `s` sia `n - s`.
+- **Chiave pubblica.** DER SubjectPublicKeyInfo, esattamente 91 byte, in base64url
+  senza padding: l'intestazione fissa di 26 byte
+  `3059301306072a8648ce3d020106082a8648ce3d030107034200`, poi `04`, `X` e `Y`.
+  La restituisce `PublicKey.encoded` di Android. iOS restituisce da
+  `SecKeyCopyExternalRepresentation` il punto di 65 byte (`04 || X || Y`), quindi
+  l'app antepone l'intestazione. Un punto compresso, altri parametri o un'altra
+  curva rispondono 400 `Authentication.InvalidInput`.
+- **Id della chiave.** Lo SHA-256 in base64url senza padding di quei 91 byte, 43
+  caratteri. Lo calcola Tasselli alla registrazione e lo restituisce come `keyId`;
+  il client non lo invia in quel momento. È anche l'id del fattore in
+  `GET /auth/identity/factors`.
+
+### Crea la chiave e registrala
+
+Registra da una sessione aperta di un client elencato, per esempio nella schermata
+in cui la persona attiva lo sblocco biometrico. La sequenza ha quattro passi:
+
+1. `POST /auth/identity/factors/device-keys/enrollment` con `{ "name": "iPhone" }`
+   (da 1 a 80 caratteri, e facoltativamente `replaces`, vedi
+   [sostituisci una chiave](doc:native-app#replace-a-key-and-recover)). La risposta
+   è `{ "challengeId", "message", "expiresAt" }`; la sfida dura 5 minuti per
+   impostazione predefinita (`EnrollmentLifetime`).
+2. Crea la coppia di chiavi nell'hardware e controlla il messaggio.
+3. Firma il messaggio con la chiave nuova. Il prompt biometrico compare una volta.
+4. `POST /auth/identity/factors/device-keys/enrollment/complete` con
+   `{ "challengeId", "publicKey", "signature", "attestation"? }`.
+
+La risposta del completamento è la solita risposta di registrazione più `keyId`, e
+`recoveryCodes` quando sono stati emessi dei codici. Quando la registrazione alza la
+sessione, porta token nuovi e un nuovo binding che l'app salva, esattamente come per
+TOTP e passkey (vedi [accogli un nuovo utente](doc:native-app#onboard-a-new-user)).
+
+**Autenticazione.** L'avvio richiede un'autenticazione fresca, entro
+`StepUpMaximumAge`. Quando l'account ha già un fattore, richiede una prova
+MultiFactor in `X-Tasselli-Step-Up` all'avvio, come la registrazione di una passkey.
+Un soggetto senza nessun fattore registra con una sessione Primary fresca quando
+`DeviceKey` è nei suoi `AllowedFactors`. Le route richiedono una sessione di un
+client elencato: una sessione browser o un altro client rispondono 403
+`Authentication.MethodUnavailable` prima che il corpo venga letto.
+
+#### iOS
+
+La chiave sta nel Secure Enclave e richiede un riconoscimento biometrico per ogni
+firma. `.biometryCurrentSet` invalida la chiave quando cambiano le impronte o i
+volti registrati, di proposito.
+
+```swift
+import Foundation
+import LocalAuthentication
+import Security
+
+enum DeviceKeyError: Error {
+    case missing
+    case unexpectedMessage
+    case system(String)
+}
+
+struct DeviceKey {
+    // L'intestazione SubjectPublicKeyInfo di un punto P-256 non compresso.
+    static let spkiHeader = Data(
+        hex: "3059301306072a8648ce3d020106082a8648ce3d030107034200"
+    )
+    static let tag = Data("com.example.app.device-key".utf8)
+
+    static func create() throws -> SecKey {
+        var error: Unmanaged<CFError>?
+        guard let access = SecAccessControlCreateWithFlags(
+            nil,
+            kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
+            [.privateKeyUsage, .biometryCurrentSet],
+            &error
+        ) else { throw DeviceKeyError.system("\(error!.takeRetainedValue())") }
+        let attributes: [String: Any] = [
+            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecAttrKeySizeInBits as String: 256,
+            kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
+            kSecPrivateKeyAttrs as String: [
+                kSecAttrIsPermanent as String: true,
+                kSecAttrApplicationTag as String: tag,
+                kSecAttrAccessControl as String: access,
+            ],
+        ]
+        guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, &error)
+        else { throw DeviceKeyError.system("\(error!.takeRetainedValue())") }
+        return key
+    }
+
+    // Il prompt biometrico mostra reason quando la chiave firma.
+    static func load(reason: String) throws -> SecKey {
+        let context = LAContext()
+        context.localizedReason = reason
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassKey,
+            kSecAttrApplicationTag as String: tag,
+            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecReturnRef as String: true,
+            kSecUseAuthenticationContext as String: context,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess
+        else { throw DeviceKeyError.missing }
+        return item as! SecKey
+    }
+
+    static func publicKey(of key: SecKey) throws -> String {
+        guard let publicKey = SecKeyCopyPublicKey(key)
+        else { throw DeviceKeyError.system("no public key") }
+        var error: Unmanaged<CFError>?
+        guard let point = SecKeyCopyExternalRepresentation(publicKey, &error) as Data?
+        else { throw DeviceKeyError.system("\(error!.takeRetainedValue())") }
+        return (spkiHeader + point).base64URL
+    }
+
+    // message è il membro "message" di una risposta di avvio.
+    static func sign(_ message: String, with key: SecKey) throws -> String {
+        let bytes = Data(base64URL: message)!
+        var error: Unmanaged<CFError>?
+        guard let der = SecKeyCreateSignature(
+            key,
+            .ecdsaSignatureMessageX962SHA256,
+            bytes as CFData,
+            &error
+        ) as Data? else { throw DeviceKeyError.system("\(error!.takeRetainedValue())") }
+        return der.base64URL
+    }
+
+    // Le righe da 1 a 4 e, per un'azione, la riga 8.
+    static func check(
+        _ message: String,
+        purpose: String,
+        client: String,
+        keyId: String?,
+        action: String? = nil
+    ) throws {
+        let lines = String(decoding: Data(base64URL: message)!, as: UTF8.self)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+        guard lines.count == 10, // nove righe e il resto vuoto dopo l'ultimo LF
+              lines[0] == "tasselli-device-key/1",
+              lines[1] == "purpose:\(purpose)",
+              lines[2] == "client:\(client)",
+              lines[3] == "key:\(keyId ?? "-")",
+              lines[7] == "action:\(action ?? "-")"
+        else { throw DeviceKeyError.unexpectedMessage }
+    }
+}
+
+extension Data {
+    var base64URL: String {
+        base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    init?(base64URL text: String) {
+        var value = text
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        while value.count % 4 != 0 { value += "=" }
+        self.init(base64Encoded: value)
+    }
+
+    init(hex: String) {
+        self.init(
+            stride(from: 0, to: hex.count, by: 2).map {
+                let start = hex.index(hex.startIndex, offsetBy: $0)
+                return UInt8(hex[start..<hex.index(start, offsetBy: 2)], radix: 16)!
+            }
+        )
+    }
+}
+```
+
+Registra con questo codice. `api.post` rappresenta il tuo helper HTTP che invia
+l'header di binding e restituisce `value` della busta:
+
+```swift
+func enrollDeviceKey(name: String, client: String) async throws -> String {
+    let begin = try await api.post(
+        "/auth/identity/factors/device-keys/enrollment", ["name": name]
+    )
+    let message = begin["message"] as! String
+    try DeviceKey.check(message, purpose: "enroll", client: client, keyId: nil)
+
+    let key = try DeviceKey.create()
+    let done = try await api.post(
+        "/auth/identity/factors/device-keys/enrollment/complete",
+        [
+            "challengeId": begin["challengeId"] as! String,
+            "publicKey": try DeviceKey.publicKey(of: key),
+            "signature": try DeviceKey.sign(message, with: key), // un prompt biometrico
+        ]
+    )
+    // Salva i token e il binding nuovi quando la risposta li porta, e mostra
+    // recoveryCodes una volta sola quando li ha.
+    return done["keyId"] as! String
+}
+```
+
+Salva il `keyId` restituito accanto al refresh token: l'app lo nomina in ogni
+chiamata successiva. Se la registrazione fallisce dopo `create()`, elimina la chiave
+con `SecItemDelete` così un nuovo tentativo parte pulito.
+
+#### Android
+
+La chiave sta nel Keystore, nello StrongBox quando il dispositivo lo ha, e ogni uso
+richiede una biometria forte. `setInvalidatedByBiometricEnrollment(true)` invalida
+la chiave quando si aggiunge un'impronta o un volto.
+
+```kotlin
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.security.keystore.StrongBoxUnavailableException
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.util.Base64
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
+
+object DeviceKey {
+    private const val ALIAS = "com.example.app.device-key"
+    private val base64Url = Base64.getUrlEncoder().withoutPadding()
+    private val base64UrlDecoder = Base64.getUrlDecoder()
+
+    fun create(): String {
+        fun generate(strongBox: Boolean): java.security.PublicKey {
+            val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .setUserAuthenticationRequired(true)
+                .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+                .setInvalidatedByBiometricEnrollment(true)
+                .setIsStrongBoxBacked(strongBox)
+                .build()
+            val generator = KeyPairGenerator.getInstance(
+                KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore"
+            )
+            generator.initialize(spec)
+            return generator.generateKeyPair().public
+        }
+        val publicKey = try {
+            generate(strongBox = true)
+        } catch (e: StrongBoxUnavailableException) {
+            generate(strongBox = false)
+        }
+        // PublicKey.encoded è il DER SubjectPublicKeyInfo di 91 byte.
+        return base64Url.encodeToString(publicKey.encoded)
+    }
+
+    // Le righe da 1 a 4 e, per un'azione, la riga 8.
+    fun check(message: String, purpose: String, client: String, keyId: String?, action: String? = null) {
+        val lines = String(base64UrlDecoder.decode(message), Charsets.US_ASCII).split("\n")
+        require(
+            lines.size == 10 && // nove righe e il resto vuoto dopo l'ultimo LF
+                lines[0] == "tasselli-device-key/1" &&
+                lines[1] == "purpose:$purpose" &&
+                lines[2] == "client:$client" &&
+                lines[3] == "key:${keyId ?: "-"}" &&
+                lines[7] == "action:${action ?: "-"}"
+        ) { "Unexpected device key message" }
+    }
+
+    // Un prompt biometrico; la firma è DER, il formato che Tasselli vuole.
+    suspend fun sign(activity: FragmentActivity, message: String, title: String): String {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val key = store.getKey(ALIAS, null) as PrivateKey
+        val signature = Signature.getInstance("SHA256withECDSA").apply { initSign(key) }
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setNegativeButtonText("Cancel")
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            .build()
+        val signed = suspendCancellableCoroutine<ByteArray> { continuation ->
+            val prompt = BiometricPrompt(
+                activity,
+                ContextCompat.getMainExecutor(activity),
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        try {
+                            val bound = result.cryptoObject!!.signature!!
+                            bound.update(base64UrlDecoder.decode(message))
+                            continuation.resume(bound.sign())
+                        } catch (error: Exception) {
+                            continuation.resumeWithException(error)
+                        }
+                    }
+
+                    override fun onAuthenticationError(code: Int, text: CharSequence) {
+                        continuation.resumeWithException(IllegalStateException(text.toString()))
+                    }
+                }
+            )
+            prompt.authenticate(info, BiometricPrompt.CryptoObject(signature))
+        }
+        return base64Url.encodeToString(signed)
+    }
+}
+```
+
+Registra con questo codice. `api.post` è il tuo helper HTTP che invia l'header di
+binding e restituisce come mappa il `value` della busta:
+
+```kotlin
+suspend fun enrollDeviceKey(activity: FragmentActivity, name: String, client: String): String {
+    val begin = api.post("/auth/identity/factors/device-keys/enrollment", mapOf("name" to name))
+    val message = begin["message"] as String
+    DeviceKey.check(message, purpose = "enroll", client = client, keyId = null)
+
+    val publicKey = DeviceKey.create()
+    val done = api.post(
+        "/auth/identity/factors/device-keys/enrollment/complete",
+        mapOf(
+            "challengeId" to begin["challengeId"],
+            "publicKey" to publicKey,
+            "signature" to DeviceKey.sign(activity, message, "Turn on biometric unlock"),
+        )
+    )
+    // Salva i token e il binding nuovi quando la risposta li porta, e mostra
+    // recoveryCodes una volta sola quando li ha.
+    return done["keyId"] as String
+}
+```
+
+Salva il `keyId` restituito. Se la registrazione fallisce dopo `create()`, elimina
+l'alias con `KeyStore.deleteEntry` così un nuovo tentativo parte pulito.
+`AUTH_BIOMETRIC_STRONG` con un timeout di 0 e un `CryptoObject` è ciò che fa
+richiedere a ogni firma il proprio prompt. `setUserAuthenticationParameters` richiede
+l'API 30; prima, usa `setUserAuthenticationValidityDurationSeconds(-1)`. Dopo che la
+persona cambia la biometria, `initSign` lancia `KeyPermanentlyInvalidatedException`
+(su iOS falliscono il caricamento o la firma): trattala come una chiave persa e
+registrane una nuova.
+
+### Firma per una verifica rafforzata o per confermare un'azione
+
+Due chiamate danno una prova, con o senza un'azione:
+
+1. `POST /auth/identity/step-up/device-key` con `{ "keyId", "actionChallengeId"? }`
+   risponde `{ "challengeId", "message", "expiresAt" }`. La sfida dura
+   `VerificationLifetime`, 3 minuti per impostazione predefinita. Richiede una
+   sessione del client proprietario e un `keyId` di quel client; qualsiasi altro id
+   risponde 403 `Authentication.MethodUnavailable`.
+2. Controlla il messaggio, firmalo (il prompt biometrico mostra l'azione e la risorsa
+   della sfida 403), poi `POST /auth/identity/step-up/device-key/complete` con
+   `{ "challengeId", "signature" }`. La risposta è
+   `{ "proof", "assurance": "multiFactor", "expiresAt" }`, come gli altri
+   completamenti di verifica rafforzata.
+
+**Verifica rafforzata senza un'azione.** Ometti `actionChallengeId`. Invia la prova
+in `X-Tasselli-Step-Up` nella richiesta che richiede MultiFactor.
+
+**Conferma di un'azione.** La sfida 403 di
+[conferma un'azione](doc:native-app#confirm-an-action) elenca `deviceKey` in
+`methods` quando il client della sessione possiede una chiave. Invia il
+`challengeId` della sfida come `actionChallengeId`, controlla che la riga 8 del
+messaggio sia l'`action` della sfida, firma e invia la prova a
+`POST /action-confirmations/verify` in `X-Tasselli-Step-Up`:
+
+```swift
+func proveAction(challenge: [String: Any], keyId: String, client: String) async throws -> String {
+    let actionId = challenge["challengeId"] as! String
+    let action = challenge["action"] as! String
+    let begin = try await api.post(
+        "/auth/identity/step-up/device-key",
+        ["keyId": keyId, "actionChallengeId": actionId]
+    )
+    let message = begin["message"] as! String
+    try DeviceKey.check(message, purpose: "action", client: client, keyId: keyId, action: action)
+    let key = try DeviceKey.load(reason: "Confirm \(action)")
+    let done = try await api.post(
+        "/auth/identity/step-up/device-key/complete",
+        [
+            "challengeId": begin["challengeId"] as! String,
+            "signature": try DeviceKey.sign(message, with: key),
+        ]
+    )
+    return done["proof"] as! String
+}
+```
+
+```kotlin
+suspend fun proveAction(
+    activity: FragmentActivity, challenge: Map<String, Any?>, keyId: String, client: String
+): String {
+    val actionId = challenge["challengeId"] as String
+    val action = challenge["action"] as String
+    val begin = api.post(
+        "/auth/identity/step-up/device-key",
+        mapOf("keyId" to keyId, "actionChallengeId" to actionId)
+    )
+    val message = begin["message"] as String
+    DeviceKey.check(message, purpose = "action", client = client, keyId = keyId, action = action)
+    val done = api.post(
+        "/auth/identity/step-up/device-key/complete",
+        mapOf(
+            "challengeId" to begin["challengeId"],
+            "signature" to DeviceKey.sign(activity, message, "Confirm $action"),
+        )
+    )
+    return done["proof"] as String
+}
+```
+
+Una prova di azione è legata alla sua sfida: `POST /action-confirmations/verify`
+la accetta solo per quel `challengeId`, e ogni altro riscatto (il wrapper di
+garanzia, `/elevate` con lo store EF, un riporto di registrazione, l'MFA del tenant)
+risponde 400 `Authentication.InvalidProof` senza consumarla. Vale anche l'inverso:
+la verifica rifiuta una prova con chiave del dispositivo che non è stata firmata
+per la sua sfida, così una firma per un'azione non si può spendere su un'altra. Il
+messaggio nomina l'azione e la sua sfida, non la risorsa né il payload, che restano
+legati dai digest della sfida di azione. Una finestra di elevazione aperta con una
+prova con chiave del dispositivo non legata soddisfa comunque un'azione la cui
+policy imposta `AllowElevation`, come qualsiasi finestra. Un host che vuole un gesto
+nuovo per ogni azione lascia `AllowElevation` spento.
+
+Un avvio con un `actionChallengeId` sconosciuto, di un altro soggetto o di un'altra
+sessione, scaduto o già verificato risponde 409
+`Authentication.ActionChallengeExpired`; se la conferma di azione non è registrata
+risponde 400 `Authentication.InvalidInput`.
+
+Una firma che fallisce, o un messaggio che non è quello emesso, risponde 400
+`Authentication.InvalidProof` e consuma uno dei tentativi della sfida
+(`MaximumAttempts`). Una sfida usata, scaduta o avviata per un'altra sessione, un
+altro client o un altro scopo risponde con lo stesso codice.
+
+### Accedi su questo dispositivo
+
+È spento se `AllowLoginSecondFactor` non è attivo, salvo dove una chiave è
+richiesta (sotto). Aggiungi l'id della chiave al login con password:
+
+```http
+POST /auth/identity/login/native/password
+X-Session-Binding: <binding>
+Content-Type: application/json
+
+{ "login": "carol@example.com", "password": "...", "requestId": "<requestId>", "deviceKey": "<keyId>" }
+```
+
+Tasselli legge `deviceKey` solo dopo che la password è stata verificata, e la cerca
+solo tra le chiavi del client di questo login. Se il soggetto la possiede, la
+risposta è `secondFactorRequired` con `deviceKey` per primo in `methods` (e gli altri
+fattori del soggetto dopo), anche per un soggetto senza nessun altro fattore. Se la
+chiave è sconosciuta, appartiene a un altro client o il membro manca, viene ignorata
+e il login prosegue esattamente come senza, quindi il membro non serve a sondare le
+chiavi.
+
+Prosegui come per gli altri secondi fattori:
+
+| Passo | Chiamata | Corpo |
+| --- | --- | --- |
+| Avvio | `POST /auth/identity/login/native/second-factor/device-key` | `{continuation, keyId}`; risponde `{challengeId, message, expiresAt}` |
+| Completamento | `POST .../second-factor/device-key/complete` | `{continuation, challengeId, signature, requestId, loginInformation?}`; risponde con la risposta di login |
+
+Lo scopo del messaggio è `login` e la sua riga di binding è quella della
+continuazione. Le route esistono solo sul profilo nativo. Valgono i limiti di
+tentativi degli altri secondi fattori (`SecondFactorPairLimit`,
+`SecondFactorSubjectLimits`), e la policy di accesso è valutata al passo del fattore
+come per TOTP. La sessione ottiene MultiFactor e `SessionAuthentication.Method` è
+`DeviceKey`. Una chiave del dispositivo non offre né emette mai un fattore
+ricordato: `rememberFactor` nel completamento risponde 400
+`Authentication.InvalidInput`.
+
+Con la sola `AllowLoginSecondFactor`, una chiave migliora un login e non lo rende
+mai più severo. Un dispositivo che non possiede o non nomina la chiave accede come
+prima: Primary per un soggetto senza altri fattori, cosa che una password rubata già
+permetteva.
+
+**Quando la chiave è richiesta.** Se l'MFA è richiesta per il soggetto (regola
+globale o di ruolo al login, regola di tenant all'ingresso nel tenant, o una regola di
+accesso con `RequireMultiFactor`) e `AllowedFactors` conta le chiavi del dispositivo,
+la chiave può essere l'unico fattore ammesso del soggetto. Allora, sul client
+proprietario, il login risponde `secondFactorRequired` con `deviceKey` (e `recovery`
+quando l'host ammette le sessioni di recupero) che il corpo nomini o no una chiave,
+e qualunque cosa dica `AllowLoginSecondFactor`. Il dispositivo deve firmare, oppure
+usare un codice di recupero. Un secondo dispositivo dello stesso client senza chiave
+ha bisogno di un codice di recupero o di un altro fattore. Un fattore ricordato TOTP
+o passkey non sostituisce mai la chiave: un fattore ricordato conta solo quando il
+suo tipo è tra gli `AllowedFactors` del soggetto, altrimenti il login è registrato
+come `Authentication.RememberedFactorRejected` con il motivo `policy`.
+
+Un soggetto bloccato il cui unico fattore è una chiave di questo client viene
+informato del blocco solo dopo che la chiave ha firmato, come qualsiasi soggetto con
+un fattore. Su un altro client, o sul browser, la chiave non conta, quindi il
+soggetto viene informato subito.
+
+### Lascia che un altro client dica dov'è la chiave
+
+Con l'MFA richiesta, un soggetto il cui unico fattore ammesso è una chiave del
+dispositivo, su un client che non la possiede, non ha un fattore da dare lì e non
+può registrarne uno (la gestione richiede MultiFactor, che quel client non può
+raggiungere). Ottiene ciò che ottiene oggi un account senza fattori, una sessione
+con restrizione SetupRequired o 403 `Authentication.MfaSetupRequired`, con un
+membro in più, `factorElsewhere: true`:
+
+- nell'`error` di una busta, da login, verifica rafforzata, filtro di azione,
+  ingresso nel tenant e avvio di un'impersonificazione;
+- nel corpo piatto della route `/login` di sessione, accanto a `code` e `traceId`;
+- in `/state` come `mfa.factorElsewhere`, scritto solo quando è vero, accanto a
+  `setupRequired`.
+
+Il membro è scritto solo per questo caso e non nomina nessun client, dispositivo o
+chiave. È un booleano sull'account di chi chiama. Leggilo per dire "completa questo
+nell'app" invece di offrire una registrazione che non può riuscire. La risposta
+`MfaSetupRequired` del filtro di azione lo porta anche quando l'MFA non è richiesta:
+una chiave conta per la gestione su ogni client, quindi registrare un secondo fattore
+altrove è un vicolo cieco anche lì.
+
+### Sostituisci una chiave e recupera
+
+La chiave viene invalidata di proposito quando la persona cambia la biometria. L'app
+allora chiede un altro fattore, o un codice di recupero, e registra una chiave nuova.
+
+- **Stesso dispositivo, un altro fattore.** Esegui una verifica rafforzata con un TOTP
+  o una passkey, oppure usa un codice di recupero di una sessione di recupero, poi
+  registra. Invia `replaces` (il vecchio id di chiave, dello stesso client)
+  all'avvio per rimuovere la vecchia chiave nello stesso commit in cui si aggiunge la
+  nuova. Un id sconosciuto o la chiave di un altro client risponde 400
+  `Authentication.InvalidInput`.
+- **Codici di recupero.** Con l'MFA richiesta, la prima chiave che diventa l'unico
+  fattore ammesso del soggetto emette codici di recupero nello stesso completamento,
+  quando l'account non ne ha (`recoveryCodes` nella risposta, mostrati una sola
+  volta), con le righe di audit `Authentication.RecoveryRegenerated` e l'evento di
+  sicurezza `RecoveryCodesRegenerated`. Un account che ha già dei codici li
+  mantiene. Quando le sessioni di recupero o la sostituzione dei fattori sono
+  spente, quella prima registrazione risponde 409
+  `Authentication.RecoveryUnavailable` e non scrive nulla, e un host che rende
+  impossibili quelle opzioni a runtime ottiene la stessa risposta.
+- **Sessioni di recupero.** Una sessione con codice di recupero registra la chiave
+  sostitutiva come farebbe con un TOTP, registrata come
+  `Authentication.RecoveryDeviceKeyEnrolled`. Quando l'avvio nomina `replaces`, il
+  commit termina anche ogni altra sessione del soggetto, come fanno le altre
+  sostituzioni di recupero (vedi
+  [sostituisci un fattore perso](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session-0290)).
+  Sotto una regola `RequireMultiFactor` della RFC 0002, una sessione con garanzia
+  Recovery viene revocata al refresh successivo, come per i soggetti con TOTP:
+  registra la chiave sostitutiva da essa prima di allora e accedi di nuovo con la
+  chiave.
+- **Reset da parte dello staff.** `FactorResetScope.DeviceKeys` vale 8 e `All` vale
+  15, quindi un reset attendibile dei fattori rimuove le chiavi insieme agli altri
+  fattori.
+- **Un telefono perso.** Chi tiene in mano un telefono sbloccato con la biometria
+  della persona registrata può firmare. Il codice di audit dedicato e `lastUsedAt`
+  mostrano ogni uso. Revoca la chiave da un altro fattore con
+  `DELETE /auth/identity/factors/{keyId}`.
+
+`/revoke-all` non tocca nessun fattore, quindi mantiene le chiavi.
+
+### Aggiungi l'attestazione (facoltativa)
+
+L'attestazione è spenta per impostazione predefinita (`Attestation = None`): un
+membro `attestation` risponde allora 400 `Authentication.InvalidInput`, così un
+client non può credere di essere stato controllato. Senza, il server non distingue
+una chiave del Secure Enclave da una chiave software in un client modificato, e la
+chiave è un fattore di possesso della stessa forza di un TOTP.
+
+Registra un verificatore e scegli una modalità:
+
+```csharp
+builder.Services.AddSingleton<IDeviceKeyAttestationVerifier, MyVerifier>();
+builder.Services.AddTasselliDeviceKeys(options =>
+{
+    options.Clients = ["ios", "android"];
+    options.Attestation = DeviceKeyAttestationMode.Optional; // oppure Required
+});
+```
+
+- `Optional`: l'evidenza viene verificata quando c'è; senza evidenza la chiave si
+  registra senza verdetto.
+- `Required`: senza evidenza la risposta è 400 `Authentication.AttestationRejected`.
+- In entrambe le modalità un verdetto negativo risponde con lo stesso codice,
+  consuma un tentativo ed è registrato come
+  `Authentication.DeviceKeyAttestationRejected`; un verificatore che lancia
+  un'eccezione, fallisce o supera i 10 secondi risponde 503
+  `Authentication.AttestationUnavailable` e non registra nulla: il controllo si
+  chiude in modo sicuro.
+
+L'app invia `attestation: { "format", "data" }` nel completamento, con `format` di
+1-32 caratteri `[a-z0-9-]` e `data` in base64url senza padding di al massimo
+`MaximumAttestationBytes`. Tasselli non ne interpreta nulla: il tuo verificatore
+riceve il soggetto, il client, la piattaforma, la chiave pubblica, il messaggio di
+registrazione, il formato e i byte dell'evidenza, e restituisce accettato o no con
+un verdetto di 1-64 caratteri `[a-z0-9.-]`. L'evidenza deve impegnarsi sull'SHA-256
+del messaggio di registrazione (la sfida di Android Key Attestation o l'hash dei dati
+del client di App Attest). Il verdetto è salvato sulla chiave e mostrato come
+`attestation` in `GET /factors`.
+
+Su Android, chiedi l'attestazione quando generi la chiave, dopo l'avvio, così la
+sfida è l'hash del messaggio:
+
+```kotlin
+val challenge = java.security.MessageDigest.getInstance("SHA-256")
+    .digest(Base64.getUrlDecoder().decode(message))
+// Aggiungi .setAttestationChallenge(challenge) al KeyGenParameterSpec.Builder di create(),
+// poi leggi la catena dopo la generazione:
+val chain = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    .getCertificateChain("com.example.app.device-key")
+// Invia i certificati con una codifica che il tuo verificatore legge, con format "android-key".
+```
+
+Key Attestation descrive la chiave registrata stessa: protetta da hardware o
+StrongBox, autenticazione dell'utente richiesta, e il pacchetto e il certificato di
+firma dell'app.
+
+Su iOS, App Attest attesta una chiave App Attest separata, non una chiave del Secure
+Enclave scelta dall'app. Esistono due formati: `apple-app-attest`, l'attestazione
+una tantum di una nuova chiave App Attest sul messaggio di registrazione, e
+`apple-app-assert`, un'asserzione sul messaggio di registrazione di una chiave App
+Attest che il tuo verificatore già possiede:
+
+```swift
+import CryptoKit
+import DeviceCheck
+
+func attest(message: String) async throws -> [String: String] {
+    let service = DCAppAttestService.shared
+    let attestKey = try await service.generateKey()
+    let hash = Data(SHA256.hash(data: Data(base64URL: message)!))
+    let object = try await service.attestKey(attestKey, clientDataHash: hash)
+    return ["format": "apple-app-attest", "data": object.base64URL]
+}
+```
+
+Entrambi provano che un'istanza genuina dell'app su un dispositivo genuino ha inviato
+la registrazione, non come è stata creata la chiave del dispositivo. Play Integrity
+dà un verdetto sull'app e sul dispositivo, non sulla chiave.
+
+### Gestisci gli errori della chiave del dispositivo
+
+| Situazione | Codice | Stato |
+| --- | --- | --- |
+| Funzione spenta, sessione browser, client non elencato, chiave sconosciuta, `DeviceKey` assente da `AllowedFactors` al bootstrap | `Authentication.MethodUnavailable` | 403 |
+| Corpo, chiave o codifica malformati, `replaces` errato, un `attestation` con `Attestation = None` | `Authentication.InvalidInput` | 400 |
+| Sfida errata, scaduta, estranea o usata, firma errata, prova non legata inviata a una verifica, prova legata inviata altrove | `Authentication.InvalidProof` | 400 |
+| Troppe chiavi, stessa chiave già registrata | `Authentication.FactorLimit`, `Authentication.FactorAlreadyExists` | 409 |
+| Sessione non fresca o troppo debole alla registrazione | `Authentication.ReauthenticationRequired`, `Authentication.StepUpRequired` | 401 |
+| Limite di registrazione | `Authentication.AttemptsExceeded` | 429 |
+| Prima chiave con MFA richiesta e sessioni di recupero o sostituzione spente | `Authentication.RecoveryUnavailable` | 409 |
+| Sfida di azione sconosciuta, estranea, scaduta o già verificata all'avvio della verifica rafforzata | `Authentication.ActionChallengeExpired` | 409 |
+| Attestazione mancante con `Required`, o rifiutata | `Authentication.AttestationRejected` | 400 |
+| Verificatore di attestazione fallito o scaduto | `Authentication.AttestationUnavailable` | 503 |
+
+I corpi sono al massimo di 4 KB, oppure 4 KB più la lunghezza base64url di
+`MaximumAttestationBytes` nel completamento della registrazione. Tutte e quattro le
+route hanno le convenzioni delle vicine passkey: lo schema di sessione, l'header di
+binding, `Cache-Control: no-store`, impersonificazione rifiutata, e sessioni con
+restrizioni ammesse dagli stessi tipi (`RepairKinds` per la registrazione,
+`SetupKinds` per la verifica rafforzata).
+
+### Leggi che cosa registra il server
+
+Ogni uso è visibile senza un id di chiave nei log o nelle metriche:
+
+- Le righe di audit sono `Authentication.DeviceKeyEnrolled` (oppure
+  `Authentication.RecoveryDeviceKeyEnrolled` in una sostituzione di recupero),
+  `Authentication.DeviceKeyVerified` per una verifica rafforzata, una conferma di
+  azione o un login, `Authentication.DeviceKeyAttestationRejected`,
+  `Authentication.FactorRemoved` e `Authentication.FactorRenamed`. Una firma che
+  fallisce è `Authentication.VerificationRejected`.
+- I segnali sono `tasselli.device-key.signature`, `tasselli.device-key.foreign` e
+  `tasselli.device-key.attestation`, e i contatori sono
+  `tasselli.device_key.enrollments` e `tasselli.device_key.verifications`. Le guide
+  al [rilevamento delle intrusioni](doc:intrusion-detection#device-key-signals) e
+  all'[osservabilità](doc:observability#device-key-counters) li elencano.
+- `GET /auth/identity/factors` elenca una chiave come `method: "deviceKey"` con
+  `id`, `name`, `createdAt`, `lastUsedAt`, e i membri aggiuntivi `clientId` e
+  `attestation` (il verdetto, null quando non c'è). `PATCH` e `DELETE
+  /auth/identity/factors/{id}` accettano l'id di una chiave con le loro regole
+  consuete.
+
+### Conosci i limiti di una chiave del dispositivo
+
+- Una chiave del dispositivo non è una passkey: nessun accesso con la sola chiave e
+  nessun livello PhishingResistant.
+- Conta solo sul client proprietario per verifica rafforzata, azioni, login e
+  conformità, e una chiave di un client che l'opzione non elenca più non conta da
+  nessuna parte.
+- Una sessione browser non vede mai `deviceKey` in una sfida, in una risposta di
+  login o in `stepUp.methods`.
+- Senza attestazione, il server non vede le impostazioni hardware o biometriche
+  della chiave.
+- Il Kit non serve le chiavi del dispositivo. Il suo pannello di sicurezza elenca una
+  chiave con il suo nome, per esempio "iPhone", e non legge ancora
+  `mfa.factorElsewhere`.
+
 ## Accesso condizionale e sessioni native
 
 Le regole di zona leggono l'indirizzo del client, e
@@ -1114,8 +1986,9 @@ sessione nativa arriva poi da uno di questi:
 
 Un percorso mobile tipico è: accesso con password, poi "Attiva lo sblocco
 biometrico" (salva la sessione dietro la biometria), poi facoltativamente la
-registrazione di una passkey.
-La registrazione richiede una sessione: chiama
+registrazione di una passkey o di una
+[chiave del dispositivo](doc:native-app#use-a-device-key-as-a-factor).
+La registrazione di una passkey richiede una sessione: chiama
 `POST /auth/identity/factors/passkeys/enrollment` con `{}`, esegui la cerimonia di
 creazione, poi `.../enrollment/complete` con `{challengeId, credential, name}`.
 
@@ -1144,7 +2017,10 @@ dispositivo chiede un secondo fattore.
 - [ ] La scrittura nel vault avviene prima che il nuovo access token sia usato, dopo ogni refresh.
 - [ ] Un solo refresh alla volta è in esecuzione, e un 409 sul refresh non provoca mai un ritentativo con un nuovo `requestId`.
 - [ ] Un elemento del vault invalidato (nuova impronta) porta alla schermata di accesso e non a un crash.
-- [ ] La verifica rafforzata e la conferma usano una prova con passkey, TOTP o password. Nessun percorso di codice tratta lo sblocco biometrico come prova.
+- [ ] La verifica rafforzata e la conferma usano una prova con passkey, TOTP, chiave del dispositivo o password. Nessun percorso di codice tratta lo sblocco biometrico come prova.
+- [ ] Con le chiavi del dispositivo: l'app controlla le righe da 1 a 4 (e la riga 8 per un'azione) di ogni messaggio prima di firmare, e firma i byte decodificati così come li riceve.
+- [ ] Con le chiavi del dispositivo: gli endpoint sensibili dichiarano MultiFactor in modo esplicito, e la migrazione per `DeviceKeyCount` è applicata.
+- [ ] Con le chiavi del dispositivo: una chiave persa (biometria cambiata) porta a un altro fattore o a un codice di recupero e a una nuova registrazione, e l'account ha dei codici di recupero.
 - [ ] Logout, revoke-others e revoke-all svuotano l'archiviazione locale, e revoke-others invia l'header del fattore ricordato.
 - [ ] I log del server oscurano `X-Session-Binding`, `Authorization` e `X-Tasselli-Remembered-Factor`.
 - [ ] Face ID, Touch ID, il prompt di Android e le cerimonie passkey sono stati eseguiti su dispositivi fisici.

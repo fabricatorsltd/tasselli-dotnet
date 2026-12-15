@@ -17,7 +17,10 @@ autenticazione conformi agli standard. Un codice TOTP viene accettato nel suo
 intervallo di 30 secondi e, per un codice cambiato mentre veniva digitato, nei
 primi 10 secondi dell'intervallo successivo. Un codice di un intervallo non
 ancora iniziato viene rifiutato, quindi un'app di autenticazione con l'orologio in
-anticipo deve sincronizzarlo. I codici di recupero sono credenziali
+anticipo deve sincronizzarlo. Dalla 0.35.0 un'app nativa può avere anche una
+[chiave del dispositivo](doc:strong-authentication#device-keys-0350), una chiave P-256
+nel Secure Enclave o nell'Android Keystore la cui firma conta come MultiFactor. I
+codici di recupero sono credenziali
 di emergenza monouso. Il loro uso non attesta automaticamente MFA o
 resistenza al phishing. Le approvazioni push proprietarie e YubiOTP
 richiedono integrazioni separate.
@@ -352,6 +355,148 @@ Abilita l'opzione solo quando un codice di recupero è protetto come un secondo
 fattore completo. Dalla 0.29.0 un'autorità host che
 risponde Recovery per la gestione dei fattori riceve la stessa regola del nuovo
 fattore e gli stessi codici di audit.
+
+## Chiavi del dispositivo (0.35.0)
+
+Una chiave del dispositivo è il fattore `deviceKey`, valore 16 di
+`StrongAuthenticationMethods`: una coppia di chiavi P-256 che un'app nativa crea
+nell'hardware, registra da una sessione nativa fresca e usa poi per firmare un
+messaggio fisso. Una firma verificata emette la stessa prova monouso di un codice
+TOTP, a livello MultiFactor. Non è mai PhishingResistant e non è mai un accesso a
+sé stante. Il lato app, con esempi Swift e Kotlin, il messaggio firmato e le
+sequenze, è nella [guida all'app nativa](doc:native-app#use-a-device-key-as-a-factor);
+questa sezione è per l'host.
+
+Registrala accanto agli altri metodi, con le opzioni della
+[guida all'app nativa](doc:native-app#configure-the-host):
+
+```csharp
+builder.Services.AddStrongAuthentication(options =>
+    options.Methods |= StrongAuthenticationMethods.DeviceKey);
+builder.Services.AddTasselliIdentity(options =>
+{
+    options.StepUpMethods |= StrongAuthenticationMethods.DeviceKey;
+    options.Mfa.AllowedFactors |= StrongAuthenticationMethods.DeviceKey;
+    options.AllowRecoveryFactorReplacement = true; // con Mfa.Required o RequiredRoles
+});
+builder.Services.AddTasselliDeviceKeys(options => options.Clients = ["ios", "android"]);
+```
+
+L'avvio fallisce quando `DeviceKey` è in `Methods` senza `AddTasselliDeviceKeys` o al
+contrario, quando un client elencato non è in `SessionHttpOptions.NativeClients`,
+quando una modalità di attestazione diversa da `None` non ha un
+`IDeviceKeyAttestationVerifier`, quando non c'è nessun `IAuthenticationAttemptLimiter`
+registrato e quando `Mfa.AllowedFactors` conta `DeviceKey` con MFA richiesta mentre le
+sessioni di recupero o la sostituzione dei fattori sono spente.
+
+### Che cosa cambia nei contratti
+
+- `AuthenticationAccount.DeviceKeys` è un membro init che contiene record
+  `DeviceKeyCredential` (`Id`, `Name`, `PublicKey`, `Algorithm`, `ClientId`,
+  `CreatedAt`, `LastUsedAt`, `Attestation`). Un payload scritto prima della 0.35.0
+  risulta senza chiavi. Le chiavi stanno nel payload protetto con gli altri fattori,
+  e una colonna di riepilogo `DeviceKeyCount` annullabile e righe
+  `Hash("device-key:" + id)` in `authentication_credentials` mantengono una chiave
+  pubblica unica tra gli account. `ReadFactorSummariesAsync` riporta `DeviceKeyCount`;
+  nessuna vista di directory conta una chiave ai fini della conformità, perché non ha
+  un client.
+- `AuthenticationActor.ClientId` è l'id del client nativo della sessione, copiato dal
+  client di sessione dall'autorità dell'host (lo fa l'autorità di Tasselli) e null per
+  una sessione browser. Un `IStrongAuthenticationAuthority` personalizzato che
+  costruisce policy proprie deve includere `DeviceKey` nei metodi che restituisce per
+  la verifica rafforzata, altrimenti le chiavi del dispositivo rispondono
+  `Authentication.MethodUnavailable` su quell'host, e deve impostare `ClientId` sui
+  suoi attori.
+- `AuthenticationFactor` acquisisce `ClientId` e `Attestation` (il verdetto), impostati
+  solo per le chiavi del dispositivo. `FactorResetScope.DeviceKeys` vale 8 e `All`
+  vale ora 15, quindi un reset attendibile dei fattori rimuove le chiavi.
+- `StrongAuthenticationService` acquisisce `BeginDeviceKeyEnrollmentAsync`,
+  `CompleteDeviceKeyEnrollmentAsync`, `BeginDeviceKeyStepUpAsync` e
+  `CompleteDeviceKeyStepUpAsync`; il flusso di login aggiunge i propri avvio e
+  completamento. `IStrongAuthenticationStore` acquisisce il metodo predefinito
+  `HoldsDeviceKeyAsync`, che legge solo il segnale di chiave estranea.
+- `ISessionPrincipalSource` acquisisce un overload di `ResolveAsync` che prende l'id del
+  client. Il suo valore predefinito ignora il client, e una sorgente che giudica l'MFA
+  deve sovrascriverlo: una sorgente che non lo sovrascrive ignora le chiavi del
+  dispositivo, il che si chiude in modo sicuro.
+- `AuthenticationCompletion` acquisisce `ActionChallengeId`, scritto solo quando è
+  impostato, e `RedeemStepUpAsync` acquisisce un `actionChallengeId` facoltativo (vedi
+  [prova un'azione con una chiave del dispositivo](doc:action-confirmation#prove-an-action-with-a-device-key)).
+
+### Dove conta una chiave per una sessione
+
+La gestione (registrare, rinominare, rimuovere, codici di recupero, il controllo di
+bootstrap) conta le chiavi su ogni client. La verifica rafforzata, la sfida di azione,
+il login e la conformità MFA contano una chiave solo sul client proprietario, e la
+conformità solo quando gli `AllowedFactors` del soggetto per quel tenant includono
+`DeviceKey`. Una regola di tenant tramite `RequireTasselliTenantMfaAsync` e un
+provider di policy che varia `AllowedFactors` per tenant seguono la stessa regola. Il
+suggerimento `factorElsewhere` segnala i rifiuti in cui l'unico fattore è una chiave di
+un altro client (vedi la [guida all'app nativa](doc:native-app#let-another-client-say-where-the-key-is));
+la risposta `MfaSetupRequired` del filtro di azione lo porta anche quando l'MFA non è
+richiesta.
+
+- Una registrazione di bootstrap, da una sessione Primary di un soggetto senza
+  fattori, richiede il valutatore delle policy di identità che registra
+  `AddTasselliIdentity`, per leggere `AllowedFactors`. Un servizio costruito senza di
+  esso risponde 403 `Authentication.MethodUnavailable`.
+- Un soggetto bloccato il cui unico fattore è una chiave del client del login viene
+  informato del blocco solo dopo che la chiave ha firmato, come qualsiasi soggetto con
+  un fattore. Su un altro client o sul browser la chiave non conta, quindi viene
+  informato subito.
+- Il callback OIDC differito dell'accesso condizionale non ha un client nativo. Tratta
+  un soggetto il cui unico fattore è una chiave del dispositivo come privo di fattori,
+  quindi un `Deny` della policy termina il callback come login rifiutato lì invece che
+  dopo il fattore.
+- `/elevate` con una prova con chiave del dispositivo legata a un'azione risponde 400
+  `Authentication.InvalidProof` con lo store EF, e non consuma nulla: la prova serve
+  alla verifica della sua azione.
+- Sotto una regola `RequireMultiFactor` della RFC 0002, una sessione con codice di
+  recupero (garanzia Recovery) viene revocata al refresh successivo, come per i
+  soggetti con TOTP. Chi ha perso la chiave accede con un codice di recupero,
+  registra la chiave sostitutiva da quella sessione e accede di nuovo con essa.
+- `/revoke-all` non tocca nessun fattore, quindi mantiene le chiavi.
+
+### Righe di audit
+
+Ogni riga contiene solo il codice: nessun id di chiave, client o firma.
+
+| Codice | Scritto quando |
+| --- | --- |
+| `Authentication.DeviceKeyEnrolled` | Una registrazione si completa |
+| `Authentication.RecoveryDeviceKeyEnrolled` | Una registrazione si completa in una sostituzione di recupero |
+| `Authentication.DeviceKeyVerified` | Una firma è verificata per una verifica rafforzata, una conferma di azione o un login (al posto di `Authentication.Verified`, che scrive una prova TOTP o passkey) |
+| `Authentication.DeviceKeyAttestationRejected` | L'evidenza di attestazione manca con `Required` o è rifiutata |
+| `Authentication.FactorRemoved`, `Authentication.FactorRenamed` | Una chiave è rimossa o rinominata, come per ogni fattore |
+| `Authentication.VerificationRejected` | Una firma fallisce, oppure un rifiuto di attestazione consuma un tentativo |
+| `Authentication.RecoveryRegenerated` | La prima chiave con MFA richiesta emette codici di recupero, dopo la riga di registrazione |
+
+`Authentication.DeviceKeyVerified` permette a chi controlla di distinguere un uso di
+chiave del dispositivo da uno TOTP dopo il furto di un telefono sbloccato, con
+`lastUsedAt` nell'elenco dei fattori. Una chiave che la persona registra o
+rimuove emette anche gli eventi di sicurezza `FactorEnrolled` e `FactorRemoved`, con il
+metodo `DeviceKey`. I segnali `tasselli.device-key.*` e i contatori
+`tasselli.device_key.*` sono nel [rilevamento delle intrusioni](doc:intrusion-detection#device-key-signals)
+e nell'[osservabilità](doc:observability#device-key-counters).
+
+### Aggiornamento alla 0.35.0
+
+Queste modifiche rompono sorgenti o comportamento, e il CHANGELOG le elenca:
+
+- `FactorResetScope.All` passa da 7 a 15.
+- `AuthenticationFactorsStateV2` acquisisce il membro posizionale `DeviceKeys`, quindi
+  il suo costruttore cambia. `AuthenticationFactorState` e `AuthenticationFactor`
+  acquisiscono membri, e un `IStrongAuthenticationStore` dell'host che non implementa i
+  riepiloghi continua a funzionare tramite il ripiego sul payload.
+- Il codice che fa uno switch su `StrongAuthenticationMethods` vede un valore nuovo.
+- Un `IActionConfirmationStore` personalizzato che convalida `ActionVerification.Method`
+  con `[a-z0-9.-]` deve accettare le maiuscole: il nome del metodo è `deviceKey`.
+- Un `ISessionPrincipalSource` personalizzato che non sovrascrive il `ResolveAsync` con
+  il client ignora le chiavi del dispositivo.
+- Un `IStrongAuthenticationAuthority` personalizzato che costruisce policy proprie deve
+  includere `DeviceKey` nei suoi metodi di verifica rafforzata per usare la funzione.
+- Aggiungi la colonna `DeviceKeyCount` con una migrazione dell'host. Gli host che non
+  registrano mai `AddTasselliDeviceKeys` non vedono altre modifiche.
 
 ## Connessioni realtime nella 0.21.3
 

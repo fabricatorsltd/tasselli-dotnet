@@ -473,6 +473,26 @@ find work.
 Not instrumented: email link, password reset and email confirmation services,
 digests, mail sending, retention passes and unsubscribe endpoints.
 
+### Device key counters
+
+Since 0.35.0 the meter `Tasselli.Authentication` publishes two counters for the
+[device key factor](doc:native-app#use-a-device-key-as-a-factor). The `step_up` span above
+carries the phase `device-key` for its completion.
+
+| Instrument | Tags and values |
+| --- | --- |
+| `tasselli.device_key.enrollments` | `outcome`: `enrolled`, `invalid`, `attestation_rejected`, `unavailable` |
+| `tasselli.device_key.verifications` | `purpose`: `step-up`, `action`, `login`; `outcome`: `verified`, `invalid`, `unavailable` |
+
+An enrollment completion counts once: `attestation_rejected` for a missing or rejected
+attestation, `unavailable` when the attestation verifier failed or timed out, `invalid` for
+any other refusal (a bad key, signature or challenge, a limit) and `enrolled` on success.
+A signature check counts once per completion: `purpose` is `action` for a proof bound to an
+action challenge when the challenge was read, and `step-up` otherwise, so a step-up refused
+before its challenge is read counts as `step-up`; `unavailable` is a method the session cannot use,
+and `invalid` is any other refusal, a failed signature included. A begin is not counted. No
+key id, subject or client id is ever a tag or in a log line.
+
 ### Keep personal data out of tags
 
 Tag values are closed sets: outcomes, kinds, counts, catalog ids and error

@@ -599,6 +599,14 @@ access.RememberedFactor = new RememberedFactorOptions
 - the client asked, with `rememberFactor: true` on the TOTP or passkey
   second-factor request.
 
+A [device key](doc:native-app#use-a-device-key-as-a-factor) (0.35.0) never issues a grant
+and never offers one: `rememberFactor` on its completion answers 400
+`Authentication.InvalidInput`. A grant never replaces a required key either. When the key is
+the only factor in the subject's `AllowedFactors` for the login, a grant of another kind is
+refused and audited as `Authentication.RememberedFactorRejected` with the reason `policy`.
+Enrolling or removing a key bumps the versions, so it voids the subject's grants as any
+factor write does.
+
 The `secondFactorRequired` answer carries `rememberFactorOffered: true` and
 `rememberFactorScope: "zone"` after a valid primary whenever every step so far was
 inside the same listed zone, so show the offer then. The offer does not depend on
@@ -915,7 +923,11 @@ step, with the subject known. Three ideas hold everywhere:
   `RestrictSetupRequiredSessions`, otherwise `Authentication.MfaSetupRequired`.
   `AllowedFactors` still applies. For a subject with a factor nothing changes: the
   second factor is already required. `RequireFreshStepUp` at login folds to
-  `RequireMultiFactor`.
+  `RequireMultiFactor`. A device key (0.35.0) is a factor the rule can ask for on the
+  native client that owns it, so the login asks for it there; on another client or the
+  browser the subject has no factor to give and gets the SetupRequired path. The deferred
+  OIDC callback has no native client, so for a subject whose only factor is a device key
+  a `Deny` there ends the callback as a rejected login instead of after the factor.
 - **The strictest result applies.** Evaluation runs at the primary step and again
   at factor completion, and the continuation keeps the strictest decision so far.
   A continuation stored before the upgrade has no decision, so its factor step is

@@ -1,7 +1,7 @@
 # RFC 0006: Device key factor for native apps
 
 - Status: Accepted
-- Target version: 0.36.0
+- Target version: 0.35.0
 - Created: 2026-12-13
 - Discussion: [#7](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/7)
 - Tracking issue: [#11](https://github.com/fabricatorsltd/tasselli-dotnet/issues/11)
@@ -10,7 +10,7 @@
 
 ## Summary
 
-Tasselli 0.36.0 adds a second factor for native clients: a P-256 key pair
+Tasselli 0.35.0 adds a second factor for native clients: a P-256 key pair
 that the app generates in the device's secure hardware, guarded by the
 platform biometric check, and registers with the account. The app enrolls it
 silently from a fresh native session, with no system sheet, and later signs
@@ -265,7 +265,7 @@ public sealed record DeviceKeyCredential(
     string Id,            // key id, 43 characters
     string Name,          // 1 to 80, AuthenticationRules.Text
     string PublicKey,     // base64url SubjectPublicKeyInfo DER, P-256 only
-    string Algorithm,     // "ES256", the only value in 0.36.0
+    string Algorithm,     // "ES256", the only value in 0.35.0
     string ClientId,      // the owning native client
     DateTimeOffset CreatedAt)
 {
@@ -282,7 +282,7 @@ public sealed record DeviceKeyAttestationResult(
 
 `AuthenticationAccount` gains `ImmutableArray<DeviceKeyCredential>
 DeviceKeys { get; init; } = []` as an init member, not a positional one, and
-a payload written before 0.36.0 reads as empty. `AuthenticationFactor`
+a payload written before 0.35.0 reads as empty. `AuthenticationFactor`
 (`AuthenticationModels.cs:372`) gains optional `ClientId` and
 `Attestation` (the verdict), set only for device keys.
 `FactorResetScope` gains `DeviceKeys = 8`, and `All` becomes 15.
@@ -338,7 +338,7 @@ other methods. `IdentityPolicyRules.Factors` and `ValidFactors` admit
 
 | Decision | Counts | Source to change |
 | --- | --- | --- |
-| Factor management (enroll, remove, recovery codes, bootstrap) | always, on every client | `ManagementAsync`, `StrongAuthenticationService.cs:1882-1885` |
+| Factor management (enroll, remove, recovery codes, bootstrap) | always, on every listed client | `ManagementAsync`, `StrongAuthenticationService.cs:1882-1885` |
 | Step-up level and `stepUp.methods` | on sessions of the owning client | `Evaluate`, `AuthenticationPolicyEvaluator.cs:155-210` |
 | Action challenge `methods` and the `MfaSetupRequired` check | on sessions of the owning client | `ActionConfirmationFilter.cs:813-835`, `:1105-1138` |
 | Login second factor | on the owning client: as an upgrade with `AllowLoginSecondFactor`, or as a requirement (see [Login on this device](#login-on-this-device)) | `LoginAccess.cs:272-287`, `LoginFlowService` |
@@ -351,6 +351,14 @@ worth no more than the password. Step-up counts only on the owning client
 because a web session cannot use the key: counting it there would raise
 every web step-up of that person to MultiFactor with no method to meet it.
 A web step-up stays what it was before the key existed.
+
+A key of a client that `DeviceKeyOptions.Clients` no longer lists counts
+nowhere, factor management included: it is no factor for the bootstrap rule,
+the last-factor guard or the recovery codes kept beside a factor, a login or
+step-up never asks for it, and it never sets `factorElsewhere`. Nothing can
+sign with it, so counting it would keep its owner from enrolling a factor
+they can use. The key stays stored and counts again once its client is
+listed again.
 
 The owning client is chosen by the caller: `BeginNative` accepts any listed
 client id (`SessionHttpTransport.cs:182-193`), so a password holder can open
@@ -430,9 +438,9 @@ MEYCIQDUWOb8tYffJKHEn38JVW7SNVquAD1arjMYf0AUSzn96gIhAMwcLcYT6O9RX2068RVhFEFf9q7Q
 ```
 
 Its `s` is above half the curve order, which the server accepts (see below).
-The example values go into the test suite as a fixed vector, with its
-private key as a test-only constant that no host ever loads, so client
-authors can check their parsing and the server its verification.
+The example values go into the test suite as a fixed vector that the server
+only verifies: neither this RFC nor the suite holds the private key, so
+client authors can check their parsing and the server its verification.
 
 The begin routes return the message as base64url in `message`. Before it
 signs, the app checks that line 1 is `tasselli-device-key/1`, line 2 is the
@@ -504,8 +512,9 @@ session scheme, the native binding header, `no-store`, impersonation refused
 (`ImpersonationActions.FactorManagement` for enrollment,
 `ImpersonationActions.StepUp` for step-up), the restriction kinds of
 `RepairKinds` and `SetupKinds`, `AcceptTasselliStepUp` on enrollment. Bodies
-are at most 4 KB, or `MaximumAttestationBytes` plus 4 KB on enrollment
-completion.
+are at most 4 KB, or 4 KB plus the base64url length of
+`MaximumAttestationBytes` on enrollment completion, because the evidence
+travels as base64url.
 
 **Enrollment begin** runs `ManagementAsync(EnrollFactor)` (freshness and
 level as for a passkey, with device keys counted in the bootstrap check). A
@@ -637,10 +646,22 @@ key account-wide would admit an unrestricted Primary session. Therefore:
 The same rule applies to a RFC 0002 `RequireMultiFactor` outcome at login:
 on the owning client the device key is a factor the access policy can ask
 for (`LoginAccess.FactorsAsync` includes it for that client), so the login
-asks for it; elsewhere the subject has no factor to give and gets the
+asks for it and offers `recovery` where the host allows recovery sessions;
+elsewhere the subject has no factor to give and gets the
 SetupRequired path of RFC 0002. A `Deny` still answers after the factor.
 In these modes a second device of the same client without a key needs a
-recovery code or another factor to sign in.
+recovery code or another factor to sign in. A recovery-code session under an
+RFC 0002 `RequireMultiFactor` rule has Recovery assurance, so it is revoked at
+its next refresh, as for TOTP subjects; the person enrolls a replacement key
+from it and signs in again with the key.
+
+A blocked subject whose only factor is a key of the login's client is told
+that it is blocked only after the key signs, as any subject with a factor is
+(`HasSecondFactor` counts a key of that client). On another client or the
+browser the key does not count, so the subject is told at once. The deferred
+OIDC callback of RFC 0002 has no native client, so it treats a subject whose
+only factor is a device key as having none: a `Deny` there ends the callback
+as a rejected login instead of after the factor.
 
 A device key never offers or issues a remembered factor (`rememberFactor`
 on this completion answers 400 `Authentication.InvalidInput`). When the
@@ -660,7 +681,7 @@ reports `DeviceKeyCount` beside the other counts so such views can show it.
 
 A subject under required MFA whose only allowed factor is a device key, on
 a client that does not own it, gets the usual refusal with one extra member,
-`factorElsewhere: true`, in two places:
+`factorElsewhere: true`, in three places:
 
 - `Authentication.MfaSetupRequired` carries it through a new Kernel
   record, `MfaSetupRequiredError(bool FactorElsewhere)`, a `JsonDerivedType`
@@ -672,10 +693,16 @@ a client that does not own it, gets the usual refusal with one extra member,
   (`LoginFlowService.cs:2061`, `LoginAccess.cs:239`), step-up minting
   (`StepUpAccess.cs:355`), the action confirmation filter
   (`ActionConfirmationFilter.cs:830`), tenant entry
-  (`AuthenticationPolicyEvaluator.cs:335`, and the session `/login` route
-  through `SessionEndpoints.cs:56`), and impersonation start
+  (`AuthenticationPolicyEvaluator.cs:335`), and impersonation start
   (`ImpersonationEndpoints.cs:165`), which checks the staff member's own
   MFA policy, so the hint describes the caller's own account there too.
+  The action confirmation filter attaches it to its MultiFactor refusal
+  also when MFA is not required: a device key counts for management on
+  every client, so enrolling a second factor elsewhere is a dead end there
+  too.
+- The session `/login` route (`SessionEndpoints.cs:56`) answers a flat error
+  body, so there the hint is a member of that body:
+  `{code, factorElsewhere, traceId}`, written only when true.
 - `/state` `mfa` gains `factorElsewhere` (written only when true) next to
   `setupRequired`, for a SetupRequired session.
 
@@ -919,7 +946,7 @@ Signals, under the reserved prefix, one per subject and rule per hour:
 | --- | --- |
 | `tasselli.device-key.signature` (well-formed signature that fails for an enrolled key) | Medium |
 | `tasselli.device-key.foreign` (a key id of another subject or client at step-up or login) | High |
-| `tasselli.device-key.attestation` (evidence rejected) | Medium |
+| `tasselli.device-key.attestation` (evidence rejected, or missing under `Required`) | Medium |
 
 A genuine platform key never produces a well-formed failing signature, so the
 first rule points at a modified client or a mismatched key store.
@@ -948,7 +975,7 @@ summary column on `authentication_accounts`, written by `Summarize` and read
 by `ReadFactorSummariesAsync`, and `Hash("device-key:" + id)` rows in
 `authentication_credentials`, written by `SynchronizeIndexAsync`. The host
 generates its migration for the column, as for every Tasselli column; a row
-written before 0.36.0 reads as zero keys. Subject erasure already deletes
+written before 0.35.0 reads as zero keys. Subject erasure already deletes
 the account and its index rows, so it deletes device keys with no new code;
 the erasure guide lists them.
 
@@ -989,11 +1016,6 @@ changelog:
 - `AuthenticationFactorsStateV2` is a positional record
   (`AuthenticationStateService.cs:108-113`); adding `DeviceKeys` changes its
   constructor.
-- Mixed versions: a 0.35.0 node that writes an account drops `DeviceKeys`
-  from the payload, and its `SynchronizeIndexAsync` deletes the device key
-  index rows (`EfStrongAuthenticationStore.cs:571-583`). Register
-  `AddTasselliDeviceKeys` only once every node runs 0.36.0, and keep it off
-  during a rollback.
 
 ### Test plan
 
@@ -1021,8 +1043,9 @@ changelog:
   session or `MfaSetupRequired` with `factorElsewhere`, at login, step-up,
   the action filter, tenant entry and impersonation start, never an
   unrestricted Primary session or `MfaLoginRequired`. The same with `AllowedFactors` excluding `DeviceKey`: no change
-  from today. `factorElsewhere` present in exactly these refusals and in
-  `/state`, absent everywhere else.
+  from today. `factorElsewhere` present in exactly these refusals (the action filter's
+  `MfaSetupRequired` also when MFA is not required), the session `/login` flat
+  body and `/state`, absent everywhere else.
 - A remembered TOTP or passkey grant of a subject whose only allowed factor
   is a device key never skips the required key on the owning client.
 - Directory views and `ReadFactorSummariesAsync` consumers never count a
@@ -1040,9 +1063,9 @@ changelog:
 - Attestation: each mode with a fake verifier accepting, rejecting, throwing
   and timing out.
 - EF store on SQLite, PostgreSQL 16 and SQL Server 2022: payload round trip
-  including a payload from 0.35.0, the summary column, the credential index
-  and its uniqueness across accounts, concurrent enrollment at the cap,
-  erasure.
+  including a payload written before 0.35.0 (no `DeviceKeys`), the summary
+  column, the credential index and its uniqueness across accounts,
+  concurrent enrollment at the cap, erasure.
 - HTTP: golden shapes of the six routes, `/state`, the challenge and
   `GET /factors`; no `deviceKey` on any browser answer; CSRF, binding header,
   body size, impersonation, restricted sessions; the end-to-end action
@@ -1054,7 +1077,7 @@ changelog:
 
 ### Delivery plan
 
-Tasselli 0.36.0, one commit per slice:
+Tasselli 0.35.0, one commit per slice:
 
 1. Contracts: the method, records, options, attestation port, message
    writer, DER and SPKI parsing, with unit tests and the fixed vector.
@@ -1104,8 +1127,7 @@ the challenge lifetime.
   [Where a device key counts](#where-a-device-key-counts) is the price.
 - Under required MFA, a person whose only factor is a device key cannot
   finish setup on the web or another client: the answer says so with
-  `factorElsewhere`, and only the app (or support) can move them on. Kits
-  older than the follow-up still offer an enrollment that fails.
+  `factorElsewhere`, and only the app (or support) can move them on.
 - A person whose only factor is a device key cannot step up on the web for
   MultiFactor endpoints, and cannot enroll another factor on the web; they
   do it from the app.
@@ -1185,7 +1207,7 @@ counting (`AllowedFactors`). Still open:
   `MaximumPerSubject` covers the abuse case.
 - **Message versions.** A version 2 would be added beside
   `tasselli-device-key/1`, the server writing one version per challenge.
-  Recommendation: no negotiation in 0.36.0.
+  Recommendation: no negotiation in 0.35.0.
 
 ## Future possibilities
 

@@ -708,6 +708,9 @@ status, body and limits.
 | Action handler returned without consuming its ticket | The handler's own answer | `tasselli.action.unconsumed` | High |
 | `X-Tasselli-Action-Expected` on an endpoint without an action | 400 `Authentication.ActionConfirmationNotConfigured` | `tasselli.action.not-configured` (detail: the route pattern) | Medium |
 | Challenge window reached for a subject and action | 429 `Authentication.ActionConfirmationLimit` | `tasselli.action.challenge.limit` | Low |
+| Well-formed signature that fails for an enrolled device key, at step-up or login (0.35.0) | 400 `Authentication.InvalidProof` | `tasselli.device-key.signature` | Medium |
+| Device key id of another subject or client at step-up or login (0.35.0) | 403 `Authentication.MethodUnavailable` | `tasselli.device-key.foreign` | High |
+| Device key attestation evidence missing under `Required`, or rejected (0.35.0) | 400 `Authentication.AttestationRejected` | `tasselli.device-key.attestation` | Medium |
 
 Notes:
 
@@ -733,11 +736,34 @@ Notes:
   [conditional access](doc:conditional-access#signals-and-metrics): policy denies, widened
   zones, unknown or dominant addresses, source block and country hits, a missing or late
   gate and dangling tenant zones. They carry no decoy or source partition.
+- The `tasselli.device-key.*` signals (0.35.0) are described under
+  [device key signals](doc:intrusion-detection#device-key-signals).
 - The attempt seam, `IAuthenticationAttemptObserver`, is public. In 0.28 it is
   called for decoy matches only. An implementation runs on the request path,
   must not perform I/O and must be a singleton. A durable alert goes through
   `ISecuritySignalWriter` and a sink, never through an observer, because an
   observer is best effort and can lose a call.
+
+### Device key signals
+
+Since 0.35.0 the [device key factor](doc:native-app#use-a-device-key-as-a-factor) raises
+three signals through `ISecuritySignalWriter`, when one is registered. Each is raised at
+most once per subject and rule in a clock hour, per process, and is best effort: a broken
+writer never changes the answer. The signal carries the subject key and a fixed detail text,
+and never a key id, a client id or an address.
+
+| Rule | Severity | Raised when |
+| --- | --- | --- |
+| `tasselli.device-key.signature` | Medium | A signature that parses as ASN.1 DER, but does not verify, is sent for an enrolled key at step-up or login |
+| `tasselli.device-key.foreign` | High | A step-up or login begin names a key id that exists but is not this session's: on another client of the subject, or on another account |
+| `tasselli.device-key.attestation` | Medium | The attestation evidence of an enrollment is missing under `Required` or rejected by the verifier |
+
+A genuine platform key never produces a well-formed failing signature, so the first rule
+points at a modified client or a mismatched key store. The second needs a client that knows
+a key id it does not own. A key id that nobody holds is not foreign: it answers 403
+`Authentication.MethodUnavailable` with no signal. A verifier that fails or times out is an
+outage, not a rejection, and raises no signal. The matching audit codes and counters are in
+[the native app guide](doc:native-app#read-what-the-server-records).
 
 ## Add honeypots
 
@@ -1267,7 +1293,9 @@ verifications refused because the stored secret is not valid Base32). Action con
 action and, respectively, the reason, the outcome and the status (see
 [confirm a sensitive action](doc:action-confirmation#signals-and-metrics)). Conditional
 access adds the `tasselli.access.*` counters (see
-[signals and metrics](doc:conditional-access#signals-and-metrics)).
+[signals and metrics](doc:conditional-access#signals-and-metrics)). Device keys add
+`tasselli.device_key.enrollments` and `tasselli.device_key.verifications` (see
+[device key counters](doc:observability#device-key-counters)).
 
 The metrics never carry a source, a login, a subject or a decoy rule: the rule
 tag is `deception` for every `decoy.*` rule, so a metrics backend is not an

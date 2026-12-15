@@ -95,9 +95,9 @@ denies with 403 `Authentication.AccessDenied`:
 | `Mfa.EnforceFrom` | null | The global and role rules apply when null or once the clock reaches it |
 | `Mfa.RestrictSetupRequiredSessions` | true | Issue SetupRequired sessions to subjects that need a factor and have none |
 | `Mfa.SetupSessionLifetime` | 1 hour | 1 minute to 1 day |
-| `Mfa.AllowedFactors` | Totp, Passkey | Factor kinds that count for compliance and may be newly enrolled (0.26.0) |
+| `Mfa.AllowedFactors` | Totp, Passkey | Factor kinds that count for compliance and may be newly enrolled (0.26.0); `DeviceKey` is also accepted since 0.35.0, see [device keys](doc:strong-authentication#device-keys-0350) |
 | `LoginMethods` | Password, Passkey | Reported in `/state`; Passkey enables passkey login |
-| `StepUpMethods` | Totp, Passkey, Primary | Each must also be in `StrongAuthenticationOptions.Methods` |
+| `StepUpMethods` | Totp, Passkey, Primary | Each must also be in `StrongAuthenticationOptions.Methods`; `DeviceKey` (0.35.0) is added by the host |
 | `ReauthenticationMethods` | Password, ExternalProvider | Sources of a Primary step-up |
 | `SessionMaximumAuthenticationAge` | 30 days | 1 minute to 90 days |
 | `StepUpMaximumAge` | 10 minutes | 30 seconds to 1 day |
@@ -250,7 +250,7 @@ the tenant's `TenantEntry` and `StepUp` rules and the host's, as described in
 | Code | Status | When |
 | --- | --- | --- |
 | `Authentication.AccessDenied` | 403 | Unknown or denied tenant |
-| `Authentication.MfaSetupRequired` | 403 | MFA is required and the subject has no factor |
+| `Authentication.MfaSetupRequired` | 403 | MFA is required and the subject has no factor. Since 0.35.0 it carries `factorElsewhere: true` when the subject's only factor is a device key of another native client |
 | `Authentication.MfaLoginRequired` | 401 | MFA is required, the subject has a factor, and the session is below MultiFactor |
 | `Authentication.Unauthorized` | 401 | The request has no TasselliSession |
 | `Authentication.StepUpRequired` | 401 | Since 0.34.0 with access: a `StepUp` rule asks a level or age the request's assurance does not meet; retry with an `X-Tasselli-Step-Up` proof |
@@ -276,18 +276,22 @@ same check for code that holds a `SessionIdentity`.
 | POST `/reauthentication/external/{providerId}/begin` | session, only with `AddTasselliIdentityOidcReauthentication` (0.33.0) | `AllowRestrictedSession(RepairKinds)` | `{authorizationUrl}` (browser) or `{challengeId, nonce, expiresAt}` (native) |
 | POST `/reauthentication/external/complete` | browser session, as above | as above | `{proof, assurance, expiresAt}` |
 | POST `/reauthentication/external/{providerId}/native/complete` | native session, as above, with the native delegates | as above | `{proof, assurance, expiresAt}` |
-| GET `/factors` | session | `AllowRestrictedSession(RepairKinds)` | `[{id, name, method, createdAt, lastUsedAt}]`, `lastUsedAt` (0.34.0) null until the factor completes a sign-in or a step-up |
+| GET `/factors` | session | `AllowRestrictedSession(RepairKinds)` | `[{id, name, method, createdAt, lastUsedAt}]`, `lastUsedAt` (0.34.0) null until the factor completes a sign-in or a step-up; a device key (0.35.0) is `method: "deviceKey"`, its `id` is the key id, and it adds `clientId` and `attestation` (the verdict, null when none), written only for device keys |
 | POST `/factors/totp/enrollment` | session | as above, `AcceptTasselliStepUp()` | `{challengeId, sharedSecret, provisioningUri, expiresAt}` |
 | POST `/factors/totp/enrollment/complete` | session | as above | `{signInAgainForMfa}`, with the login grant when raised |
 | POST `/factors/passkeys/enrollment` | session | as above | `{challengeId, publicKey, expiresAt}` |
 | POST `/factors/passkeys/enrollment/complete` | session | as above | `{signInAgainForMfa}`, with the login grant when raised |
-| PATCH `/factors/{factorId}` (0.34.0) | session, only with an `IAuthenticationAttemptLimiter` | none | 204; renames the factor, 1 to 80 characters; 429 `Authentication.AttemptsExceeded` past `FactorRenameLimit` |
-| DELETE `/factors/{factorId}` | session | `AcceptTasselliStepUp()` | 204 |
+| POST `/factors/device-keys/enrollment` (0.35.0) | native session of a listed client, only with `AddTasselliDeviceKeys` | as above | `{challengeId, message, expiresAt}` |
+| POST `/factors/device-keys/enrollment/complete` (0.35.0) | as above | as above | the enrollment answer plus `keyId`, and `recoveryCodes` when issued |
+| PATCH `/factors/{factorId}` (0.34.0) | session, only with an `IAuthenticationAttemptLimiter` | none | 204; renames the factor, 1 to 80 characters; 429 `Authentication.AttemptsExceeded` past `FactorRenameLimit`; a device key id is accepted |
+| DELETE `/factors/{factorId}` | session | `AcceptTasselliStepUp()` | 204; a device key id is accepted |
 | POST `/factors/recovery-codes` | session | `AllowRestrictedSession(RepairKinds)`, `AcceptTasselliStepUp()` | `{codes}` |
 | POST `/step-up/totp` | session | `AllowRestrictedSession(SetupKinds)` | `{challengeId, expiresAt}` |
 | POST `/step-up/totp/complete` | session | as above | `{proof, assurance, expiresAt}` |
 | POST `/step-up/passkey` | session | as above | `{challengeId, publicKey, expiresAt}` |
 | POST `/step-up/passkey/complete` | session | as above | `{proof, assurance, expiresAt}` |
+| POST `/step-up/device-key` (0.35.0) | native session of a listed client, only with `AddTasselliDeviceKeys` | as above | `{challengeId, message, expiresAt}` |
+| POST `/step-up/device-key/complete` (0.35.0) | as above | as above | `{proof, assurance, expiresAt}` |
 | POST `/action-confirmations/verify` (0.34.0) | session, only with `AddTasselliActionConfirmation` | no restricted, impersonation or Recovery session | `{ticket, expiresAt}`; see [confirm a sensitive action](doc:action-confirmation#verify-the-challenge) |
 | POST `/passkey-login/{browser,native}/begin` | anonymous | session client, method, limit | `{challengeId, publicKey, expiresAt}` |
 | POST `/passkey-login/{browser,native}/complete` | anonymous | as above | as `/auth/session/{profile}/login` |
@@ -295,14 +299,18 @@ same check for code that holds a `SessionIdentity`.
 | DELETE `/remembered-factors/all` (0.34.0) | session, only with `RememberedFactor` | MultiFactor within 5 minutes; host access rules alone | `{revoked}`; revokes every grant of the user |
 
 Request bodies are JSON: `{name}` for TOTP enrollment and a factor rename, `{challengeId, code}`
-for TOTP completion, `{challengeId, phrase}` for an action confirmation, `{challengeId, credential, name}` and
+for TOTP completion, `{name, replaces?}` and `{challengeId, publicKey, signature, attestation?}` for
+device key enrollment, `{keyId, actionChallengeId?}` and `{challengeId, signature}` for device key
+step-up, `{challengeId, phrase}` for an action confirmation, `{challengeId, credential, name}` and
 `{challengeId, credential}` for passkeys, with `credential` the WebAuthn
 response object, `{password}` for password reauthentication, `{returnPath}`
 (browser) or `{clientId}` (native) for the provider reauthentication begin,
 `{clientId, challengeId, nonce, idToken}` for its native completion and `{}`
 for the other begin routes and the browser completion. Bodies are limited to
-8 KB, to 72 KB on the passkey completion routes and to 32 KB on the native
-provider reauthentication completion.
+8 KB, to 72 KB on the passkey completion routes, to 32 KB on the native
+provider reauthentication completion, and, on the device key routes (0.35.0), to
+4 KB, or 4 KB plus the base64url length of `MaximumAttestationBytes` on the
+enrollment completion.
 
 The TOTP `provisioningUri` labels the account with the subject's `UserId`, or
 with the name an `IAccountDisplayNameSource` supplies since 0.27.0: see
@@ -387,12 +395,12 @@ the restriction is in place: once it is lifted, a proof issued to the
 restricted session and not yet expired (`CompletionLifetime`, 1 minute by
 default) is accepted like any other.
 
-One proof covers both calls of a TOTP or passkey enrollment:
+One proof covers both calls of a TOTP, passkey or device key enrollment:
 
-1. Step up with `/step-up/totp` or `/step-up/passkey` and the matching
-   completion route.
-2. Send the proof in the step-up header to `/factors/totp/enrollment` or
-   `/factors/passkeys/enrollment`. Tasselli redeems it and records it on the
+1. Step up with `/step-up/totp`, `/step-up/passkey` or `/step-up/device-key` and
+   the matching completion route.
+2. Send the proof in the step-up header to `/factors/totp/enrollment`,
+   `/factors/passkeys/enrollment` or `/factors/device-keys/enrollment`. Tasselli redeems it and records it on the
    enrollment challenge, on the server, with the subject, the session binding,
    the security version and the session version. A request records its proof
    on one enrollment challenge at most.
@@ -411,6 +419,46 @@ and one with a new but weaker proof falls back to the recorded proof. Without
 the recorded proof, a completion answers as before. Recovery codes and factor
 removal need a proof per request. A host route that calls the enrollment
 services behind `AcceptTasselliStepUp()` behaves the same way.
+
+### Device key routes
+
+Since 0.35.0, `MapTasselliIdentity` maps the four device key routes when
+`AddTasselliDeviceKeys` is registered. They carry the conventions of their passkey
+neighbours: the session scheme, the native binding header, `Cache-Control: no-store`,
+impersonation refused (`ImpersonationActions.FactorManagement` for enrollment,
+`ImpersonationActions.StepUp` for step-up), `RepairKinds` on enrollment and
+`SetupKinds` on step-up, and `AcceptTasselliStepUp()` on enrollment. A browser
+session, a native client that `DeviceKeyOptions.Clients` does not list, or a host
+without the registration answers 403 `Authentication.MethodUnavailable` before the
+body is read.
+
+- **Enrollment begin** runs the factor management check (freshness and level as for
+  a passkey, with device keys counted on every client). A subject with no factor
+  needs `DeviceKey` in its `AllowedFactors`, else 403
+  `Authentication.MethodUnavailable`; outside that first enrollment `AllowedFactors`
+  does not gate it. It then applies `EnrollmentLimit` (429
+  `Authentication.AttemptsExceeded`) and `MaximumPerSubject` (409
+  `Authentication.FactorLimit`). `name` is 1 to 80 characters; `replaces`, when set,
+  names a key of the same client that the completion removes in the same commit.
+- **Enrollment completion** verifies the signature over the stored message, runs the
+  attestation check and commits the key. A bad signature spends an attempt. The key
+  id is derived by the server. Concurrent completions cannot pass `MaximumPerSubject`.
+- **Step-up begin** takes a `keyId` of the session's client; any other id answers 403
+  `Authentication.MethodUnavailable`. With `actionChallengeId` it binds the proof to an
+  open [action confirmation](doc:action-confirmation) challenge of this subject and
+  session.
+- **Step-up completion** applies the step-up access rules first, then verifies the
+  signature. It mints a one-use MultiFactor proof, audited as
+  `Authentication.DeviceKeyVerified`, and sets the key's `lastUsedAt`.
+
+The message and the encodings are in
+[the native app guide](doc:native-app#read-the-signed-message). The errors are 403
+`Authentication.MethodUnavailable`, 400 `Authentication.InvalidInput`, 400
+`Authentication.InvalidProof`, 409 `Authentication.FactorLimit` and
+`Authentication.FactorAlreadyExists`, 401 `Authentication.ReauthenticationRequired`
+and `Authentication.StepUpRequired`, 429 `Authentication.AttemptsExceeded`, 409
+`Authentication.RecoveryUnavailable`, 409 `Authentication.ActionChallengeExpired`, 400
+`Authentication.AttestationRejected` and 503 `Authentication.AttestationUnavailable`.
 
 ### Conventions on the returned group
 
@@ -468,11 +516,13 @@ calls), an `IAuthenticationAttemptLimiter` and, for password login, an
 
 | Method and path | Body | Value |
 | --- | --- | --- |
-| POST `/login/{profile}/password` | `{login, password, requestId, persistent?, context?, loginInformation?, useRememberedFactor?}` | signed in, or second factor required |
+| POST `/login/{profile}/password` | `{login, password, requestId, persistent?, context?, loginInformation?, useRememberedFactor?, deviceKey?}` (`deviceKey`, 0.35.0, native only) | signed in, or second factor required |
 | POST `/login/{profile}/second-factor/totp` | `{continuation, code, requestId, loginInformation?, rememberFactor?}` | signed in |
 | POST `/login/{profile}/second-factor/recovery` | as TOTP; `rememberFactor` is ignored | signed in with a degraded Recovery session; only when recovery sessions are allowed |
 | POST `/login/{profile}/second-factor/passkey` | `{continuation}` | `{challengeId, publicKey, expiresAt}` |
 | POST `/login/{profile}/second-factor/passkey/complete` | `{continuation, challengeId, credential, requestId, loginInformation?, rememberFactor?}` | signed in |
+| POST `/login/native/second-factor/device-key` (0.35.0) | `{continuation, keyId}` | `{challengeId, message, expiresAt}`; native only |
+| POST `/login/native/second-factor/device-key/complete` (0.35.0) | `{continuation, challengeId, signature, requestId, loginInformation?}` | signed in; `rememberFactor` is `InvalidInput` |
 | POST `/login/{profile}/email-link` | `{login}` | 202 `{}` |
 | POST `/login/{profile}/email-link/complete` | `{token, requestId, persistent?, context?, loginInformation?, useRememberedFactor?}` | signed in, or second factor required |
 | POST `/login/browser/oidc/complete` | `{requestId, persistent?, context?, loginInformation?, useRememberedFactor?}` | signed in, or second factor required |
@@ -610,6 +660,23 @@ Every login route answers with a `ResultEnvelope` and the same codes:
 | `Authentication.AccountNotLinked` | 403 | OIDC | Start the product's sign-up; from 0.27.0 the body carries a [registration handle](doc:oidc-login#register-an-identity-that-is-not-linked) |
 
 A provider that returns an invalid policy is a host error and answers 500.
+
+Since 0.35.0 the native password login can name a device key and the login can
+require one. Only after the password verified, and only with
+`DeviceKeyOptions.AllowLoginSecondFactor`, Tasselli looks the `deviceKey` id up among the
+subject's keys of the login's client: found, the answer is `SecondFactorRequired` with
+`deviceKey` first in `methods`, even for a subject with no other factor; not found or
+absent, the member is ignored and the login goes on as without it. When MFA is required
+for the subject and `AllowedFactors` counts device keys, the key may be the subject's only
+allowed factor: on the owning client the login then asks for `deviceKey` (and `recovery`
+when allowed) whether or not the body names it, and whatever `AllowLoginSecondFactor`
+says; on any other client or the browser the key does not count, and the subject gets a
+SetupRequired session or 403 `Authentication.MfaSetupRequired` with `factorElsewhere:
+true` (see [the native app guide](doc:native-app#let-another-client-say-where-the-key-is)).
+The session `/login` route answers that refusal as a flat `{code, factorElsewhere,
+traceId}` body. A device key never offers or issues a remembered factor. The attempt
+limits of the other second factors and the access policy at the factor step apply as
+for TOTP.
 
 ## Sign in by email link
 
@@ -1096,7 +1163,7 @@ carried `userId` as free text):
     "elevation": null
   },
   "degradedRecovery": false,
-  "factors": { "password": true, "totp": false, "passkeys": 0, "recoveryCodes": false },
+  "factors": { "password": true, "totp": false, "passkeys": 0, "recoveryCodes": false, "deviceKeys": 0 },
   "mfa": { "required": false, "setupRequired": false, "enforceFrom": null, "allowedFactors": ["totp", "passkey"] },
   "password": { "changeRequired": false, "policy": { "minimumLength": 12, "maximumLength": 128, "minimumCharacterClasses": 0 } },
   "loginMethods": ["password", "passkey"],
@@ -1122,6 +1189,14 @@ it is empty without both; since 0.26.0 the linked providers come from
 read through `GetTenantAsync`. `userId` and `actor.userId` are the lowercase
 `"D"` text of the [user id](doc:strong-authentication#user-ids). New members may
 be added to version 2; a breaking change becomes version 3.
+
+Since 0.35.0, `factors.deviceKeys` is the subject's count of device keys on every client,
+`stepUp.methods` lists `deviceKey` after `passkey` for a session of a client that owns a key
+when the method is allowed, and `mfa.allowedFactors` may list `deviceKey`. `mfa.factorElsewhere`
+is written only when true, for a SetupRequired session whose factor is a device key of another
+native client, so enrolling one here cannot succeed; it names no client, device or key.
+Adding `deviceKeys` to the positional record `AuthenticationFactorsStateV2` changes its
+constructor.
 
 Since 0.34.0, `features`, `{ "actionConfirmation": true }`, appears when
 `AddTasselliActionConfirmation` is registered and `UseTasselliActionConfirmation` is in the

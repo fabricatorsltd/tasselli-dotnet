@@ -226,7 +226,7 @@ of every slice: the erasure is complete when each part of it was.
 
 | Data | Action |
 | --- | --- |
-| Account, factors, password, passkey credential ids, continuations | Deleted |
+| Account, factors, password, passkey credential ids, continuations | Deleted. Device keys (since 0.35.0) live in the account payload, so they go with it, and their `Hash("device-key:" + id)` rows in `authentication_credentials` go with the index rows of the account, which frees the public key |
 | OIDC and runtime provider login intents that carry the subject in a Reauthenticate context (since 0.30.0) | Deleted; `Failed` with `Erasure.StoreUnreachable` when the registered `IOidcLoginIntentStore` or `IExternalLoginIntentStore` keeps them outside the identity context |
 | Sessions and tokens of the subject, and impersonation sessions it held on other accounts | Deleted |
 | Challenges | Each payload decrypted and matched; the subject's deleted |

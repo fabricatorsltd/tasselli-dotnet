@@ -43,8 +43,9 @@ Ogni azione sceglie l'uno o l'altro requisito, entrambi o nessuno:
    frase riduce gli errori. Non è un fattore di autenticazione: la challenge la
    mostra, quindi non protegge da chi possiede la sessione.
 2. **Autenticazione recente.** Un livello di garanzia e un'età massima, soddisfatti
-   con i metodi propri dell'account: una password se ne ha una, una passkey, TOTP
-   o un identity provider collegato. La password non viene mai chiesta a chi usa
+   con i metodi propri dell'account: una password se ne ha una, una passkey, TOTP,
+   una chiave del dispositivo di un'app nativa (0.35.0) o un identity provider
+   collegato. La password non viene mai chiesta a chi usa
    solo una passkey o solo SSO, perché la challenge elenca soltanto i metodi che
    l'account può usare.
 
@@ -365,7 +366,7 @@ e i valori qui sono inventati:
 | `resource`, `count` | Il primo target come risolto, e quanti target ci sono |
 | `phrase` | Cosa digitare, o null quando non ne serve una |
 | `assurance` | Il requisito effettivo, o null; `level` è `primary`, `multiFactor` oppure `phishingResistant` |
-| `methods` | I metodi di verifica rafforzata che raggiungono quel livello per questo account, nel vocabolario di `stepUp.methods` in `/state`: `passkey`, `totp`, `primary`. Per `primary` leggi il blocco `reauthentication` di `/state` per password e provider. Vuoto quando `assurance` è null |
+| `methods` | I metodi di verifica rafforzata che raggiungono quel livello per questo account, nel vocabolario di `stepUp.methods` in `/state`: `passkey`, `totp`, `deviceKey` (0.35.0, solo per una sessione del client nativo che possiede una chiave), `primary`. Per `primary` leggi il blocco `reauthentication` di `/state` per password e provider. Vuoto quando `assurance` è null |
 | `attemptsLeft` | Frasi errate rimaste prima che la challenge si blocchi |
 | `expiresAt` | Quando la challenge smette di essere accettata |
 
@@ -373,7 +374,12 @@ e i valori qui sono inventati:
 `RequireTasselliAssurance` sull'endpoint e sui suoi gruppi e con la policy di
 verifica rafforzata dell'host, prendendo il livello più rigoroso e l'età più
 breve. Se l'account non ha passkey né TOTP e il livello è sopra Primary, la
-risposta è 403 `Authentication.MfaSetupRequired` e non viene scritta alcuna riga.
+risposta è 403 `Authentication.MfaSetupRequired` e non viene scritta alcuna riga. Una
+chiave del dispositivo del client della sessione conta qui come fattore. Quando l'unico
+fattore dell'account è una chiave del dispositivo di un altro client nativo, il rifiuto
+porta `factorElsewhere: true`, anche quando l'MFA non è richiesta: una chiave conta per la
+gestione su ogni client, quindi registrare un secondo fattore altrove è un vicolo cieco
+(vedi la [guida all'app nativa](doc:native-app#let-another-client-say-where-the-key-is)).
 Una discordanza di stato tra challenge e uso è una normale nuova challenge con
 motivo `changed` e non emette alcun segnale.
 
@@ -405,8 +411,8 @@ conferma: inviarla risponde 400 `Authentication.InvalidInput`. La prova di verif
 rafforzata viaggia in `X-Tasselli-Step-Up`, mai nel corpo; la route non accetta
 password o codici propri. Il client ottiene la prova dalle route esistenti:
 `/step-up/totp/complete`, `/step-up/passkey/complete`,
-`/reauthentication/password` oppure la riautenticazione tramite provider (vedi
-[le route di identità](doc:identity-http#routes)).
+`/step-up/device-key/complete` (0.35.0), `/reauthentication/password` oppure la
+riautenticazione tramite provider (vedi [le route di identità](doc:identity-http#routes)).
 
 La route esegue questi passi, in ordine:
 
@@ -447,6 +453,38 @@ errore del database dello store risponde con lo stesso 503 e non emette alcun
 ticket. Metti il
 tuo rate limiter HTTP davanti alla route; i limiti sulle righe qui sotto si
 aggiungono.
+
+### Prova un'azione con una chiave del dispositivo
+
+Dalla 0.35.0 un'app nativa può rispondere alla challenge con una chiave del
+dispositivo. Chiama `POST /auth/identity/step-up/device-key` con
+`{keyId, actionChallengeId}`, dove `actionChallengeId` è il `challengeId` della
+challenge. Tasselli carica quella challenge per questo soggetto e questa sessione,
+aperta e non scaduta (altrimenti 409 `Authentication.ActionChallengeExpired`, e 400
+`Authentication.InvalidInput` quando la conferma di azione non è registrata), e
+costruisce un messaggio che nomina l'azione e l'id della challenge. L'app lo firma, e
+il completamento emette una prova MultiFactor che porta l'id della challenge di
+azione.
+
+- La verifica accetta una prova con chiave del dispositivo solo quando è legata al
+  proprio `challengeId`. Una prova con chiave del dispositivo non legata risponde 400
+  `Authentication.InvalidProof` e non viene consumata; resta valida per il wrapper di
+  garanzia e per `/elevate`. Le prove TOTP e passkey sono accettate non legate, come
+  prima.
+- Ogni altro riscatto (il wrapper di garanzia, `/elevate`, un riporto di registrazione,
+  l'MFA del tenant) risponde 400 `Authentication.InvalidProof` per una prova legata a
+  un'azione, senza consumarla. Così una firma per un'azione non si può spendere su un
+  altro endpoint o su un'altra azione.
+- Il messaggio nomina l'azione e la sua challenge, non la risorsa né il payload; questi
+  restano legati dai digest della riga della challenge. Il ticket e il dettaglio di
+  audit registrano il metodo `deviceKey`.
+- Una finestra di elevazione aperta con una prova con chiave del dispositivo non legata
+  soddisfa comunque un'azione la cui policy imposta `AllowElevation`, come qualsiasi
+  finestra.
+
+Un `IActionConfirmationStore` personalizzato che convalida `ActionVerification.Method`
+deve accettare le lettere maiuscole, perché il nome del metodo è `deviceKey`: la regola
+ora è `[A-Za-z0-9.-]`, mentre la 0.34.0 accettava `[a-z0-9.-]`.
 
 ## Il ticket
 
@@ -598,6 +636,10 @@ nome dell'azione, tranne per `not-configured`, che riporta il pattern della rout
 | `tasselli.action.unconsumed` | High | Un handler è terminato senza consumare |
 | `tasselli.action.not-configured` | Medium | L'header atteso ha raggiunto un endpoint senza azione |
 | `tasselli.action.challenge.limit` | Low | Un soggetto ha raggiunto la finestra delle challenge; una volta all'ora per soggetto e azione su ogni nodo |
+
+Le prove con chiave del dispositivo emettono segnali e contatori propri, elencati nel
+[rilevamento delle intrusioni](doc:intrusion-detection#device-key-signals) e
+nell'[osservabilità](doc:observability#device-key-counters).
 
 Il meter `Tasselli.Authentication` pubblica tre contatori. Il tag `action` è il nome
 della tua azione:

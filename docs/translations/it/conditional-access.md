@@ -641,6 +641,15 @@ condizioni:
 - il client lo ha chiesto, con `rememberFactor: true` nella richiesta del secondo
   fattore TOTP o passkey.
 
+Una [chiave del dispositivo](doc:native-app#use-a-device-key-as-a-factor) (0.35.0) non
+emette né offre mai una concessione: `rememberFactor` sul suo completamento risponde 400
+`Authentication.InvalidInput`. Una concessione non sostituisce nemmeno mai una chiave
+richiesta. Quando la chiave è l'unico fattore negli `AllowedFactors` del soggetto per il
+login, una concessione di un altro tipo viene rifiutata e registrata come
+`Authentication.RememberedFactorRejected` con il motivo `policy`. Registrare o rimuovere
+una chiave incrementa le versioni, quindi annulla le concessioni del soggetto come ogni
+scrittura di un fattore.
+
 La risposta `secondFactorRequired` porta `rememberFactorOffered: true` e
 `rememberFactorScope: "zone"` dopo un primario valido ogni volta che tutti i passi
 fin lì sono stati dentro la stessa zona elencata, quindi mostra l'offerta allora.
@@ -978,7 +987,13 @@ passaggio primario, con il soggetto noto. Tre idee valgono ovunque:
   SetupRequired quando `RestrictSetupRequiredSessions`, altrimenti
   `Authentication.MfaSetupRequired`. `AllowedFactors` continua ad applicarsi. Per
   un soggetto con un fattore nulla cambia: il secondo fattore è già richiesto.
-  `RequireFreshStepUp` al login si riduce a `RequireMultiFactor`.
+  `RequireFreshStepUp` al login si riduce a `RequireMultiFactor`. Una chiave del
+  dispositivo (0.35.0) è un fattore che la regola può richiedere sul client nativo che la
+  possiede, quindi lì il login la richiede; su un altro client o sul browser il soggetto
+  non ha un fattore da dare e segue il percorso SetupRequired. Il callback OIDC differito
+  non ha un client nativo, quindi per un soggetto il cui unico fattore è una chiave del
+  dispositivo un `Deny` lì termina il callback come login rifiutato invece che dopo il
+  fattore.
 - **Si applica il risultato più severo.** La valutazione viene eseguita al
   passaggio primario e di nuovo al completamento del fattore, e la continuazione
   mantiene la decisione più severa finora. Una continuazione salvata prima

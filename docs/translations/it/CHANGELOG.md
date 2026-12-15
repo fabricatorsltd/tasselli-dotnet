@@ -251,6 +251,113 @@
   1 secondo a 5 minuti), e aumenta `Lease` quando le fonti sono lente. Un host che invia file da 150 MB aumenta anche `SubmitTimeout` e `Lease`.
   (RFC 0004)
 
+- Fattore chiave del dispositivo per le app native: `StrongAuthenticationMethods.DeviceKey` (16)
+  è una chiave P-256 che un'app iOS o Android crea nel Secure Enclave o nell'Android Keystore,
+  registra da una sessione nativa fresca e usa poi per firmare un messaggio fisso di nove righe
+  (`tasselli-device-key/1`, ES256, ASN.1 DER). Una firma verificata emette la stessa prova
+  monouso di un codice TOTP, a livello MultiFactor, quindi `X-Tasselli-Step-Up`,
+  `RequireTasselliAssurance` e i ticket di conferma di azione funzionano senza modifiche. Non è mai
+  PhishingResistant e non è mai un accesso a sé stante. `AddTasselliDeviceKeys` registra
+  `DeviceKeyOptions` (`Clients`, `MaximumPerSubject` 5, `AllowLoginSecondFactor`, `Attestation`,
+  `MaximumAttestationBytes`, `EnrollmentLimit`) e `MapTasselliIdentity` mappa
+  `POST /factors/device-keys/enrollment`, `.../enrollment/complete`, `/step-up/device-key` e
+  `/step-up/device-key/complete` per una sessione nativa di un client elencato. Le chiavi stanno nel
+  payload protetto dell'account; l'host genera una migrazione per la colonna annullabile
+  `DeviceKeyCount` di `authentication_accounts`, e una riga scritta prima risulta con zero chiavi.
+  Un host che non la registra non vede altre modifiche. La guida all'app nativa descrive il
+  messaggio, gli esempi Swift e Kotlin e gli errori. (RFC 0006)
+- Una chiave conta per la gestione dei fattori su ogni client, e per la verifica rafforzata, la
+  sfida di azione, il login e la conformità MFA solo sul client nativo che la possiede, e per la
+  conformità solo quando gli `AllowedFactors` del soggetto includono `DeviceKey`.
+  `Mfa.AllowedFactors` accetta `DeviceKey`; il valore predefinito resta `Totp | Passkey`. Una prima
+  chiave con MFA richiesta emette codici di recupero nello stesso completamento e risponde 409
+  `Authentication.RecoveryUnavailable` quando le sessioni di recupero o la sostituzione dei fattori
+  sono spente, e un host che imposta `Mfa.Required` o `RequiredRoles` con `DeviceKey` ammesso
+  richiede `AllowRecoverySessions` e `AllowRecoveryFactorReplacement`, altrimenti l'avvio fallisce.
+  `replaces` rimuove una chiave dello stesso client nel commit che aggiunge la sua sostituta. Una
+  registrazione di bootstrap (un soggetto senza fattori) richiede `DeviceKey` in `AllowedFactors` e
+  il valutatore delle policy di identità; senza uno dei due risponde 403
+  `Authentication.MethodUnavailable`. (RFC 0006)
+- Conferma di azione: una challenge elenca `deviceKey` in `methods` per una sessione del client che
+  possiede una chiave. `POST /step-up/device-key` prende `actionChallengeId` e la prova che emette
+  porta `AuthenticationCompletion.ActionChallengeId`: `POST /action-confirmations/verify` accetta
+  una prova con chiave del dispositivo solo per quella challenge e rifiuta una prova non legata con
+  400 `Authentication.InvalidProof` senza consumarla, e ogni altro riscatto rifiuta allo stesso modo
+  una prova legata (`/elevate` con lo store EF compreso). Il ticket e il suo dettaglio di audit
+  registrano il metodo `deviceKey`. `RedeemStepUpAsync` acquisisce un `actionChallengeId`
+  facoltativo. (RFC 0006)
+- Login su questo dispositivo: il corpo del login nativo con password prende un id di chiave
+  `deviceKey` facoltativo. Con `AllowLoginSecondFactor`, un soggetto che possiede quella chiave sul
+  client del login ottiene `secondFactorRequired` con `deviceKey` per primo; una chiave sconosciuta o
+  assente viene ignorata. Le route sono `POST /login/native/second-factor/device-key` e
+  `.../complete`. Quando l'MFA è richiesta e la chiave è l'unico fattore ammesso del soggetto
+  (regola globale, di ruolo, di tenant o `RequireMultiFactor` della RFC 0002), il client proprietario
+  deve firmare o usare un codice di recupero, qualunque cosa dica l'opzione; ogni altro client
+  ottiene una sessione SetupRequired o 403 `Authentication.MfaSetupRequired` con
+  `factorElsewhere: true`, anche nel corpo piatto della route `/login` di sessione, in `/state` come
+  `mfa.factorElsewhere` e dal filtro di azione quando l'MFA non è richiesta. Una chiave del
+  dispositivo non offre né emette mai un fattore ricordato, e una concessione ricordata di un altro
+  tipo non sostituisce mai una chiave richiesta. Nuovo errore del Kernel `MfaSetupRequiredError`.
+  (RFC 0006)
+- Wire: `factors.deviceKeys` di `/state` conta le chiavi del soggetto su ogni client e
+  `stepUp.methods` elenca `deviceKey` per una sessione di un client proprietario. `GET /factors`
+  elenca una chiave come `method: "deviceKey"` con `clientId` e `attestation`, e `PATCH` e
+  `DELETE /factors/{id}` accettano l'id di una chiave. Nuovi codici:
+  `Authentication.AttestationRejected` (400), `Authentication.AttestationUnavailable` (503),
+  `Authentication.RecoveryUnavailable` (409) e `Authentication.ActionChallengeExpired` (409) sulle
+  route di identità. Il corpo del completamento della registrazione è limitato a 4 KB più la
+  lunghezza base64url di `MaximumAttestationBytes`. Nessun valore delle chiavi del dispositivo
+  raggiunge una sessione browser. (RFC 0006)
+- Attestazione: `DeviceKeyAttestationMode` (`None`, `Optional`, `Required`) e la porta dell'host
+  `IDeviceKeyAttestationVerifier` ricevono la chiave, il messaggio di registrazione e l'evidenza
+  che un client invia; Tasselli non ne interpreta nulla. Un verdetto negativo rifiuta la
+  registrazione, e un verificatore che lancia un'eccezione o supera i 10 secondi risponde 503 e non
+  registra nulla. (RFC 0006)
+- Audit, segnali e contatori: verifica rafforzata, azione e login con una chiave scrivono
+  `Authentication.DeviceKeyVerified` invece di `Authentication.Verified`; la registrazione scrive
+  `Authentication.DeviceKeyEnrolled` o `Authentication.RecoveryDeviceKeyEnrolled`, e un'attestazione
+  rifiutata `Authentication.DeviceKeyAttestationRejected`. I segnali
+  `tasselli.device-key.signature` (Medium), `tasselli.device-key.foreign` (High) e
+  `tasselli.device-key.attestation` (Medium) sono emessi al massimo una volta per soggetto, regola e
+  ora per processo, e i contatori `tasselli.device_key.enrollments` (`outcome`) e
+  `tasselli.device_key.verifications` (`purpose`, `outcome`) si uniscono al meter
+  `Tasselli.Authentication`. I contatori non portano id di chiave, soggetto o client; i segnali
+  portano la chiave del soggetto e nessun id di chiave, client o indirizzo.
+  `IStrongAuthenticationStore` acquisisce il metodo predefinito `HoldsDeviceKeyAsync`, che legge
+  solo il segnale di chiave estranea: uno store personalizzato mantiene il valore predefinito
+  `false` e non emette mai il segnale di chiave estranea per la chiave di un altro account, e una
+  ricerca che solleva un'eccezione non emette alcun segnale e lascia invariato il rifiuto. (RFC 0006)
+- Breaking: `FactorResetScope.All` passa da 7 a 15 perché `FactorResetScope.DeviceKeys` vale 8, quindi
+  un reset attendibile dei fattori con `All` ora rimuove anche le chiavi del dispositivo.
+  Migrazione: passa `Totp | Passkeys | Recovery` dove un reset deve mantenere le chiavi. (RFC 0006)
+- Breaking: il record posizionale `AuthenticationFactorsStateV2` acquisisce `DeviceKeys`, quindi il suo
+  costruttore cambia. Migrazione: passa il conteggio dove il record viene costruito. (RFC 0006)
+- Breaking: `ISessionPrincipalSource` acquisisce un overload di `ResolveAsync` che prende l'id del
+  client nativo, un metodo predefinito che chiama il vecchio. Migrazione: una sorgente
+  personalizzata che giudica l'MFA lo sovrascrive; una che non lo fa ignora le chiavi del
+  dispositivo, il che si chiude in modo sicuro. (RFC 0006)
+- Breaking: il nome del metodo di una verifica di azione ora può essere `deviceKey`. Migrazione: un
+  `IActionConfirmationStore` personalizzato che convalida `ActionVerification.Method` con
+  `[a-z0-9.-]` accetta `[A-Za-z0-9.-]`. (RFC 0006)
+- Migrazione: `StrongAuthenticationMethods` ha un valore nuovo, quindi il codice che fa uno switch
+  su di esso ha bisogno di un case; `AuthenticationFactorState`, `AuthenticationFactor`,
+  `AuthenticationFactorSummary` e `AuthenticationActor` acquisiscono membri (`DeviceKeyCount`,
+  `ClientId`), e un `IStrongAuthenticationStore` dell'host che non implementa i riepiloghi continua a
+  funzionare tramite il ripiego sul payload; un `IStrongAuthenticationAuthority` personalizzato che
+  costruisce policy proprie aggiunge `DeviceKey` ai suoi metodi di verifica rafforzata e imposta
+  `AuthenticationActor.ClientId`, altrimenti le chiavi del dispositivo rispondono
+  `Authentication.MethodUnavailable` su quell'host. (RFC 0006)
+- Note sui casi limite: un soggetto bloccato il cui unico fattore è una chiave del client del login
+  viene informato del blocco dopo che la chiave ha firmato; il callback OIDC differito non ha un
+  client nativo, quindi un `Deny` per un soggetto il cui unico fattore è una chiave lo termina come
+  login rifiutato; sotto una regola `RequireMultiFactor` della RFC 0002 una sessione con codice di
+  recupero viene revocata al refresh successivo, come per i soggetti con TOTP, quindi la chiave
+  sostitutiva si registra da essa. (RFC 0006)
+- Documentazione: una sezione sulla chiave del dispositivo nella guida all'app nativa con esempi
+  Swift e Kotlin, le route nella guida all'identità, i contratti e i codici di audit nella guida
+  all'autenticazione forte, e i segnali e i contatori nelle guide al rilevamento delle intrusioni e
+  all'osservabilità. (RFC 0006)
+
 ## 0.34.0 (2026-12-14)
 
 - Rinominare un fattore: `PATCH /factors/{factorId}` con `{name}` e

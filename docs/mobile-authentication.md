@@ -95,6 +95,11 @@ Successful responses and authentication errors use Cache-Control: no-store.
 | GET /browser/sessions or /native/sessions | Requires active access and an unrestricted session; lists the subject's live sessions in this application (see below) |
 | GET /me | Requires the TasselliSession scheme; returns bounded session metadata |
 
+The error body of these routes is the flat `{code, traceId}`. Since 0.35.0 a login refused
+with `Authentication.MfaSetupRequired` for a subject whose only factor is a device key of
+another native client adds `factorElsewhere: true` to it, written only for that case (see
+[the native app guide](doc:native-app#let-another-client-say-where-the-key-is)).
+
 Browser responses set access/refresh cookies without returning credentials in
 JSON. Send credentials with browser requests and X-Session-CSRF with the returned
 csrfToken on writes. A successful login rotates the binding and CSRF proof: use

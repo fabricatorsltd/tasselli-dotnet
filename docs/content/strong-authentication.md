@@ -14,7 +14,10 @@ Compatible roaming FIDO2 security keys use the same protocol. TOTP supports
 standards-based Authenticator applications. A TOTP code is accepted in its own
 30 second step and, for a code that changed while it was typed, during the first
 10 seconds of the next one. A code of a step that has not started yet is
-refused, so an authenticator app whose clock runs ahead must sync it. Recovery
+refused, so an authenticator app whose clock runs ahead must sync it. Since 0.35.0 a native app can also hold a
+[device key](doc:strong-authentication#device-keys-0350), a P-256 key in the
+Secure Enclave or the Android Keystore whose signature counts as MultiFactor.
+Recovery
 codes are one-use emergency credentials; they do not automatically establish
 MFA or phishing resistance.
 Proprietary push approvals and YubiOTP remain separate integrations.
@@ -309,6 +312,135 @@ sabotage, removing a factor from the Recovery session without adding one.
 Turn the option on only when a recovery code is guarded like a full second
 factor. Since 0.29.0 a host authority that answers Recovery for
 factor management gets the same new-factor rule and audit codes.
+
+## Device keys (0.35.0)
+
+A device key is the factor `deviceKey`, value 16 of `StrongAuthenticationMethods`: a
+P-256 key pair that a native app creates in hardware, registers from a fresh native session
+and later uses to sign a fixed message. A verified signature mints the same one-use proof as
+a TOTP code, at MultiFactor. It is never PhishingResistant and never a sign-in on its own. The
+app side, with Swift and Kotlin samples, the signed message and the sequences, is in
+[the native app guide](doc:native-app#use-a-device-key-as-a-factor); this section is for the
+host.
+
+Register it next to the other methods, with the options of
+[the native app guide](doc:native-app#configure-the-host):
+
+```csharp
+builder.Services.AddStrongAuthentication(options =>
+    options.Methods |= StrongAuthenticationMethods.DeviceKey);
+builder.Services.AddTasselliIdentity(options =>
+{
+    options.StepUpMethods |= StrongAuthenticationMethods.DeviceKey;
+    options.Mfa.AllowedFactors |= StrongAuthenticationMethods.DeviceKey;
+    options.AllowRecoveryFactorReplacement = true; // with Mfa.Required or RequiredRoles
+});
+builder.Services.AddTasselliDeviceKeys(options => options.Clients = ["ios", "android"]);
+```
+
+Start fails when `DeviceKey` is in `Methods` without `AddTasselliDeviceKeys` or the
+reverse, when a listed client is not in `SessionHttpOptions.NativeClients`, when an
+attestation mode other than `None` has no `IDeviceKeyAttestationVerifier`, when no
+`IAuthenticationAttemptLimiter` is registered, and when `Mfa.AllowedFactors` counts
+`DeviceKey` under required MFA while recovery sessions or factor replacement are off.
+
+### What changes in the contracts
+
+- `AuthenticationAccount.DeviceKeys` is an init member holding `DeviceKeyCredential`
+  records (`Id`, `Name`, `PublicKey`, `Algorithm`, `ClientId`, `CreatedAt`, `LastUsedAt`,
+  `Attestation`). A payload written before 0.35.0 reads as no keys. Keys live in the
+  protected payload with the other factors, and a nullable `DeviceKeyCount` summary column
+  and `Hash("device-key:" + id)` rows in `authentication_credentials` keep a public key unique
+  across accounts. `ReadFactorSummariesAsync` reports `DeviceKeyCount`; no directory view
+  counts a key for compliance, because it has no client.
+- `AuthenticationActor.ClientId` is the native client id of the session, copied from the
+  session client by the host's authority (Tasselli's authority does it) and null for a
+  browser session. A custom `IStrongAuthenticationAuthority` that builds its own policies must
+  include `DeviceKey` in the methods it returns for step-up, or device keys answer
+  `Authentication.MethodUnavailable` on that host, and must set `ClientId` on its actors.
+- `AuthenticationFactor` gains `ClientId` and `Attestation` (the verdict), set only for device
+  keys. `FactorResetScope.DeviceKeys` is 8 and `All` is now 15, so a trusted factor reset
+  removes keys.
+- `StrongAuthenticationService` gains `BeginDeviceKeyEnrollmentAsync`,
+  `CompleteDeviceKeyEnrollmentAsync`, `BeginDeviceKeyStepUpAsync` and
+  `CompleteDeviceKeyStepUpAsync`; the login flow adds its own begin and completion.
+  `IStrongAuthenticationStore` gains the default method `HoldsDeviceKeyAsync`, which only the
+  foreign key signal reads.
+- `ISessionPrincipalSource` gains a `ResolveAsync` overload that takes the client id. Its
+  default ignores the client, which a source that judges MFA must override: a source that does
+  not override it ignores device keys, which fails closed.
+- `AuthenticationCompletion` gains `ActionChallengeId`, written only when set, and
+  `RedeemStepUpAsync` gains an optional `actionChallengeId` (see
+  [prove an action with a device key](doc:action-confirmation#prove-an-action-with-a-device-key)).
+
+### Where a key counts for a session
+
+Management (enroll, rename, remove, recovery codes, the bootstrap check) counts keys on every
+client. Step-up, the action challenge, login and MFA compliance count a key only on its owning
+client, and compliance only when the subject's `AllowedFactors` for that tenant include
+`DeviceKey`. A tenant rule through `RequireTasselliTenantMfaAsync` and a policy provider that
+varies `AllowedFactors` per tenant follow the same rule. The hint `factorElsewhere` marks the
+refusals where the only factor is a key of another client (see
+[the native app guide](doc:native-app#let-another-client-say-where-the-key-is)); the action
+filter's `MfaSetupRequired` answer carries it also when MFA is not required.
+
+- A bootstrap enrollment, from a Primary session of a subject with no factor, needs the
+  identity policy evaluator that `AddTasselliIdentity` registers, to read `AllowedFactors`. A
+  service built without it answers 403 `Authentication.MethodUnavailable`.
+- A blocked subject whose only factor is a key of the login's client is told that it is
+  blocked only after the key signs, like any subject with a factor. On another client or the
+  browser the key does not count, so it is told at once.
+- The deferred OIDC callback of conditional access has no native client. It treats a subject
+  whose only factor is a device key as having no factor, so a policy `Deny` ends the callback as
+  a rejected login there instead of after the factor.
+- `/elevate` with an action-bound device key proof answers 400
+  `Authentication.InvalidProof` with the EF store, and spends nothing: the proof is for the
+  verification of its action.
+- Under an RFC 0002 `RequireMultiFactor` rule, a recovery-code session (Recovery assurance) is
+  revoked at the next refresh, as for TOTP subjects. A person who lost the key signs in with a
+  recovery code, enrolls the replacement key from that session and signs in again with it.
+- `/revoke-all` touches no factor, so it keeps the keys.
+
+### Audit rows
+
+Each row is code-only: no key id, client or signature.
+
+| Code | Written when |
+| --- | --- |
+| `Authentication.DeviceKeyEnrolled` | An enrollment completes |
+| `Authentication.RecoveryDeviceKeyEnrolled` | An enrollment completes in a Recovery replacement |
+| `Authentication.DeviceKeyVerified` | A signature is verified for a step-up, an action confirmation or a login (instead of `Authentication.Verified`, which a TOTP or passkey proof writes) |
+| `Authentication.DeviceKeyAttestationRejected` | Attestation evidence is missing under `Required` or rejected |
+| `Authentication.FactorRemoved`, `Authentication.FactorRenamed` | A key is removed or renamed, as for any factor |
+| `Authentication.VerificationRejected` | A signature fails, or an attestation refusal spends an attempt |
+| `Authentication.RecoveryRegenerated` | The first key under required MFA issues recovery codes, after the enrollment row |
+
+`Authentication.DeviceKeyVerified` is what lets a reviewer tell a device key use from a TOTP one
+after a stolen unlocked phone, with `lastUsedAt` in the factor list. A key the person
+enrolls or removes also emits the `FactorEnrolled` and `FactorRemoved` security events,
+with the method `DeviceKey`. The signals `tasselli.device-key.*` and the counters
+`tasselli.device_key.*` are in
+[intrusion detection](doc:intrusion-detection#device-key-signals) and
+[observability](doc:observability#device-key-counters).
+
+### Upgrade to 0.35.0
+
+These break source or behavior, and the CHANGELOG lists them:
+
+- `FactorResetScope.All` changes from 7 to 15.
+- `AuthenticationFactorsStateV2` gains the positional member `DeviceKeys`, so its constructor
+  changes. `AuthenticationFactorState` and `AuthenticationFactor` gain members, and a host
+  `IStrongAuthenticationStore` that does not implement summaries keeps working through the
+  payload fallback.
+- Code that switches over `StrongAuthenticationMethods` sees a new value.
+- A custom `IActionConfirmationStore` that validates `ActionVerification.Method` with
+  `[a-z0-9.-]` must accept uppercase letters: the method name is `deviceKey`.
+- A custom `ISessionPrincipalSource` that does not override the client-aware `ResolveAsync`
+  ignores device keys.
+- A custom `IStrongAuthenticationAuthority` that builds its own policies must include
+  `DeviceKey` in its step-up methods to use the feature.
+- Add the `DeviceKeyCount` column with a host migration. Hosts that never register
+  `AddTasselliDeviceKeys` see no other change.
 
 ## Realtime connections in 0.21.3
 

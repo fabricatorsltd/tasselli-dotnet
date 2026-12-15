@@ -513,6 +513,29 @@ Non sono strumentati: i servizi di link via email, reimpostazione della
 password e conferma dell'email, i digest, l'invio della posta, i passaggi di
 conservazione e gli endpoint di annullamento dell'iscrizione.
 
+### Contatori delle chiavi del dispositivo
+
+Dalla 0.35.0 il meter `Tasselli.Authentication` pubblica due contatori per il
+[fattore chiave del dispositivo](doc:native-app#use-a-device-key-as-a-factor). Lo span
+`step_up` qui sopra porta la fase `device-key` per il suo completamento.
+
+| Strumento | Tag e valori |
+| --- | --- |
+| `tasselli.device_key.enrollments` | `outcome`: `enrolled`, `invalid`, `attestation_rejected`, `unavailable` |
+| `tasselli.device_key.verifications` | `purpose`: `step-up`, `action`, `login`; `outcome`: `verified`, `invalid`, `unavailable` |
+
+Un completamento di registrazione conta una volta: `attestation_rejected` per
+un'attestazione mancante o rifiutata, `unavailable` quando il verificatore di
+attestazione è fallito o scaduto, `invalid` per ogni altro rifiuto (una chiave, una firma
+o una challenge errate, un limite) ed `enrolled` in caso di successo. Un controllo di
+firma conta una volta per completamento: `purpose` è `action` per una prova legata a una
+challenge di azione quando la challenge è stata letta, e `step-up` altrimenti, quindi una
+verifica rafforzata rifiutata prima di leggere la challenge conta come `step-up`;
+`unavailable` è un metodo che la sessione non
+può usare e `invalid` è ogni altro rifiuto, compresa una firma che fallisce. Un avvio non
+viene contato. Nessun id di chiave, soggetto o client è mai un tag o compare in una riga di
+log.
+
 ### Tenere i dati personali fuori dai tag
 
 I valori dei tag appartengono a insiemi chiusi: esiti, tipi, conteggi, id di

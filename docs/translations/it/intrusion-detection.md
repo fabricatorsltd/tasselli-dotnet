@@ -742,6 +742,9 @@ stessi limiti.
 | Handler d'azione terminato senza consumare il ticket | La risposta propria dell'handler | `tasselli.action.unconsumed` | High |
 | `X-Tasselli-Action-Expected` su un endpoint senza azione | 400 `Authentication.ActionConfirmationNotConfigured` | `tasselli.action.not-configured` (dettaglio: il pattern della route) | Medium |
 | Finestra delle challenge raggiunta per un soggetto e un'azione | 429 `Authentication.ActionConfirmationLimit` | `tasselli.action.challenge.limit` | Low |
+| Firma ben formata che fallisce per una chiave del dispositivo registrata, in verifica rafforzata o al login (0.35.0) | 400 `Authentication.InvalidProof` | `tasselli.device-key.signature` | Medium |
+| Id di una chiave del dispositivo di un altro soggetto o client in verifica rafforzata o al login (0.35.0) | 403 `Authentication.MethodUnavailable` | `tasselli.device-key.foreign` | High |
+| Evidenza di attestazione della chiave del dispositivo mancante con `Required`, o rifiutata (0.35.0) | 400 `Authentication.AttestationRejected` | `tasselli.device-key.attestation` | Medium |
 
 Note:
 
@@ -771,12 +774,38 @@ Note:
   rifiuti della policy, zone allargate, indirizzi sconosciuti o dominanti, colpi di blocchi
   di origine e di paesi, un gate mancante o in ritardo e zone di tenant pendenti. Non portano
   né un decoy né una partizione di origine.
+- I segnali `tasselli.device-key.*` (0.35.0) sono descritti in
+  [segnali delle chiavi del dispositivo](doc:intrusion-detection#device-key-signals).
 - Il punto di aggancio dei tentativi, `IAuthenticationAttemptObserver`, è
   pubblico. Nella 0.28 viene chiamato solo per le corrispondenze con i decoy.
   Un'implementazione gira sul percorso della richiesta, non deve fare I/O e deve
   essere un singleton. Un avviso durevole passa da `ISecuritySignalWriter` e da
   un sink, mai da un observer, perché un observer è best effort e può
   perdere una chiamata.
+
+### Segnali delle chiavi del dispositivo
+
+Dalla 0.35.0 il [fattore chiave del dispositivo](doc:native-app#use-a-device-key-as-a-factor)
+emette tre segnali tramite `ISecuritySignalWriter`, quando ne è registrato uno. Ognuno
+viene emesso al massimo una volta per soggetto e regola in un'ora di orologio, per
+processo, ed è best effort: un writer guasto non cambia mai la risposta. Il segnale porta
+la chiave del soggetto e un testo di dettaglio fisso, e mai un id di chiave, un id di
+client o un indirizzo.
+
+| Regola | Gravità | Emessa quando |
+| --- | --- | --- |
+| `tasselli.device-key.signature` | Medium | Una firma che è un ASN.1 DER valido, ma non si verifica, viene inviata per una chiave registrata in verifica rafforzata o al login |
+| `tasselli.device-key.foreign` | High | L'avvio di una verifica rafforzata o di un login nomina un id di chiave che esiste ma non è di questa sessione: su un altro client del soggetto o su un altro account |
+| `tasselli.device-key.attestation` | Medium | L'evidenza di attestazione di una registrazione manca con `Required` o è rifiutata dal verificatore |
+
+Una chiave genuina della piattaforma non produce mai una firma ben formata che
+fallisce, quindi la prima regola indica un client modificato o un key store non
+corrispondente. La seconda richiede un client che conosce un id di chiave che non
+possiede. Un id di chiave che nessuno possiede non è estraneo: risponde 403
+`Authentication.MethodUnavailable` senza nessun segnale. Un verificatore che fallisce o
+scade è un'interruzione, non un rifiuto, e non emette alcun segnale. I codici di audit e
+i contatori corrispondenti sono nella
+[guida all'app nativa](doc:native-app#read-what-the-server-records).
 
 ## Aggiungere gli honeypot
 
@@ -1353,7 +1382,10 @@ rifiutato comunque) e `tasselli.authentication.undecodable_totp_secrets`
 dell'azione e, rispettivamente, del motivo, dell'esito e dello stato (vedi
 [conferma un'azione sensibile](doc:action-confirmation#signals-and-metrics)). L'accesso
 condizionale aggiunge i contatori `tasselli.access.*` (vedi
-[segnali e metriche](doc:conditional-access#signals-and-metrics)).
+[segnali e metriche](doc:conditional-access#signals-and-metrics)). Le chiavi del
+dispositivo aggiungono `tasselli.device_key.enrollments` e
+`tasselli.device_key.verifications` (vedi
+[contatori delle chiavi del dispositivo](doc:observability#device-key-counters)).
 
 Le metriche non portano mai un'origine, un login, un soggetto o una regola
 decoy: il tag della regola è `deception` per ogni regola `decoy.*`, quindi un

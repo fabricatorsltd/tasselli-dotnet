@@ -91,5 +91,5 @@ Proposed until a change accepts it.
 | [0003](0003-document-presence.md) | Document presence | Accepted | 0.35.0 |
 | [0004](0004-mail-attachments-tenant-outbox.md) | Mail attachments and a tenant outbox dispatcher | Accepted | 0.35.0 |
 | [0005](0005-observability-options.md) | Observability options | Accepted | 0.35.0 |
-| [0006](0006-device-key-factor.md) | Device key factor for native apps | Accepted | 0.36.0 |
+| [0006](0006-device-key-factor.md) | Device key factor for native apps | Accepted | 0.35.0 |
 | [0007](0007-search-and-usage-memory.md) | Search and usage memory | Proposed | Not scheduled |

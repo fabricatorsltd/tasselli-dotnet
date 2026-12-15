@@ -27,13 +27,18 @@ count the unlock as a factor.
   authentication time. Every refresh keeps the method, the assurance and the
   original sign-in time of the login that created the session.
 - A step-up or an [action confirmation](doc:action-confirmation) needs a recent
-  sign-in or a proof from the step-up routes: a passkey, a TOTP code, or a
-  password reauthentication when the requirement is Primary. The unlock is
-  neither.
+  sign-in or a proof from the step-up routes: a passkey, a TOTP code, a device key
+  signature, or a password reauthentication when the requirement is Primary. The
+  unlock is none of these.
 - A passkey is a different thing. It is a WebAuthn factor that the device also
   unlocks with biometrics, and Tasselli verifies its signature. Use it for
   sign-in on a new device and for step-up. The unlock in this guide does not
   need one.
+
+- A [device key](doc:native-app#use-a-device-key-as-a-factor) is a third thing
+  (0.35.0). The app signs a message from Tasselli with a key that the biometric
+  check guards, and Tasselli verifies the signature. Use it when the same gesture
+  should confirm a sensitive step, with no system sheet at enrollment.
 
 When your product says "Sign in with Face ID", it means "open the stored
 session". Word the screen that way if the account also has a passkey, so people
@@ -54,7 +59,9 @@ On the device you need:
   [keep cookies out of native requests](doc:native-app#keep-cookies-out-of-native-requests));
 - secure storage that can require a biometric on read;
 - for passkeys, the platform passkey API (AuthenticationServices on iOS,
-  Credential Manager on Android).
+  Credential Manager on Android);
+- for device keys, the Secure Enclave on iOS or the Android Keystore with a strong
+  biometric.
 
 ## Configure the host
 
@@ -269,6 +276,10 @@ modelBuilder.ApplyConfiguration(new AuthenticationAuditAccessSourceConfiguration
 modelBuilder.ApplyConfiguration(new RememberedFactorConfiguration());
 ```
 
+Since 0.35.0 `AuthenticationAccountConfiguration` also maps a nullable
+`DeviceKeyCount` column on `authentication_accounts`. Generate a migration for it
+even if the app uses no device key: a row written before reads as zero keys.
+
 The six configurations named in
 [browser and Capacitor sessions](doc:mobile-authentication#required-host-composition)
 are the minimum for sessions and strong authentication. The password store, the
@@ -421,6 +432,7 @@ default and allows 5 attempts.
 | --- | --- | --- |
 | TOTP | `POST /auth/identity/login/native/second-factor/totp` | `{continuation, code, requestId, rememberFactor?}` |
 | Passkey | `POST .../second-factor/passkey`, run the platform ceremony with `publicKey`, then `POST .../second-factor/passkey/complete` | `{continuation}`, then `{continuation, challengeId, credential, requestId, rememberFactor?}` |
+| Device key (0.35.0) | `POST .../second-factor/device-key`, sign the `message`, then `POST .../second-factor/device-key/complete` | `{continuation, keyId}`, then `{continuation, challengeId, signature, requestId}`; see [sign in on this device](doc:native-app#sign-in-on-this-device) |
 | Recovery code | `POST .../second-factor/recovery` | `{continuation, code, requestId}`: signs in a degraded Recovery session, only when the host allows recovery sessions |
 
 Use a new `requestId` for the second-factor call, as for any new operation. To
@@ -869,7 +881,7 @@ current session.
 {
   "version": 2,
   "session": { "id": "...", "assurance": "primary", "authenticatedAt": "...", "absoluteExpiresAt": "..." },
-  "factors": { "password": true, "totp": false, "passkeys": 1, "recoveryCodes": false },
+  "factors": { "password": true, "totp": false, "passkeys": 1, "recoveryCodes": false, "deviceKeys": 0 },
   "stepUp": { "assurance": "multiFactor", "methods": ["passkey"] },
   "features": { "actionConfirmation": true }
 }
@@ -879,6 +891,13 @@ The values here are invented and the real answer has more members: see
 [read the authentication state](doc:identity-http#read-the-authentication-state).
 Read `features.actionConfirmation` before you send a write that the person has
 not confirmed yet: a host without action confirmation omits it.
+
+`factors.deviceKeys` counts the account's device keys on every client.
+`stepUp.methods` lists `deviceKey` after `passkey` only for a session of a client
+that owns a key, and `mfa.allowedFactors` may list `deviceKey`. For a SetupRequired
+session, `mfa.factorElsewhere` is written only when true: the subject's factor is a
+device key of another client (see
+[let another client say where the key is](doc:native-app#let-another-client-say-where-the-key-is)).
 
 ## Keep cookies out of native requests
 
@@ -952,6 +971,7 @@ challenge.
 | --- | --- | --- |
 | Passkey | `POST /auth/identity/step-up/passkey` with `{}`, run the ceremony, `POST .../step-up/passkey/complete` with `{challengeId, credential}` | PhishingResistant; Primary without user verification |
 | TOTP | `POST /auth/identity/step-up/totp` with `{}`, then `POST .../step-up/totp/complete` with `{challengeId, code}` | MultiFactor |
+| Device key (0.35.0) | `POST /auth/identity/step-up/device-key` with `{keyId}`, sign the `message`, `POST .../step-up/device-key/complete` with `{challengeId, signature}` | MultiFactor |
 | Password | `POST /auth/identity/reauthentication/password` with `{password}` | Primary |
 
 Each completion route answers `{ "proof": "...", "assurance": "...", "expiresAt": "..." }`.
@@ -962,7 +982,7 @@ request that needs it. A proof is single use and expires after
 
 A password proof resolves a **Primary** requirement only. When the endpoint
 needs MultiFactor, the repeat with a password proof answers 401 again, and the
-app must use a passkey or TOTP.
+app must use a passkey, TOTP or device key.
 
 A TOTP code is accepted in its own 30-second step, and the code of the previous
 step during the first 10 seconds of the next one; a code of the next step never
@@ -1028,6 +1048,833 @@ lost and the action ran: read the state, do not send it again. A 409
 `Authentication.ActionChallengeExpired` on step 4 means start again from step 1.
 See [confirm a sensitive action](doc:action-confirmation) for every code.
 
+## Use a device key as a factor
+
+Since 0.35.0 (RFC 0006). A **device key** is a P-256 key pair that the app
+creates in the iOS Secure Enclave or the Android Keystore, that the platform
+releases only after a biometric check, and that the app registers with the
+account as a factor with the method name `deviceKey`. Tasselli verifies a
+signature from that key, so the factor is a real one: a verified signature
+mints the same one-use proof as a TOTP code, at MultiFactor, and
+`X-Tasselli-Step-Up`, `RequireTasselliAssurance` and action confirmation tickets
+work unchanged.
+
+Use it when the app already keeps its session behind Face ID, Touch ID or the
+Android prompt and the same gesture should confirm a sensitive step ("confirm
+the export with Face ID"). Compared with a passkey, it shows no system sheet at
+enrollment, and it proves this device, not the account holder wherever the
+passkey synced.
+
+- It is MultiFactor, never PhishingResistant.
+- It counts only on the native client it was enrolled from (the owning client).
+- It is never a sign-in on its own. At login it can only be a second factor, after
+  the password.
+- Tasselli needs no SDK on the device. The calls are JSON over HTTPS with the
+  binding header, and the platform work is one key generation and one signature.
+
+### Configure the host
+
+```csharp
+builder.Services.AddStrongAuthentication(options =>
+{
+    // ...
+    options.Methods |= StrongAuthenticationMethods.DeviceKey;
+});
+builder.Services.AddTasselliIdentity(options =>
+{
+    options.StepUpMethods |= StrongAuthenticationMethods.DeviceKey;
+    options.Mfa.AllowedFactors |= StrongAuthenticationMethods.DeviceKey;
+    // Needed with Mfa.Required or RequiredRoles: start fails otherwise.
+    options.AllowRecoveryFactorReplacement = true;
+});
+builder.Services.AddTasselliDeviceKeys(options =>
+{
+    options.Clients = ["ios", "android"]; // native client ids, at least one
+    options.MaximumPerSubject = 5;
+    // options.AllowLoginSecondFactor = true;                       // off by default
+    // options.Attestation = DeviceKeyAttestationMode.Optional;     // None by default
+});
+```
+
+Whenever `AddTasselliDeviceKeys` is registered, `MapTasselliIdentity` maps the four
+enrollment and step-up routes and `MapTasselliLogin` maps the two native login
+routes. The login routes answer a key only as
+[described below](doc:native-app#sign-in-on-this-device).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `Clients` | none | 1 to 20 native client ids of `SessionHttpOptions.NativeClients`, each 1 to 128 characters of `[A-Za-z0-9._-]` (the id is a line of the signed message) |
+| `MaximumPerSubject` | 5 | 1 to 20 keys per account, across clients |
+| `AllowLoginSecondFactor` | false | Lets a password login that names a key ask for it as a second factor |
+| `Attestation` | `None` | `None`, `Optional` or `Required`; see [attestation](doc:native-app#add-attestation-optional) |
+| `MaximumAttestationBytes` | 16 KB | 1 KB to 64 KB of attestation evidence |
+| `EnrollmentLimit` | 10 an hour | Enrollment begins per subject; needs an `IAuthenticationAttemptLimiter`, which the password store registers |
+
+Start fails when `DeviceKey` is in `StrongAuthenticationOptions.Methods` without
+`AddTasselliDeviceKeys` or the reverse, when a listed client is not a native
+client, when an attestation mode other than `None` has no
+`IDeviceKeyAttestationVerifier`, when no `IAuthenticationAttemptLimiter` is
+registered, or when a value is out of bounds. `DeviceKey` in `StepUpMethods`
+needs it in `Methods`.
+
+Adding `DeviceKey` to `Mfa.AllowedFactors` lets a person whose account has no
+factor yet enroll a key from a fresh password session. Without it that first
+enrollment answers 403 `Authentication.MethodUnavailable`. It also makes the key
+count for MFA compliance on its owning client. The bootstrap enrollment needs the
+identity policy evaluator that `AddTasselliIdentity` registers: a host without it
+answers 403 `Authentication.MethodUnavailable` there too.
+
+Keys live in the protected account payload with the other factors, so there is no
+new table. `authentication_accounts` gains one nullable `DeviceKeyCount` summary
+column: generate a migration for it with your own tooling. A row written before
+0.35.0 reads as zero keys, and the backfill of the factor summaries fills the
+column.
+
+### Know where a key counts
+
+| Decision | Counts |
+| --- | --- |
+| Factor management (enroll, rename, remove, recovery codes, the bootstrap check) | On every client |
+| Step-up level, `stepUp.methods`, the methods of an action challenge | On sessions of the owning client |
+| Login second factor | On the owning client, as an upgrade or as a requirement |
+| MFA compliance (global, roles, tenant) | On the owning client, and only when `AllowedFactors` includes `DeviceKey` |
+| Directory views and `ReadFactorSummariesAsync` | Never: they report `DeviceKeyCount` and have no client |
+
+Management counts everywhere so that a password thief cannot enroll a TOTP on
+the web with a fresh Primary session and then step up anywhere. Step-up counts
+only on the owning client because a web session cannot use the key: the key does
+not raise a web step-up of that person to MultiFactor.
+
+The client of a session is chosen by the caller: a password holder can open a
+session as another listed client, or as a browser, where the key does not count.
+So the key raises only two things: endpoints and actions that declare MultiFactor
+explicitly (`RequireTasselliAssurance`, an action's `Assurance`), which no client
+choice lowers, and sessions on its own client. Declare MultiFactor explicitly on
+sensitive endpoints instead of relying on the step-up level that enrolled
+factors imply.
+
+### Read the signed message
+
+Every begin route returns `message`, the unpadded base64url of the bytes to
+sign. The message is ASCII, one `name:value` per line, every line ending with LF
+(0x0A), nine lines in this order, with no spaces and no carriage return:
+
+| Line | Value |
+| --- | --- |
+| 1 | `tasselli-device-key/1`, the domain separation string and version |
+| 2 | `purpose:` then `enroll`, `step-up`, `action` or `login` |
+| 3 | `client:` the owning native client id |
+| 4 | `key:` the key id, or `-` for `enroll` |
+| 5 | `binding:` 64 lowercase hex characters, a hash of the session binding that the client never sees |
+| 6 | `challenge:` the challenge id, 43 base64url characters |
+| 7 | `expires:` the expiry, UTC, `yyyy-MM-ddTHH:mm:ssZ` |
+| 8 | `action:` the action name for `action`, else `-` |
+| 9 | `confirmation:` the 22-character action challenge id for `action`, else `-` |
+
+An `action` message, 310 bytes:
+
+```text
+tasselli-device-key/1
+purpose:action
+client:ios
+key:QgYThLcNFDazubfCXnW3g8Id28fdxm-X9QZ5AukPCbQ
+binding:fad93029fa073c363a538979d4562e90edf3560d061f217ec21572f93897700d
+challenge:Q2hhbGxlbmdlLWlkLWV4YW1wbGUtMDEyMzQ1Njc4OTA
+expires:2026-12-13T10:05:00Z
+action:project.delete
+confirmation:q3J0Q2xkYm9yZ2l4aWV6Yw
+```
+
+Before it signs, the app checks that line 1 is `tasselli-device-key/1`, line 2
+is the purpose it asked for, line 3 is its own client id, line 4 is its own key
+id (except for `enroll`) and, for `action`, line 8 is the action of the 403 it is
+answering. It then signs the bytes exactly as decoded. It should not refuse on
+`expires`, because device clocks drift: the server enforces expiry. An app that
+signs only messages that pass these checks never turns its key into a signing
+oracle for anything else.
+
+The encodings are strict, so one key has one id and one signature has one
+accepted byte form:
+
+- **Algorithm.** ECDSA on P-256 with SHA-256 over the message bytes (ES256). The
+  device hashes; do not hash first.
+- **Signature.** ASN.1 DER, `SEQUENCE { INTEGER r, INTEGER s }`, 8 to 72 bytes,
+  as unpadded base64url. iOS `SecKeyCreateSignature` with
+  `.ecdsaSignatureMessageX962SHA256` and Android `Signature` with
+  `SHA256withECDSA` both return it. A raw `r || s` pair is refused with 400
+  `Authentication.InvalidProof`. Tasselli accepts both `s` and `n - s`.
+- **Public key.** SubjectPublicKeyInfo DER, exactly 91 bytes, as unpadded
+  base64url: the fixed 26-byte header
+  `3059301306072a8648ce3d020106082a8648ce3d030107034200`, then `04`, `X` and `Y`.
+  Android's `PublicKey.encoded` returns it. iOS returns the 65-byte point
+  (`04 || X || Y`) from `SecKeyCopyExternalRepresentation`, so the app prepends the
+  header. A compressed point, other parameters or another curve answer 400
+  `Authentication.InvalidInput`.
+- **Key id.** The unpadded base64url SHA-256 of those 91 bytes, 43 characters.
+  Tasselli computes it at enrollment and returns it as `keyId`; the client never
+  sends it then. It is also the factor id in `GET /auth/identity/factors`.
+
+### Create the key and enroll it
+
+Enroll from a signed-in session of a listed client, for example on the screen
+where the person turns on biometric unlock. The sequence has four steps:
+
+1. `POST /auth/identity/factors/device-keys/enrollment` with `{ "name": "iPhone" }`
+   (1 to 80 characters, and optionally `replaces`, see
+   [replace a key](doc:native-app#replace-a-key-and-recover)). The answer is
+   `{ "challengeId", "message", "expiresAt" }`; the challenge lives 5 minutes by
+   default (`EnrollmentLifetime`).
+2. Create the key pair in hardware and check the message.
+3. Sign the message with the new key. The biometric prompt appears once.
+4. `POST /auth/identity/factors/device-keys/enrollment/complete` with
+   `{ "challengeId", "publicKey", "signature", "attestation"? }`.
+
+The completion answer is the usual enrollment answer plus `keyId`, and
+`recoveryCodes` when codes were issued. When the enrollment raises the session, it
+carries new tokens and a new binding that the app stores, exactly as for TOTP and
+passkeys (see [onboard a new user](doc:native-app#onboard-a-new-user)).
+
+**Authentication.** The begin needs a fresh authentication, within
+`StepUpMaximumAge`. Once the account holds any factor it needs a MultiFactor proof
+in `X-Tasselli-Step-Up` on the begin, as a passkey enrollment does. A subject with
+no factor at all enrolls under a fresh Primary session when `DeviceKey` is in its
+`AllowedFactors`. The routes need a session of a listed client: a browser session,
+another client or an unknown route state answers 403
+`Authentication.MethodUnavailable` before the body is read.
+
+#### iOS
+
+The key lives in the Secure Enclave and needs a biometric match for every
+signature. `.biometryCurrentSet` invalidates the key when the enrolled fingerprints
+or faces change, by design.
+
+```swift
+import Foundation
+import LocalAuthentication
+import Security
+
+enum DeviceKeyError: Error {
+    case missing
+    case unexpectedMessage
+    case system(String)
+}
+
+struct DeviceKey {
+    // The SubjectPublicKeyInfo header of an uncompressed P-256 point.
+    static let spkiHeader = Data(
+        hex: "3059301306072a8648ce3d020106082a8648ce3d030107034200"
+    )
+    static let tag = Data("com.example.app.device-key".utf8)
+
+    static func create() throws -> SecKey {
+        var error: Unmanaged<CFError>?
+        guard let access = SecAccessControlCreateWithFlags(
+            nil,
+            kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
+            [.privateKeyUsage, .biometryCurrentSet],
+            &error
+        ) else { throw DeviceKeyError.system("\(error!.takeRetainedValue())") }
+        let attributes: [String: Any] = [
+            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecAttrKeySizeInBits as String: 256,
+            kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
+            kSecPrivateKeyAttrs as String: [
+                kSecAttrIsPermanent as String: true,
+                kSecAttrApplicationTag as String: tag,
+                kSecAttrAccessControl as String: access,
+            ],
+        ]
+        guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, &error)
+        else { throw DeviceKeyError.system("\(error!.takeRetainedValue())") }
+        return key
+    }
+
+    // The biometric prompt shows reason when the key signs.
+    static func load(reason: String) throws -> SecKey {
+        let context = LAContext()
+        context.localizedReason = reason
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassKey,
+            kSecAttrApplicationTag as String: tag,
+            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecReturnRef as String: true,
+            kSecUseAuthenticationContext as String: context,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess
+        else { throw DeviceKeyError.missing }
+        return item as! SecKey
+    }
+
+    static func publicKey(of key: SecKey) throws -> String {
+        guard let publicKey = SecKeyCopyPublicKey(key)
+        else { throw DeviceKeyError.system("no public key") }
+        var error: Unmanaged<CFError>?
+        guard let point = SecKeyCopyExternalRepresentation(publicKey, &error) as Data?
+        else { throw DeviceKeyError.system("\(error!.takeRetainedValue())") }
+        return (spkiHeader + point).base64URL
+    }
+
+    // message is the "message" member of a begin answer.
+    static func sign(_ message: String, with key: SecKey) throws -> String {
+        let bytes = Data(base64URL: message)!
+        var error: Unmanaged<CFError>?
+        guard let der = SecKeyCreateSignature(
+            key,
+            .ecdsaSignatureMessageX962SHA256,
+            bytes as CFData,
+            &error
+        ) as Data? else { throw DeviceKeyError.system("\(error!.takeRetainedValue())") }
+        return der.base64URL
+    }
+
+    // Lines 1 to 4 and, for an action, line 8.
+    static func check(
+        _ message: String,
+        purpose: String,
+        client: String,
+        keyId: String?,
+        action: String? = nil
+    ) throws {
+        let lines = String(decoding: Data(base64URL: message)!, as: UTF8.self)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+        guard lines.count == 10, // nine lines and the empty rest after the last LF
+              lines[0] == "tasselli-device-key/1",
+              lines[1] == "purpose:\(purpose)",
+              lines[2] == "client:\(client)",
+              lines[3] == "key:\(keyId ?? "-")",
+              lines[7] == "action:\(action ?? "-")"
+        else { throw DeviceKeyError.unexpectedMessage }
+    }
+}
+
+extension Data {
+    var base64URL: String {
+        base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    init?(base64URL text: String) {
+        var value = text
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        while value.count % 4 != 0 { value += "=" }
+        self.init(base64Encoded: value)
+    }
+
+    init(hex: String) {
+        self.init(
+            stride(from: 0, to: hex.count, by: 2).map {
+                let start = hex.index(hex.startIndex, offsetBy: $0)
+                return UInt8(hex[start..<hex.index(start, offsetBy: 2)], radix: 16)!
+            }
+        )
+    }
+}
+```
+
+Enroll with it. `api.post` stands for your HTTP helper that sends the binding
+header and returns `value` of the envelope:
+
+```swift
+func enrollDeviceKey(name: String, client: String) async throws -> String {
+    let begin = try await api.post(
+        "/auth/identity/factors/device-keys/enrollment", ["name": name]
+    )
+    let message = begin["message"] as! String
+    try DeviceKey.check(message, purpose: "enroll", client: client, keyId: nil)
+
+    let key = try DeviceKey.create()
+    let done = try await api.post(
+        "/auth/identity/factors/device-keys/enrollment/complete",
+        [
+            "challengeId": begin["challengeId"] as! String,
+            "publicKey": try DeviceKey.publicKey(of: key),
+            "signature": try DeviceKey.sign(message, with: key), // one biometric prompt
+        ]
+    )
+    // Store the new tokens and binding when the answer carries them, and show
+    // recoveryCodes once when it has them.
+    return done["keyId"] as! String
+}
+```
+
+Store the returned `keyId` next to the refresh token: the app names it in every
+later call. If the enrollment fails after `create()`, delete the key with
+`SecItemDelete` so a retry starts clean.
+
+#### Android
+
+The key lives in the Keystore, in StrongBox when the device has it, and every use
+needs a strong biometric. `setInvalidatedByBiometricEnrollment(true)` invalidates
+the key when a fingerprint or face is added.
+
+```kotlin
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.security.keystore.StrongBoxUnavailableException
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.util.Base64
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
+
+object DeviceKey {
+    private const val ALIAS = "com.example.app.device-key"
+    private val base64Url = Base64.getUrlEncoder().withoutPadding()
+    private val base64UrlDecoder = Base64.getUrlDecoder()
+
+    fun create(): String {
+        fun generate(strongBox: Boolean): java.security.PublicKey {
+            val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .setUserAuthenticationRequired(true)
+                .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+                .setInvalidatedByBiometricEnrollment(true)
+                .setIsStrongBoxBacked(strongBox)
+                .build()
+            val generator = KeyPairGenerator.getInstance(
+                KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore"
+            )
+            generator.initialize(spec)
+            return generator.generateKeyPair().public
+        }
+        val publicKey = try {
+            generate(strongBox = true)
+        } catch (e: StrongBoxUnavailableException) {
+            generate(strongBox = false)
+        }
+        // PublicKey.encoded is the SubjectPublicKeyInfo DER of 91 bytes.
+        return base64Url.encodeToString(publicKey.encoded)
+    }
+
+    // Lines 1 to 4 and, for an action, line 8.
+    fun check(message: String, purpose: String, client: String, keyId: String?, action: String? = null) {
+        val lines = String(base64UrlDecoder.decode(message), Charsets.US_ASCII).split("\n")
+        require(
+            lines.size == 10 && // nine lines and the empty rest after the last LF
+                lines[0] == "tasselli-device-key/1" &&
+                lines[1] == "purpose:$purpose" &&
+                lines[2] == "client:$client" &&
+                lines[3] == "key:${keyId ?: "-"}" &&
+                lines[7] == "action:${action ?: "-"}"
+        ) { "Unexpected device key message" }
+    }
+
+    // One biometric prompt; the signature is DER, which is what Tasselli wants.
+    suspend fun sign(activity: FragmentActivity, message: String, title: String): String {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val key = store.getKey(ALIAS, null) as PrivateKey
+        val signature = Signature.getInstance("SHA256withECDSA").apply { initSign(key) }
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setNegativeButtonText("Cancel")
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            .build()
+        val signed = suspendCancellableCoroutine<ByteArray> { continuation ->
+            val prompt = BiometricPrompt(
+                activity,
+                ContextCompat.getMainExecutor(activity),
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        try {
+                            val bound = result.cryptoObject!!.signature!!
+                            bound.update(base64UrlDecoder.decode(message))
+                            continuation.resume(bound.sign())
+                        } catch (error: Exception) {
+                            continuation.resumeWithException(error)
+                        }
+                    }
+
+                    override fun onAuthenticationError(code: Int, text: CharSequence) {
+                        continuation.resumeWithException(IllegalStateException(text.toString()))
+                    }
+                }
+            )
+            prompt.authenticate(info, BiometricPrompt.CryptoObject(signature))
+        }
+        return base64Url.encodeToString(signed)
+    }
+}
+```
+
+Enroll with it. `api.post` is your HTTP helper that sends the binding header and
+returns the `value` of the envelope as a map:
+
+```kotlin
+suspend fun enrollDeviceKey(activity: FragmentActivity, name: String, client: String): String {
+    val begin = api.post("/auth/identity/factors/device-keys/enrollment", mapOf("name" to name))
+    val message = begin["message"] as String
+    DeviceKey.check(message, purpose = "enroll", client = client, keyId = null)
+
+    val publicKey = DeviceKey.create()
+    val done = api.post(
+        "/auth/identity/factors/device-keys/enrollment/complete",
+        mapOf(
+            "challengeId" to begin["challengeId"],
+            "publicKey" to publicKey,
+            "signature" to DeviceKey.sign(activity, message, "Turn on biometric unlock"),
+        )
+    )
+    // Store the new tokens and binding when the answer carries them, and show
+    // recoveryCodes once when it has them.
+    return done["keyId"] as String
+}
+```
+
+Store the returned `keyId`. If the enrollment fails after `create()`, delete the
+alias with `KeyStore.deleteEntry` so a retry starts clean. `AUTH_BIOMETRIC_STRONG`
+with a timeout of 0 and a `CryptoObject` is what makes every signature need its own
+prompt. `setUserAuthenticationParameters` needs API 30; before it, use
+`setUserAuthenticationValidityDurationSeconds(-1)`. After the person changes their
+biometrics, `initSign` throws `KeyPermanentlyInvalidatedException` (on iOS the load
+or the signature fails): treat it as a lost key and enroll a new one.
+
+### Sign to step up or confirm an action
+
+Two calls give a proof, with or without an action:
+
+1. `POST /auth/identity/step-up/device-key` with `{ "keyId", "actionChallengeId"? }`
+   answers `{ "challengeId", "message", "expiresAt" }`. The challenge lives
+   `VerificationLifetime`, 3 minutes by default. It needs a session of the owning
+   client and a `keyId` of that client; any other id answers 403
+   `Authentication.MethodUnavailable`.
+2. Check the message, sign it (the biometric prompt shows the action and the
+   resource from the 403 challenge), then
+   `POST /auth/identity/step-up/device-key/complete` with
+   `{ "challengeId", "signature" }`. The answer is
+   `{ "proof", "assurance": "multiFactor", "expiresAt" }`, like the other
+   step-up completions.
+
+**Step up without an action.** Leave `actionChallengeId` out. Send the proof in
+`X-Tasselli-Step-Up` on the request that needs MultiFactor.
+
+**Confirm an action.** The 403 challenge of
+[confirm an action](doc:native-app#confirm-an-action) lists `deviceKey` in
+`methods` when the session's client owns a key. Send the challenge's
+`challengeId` as `actionChallengeId`, check that line 8 of the message is the
+challenge's `action`, sign, and send the proof to
+`POST /action-confirmations/verify` in `X-Tasselli-Step-Up`:
+
+```swift
+func proveAction(challenge: [String: Any], keyId: String, client: String) async throws -> String {
+    let actionId = challenge["challengeId"] as! String
+    let action = challenge["action"] as! String
+    let begin = try await api.post(
+        "/auth/identity/step-up/device-key",
+        ["keyId": keyId, "actionChallengeId": actionId]
+    )
+    let message = begin["message"] as! String
+    try DeviceKey.check(message, purpose: "action", client: client, keyId: keyId, action: action)
+    let key = try DeviceKey.load(reason: "Confirm \(action)")
+    let done = try await api.post(
+        "/auth/identity/step-up/device-key/complete",
+        [
+            "challengeId": begin["challengeId"] as! String,
+            "signature": try DeviceKey.sign(message, with: key),
+        ]
+    )
+    return done["proof"] as! String
+}
+```
+
+```kotlin
+suspend fun proveAction(
+    activity: FragmentActivity, challenge: Map<String, Any?>, keyId: String, client: String
+): String {
+    val actionId = challenge["challengeId"] as String
+    val action = challenge["action"] as String
+    val begin = api.post(
+        "/auth/identity/step-up/device-key",
+        mapOf("keyId" to keyId, "actionChallengeId" to actionId)
+    )
+    val message = begin["message"] as String
+    DeviceKey.check(message, purpose = "action", client = client, keyId = keyId, action = action)
+    val done = api.post(
+        "/auth/identity/step-up/device-key/complete",
+        mapOf(
+            "challengeId" to begin["challengeId"],
+            "signature" to DeviceKey.sign(activity, message, "Confirm $action"),
+        )
+    )
+    return done["proof"] as String
+}
+```
+
+An action proof is bound to its challenge: `POST /action-confirmations/verify`
+accepts it only for that `challengeId`, and every other redemption (the
+assurance wrapper, `/elevate` with the EF store, an enrollment carry, tenant MFA)
+answers 400 `Authentication.InvalidProof` without spending it. The reverse holds too: the
+verification refuses a device key proof that was not signed for its challenge, so
+a signature for one action cannot be spent on another. The message names the
+action and its challenge, not the resource or the payload, which stay bound by
+the digests of the action challenge. An elevation window opened with an unbound
+device key proof still satisfies an action whose policy sets `AllowElevation`,
+like any window. A host that wants a fresh gesture for every action leaves
+`AllowElevation` off.
+
+A begin with an `actionChallengeId` that is unknown, belongs to another subject or
+session, is expired, or was already verified answers 409
+`Authentication.ActionChallengeExpired`; with action confirmation not registered it
+answers 400 `Authentication.InvalidInput`.
+
+A signature that fails, or a message that is not the one issued, answers 400
+`Authentication.InvalidProof` and spends one of the challenge's attempts
+(`MaximumAttempts`). A challenge that is used, expired, or begun for another
+session, client or purpose answers the same code.
+
+### Sign in on this device
+
+This is off unless `AllowLoginSecondFactor` is on, except where a key is
+required (below). Add the key id to the password login:
+
+```http
+POST /auth/identity/login/native/password
+X-Session-Binding: <binding>
+Content-Type: application/json
+
+{ "login": "carol@example.com", "password": "...", "requestId": "<requestId>", "deviceKey": "<keyId>" }
+```
+
+Tasselli reads `deviceKey` only after the password verified, and only looks it up
+among the keys of this login's client. If the subject holds it, the answer is
+`secondFactorRequired` with `deviceKey` first in `methods` (and the subject's
+other factors after it), even for a subject with no other factor. If the key is
+unknown, belongs to another client, or the member is absent, it is ignored and
+the login goes on exactly as without it, so the member cannot be used to probe
+for keys.
+
+Continue as for the other second factors:
+
+| Step | Call | Body |
+| --- | --- | --- |
+| Begin | `POST /auth/identity/login/native/second-factor/device-key` | `{continuation, keyId}`; answers `{challengeId, message, expiresAt}` |
+| Complete | `POST .../second-factor/device-key/complete` | `{continuation, challengeId, signature, requestId, loginInformation?}`; answers the login answer |
+
+The message purpose is `login` and its binding line is that of the continuation.
+The routes exist on the native profile only. The attempt limits of the other
+second factors apply (`SecondFactorPairLimit`, `SecondFactorSubjectLimits`), and
+the access policy is evaluated at the factor step as for TOTP. The session gets
+MultiFactor and `SessionAuthentication.Method` is `DeviceKey`. A device key never
+offers or issues a remembered factor: `rememberFactor` on the completion answers
+400 `Authentication.InvalidInput`.
+
+With `AllowLoginSecondFactor` alone, a key upgrades a login and never makes one
+stricter. A device that does not hold or name the key signs in as before: Primary
+for a subject with no other factor, which a stolen password already allowed.
+
+**When the key is required.** If MFA is required for the subject (global or role
+rule at login, a tenant rule at tenant entry, or an access rule with
+`RequireMultiFactor`) and `AllowedFactors` counts device keys, the key may be the
+subject's only allowed factor. Then, on the owning client, the login answers
+`secondFactorRequired` with `deviceKey` (and `recovery` when the host allows
+recovery sessions) whether or not the body names a key, and whatever
+`AllowLoginSecondFactor` says. The device must sign, or use a recovery code. A
+second device of the same client without a key needs a recovery code or another
+factor. A remembered TOTP or passkey grant never replaces the key: a grant counts
+only when its kind is among the subject's `AllowedFactors`, and otherwise the
+login is audited as `Authentication.RememberedFactorRejected` with the reason
+`policy`.
+
+A subject who is blocked and whose only factor is a key of this client is told
+that it is blocked only after the key signs, like any subject with a factor. On
+another client, or the browser, the key does not count, so the subject is told at
+once.
+
+### Let another client say where the key is
+
+Under required MFA, a subject whose only allowed factor is a device key, on a
+client that does not own it, has no factor it can give there and cannot enroll one
+(management needs MultiFactor, which that client cannot reach). It gets what an
+account without a factor gets today, a SetupRequired restricted session or 403
+`Authentication.MfaSetupRequired`, with one extra member, `factorElsewhere: true`:
+
+- on the `error` of an envelope, from login, step-up, the action filter, tenant
+  entry and impersonation start;
+- in the flat body of the session `/login` route, next to `code` and `traceId`;
+- on `/state` as `mfa.factorElsewhere`, written only when true, next to
+  `setupRequired`.
+
+The member is written only for this case, and it names no client, device or key.
+It is a boolean about the caller's own account. Read it to say "finish this in the
+app" instead of offering an enrollment that cannot succeed. The action filter's
+`MfaSetupRequired` answer carries it also when MFA is not required: a key counts for
+management on every client, so enrolling a second factor elsewhere is a dead end
+there too.
+
+### Replace a key and recover
+
+The key is invalidated on purpose when the person changes their biometrics. The
+app then asks for another factor, or a recovery code, and enrolls a new key.
+
+- **Same device, another factor.** Step up with a TOTP or a passkey, or a recovery
+  code of a recovery session, then enroll. Send `replaces` (the old key id, of the
+  same client) in the begin to remove the old key in the same commit as the new
+  one is added. An unknown id or another client's key answers 400
+  `Authentication.InvalidInput`.
+- **Recovery codes.** Under required MFA, the first key that becomes a subject's only
+  allowed factor issues recovery codes in the same completion, when the account has
+  none (`recoveryCodes` in the answer, shown once), with the audit rows
+  `Authentication.RecoveryRegenerated` and the security event
+  `RecoveryCodesRegenerated`. An account that already has codes keeps them. When
+  recovery sessions or factor replacement are off, that first enrollment answers 409
+  `Authentication.RecoveryUnavailable` and writes nothing, and a host that sets
+  those options impossible at run time gets the same answer.
+- **Recovery sessions.** A recovery-code session enrolls the replacement key as it
+  would a TOTP, audited as `Authentication.RecoveryDeviceKeyEnrolled`. When the
+  begin names `replaces`, the commit also ends every other session of the subject,
+  as the other recovery replacements do (see
+  [replace a lost factor](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session-0290)).
+  Under an RFC 0002 `RequireMultiFactor` rule, a session at Recovery assurance is
+  revoked at the next refresh, as for TOTP subjects: enroll the replacement key
+  from it before then and sign in again with it.
+- **Staff reset.** `FactorResetScope.DeviceKeys` is 8 and `All` is 15, so a trusted
+  factor reset removes keys with the other factors.
+- **A lost phone.** Someone who holds an unlocked phone with the person's
+  biometrics enrolled can sign. The dedicated audit code and `lastUsedAt` show each
+  use. Revoke the key from another factor with `DELETE /auth/identity/factors/{keyId}`.
+
+`/revoke-all` touches no factor, so it keeps the keys.
+
+### Add attestation (optional)
+
+Attestation is off by default (`Attestation = None`): an `attestation` member then
+answers 400 `Authentication.InvalidInput`, so a client cannot believe it was
+checked. Without it the server cannot tell a Secure Enclave key from a software key
+in a modified client, and the key is a possession factor of the same strength as
+TOTP.
+
+Register a verifier and choose a mode:
+
+```csharp
+builder.Services.AddSingleton<IDeviceKeyAttestationVerifier, MyVerifier>();
+builder.Services.AddTasselliDeviceKeys(options =>
+{
+    options.Clients = ["ios", "android"];
+    options.Attestation = DeviceKeyAttestationMode.Optional; // or Required
+});
+```
+
+- `Optional`: evidence is verified when present; no evidence enrolls the key with no
+  verdict.
+- `Required`: no evidence answers 400 `Authentication.AttestationRejected`.
+- In both modes a rejected verdict answers the same code, spends an attempt and is
+  audited as `Authentication.DeviceKeyAttestationRejected`; a verifier that throws,
+  fails or runs over 10 seconds answers 503 `Authentication.AttestationUnavailable`
+  and enrolls nothing: the check fails closed.
+
+The app sends `attestation: { "format", "data" }` on the completion, with `format`
+1 to 32 characters of `[a-z0-9-]` and `data` as unpadded base64url of at most
+`MaximumAttestationBytes`. Tasselli parses none of it: your verifier receives the
+subject, client, platform, public key, enroll message, format and evidence bytes,
+and returns accepted or not with a verdict of 1 to 64 characters of `[a-z0-9.-]`.
+The evidence must commit to the SHA-256 of the enroll message (the Android Key
+Attestation challenge or the App Attest client data hash). The verdict is stored on
+the key and shown as `attestation` in `GET /factors`.
+
+On Android, ask for attestation when you generate the key, after the begin so the
+challenge is the hash of the message:
+
+```kotlin
+val challenge = java.security.MessageDigest.getInstance("SHA-256")
+    .digest(Base64.getUrlDecoder().decode(message))
+// Add .setAttestationChallenge(challenge) to the KeyGenParameterSpec.Builder of create(),
+// then read the chain after generation:
+val chain = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    .getCertificateChain("com.example.app.device-key")
+// Send the certificates in an encoding your verifier reads, with format "android-key".
+```
+
+Key Attestation describes the enrolled key itself: hardware or StrongBox backed, user
+authentication required, and the app's package and signing certificate.
+
+On iOS, App Attest attests a separate App Attest key, not a Secure Enclave key of the
+app's own choosing. Two formats exist: `apple-app-attest`, the one-time attestation of
+a new App Attest key over the enroll message, and `apple-app-assert`, an assertion
+over the enroll message by an App Attest key your verifier already holds:
+
+```swift
+import CryptoKit
+import DeviceCheck
+
+func attest(message: String) async throws -> [String: String] {
+    let service = DCAppAttestService.shared
+    let attestKey = try await service.generateKey()
+    let hash = Data(SHA256.hash(data: Data(base64URL: message)!))
+    let object = try await service.attestKey(attestKey, clientDataHash: hash)
+    return ["format": "apple-app-attest", "data": object.base64URL]
+}
+```
+
+Either proves that a genuine app instance on a genuine device sent the enrollment,
+not how the device key was created. Play Integrity gives a verdict on the app and
+the device, not on the key.
+
+### Handle device key errors
+
+| Situation | Code | Status |
+| --- | --- | --- |
+| Feature off, browser session, unlisted client, unknown key, `DeviceKey` missing from `AllowedFactors` at bootstrap | `Authentication.MethodUnavailable` | 403 |
+| Malformed body, key or encoding, bad `replaces`, an `attestation` with `Attestation = None` | `Authentication.InvalidInput` | 400 |
+| Bad, expired, foreign or used challenge, bad signature, unbound proof sent to a verification, bound proof sent elsewhere | `Authentication.InvalidProof` | 400 |
+| Too many keys, same key already enrolled | `Authentication.FactorLimit`, `Authentication.FactorAlreadyExists` | 409 |
+| Stale or weak session at enrollment | `Authentication.ReauthenticationRequired`, `Authentication.StepUpRequired` | 401 |
+| Enrollment limit | `Authentication.AttemptsExceeded` | 429 |
+| First key under required MFA with recovery sessions or replacement off | `Authentication.RecoveryUnavailable` | 409 |
+| Action challenge unknown, foreign, expired or already verified at step-up begin | `Authentication.ActionChallengeExpired` | 409 |
+| Attestation missing under `Required`, or rejected | `Authentication.AttestationRejected` | 400 |
+| Attestation verifier failed or timed out | `Authentication.AttestationUnavailable` | 503 |
+
+The bodies are at most 4 KB, or 4 KB plus the base64url length of
+`MaximumAttestationBytes` on the enrollment completion. All four routes carry the
+conventions of their passkey neighbours: the session scheme, the binding header,
+`Cache-Control: no-store`, impersonation refused, and restricted sessions admitted
+by the same kinds (`RepairKinds` for enrollment, `SetupKinds` for step-up).
+
+### Read what the server records
+
+Each use is visible without a key id in the logs or metrics:
+
+- The audit rows are `Authentication.DeviceKeyEnrolled` (or
+  `Authentication.RecoveryDeviceKeyEnrolled` in a Recovery replacement),
+  `Authentication.DeviceKeyVerified` for a step-up, an action confirmation or a
+  login, `Authentication.DeviceKeyAttestationRejected`, `Authentication.FactorRemoved`
+  and `Authentication.FactorRenamed`. A failed signature is
+  `Authentication.VerificationRejected`.
+- The signals are `tasselli.device-key.signature`, `tasselli.device-key.foreign` and
+  `tasselli.device-key.attestation`, and the counters are
+  `tasselli.device_key.enrollments` and `tasselli.device_key.verifications`. The
+  [intrusion detection](doc:intrusion-detection#device-key-signals) and
+  [observability](doc:observability#device-key-counters) guides list them.
+- `GET /auth/identity/factors` lists a key as `method: "deviceKey"` with its
+  `id`, `name`, `createdAt`, `lastUsedAt`, and the extra members `clientId` and
+  `attestation` (the verdict, null when none). `PATCH` and `DELETE
+  /auth/identity/factors/{id}` accept a key id under their existing rules.
+
+### Know the limits of a device key
+
+- A device key is not a passkey: no sign-in with it alone, and no PhishingResistant
+  level.
+- It counts only on its owning client for step-up, actions, login and compliance,
+  and a key of a client that the option no longer lists counts nowhere.
+- A browser session never sees `deviceKey` in a challenge, a login answer or
+  `stepUp.methods`.
+- Without attestation, the server cannot see the key's hardware or biometric
+  settings.
+- The Kit does not serve device keys. Its security panel lists a key by its name,
+  for example "iPhone", and does not read `mfa.factorElsewhere` yet.
+
 ## Conditional access and native sessions
 
 Zone rules read the client address, and
@@ -1086,8 +1933,9 @@ native session then comes from one of:
 | OIDC | See [native OIDC exchange](doc:oidc-login#native-token-exchange-and-authenticated-bffs-0190) |
 
 A typical mobile path is: password sign-in, then "Turn on biometric unlock"
-(store the session behind biometrics), then optionally enroll a passkey.
-Enrollment needs a session: call `POST /auth/identity/factors/passkeys/enrollment`
+(store the session behind biometrics), then optionally enroll a passkey or a
+[device key](doc:native-app#use-a-device-key-as-a-factor). Passkey enrollment
+needs a session: call `POST /auth/identity/factors/passkeys/enrollment`
 with `{}`, run the creation ceremony, then `.../enrollment/complete` with
 `{challengeId, credential, name}`.
 
@@ -1115,7 +1963,10 @@ second factor.
 - [ ] The vault write happens before the new access token is used, after every refresh.
 - [ ] One refresh runs at a time, and a 409 on refresh never triggers a retry with a new `requestId`.
 - [ ] An invalidated vault item (new fingerprint) leads to the sign-in screen and not a crash.
-- [ ] Step-up and confirmation use a passkey, TOTP or password proof. No code path treats the biometric unlock as proof.
+- [ ] Step-up and confirmation use a passkey, TOTP, device key or password proof. No code path treats the biometric unlock as proof.
+- [ ] With device keys: the app checks lines 1 to 4 (and line 8 for an action) of each message before it signs, and signs the decoded bytes as received.
+- [ ] With device keys: sensitive endpoints declare MultiFactor explicitly, and the migration for `DeviceKeyCount` is applied.
+- [ ] With device keys: a lost key (biometrics changed) leads to another factor or a recovery code and a new enrollment, and the account has recovery codes.
 - [ ] Logout, revoke-others and revoke-all clear local storage, and revoke-others sends the remembered-factor header.
 - [ ] The server logs redact `X-Session-Binding`, `Authorization` and `X-Tasselli-Remembered-Factor`.
 - [ ] Face ID, Touch ID, the Android prompt and the passkey ceremonies were run on physical devices.

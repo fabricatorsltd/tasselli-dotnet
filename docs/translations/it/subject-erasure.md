@@ -240,7 +240,7 @@ ogni blocco: la cancellazione è completa quando lo è ogni sua parte.
 
 | Dati | Azione |
 | --- | --- |
-| Account, fattori, password, id delle credenziali passkey, continuazioni | Eliminati |
+| Account, fattori, password, id delle credenziali passkey, continuazioni | Eliminati. Le chiavi del dispositivo (dalla 0.35.0) stanno nel payload dell'account, quindi se ne vanno con esso, e le loro righe `Hash("device-key:" + id)` in `authentication_credentials` se ne vanno con le righe di indice dell'account, il che libera la chiave pubblica |
 | Intenti di login OIDC e dei provider runtime che portano il soggetto in un contesto Reauthenticate (dalla 0.30.0) | Eliminati; `Failed` con `Erasure.StoreUnreachable` quando l'`IOidcLoginIntentStore` o l'`IExternalLoginIntentStore` registrato li tiene fuori dal contesto di identità |
 | Sessioni e token del soggetto, e sessioni di impersonificazione che aveva su altri account | Eliminati |
 | Challenge | Ogni payload decifrato e confrontato; quelli del soggetto eliminati |
