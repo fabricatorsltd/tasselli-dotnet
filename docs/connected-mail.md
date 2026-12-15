@@ -281,6 +281,14 @@ database it names: a source that searches another database can send one tenant's
 document to another tenant's recipient. Return `null` for an unknown revision.
 The caller disposes the stream.
 
+A direct send through a system `IMailTransport` (SMTP, Gmail or Graph) gives the
+source a null `DatabaseIndex`, even when an `ITenantDatabaseRouter` is registered.
+On a host with a router, a source must refuse a null index, as the sample does,
+rather than pick a database: send referenced attachments through the outbox, whose
+worker passes the index of the row. The resolver does not authorize: when a
+user-facing action picks the referenced record, check at enqueue time that the
+user may send it.
+
 Tasselli resolves a reference in this order, in the outbox after rendering and
 before the item moves to `Submitting`, and in a direct send before it composes:
 
@@ -711,7 +719,8 @@ the send.
 | No `ITenantDatabaseRouter` registered | null |
 | A router, single-database outbox dispatcher | `router.AccountDatabase.Index` (0 for the built-in router) |
 | A router, [tenant outbox dispatcher](doc:background-work#dispatch-the-outbox-of-every-tenant-database) | the index of the database being passed |
-| A direct send | the value you pass, null by default |
+| A direct send through `IConnectedMailTransport` | the value you pass, null by default |
+| A direct send through a system `IMailTransport` | null, even with a router |
 
 The index reaches `IMailConnectionAuthority.ResolveAsync(connectionId,
 databaseIndex, capability, ct)`, `IConnectedMailTransport.SubmitAsync(connectionId,

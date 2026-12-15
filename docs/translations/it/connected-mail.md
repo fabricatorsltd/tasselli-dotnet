@@ -321,6 +321,14 @@ indicato: una fonte che cerca in un altro database può inviare il documento di 
 tenant al destinatario di un altro tenant. Restituisci `null` per una revisione
 sconosciuta. Lo stream viene eliminato da chi chiama.
 
+Un invio diretto tramite un `IMailTransport` di sistema (SMTP, Gmail o Graph) passa
+alla fonte un `DatabaseIndex` null, anche quando è registrato un
+`ITenantDatabaseRouter`. In un host con un router, una fonte deve rifiutare un
+indice null, come fa l'esempio, invece di scegliere un database: invia gli allegati
+per riferimento tramite l'outbox, il cui worker passa l'indice della riga. Il
+resolver non autorizza: quando un'azione dell'utente sceglie il record
+referenziato, verifica al momento dell'accodamento che l'utente possa inviarlo.
+
 Tasselli risolve un riferimento in quest'ordine, nell'outbox dopo il rendering e
 prima che l'elemento passi a `Submitting`, e in un invio diretto prima di
 comporre:
@@ -788,7 +796,8 @@ che sta eseguendo l'invio.
 | Nessun `ITenantDatabaseRouter` registrato | null |
 | Un router, dispatcher dell'outbox a database singolo | `router.AccountDatabase.Index` (0 per il router predefinito) |
 | Un router, [dispatcher dell'outbox per tenant](doc:background-work#dispatch-the-outbox-of-every-tenant-database) | l'indice del database in esame |
-| Un invio diretto | il valore che passi, null per impostazione predefinita |
+| Un invio diretto tramite `IConnectedMailTransport` | il valore che passi, null per impostazione predefinita |
+| Un invio diretto tramite un `IMailTransport` di sistema | null, anche con un router |
 
 L'indice raggiunge `IMailConnectionAuthority.ResolveAsync(connectionId,
 databaseIndex, capability, ct)`, `IConnectedMailTransport.SubmitAsync(connectionId,
