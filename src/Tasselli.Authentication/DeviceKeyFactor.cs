@@ -886,6 +886,33 @@ public sealed partial class StrongAuthenticationService
         return Error("Authentication.AttestationRejected");
     }
 
+    // The verifier failed: one audit row and one Low signal, then the error
+    // to throw. No attempt is spent and no key is enrolled.
+    private async Task<StrongAuthenticationException> AttestationUnavailableAsync(
+        DeviceKeySupport support,
+        AuthenticationChallenge challenge,
+        AuthenticationSubject subject,
+        CancellationToken token
+    )
+    {
+        DateTimeOffset now = clock.GetUtcNow();
+        await store.RecordSubjectEventAsync(
+            challenge.Authority,
+            subject,
+            "Authentication.DeviceKeyAttestationUnavailable",
+            now,
+            token
+        );
+        support.Signal(
+            SecurityRules.DeviceKeyAttestationUnavailable,
+            SecuritySeverity.Low,
+            subject,
+            now,
+            "The attestation verifier of a device key enrollment failed."
+        );
+        return Error("Authentication.AttestationUnavailable");
+    }
+
     private DeviceKeySupport Support() =>
         DeviceKeys ?? throw Error("Authentication.MethodUnavailable");
 
@@ -1079,12 +1106,22 @@ public sealed partial class StrongAuthenticationService
         }
         catch (Exception) when (!token.IsCancellationRequested)
         {
-            throw Error("Authentication.AttestationUnavailable");
+            throw await AttestationUnavailableAsync(
+                support,
+                challenge,
+                subject,
+                token
+            );
         }
 #pragma warning restore CA1031
         if (outcome.Accepted && !ValidVerdict(outcome.Verdict))
         {
-            throw Error("Authentication.AttestationUnavailable");
+            throw await AttestationUnavailableAsync(
+                support,
+                challenge,
+                subject,
+                token
+            );
         }
         if (!outcome.Accepted)
         {

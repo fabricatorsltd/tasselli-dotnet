@@ -711,6 +711,7 @@ status, body and limits.
 | Well-formed signature that fails for an enrolled device key, at step-up or login (0.35.0) | 400 `Authentication.InvalidProof` | `tasselli.device-key.signature` | Medium |
 | Device key id of another subject or client at step-up or login (0.35.0) | 403 `Authentication.MethodUnavailable` | `tasselli.device-key.foreign` | High |
 | Device key attestation evidence missing under `Required`, or rejected (0.35.0) | 400 `Authentication.AttestationRejected` | `tasselli.device-key.attestation` | Medium |
+| Device key attestation verifier throws, runs over its budget or returns an invalid verdict (0.35.0) | 503 `Authentication.AttestationUnavailable` | `tasselli.device-key.attestation-unavailable` | Low |
 
 Notes:
 
@@ -747,7 +748,7 @@ Notes:
 ### Device key signals
 
 Since 0.35.0 the [device key factor](doc:native-app#use-a-device-key-as-a-factor) raises
-three signals through `ISecuritySignalWriter`, when one is registered. Each is raised at
+four signals through `ISecuritySignalWriter`, when one is registered. Each is raised at
 most once per subject and rule in a clock hour, per process, and is best effort: a broken
 writer never changes the answer. The signal carries the subject key and a fixed detail text,
 and never a key id, a client id or an address.
@@ -757,6 +758,7 @@ and never a key id, a client id or an address.
 | `tasselli.device-key.signature` | Medium | A signature that parses as ASN.1 DER, but does not verify, is sent for an enrolled key at step-up or login |
 | `tasselli.device-key.foreign` | High | A step-up or login begin names a key id that exists but is not this session's: on another client of the subject, or on another account |
 | `tasselli.device-key.attestation` | Medium | The attestation evidence of an enrollment is missing under `Required` or rejected by the verifier |
+| `tasselli.device-key.attestation-unavailable` | Low | The attestation verifier of an enrollment throws, runs over its budget or returns an invalid verdict |
 
 A genuine platform key never produces a well-formed failing signature, so the first rule
 points at a modified client or a mismatched key store. The second needs a client that knows

@@ -745,6 +745,7 @@ stessi limiti.
 | Firma ben formata che fallisce per una chiave del dispositivo registrata, in verifica rafforzata o al login (0.35.0) | 400 `Authentication.InvalidProof` | `tasselli.device-key.signature` | Medium |
 | Id di una chiave del dispositivo di un altro soggetto o client in verifica rafforzata o al login (0.35.0) | 403 `Authentication.MethodUnavailable` | `tasselli.device-key.foreign` | High |
 | Evidenza di attestazione della chiave del dispositivo mancante con `Required`, o rifiutata (0.35.0) | 400 `Authentication.AttestationRejected` | `tasselli.device-key.attestation` | Medium |
+| Il verificatore di attestazione della chiave del dispositivo lancia un'eccezione, supera il suo tempo massimo o restituisce un verdetto non valido (0.35.0) | 503 `Authentication.AttestationUnavailable` | `tasselli.device-key.attestation-unavailable` | Low |
 
 Note:
 
@@ -786,7 +787,7 @@ Note:
 ### Segnali delle chiavi del dispositivo
 
 Dalla 0.35.0 il [fattore chiave del dispositivo](doc:native-app#use-a-device-key-as-a-factor)
-emette tre segnali tramite `ISecuritySignalWriter`, quando ne è registrato uno. Ognuno
+emette quattro segnali tramite `ISecuritySignalWriter`, quando ne è registrato uno. Ognuno
 viene emesso al massimo una volta per soggetto e regola in un'ora di orologio, per
 processo, ed è best effort: un writer guasto non cambia mai la risposta. Il segnale porta
 la chiave del soggetto e un testo di dettaglio fisso, e mai un id di chiave, un id di
@@ -797,6 +798,7 @@ client o un indirizzo.
 | `tasselli.device-key.signature` | Medium | Una firma che è un ASN.1 DER valido, ma non si verifica, viene inviata per una chiave registrata in verifica rafforzata o al login |
 | `tasselli.device-key.foreign` | High | L'avvio di una verifica rafforzata o di un login nomina un id di chiave che esiste ma non è di questa sessione: su un altro client del soggetto o su un altro account |
 | `tasselli.device-key.attestation` | Medium | L'evidenza di attestazione di una registrazione manca con `Required` o è rifiutata dal verificatore |
+| `tasselli.device-key.attestation-unavailable` | Low | Il verificatore di attestazione di una registrazione lancia un'eccezione, supera il suo tempo massimo o restituisce un verdetto non valido |
 
 Una chiave genuina della piattaforma non produce mai una firma ben formata che
 fallisce, quindi la prima regola indica un client modificato o un key store non

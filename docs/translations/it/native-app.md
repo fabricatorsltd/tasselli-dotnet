@@ -1813,9 +1813,10 @@ builder.Services.AddTasselliDeviceKeys(options =>
 - In entrambe le modalità un verdetto negativo risponde con lo stesso codice,
   consuma un tentativo ed è registrato come
   `Authentication.DeviceKeyAttestationRejected`; un verificatore che lancia
-  un'eccezione, fallisce o supera i 10 secondi risponde 503
-  `Authentication.AttestationUnavailable` e non registra nulla: il controllo si
-  chiude in modo sicuro.
+  un'eccezione, fallisce, supera i 10 secondi o restituisce un verdetto non valido
+  risponde 503 `Authentication.AttestationUnavailable`, è registrato come
+  `Authentication.DeviceKeyAttestationUnavailable` e non registra nessuna chiave:
+  il controllo si chiude in modo sicuro.
 
 L'app invia `attestation: { "format", "data" }` nel completamento, con `format` di
 1-32 caratteri `[a-z0-9-]` e `data` in base64url senza padding di al massimo
@@ -1897,10 +1898,12 @@ Ogni uso è visibile senza un id di chiave nei log o nelle metriche:
   `Authentication.RecoveryDeviceKeyEnrolled` in una sostituzione di recupero),
   `Authentication.DeviceKeyVerified` per una verifica rafforzata, una conferma di
   azione o un login, `Authentication.DeviceKeyAttestationRejected`,
+  `Authentication.DeviceKeyAttestationUnavailable`,
   `Authentication.FactorRemoved` e `Authentication.FactorRenamed`. Una firma che
   fallisce è `Authentication.VerificationRejected`.
-- I segnali sono `tasselli.device-key.signature`, `tasselli.device-key.foreign` e
-  `tasselli.device-key.attestation`, e i contatori sono
+- I segnali sono `tasselli.device-key.signature`, `tasselli.device-key.foreign`,
+  `tasselli.device-key.attestation` e `tasselli.device-key.attestation-unavailable`,
+  e i contatori sono
   `tasselli.device_key.enrollments` e `tasselli.device_key.verifications`. Le guide
   al [rilevamento delle intrusioni](doc:intrusion-detection#device-key-signals) e
   all'[osservabilità](doc:observability#device-key-counters) li elencano.

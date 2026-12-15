@@ -297,7 +297,13 @@ public sealed class DeviceKeyTelemetryTests
                 code == "Authentication.DeviceKeyAttestationRejected"
             )
         );
-        Assert.Single(h.Signals.Written);
+        Assert.Equal(
+            [
+                SecurityRules.DeviceKeyAttestation,
+                SecurityRules.DeviceKeyAttestationUnavailable,
+            ],
+            h.Signals.Written.Select(item => item.Rule)
+        );
 
         // A malformed key is invalid, and a good enrollment is enrolled.
         DeviceKeyChallenge challenge =
@@ -329,6 +335,60 @@ public sealed class DeviceKeyTelemetryTests
         Assert.All(counted, item =>
             Assert.Equal("tasselli.device_key.enrollments", item.Name)
         );
+    }
+
+    [Fact]
+    public async Task AFailingVerifierIsAuditedAndSignalsLowOncePerSubjectAndHour()
+    {
+        await using var h = new DeviceKeyHarness(options =>
+            options.Attestation = DeviceKeyAttestationMode.Required
+        );
+        await h.InitializeAsync();
+        using ECDsa key = h.NewKey();
+        var evidence = new DeviceKeyAttestationEvidence(
+            "apple-app-attest",
+            "\t"u8.ToArray()
+        );
+        h.Attestation.Behavior = _ =>
+            throw new InvalidOperationException("The service is down.");
+
+        Assert.Equal(
+            "Authentication.AttestationUnavailable",
+            await h.CodeAsync(() => h.EnrollAsync(key, attestation: evidence))
+        );
+        Assert.Equal(
+            1,
+            (await h.AuditAsync()).Count(code =>
+                code == "Authentication.DeviceKeyAttestationUnavailable"
+            )
+        );
+        SecuritySignal signal = Assert.Single(h.Signals.Written);
+        Assert.Equal(
+            SecurityRules.DeviceKeyAttestationUnavailable,
+            signal.Rule
+        );
+        Assert.Equal(SecuritySeverity.Low, signal.Severity);
+        Assert.Equal(
+            AuthenticationRules.SubjectKey(h.F.Subject),
+            signal.SubjectKey
+        );
+
+        // An accepted verdict that is not a valid string is a verifier
+        // failure too; the row is written again, the signal is not.
+        h.Attestation.Behavior = _ =>
+            Task.FromResult(new DeviceKeyVerdict(true, "Not Valid"));
+        Assert.Equal(
+            "Authentication.AttestationUnavailable",
+            await h.CodeAsync(() => h.EnrollAsync(key, attestation: evidence))
+        );
+        Assert.Equal(
+            2,
+            (await h.AuditAsync()).Count(code =>
+                code == "Authentication.DeviceKeyAttestationUnavailable"
+            )
+        );
+        Assert.Single(h.Signals.Written);
+        Assert.Null(await h.F.Store.ReadAsync(h.F.Subject, default));
     }
 
     [Fact]

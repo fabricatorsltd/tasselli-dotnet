@@ -1771,8 +1771,10 @@ builder.Services.AddTasselliDeviceKeys(options =>
 - `Required`: no evidence answers 400 `Authentication.AttestationRejected`.
 - In both modes a rejected verdict answers the same code, spends an attempt and is
   audited as `Authentication.DeviceKeyAttestationRejected`; a verifier that throws,
-  fails or runs over 10 seconds answers 503 `Authentication.AttestationUnavailable`
-  and enrolls nothing: the check fails closed.
+  fails, runs over 10 seconds or returns an invalid verdict answers 503
+  `Authentication.AttestationUnavailable`, is audited as
+  `Authentication.DeviceKeyAttestationUnavailable` and enrolls nothing: the check
+  fails closed.
 
 The app sends `attestation: { "format", "data" }` on the completion, with `format`
 1 to 32 characters of `[a-z0-9-]` and `data` as unpadded base64url of at most
@@ -1849,11 +1851,13 @@ Each use is visible without a key id in the logs or metrics:
 - The audit rows are `Authentication.DeviceKeyEnrolled` (or
   `Authentication.RecoveryDeviceKeyEnrolled` in a Recovery replacement),
   `Authentication.DeviceKeyVerified` for a step-up, an action confirmation or a
-  login, `Authentication.DeviceKeyAttestationRejected`, `Authentication.FactorRemoved`
+  login, `Authentication.DeviceKeyAttestationRejected`,
+  `Authentication.DeviceKeyAttestationUnavailable`, `Authentication.FactorRemoved`
   and `Authentication.FactorRenamed`. A failed signature is
   `Authentication.VerificationRejected`.
-- The signals are `tasselli.device-key.signature`, `tasselli.device-key.foreign` and
-  `tasselli.device-key.attestation`, and the counters are
+- The signals are `tasselli.device-key.signature`, `tasselli.device-key.foreign`,
+  `tasselli.device-key.attestation` and `tasselli.device-key.attestation-unavailable`,
+  and the counters are
   `tasselli.device_key.enrollments` and `tasselli.device_key.verifications`. The
   [intrusion detection](doc:intrusion-detection#device-key-signals) and
   [observability](doc:observability#device-key-counters) guides list them.

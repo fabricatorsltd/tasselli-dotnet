@@ -146,6 +146,10 @@ public static class SecurityRules
     public const string DeviceKeyAttestation =
         "tasselli.device-key.attestation";
 
+    /// <summary>The attestation verifier of a device key enrollment threw, ran over its budget or returned an invalid verdict; at most one per subject and hour. Low.</summary>
+    public const string DeviceKeyAttestationUnavailable =
+        "tasselli.device-key.attestation-unavailable";
+
     /// <summary>True for [a-z0-9]+(\.[a-z0-9-]+)+ of at most 64 characters.</summary>
     public static bool IsValid(string rule)
     {
