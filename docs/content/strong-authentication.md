@@ -411,7 +411,7 @@ Each row is code-only: no key id, client or signature.
 | `Authentication.RecoveryDeviceKeyEnrolled` | An enrollment completes in a Recovery replacement |
 | `Authentication.DeviceKeyVerified` | A signature is verified for a step-up, an action confirmation or a login (instead of `Authentication.Verified`, which a TOTP or passkey proof writes) |
 | `Authentication.DeviceKeyAttestationRejected` | Attestation evidence is missing under `Required` or rejected |
-| `Authentication.DeviceKeyAttestationUnavailable` | The attestation verifier throws, runs over its budget or returns an invalid verdict |
+| `Authentication.DeviceKeyAttestationUnavailable` | The attestation verifier throws, runs over its budget or returns an invalid verdict; one row per failed request |
 | `Authentication.FactorRemoved`, `Authentication.FactorRenamed` | A key is removed or renamed, as for any factor |
 | `Authentication.VerificationRejected` | A signature fails, or an attestation refusal spends an attempt |
 | `Authentication.RecoveryRegenerated` | The first key under required MFA issues recovery codes, after the enrollment row |

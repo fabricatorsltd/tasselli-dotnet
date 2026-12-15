@@ -1815,8 +1815,8 @@ builder.Services.AddTasselliDeviceKeys(options =>
   `Authentication.DeviceKeyAttestationRejected`; un verificatore che lancia
   un'eccezione, fallisce, supera i 10 secondi o restituisce un verdetto non valido
   risponde 503 `Authentication.AttestationUnavailable`, è registrato come
-  `Authentication.DeviceKeyAttestationUnavailable` e non registra nessuna chiave:
-  il controllo si chiude in modo sicuro.
+  `Authentication.DeviceKeyAttestationUnavailable` una volta per ogni richiesta
+  fallita e non registra nessuna chiave: il controllo si chiude in modo sicuro.
 
 L'app invia `attestation: { "format", "data" }` nel completamento, con `format` di
 1-32 caratteri `[a-z0-9-]` e `data` in base64url senza padding di al massimo

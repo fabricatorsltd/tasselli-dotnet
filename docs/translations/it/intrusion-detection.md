@@ -798,7 +798,7 @@ client o un indirizzo.
 | `tasselli.device-key.signature` | Medium | Una firma che è un ASN.1 DER valido, ma non si verifica, viene inviata per una chiave registrata in verifica rafforzata o al login |
 | `tasselli.device-key.foreign` | High | L'avvio di una verifica rafforzata o di un login nomina un id di chiave che esiste ma non è di questa sessione: su un altro client del soggetto o su un altro account |
 | `tasselli.device-key.attestation` | Medium | L'evidenza di attestazione di una registrazione manca con `Required` o è rifiutata dal verificatore |
-| `tasselli.device-key.attestation-unavailable` | Low | Il verificatore di attestazione di una registrazione lancia un'eccezione, supera il suo tempo massimo o restituisce un verdetto non valido |
+| `tasselli.device-key.attestation-unavailable` | Low | Il verificatore di attestazione di una registrazione lancia un'eccezione, supera il suo tempo massimo o restituisce un verdetto non valido; la riga di audit `Authentication.DeviceKeyAttestationUnavailable` è scritta una volta per ogni richiesta fallita |
 
 Una chiave genuina della piattaforma non produce mai una firma ben formata che
 fallisce, quindi la prima regola indica un client modificato o un key store non

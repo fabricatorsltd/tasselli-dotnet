@@ -467,7 +467,7 @@ Ogni riga contiene solo il codice: nessun id di chiave, client o firma.
 | `Authentication.RecoveryDeviceKeyEnrolled` | Una registrazione si completa in una sostituzione di recupero |
 | `Authentication.DeviceKeyVerified` | Una firma è verificata per una verifica rafforzata, una conferma di azione o un login (al posto di `Authentication.Verified`, che scrive una prova TOTP o passkey) |
 | `Authentication.DeviceKeyAttestationRejected` | L'evidenza di attestazione manca con `Required` o è rifiutata |
-| `Authentication.DeviceKeyAttestationUnavailable` | Il verificatore di attestazione lancia un'eccezione, supera il suo tempo massimo o restituisce un verdetto non valido |
+| `Authentication.DeviceKeyAttestationUnavailable` | Il verificatore di attestazione lancia un'eccezione, supera il suo tempo massimo o restituisce un verdetto non valido; una riga per ogni richiesta fallita |
 | `Authentication.FactorRemoved`, `Authentication.FactorRenamed` | Una chiave è rimossa o rinominata, come per ogni fattore |
 | `Authentication.VerificationRejected` | Una firma fallisce, oppure un rifiuto di attestazione consuma un tentativo |
 | `Authentication.RecoveryRegenerated` | La prima chiave con MFA richiesta emette codici di recupero, dopo la riga di registrazione |

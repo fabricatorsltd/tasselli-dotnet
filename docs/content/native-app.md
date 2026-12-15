@@ -1773,8 +1773,8 @@ builder.Services.AddTasselliDeviceKeys(options =>
   audited as `Authentication.DeviceKeyAttestationRejected`; a verifier that throws,
   fails, runs over 10 seconds or returns an invalid verdict answers 503
   `Authentication.AttestationUnavailable`, is audited as
-  `Authentication.DeviceKeyAttestationUnavailable` and enrolls nothing: the check
-  fails closed.
+  `Authentication.DeviceKeyAttestationUnavailable` once per failed request and
+  enrolls nothing: the check fails closed.
 
 The app sends `attestation: { "format", "data" }` on the completion, with `format`
 1 to 32 characters of `[a-z0-9-]` and `data` as unpadded base64url of at most

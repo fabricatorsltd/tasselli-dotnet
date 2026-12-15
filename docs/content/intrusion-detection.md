@@ -758,7 +758,7 @@ and never a key id, a client id or an address.
 | `tasselli.device-key.signature` | Medium | A signature that parses as ASN.1 DER, but does not verify, is sent for an enrolled key at step-up or login |
 | `tasselli.device-key.foreign` | High | A step-up or login begin names a key id that exists but is not this session's: on another client of the subject, or on another account |
 | `tasselli.device-key.attestation` | Medium | The attestation evidence of an enrollment is missing under `Required` or rejected by the verifier |
-| `tasselli.device-key.attestation-unavailable` | Low | The attestation verifier of an enrollment throws, runs over its budget or returns an invalid verdict |
+| `tasselli.device-key.attestation-unavailable` | Low | The attestation verifier of an enrollment throws, runs over its budget or returns an invalid verdict; the `Authentication.DeviceKeyAttestationUnavailable` audit row is written once per failed request |
 
 A genuine platform key never produces a well-formed failing signature, so the first rule
 points at a modified client or a mismatched key store. The second needs a client that knows
