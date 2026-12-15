@@ -299,16 +299,27 @@ di un cliente.
 ```csharp
 builder.Services.AddRateLimiter(options =>
     options.AddPolicy("presence", http =>
-        RateLimitPartition.GetTokenBucketLimiter(
-            http.User.FindFirst("tasselli:session_id")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "none",
-            _ => new TokenBucketRateLimiterOptions
-            {
-                TokenLimit = 20,
-                TokensPerPeriod = 20,
-                ReplenishmentPeriod = TimeSpan.FromSeconds(10),
-                QueueLimit = 0,
-            })));
+        http.User.FindFirst("tasselli:session_id")?.Value is { } session
+            ? RateLimitPartition.GetTokenBucketLimiter(
+                session,
+                _ => new TokenBucketRateLimiterOptions
+                {
+                    TokenLimit = 20,
+                    TokensPerPeriod = 20,
+                    ReplenishmentPeriod = TimeSpan.FromSeconds(10),
+                    QueueLimit = 0,
+                })
+            : RateLimitPartition.GetNoLimiter("no-session")));
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();
 ```
+
+L'autenticazione deve essere eseguita prima del rate limiter, altrimenti la
+policy non vede il claim della sessione. Una richiesta senza sessione non riceve
+alcun limiter di questa policy, quindi non condivide mai un bucket con un
+partecipante; l'autorizzazione della route la rifiuta comunque.
 
 Un beat costante costa un aggiornamento e una lettura per ogni pagina aperta a
 ogni intervallo dei beat. Il limiter risponde 429 prima che venga eseguito
@@ -495,7 +506,7 @@ sweep rimuove ciò che è sfuggito entro `EntryLifetime + SweepInterval`. Vedi
 | Lettura tra tenant | Tenant, azienda e app vengono dal sorgente dello scope sul server, mai dalla richiesta, e fanno parte della chiave di risorsa |
 | Lettura di un record che il chiamante non può vedere | L'autorizzatore viene eseguito a ogni beat, lettura e watch; risorse negate, malformate e sconosciute rispondono tutte con lo stesso 404 |
 | Il sorgente dello scope o l'autorizzatore falliscono | Fail closed: 503 `Presence.Unavailable`, nulla scritto, limitato da `AuthorizerTimeout` |
-| Un diritto perso continua a mostrare dati | Il beat o la lettura successivi rispondono 404 e rimuovono la voce; il controllo dell'hub abbandona il watch entro due intervalli di riautenticazione, perché ogni passaggio controlla i watch in ordine casuale |
+| Un diritto perso continua a mostrare dati | Il beat o la lettura successivi rispondono 404 e rimuovono la voce; il controllo dell'hub abbandona il watch entro circa due intervalli di riautenticazione, perché ogni passaggio controlla i watch trovati al suo inizio, distribuiti sull'intervallo e in ordine casuale; un autorizzatore che va in timeout allunga un passaggio. Un autorizzatore che continua a fallire lo abbandona al terzo controllo fallito di fila |
 | Agire sulla voce di un'altra sessione | Ogni scrittura e cancellazione è filtrata dall'id della sessione autenticata; l'id client non è una credenziale |
 | Visibilità asimmetrica | Lo snapshot è filtrato per gruppo nella query del database; gli avvisi vanno solo ai gruppi dell'hub dei gruppi visibili |
 | Bucket di rate limit condiviso | La policy deve essere partizionata per sessione o soggetto, altrimenti il 429 rivela attività nascosta |

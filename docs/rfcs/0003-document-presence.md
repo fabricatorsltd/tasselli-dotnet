@@ -250,13 +250,14 @@ public interface IPresenceScopeSource
 
 public interface IPresenceNoticeChannel
 {
-    Task SendAsync(PresenceResource resource, string group, RealtimeNotice notice, CancellationToken cancellationToken);
+    Task SendAsync(string resourceKey, string group, RealtimeNotice notice, CancellationToken cancellationToken);
 }
 
-public static class PresenceAudience
+public static class PresenceRealtimeGroups
 {
-    // NotificationAudience(Tenant, Company, App, "tasselli-presence:" + hex resource key + ":" + group)
-    public static NotificationAudience For(PresenceResource resource, string group);
+    // "tasselli-presence:" + lowercase hex SHA-256 of resource key + "\n" + group
+    public static string Name(string resourceKey, string group);
+    public static string Name(PresenceResource resource, string group);
 }
 ```
 
@@ -512,11 +513,10 @@ end and the periodic re-authentication, and registers the hub
 - `Watch(string resourceType, string resourceId)` leaves the hub groups of
   the previous watch, resolves the scope, authorizes and joins one hub
   group per presence group in `VisibleGroups`, named
-  `RealtimeRegistration.GroupName(PresenceAudience.For(resource, group))`.
-  The default notice channel and a product hub through `IRealtimePublisher`
-  use that same name, which `GroupName` hashes whole; `:` cannot occur in a
-  group, so the channel is unambiguous and passes `CacheScope`'s segment
-  check. One resource per connection: an editor page opens one stream. A
+  `PresenceRealtimeGroups.Name(resourceKey, group)`. The default notice
+  channel and a product hub that relays presence notices use that same
+  name, which hashes the resource key and the group whole, so the name
+  is unambiguous and carries no resource or group. One resource per connection: an editor page opens one stream. A
   refusal throws `HubException` with `Presence.Denied`; a scope source or
   authorizer failure, a second call within 2 seconds, or a session that
   already watches on `MaximumResourcesPerSession` connections, checked
@@ -708,7 +708,7 @@ the stream, then the browser helper, then the contract tests and the guide.
 | Cross-tenant read | A caller sees who works on another tenant's record | Tenant, company and app come from `IPresenceScopeSource` on the server, never from the request; they are in the resource key, so another tenant's rows never match. |
 | Reading a record the caller may not see | Presence reveals who works on a record, or that it exists | `AuthorizeAsync` on every beat, read and watch; `Denied`, a malformed resource and an unknown resource all answer the same 404. |
 | Authorizer or scope source fails | Presence answered without a decision | Fail closed: 503 `Presence.Unavailable`, nothing written, bounded by `AuthorizerTimeout`. |
-| Lost right keeps showing data | A removed member keeps watching | The next beat or read answers 404 and removes the entry; the watch check drops the watch within one re-authentication interval. |
+| Lost right keeps showing data | A removed member keeps watching | The next beat or read answers 404 and removes the entry; the watch check drops the watch within about two re-authentication intervals, since a pass checks the watches it found at its start, spread across the interval; an authorizer that times out stretches a pass. An authorizer that keeps failing drops it at the third failed check in a row. |
 | Acting on another session's entry | A caller refreshes or removes someone else's presence | Every write and delete is filtered by the session id of the authenticated caller; the client id is not a credential. |
 | Asymmetric visibility | A participant learns presence it must not see, from the snapshot or from notice timing | The snapshot is filtered by group in the database query; a change in group G notifies only the hub group of G, and a watcher joins only the hub groups of its visible groups. A customer can still infer activity from product data, such as a ticket's status changing; that is out of scope. On SQLite, agent writes can add measurable latency to the customer's beat through the database-wide write lock; this is accepted, and row-level locking makes the same inference impractical on PostgreSQL and SQL Server. |
 | Shared rate limit bucket | An agent's beats exhaust the customer's bucket, and the 429 reveals them | The routes' rate limit policy is required to be partitioned per session or subject, as the guide states. |
@@ -716,7 +716,7 @@ the stream, then the browser helper, then the contract tests and the guide.
 | Ghost entries after logout or revocation | A signed-out person still appears | The session end channel deletes the session's rows in the shared store; any row it misses, and every row of a session that expired, goes within `EntryLifetime + SweepInterval` (`EditingEntryLifetime` for editing). |
 | Presence channel hides a missing distributed channel | Hub connections of a revoked session stay open on other instances | The realtime start check ignores `ISessionEndCleanup` channels. |
 | Store flood from a client bug | Unbounded rows or writes | At most `MaximumResourcesPerSession` live entries per session (approximate under concurrent joins), one write per entry per `MinimumWriteInterval` for any change, state included, the host's required rate limit policy, and 1 KiB bodies. |
-| Leaks through notices, logs and metrics | Resource or subject ids reach an operator, a browser or a log store | Notices carry a random id, a type and a time; `GroupName` hashes each hub group name whole; logs and tags carry part names and exception types only. |
+| Leaks through notices, logs and metrics | Resource or subject ids reach an operator, a browser or a log store | Notices carry a random id, a type and a time; `PresenceRealtimeGroups.Name` hashes each hub group name whole; logs and tags carry part names and exception types only. |
 | Activity profiling | The snapshot reveals idle time or tab counts | One item per subject, no join or last-seen time, no session or client id. |
 | Notice without a backplane | A watcher on another instance misses a change | Content-free and advisory: the next beat answers the current snapshot within `BeatInterval`. |
 | Cross-site writes | A page of another origin beats or leaves for the person | Writes are POST under the session's CSRF check; the Kit adds its own origin checks. |
@@ -754,7 +754,7 @@ review needs. Refusals are counted in `tasselli.presence.refusals`.
 - **Per-resource groups on the product's hub.** Tasselli cannot add hub
   methods to a product hub, and the Kit stream needs a known hub and
   method. The replaceable `IPresenceNoticeChannel` and
-  `PresenceAudience.For` keep this open for a product that wants it.
+  `PresenceRealtimeGroups.Name` keep this open for a product that wants it.
 - **`JoinPresence` and `LeavePresence` hub methods with leave on
   disconnect.** The hub methods are `Watch` and `Unwatch` because they only
   subscribe, as `TasselliNotificationHub.Watch`

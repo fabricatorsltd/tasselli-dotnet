@@ -292,16 +292,26 @@ agent's beats could make a customer's requests fail.
 ```csharp
 builder.Services.AddRateLimiter(options =>
     options.AddPolicy("presence", http =>
-        RateLimitPartition.GetTokenBucketLimiter(
-            http.User.FindFirst("tasselli:session_id")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "none",
-            _ => new TokenBucketRateLimiterOptions
-            {
-                TokenLimit = 20,
-                TokensPerPeriod = 20,
-                ReplenishmentPeriod = TimeSpan.FromSeconds(10),
-                QueueLimit = 0,
-            })));
+        http.User.FindFirst("tasselli:session_id")?.Value is { } session
+            ? RateLimitPartition.GetTokenBucketLimiter(
+                session,
+                _ => new TokenBucketRateLimiterOptions
+                {
+                    TokenLimit = 20,
+                    TokensPerPeriod = 20,
+                    ReplenishmentPeriod = TimeSpan.FromSeconds(10),
+                    QueueLimit = 0,
+                })
+            : RateLimitPartition.GetNoLimiter("no-session")));
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();
 ```
+
+Authentication must run before the rate limiter, or the policy sees no session
+claim. A request without a session gets no limiter of this policy, so it never
+shares a bucket with a participant; route authorization rejects it anyway.
 
 A steady beat costs one update and one read per open page every beat interval.
 The limiter answers 429 before any presence code runs.
@@ -484,7 +494,7 @@ anything missed within `EntryLifetime + SweepInterval`. See
 | Cross-tenant read | Tenant, company and app come from the scope source on the server, never from the request, and are part of the resource key |
 | Reading a record the caller may not see | The authorizer runs on every beat, read and watch; denied, malformed and unknown resources all answer the same 404 |
 | Authorizer or scope source fails | Fail closed: 503 `Presence.Unavailable`, nothing written, bounded by `AuthorizerTimeout` |
-| A lost right keeps showing data | The next beat or read answers 404 and removes the entry; the hub check drops the watch within two re-authentication intervals, since each pass checks the watches in a random order |
+| A lost right keeps showing data | The next beat or read answers 404 and removes the entry; the hub check drops the watch within about two re-authentication intervals, since each pass checks the watches it found at its start, spread across the interval and in a random order; an authorizer that times out stretches a pass. An authorizer that keeps failing drops it at the third failed check in a row |
 | Acting on another session's entry | Every write and delete is filtered by the authenticated session id; the client id is not a credential |
 | Asymmetric visibility | The snapshot is filtered by group in the database query; notices go only to the hub groups of the visible groups |
 | Shared rate limit bucket | The policy must be partitioned per session or subject, or the 429 reveals hidden activity |
