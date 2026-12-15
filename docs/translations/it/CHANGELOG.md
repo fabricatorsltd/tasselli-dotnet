@@ -46,8 +46,9 @@
   tolgono dalla telemetria dell'SDK i nomi di strumenti, prompt e risorse
   inviati dal chiamante, gli id delle richieste e il testo degli errori; le
   metriche dell'SDK perdono `mcp.method.name`, `gen_ai.tool.name` e
-  `mcp.protocol.version`; gli span dell'SDK tengono `mcp.protocol.version` solo per
-  una versione supportata da ModelContextProtocol 2.4.0, altrimenti `_OTHER` (#1).
+  `mcp.protocol.version`; gli span dell'SDK tengono `mcp.protocol.version` solo
+  per una versione supportata da ModelContextProtocol 2.4.0, altrimenti `_OTHER`
+  (#1).
 - Nuovi span sempre attivi per accesso, refresh, verifica rafforzata e
   cancellazione, sigillatura, checkpoint e verifica dell'audit, pubblicazione
   delle notifiche, consegna realtime e fan-out della posta, connessione,
@@ -72,12 +73,11 @@
   non si unisce più alle tracce del server, né le campiona o le etichetta,
   attraverso `params._meta`; gli header HTTP seguono la policy di fiducia della
   correlazione delle richieste quando l'host la registra
-  (`AddTasselliRequestCorrelation` o `AddTasselliHttpDiagnostics`), altrimenti il
-  propagatore predefinito di ASP.NET Core accetta `traceparent` e `baggage` del
-  chiamante. Lo span dell'SDK si annida sotto
-  `tasselli.mcp.transport`. Il nuovo overload
-  `MapTasselliMcp(route, policy, trustCallerTraceContext: true)` mantiene la
-  traccia del chiamante (#1).
+  (`AddTasselliRequestCorrelation` o `AddTasselliHttpDiagnostics`), altrimenti
+  il propagatore predefinito di ASP.NET Core accetta `traceparent` e `baggage`
+  del chiamante. Lo span dell'SDK si annida sotto `tasselli.mcp.transport`. Il
+  nuovo overload `MapTasselliMcp(route, policy, trustCallerTraceContext: true)`
+  mantiene la traccia del chiamante (#1).
 - L'export OTLP dei log mantiene solo categoria, livello, id dell'evento e id
   di traccia dei log dell'SDK MCP (categorie `ModelContextProtocol*`): corpo,
   messaggio formattato, attributi ed eccezione contengono il nome del client,

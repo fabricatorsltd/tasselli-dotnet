@@ -178,8 +178,8 @@ richiesta HTTP. Quella policy vale solo quando l'host registra la correlazione
 delle richieste, con `AddTasselliRequestCorrelation` o
 `AddTasselliHttpDiagnostics`; senza, il propagatore predefinito di ASP.NET Core
 accetta le intestazioni `traceparent` e `baggage` del chiamante. Gli altri campi
-di `_meta` restano. Per lasciare che i
-chiamanti proseguano la loro traccia, ad esempio un agente che gestisci tu:
+di `_meta` restano. Per lasciare che i chiamanti proseguano la loro traccia, ad
+esempio un agente che gestisci tu:
 
 ```csharp
 app.MapTasselliMcp("/mcp", "mcp", trustCallerTraceContext: true);

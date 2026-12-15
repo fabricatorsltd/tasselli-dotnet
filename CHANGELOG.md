@@ -40,9 +40,9 @@
   the MCP SDK's `Experimental.ModelContextProtocol` meter and source (RFC 0005,
   #1). A span processor and a metric view remove the caller's tool, prompt and
   resource names, request ids and error text from the SDK's telemetry; the SDK
-  metrics lose `mcp.method.name`, `gen_ai.tool.name` and `mcp.protocol.version`; the SDK spans
-  keep `mcp.protocol.version` only for a version ModelContextProtocol 2.4.0 supports and
-  `_OTHER` otherwise (#1).
+  metrics lose `mcp.method.name`, `gen_ai.tool.name` and `mcp.protocol.version`;
+  the SDK spans keep `mcp.protocol.version` only for a version
+  ModelContextProtocol 2.4.0 supports and `_OTHER` otherwise (#1).
 - New always-on flow spans for login, refresh, step-up and erasure, audit
   seal, checkpoint and verify, notification publish, realtime delivery and mail
   fan-out, and realtime connect, session check and session end. Tags are
@@ -65,9 +65,9 @@
   the MCP SDK reads the request, so a caller no longer joins, samples or tags
   the server's traces through `params._meta`; HTTP headers follow the request
   correlation trust policy when the host registers request correlation
-  (`AddTasselliRequestCorrelation` or `AddTasselliHttpDiagnostics`), otherwise ASP.NET
-  Core's default propagator accepts the caller's `traceparent` and `baggage`. The SDK span nests under `tasselli.mcp.transport`.
-  The new overload
+  (`AddTasselliRequestCorrelation` or `AddTasselliHttpDiagnostics`), otherwise
+  ASP.NET Core's default propagator accepts the caller's `traceparent` and
+  `baggage`. The SDK span nests under `tasselli.mcp.transport`. The new overload
   `MapTasselliMcp(route, policy, trustCallerTraceContext: true)` keeps the
   caller's trace (#1).
 - The OTLP log export keeps only the category, level, event id and trace ids

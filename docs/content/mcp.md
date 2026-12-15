@@ -162,8 +162,8 @@ nests under `tasselli.mcp.transport` and follows the HTTP request's trace and
 applies only when the host registers request correlation, through
 `AddTasselliRequestCorrelation` or `AddTasselliHttpDiagnostics`; without it the
 ASP.NET Core default propagator accepts the caller's `traceparent` and
-`baggage` headers. Other `_meta` fields are kept. To let callers continue their trace, for example an agent you
-run yourself:
+`baggage` headers. Other `_meta` fields are kept. To let callers continue their
+trace, for example an agent you run yourself:
 
 ```csharp
 app.MapTasselliMcp("/mcp", "mcp", trustCallerTraceContext: true);
