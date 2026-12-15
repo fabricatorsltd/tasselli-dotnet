@@ -113,7 +113,8 @@ public static class MailOutboxTenantRegistration
 
 // Marks which outbox dispatcher, or mail erasure, a registration added, so
 // the start check can refuse both: the router lists the account database too,
-// and two loops would pass it, two erasures would erase it twice.
+// and two loops would pass it, two erasures would erase it twice. A tenant
+// dispatcher with the single-database erasure would leave tenant mail unerased.
 internal sealed record MailDispatcherKind(bool Tenant);
 
 internal sealed record MailErasureKind(bool Tenant);
@@ -143,6 +144,15 @@ internal sealed class MailDispatcherStartCheck(
         {
             throw new InvalidOperationException(
                 "Register either AddTasselliMailErasure or AddTasselliTenantMailErasure, not both: the tenant erasure also erases the account database."
+            );
+        }
+        if (
+            registered.Any(kind => kind.Tenant)
+            && erasing.Any(kind => !kind.Tenant)
+        )
+        {
+            throw new InvalidOperationException(
+                "Register AddTasselliTenantMailErasure with AddTasselliTenantMailOutboxDispatcher: AddTasselliMailErasure erases one database and leaves the other tenant databases."
             );
         }
         return Task.CompletedTask;

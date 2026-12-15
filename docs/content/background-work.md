@@ -423,7 +423,9 @@ own participant erases them. With one database per tenant, register
 the router and reports one entry per database, for example `mail:3`, under the
 participant `tasselli.mail`. A database that fails is reported `Failed` and the
 next one still runs; rerun the erasure with the same `ErasureId`. Start fails when
-`AddTasselliMailErasure<TContext>` is registered as well.
+`AddTasselliMailErasure<TContext>` is registered as well, and when it is registered
+next to `AddTasselliTenantMailOutboxDispatcher`, which would leave the other tenant
+databases unerased.
 
 ### Options
 

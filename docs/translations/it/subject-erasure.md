@@ -66,8 +66,11 @@ database, come `mail:3`, sotto il partecipante `tasselli.mail`, così il report 
 stessa forma per ogni soggetto. Un database che fallisce viene riportato `Failed`
 con `Erasure.ParticipantFailed` e il successivo viene eseguito comunque; riesegui
 con lo stesso `ErasureId`. L'avvio fallisce quando sono presenti entrambe le
-registrazioni, perché il router elenca anche il database degli account. Richiede
-`AddTasselliMailOutbox` e il ruolo di accesso `Application`.
+registrazioni, perché il router elenca anche il database degli account. Fallisce
+anche quando `AddTasselliTenantMailOutboxDispatcher` è registrato con
+`AddTasselliMailErasure<TContext>()`, che lascerebbe senza cancellazione gli altri
+database dei tenant. Richiede `AddTasselliMailOutbox` e il ruolo di accesso
+`Application`.
 
 ## Prima di chiamarlo
 

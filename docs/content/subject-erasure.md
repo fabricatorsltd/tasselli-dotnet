@@ -64,8 +64,10 @@ index, such as `mail:3`, under the participant `tasselli.mail`, so the report ha
 the same shape for every subject. A database that fails is reported `Failed` with
 `Erasure.ParticipantFailed` and the next one still runs; run again with the same
 `ErasureId`. Start fails when both registrations are present, because the router
-lists the account database too. It needs `AddTasselliMailOutbox` and the
-`Application` access role.
+lists the account database too. It also fails when
+`AddTasselliTenantMailOutboxDispatcher` is registered with
+`AddTasselliMailErasure<TContext>()`, which would leave the other tenant databases
+unerased. It needs `AddTasselliMailOutbox` and the `Application` access role.
 
 ## Before you call it
 

@@ -500,6 +500,31 @@ public sealed class MailTenantOutboxTests
     }
 
     [Fact]
+    public async Task StartRefusesTheTenantDispatcherWithTheSingleDatabaseErasure()
+    {
+        await using var fixture = new MailTenantFixture(2);
+        await fixture.InitializeAsync();
+        await using ServiceProvider mixed = fixture.Services(
+            new RecordingTransport(),
+            extra: services =>
+                services.AddTasselliMailErasure<MailOutboxContext>()
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            StartingAsync(mixed)
+        );
+        await using ServiceProvider single = fixture.Services(
+            new RecordingTransport(),
+            tenantDispatcher: false,
+            extra: services =>
+            {
+                services.AddTasselliMailOutboxDispatcher<MailOutboxContext>();
+                services.AddTasselliMailErasure<MailOutboxContext>();
+            }
+        );
+        await StartingAsync(single);
+    }
+
+    [Fact]
     public Task SqliteTenantErasureReportsOneEntryPerDatabase() =>
         ErasureAsync(false);
 
