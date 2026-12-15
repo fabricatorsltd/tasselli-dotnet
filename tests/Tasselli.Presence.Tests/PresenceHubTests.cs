@@ -361,6 +361,31 @@ public sealed class PresenceHubTests
     }
 
     [Fact]
+    public async Task AValidAnswerResetsTheFailuresWhenAJoinFails()
+    {
+        await using PresenceHost host = await PresenceHost.StartAsync();
+        await using Watcher anna = await Watcher.StartAsync(
+            host,
+            PresenceHost.Caller(1)
+        );
+        await anna.Connection.InvokeAsync("Watch", "order", "8812");
+        host.Authorizer.Answer = (_, _, _) =>
+            throw new InvalidOperationException("down");
+        await CheckAsync(host);
+        await CheckAsync(host);
+
+        host.Authorizer.Answer = (_, _, _) =>
+            ValueTask.FromResult(ScriptedAuthorizer.Agent);
+        await CheckAsync(host, new FailingGroups());
+        host.Authorizer.Answer = (_, _, _) =>
+            throw new InvalidOperationException("down");
+        await CheckAsync(host);
+        PresenceWatches watches =
+            host.App.Services.GetRequiredService<PresenceWatches>();
+        Assert.Equal(1, watches.Count);
+    }
+
+    [Fact]
     public async Task TheCheckFollowsTheVisibleGroups()
     {
         await using PresenceHost host = await PresenceHost.StartAsync();

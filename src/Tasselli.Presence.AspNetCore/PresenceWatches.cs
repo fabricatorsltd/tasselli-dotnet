@@ -384,6 +384,7 @@ public sealed partial class PresenceWatches(
                 [
                     .. watch.Groups.Union(visible, StringComparer.Ordinal),
                 ],
+                Failures = 0,
             };
             foreach (
                 string group in watch.Groups.Except(
