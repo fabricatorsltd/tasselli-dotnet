@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.ActionConfirmation;
@@ -67,6 +69,47 @@ internal sealed record DeviceKeySupport(
     internal TimeSpan AttestationTimeout { get; init; } =
         TimeSpan.FromSeconds(10);
 
+    // The detection writer, when the host registered one, and the hour each
+    // subject and rule last signalled.
+    internal ISecuritySignalWriter? Signals { get; init; }
+
+    internal DeviceKeySignalState SignalState { get; init; } = new();
+
+    // One signal per subject and rule per clock hour, best effort: a broken
+    // writer never changes the answer. No key id, client or address.
+    internal void Signal(
+        string rule,
+        SecuritySeverity severity,
+        AuthenticationSubject subject,
+        DateTimeOffset now,
+        string detail
+    )
+    {
+        if (Signals is null)
+        {
+            return;
+        }
+        string key = AuthenticationRules.SubjectKey(subject);
+        if (!SignalState.TryClaim(key, rule, now))
+        {
+            return;
+        }
+        try
+        {
+            Signals.TryWrite(
+                new SecuritySignal(Guid.NewGuid(), rule, severity, now)
+                {
+                    SubjectKey = key,
+                    Detail = detail,
+                }
+            );
+        }
+#pragma warning disable CA1031 // A broken writer never changes the answer; the writer counts what it refuses.
+        catch (Exception)
+#pragma warning restore CA1031
+        { }
+    }
+
     // The native clients a device key counts on: those the option lists,
     // none without the registration. A key of a client the option no longer
     // lists counts nowhere, as nothing can sign with it there.
@@ -100,5 +143,50 @@ internal sealed record DeviceKeySupport(
                 services.GetService<IActionConfirmationStore>(),
                 services.GetService<IAuthenticationAttemptLimiter>(),
                 services.GetService<AuthenticationPolicyEvaluator>()
-            );
+            )
+            {
+                Signals = services.GetService<ISecuritySignalWriter>(),
+                SignalState = services.GetService<DeviceKeySignalState>()
+                    ?? new(),
+            };
+}
+
+// The hour each subject and rule last raised a device key signal, shared by
+// every request scope. At the cap the set is cleared, so memory stays bounded
+// and a subject may signal twice in that hour.
+internal sealed class DeviceKeySignalState
+{
+    private const int MaximumEntries = 10_000;
+
+    private readonly ConcurrentDictionary<(string, string), long> _hours =
+        new();
+
+    // True at most once per subject, rule and clock hour.
+    internal bool TryClaim(string subjectKey, string rule, DateTimeOffset now)
+    {
+        long hour = now.ToUnixTimeSeconds() / 3600;
+        if (_hours.Count >= MaximumEntries)
+        {
+            _hours.Clear();
+        }
+        while (true)
+        {
+            if (_hours.TryAdd((subjectKey, rule), hour))
+            {
+                return true;
+            }
+            if (!_hours.TryGetValue((subjectKey, rule), out long seen))
+            {
+                continue;
+            }
+            if (seen >= hour)
+            {
+                return false;
+            }
+            if (_hours.TryUpdate((subjectKey, rule), hour, seen))
+            {
+                return true;
+            }
+        }
+    }
 }

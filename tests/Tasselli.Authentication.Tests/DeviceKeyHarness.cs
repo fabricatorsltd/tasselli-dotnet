@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
@@ -26,6 +27,7 @@ internal sealed class DeviceKeyHarness : IAsyncDisposable
     public RecordingLimiter Limiter { get; } = new();
     public FakeAttestation Attestation { get; } = new();
     public FakeActions Actions { get; } = new();
+    public RecordingSignals Signals { get; } = new();
     public List<SecurityEvent> Events { get; } = [];
     public AuthenticationActorScope Scope { get; } = new();
     public AuthenticationPolicyEvaluator? Policies { get; set; }
@@ -77,6 +79,7 @@ internal sealed class DeviceKeyHarness : IAsyncDisposable
             )
             {
                 AttestationTimeout = AttestationTimeout,
+                Signals = Signals,
             }
         );
 
@@ -270,6 +273,17 @@ internal sealed class RecordingLimiter : IAuthenticationAttemptLimiter
         DateTimeOffset acquiredAt,
         CancellationToken cancellationToken
     ) => Task.CompletedTask;
+}
+
+internal sealed class RecordingSignals : ISecuritySignalWriter
+{
+    public List<SecuritySignal> Written { get; } = [];
+
+    public bool TryWrite(SecuritySignal signal)
+    {
+        Written.Add(signal);
+        return true;
+    }
 }
 
 internal sealed class FakeAttestation : IDeviceKeyAttestationRunner

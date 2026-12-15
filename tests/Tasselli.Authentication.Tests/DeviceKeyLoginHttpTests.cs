@@ -921,6 +921,136 @@ public sealed class DeviceKeyLoginHttpTests
         }
     }
 
+    internal static Task<LoginHost> StartAsync(
+        Action<TasselliIdentityOptions>? identity = null,
+        Action<DeviceKeyOptions>? keys = null,
+        Action<IServiceCollection>? more = null,
+        AccessPeer? peer = null,
+        AccessOutcome? outcome = null,
+        ImmutableArray<AccessRule>? rules = null,
+        Action<WebApplication>? map = null
+    ) =>
+        LoginHost.StartAsync(
+            identity: options =>
+            {
+                options.StepUpMethods |= StrongAuthenticationMethods.DeviceKey;
+                options.Mfa.AllowedFactors |=
+                    StrongAuthenticationMethods.DeviceKey;
+                options.AllowRecoveryFactorReplacement = true;
+                identity?.Invoke(options);
+            },
+            services: collection =>
+            {
+                collection.Configure<StrongAuthenticationOptions>(options =>
+                    options.Methods |= StrongAuthenticationMethods.DeviceKey
+                );
+                collection.Configure<SessionHttpOptions>(options =>
+                    options.NativeClients = Clients()
+                );
+                collection.AddTasselliDeviceKeys(options =>
+                {
+                    options.Clients = ["ios"];
+                    keys?.Invoke(options);
+                });
+                more?.Invoke(collection);
+                if (peer is not null)
+                {
+                    LoginAccessHttpTests.Access(peer, outcome, rules)(
+                        collection
+                    );
+                }
+            },
+            map: map
+        );
+
+    internal static ECDsa NewKey() =>
+        ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+    internal static async Task SeedKeyAsync(
+        LoginHost host,
+        ECDsa key,
+        string client = "ios"
+    )
+    {
+        AuthenticationAccount account = await host.F.AccountAsync();
+        Assert.True(
+            await host.F.Store.TryCommitAsync(
+                new(
+                    account with
+                    {
+                        DeviceKeys =
+                        [
+                            .. account.DeviceKeys,
+                            new(
+                                DeviceKeyHarness.KeyId(key),
+                                "iPhone",
+                                DeviceKeyHarness.PublicKey(key),
+                                "ES256",
+                                client,
+                                host.F.Clock.GetUtcNow()
+                            ),
+                        ],
+                    },
+                    account.Version,
+                    null,
+                    host.F.Clock.GetUtcNow(),
+                    1,
+                    "Test.Seeded"
+                ),
+                default
+            )
+        );
+    }
+
+    internal static async Task<JsonElement> BeginAsync(
+        LoginClient client,
+        string continuation,
+        string keyId
+    ) =>
+        await LoginHost.ValueAsync(
+            await client.PostAsync(
+                client.Path("/second-factor/device-key"),
+                new { continuation, keyId }
+            )
+        );
+
+    internal static Task<HttpResponseMessage> CompleteAsync(
+        LoginClient client,
+        string continuation,
+        JsonElement challenge,
+        ECDsa key,
+        bool remember = false
+    ) =>
+        client.PostAsync(
+            client.Path("/second-factor/device-key/complete"),
+            new
+            {
+                continuation,
+                challengeId = challenge.GetProperty("challengeId").GetString(),
+                signature = DeviceKeyHarness.Sign(
+                    key,
+                    Base64Url.DecodeFromChars(
+                        challenge.GetProperty("message").GetString()!
+                    )
+                ),
+                requestId = InteractiveSessionService.NewRequestId(),
+                rememberFactor = remember,
+            }
+        );
+
+    internal static async Task<string> CodeAsync(
+        HttpResponseMessage response,
+        HttpStatusCode status
+    )
+    {
+        using (response)
+        {
+            return (await LoginHost.ErrorAsync(response, status))
+                .GetProperty("code")
+                .GetString()!;
+        }
+    }
+
     private static Task<LoginHost> StartSourceAsync(
         Source source,
         bool upgrade,
@@ -971,48 +1101,6 @@ public sealed class DeviceKeyLoginHttpTests
             required(options);
             options.Mfa.AllowedFactors = StrongAuthenticationMethods.DeviceKey;
         };
-
-    private static Task<LoginHost> StartAsync(
-        Action<TasselliIdentityOptions>? identity = null,
-        Action<DeviceKeyOptions>? keys = null,
-        Action<IServiceCollection>? more = null,
-        AccessPeer? peer = null,
-        AccessOutcome? outcome = null,
-        ImmutableArray<AccessRule>? rules = null,
-        Action<WebApplication>? map = null
-    ) =>
-        LoginHost.StartAsync(
-            identity: options =>
-            {
-                options.StepUpMethods |= StrongAuthenticationMethods.DeviceKey;
-                options.Mfa.AllowedFactors |=
-                    StrongAuthenticationMethods.DeviceKey;
-                options.AllowRecoveryFactorReplacement = true;
-                identity?.Invoke(options);
-            },
-            services: collection =>
-            {
-                collection.Configure<StrongAuthenticationOptions>(options =>
-                    options.Methods |= StrongAuthenticationMethods.DeviceKey
-                );
-                collection.Configure<SessionHttpOptions>(options =>
-                    options.NativeClients = Clients()
-                );
-                collection.AddTasselliDeviceKeys(options =>
-                {
-                    options.Clients = ["ios"];
-                    keys?.Invoke(options);
-                });
-                more?.Invoke(collection);
-                if (peer is not null)
-                {
-                    LoginAccessHttpTests.Access(peer, outcome, rules)(
-                        collection
-                    );
-                }
-            },
-            map: map
-        );
 
     // A password proof minted by a host route that names no access point,
     // for the session /login of the calling native client.
@@ -1137,44 +1225,6 @@ public sealed class DeviceKeyLoginHttpTests
             ),
         ];
 
-    private static ECDsa NewKey() => ECDsa.Create(ECCurve.NamedCurves.nistP256);
-
-    private static async Task SeedKeyAsync(
-        LoginHost host,
-        ECDsa key,
-        string client = "ios"
-    )
-    {
-        AuthenticationAccount account = await host.F.AccountAsync();
-        Assert.True(
-            await host.F.Store.TryCommitAsync(
-                new(
-                    account with
-                    {
-                        DeviceKeys =
-                        [
-                            .. account.DeviceKeys,
-                            new(
-                                DeviceKeyHarness.KeyId(key),
-                                "iPhone",
-                                DeviceKeyHarness.PublicKey(key),
-                                "ES256",
-                                client,
-                                host.F.Clock.GetUtcNow()
-                            ),
-                        ],
-                    },
-                    account.Version,
-                    null,
-                    host.F.Clock.GetUtcNow(),
-                    1,
-                    "Test.Seeded"
-                ),
-                default
-            )
-        );
-    }
-
     private static async Task SeedRecoveryAsync(LoginHost host)
     {
         AuthenticationAccount account = await host.F.AccountAsync();
@@ -1226,42 +1276,6 @@ public sealed class DeviceKeyLoginHttpTests
         return secret;
     }
 
-    private static async Task<JsonElement> BeginAsync(
-        LoginClient client,
-        string continuation,
-        string keyId
-    ) =>
-        await LoginHost.ValueAsync(
-            await client.PostAsync(
-                client.Path("/second-factor/device-key"),
-                new { continuation, keyId }
-            )
-        );
-
-    private static Task<HttpResponseMessage> CompleteAsync(
-        LoginClient client,
-        string continuation,
-        JsonElement challenge,
-        ECDsa key,
-        bool remember = false
-    ) =>
-        client.PostAsync(
-            client.Path("/second-factor/device-key/complete"),
-            new
-            {
-                continuation,
-                challengeId = challenge.GetProperty("challengeId").GetString(),
-                signature = DeviceKeyHarness.Sign(
-                    key,
-                    Base64Url.DecodeFromChars(
-                        challenge.GetProperty("message").GetString()!
-                    )
-                ),
-                requestId = InteractiveSessionService.NewRequestId(),
-                rememberFactor = remember,
-            }
-        );
-
     private static string[] MessageLines(JsonElement challenge) =>
         Encoding
             .ASCII.GetString(
@@ -1279,19 +1293,6 @@ public sealed class DeviceKeyLoginHttpTests
             .GetProperty("session")
             .GetProperty("assurance")
             .GetString()!;
-
-    private static async Task<string> CodeAsync(
-        HttpResponseMessage response,
-        HttpStatusCode status
-    )
-    {
-        using (response)
-        {
-            return (await LoginHost.ErrorAsync(response, status))
-                .GetProperty("code")
-                .GetString()!;
-        }
-    }
 
     // The methods a password login is asked for, signedIn when it needs
     // none, or the code of the error that ends it.

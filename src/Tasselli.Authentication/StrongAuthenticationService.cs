@@ -1814,7 +1814,8 @@ public sealed partial class StrongAuthenticationService(
         DateTimeOffset? authenticatedAt = null,
         bool recentProviderSession = false,
         RememberedFactorGrant? remembered = null,
-        string? actionChallengeId = null
+        string? actionChallengeId = null,
+        string? eventCode = null
     )
     {
         AuthenticationAccount read = account;
@@ -1868,9 +1869,12 @@ public sealed partial class StrongAuthenticationService(
                     expectedVersion,
                     account.SecurityVersion,
                     consumed,
-                    recentProviderSession
-                        ? "Authentication.VerifiedRecentSession"
-                        : "Authentication.Verified",
+                    eventCode
+                        ?? (
+                            recentProviderSession
+                                ? "Authentication.VerifiedRecentSession"
+                                : "Authentication.Verified"
+                        ),
                     cancellationToken
                 )
             )

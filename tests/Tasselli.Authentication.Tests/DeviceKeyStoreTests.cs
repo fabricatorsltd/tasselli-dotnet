@@ -233,6 +233,21 @@ public sealed class DeviceKeyStoreTests
         ECDsa key = h.NewKey();
         await CommitKeysAsync(h, Other, [h.Credential(key)]);
 
+        // The foreign key signal asks the index whether any account holds an id.
+        string id = DeviceKeyHarness.KeyId(key);
+        Assert.True(
+            await h.F.Store.HoldsDeviceKeyAsync(Other.Authority, id, default)
+        );
+        Assert.False(
+            await h.F.Store.HoldsDeviceKeyAsync(
+                Other.Authority,
+                DeviceKeyHarness.KeyId(h.NewKey()),
+                default
+            )
+        );
+        Assert.False(
+            await h.F.Store.HoldsDeviceKeyAsync("another", id, default)
+        );
         Assert.Equal(
             "Authentication.FactorAlreadyExists",
             await h.CodeAsync(() => h.EnrollAsync(key))
@@ -248,6 +263,9 @@ public sealed class DeviceKeyStoreTests
         Assert.Equal(
             0,
             await IndexRowsAsync(h, AuthenticationRules.SubjectKey(Other))
+        );
+        Assert.False(
+            await h.F.Store.HoldsDeviceKeyAsync(Other.Authority, id, default)
         );
         await h.EnrollAsync(key);
         Assert.Single((await h.AccountAsync()).DeviceKeys);

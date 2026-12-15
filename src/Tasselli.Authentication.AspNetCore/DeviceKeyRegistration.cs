@@ -97,6 +97,7 @@ public static class DeviceKeyRegistration
             )
             .ValidateOnStart();
         services.TryAddSingleton<DeviceKeyRegistered>();
+        services.TryAddSingleton<DeviceKeySignalState>();
         services.TryAddScoped<
             IDeviceKeyAttestationRunner,
             DeviceKeyAttestationRunner

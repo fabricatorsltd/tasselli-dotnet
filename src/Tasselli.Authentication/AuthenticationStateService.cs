@@ -122,7 +122,7 @@ public sealed record AuthenticationMfaStateV2(
     /// <summary>The factor kinds that count for compliance and may be newly enrolled.</summary>
     public ImmutableArray<string> AllowedFactors { get; init; } = [];
 
-    /// <summary>Since 0.36.0: written only when true, for a SetupRequired session: the subject's factor is a device key of another native client, so enrolling one here cannot succeed. Names no client, device or key.</summary>
+    /// <summary>Since 0.35.0: written only when true, for a SetupRequired session: the subject's factor is a device key of another native client, so enrolling one here cannot succeed. Names no client, device or key.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool FactorElsewhere { get; init; }
 }

@@ -2,6 +2,7 @@ using System.Buffers.Text;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Text.Json;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.ActionConfirmation;
@@ -12,7 +13,7 @@ namespace Tasselli.Authentication;
 public sealed partial class StrongAuthenticationService
 {
     /// <summary>
-    /// Since 0.36.0: starts the enrollment of a device key from a native
+    /// Since 0.35.0: starts the enrollment of a device key from a native
     /// session of a listed client. Factor management applies as for a
     /// passkey, with device keys counted on every client, so a subject with
     /// no factor at all enrolls under a fresh Primary session when the
@@ -117,7 +118,7 @@ public sealed partial class StrongAuthenticationService
     }
 
     /// <summary>
-    /// Since 0.36.0: completes the enrollment with the public key (base64url
+    /// Since 0.35.0: completes the enrollment with the public key (base64url
     /// SubjectPublicKeyInfo of 91 bytes) and the ES256 signature of the
     /// enroll message (base64url ASN.1 DER). A malformed key or evidence is
     /// Authentication.InvalidInput; a bad signature spends an attempt. The
@@ -131,6 +132,397 @@ public sealed partial class StrongAuthenticationService
         string signature,
         DeviceKeyAttestationEvidence? attestation = null,
         CancellationToken cancellationToken = default
+    )
+    {
+        try
+        {
+            DeviceKeyEnrolled enrolled = await EnrollCoreAsync(
+                challengeId,
+                publicKey,
+                signature,
+                attestation,
+                cancellationToken
+            );
+            DeviceKeyTelemetry.Enrolled("enrolled");
+            return enrolled;
+        }
+        catch (StrongAuthenticationException error)
+        {
+            DeviceKeyTelemetry.Enrolled(
+                DeviceKeyTelemetry.EnrollmentOutcome(error)
+            );
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Since 0.35.0: starts a step-up with a device key of the session's
+    /// client. With actionChallengeId (an RFC 0001 action challenge of this
+    /// subject and session that is still open) the message names that action
+    /// and the proof is accepted only by the verification of that challenge.
+    /// It needs no biometric and changes nothing on the account.
+    /// </summary>
+    public async Task<DeviceKeyChallenge> BeginDeviceKeyStepUpAsync(
+        string keyId,
+        string? actionChallengeId = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        DeviceKeySupport support = Support();
+        AuthenticationActor actor = await ActorAsync(cancellationToken);
+        AuthenticationSubject subject = RequireSubject(actor);
+        RefuseImpersonation(actor, AuthenticationPurpose.StepUp);
+        AuthenticationPolicy policy = await PolicyAsync(
+            actor,
+            subject,
+            AuthenticationOperation.StepUp,
+            cancellationToken
+        );
+        RequireMethod(policy, StrongAuthenticationMethods.DeviceKey);
+        string client = OwnClient(actor, support);
+        AuthenticationAccount account = await AccountAsync(
+            subject,
+            cancellationToken
+        );
+        RequireVerificationActor(
+            actor,
+            policy,
+            AuthenticationPurpose.StepUp,
+            account
+        );
+        AuthenticationRules.Text(keyId, 64);
+        if (
+            !account.DeviceKeys.Any(key =>
+                key.Id == keyId && key.ClientId == client
+            )
+        )
+        {
+            await SignalForeignAsync(
+                support,
+                account,
+                keyId,
+                cancellationToken
+            );
+            throw Error("Authentication.MethodUnavailable");
+        }
+        string? action = null;
+        if (actionChallengeId is not null)
+        {
+            action = await OpenActionAsync(
+                support,
+                actor,
+                subject,
+                actionChallengeId,
+                cancellationToken
+            );
+        }
+        AuthenticationChallenge challenge = Challenge(
+            actor,
+            policy,
+            subject,
+            AuthenticationPurpose.StepUp,
+            StrongAuthenticationMethods.DeviceKey,
+            account.SecurityVersion,
+            "",
+            _options.VerificationLifetime,
+            account.CredentialVersion
+        );
+        byte[] message = DeviceKeyMessage.Write(
+            action is null
+                ? DeviceKeyMessagePurpose.StepUp
+                : DeviceKeyMessagePurpose.Action,
+            client,
+            keyId,
+            actor.SessionBinding,
+            challenge.Id,
+            challenge.ExpiresAt,
+            action,
+            actionChallengeId
+        );
+        challenge = challenge with
+        {
+            VerifierState = JsonSerializer.Serialize(
+                new DeviceKeyState(Base64Url.EncodeToString(message), client)
+                {
+                    KeyId = keyId,
+                    ActionChallengeId = actionChallengeId,
+                }
+            ),
+        };
+        await store.CreateChallengeAsync(challenge, cancellationToken);
+        return new(
+            challenge.Id,
+            Base64Url.EncodeToString(message),
+            challenge.ExpiresAt
+        );
+    }
+
+    /// <summary>
+    /// Since 0.35.0: verifies the signature of the message of a step-up
+    /// challenge and mints a one-use MultiFactor proof, as a TOTP code does.
+    /// A proof of an action challenge carries it and is redeemed only by that
+    /// action's verification.
+    /// </summary>
+    public async Task<AuthenticationTicket> CompleteDeviceKeyStepUpAsync(
+        string challengeId,
+        string signature,
+        CancellationToken cancellationToken = default
+    )
+    {
+        using Activity? activity = StartStepUp("device-key");
+        string purpose = "step-up";
+        try
+        {
+            AuthenticationTicket ticket =
+                await CompleteDeviceKeyStepUpCoreAsync(
+                    challengeId,
+                    signature,
+                    value => purpose = value,
+                    cancellationToken
+                );
+            DeviceKeyTelemetry.Verified(purpose, "verified");
+            return ticket;
+        }
+        catch (Exception error)
+            when (AuthenticationActivities.Fail(activity, error))
+        {
+            throw;
+        }
+        catch (StrongAuthenticationException error)
+        {
+            DeviceKeyTelemetry.Verified(
+                purpose,
+                DeviceKeyTelemetry.VerificationOutcome(error)
+            );
+            throw;
+        }
+    }
+
+    /// <summary>The login flow's second factor: begins a sign-in signature with a device key of the continuation's client. The account read that stamps the challenge must still be at epoch; a policy, when given, replaces the authority's.</summary>
+    internal async Task<DeviceKeyChallenge> BeginDeviceKeyLoginAsync(
+        string keyId,
+        LoginEpoch epoch,
+        AuthenticationPolicy? policyOverride,
+        CancellationToken cancellationToken
+    )
+    {
+        DeviceKeySupport support = Support();
+        AuthenticationActor actor = await ActorAsync(cancellationToken);
+        AuthenticationSubject subject = RequireSubject(actor);
+        RefuseImpersonation(actor, AuthenticationPurpose.Login);
+        AuthenticationPolicy policy = await PolicyAsync(
+            actor,
+            subject,
+            AuthenticationOperation.Login,
+            policyOverride,
+            cancellationToken
+        );
+        RequireMethod(policy, StrongAuthenticationMethods.DeviceKey);
+        string client = OwnClient(actor, support);
+        AuthenticationAccount account = await AccountAsync(
+            subject,
+            cancellationToken
+        );
+        CheckLoginEpoch(epoch, account);
+        RequireVerificationActor(
+            actor,
+            policy,
+            AuthenticationPurpose.Login,
+            account
+        );
+        AuthenticationRules.Text(keyId, 64);
+        if (
+            !account.DeviceKeys.Any(key =>
+                key.Id == keyId && key.ClientId == client
+            )
+        )
+        {
+            await SignalForeignAsync(
+                support,
+                account,
+                keyId,
+                cancellationToken
+            );
+            throw Error("Authentication.MethodUnavailable");
+        }
+        AuthenticationChallenge challenge = Challenge(
+            actor,
+            policy,
+            subject,
+            AuthenticationPurpose.Login,
+            StrongAuthenticationMethods.DeviceKey,
+            account.SecurityVersion,
+            "",
+            _options.VerificationLifetime,
+            account.CredentialVersion
+        );
+        byte[] message = DeviceKeyMessage.Write(
+            DeviceKeyMessagePurpose.Login,
+            client,
+            keyId,
+            actor.SessionBinding,
+            challenge.Id,
+            challenge.ExpiresAt,
+            null,
+            null
+        );
+        challenge = challenge with
+        {
+            VerifierState = JsonSerializer.Serialize(
+                new DeviceKeyState(Base64Url.EncodeToString(message), client)
+                {
+                    KeyId = keyId,
+                }
+            ),
+        };
+        await store.CreateChallengeAsync(challenge, cancellationToken);
+        return new(
+            challenge.Id,
+            Base64Url.EncodeToString(message),
+            challenge.ExpiresAt
+        );
+    }
+
+    /// <summary>The login flow's second factor: verifies the signature and mints a MultiFactor proof for the session login. Without mint the challenge is spent and the key's use recorded, but no proof is minted (null).</summary>
+    internal async Task<AuthenticationTicket?> CompleteDeviceKeyLoginAsync(
+        string challengeId,
+        string signature,
+        LoginEpoch epoch,
+        AuthenticationPolicy? policyOverride,
+        bool mint,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            AuthenticationTicket? ticket = await LoginCoreAsync(
+                challengeId,
+                signature,
+                epoch,
+                policyOverride,
+                mint,
+                cancellationToken
+            );
+            DeviceKeyTelemetry.Verified("login", "verified");
+            return ticket;
+        }
+        catch (StrongAuthenticationException error)
+        {
+            DeviceKeyTelemetry.Verified(
+                "login",
+                DeviceKeyTelemetry.VerificationOutcome(error)
+            );
+            throw;
+        }
+    }
+
+    private async Task<AuthenticationTicket?> LoginCoreAsync(
+        string challengeId,
+        string signature,
+        LoginEpoch epoch,
+        AuthenticationPolicy? policyOverride,
+        bool mint,
+        CancellationToken cancellationToken
+    )
+    {
+        DeviceKeySupport support = Support();
+        AuthenticationActor actor = await ActorAsync(cancellationToken);
+        AuthenticationSubject subject = RequireSubject(actor);
+        RefuseImpersonation(actor, AuthenticationPurpose.Login);
+        AuthenticationPolicy policy = await PolicyAsync(
+            actor,
+            subject,
+            AuthenticationOperation.Login,
+            policyOverride,
+            cancellationToken
+        );
+        RequireMethod(policy, StrongAuthenticationMethods.DeviceKey);
+        string client = OwnClient(actor, support);
+        AuthenticationAccount current = await AccountAsync(
+            subject,
+            cancellationToken
+        );
+        RequireVerificationActor(
+            actor,
+            policy,
+            AuthenticationPurpose.Login,
+            current
+        );
+        AuthenticationChallenge challenge = await BoundChallengeAsync(
+            challengeId,
+            actor,
+            policy,
+            AuthenticationPurpose.Login,
+            StrongAuthenticationMethods.DeviceKey,
+            cancellationToken
+        );
+        AuthenticationAccount account = await AccountAsync(
+            subject,
+            cancellationToken
+        );
+        CheckEpoch(challenge, account);
+        CheckLoginEpoch(epoch, account);
+        DeviceKeyState state = ReadState(challenge, client);
+        DeviceKeyCredential key = account.DeviceKeys.FirstOrDefault(value =>
+            value.Id == state.KeyId && value.ClientId == client
+        ) ?? throw Error("Authentication.InvalidProof");
+        byte[] message = Base64Url.DecodeFromChars(state.Message);
+        await RequireSignatureAsync(
+            support,
+            challenge,
+            account.Subject,
+            key,
+            message,
+            signature,
+            cancellationToken
+        );
+        AuthenticationAssurance achieved = AuthenticationAssurance.MultiFactor;
+        RequireAssurance(achieved, policy, challenge);
+        DateTimeOffset usedAt = clock.GetUtcNow();
+        AuthenticationAccount Apply(AuthenticationAccount fresh) =>
+            fresh.DeviceKeys.FirstOrDefault(value => value.Id == key.Id)
+                is { } stored
+                ? fresh with
+                {
+                    DeviceKeys = fresh.DeviceKeys.Replace(
+                        stored,
+                        stored with
+                        {
+                            LastUsedAt = mint ? usedAt : stored.LastUsedAt,
+                        }
+                    ),
+                }
+                : throw Error("Authentication.InvalidProof");
+        if (!mint)
+        {
+            await CommitRetryingAsync(
+                account,
+                challenge,
+                "Authentication.DeviceKeyVerified",
+                Apply,
+                cancellationToken
+            );
+            return null;
+        }
+        return await TicketAsync(
+            Apply(account),
+            account.Version,
+            actor,
+            policy,
+            challenge,
+            achieved,
+            Apply,
+            cancellationToken,
+            eventCode: "Authentication.DeviceKeyVerified"
+        );
+    }
+
+    private async Task<DeviceKeyEnrolled> EnrollCoreAsync(
+        string challengeId,
+        string publicKey,
+        string signature,
+        DeviceKeyAttestationEvidence? attestation,
+        CancellationToken cancellationToken
     )
     {
         DeviceKeySupport support = Support();
@@ -300,312 +692,10 @@ public sealed partial class StrongAuthenticationService
         return new(keyId, codes);
     }
 
-    /// <summary>
-    /// Since 0.36.0: starts a step-up with a device key of the session's
-    /// client. With actionChallengeId (an RFC 0001 action challenge of this
-    /// subject and session that is still open) the message names that action
-    /// and the proof is accepted only by the verification of that challenge.
-    /// It needs no biometric and changes nothing on the account.
-    /// </summary>
-    public async Task<DeviceKeyChallenge> BeginDeviceKeyStepUpAsync(
-        string keyId,
-        string? actionChallengeId = null,
-        CancellationToken cancellationToken = default
-    )
-    {
-        DeviceKeySupport support = Support();
-        AuthenticationActor actor = await ActorAsync(cancellationToken);
-        AuthenticationSubject subject = RequireSubject(actor);
-        RefuseImpersonation(actor, AuthenticationPurpose.StepUp);
-        AuthenticationPolicy policy = await PolicyAsync(
-            actor,
-            subject,
-            AuthenticationOperation.StepUp,
-            cancellationToken
-        );
-        RequireMethod(policy, StrongAuthenticationMethods.DeviceKey);
-        string client = OwnClient(actor, support);
-        AuthenticationAccount account = await AccountAsync(
-            subject,
-            cancellationToken
-        );
-        RequireVerificationActor(
-            actor,
-            policy,
-            AuthenticationPurpose.StepUp,
-            account
-        );
-        AuthenticationRules.Text(keyId, 64);
-        if (
-            !account.DeviceKeys.Any(key =>
-                key.Id == keyId && key.ClientId == client
-            )
-        )
-        {
-            throw Error("Authentication.MethodUnavailable");
-        }
-        string? action = null;
-        if (actionChallengeId is not null)
-        {
-            action = await OpenActionAsync(
-                support,
-                actor,
-                subject,
-                actionChallengeId,
-                cancellationToken
-            );
-        }
-        AuthenticationChallenge challenge = Challenge(
-            actor,
-            policy,
-            subject,
-            AuthenticationPurpose.StepUp,
-            StrongAuthenticationMethods.DeviceKey,
-            account.SecurityVersion,
-            "",
-            _options.VerificationLifetime,
-            account.CredentialVersion
-        );
-        byte[] message = DeviceKeyMessage.Write(
-            action is null
-                ? DeviceKeyMessagePurpose.StepUp
-                : DeviceKeyMessagePurpose.Action,
-            client,
-            keyId,
-            actor.SessionBinding,
-            challenge.Id,
-            challenge.ExpiresAt,
-            action,
-            actionChallengeId
-        );
-        challenge = challenge with
-        {
-            VerifierState = JsonSerializer.Serialize(
-                new DeviceKeyState(Base64Url.EncodeToString(message), client)
-                {
-                    KeyId = keyId,
-                    ActionChallengeId = actionChallengeId,
-                }
-            ),
-        };
-        await store.CreateChallengeAsync(challenge, cancellationToken);
-        return new(
-            challenge.Id,
-            Base64Url.EncodeToString(message),
-            challenge.ExpiresAt
-        );
-    }
-
-    /// <summary>
-    /// Since 0.36.0: verifies the signature of the message of a step-up
-    /// challenge and mints a one-use MultiFactor proof, as a TOTP code does.
-    /// A proof of an action challenge carries it and is redeemed only by that
-    /// action's verification.
-    /// </summary>
-    public async Task<AuthenticationTicket> CompleteDeviceKeyStepUpAsync(
-        string challengeId,
-        string signature,
-        CancellationToken cancellationToken = default
-    )
-    {
-        using Activity? activity = StartStepUp("device-key");
-        try
-        {
-            return await CompleteDeviceKeyStepUpCoreAsync(
-                challengeId,
-                signature,
-                cancellationToken
-            );
-        }
-        catch (Exception error)
-            when (AuthenticationActivities.Fail(activity, error))
-        {
-            throw;
-        }
-    }
-
-    /// <summary>The login flow's second factor: begins a sign-in signature with a device key of the continuation's client. The account read that stamps the challenge must still be at epoch; a policy, when given, replaces the authority's.</summary>
-    internal async Task<DeviceKeyChallenge> BeginDeviceKeyLoginAsync(
-        string keyId,
-        LoginEpoch epoch,
-        AuthenticationPolicy? policyOverride,
-        CancellationToken cancellationToken
-    )
-    {
-        DeviceKeySupport support = Support();
-        AuthenticationActor actor = await ActorAsync(cancellationToken);
-        AuthenticationSubject subject = RequireSubject(actor);
-        RefuseImpersonation(actor, AuthenticationPurpose.Login);
-        AuthenticationPolicy policy = await PolicyAsync(
-            actor,
-            subject,
-            AuthenticationOperation.Login,
-            policyOverride,
-            cancellationToken
-        );
-        RequireMethod(policy, StrongAuthenticationMethods.DeviceKey);
-        string client = OwnClient(actor, support);
-        AuthenticationAccount account = await AccountAsync(
-            subject,
-            cancellationToken
-        );
-        CheckLoginEpoch(epoch, account);
-        RequireVerificationActor(
-            actor,
-            policy,
-            AuthenticationPurpose.Login,
-            account
-        );
-        AuthenticationRules.Text(keyId, 64);
-        if (
-            !account.DeviceKeys.Any(key =>
-                key.Id == keyId && key.ClientId == client
-            )
-        )
-        {
-            throw Error("Authentication.MethodUnavailable");
-        }
-        AuthenticationChallenge challenge = Challenge(
-            actor,
-            policy,
-            subject,
-            AuthenticationPurpose.Login,
-            StrongAuthenticationMethods.DeviceKey,
-            account.SecurityVersion,
-            "",
-            _options.VerificationLifetime,
-            account.CredentialVersion
-        );
-        byte[] message = DeviceKeyMessage.Write(
-            DeviceKeyMessagePurpose.Login,
-            client,
-            keyId,
-            actor.SessionBinding,
-            challenge.Id,
-            challenge.ExpiresAt,
-            null,
-            null
-        );
-        challenge = challenge with
-        {
-            VerifierState = JsonSerializer.Serialize(
-                new DeviceKeyState(Base64Url.EncodeToString(message), client)
-                {
-                    KeyId = keyId,
-                }
-            ),
-        };
-        await store.CreateChallengeAsync(challenge, cancellationToken);
-        return new(
-            challenge.Id,
-            Base64Url.EncodeToString(message),
-            challenge.ExpiresAt
-        );
-    }
-
-    /// <summary>The login flow's second factor: verifies the signature and mints a MultiFactor proof for the session login. Without mint the challenge is spent and the key's use recorded, but no proof is minted (null).</summary>
-    internal async Task<AuthenticationTicket?> CompleteDeviceKeyLoginAsync(
-        string challengeId,
-        string signature,
-        LoginEpoch epoch,
-        AuthenticationPolicy? policyOverride,
-        bool mint,
-        CancellationToken cancellationToken
-    )
-    {
-        DeviceKeySupport support = Support();
-        AuthenticationActor actor = await ActorAsync(cancellationToken);
-        AuthenticationSubject subject = RequireSubject(actor);
-        RefuseImpersonation(actor, AuthenticationPurpose.Login);
-        AuthenticationPolicy policy = await PolicyAsync(
-            actor,
-            subject,
-            AuthenticationOperation.Login,
-            policyOverride,
-            cancellationToken
-        );
-        RequireMethod(policy, StrongAuthenticationMethods.DeviceKey);
-        string client = OwnClient(actor, support);
-        AuthenticationAccount current = await AccountAsync(
-            subject,
-            cancellationToken
-        );
-        RequireVerificationActor(
-            actor,
-            policy,
-            AuthenticationPurpose.Login,
-            current
-        );
-        AuthenticationChallenge challenge = await BoundChallengeAsync(
-            challengeId,
-            actor,
-            policy,
-            AuthenticationPurpose.Login,
-            StrongAuthenticationMethods.DeviceKey,
-            cancellationToken
-        );
-        AuthenticationAccount account = await AccountAsync(
-            subject,
-            cancellationToken
-        );
-        CheckEpoch(challenge, account);
-        CheckLoginEpoch(epoch, account);
-        DeviceKeyState state = ReadState(challenge, client);
-        DeviceKeyCredential key = account.DeviceKeys.FirstOrDefault(value =>
-            value.Id == state.KeyId && value.ClientId == client
-        ) ?? throw Error("Authentication.InvalidProof");
-        byte[] message = Base64Url.DecodeFromChars(state.Message);
-        if (
-            !DeviceKeyEncoding.TryParsePublicKey(key.PublicKey, out byte[] spki)
-            || !DeviceKeyEncoding.TryParseSignature(signature, out byte[] der)
-            || !DeviceKeyEncoding.Verify(spki, message, der)
-        )
-        {
-            await FailedAsync(challenge, cancellationToken);
-        }
-        AuthenticationAssurance achieved = AuthenticationAssurance.MultiFactor;
-        RequireAssurance(achieved, policy, challenge);
-        DateTimeOffset usedAt = clock.GetUtcNow();
-        AuthenticationAccount Apply(AuthenticationAccount fresh) =>
-            fresh.DeviceKeys.FirstOrDefault(value => value.Id == key.Id)
-                is { } stored
-                ? fresh with
-                {
-                    DeviceKeys = fresh.DeviceKeys.Replace(
-                        stored,
-                        stored with
-                        {
-                            LastUsedAt = mint ? usedAt : stored.LastUsedAt,
-                        }
-                    ),
-                }
-                : throw Error("Authentication.InvalidProof");
-        if (!mint)
-        {
-            await CommitRetryingAsync(
-                account,
-                challenge,
-                "Authentication.Verified",
-                Apply,
-                cancellationToken
-            );
-            return null;
-        }
-        return await TicketAsync(
-            Apply(account),
-            account.Version,
-            actor,
-            policy,
-            challenge,
-            achieved,
-            Apply,
-            cancellationToken
-        );
-    }
-
     private async Task<AuthenticationTicket> CompleteDeviceKeyStepUpCoreAsync(
         string challengeId,
         string signature,
+        Action<string> purposeKnown,
         CancellationToken cancellationToken
     )
     {
@@ -645,18 +735,20 @@ public sealed partial class StrongAuthenticationService
         );
         CheckEpoch(challenge, account);
         DeviceKeyState state = ReadState(challenge, client);
+        purposeKnown(state.ActionChallengeId is null ? "step-up" : "action");
         DeviceKeyCredential key = account.DeviceKeys.FirstOrDefault(value =>
             value.Id == state.KeyId && value.ClientId == client
         ) ?? throw Error("Authentication.InvalidProof");
         byte[] message = Base64Url.DecodeFromChars(state.Message);
-        if (
-            !DeviceKeyEncoding.TryParsePublicKey(key.PublicKey, out byte[] spki)
-            || !DeviceKeyEncoding.TryParseSignature(signature, out byte[] der)
-            || !DeviceKeyEncoding.Verify(spki, message, der)
-        )
-        {
-            await FailedAsync(challenge, cancellationToken);
-        }
+        await RequireSignatureAsync(
+            support,
+            challenge,
+            account.Subject,
+            key,
+            message,
+            signature,
+            cancellationToken
+        );
         AuthenticationAssurance achieved = AuthenticationAssurance.MultiFactor;
         RequireAssurance(achieved, policy, challenge);
         DateTimeOffset usedAt = clock.GetUtcNow();
@@ -683,8 +775,115 @@ public sealed partial class StrongAuthenticationService
             achieved,
             Apply,
             cancellationToken,
-            actionChallengeId: state.ActionChallengeId
+            actionChallengeId: state.ActionChallengeId,
+            eventCode: "Authentication.DeviceKeyVerified"
         );
+    }
+
+    // A signature that parses but does not verify for the enrolled key is the
+    // signal; one that does not parse, or a stored key that cannot be read,
+    // is only a failed attempt.
+    private async Task RequireSignatureAsync(
+        DeviceKeySupport support,
+        AuthenticationChallenge challenge,
+        AuthenticationSubject subject,
+        DeviceKeyCredential key,
+        byte[] message,
+        string signature,
+        CancellationToken token
+    )
+    {
+        if (
+            DeviceKeyEncoding.TryParsePublicKey(key.PublicKey, out byte[] spki)
+            && DeviceKeyEncoding.TryParseSignature(signature, out byte[] der)
+        )
+        {
+            if (DeviceKeyEncoding.Verify(spki, message, der))
+            {
+                return;
+            }
+            support.Signal(
+                SecurityRules.DeviceKeySignature,
+                SecuritySeverity.Medium,
+                subject,
+                clock.GetUtcNow(),
+                "A well-formed signature failed for an enrolled device key."
+            );
+        }
+        await FailedAsync(challenge, token);
+    }
+
+    // A key id this session cannot use that does exist: on another client of
+    // the subject or on another account. Best effort: a store that fails the
+    // lookup raises no signal and never changes the refusal.
+    private async Task SignalForeignAsync(
+        DeviceKeySupport support,
+        AuthenticationAccount account,
+        string keyId,
+        CancellationToken token
+    )
+    {
+        if (support.Signals is null)
+        {
+            return;
+        }
+        if (!account.DeviceKeys.Any(key => key.Id == keyId))
+        {
+            bool held;
+#pragma warning disable CA1031 // The signal is best effort; the caller refuses anyway.
+            try
+            {
+                held = await store.HoldsDeviceKeyAsync(
+                    account.Subject.Authority,
+                    keyId,
+                    token
+                );
+            }
+            catch (Exception error)
+                when (error is not OperationCanceledException)
+            {
+                return;
+            }
+#pragma warning restore CA1031
+            if (!held)
+            {
+                return;
+            }
+        }
+        support.Signal(
+            SecurityRules.DeviceKeyForeign,
+            SecuritySeverity.High,
+            account.Subject,
+            clock.GetUtcNow(),
+            "A device key id of another subject or client was named."
+        );
+    }
+
+    // The enrollment is refused: one audit row and one signal, then the error
+    // to throw. The caller has already spent the attempt.
+    private async Task<StrongAuthenticationException> RejectAttestationAsync(
+        DeviceKeySupport support,
+        AuthenticationChallenge challenge,
+        AuthenticationSubject subject,
+        CancellationToken token
+    )
+    {
+        DateTimeOffset now = clock.GetUtcNow();
+        await store.RecordSubjectEventAsync(
+            challenge.Authority,
+            subject,
+            "Authentication.DeviceKeyAttestationRejected",
+            now,
+            token
+        );
+        support.Signal(
+            SecurityRules.DeviceKeyAttestation,
+            SecuritySeverity.Medium,
+            subject,
+            now,
+            "The attestation evidence of a device key enrollment was rejected."
+        );
+        return Error("Authentication.AttestationRejected");
     }
 
     private DeviceKeySupport Support() =>
@@ -849,7 +1048,12 @@ public sealed partial class StrongAuthenticationService
                 _options.MaximumAttempts,
                 token
             );
-            throw Error("Authentication.AttestationRejected");
+            throw await RejectAttestationAsync(
+                support,
+                challenge,
+                subject,
+                token
+            );
         }
         IDeviceKeyAttestationRunner runner = support.Attestation
             ?? throw new InvalidOperationException(
@@ -890,7 +1094,12 @@ public sealed partial class StrongAuthenticationService
                 _options.MaximumAttempts,
                 token
             );
-            throw Error("Authentication.AttestationRejected");
+            throw await RejectAttestationAsync(
+                support,
+                challenge,
+                subject,
+                token
+            );
         }
         return new(evidence.Format, outcome.Verdict, clock.GetUtcNow());
     }

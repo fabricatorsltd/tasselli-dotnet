@@ -14,7 +14,7 @@ public enum StrongAuthenticationMethods
     Recovery = 4,
     Primary = 8,
 
-    /// <summary>Since 0.36.0: a P-256 key the native app holds in secure hardware; MultiFactor, on its owning client only.</summary>
+    /// <summary>Since 0.35.0: a P-256 key the native app holds in secure hardware; MultiFactor, on its owning client only.</summary>
     DeviceKey = 16,
 }
 
@@ -69,7 +69,7 @@ public enum FactorResetScope
     Passkeys = 2,
     Recovery = 4,
 
-    /// <summary>Since 0.36.0.</summary>
+    /// <summary>Since 0.35.0.</summary>
     DeviceKeys = 8,
     All = Totp | Passkeys | Recovery | DeviceKeys,
 }
@@ -98,7 +98,7 @@ public sealed record AuthenticationActor(
     /// <summary>The staff actor of an impersonation session, copied by the host from the session; step-up and factor management are then refused.</summary>
     public SessionActor? Impersonator { get; init; }
 
-    /// <summary>Since 0.36.0: the native client id of the session, copied by the host from the request; null for the browser profile. Device keys count only on the client that owns them.</summary>
+    /// <summary>Since 0.35.0: the native client id of the session, copied by the host from the request; null for the browser profile. Device keys count only on the client that owns them.</summary>
     public string? ClientId { get; init; }
 
     /// <summary>The endpoint carries AllowImpersonation(): assurance checks run normally in an impersonation session instead of answering Impersonation.ActorRefused.</summary>
@@ -164,7 +164,7 @@ public sealed record TotpCredential(
     public override string ToString() => "[TOTP credential]";
 }
 
-/// <summary>Since 0.36.0: a P-256 key registered from a native client; PublicKey is the base64url SubjectPublicKeyInfo DER and Id its SHA-256, 43 characters.</summary>
+/// <summary>Since 0.35.0: a P-256 key registered from a native client; PublicKey is the base64url SubjectPublicKeyInfo DER and Id its SHA-256, 43 characters.</summary>
 public sealed record DeviceKeyCredential(
     string Id,
     string Name,
@@ -228,7 +228,7 @@ public sealed record AuthenticationCompletion(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? RememberedFactorExpiresAt { get; init; }
 
-    /// <summary>Since 0.36.0: the action challenge a device key proof was signed for; the proof is accepted only by the verification of that challenge.</summary>
+    /// <summary>Since 0.35.0: the action challenge a device key proof was signed for; the proof is accepted only by the verification of that challenge.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ActionChallengeId { get; init; }
 
@@ -248,7 +248,7 @@ public sealed record AuthenticationAccount(
 {
     public long CredentialVersion { get; init; }
 
-    /// <summary>Since 0.36.0; a payload written before it reads as empty.</summary>
+    /// <summary>Since 0.35.0; a payload written before it reads as empty.</summary>
     public ImmutableArray<DeviceKeyCredential> DeviceKeys { get; init; } = [];
 
     public override string ToString() => "[authentication account]";
@@ -310,7 +310,7 @@ public sealed record AuthenticationCommit(
     /// <summary>Since 0.29.0: set only for a store with SupportsRevokeOthers. The commit revokes every other session of the subject in its transaction and keeps this one.</summary>
     public Guid? KeepSessionId { get; init; }
 
-    /// <summary>Since 0.36.0: further event codes the commit also records, one audit row each in the same transaction after EventCode's, in this order.</summary>
+    /// <summary>Since 0.35.0: further event codes the commit also records, one audit row each in the same transaction after EventCode's, in this order.</summary>
     public ImmutableArray<string> FollowedBy { get; init; } = [];
 }
 
@@ -427,10 +427,10 @@ public sealed record AuthenticationFactor(
     /// <summary>When this factor last completed a sign-in or a step-up; null when never, or not since 0.34.0.</summary>
     public DateTimeOffset? LastUsedAt { get; init; }
 
-    /// <summary>Since 0.36.0, device keys only: the owning native client.</summary>
+    /// <summary>Since 0.35.0, device keys only: the owning native client.</summary>
     public string? ClientId { get; init; }
 
-    /// <summary>Since 0.36.0, device keys only: the attestation verdict; null when none was presented.</summary>
+    /// <summary>Since 0.35.0, device keys only: the attestation verdict; null when none was presented.</summary>
     public string? Attestation { get; init; }
 }
 
@@ -448,7 +448,7 @@ public sealed record AuthenticationFactorSummary(
     /// <summary>A password login found the password below a RequireChangeAtLogin policy; cleared by the next set, reset or changing import.</summary>
     public bool PasswordChangeRequired { get; init; }
 
-    /// <summary>Since 0.36.0: the device keys of the account, on every client; never a factor for compliance, which is client scoped.</summary>
+    /// <summary>Since 0.35.0: the device keys of the account, on every client; never a factor for compliance, which is client scoped.</summary>
     public int DeviceKeyCount { get; init; }
 }
 

@@ -60,6 +60,32 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
         return account;
     }
 
+    public async Task<bool> HoldsDeviceKeyAsync(
+        string authority,
+        string keyId,
+        CancellationToken cancellationToken
+    )
+    {
+        string realm = AuthenticationRules.Hash(
+            AuthenticationRules.Text(authority, 128)
+        );
+        string credential = DeviceKeyIndexHash(
+            AuthenticationRules.Text(keyId, 64)
+        );
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        return await context
+            .Set<AuthenticationCredentialRecord>()
+            .AsNoTracking()
+            .AnyAsync(
+                row =>
+                    row.AuthorityHash == realm
+                    && row.CredentialHash == credential,
+                cancellationToken
+            );
+    }
+
     public async Task<AuthenticationAccount?> FindByPasskeyAsync(
         string authority,
         string credentialId,

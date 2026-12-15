@@ -136,6 +136,16 @@ public static class SecurityRules
     /// <summary>A tenant rule references a zone that no longer resolves; once per tenant and hour. High.</summary>
     public const string AccessZoneDangling = "tasselli.access.zone.dangling";
 
+    /// <summary>A well-formed signature that does not verify for an enrolled device key at step-up or login; at most one per subject and hour. Medium.</summary>
+    public const string DeviceKeySignature = "tasselli.device-key.signature";
+
+    /// <summary>A step-up or login named a device key id of another subject or client; at most one per subject and hour. High.</summary>
+    public const string DeviceKeyForeign = "tasselli.device-key.foreign";
+
+    /// <summary>The attestation evidence of a device key enrollment was missing under Required or rejected; at most one per subject and hour. Medium.</summary>
+    public const string DeviceKeyAttestation =
+        "tasselli.device-key.attestation";
+
     /// <summary>True for [a-z0-9]+(\.[a-z0-9-]+)+ of at most 64 characters.</summary>
     public static bool IsValid(string rule)
     {

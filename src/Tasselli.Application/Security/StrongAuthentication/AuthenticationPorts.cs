@@ -61,6 +61,13 @@ public interface IStrongAuthenticationStore
         CancellationToken cancellationToken
     );
 
+    /// <summary>Since 0.35.0: whether any account of the authority holds a device key with this id, on any client. Only the foreign device key signal reads it. The default is false, so a store that does not index device keys across accounts never raises that signal for another subject's key.</summary>
+    Task<bool> HoldsDeviceKeyAsync(
+        string authority,
+        string keyId,
+        CancellationToken cancellationToken
+    ) => Task.FromResult(false);
+
     /// <summary>Returns one summary per distinct user ID, at most AuthenticationFactorSummary.MaximumBatchSize, in one query; users without state report no factors.</summary>
     Task<IReadOnlyList<AuthenticationFactorSummary>> ReadFactorSummariesAsync(
         string authority,

@@ -169,7 +169,7 @@ public sealed class DetectionContractTests
                 .Where(field => field.IsLiteral)
                 .Select(field => (string)field.GetRawConstantValue()!),
         ];
-        Assert.Equal(40, rules.Length);
+        Assert.Equal(43, rules.Length);
         Assert.Equal(rules.Length, rules.Distinct().Count());
         foreach (string rule in rules)
         {
@@ -218,6 +218,23 @@ public sealed class DetectionContractTests
                 SecurityRules.AccessGateMissing,
                 SecurityRules.AccessZoneDangling,
                 SecurityRules.AccessRememberedOutside,
+            ]
+        );
+    }
+
+    [Fact]
+    public void DeviceKeyRuleNamesAreFrozen()
+    {
+        Assert.Equal(
+            [
+                "tasselli.device-key.signature",
+                "tasselli.device-key.foreign",
+                "tasselli.device-key.attestation",
+            ],
+            [
+                SecurityRules.DeviceKeySignature,
+                SecurityRules.DeviceKeyForeign,
+                SecurityRules.DeviceKeyAttestation,
             ]
         );
     }

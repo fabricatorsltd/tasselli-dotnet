@@ -15,22 +15,22 @@ public sealed record AuthenticationFactorState(
 {
     public bool HasFactor => HasTotp || PasskeyCount > 0;
 
-    /// <summary>Since 0.36.0: the device keys of the account, on every client.</summary>
+    /// <summary>Since 0.35.0: the device keys of the account, on every client.</summary>
     public int DeviceKeyCount { get; init; }
 
-    /// <summary>Since 0.36.0: the native clients that own a device key; the unset value means the owners were not read, which happens only when DeviceKeyCount is zero or the request is not a native session.</summary>
+    /// <summary>Since 0.35.0: the native clients that own a device key; the unset value means the owners were not read, which happens only when DeviceKeyCount is zero or the request is not a native session.</summary>
     public ImmutableArray<string> DeviceKeyClients { get; init; }
 
     /// <summary>The account's password-change marker (AuthenticationFactorSummary.PasswordChangeRequired).</summary>
     public bool PasswordChangeRequired { get; init; }
 
-    /// <summary>Since 0.36.0: a device key of this client; false without a client.</summary>
+    /// <summary>Since 0.35.0: a device key of this client; false without a client.</summary>
     public bool HasDeviceKeyFor(string? clientId) =>
         clientId is not null
         && !DeviceKeyClients.IsDefaultOrEmpty
         && DeviceKeyClients.Contains(clientId, StringComparer.Ordinal);
 
-    /// <summary>Since 0.36.0: HasFactor, or a device key of this client.</summary>
+    /// <summary>Since 0.35.0: HasFactor, or a device key of this client.</summary>
     public bool HasFactorFor(string? clientId) =>
         HasFactor || HasDeviceKeyFor(clientId);
 }
@@ -195,7 +195,7 @@ public sealed class AuthenticationPolicyEvaluator
             null
         );
 
-    /// <summary>Since 0.36.0: the rules of policy for a session of the native client clientId (null: a browser session or no session). A device key of that client raises the step-up level to MultiFactor, adds DeviceKey to the step-up methods and counts for compliance when policy.AllowedFactors includes it; a key of another client counts for none of them.</summary>
+    /// <summary>Since 0.35.0: the rules of policy for a session of the native client clientId (null: a browser session or no session). A device key of that client raises the step-up level to MultiFactor, adds DeviceKey to the step-up methods and counts for compliance when policy.AllowedFactors includes it; a key of another client counts for none of them.</summary>
     public AuthenticationRequirements Evaluate(
         AuthenticationPrincipalFacts facts,
         AuthenticationFactorState factors,
@@ -285,7 +285,7 @@ public sealed class AuthenticationPolicyEvaluator
         MfaPolicy policy
     ) => EvaluateTenant(tenant, factors, sessionAssurance, now, policy, null);
 
-    /// <summary>Since 0.36.0: the tenant rule for a session of the native client clientId; a device key counts only on its own client and only when policy.AllowedFactors includes it.</summary>
+    /// <summary>Since 0.35.0: the tenant rule for a session of the native client clientId; a device key counts only on its own client and only when policy.AllowedFactors includes it.</summary>
     public AuthenticationTenantRequirements EvaluateTenant(
         AuthenticationTenantFacts tenant,
         AuthenticationFactorState factors,
@@ -1044,7 +1044,7 @@ public sealed class TasselliSessionPrincipalSource : ISessionPrincipalSource
         CancellationToken cancellationToken
     ) => ResolveAsync(subject, applicationId, null, cancellationToken);
 
-    /// <summary>Since 0.36.0: for a session of the native client clientId. A device key of that client counts for compliance when AllowedFactors includes it, and under required MFA it is then what a login must have taken; on another client it counts for neither, and the subject gets the setup restriction a subject with no factor gets.</summary>
+    /// <summary>Since 0.35.0: for a session of the native client clientId. A device key of that client counts for compliance when AllowedFactors includes it, and under required MFA it is then what a login must have taken; on another client it counts for neither, and the subject gets the setup restriction a subject with no factor gets.</summary>
     public async Task<SessionPrincipal?> ResolveAsync(
         AuthenticationSubject subject,
         string applicationId,
