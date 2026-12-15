@@ -24,6 +24,7 @@ public sealed partial class PresenceWatches(
 {
     private const int Slices = 20;
     private const int Parallelism = 8;
+    private const int FailuresToDrop = 3;
 
     private readonly ConcurrentDictionary<string, Slot> _slots = new(
         StringComparer.Ordinal
@@ -167,8 +168,10 @@ public sealed partial class PresenceWatches(
     /// <summary>
     /// Runs AuthorizeAsync again for each watch: leaves hub groups no longer
     /// visible and joins newly visible ones; a refusal drops the watch and
-    /// sends "denied" to the connection. A failure keeps the watch until the
-    /// next pass. With a positive spread the checks are spaced across it.
+    /// sends "denied" to the connection. An authorizer that fails, times out
+    /// or answers an invalid access keeps the watch until FailuresToDrop
+    /// passes in a row, which drop it as a refusal does. With a positive
+    /// spread the checks are spaced across it.
     /// </summary>
     internal async Task CheckAsync(
         IHubContext<TasselliPresenceHub> hub,
@@ -234,30 +237,37 @@ public sealed partial class PresenceWatches(
         }
         try
         {
-            PresenceAccess? access = await AuthorizeAsync(
-                    watch.Subject,
-                    watch.Resource,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-            if (access is not null)
+            PresenceAccess? access;
+            try
             {
-                await ApplyAsync(
-                        hub,
-                        connectionId,
-                        slot,
-                        watch,
-                        access,
+                access = await AuthorizeAsync(
+                        watch.Subject,
+                        watch.Resource,
                         cancellationToken
                     )
                     .ConfigureAwait(false);
             }
+            catch (Exception error)
+                when (!cancellationToken.IsCancellationRequested)
+            {
+                AuthorizerFailed(logger, error.GetType().Name);
+                access = null;
+            }
+            await ApplyAsync(
+                    hub,
+                    connectionId,
+                    slot,
+                    watch,
+                    access,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
         }
         catch (Exception error)
             when (!cancellationToken.IsCancellationRequested)
         {
-            // A failure keeps the watch until the next pass, and never stops
-            // the pass for the other watches.
+            // A hub group failure keeps the watch until the next pass, and
+            // never stops the pass for the other watches.
             AuthorizerFailed(logger, error.GetType().Name);
         }
     }
@@ -286,7 +296,7 @@ public sealed partial class PresenceWatches(
         string connectionId,
         Slot slot,
         Watch watch,
-        PresenceAccess access,
+        PresenceAccess? access,
         CancellationToken cancellationToken
     )
     {
@@ -298,7 +308,13 @@ public sealed partial class PresenceWatches(
             {
                 return;
             }
-            if (!access.Allowed)
+            // No answer counts as a refusal only after FailuresToDrop in a row.
+            if (access is null && watch.Failures + 1 < FailuresToDrop)
+            {
+                slot.Current = watch with { Failures = watch.Failures + 1 };
+                return;
+            }
+            if (access is not { Allowed: true })
             {
                 await LeaveAsync(slot, connectionId, hub.Groups)
                     .ConfigureAwait(false);
@@ -349,7 +365,7 @@ public sealed partial class PresenceWatches(
                     )
                     .ConfigureAwait(false);
             }
-            slot.Current = watch with { Groups = visible };
+            slot.Current = watch with { Groups = visible, Failures = 0 };
         }
         finally
         {
@@ -412,7 +428,11 @@ public sealed partial class PresenceWatches(
         PresenceResource Resource,
         string Key,
         string[] Groups
-    );
+    )
+    {
+        // The checks in a row that got no valid answer.
+        public int Failures { get; init; }
+    }
 
     private sealed class Slot
     {

@@ -254,6 +254,43 @@ public sealed class PresenceHubTests
     }
 
     [Fact]
+    public async Task TheCheckDropsAWatchAfterThreeFailuresInARow()
+    {
+        await using PresenceHost host = await PresenceHost.StartAsync();
+        await using Watcher anna = await Watcher.StartAsync(
+            host,
+            PresenceHost.Caller(1)
+        );
+        await anna.Connection.InvokeAsync("Watch", "order", "8812");
+
+        // A good answer resets the count.
+        host.Authorizer.Answer = (_, _, _) =>
+            throw new InvalidOperationException("down");
+        await CheckAsync(host);
+        await CheckAsync(host);
+        host.Authorizer.Answer = (_, _, _) =>
+            ValueTask.FromResult(PresenceAccess.Shared);
+        await CheckAsync(host);
+        host.Authorizer.Answer = (_, _, _) =>
+            throw new InvalidOperationException("down");
+        await CheckAsync(host);
+        await CheckAsync(host);
+        PresenceWatches watches =
+            host.App.Services.GetRequiredService<PresenceWatches>();
+        Assert.Equal(1, watches.Count);
+
+        await CheckAsync(host);
+        Assert.Equal(0, watches.Count);
+        await anna.DeniedAsync();
+        host.Authorizer.Answer = (_, _, _) =>
+            ValueTask.FromResult(PresenceAccess.Shared);
+        using HttpClient marco = host.Client(PresenceHost.Caller(2));
+        await BeatAsync(marco, Client(2), "viewing");
+        await Task.Delay(200);
+        Assert.False(anna.HasMore);
+    }
+
+    [Fact]
     public async Task TheCheckFollowsTheVisibleGroups()
     {
         await using PresenceHost host = await PresenceHost.StartAsync();

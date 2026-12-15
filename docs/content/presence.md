@@ -346,8 +346,10 @@ Every realtime `ReauthenticationInterval`, or every 60 seconds when that option
 is null, a hosted check runs the authorizer again for each watch on the
 instance, spread across the interval. It leaves hub groups no longer visible,
 joins newly visible ones and, on a refusal, removes the groups and sends
-`denied`. A failure keeps the watch until the next pass. The check has no
-request, so it reuses the resource resolved at `Watch`.
+`denied`. An authorizer that throws, times out or answers an invalid access
+keeps the watch; the third such check in a row drops it as a refusal does, and
+a valid answer resets the count. The check has no request, so it reuses the
+resource resolved at `Watch`.
 
 A watcher with no visible group joins none and receives no notices. There is no
 hub group per subject, so a watcher sees its own other tabs only at its next

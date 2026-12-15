@@ -541,7 +541,9 @@ leaves hub groups no longer visible and joins newly visible ones. A
 refusal removes the hub groups only when that watch's generation is still
 current, so a concurrent re-watch survives, and sends `denied` to the
 connection so the Kit stream ends with `event: denied` instead of sitting
-idle. A failure keeps the watch until the next pass. Without a SignalR backplane a notice reaches
+idle. An authorizer that throws, times out or answers an invalid access
+keeps the watch; the third such check in a row drops it as a refusal
+does, and a valid answer resets the count. Without a SignalR backplane a notice reaches
 the watchers on the instance that made the change; others see it at their
 next beat. A host with several instances adds a backplane.
 

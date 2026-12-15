@@ -354,9 +354,10 @@ A ogni `ReauthenticationInterval` realtime, oppure ogni 60 secondi quando
 quell'opzione è null, un controllo in background esegue di nuovo l'autorizzatore
 per ogni watch dell'istanza, distribuito sull'intervallo. Lascia i gruppi dell'hub
 non più visibili, unisce quelli diventati visibili e, in caso di rifiuto, rimuove
-i gruppi e invia `denied`. Un fallimento mantiene il watch fino al passaggio
-successivo. Il controllo non ha una richiesta, quindi riusa la risorsa risolta al
-`Watch`.
+i gruppi e invia `denied`. Un autorizzatore che lancia, va in timeout o risponde
+con un accesso non valido mantiene il watch; il terzo controllo di fila di questo
+tipo lo abbandona come un rifiuto, e una risposta valida azzera il conteggio. Il
+controllo non ha una richiesta, quindi riusa la risorsa risolta al `Watch`.
 
 Un watcher senza gruppi visibili non si unisce a nessuno e non riceve avvisi. Non
 esiste un gruppo dell'hub per soggetto, quindi un watcher vede le proprie altre
