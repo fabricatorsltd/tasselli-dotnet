@@ -120,6 +120,8 @@ internal sealed class GraphLargeMail(
             try
             {
                 await AddFilesAsync(draft, cancellationToken);
+                // The uploads can take long: admit the connection again.
+                await admit(cancellationToken);
                 // A fresh token right before the only step that sends.
                 send = await AuthorizedAsync(
                     HttpMethod.Post,

@@ -541,6 +541,39 @@ public sealed class GraphLargeMailTests
     }
 
     [Fact]
+    public async Task AConnectionRefusedDuringTheUploadsIsNotSentAndTheDraftRemoved()
+    {
+        await using LargeGraphServer server =
+            await LargeGraphServer.StartAsync();
+        (MailAuthority authority, GraphMailTransport transport) = Transport(
+            server,
+            Ceiling
+        );
+        server.Override = call =>
+        {
+            if (call.Step == "upload")
+            {
+                authority.Active = false;
+            }
+            return null;
+        };
+        using (transport)
+        {
+            MailSubmissionException error =
+                await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                    transport.SubmitAsync(
+                        authority.Connection,
+                        Mail(Medium(), Small(), Large())
+                    )
+                );
+            Assert.Equal(MailFailure.Unavailable, error.Failure);
+        }
+        Assert.Equal(2, authority.Rechecks);
+        Assert.DoesNotContain(server.Calls, call => call.Step == "send");
+        Assert.Contains(server.Calls, call => call.Step == "delete draft");
+    }
+
+    [Fact]
     public async Task ACancellationBeforeTheSendIsUnavailableAndAtTheSendUnknown()
     {
         await using LargeGraphServer server =
