@@ -337,7 +337,7 @@ The client receives:
 | Outcome of `Watch` | Error the client reads | Client action |
 | --- | --- | --- |
 | Refused, malformed resource, null scope, no Tasselli session | `HubException: Presence.Denied` | Stop |
-| A second `Watch` within 2 seconds, a scope source or authorizer that throws, times out or answers an invalid access | `HubException: Presence.Unavailable` | Retry with jitter |
+| A second `Watch` within 2 seconds, a session that already watches on `MaximumResourcesPerSession` connections, a scope source or authorizer that throws, times out or answers an invalid access | `HubException: Presence.Unavailable` | Retry with jitter |
 
 Both refusals leave the previous hub groups. Match the code at the end of the
 message.
@@ -514,7 +514,7 @@ out of range.
 | `EditingEntryLifetime` | 3 minutes | `EntryLifetime` to 5 minutes, or to `EntryLifetime` when that is longer |
 | `BeatInterval` | 20 seconds | 5 seconds to `EntryLifetime / 2`; answered to the page as `beatIntervalSeconds` |
 | `MinimumWriteInterval` | 5 seconds | 1 second to `BeatInterval` |
-| `MaximumResourcesPerSession` | 20 | 1 to 200 live entries per session |
+| `MaximumResourcesPerSession` | 20 | 1 to 200 live entries per session, and as many hub connections of the session that watch |
 | `MaximumViewers` | 50 | 1 to 200 per snapshot |
 | `SweepInterval` | 10 seconds | 1 second to 5 minutes |
 | `AuthorizerTimeout` | 5 seconds | 1 to 30 seconds, for the scope source and the authorizer |

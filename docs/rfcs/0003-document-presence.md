@@ -306,7 +306,7 @@ public sealed class PresenceOptions
     public TimeSpan EditingEntryLifetime { get; set; } = TimeSpan.FromMinutes(3); // EntryLifetime to 5 min
     public TimeSpan BeatInterval { get; set; } = TimeSpan.FromSeconds(20);        // 5 s to EntryLifetime / 2
     public TimeSpan MinimumWriteInterval { get; set; } = TimeSpan.FromSeconds(5); // 1 s to BeatInterval
-    public int MaximumResourcesPerSession { get; set; } = 20;                     // 1 to 200
+    public int MaximumResourcesPerSession { get; set; } = 20;                     // 1 to 200, entries and watching hub connections
     public int MaximumViewers { get; set; } = 50;                                 // per snapshot, 1 to 200
     public TimeSpan SweepInterval { get; set; } = TimeSpan.FromSeconds(10);       // 1 s to 5 min
     public TimeSpan AuthorizerTimeout { get; set; } = TimeSpan.FromSeconds(5);    // 1 s to 30 s
@@ -518,7 +518,9 @@ end and the periodic re-authentication, and registers the hub
   group, so the channel is unambiguous and passes `CacheScope`'s segment
   check. One resource per connection: an editor page opens one stream. A
   refusal throws `HubException` with `Presence.Denied`; a scope source or
-  authorizer failure, or a second call within 2 seconds, throws
+  authorizer failure, a second call within 2 seconds, or a session that
+  already watches on `MaximumResourcesPerSession` connections, checked
+  before the scope source and the authorizer run, throws
   `Presence.Unavailable`. Both leave the previous hub groups. A watcher
   with no visible group joins none and receives no notices; there is no
   hub group per subject, so even its own other tabs show up only at its

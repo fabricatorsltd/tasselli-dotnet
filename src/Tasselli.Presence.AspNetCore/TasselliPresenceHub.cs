@@ -29,7 +29,8 @@ public sealed class TasselliPresenceHub(
     /// authorizes and joins one hub group per visible presence group of the
     /// resource. One resource per connection. A refusal, a malformed resource,
     /// no scope or no Tasselli session throws Presence.Denied; a scope source
-    /// or authorizer failure, or a second call within WatchInterval, throws
+    /// or authorizer failure, a second call within WatchInterval, or a session
+    /// that already watches on MaximumResourcesPerSession connections, throws
     /// Presence.Unavailable. Both leave the previous hub groups.
     /// </summary>
     public async Task Watch(string resourceType, string resourceId)
@@ -50,41 +51,59 @@ public sealed class TasselliPresenceHub(
         {
             throw new HubException(PresenceErrors.Denied);
         }
-        PresenceScope? scope;
-        try
-        {
-            scope = await PresenceEndpoints.ResolveScopeAsync(
-                services,
-                Context.User!,
-                logger,
-                Context.ConnectionAborted
-            );
-        }
-        catch (PresenceException)
+        // Counted before the scope source and the authorizer run, so the
+        // connections of one session cannot multiply their calls.
+        if (!watches.Claim(Context.ConnectionId, caller.SessionId))
         {
             throw new HubException(PresenceErrors.Unavailable);
         }
-        PresenceResource resource = new(
-            scope?.Tenant ?? "",
-            scope?.Company ?? "",
-            scope?.App ?? "",
-            resourceType ?? "",
-            resourceId ?? ""
-        );
-        if (scope is null || !PresenceKeys.IsResource(resource))
+        bool watching = false;
+        try
         {
-            throw new HubException(PresenceErrors.Denied);
+            PresenceScope? scope;
+            try
+            {
+                scope = await PresenceEndpoints.ResolveScopeAsync(
+                    services,
+                    Context.User!,
+                    logger,
+                    Context.ConnectionAborted
+                );
+            }
+            catch (PresenceException)
+            {
+                throw new HubException(PresenceErrors.Unavailable);
+            }
+            PresenceResource resource = new(
+                scope?.Tenant ?? "",
+                scope?.Company ?? "",
+                scope?.App ?? "",
+                resourceType ?? "",
+                resourceId ?? ""
+            );
+            if (scope is null || !PresenceKeys.IsResource(resource))
+            {
+                throw new HubException(PresenceErrors.Denied);
+            }
+            string? refusal = await watches.WatchAsync(
+                Context.ConnectionId,
+                caller.Subject,
+                resource,
+                Groups,
+                Context.ConnectionAborted
+            );
+            if (refusal is not null)
+            {
+                throw new HubException(refusal);
+            }
+            watching = true;
         }
-        string? refusal = await watches.WatchAsync(
-            Context.ConnectionId,
-            caller.Subject,
-            resource,
-            Groups,
-            Context.ConnectionAborted
-        );
-        if (refusal is not null)
+        finally
         {
-            throw new HubException(refusal);
+            if (!watching)
+            {
+                watches.Release(Context.ConnectionId);
+            }
         }
     }
 

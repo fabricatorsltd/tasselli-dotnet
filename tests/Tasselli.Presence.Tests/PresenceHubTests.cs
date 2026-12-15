@@ -161,6 +161,65 @@ public sealed class PresenceHubTests
     }
 
     [Fact]
+    public async Task ASessionWatchesOnAtMostMaximumResourcesConnections()
+    {
+        await using PresenceHost host = await PresenceHost.StartAsync(
+            services =>
+                services.Configure<PresenceOptions>(options =>
+                    options.MaximumResourcesPerSession = 2
+                )
+        );
+        var scope = (PresenceHost.HeaderScope)
+            host.App.Services.GetRequiredService<IPresenceScopeSource>();
+        await using Watcher first = await Watcher.StartAsync(
+            host,
+            PresenceHost.Caller(1)
+        );
+        await using Watcher second = await Watcher.StartAsync(
+            host,
+            PresenceHost.Caller(1)
+        );
+        await using Watcher third = await Watcher.StartAsync(
+            host,
+            PresenceHost.Caller(1)
+        );
+        await first.Connection.InvokeAsync("Watch", "order", "8812");
+        await second.Connection.InvokeAsync("Watch", "order", "8812");
+        int authorized = host.Authorizer.Calls;
+        int scoped = scope.Calls;
+
+        await AssertRefusedAsync(
+            third,
+            PresenceErrors.Unavailable,
+            "order",
+            "8812"
+        );
+        Assert.Equal(authorized, host.Authorizer.Calls);
+        Assert.Equal(scoped, scope.Calls);
+        // Another session of the same user is not counted.
+        await using Watcher other = await Watcher.StartAsync(
+            host,
+            PresenceHost.Caller(1, 2)
+        );
+        await other.Connection.InvokeAsync("Watch", "order", "8812");
+
+        // A re-watch at the cap, an unwatch and a disconnect free their count.
+        host.Clock.Now += TimeSpan.FromSeconds(2);
+        await second.Connection.InvokeAsync("Watch", "order", "8813");
+        await second.Connection.InvokeAsync("Unwatch");
+        await third.Connection.InvokeAsync("Watch", "order", "8812");
+        await first.DisposeAsync();
+        PresenceWatches watches =
+            host.App.Services.GetRequiredService<PresenceWatches>();
+        for (int wait = 0; watches.Count > 2 && wait < 50; wait++)
+        {
+            await Task.Delay(100);
+        }
+        host.Clock.Now += TimeSpan.FromSeconds(2);
+        await second.Connection.InvokeAsync("Watch", "order", "8812");
+    }
+
+    [Fact]
     public async Task TheCheckDropsAWatchTheAuthorizerNowRefuses()
     {
         await using PresenceHost host = await PresenceHost.StartAsync();

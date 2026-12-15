@@ -29,8 +29,49 @@ public sealed partial class PresenceWatches(
         StringComparer.Ordinal
     );
 
+    // The session of each counted connection, and the count per session.
+    private readonly Dictionary<string, Guid> _claims = new(
+        StringComparer.Ordinal
+    );
+    private readonly Dictionary<Guid, int> _sessions = [];
+
     /// <summary>The connections with a watch.</summary>
     public int Count => _slots.Count(slot => slot.Value.Current is not null);
+
+    // Counts the connection against its session; false when the session
+    // already counts MaximumResourcesPerSession connections.
+    internal bool Claim(string connectionId, Guid sessionId)
+    {
+        lock (_claims)
+        {
+            if (_claims.ContainsKey(connectionId))
+            {
+                return true;
+            }
+            int count = _sessions.GetValueOrDefault(sessionId);
+            if (count >= options.Value.MaximumResourcesPerSession)
+            {
+                return false;
+            }
+            _claims[connectionId] = sessionId;
+            _sessions[sessionId] = count + 1;
+            return true;
+        }
+    }
+
+    internal void Release(string connectionId)
+    {
+        lock (_claims)
+        {
+            if (
+                _claims.Remove(connectionId, out Guid sessionId)
+                && --_sessions[sessionId] == 0
+            )
+            {
+                _sessions.Remove(sessionId);
+            }
+        }
+    }
 
     internal async Task<string?> WatchAsync(
         string connectionId,
@@ -91,6 +132,7 @@ public sealed partial class PresenceWatches(
             // A connection that closed during the watch keeps no slot.
             if (cancellationToken.IsCancellationRequested)
             {
+                Release(connectionId);
                 _slots.TryRemove(connectionId, out _);
             }
         }
@@ -98,6 +140,7 @@ public sealed partial class PresenceWatches(
 
     internal async Task UnwatchAsync(string connectionId, IGroupManager groups)
     {
+        Release(connectionId);
         if (!_slots.TryGetValue(connectionId, out Slot? slot))
         {
             return;
@@ -116,6 +159,7 @@ public sealed partial class PresenceWatches(
     // SignalR drops a closed connection from its groups itself.
     internal Task DisconnectAsync(string connectionId)
     {
+        Release(connectionId);
         _slots.TryRemove(connectionId, out _);
         return Task.CompletedTask;
     }
@@ -258,6 +302,7 @@ public sealed partial class PresenceWatches(
             {
                 await LeaveAsync(slot, connectionId, hub.Groups)
                     .ConfigureAwait(false);
+                Release(connectionId);
                 await hub
                     .Clients.Client(connectionId)
                     .SendAsync("denied", cancellationToken)

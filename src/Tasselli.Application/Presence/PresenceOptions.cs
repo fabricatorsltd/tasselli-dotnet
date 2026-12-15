@@ -31,7 +31,11 @@ public sealed class PresenceOptions
     public TimeSpan MinimumWriteInterval { get; set; } =
         TimeSpan.FromSeconds(5);
 
-    /// <summary>The most live entries of one session; 1 to 200, default 20. Approximate under concurrent joins.</summary>
+    /// <summary>
+    /// The most live entries of one session, approximate under concurrent
+    /// joins, and the most of its hub connections that watch at once; 1 to
+    /// 200, default 20.
+    /// </summary>
     public int MaximumResourcesPerSession { get; set; } = 20;
 
     /// <summary>The most viewers in one snapshot; 1 to 200, default 50.</summary>

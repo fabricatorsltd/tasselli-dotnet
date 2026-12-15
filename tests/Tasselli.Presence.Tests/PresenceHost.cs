@@ -152,11 +152,15 @@ internal sealed class PresenceHost : IAsyncDisposable
 
     internal sealed class HeaderScope : IPresenceScopeSource
     {
+        public int Calls { get; private set; }
+
         public ValueTask<PresenceScope?> ResolveAsync(
             ClaimsPrincipal user,
             CancellationToken cancellationToken
-        ) =>
-            user.FindFirst("scope")?.Value switch
+        )
+        {
+            Calls++;
+            return user.FindFirst("scope")?.Value switch
             {
                 "none" => ValueTask.FromResult<PresenceScope?>(null),
                 "fail" => throw new InvalidOperationException("t-42"),
@@ -167,6 +171,7 @@ internal sealed class PresenceHost : IAsyncDisposable
                     new("t-42", "c-7", "crm")
                 ),
             };
+        }
     }
 
     // Writes the claims InteractiveSessionHandler writes, from X-Caller.

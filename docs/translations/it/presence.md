@@ -345,7 +345,7 @@ Il client riceve:
 | Esito di `Watch` | L'errore che legge il client | Azione del client |
 | --- | --- | --- |
 | Rifiutato, risorsa malformata, scope null, nessuna sessione Tasselli | `HubException: Presence.Denied` | Fermarsi |
-| Un secondo `Watch` entro 2 secondi, un sorgente dello scope o un autorizzatore che lancia, va in timeout o risponde con un accesso non valido | `HubException: Presence.Unavailable` | Riprovare con jitter |
+| Un secondo `Watch` entro 2 secondi, una sessione che ha già un watch su `MaximumResourcesPerSession` connessioni, un sorgente dello scope o un autorizzatore che lancia, va in timeout o risponde con un accesso non valido | `HubException: Presence.Unavailable` | Riprovare con jitter |
 
 Entrambi i rifiuti lasciano i gruppi dell'hub precedenti. Confronta il codice alla
 fine del messaggio.
@@ -527,7 +527,7 @@ Opzioni, codici di errore e metriche in un unico posto.
 | `EditingEntryLifetime` | 3 minuti | da `EntryLifetime` a 5 minuti, oppure a `EntryLifetime` quando è più lungo |
 | `BeatInterval` | 20 secondi | da 5 secondi a `EntryLifetime / 2`; comunicato alla pagina come `beatIntervalSeconds` |
 | `MinimumWriteInterval` | 5 secondi | da 1 secondo a `BeatInterval` |
-| `MaximumResourcesPerSession` | 20 | da 1 a 200 voci vive per sessione |
+| `MaximumResourcesPerSession` | 20 | da 1 a 200 voci vive per sessione, e altrettante connessioni dell'hub della sessione con un watch |
 | `MaximumViewers` | 50 | da 1 a 200 per snapshot |
 | `SweepInterval` | 10 secondi | da 1 secondo a 5 minuti |
 | `AuthorizerTimeout` | 5 secondi | da 1 a 30 secondi, per il sorgente dello scope e l'autorizzatore |
