@@ -220,6 +220,27 @@ public sealed class PresenceHubTests
     }
 
     [Fact]
+    public async Task AnOlderWatchOfAConnectionNeverReleasesTheNewerClaim()
+    {
+        await using PresenceHost host = await PresenceHost.StartAsync(
+            services =>
+                services.Configure<PresenceOptions>(options =>
+                    options.MaximumResourcesPerSession = 1
+                )
+        );
+        PresenceWatches watches =
+            host.App.Services.GetRequiredService<PresenceWatches>();
+        var session = Guid.NewGuid();
+        long older = Assert.NotNull(watches.Claim("c-1", session));
+        long newer = Assert.NotNull(watches.Claim("c-1", session));
+
+        watches.Release("c-1", older);
+        Assert.Null(watches.Claim("c-2", session));
+        watches.Release("c-1", newer);
+        Assert.NotNull(watches.Claim("c-2", session));
+    }
+
+    [Fact]
     public async Task TheCheckDropsAWatchTheAuthorizerNowRefuses()
     {
         await using PresenceHost host = await PresenceHost.StartAsync();

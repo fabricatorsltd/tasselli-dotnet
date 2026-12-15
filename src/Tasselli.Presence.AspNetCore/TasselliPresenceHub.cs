@@ -53,7 +53,10 @@ public sealed class TasselliPresenceHub(
         }
         // Counted before the scope source and the authorizer run, so the
         // connections of one session cannot multiply their calls.
-        if (!watches.Claim(Context.ConnectionId, caller.SessionId))
+        if (
+            watches.Claim(Context.ConnectionId, caller.SessionId)
+            is not { } ticket
+        )
         {
             throw new HubException(PresenceErrors.Unavailable);
         }
@@ -102,7 +105,7 @@ public sealed class TasselliPresenceHub(
         {
             if (!watching)
             {
-                watches.Release(Context.ConnectionId);
+                watches.Release(Context.ConnectionId, ticket);
             }
         }
     }

@@ -30,33 +30,42 @@ public sealed partial class PresenceWatches(
         StringComparer.Ordinal
     );
 
-    // The session of each counted connection, and the count per session.
-    private readonly Dictionary<string, Guid> _claims = new(
-        StringComparer.Ordinal
-    );
+    // The session and ticket of each counted connection, and the count per
+    // session.
+    private readonly Dictionary<string, (Guid Session, long Ticket)> _claims =
+        new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, int> _sessions = [];
+    private long _tickets;
 
     /// <summary>The connections with a watch.</summary>
     public int Count => _slots.Count(slot => slot.Value.Current is not null);
 
-    // Counts the connection against its session; false when the session
+    // Counts the connection against its session and returns a ticket that
+    // only the newest claim of the connection holds; null when the session
     // already counts MaximumResourcesPerSession connections.
-    internal bool Claim(string connectionId, Guid sessionId)
+    internal long? Claim(string connectionId, Guid sessionId)
     {
         lock (_claims)
         {
-            if (_claims.ContainsKey(connectionId))
+            long ticket = ++_tickets;
+            if (
+                _claims.TryGetValue(
+                    connectionId,
+                    out (Guid Session, long Ticket) claim
+                )
+            )
             {
-                return true;
+                _claims[connectionId] = (claim.Session, ticket);
+                return ticket;
             }
             int count = _sessions.GetValueOrDefault(sessionId);
             if (count >= options.Value.MaximumResourcesPerSession)
             {
-                return false;
+                return null;
             }
-            _claims[connectionId] = sessionId;
+            _claims[connectionId] = (sessionId, ticket);
             _sessions[sessionId] = count + 1;
-            return true;
+            return ticket;
         }
     }
 
@@ -65,11 +74,33 @@ public sealed partial class PresenceWatches(
         lock (_claims)
         {
             if (
-                _claims.Remove(connectionId, out Guid sessionId)
-                && --_sessions[sessionId] == 0
+                _claims.Remove(
+                    connectionId,
+                    out (Guid Session, long Ticket) claim
+                )
+                && --_sessions[claim.Session] == 0
             )
             {
-                _sessions.Remove(sessionId);
+                _sessions.Remove(claim.Session);
+            }
+        }
+    }
+
+    // Releases the claim only while ticket is still its newest, so an older
+    // invocation of the connection never releases a newer claim.
+    internal void Release(string connectionId, long ticket)
+    {
+        lock (_claims)
+        {
+            if (
+                _claims.TryGetValue(
+                    connectionId,
+                    out (Guid Session, long Ticket) claim
+                )
+                && claim.Ticket == ticket
+            )
+            {
+                Release(connectionId);
             }
         }
     }
