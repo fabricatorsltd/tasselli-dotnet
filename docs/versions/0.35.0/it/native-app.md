@@ -1112,15 +1112,15 @@ builder.Services.AddTasselliIdentity(options =>
 {
     options.StepUpMethods |= StrongAuthenticationMethods.DeviceKey;
     options.Mfa.AllowedFactors |= StrongAuthenticationMethods.DeviceKey;
-    // Serve con Mfa.Required o RequiredRoles: altrimenti l'avvio fallisce.
+    // Needed with Mfa.Required or RequiredRoles: start fails otherwise.
     options.AllowRecoveryFactorReplacement = true;
 });
 builder.Services.AddTasselliDeviceKeys(options =>
 {
-    options.Clients = ["ios", "android"]; // id dei client nativi, almeno uno
+    options.Clients = ["ios", "android"]; // native client ids, at least one
     options.MaximumPerSubject = 5;
-    // options.AllowLoginSecondFactor = true;                       // spento per impostazione predefinita
-    // options.Attestation = DeviceKeyAttestationMode.Optional;     // None per impostazione predefinita
+    // options.AllowLoginSecondFactor = true;                       // off by default
+    // options.Attestation = DeviceKeyAttestationMode.Optional;     // None by default
 });
 ```
 
@@ -1292,7 +1292,7 @@ enum DeviceKeyError: Error {
 }
 
 struct DeviceKey {
-    // L'intestazione SubjectPublicKeyInfo di un punto P-256 non compresso.
+    // The SubjectPublicKeyInfo header of an uncompressed P-256 point.
     static let spkiHeader = Data(
         hex: "3059301306072a8648ce3d020106082a8648ce3d030107034200"
     )
@@ -1321,7 +1321,7 @@ struct DeviceKey {
         return key
     }
 
-    // Il prompt biometrico mostra reason quando la chiave firma.
+    // The biometric prompt shows reason when the key signs.
     static func load(reason: String) throws -> SecKey {
         let context = LAContext()
         context.localizedReason = reason
@@ -1347,7 +1347,7 @@ struct DeviceKey {
         return (spkiHeader + point).base64URL
     }
 
-    // message è il membro "message" di una risposta di avvio.
+    // message is the "message" member of a begin answer.
     static func sign(_ message: String, with key: SecKey) throws -> String {
         let bytes = Data(base64URL: message)!
         var error: Unmanaged<CFError>?
@@ -1360,7 +1360,7 @@ struct DeviceKey {
         return der.base64URL
     }
 
-    // Le righe da 1 a 4 e, per un'azione, la riga 8.
+    // Lines 1 to 4 and, for an action, line 8.
     static func check(
         _ message: String,
         purpose: String,
@@ -1370,7 +1370,7 @@ struct DeviceKey {
     ) throws {
         let lines = String(decoding: Data(base64URL: message)!, as: UTF8.self)
             .split(separator: "\n", omittingEmptySubsequences: false)
-        guard lines.count == 10, // nove righe e il resto vuoto dopo l'ultimo LF
+        guard lines.count == 10, // nine lines and the empty rest after the last LF
               lines[0] == "tasselli-device-key/1",
               lines[1] == "purpose:\(purpose)",
               lines[2] == "client:\(client)",
@@ -1424,11 +1424,11 @@ func enrollDeviceKey(name: String, client: String) async throws -> String {
         [
             "challengeId": begin["challengeId"] as! String,
             "publicKey": try DeviceKey.publicKey(of: key),
-            "signature": try DeviceKey.sign(message, with: key), // un prompt biometrico
+            "signature": try DeviceKey.sign(message, with: key), // one biometric prompt
         ]
     )
-    // Salva i token e il binding nuovi quando la risposta li porta, e mostra
-    // recoveryCodes una volta sola quando li ha.
+    // Store the new tokens and binding when the answer carries them, and show
+    // recoveryCodes once when it has them.
     return done["keyId"] as! String
 }
 ```
@@ -1487,15 +1487,15 @@ object DeviceKey {
         } catch (e: StrongBoxUnavailableException) {
             generate(strongBox = false)
         }
-        // PublicKey.encoded è il DER SubjectPublicKeyInfo di 91 byte.
+        // PublicKey.encoded is the SubjectPublicKeyInfo DER of 91 bytes.
         return base64Url.encodeToString(publicKey.encoded)
     }
 
-    // Le righe da 1 a 4 e, per un'azione, la riga 8.
+    // Lines 1 to 4 and, for an action, line 8.
     fun check(message: String, purpose: String, client: String, keyId: String?, action: String? = null) {
         val lines = String(base64UrlDecoder.decode(message), Charsets.US_ASCII).split("\n")
         require(
-            lines.size == 10 && // nove righe e il resto vuoto dopo l'ultimo LF
+            lines.size == 10 && // nine lines and the empty rest after the last LF
                 lines[0] == "tasselli-device-key/1" &&
                 lines[1] == "purpose:$purpose" &&
                 lines[2] == "client:$client" &&
@@ -1504,7 +1504,7 @@ object DeviceKey {
         ) { "Unexpected device key message" }
     }
 
-    // Un prompt biometrico; la firma è DER, il formato che Tasselli vuole.
+    // One biometric prompt; the signature is DER, which is what Tasselli wants.
     suspend fun sign(activity: FragmentActivity, message: String, title: String): String {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val key = store.getKey(ALIAS, null) as PrivateKey
@@ -1559,8 +1559,8 @@ suspend fun enrollDeviceKey(activity: FragmentActivity, name: String, client: St
             "signature" to DeviceKey.sign(activity, message, "Turn on biometric unlock"),
         )
     )
-    // Salva i token e il binding nuovi quando la risposta li porta, e mostra
-    // recoveryCodes una volta sola quando li ha.
+    // Store the new tokens and binding when the answer carries them, and show
+    // recoveryCodes once when it has them.
     return done["keyId"] as String
 }
 ```
@@ -1803,7 +1803,7 @@ builder.Services.AddSingleton<IDeviceKeyAttestationVerifier, MyVerifier>();
 builder.Services.AddTasselliDeviceKeys(options =>
 {
     options.Clients = ["ios", "android"];
-    options.Attestation = DeviceKeyAttestationMode.Optional; // oppure Required
+    options.Attestation = DeviceKeyAttestationMode.Optional; // or Required
 });
 ```
 
@@ -1834,11 +1834,11 @@ sfida è l'hash del messaggio:
 ```kotlin
 val challenge = java.security.MessageDigest.getInstance("SHA-256")
     .digest(Base64.getUrlDecoder().decode(message))
-// Aggiungi .setAttestationChallenge(challenge) al KeyGenParameterSpec.Builder di create(),
-// poi leggi la catena dopo la generazione:
+// Add .setAttestationChallenge(challenge) to the KeyGenParameterSpec.Builder of create(),
+// then read the chain after generation:
 val chain = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     .getCertificateChain("com.example.app.device-key")
-// Invia i certificati con una codifica che il tuo verificatore legge, con format "android-key".
+// Send the certificates in an encoding your verifier reads, with format "android-key".
 ```
 
 Key Attestation descrive la chiave registrata stessa: protetta da hardware o

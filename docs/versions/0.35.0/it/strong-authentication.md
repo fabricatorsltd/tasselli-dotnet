@@ -377,7 +377,7 @@ builder.Services.AddTasselliIdentity(options =>
 {
     options.StepUpMethods |= StrongAuthenticationMethods.DeviceKey;
     options.Mfa.AllowedFactors |= StrongAuthenticationMethods.DeviceKey;
-    options.AllowRecoveryFactorReplacement = true; // con Mfa.Required o RequiredRoles
+    options.AllowRecoveryFactorReplacement = true; // with Mfa.Required or RequiredRoles
 });
 builder.Services.AddTasselliDeviceKeys(options => options.Clients = ["ios", "android"]);
 ```

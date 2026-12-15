@@ -72,17 +72,17 @@ builder.Services.AddTasselliPresence(options =>
     options.EntryLifetime = TimeSpan.FromSeconds(60);
     options.MaximumResourcesPerSession = 20;
 });
-builder.Services.AddDbContextFactory<AppDbContext>(/* il tuo provider */);
-builder.Services.AddTasselliPresenceStore<AppDbContext>(); // oppure AddTasselliPresenceMemoryStore()
+builder.Services.AddDbContextFactory<AppDbContext>(/* your provider */);
+builder.Services.AddTasselliPresenceStore<AppDbContext>(); // or AddTasselliPresenceMemoryStore()
 builder.Services.AddSingleton<IPresenceAuthorizer, OrderPresenceAuthorizer>();
 builder.Services.AddSingleton<IPresenceScopeSource, CompanyPresenceScope>();
-builder.Services.AddTasselliPresenceHub(); // opzionale
+builder.Services.AddTasselliPresenceHub(); // optional
 
 // In OnModelCreating:
 modelBuilder.ApplyConfiguration(new PresenceEntryConfiguration("app"));
 
 builder.Services.AddRateLimiter(options =>
-    options.AddPolicy("presence", http => /* una partizione per sessione */));
+    options.AddPolicy("presence", http => /* a partition per session */));
 app.MapTasselliPresence("/presence", "app-user", "presence");
 app.MapTasselliPresenceHub("/hubs/presence", "app-user");
 ```
@@ -150,7 +150,7 @@ sealed class OrderPresenceAuthorizer(IDbContextFactory<AppDbContext> contexts)
         await using AppDbContext db = await contexts.CreateDbContextAsync(cancellationToken);
         return resource.ResourceType == "order"
             && await Orders.CanReadAsync(db, subject, resource.Tenant, resource.Company, resource.ResourceId, cancellationToken)
-                ? PresenceAccess.Shared   // tutti nel gruppo "shared", che vedono "shared"
+                ? PresenceAccess.Shared   // everyone in group "shared", seeing "shared"
                 : PresenceAccess.Denied;
     }
 }

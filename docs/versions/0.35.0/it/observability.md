@@ -337,9 +337,9 @@ nell'opzione. Eliminalo, altrimenti ogni segnale viene inviato a
 `.../v1/traces/v1/traces`:
 
 ```csharp
-// prima della 0.35.0
+// before 0.35.0
 options.OtlpEndpoint = new Uri("http://collector:4318/v1/traces");
-// dalla 0.35.0
+// since 0.35.0
 options.OtlpEndpoint = new Uri("http://collector:4318");
 ```
 
