@@ -333,6 +333,34 @@ public sealed class PresenceHubTests
     }
 
     [Fact]
+    public async Task ADroppedWatchThatFailsToLeaveIsReleasedAndDenied()
+    {
+        await using PresenceHost host = await PresenceHost.StartAsync(
+            services =>
+                services.Configure<PresenceOptions>(options =>
+                    options.MaximumResourcesPerSession = 1
+                )
+        );
+        await using Watcher anna = await Watcher.StartAsync(
+            host,
+            PresenceHost.Caller(1)
+        );
+        await anna.Connection.InvokeAsync("Watch", "order", "8812");
+        host.Authorizer.Answer = (_, _, _) =>
+            ValueTask.FromResult(PresenceAccess.Denied);
+
+        await CheckAsync(host, new FailingGroups { RemoveFails = true });
+        await anna.DeniedAsync();
+        host.Authorizer.Answer = (_, _, _) =>
+            ValueTask.FromResult(PresenceAccess.Shared);
+        await using Watcher again = await Watcher.StartAsync(
+            host,
+            PresenceHost.Caller(1)
+        );
+        await again.Connection.InvokeAsync("Watch", "order", "8812");
+    }
+
+    [Fact]
     public async Task TheCheckFollowsTheVisibleGroups()
     {
         await using PresenceHost host = await PresenceHost.StartAsync();
@@ -509,6 +537,21 @@ public sealed class PresenceHubTests
     private static Task CheckAsync(PresenceHost host) =>
         WatchCheck(host).CheckOnceAsync(default);
 
+    // A check whose hub group calls go to groups.
+    private static Task CheckAsync(PresenceHost host, IGroupManager groups) =>
+        host
+            .App.Services.GetRequiredService<PresenceWatches>()
+            .CheckAsync(
+                new FailingHub(
+                    host.App.Services.GetRequiredService<
+                        IHubContext<TasselliPresenceHub>
+                    >(),
+                    groups
+                ),
+                TimeSpan.Zero,
+                default
+            );
+
     private static Task<HttpResponseMessage> BeatAsync(
         HttpClient client,
         string clientId,
@@ -533,6 +576,8 @@ public sealed class PresenceHubTests
     {
         public List<string> Removed { get; } = [];
 
+        public bool RemoveFails { get; init; }
+
         public Task AddToGroupAsync(
             string connectionId,
             string groupName,
@@ -545,9 +590,23 @@ public sealed class PresenceHubTests
             CancellationToken cancellationToken = default
         )
         {
+            if (RemoveFails)
+            {
+                throw new InvalidOperationException("down");
+            }
             Removed.Add(groupName);
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class FailingHub(
+        IHubContext<TasselliPresenceHub> hub,
+        IGroupManager groups
+    ) : IHubContext<TasselliPresenceHub>
+    {
+        public IHubClients Clients => hub.Clients;
+
+        public IGroupManager Groups => groups;
     }
 
     private sealed class Watcher : IAsyncDisposable

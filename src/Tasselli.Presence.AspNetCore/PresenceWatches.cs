@@ -360,13 +360,19 @@ public sealed partial class PresenceWatches(
             }
             if (access is not { Allowed: true })
             {
-                await LeaveAsync(slot, connectionId, hub.Groups)
-                    .ConfigureAwait(false);
                 Release(connectionId);
-                await hub
-                    .Clients.Client(connectionId)
-                    .SendAsync("denied", cancellationToken)
-                    .ConfigureAwait(false);
+                try
+                {
+                    await LeaveAsync(slot, connectionId, hub.Groups)
+                        .ConfigureAwait(false);
+                }
+                finally
+                {
+                    await hub
+                        .Clients.Client(connectionId)
+                        .SendAsync("denied", cancellationToken)
+                        .ConfigureAwait(false);
+                }
                 return;
             }
             string[] visible = Names(watch.Key, access);
