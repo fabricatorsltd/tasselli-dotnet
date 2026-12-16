@@ -548,10 +548,11 @@ counted `invalid` (the login goes on, since the code is auxiliary).
    (signature from the cached discovery keys, issuer, lifetime, RS256, the
    payload rules of `OidcTokenRules.ValidatePayload`), with the valid
    audience set to that client id. Require its `iss` (Google canonical) and
-   `sub` to equal the identity of step 1. Its nonce is not required: whether
-   a provider repeats the SDK nonce in the ID token of a code exchange is not
-   documented for every platform. When a nonce is present it must equal the
-   expected value of step 1. A response without an ID token is refused and
+   `sub` to equal the identity of step 1. For Apple the nonce is required
+   and must equal the expected value of step 1: the interop vectors show
+   that Apple repeats the nonce of the authorization request in the ID
+   token of the code exchange. For Google it is not required until its
+   vectors are recorded; when present it must equal the expected value. A response without an ID token is refused and
    counted `no-id-token`: Google returns one only when the authorization
    requested `openid`, which the guide tells apps to do.
 5. Call the sinks with `Origin = NativeCode`.
@@ -712,6 +713,27 @@ token and for a wrong client. Any other 400 or 401 with an OAuth error,
 503 and any other 5xx, a timeout or a network error are `Unavailable`; a
 redirect is refused by the factory and is `Unavailable`. The response body
 is read only for the `error` member, at most 1 MiB, and is never logged.
+
+Apple, as recorded in the interop vectors (2026-12-17, Apple production):
+`/auth/revoke` answers 200 with an empty body for an unknown token, for an
+already revoked token, and for a live token sent with a wrong client id that
+exists in the same developer team; in the last case the token stays live. A
+live token sent with a client id that does not exist answers 400
+`invalid_client`, which is `Rejected`. So `AlreadyInvalid` never occurs for
+Apple, and `Revoked` means that Apple accepted the request, not that a grant
+ended. Revocation is only as correct as the client id it sends, which is why
+`ProviderTokens.OAuthClientId` is always the exact issuing client, set by
+Tasselli from configuration (`provider.ClientId` for the redirect flow, the
+native client's `CodeRedemptionClientId` for a redeemed code) and never from
+the request or the token. A host that stores tokens itself must store that
+value unchanged. Revoking either the access token or the refresh token of a
+grant ends both. Revoking the web (services id) grant removed the app from
+the person's list of apps using Sign in with Apple, so Apple appears to end
+the authorization of every client grouped under the same primary App ID; a
+native (bundle id) refresh token was not tested after it. Tasselli still
+revokes each client's grant on its own: a second call costs one request and
+Apple answers 200 for a token that is already revoked, so the design holds
+whichever way the grouped behavior turns out.
 
 Runtime providers resolve their current definition through
 `IExternalProviderSource.GetAsync(new(namespace.TenantId,
@@ -1161,9 +1183,15 @@ changelog:
 - Logs, metrics and signals: no token, code, client id, subject or provider
   error description anywhere (test sink).
 - Interop, recorded against the real providers once and kept as vectors:
-  - Apple: web (services id) and native (bundle id) code exchange for the
-    same account, revocation of each, the answer for an already revoked
-    token and for a token sent with the wrong client id;
+  - Apple, recorded on 2026-12-17 and summarized under Revocation: code
+    exchange (200 with refresh token and ID token, nonce repeated, the same
+    `sub` as the native sign-in; a reused or unknown code answers 400
+    `invalid_grant`), revocation (200 for unknown, revoked and wrong-client
+    tokens, 400 `invalid_client` for an unknown client id; revoking the
+    access token ends the refresh token; revoking the services id grant
+    removed the app from the person's Sign in with Apple list). Still to
+    record: a native (bundle id) code exchange, and a native refresh token
+    tried after the services id grant was revoked;
   - Google: web code exchange, Android server auth code exchange (two SDK
     calls, `openid` requested, `redirect_uri` empty) for a first and a
     returning user, the ID token's audience, revocation, the answer for a
@@ -1181,8 +1209,9 @@ Phase one is the minimum and ships in 0.36.0, one commit per slice:
    their isolation.
 3. Revocation service: RFC 7009 client, fixed profiles, runtime drivers with
    the new transport destination and discovery check, keyed adapters.
-4. Native code redemption and its validation, after the interop vectors
-   settle the open provider questions.
+4. Native code redemption and its validation. The Apple vectors are
+   recorded; Google redemption waits for its own vectors (audience,
+   `redirect_uri`, nonce), so the slice may ship Apple first.
 5. Signals and counters; guides: token retention and revocation in
    `oidc-login.md` and `mobile-authentication.md` with an Apple account
    deletion walkthrough built on a host sink and a GitHub adapter sample,
@@ -1312,20 +1341,24 @@ caches them. This RFC claims no more than that.
   version; the current `AuthorizationClient` flow is not documented on this
   point. Recommendation: send an empty string, and settle it in the interop
   test before the native slice merges.
-- **Apple revocation scope.** Apple's revocation is understood to end the
-  user's authorization for the client, which is why the grant store never
-  revokes a replaced token. Recommendation: confirm in the interop test that
-  revoking the latest refresh token ends the authorization, that earlier
-  refresh tokens need no separate call, and what Apple answers for an
-  already revoked token.
+- **Apple revocation scope.** Mostly resolved by the interop vectors:
+  revoking either token of a grant ends that grant, Apple answers 200 for an
+  already revoked token, and revoking the services id grant removed the app
+  from the person's Sign in with Apple list, which points to the whole
+  primary App ID group losing its authorization. The grant store keeps
+  never revoking a replaced token, and erasure still revokes every client's
+  grant. Open: confirm with a native refresh token. Recommendation: the
+  guide tells hosts that unlinking Apple on one surface, or erasing the
+  account, is expected to end the app's Sign in with Apple consent on every
+  grouped client.
 - **Google native audience.** The design expects a Google server auth code
   flow to yield an ID token whose audience is the web client id.
   Recommendation: confirm on Android and iOS; if the audience is the
   platform client id, Google hosts implement the per-client secret member
   too.
-- **Nonce in a redeemed ID token.** Recommendation: check it when present,
-  as specified, and require it only for a provider whose interop test shows
-  it is always repeated.
+- **Nonce in a redeemed ID token.** Resolved for Apple: it is repeated and
+  required. Open for Google: check it when present, require it once its
+  vectors show it is always repeated.
 - **Forcing a Google refresh token.** Resolved with the opt-in
   `ForceRefreshToken` (redirect) and the app's own force-code request
   (native); both show the consent screen again. Still open: whether the
