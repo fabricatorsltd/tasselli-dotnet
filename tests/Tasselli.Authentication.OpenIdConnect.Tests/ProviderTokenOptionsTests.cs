@@ -1,0 +1,151 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Authentication.OpenIdConnect;
+
+namespace Tasselli.Integrations.Tests;
+
+// Provider token retention options: the default and every start failure.
+public sealed class ProviderTokenOptionsTests
+{
+    [Theory]
+    [InlineData(OidcProviderProfile.Google)]
+    [InlineData(OidcProviderProfile.Apple)]
+    [InlineData(OidcProviderProfile.Microsoft)]
+    public void RetentionIsOffByDefault(OidcProviderProfile profile)
+    {
+        OidcProvider provider = Provider(profile);
+
+        Assert.Equal(ProviderTokenRetention.None, provider.TokenRetention);
+        Assert.False(provider.ForceRefreshToken);
+        Assert.False(provider.AllowUnrevocableRetention);
+        provider.Validate();
+    }
+
+    [Fact]
+    public void AnUndefinedRetentionIsRefused()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            (
+                Provider(OidcProviderProfile.Google) with
+                {
+                    TokenRetention = (ProviderTokenRetention)99,
+                }
+            ).Validate()
+        );
+    }
+
+    [Theory]
+    [InlineData(OidcProviderProfile.Google, ProviderTokenRetention.Revocation)]
+    [InlineData(OidcProviderProfile.Google, ProviderTokenRetention.ApiAccess)]
+    [InlineData(OidcProviderProfile.Apple, ProviderTokenRetention.Revocation)]
+    [InlineData(OidcProviderProfile.Apple, ProviderTokenRetention.ApiAccess)]
+    [InlineData(
+        OidcProviderProfile.Microsoft,
+        ProviderTokenRetention.ApiAccess
+    )]
+    public void AProviderThatCanKeepTokensValidates(
+        OidcProviderProfile profile,
+        ProviderTokenRetention retention
+    )
+    {
+        (Provider(profile) with { TokenRetention = retention }).Validate();
+    }
+
+    [Theory]
+    [InlineData(OidcProviderProfile.Google, ProviderTokenRetention.None)]
+    [InlineData(OidcProviderProfile.Apple, ProviderTokenRetention.Revocation)]
+    [InlineData(OidcProviderProfile.Apple, ProviderTokenRetention.ApiAccess)]
+    [InlineData(
+        OidcProviderProfile.Microsoft,
+        ProviderTokenRetention.ApiAccess
+    )]
+    [InlineData(OidcProviderProfile.Microsoft, ProviderTokenRetention.None)]
+    public void ForcingARefreshTokenIsGoogleOnlyAndNeedsRetention(
+        OidcProviderProfile profile,
+        ProviderTokenRetention retention
+    )
+    {
+        Assert.Throws<ArgumentException>(() =>
+            (
+                Provider(profile) with
+                {
+                    TokenRetention = retention,
+                    ForceRefreshToken = true,
+                }
+            ).Validate()
+        );
+        (
+            Provider(OidcProviderProfile.Google) with
+            {
+                TokenRetention = ProviderTokenRetention.Revocation,
+                ForceRefreshToken = true,
+            }
+        ).Validate();
+    }
+
+    [Fact]
+    public void MicrosoftRevocationRetentionNeedsTheUnrevocableOptIn()
+    {
+        OidcProvider microsoft = Provider(OidcProviderProfile.Microsoft) with
+        {
+            TokenRetention = ProviderTokenRetention.Revocation,
+        };
+
+        Assert.Throws<ArgumentException>(microsoft.Validate);
+        (microsoft with { AllowUnrevocableRetention = true }).Validate();
+    }
+
+    [Fact]
+    public void RetentionWithoutASinkFailsAtStart()
+    {
+        var services = new ServiceCollection();
+        services.AddTasselliOidc(
+            Provider(OidcProviderProfile.Google) with
+            {
+                TokenRetention = ProviderTokenRetention.Revocation,
+            }
+        );
+        using ServiceProvider without = services.BuildServiceProvider();
+
+        Assert.Throws<OptionsValidationException>(() =>
+            without.GetRequiredService<IOptions<ProviderTokenSinkCheck>>().Value
+        );
+
+        services.AddScoped<IProviderTokenSink, NoSink>();
+        using ServiceProvider with = services.BuildServiceProvider();
+
+        Assert.NotNull(
+            with.GetRequiredService<IOptions<ProviderTokenSinkCheck>>().Value
+        );
+    }
+
+    [Fact]
+    public void NoRetentionAddsNoStartCheck()
+    {
+        var services = new ServiceCollection();
+        services.AddTasselliOidc(Provider(OidcProviderProfile.Google));
+
+        Assert.DoesNotContain(services, descriptor =>
+            descriptor.ServiceType
+            == typeof(IValidateOptions<ProviderTokenSinkCheck>)
+        );
+    }
+
+    private static OidcProvider Provider(OidcProviderProfile profile) =>
+        new(
+            "provider",
+            profile,
+            "client",
+            new("https://login.example.test"),
+            profile == OidcProviderProfile.Microsoft ? "common" : null
+        );
+
+    private sealed class NoSink : IProviderTokenSink
+    {
+        public Task AcceptAsync(
+            ProviderTokens tokens,
+            CancellationToken cancellationToken
+        ) => Task.CompletedTask;
+    }
+}

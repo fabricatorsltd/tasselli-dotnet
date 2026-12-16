@@ -174,4 +174,19 @@ public interface IOidcClientSecretSource
         string providerId,
         CancellationToken cancellationToken
     );
+
+    /// <summary>
+    /// Since 0.36.0: the secret of oauthClientId, an OAuth client of providerId
+    /// other than OidcProvider.ClientId (an Apple bundle id). The default
+    /// throws NotSupportedException, so no source silently returns the web
+    /// client's secret for another client.
+    /// </summary>
+    Task<string> GetAsync(
+        string providerId,
+        string oauthClientId,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "This OIDC client secret source has no secret per client id."
+        );
 }

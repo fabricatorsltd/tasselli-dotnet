@@ -12,6 +12,12 @@ public sealed class OidcClientSecretOptions
     public Dictionary<string, string> ClientSecrets { get; } =
         new(StringComparer.Ordinal);
 
+    /// <summary>Since 0.36.0: secrets of the OAuth clients of a provider other than its ClientId, such as an Apple bundle id: provider id, then OAuth client id.</summary>
+    public Dictionary<
+        string,
+        Dictionary<string, string>
+    > ClientSecretsByClient { get; } = new(StringComparer.Ordinal);
+
     public override string ToString() => "[OIDC client secret options]";
 }
 
@@ -61,6 +67,27 @@ public sealed class ConfigurationOidcClientSecretSource(
                 ? secret!
                 : throw new InvalidOperationException(
                     "No client secret is configured for this OIDC provider."
+                )
+        );
+
+    public Task<string> GetAsync(
+        string providerId,
+        string oauthClientId,
+        CancellationToken cancellationToken
+    ) =>
+        Task.FromResult(
+            providerId is not null
+            && oauthClientId is not null
+            && options.CurrentValue.ClientSecretsByClient.TryGetValue(
+                providerId,
+                out Dictionary<string, string>? clients
+            )
+            && clients is not null
+            && clients.TryGetValue(oauthClientId, out string? secret)
+            && ClientSecretRegistration.Valid(secret)
+                ? secret!
+                : throw new InvalidOperationException(
+                    "No client secret is configured for this OIDC client."
                 )
         );
 

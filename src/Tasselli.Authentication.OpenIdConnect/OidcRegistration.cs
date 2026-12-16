@@ -37,6 +37,7 @@ public static class OidcRegistration
         services.TryAddSingleton<OidcBackchannel>();
         services.TryAddScoped<OidcLoginBridge>();
         services.TryAddScoped<OidcNativeTokenValidator>();
+        ProviderTokenRegistration.AddSubject(services);
         AuthenticationBuilder authentication = services
             .AddAuthentication()
             .AddScheme<AuthenticationSchemeOptions, NoSessionHandler>(
@@ -54,6 +55,14 @@ public static class OidcRegistration
                 .Configure<OidcBackchannel>(
                     (options, channel) => options.Backchannel = channel.Client
                 );
+        }
+        if (
+            providers.Any(provider =>
+                provider.TokenRetention != ProviderTokenRetention.None
+            )
+        )
+        {
+            ProviderTokenRegistration.RequireSink(services);
         }
         // Read only by the Tasselli authentication state.
         services.TryAddSingleton<IReauthenticationProviderCatalog>(

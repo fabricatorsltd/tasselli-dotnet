@@ -43,6 +43,20 @@ public sealed record OidcProvider(
     /// <summary>Explicit native client/audience/nonce profiles; disabled by default.</summary>
     public ImmutableArray<OidcNativeClient> NativeClients { get; init; } = [];
 
+    /// <summary>
+    /// Since 0.36.0: which provider tokens the registered IProviderTokenSinks
+    /// receive after a completed login or link. None (default) discards them.
+    /// Any other value needs at least one IProviderTokenSink. A Google
+    /// provider with retention asks for offline access.
+    /// </summary>
+    public ProviderTokenRetention TokenRetention { get; init; }
+
+    /// <summary>Since 0.36.0: Microsoft has no per-grant revocation, so Revocation retention on a Microsoft provider is refused at start unless this is set.</summary>
+    public bool AllowUnrevocableRetention { get; init; }
+
+    /// <summary>Since 0.36.0: Google only, and only with retention. Adds prompt=consent to the sign-in request, which shows Google's consent screen at every login so that Google issues a refresh token again.</summary>
+    public bool ForceRefreshToken { get; init; }
+
     /// <summary>Public BFF prefix, already removed from Request.Path by the proxy.</summary>
     public string PublicPathBase { get; init; } = "";
 
@@ -111,6 +125,15 @@ public sealed record OidcProvider(
                 && !IsTenantId(MicrosoftTenantId)
             || Profile != OidcProviderProfile.Microsoft
                 && MicrosoftTenantId is not null
+            || !Enum.IsDefined(TokenRetention)
+            || ForceRefreshToken
+                && (
+                    Profile != OidcProviderProfile.Google
+                    || TokenRetention == ProviderTokenRetention.None
+                )
+            || Profile == OidcProviderProfile.Microsoft
+                && TokenRetention == ProviderTokenRetention.Revocation
+                && !AllowUnrevocableRetention
             || !Enum.IsDefined(ReauthenticationFreshness)
             || (
                 ReauthenticationFreshness

@@ -60,6 +60,85 @@ public sealed class ConfigurationClientSecretTests
     }
 
     [Fact]
+    public async Task AClientSecretIsReadByProviderAndClientIdAndFailsClosed()
+    {
+        await using ServiceProvider provider = Services(
+            new()
+            {
+                ["Oidc:ClientSecrets:apple"] = "web-secret",
+                ["Oidc:ClientSecretsByClient:apple:com.example.app"] = Canary,
+                ["Oidc:ClientSecretsByClient:apple:blank"] = " ",
+            },
+            (services, configuration) =>
+                services.AddTasselliOidcClientSecrets(
+                    configuration.GetSection("Oidc")
+                )
+        );
+        IOidcClientSecretSource source =
+            provider.GetRequiredService<IOidcClientSecretSource>();
+
+        Assert.Equal(
+            Canary,
+            await source.GetAsync(
+                "apple",
+                "com.example.app",
+                CancellationToken.None
+            )
+        );
+        // The first map is read only by the member without a client id, and
+        // the second only by the member with one.
+        Assert.Equal(
+            "web-secret",
+            await source.GetAsync("apple", CancellationToken.None)
+        );
+        foreach (
+            (string providerId, string clientId) in new[]
+            {
+                ("apple", "blank"),
+                ("apple", "com.example.App"),
+                ("apple", "web-secret"),
+                ("google", "com.example.app"),
+            }
+        )
+        {
+            InvalidOperationException error =
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    source.GetAsync(
+                        providerId,
+                        clientId,
+                        CancellationToken.None
+                    )
+                );
+            Assert.DoesNotContain(
+                Canary,
+                error.Message,
+                StringComparison.Ordinal
+            );
+        }
+        Assert.DoesNotContain(
+            Canary,
+            provider
+                .GetRequiredService<Microsoft.Extensions.Options.IOptions<OidcClientSecretOptions>>()
+                .Value.ToString(),
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task ASourceWithoutASecretPerClientThrowsInsteadOfForwarding()
+    {
+        IOidcClientSecretSource source = new ProviderOnlySource();
+
+        Assert.Equal(
+            "provider-secret",
+            await source.GetAsync("apple", CancellationToken.None)
+        );
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            source.GetAsync("apple", "com.example.app", CancellationToken.None)
+        );
+    }
+
+    [Fact]
     public async Task ARuntimeSecretMatchesTheExactRevisionWithoutFallback()
     {
         await using ServiceProvider provider = Services(
@@ -182,5 +261,14 @@ public sealed class ConfigurationClientSecretTests
         var services = new ServiceCollection();
         register(services, configuration);
         return services.BuildServiceProvider();
+    }
+
+    // An existing source: it implements only the member of 0.35.0.
+    private sealed class ProviderOnlySource : IOidcClientSecretSource
+    {
+        public Task<string> GetAsync(
+            string providerId,
+            CancellationToken cancellationToken
+        ) => Task.FromResult("provider-secret");
     }
 }
