@@ -405,7 +405,11 @@ when the provider issued none, the access token only if the response had no
 access token is no revocation material: once it expires the provider
 answers the revocation as an invalid token, so it is dropped and counted
 `no-token`. With `ApiAccess` the sink receives what the token endpoint
-returned. A response with nothing to deliver calls no sink.
+returned. A response with nothing to deliver calls no sink, so a returning
+Google user, whose code exchange carries no refresh token, never reaches a
+`Revocation` sink and cannot overwrite the stored one. An `ApiAccess` sink
+can receive tokens without a refresh token for the same reason and must keep
+the refresh token it already holds; the guide says so.
 
 #### When the sinks run
 
@@ -701,9 +705,10 @@ The RFC 7009 request is a form POST of `token` and `token_type_hint`
 (`refresh_token` or `access_token`) plus the client authentication, through
 an `ExternalHttpClientFactory` client pinned to the one endpoint. A 200 is
 `Revoked` (RFC 7009 answers 200 for an invalid token too). A 400 with
-`invalid_token` is `AlreadyInvalid`: Google documents a 400 with an error
-code for error conditions, and an expired or already revoked token must end
-the work rather than block it. `invalid_grant` is `Rejected`, not
+`invalid_token` is `AlreadyInvalid`: Google answers an already revoked token
+with 400 `invalid_token` ("Token is not revocable.") and an unknown token
+with 400 `invalid_token`, as recorded in its interop vectors, and an expired
+or already revoked token must end the work rather than block it. `invalid_grant` is `Rejected`, not
 `AlreadyInvalid`: RFC 6749 section 5.2 also uses it for a grant issued to
 another client, so treating it as "nothing left" could delete the material
 of a live grant after a client id mix-up. A profile may map it otherwise
@@ -734,6 +739,15 @@ native (bundle id) refresh token was not tested after it. Tasselli still
 revokes each client's grant on its own: a second call costs one request and
 Apple answers 200 for a token that is already revoked, so the design holds
 whichever way the grouped behavior turns out.
+
+Google, as recorded in the interop vectors (2026-12-17, a Google Workspace
+account, web client only): `/revoke` answers 200 with an empty JSON object
+for a live refresh or access token, 400 `invalid_token` for an already
+revoked or unknown token. Revoking either token ends the whole authorization
+of that user for that client: the access token, the refresh token, and the
+tokens of earlier code exchanges of the same user and client; the next
+authorization shows the first consent screen again. An expired access token
+was not tried.
 
 Runtime providers resolve their current definition through
 `IExternalProviderSource.GetAsync(new(namespace.TenantId,
@@ -1192,11 +1206,20 @@ changelog:
     removed the app from the person's Sign in with Apple list). Still to
     record: a native (bundle id) code exchange, and a native refresh token
     tried after the services id grant was revoked;
-  - Google: web code exchange, Android server auth code exchange (two SDK
-    calls, `openid` requested, `redirect_uri` empty) for a first and a
-    returning user, the ID token's audience, revocation, the answer for a
-    revoked or expired token and for a wrong client;
-  - whether either provider repeats the nonce in a redeemed ID token.
+  - Google, web part recorded on 2026-12-17 and summarized under
+    Revocation: code exchange (first consent with `access_type=offline`
+    returns a refresh token; a returning user without `prompt=consent`
+    gets none; `prompt=consent` returns one again; `iss` with scheme,
+    `aud` = `azp` = web client id, nonce repeated, the same `sub` every
+    time; a reused or unknown code answers 400 `invalid_grant`; an unknown
+    client id 401 `invalid_client`; a wrong but existing client 401
+    `unauthorized_client`, and that failed attempt burns the code, so the
+    redeeming client id must be right on the first try), revocation (above).
+    Still to record: Android and iOS server auth code exchange (SDK call,
+    `redirect_uri`, `aud` and `azp`, nonce, first and returning user), a
+    web grant against a native grant of the same account, and an expired
+    access token;
+  - nonce in a redeemed ID token: repeated by Apple and by Google web.
 
 ### Delivery plan
 
@@ -1209,9 +1232,11 @@ Phase one is the minimum and ships in 0.36.0, one commit per slice:
    their isolation.
 3. Revocation service: RFC 7009 client, fixed profiles, runtime drivers with
    the new transport destination and discovery check, keyed adapters.
-4. Native code redemption and its validation. The Apple vectors are
-   recorded; Google redemption waits for its own vectors (audience,
-   `redirect_uri`, nonce), so the slice may ship Apple first.
+4. Native code redemption and its validation. The Apple vectors and the
+   Google web vectors are recorded; Google native redemption waits for its
+   native vectors (audience, `redirect_uri`, nonce), so the slice ships
+   Apple first and start refuses `CodeRedemptionClientId` on a Google
+   provider until then.
 5. Signals and counters; guides: token retention and revocation in
    `oidc-login.md` and `mobile-authentication.md` with an Apple account
    deletion walkthrough built on a host sink and a GitHub adapter sample,
