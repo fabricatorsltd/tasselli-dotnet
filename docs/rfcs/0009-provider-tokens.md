@@ -1,4 +1,4 @@
-# RFC 0008: Provider token retention and revocation
+# RFC 0009: Provider token retention and revocation
 
 - Status: Proposed
 - Target version: 0.36.0

@@ -93,4 +93,4 @@ Proposed until a change accepts it.
 | [0005](0005-observability-options.md) | Observability options | Implemented | 0.35.0 |
 | [0006](0006-device-key-factor.md) | Device key factor for native apps | Implemented | 0.35.0 |
 | [0007](0007-search-and-usage-memory.md) | Search and usage memory | Proposed | Not scheduled |
-| [0008](0008-provider-tokens.md) | Provider token retention and revocation | Proposed | 0.36.0 |
+| [0009](0009-provider-tokens.md) | Provider token retention and revocation | Proposed | 0.36.0 |
