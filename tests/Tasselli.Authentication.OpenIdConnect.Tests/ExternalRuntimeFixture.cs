@@ -36,6 +36,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
     private readonly bool _oidcReauthentication;
     private readonly bool _oidcFormPost;
     private readonly bool _multipleOrigins;
+    private readonly ProviderTokenRetention _tokenRetention;
     private readonly Action<
         ExternalRuntimeFixture,
         IServiceCollection
@@ -62,6 +63,9 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
     public HttpClient IssuerClient { get; }
     public int TokenRequests { get; private set; }
     public string? LastTokenAuthorization { get; private set; }
+
+    /// <summary>Changes the members of the next token responses: add a refresh token or a scope, drop expires_in.</summary>
+    public Action<Dictionary<string, object?>>? TokenResponseShape { get; set; }
     public string? LastTokenUserAgent { get; private set; }
     public bool TokenErrorWithCanary { get; set; }
     public string TokenFailure { get; set; } = "";
@@ -89,11 +93,13 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         bool oidcReauthentication,
         bool oidcFormPost,
         bool multipleOrigins,
+        ProviderTokenRetention tokenRetention,
         Action<ExternalRuntimeFixture, IServiceCollection>? services = null,
         Action<ExternalRuntimeFixture, WebApplication>? map = null,
         Action<WebApplication>? pipeline = null
     )
     {
+        _tokenRetention = tokenRetention;
         _services = services;
         _map = map;
         _pipeline = pipeline;
@@ -195,7 +201,8 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         bool multipleOrigins = false,
         Action<ExternalRuntimeFixture, IServiceCollection>? services = null,
         Action<ExternalRuntimeFixture, WebApplication>? map = null,
-        Action<WebApplication>? pipeline = null
+        Action<WebApplication>? pipeline = null,
+        ProviderTokenRetention tokenRetention = ProviderTokenRetention.None
     )
     {
         var fixture = new ExternalRuntimeFixture(
@@ -203,6 +210,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
             oidcReauthentication,
             oidcFormPost,
             multipleOrigins,
+            tokenRetention,
             services,
             map,
             pipeline
@@ -444,13 +452,19 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
             Origin,
             _clientAuthentication,
             _oidcReauthentication
-        );
+        ) with
+        {
+            TokenRetention = _tokenRetention,
+        };
         ExternalProviderDriver oauthDriver = Driver(
             "oauth",
             ExternalLoginProtocol.OAuth2,
             Origin,
             _clientAuthentication
-        );
+        ) with
+        {
+            TokenRetention = _tokenRetention,
+        };
         productBuilder.Services.AddSingleton<IExternalProviderSource>(
             SourceStore
         );
@@ -692,15 +706,15 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         {
             token = raw(code.Nonce, code.ClientId);
         }
-        return Results.Json(
-            new
-            {
-                access_token = AccessToken,
-                token_type = "Bearer",
-                expires_in = 300,
-                id_token = token,
-            }
-        );
+        var response = new Dictionary<string, object?>
+        {
+            ["access_token"] = AccessToken,
+            ["token_type"] = "Bearer",
+            ["expires_in"] = 300,
+            ["id_token"] = token,
+        };
+        TokenResponseShape?.Invoke(response);
+        return Results.Json(response);
     }
 
     private static string? BasicClientId(string? value) =>

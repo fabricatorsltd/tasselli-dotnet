@@ -320,6 +320,23 @@ public sealed partial class ExternalLoginBridge
         ExternalProviderBinding binding
     )
     {
+        try
+        {
+            await CompleteTicketAsync(ticket, definition, driver, binding);
+        }
+        finally
+        {
+            ProviderTokenCapture.Drop(ticket.HttpContext);
+        }
+    }
+
+    private async Task CompleteTicketAsync(
+        TicketReceivedContext ticket,
+        ExternalProviderDefinition definition,
+        ExternalProviderDriver driver,
+        ExternalProviderBinding binding
+    )
+    {
         HttpContext http = ticket.HttpContext;
         AuthenticationProperties properties = ticket.Properties
             ?? throw ExternalLoginRules.Rejected();
@@ -393,6 +410,13 @@ public sealed partial class ExternalLoginBridge
         await _completion.CompleteAsync(
             new(intent, identity, now),
             http.RequestAborted
+        );
+        await ProviderTokenCapture.DeliverAsync(
+            http,
+            _clock,
+            driver.TokenRetention,
+            ProviderAccountKey.Of(identity, driver.Protocol, binding),
+            intent.Context
         );
         http.Response.Cookies.Delete(CookiePrefix + id, Cookie(now));
         ticket.HandleResponse();

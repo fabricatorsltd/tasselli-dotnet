@@ -189,6 +189,7 @@
   "Since 0.36.0: the secret of oauthClientId, an OAuth client of providerId other than OidcProvider.ClientId (an Apple bundle id). The default throws NotSupportedException, so no source silently returns the web client's secret for another client.",
   "Since 0.36.0: which provider tokens a provider hands to the host's IProviderTokenSink after a completed login or link.",
   "Since 0.36.0: which provider tokens the registered IProviderTokenSinks receive after a completed login or link. None (default) discards them. Any other value needs at least one IProviderTokenSink. A Google provider with retention asks for offline access.",
+  "Since 0.36.0: which provider tokens the registered IProviderTokenSinks receive after a completed login or link of a provider of this driver. None (default) discards them. Any other value needs at least one IProviderTokenSink.",
   "Starts a native provider reauthentication, for example OidcLoginBridge.BeginNativeAsync with the OidcProvider of providerId; clientBinding is derived by Tasselli from the native session.",
   "Starts an empty payload.",
   "The allowlist and bounds attachments are checked against, built from MailAttachmentOptions. Share one instance per node.",

@@ -236,6 +236,8 @@ public static class TasselliOidcLogin
                 resolution,
                 ct
             );
+        // Names the subject for the provider token sinks of this request.
+        services.GetService<ProviderTokenSubject>()?.Set(resolution.Subject);
         DateTimeOffset now = services
             .GetRequiredService<TimeProvider>()
             .GetUtcNow();

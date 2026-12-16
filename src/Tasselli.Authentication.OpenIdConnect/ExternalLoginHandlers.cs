@@ -165,12 +165,19 @@ public sealed partial class ExternalLoginBridge
                     }
 
                     context.HttpContext.Items[IdentityKey] = identity;
+                    ProviderTokenCapture.FromOpenIdConnect(
+                        context,
+                        driver.TokenRetention,
+                        definition.ClientId,
+                        definition.Scopes
+                    );
                     return Task.CompletedTask;
                 },
                 OnTicketReceived = context =>
                     CompleteAsync(context, definition, driver, binding),
                 OnRemoteFailure = context =>
                 {
+                    ProviderTokenCapture.Drop(context.HttpContext);
                     context.HandleResponse();
                     return OidcLoginBridge.FailAsync(
                         context.HttpContext,
@@ -247,11 +254,18 @@ public sealed partial class ExternalLoginBridge
                     );
                     ValidateIdentity(identity, definition, driver);
                     http.Items[IdentityKey] = identity;
+                    ProviderTokenCapture.FromOAuth(
+                        context,
+                        driver.TokenRetention,
+                        definition.ClientId,
+                        definition.Scopes
+                    );
                 },
                 OnTicketReceived = context =>
                     CompleteAsync(context, definition, driver, binding),
                 OnRemoteFailure = context =>
                 {
+                    ProviderTokenCapture.Drop(context.HttpContext);
                     context.HandleResponse();
                     return OidcLoginBridge.FailAsync(context.HttpContext);
                 },

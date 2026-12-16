@@ -202,6 +202,22 @@ public static class OidcRegistration
                         "{\"id_token\":{\"auth_time\":{\"essential\":true}}}"
                     );
                 }
+                else if (
+                    provider.Profile == OidcProviderProfile.Google
+                    && provider.TokenRetention != ProviderTokenRetention.None
+                )
+                {
+                    // Google issues a refresh token only for offline access,
+                    // and again after consent only when asked to.
+                    context.ProtocolMessage.SetParameter(
+                        "access_type",
+                        "offline"
+                    );
+                    if (provider.ForceRefreshToken)
+                    {
+                        context.ProtocolMessage.Prompt = "consent";
+                    }
+                }
                 return Task.CompletedTask;
             },
             OnAuthorizationCodeReceived = async context =>
@@ -240,6 +256,12 @@ public static class OidcRegistration
                 );
                 Bridge(context.HttpContext.RequestServices)
                     .ReadIdentity(context, provider);
+                ProviderTokenCapture.FromOpenIdConnect(
+                    context,
+                    provider.TokenRetention,
+                    provider.ClientId,
+                    provider.Scopes
+                );
                 return Task.CompletedTask;
             },
             OnTicketReceived = async context =>
@@ -263,6 +285,7 @@ public static class OidcRegistration
             },
             OnRemoteFailure = context =>
             {
+                ProviderTokenCapture.Drop(context.HttpContext);
                 context.HandleResponse();
                 return OidcLoginBridge.FailAsync(
                     context.HttpContext,

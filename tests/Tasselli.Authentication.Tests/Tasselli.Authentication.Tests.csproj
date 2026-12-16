@@ -37,6 +37,7 @@
     <Compile Include="../Tasselli.Authentication.OpenIdConnect.Tests/SecurityAttackFixture.cs" Link="Shared/SecurityAttackFixture.cs" />
     <Compile Include="../Tasselli.Authentication.OpenIdConnect.Tests/ExternalRuntimeFixture.cs" Link="Shared/ExternalRuntimeFixture.cs" />
     <Compile Include="../Tasselli.Authentication.OpenIdConnect.Tests/OidcReauthenticationAuthority.cs" Link="Shared/OidcReauthenticationAuthority.cs" />
+    <Compile Include="../Tasselli.Authentication.OpenIdConnect.Tests/ProviderTokenSinks.cs" Link="Shared/ProviderTokenSinks.cs" />
     <Compile Include="../Tasselli.Auditing.Tests/AccessChainFixture.cs" Link="Shared/AccessChainFixture.cs" />
     <Compile Include="../Tasselli.Auditing.Tests/SubjectPartitionResolver.cs" Link="Shared/SubjectPartitionResolver.cs" />
   </ItemGroup>

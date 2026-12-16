@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.OpenIdConnect;
@@ -130,6 +131,82 @@ public sealed class ProviderTokenOptionsTests
             descriptor.ServiceType
             == typeof(IValidateOptions<ProviderTokenSinkCheck>)
         );
+    }
+
+    [Fact]
+    public void ADriverWithAnUndefinedRetentionIsRefused()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            new ServiceCollection().AddTasselliExternalProviders(
+                Options(),
+                Driver(ProviderTokenRetention.None) with
+                {
+                    TokenRetention = (ProviderTokenRetention)99,
+                }
+            )
+        );
+    }
+
+    [Fact]
+    public void ADriverWithRetentionNeedsASinkAtStart()
+    {
+        var services = new ServiceCollection();
+        services.AddTasselliExternalProviders(
+            Options(),
+            Driver(ProviderTokenRetention.Revocation)
+        );
+        using ServiceProvider without = services.BuildServiceProvider();
+
+        Assert.Throws<OptionsValidationException>(() =>
+            without.GetRequiredService<IOptions<ProviderTokenSinkCheck>>().Value
+        );
+
+        services.AddScoped<IProviderTokenSink, NoSink>();
+        using ServiceProvider with = services.BuildServiceProvider();
+
+        Assert.NotNull(
+            with.GetRequiredService<IOptions<ProviderTokenSinkCheck>>().Value
+        );
+    }
+
+    [Fact]
+    public void ADriverWithoutRetentionAddsNoStartCheck()
+    {
+        var services = new ServiceCollection();
+        services.AddTasselliExternalProviders(
+            Options(),
+            Driver(ProviderTokenRetention.None)
+        );
+
+        Assert.Equal(
+            ProviderTokenRetention.None,
+            new ExternalProviderDriver(
+                "d",
+                ExternalLoginProtocol.OAuth2
+            ).TokenRetention
+        );
+        Assert.DoesNotContain(services, descriptor =>
+            descriptor.ServiceType
+            == typeof(IValidateOptions<ProviderTokenSinkCheck>)
+        );
+    }
+
+    private static OidcBffOptions Options() =>
+        new(new Uri("https://login.example.test"));
+
+    private static ExternalProviderDriver Driver(
+        ProviderTokenRetention retention
+    )
+    {
+        ImmutableArray<Uri> origin = [new("https://issuer.example.test")];
+        return new("oidc", ExternalLoginProtocol.OpenIdConnect)
+        {
+            AuthorizationOrigins = origin,
+            TokenOrigins = origin,
+            MetadataOrigins = origin,
+            KeyOrigins = origin,
+            TokenRetention = retention,
+        };
     }
 
     private static OidcProvider Provider(OidcProviderProfile profile) =>

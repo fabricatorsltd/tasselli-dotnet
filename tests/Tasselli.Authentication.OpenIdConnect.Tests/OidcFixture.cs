@@ -62,6 +62,9 @@ internal sealed partial class OidcFixture : IAsyncDisposable
     public bool RedirectToken { get; set; }
     public int TokenRequests { get; private set; }
     public string? LastVerifier { get; private set; }
+
+    /// <summary>Changes the members of the next token responses: drop the refresh token, add a scope.</summary>
+    public Action<Dictionary<string, object?>>? TokenResponseShape { get; set; }
     public string? LastSecret { get; private set; }
     public string? Failure { get; private set; }
     public string? StartFailure { get; private set; }
@@ -558,16 +561,16 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         {
             token = raw(code.Nonce);
         }
-        return Results.Json(
-            new
-            {
-                id_token = token,
-                access_token = "provider-access-token-canary",
-                refresh_token = "provider-refresh-token-canary",
-                token_type = "Bearer",
-                expires_in = 300,
-            }
-        );
+        var response = new Dictionary<string, object?>
+        {
+            ["id_token"] = token,
+            ["access_token"] = "provider-access-token-canary",
+            ["refresh_token"] = "provider-refresh-token-canary",
+            ["token_type"] = "Bearer",
+            ["expires_in"] = 300,
+        };
+        TokenResponseShape?.Invoke(response);
+        return Results.Json(response);
     }
 
     private sealed record IssuerCode(

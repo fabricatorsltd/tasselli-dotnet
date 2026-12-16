@@ -130,6 +130,21 @@ public sealed partial class OidcLoginBridge(
         OidcProvider provider
     )
     {
+        try
+        {
+            await CompleteTicketAsync(context, provider);
+        }
+        finally
+        {
+            ProviderTokenCapture.Drop(context.HttpContext);
+        }
+    }
+
+    internal async Task CompleteTicketAsync(
+        TicketReceivedContext context,
+        OidcProvider provider
+    )
+    {
         HttpContext http = context.HttpContext;
         bool reauth = IsReauthentication(context.Properties);
         ValidateCallback(http, provider);
@@ -202,6 +217,13 @@ public sealed partial class OidcLoginBridge(
             await completion.CompleteAsync(
                 new(intent, identity),
                 http.RequestAborted
+            );
+            await ProviderTokenCapture.DeliverAsync(
+                http,
+                clock,
+                provider.TokenRetention,
+                ProviderAccountKey.Of(identity),
+                intent.Context
             );
         }
         context.HandleResponse();

@@ -33,6 +33,14 @@ public sealed record ExternalProviderDriver(
     public ImmutableArray<Uri> TokenOrigins { get; init; } = [];
     public ImmutableArray<Uri> UserInfoOrigins { get; init; } = [];
 
+    /// <summary>
+    /// Since 0.36.0: which provider tokens the registered IProviderTokenSinks
+    /// receive after a completed login or link of a provider of this driver.
+    /// None (default) discards them. Any other value needs at least one
+    /// IProviderTokenSink.
+    /// </summary>
+    public ProviderTokenRetention TokenRetention { get; init; }
+
     /// <summary>Explicit host opt-in for internal identity providers; TLS certificate validation remains required.</summary>
     public bool AllowPrivateNetwork { get; init; }
 }

@@ -119,6 +119,54 @@ public sealed class OidcTasselliLoginTests
     }
 
     [Fact]
+    public async Task ALinkedLoginNamesItsSubjectForTheProviderTokenSink()
+    {
+        var sink = new RecordingTokenSink();
+        await using Harness h = await Harness.StartAsync(
+            extra: services => services.AddSingleton<IProviderTokenSink>(sink),
+            retention: ProviderTokenRetention.Revocation
+        );
+        OidcBrowser browser = await h.BrowserAsync();
+
+        using (
+            HttpResponseMessage callback = await h.SignInAtProviderAsync(
+                browser
+            )
+        )
+        {
+            Assert.True(
+                callback.StatusCode == HttpStatusCode.Redirect,
+                h.Oidc.Failure
+            );
+        }
+
+        ProviderTokens tokens = Assert.Single(sink.Received);
+        Assert.Equal(h.Host.F.Subject, tokens.Subject);
+        Assert.Equal("external-subject", tokens.Account.Subject);
+        Assert.Equal("provider-refresh-token-canary", tokens.RefreshToken);
+        Assert.Equal(OidcLoginPurpose.Login, tokens.Purpose);
+    }
+
+    [Fact]
+    public async Task AnUnlinkedLoginGivesTheProviderTokenSinkNoSubject()
+    {
+        var sink = new RecordingTokenSink();
+        await using Harness h = await Harness.StartAsync(
+            extra: services => services.AddSingleton<IProviderTokenSink>(sink),
+            retention: ProviderTokenRetention.Revocation
+        );
+        h.Links.Resolution = null;
+        OidcBrowser browser = await h.BrowserAsync();
+
+        _ = await h.NotLinkedHandleAsync(browser);
+
+        // The tokens are keyed by the provider account; no local subject yet.
+        ProviderTokens tokens = Assert.Single(sink.Received);
+        Assert.Null(tokens.Subject);
+        Assert.Equal("external-subject", tokens.Account.Subject);
+    }
+
+    [Fact]
     public async Task ASecondFactorFollowsTheProviderAndAmrNeverCounts()
     {
         var hook = new EmailLinkLoginTests.RecordingHook();
@@ -1012,16 +1060,18 @@ public sealed class OidcTasselliLoginTests
         public LoginHost Host { get; private set; } = null!;
         public OidcFixture Oidc { get; private set; } = null!;
         public OidcLinks Links { get; private set; } = null!;
+        private ProviderTokenRetention _retention;
 
         public static async Task<Harness> StartAsync(
             OidcProviderProfile profile = OidcProviderProfile.Google,
             IPostLoginHook? hook = null,
             bool productFirst = false,
             Action<TasselliIdentityOptions>? identity = null,
-            Action<IServiceCollection>? extra = null
+            Action<IServiceCollection>? extra = null,
+            ProviderTokenRetention retention = ProviderTokenRetention.None
         )
         {
-            Harness harness = new();
+            Harness harness = new() { _retention = retention };
             try
             {
                 harness.Host = await LoginHost.PrepareAsync(
@@ -1126,6 +1176,11 @@ public sealed class OidcTasselliLoginTests
             OidcLinks links = Links;
             Oidc = await OidcFixture.StartAsync(
                 profile,
+                provider: provider =>
+                    provider with
+                    {
+                        TokenRetention = _retention,
+                    },
                 services: (fixture, services) =>
                 {
                     host.AddServices(services);

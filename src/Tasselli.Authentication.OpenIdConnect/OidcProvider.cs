@@ -154,16 +154,16 @@ public sealed record OidcProvider(
         }
     }
 
-    private static bool IsTenantId(string? value) =>
-        value is "common" or "organizations" or "consumers"
-        || Guid.TryParseExact(value, "D", out Guid tenant)
-            && tenant != Guid.Empty
-            && tenant.ToString("D") == value;
-
-    private static bool ValidScope(string? value) =>
+    internal static bool ValidScope(string? value) =>
         !string.IsNullOrEmpty(value)
         && value.Length <= 256
         && value.All(character =>
             character is '!' or >= '#' and <= '[' or >= ']' and <= '~'
         );
+
+    private static bool IsTenantId(string? value) =>
+        value is "common" or "organizations" or "consumers"
+        || Guid.TryParseExact(value, "D", out Guid tenant)
+            && tenant != Guid.Empty
+            && tenant.ToString("D") == value;
 }

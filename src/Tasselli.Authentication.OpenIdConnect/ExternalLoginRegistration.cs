@@ -52,6 +52,7 @@ public static class ExternalLoginRegistration
                 !ExternalLoginRules.Text(driver.Id, 64)
                 || !Enum.IsDefined(driver.Protocol)
                 || !Enum.IsDefined(driver.ClientAuthentication)
+                || !Enum.IsDefined(driver.TokenRetention)
                 || lists.Any(list =>
                     list.IsDefault
                     || list.Length > 32
@@ -104,6 +105,15 @@ public static class ExternalLoginRegistration
             }
         }
         ExternalProviderDriver[] snapshot = [.. drivers];
+        ProviderTokenRegistration.AddSubject(services);
+        if (
+            snapshot.Any(driver =>
+                driver.TokenRetention != ProviderTokenRetention.None
+            )
+        )
+        {
+            ProviderTokenRegistration.RequireSink(services);
+        }
         services.AddDataProtection();
         services.AddAuthentication();
         services.TryAddSingleton(TimeProvider.System);
