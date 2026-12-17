@@ -66,8 +66,11 @@
   rows are left and the key row is missing or cannot be read, the store makes
   no new key and fails closed: a login stores nothing, the pruner touches no
   row and an erasure keeps every row with `RerunAfter`; restore the key row
-  from a backup. `ProviderGrantRecord.Version` is a concurrency token, so
-  concurrent writes to one grant never overwrite each other.
+  from a backup. `ProviderGrantRecord.Version` is a concurrency token moved by
+  every login, replacement, binding and revocation queueing, so concurrent
+  writes to one grant do not overwrite each other; `ReplaceAsync` reads a
+  changed row again and throws `DbUpdateConcurrencyException` after five
+  conflicts in a row.
   A host that does not call it sees no change.
 - Fixed: `EfStrongAuthenticationStore.PruneSessionsAsync` also deletes expired
   strong-authentication challenges, consumed or not, up to `batchSize` per
