@@ -73,6 +73,11 @@ public sealed class ProviderTokenRuntimeRevocationTests
             (await rig.RevokeAsync(request)).Outcome
         );
         Assert.Single(rig.Provider.Revocations);
+        // The secret source gets the binding the login resolved.
+        Assert.Equal(
+            ExternalLoginRules.Bind(Definition(), Driver()),
+            Assert.Single(rig.Secrets.Bindings)
+        );
     }
 
     [Fact]
@@ -174,6 +179,76 @@ public sealed class ProviderTokenRuntimeRevocationTests
             (await rig.RevokeAsync(request)).Outcome
         );
         Assert.Empty(rig.Provider.Seen);
+    }
+
+    // The key and its namespace, or the key and the definition's issuer,
+    // disagree: nothing is fetched, asked for or sent.
+    [Theory]
+    [InlineData("provider")]
+    [InlineData("issuer")]
+    public async Task AKeyThatDoesNotMatchItsProviderIsUnavailableWithNoRequest(
+        string mismatch
+    )
+    {
+        using var metrics = new RevocationMetrics();
+        using var rig = Rig.Create();
+        ProviderTokenRevocationRequest request = rig.Request();
+        ProviderAccountKey account = request.Account;
+        account =
+            mismatch == "provider"
+                ? account with
+                {
+                    ProviderId = "external.another",
+                }
+                : account with
+                {
+                    Issuer = "https://attacker.example.test",
+                };
+
+        ProviderTokenRevocationResult result = await rig.RevokeAsync(
+            new ProviderTokenRevocationRequest(
+                account,
+                request.OAuthClientId,
+                Token,
+                request.Type
+            )
+        );
+
+        Assert.Equal(
+            ProviderTokenRevocationOutcome.Unavailable,
+            result.Outcome
+        );
+        Assert.Empty(rig.Provider.Seen);
+        Assert.Empty(rig.Secrets.Bindings);
+        Assert.Equal(
+            1,
+            metrics.Count(
+                mismatch == "provider" ? "none" : "rfc7009",
+                "unavailable"
+            )
+        );
+    }
+
+    // A token sent alone needs no configured client: a rotated client id
+    // still revokes it.
+    [Fact]
+    public async Task NoAuthenticationRevokesATokenOfAClientThatLeftTheConfiguration()
+    {
+        using var rig = Rig.Create(
+            driver: Driver() with
+            {
+                RevocationAuthentication = ExternalClientAuthentication.None,
+            }
+        );
+        ProviderTokenRevocationRequest request = rig.Request();
+        rig.Set(Definition() with { ClientId = "another-client" });
+
+        Assert.Equal(
+            ProviderTokenRevocationOutcome.Revoked,
+            (await rig.RevokeAsync(request)).Outcome
+        );
+        Assert.Single(rig.Provider.Revocations);
+        Assert.Empty(rig.Secrets.Bindings);
     }
 
     [Fact]

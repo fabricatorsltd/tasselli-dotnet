@@ -118,7 +118,7 @@ internal sealed partial class ProviderTokenRevocation(IServiceProvider services)
                 new(ProviderTokenRevocationOutcome.Unavailable)
             );
         }
-        Record(request, attempt, providerId, logger);
+        Record(attempt, providerId, logger);
         return attempt.Result;
     }
 
@@ -172,8 +172,9 @@ internal sealed partial class ProviderTokenRevocation(IServiceProvider services)
             );
         if (provider is null)
         {
-            // Not configured any more: nothing can authenticate for it.
-            return Done(None, ProviderTokenRevocationOutcome.Unsupported);
+            // Not configured in this host: a host that configures it can
+            // still revoke, so keep the material.
+            return Done(None, ProviderTokenRevocationOutcome.Unavailable);
         }
         IProviderTokenRevocationAdapter? adapter =
             services.GetKeyedService<IProviderTokenRevocationAdapter>(
@@ -183,13 +184,16 @@ internal sealed partial class ProviderTokenRevocation(IServiceProvider services)
             adapter is not null ? Adapter
             : provider.Profile == OidcProviderProfile.Microsoft ? None
             : Rfc7009;
+        bool apple = provider.Profile == OidcProviderProfile.Apple;
         if (
-            !ConfiguredClientIds(provider)
+            (adapter is not null || apple)
+            && !ConfiguredClientIds(provider)
                 .Contains(request.OAuthClientId, StringComparer.Ordinal)
         )
         {
             // The client left the configuration: it can never authenticate
             // again, so this is structural and no secret is asked for.
+            // Google takes the token alone, so any client still revokes.
             return Done(strategy, ProviderTokenRevocationOutcome.Unsupported);
         }
         if (adapter is not null)
@@ -212,7 +216,6 @@ internal sealed partial class ProviderTokenRevocation(IServiceProvider services)
         {
             return Done(None, ProviderTokenRevocationOutcome.Unsupported);
         }
-        bool apple = provider.Profile == OidcProviderProfile.Apple;
         string? secret = null;
         if (apple)
         {
@@ -295,6 +298,18 @@ internal sealed partial class ProviderTokenRevocation(IServiceProvider services)
         CancellationToken cancellationToken
     )
     {
+        if (
+            !string.Equals(
+                request.Account.ProviderId,
+                account.LinkProviderId,
+                StringComparison.Ordinal
+            )
+        )
+        {
+            // The key does not belong to its own namespace: never send its
+            // token to the namespace's provider.
+            return Done(None, ProviderTokenRevocationOutcome.Unavailable);
+        }
         ExternalLoginHost? host = services.GetService<ExternalLoginHost>();
         if (
             host is null
@@ -345,19 +360,26 @@ internal sealed partial class ProviderTokenRevocation(IServiceProvider services)
             || definition.DriverId != account.DriverId
             || definition.ClientNamespace != account.ClientNamespace
             || driver.Protocol != account.Protocol
+            || request.Account.Issuer != definition.Issuer.OriginalString
         )
         {
             return Done(strategy, ProviderTokenRevocationOutcome.Unavailable);
         }
         if (
-            !string.Equals(
+            (
+                adapter is not null
+                || driver.RevocationAuthentication
+                    != ExternalClientAuthentication.None
+            )
+            && !string.Equals(
                 definition.ClientId,
                 request.OAuthClientId,
                 StringComparison.Ordinal
             )
         )
         {
-            // The old client can never authenticate again.
+            // The old client can never authenticate again; a token sent
+            // alone still revokes.
             return Done(strategy, ProviderTokenRevocationOutcome.Unsupported);
         }
         ExternalProviderBinding binding;
@@ -369,14 +391,12 @@ internal sealed partial class ProviderTokenRevocation(IServiceProvider services)
             {
                 definition = definition with { Scopes = driver.DefaultScopes };
             }
-            ExternalLoginRules.Validate(
-                definition with
-                {
-                    Enabled = true,
-                },
-                driver
-            );
-            binding = ExternalLoginRules.Bind(definition, driver);
+            ExternalProviderDefinition enabled = definition with
+            {
+                Enabled = true,
+            };
+            ExternalLoginRules.Validate(enabled, driver);
+            binding = ExternalLoginRules.Bind(enabled, driver);
         }
         catch (InvalidOperationException)
         {
@@ -551,12 +571,7 @@ internal sealed partial class ProviderTokenRevocation(IServiceProvider services)
         ProviderTokenRevocationOutcome outcome
     ) => new(strategy, new(outcome));
 
-    private void Record(
-        ProviderTokenRevocationRequest request,
-        Attempt attempt,
-        string providerId,
-        ILogger logger
-    )
+    private void Record(Attempt attempt, string providerId, ILogger logger)
     {
         ProviderTokenRevocationOutcome outcome = attempt.Result.Outcome;
         string code = Code(outcome);
@@ -580,7 +595,7 @@ internal sealed partial class ProviderTokenRevocation(IServiceProvider services)
             && attempt.Result.ProviderError == "invalid_client"
         )
         {
-            Signal(request.Account.ProviderId);
+            Signal(providerId);
         }
     }
 

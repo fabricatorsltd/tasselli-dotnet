@@ -405,9 +405,11 @@ public sealed class ProviderTokenRevocationTests
         Assert.Equal(1, metrics.Count("none", "unsupported"));
     }
 
+    // Another host may still configure the provider: the material is kept.
     [Fact]
-    public async Task AProviderThatIsNotConfiguredIsUnsupported()
+    public async Task AProviderThatIsNotConfiguredInThisHostIsUnavailableAndLogged()
     {
+        using var metrics = new RevocationMetrics();
         using var rig = Rig.Create(
             [Provider(OidcProviderProfile.Google, "google")],
             null
@@ -418,18 +420,23 @@ public sealed class ProviderTokenRevocationTests
         );
 
         Assert.Equal(
-            ProviderTokenRevocationOutcome.Unsupported,
+            ProviderTokenRevocationOutcome.Unavailable,
             result.Outcome
         );
         Assert.Empty(rig.Provider.Seen);
+        Assert.Equal(1, metrics.Count("none", "unavailable"));
+        Assert.Contains(rig.Logs.Messages, message =>
+            message.Contains("removed", StringComparison.Ordinal)
+            && message.Contains("unavailable", StringComparison.Ordinal)
+        );
     }
 
     // The client was removed from configuration: Unsupported before any
-    // secret is asked for, for Apple, Google and an adapter alike.
+    // secret is asked for, for Apple and an adapter alike.
     [Theory]
     [InlineData(OidcProviderProfile.Apple, false)]
-    [InlineData(OidcProviderProfile.Google, false)]
     [InlineData(OidcProviderProfile.Apple, true)]
+    [InlineData(OidcProviderProfile.Google, true)]
     public async Task AStoredClientIdThatIsNotConfiguredIsUnsupportedWithoutASecret(
         OidcProviderProfile profile,
         bool adapter
@@ -465,6 +472,32 @@ public sealed class ProviderTokenRevocationTests
         Assert.Empty(rig.Provider.Seen);
         Assert.Equal(0, secrets.Calls);
         Assert.Equal(0, host.Calls);
+    }
+
+    // Google sends no client authentication: a client that left the
+    // configuration still revokes its tokens.
+    [Fact]
+    public async Task GoogleRevokesATokenOfAClientThatLeftTheConfiguration()
+    {
+        var secrets = new ThrowingClientSecretSource();
+        using var rig = Rig.Create(
+            [Provider(OidcProviderProfile.Google, "google")],
+            secrets
+        );
+        rig.Provider.Answer = _ =>
+            RevocationProvider.Json(HttpStatusCode.OK, "");
+
+        ProviderTokenRevocationResult result = await rig.RevokeAsync(
+            Request("google", client: "removed.bundle.id")
+        );
+
+        Assert.Equal(ProviderTokenRevocationOutcome.Revoked, result.Outcome);
+        SeenRequest seen = Assert.Single(rig.Provider.Seen);
+        Assert.Equal(
+            new Dictionary<string, string> { ["token"] = Token },
+            seen.Form
+        );
+        Assert.Equal(0, secrets.Calls);
     }
 
     [Fact]
