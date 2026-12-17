@@ -267,9 +267,9 @@ decimali resta indipendente dalla lingua.
 G-05 riguarda i worker. La risoluzione DI fallisce in un worker autonomo
 che omette la registrazione della presentazione, perché Tasselli non
 aggiunge automaticamente quel servizio. Un job in un host API che la
-registra ha un caso diverso. Senza una richiesta HTTP, storicamente la
-risoluzione con scope usava i valori predefiniti configurati, per esempio
-UTC/it anziché necessariamente UTC/en. `HasHttpRequest` ora
+registra ha un caso diverso. Senza una richiesta HTTP, la
+risoluzione con scope usa i valori predefiniti configurati, per esempio
+UTC/it anziché necessariamente UTC/en. `HasHttpRequest`
 segnala l'assenza della richiesta e `RequireHttpRequest()` la rifiuta
 esplicitamente. Con `RequireHttpContext = true` la rifiuta anche la
 risoluzione DI. Per compatibilità il valore predefinito rimane false.

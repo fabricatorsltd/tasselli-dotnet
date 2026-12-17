@@ -227,8 +227,8 @@ No locale-dependent decimal parsing is introduced.
 G-05: a standalone worker that does not register presentation fails DI resolution;
 there is no automatic Tasselli service in that host. The subtle case is a job
 running in an API host which registered presentation: without an HTTP request,
-its scoped resolution historically used the configured defaults (for example UTC/it,
-not necessarily UTC/en). `HasHttpRequest` now exposes that absence and
+its scoped resolution uses the configured defaults (for example UTC/it,
+not necessarily UTC/en). `HasHttpRequest` exposes that absence and
 `RequireHttpRequest()` rejects it explicitly. `RequireHttpContext = true` makes
 DI resolution reject it too; the default remains false for compatibility. A job
 must load user/team preferences explicitly and construct its own immutable
