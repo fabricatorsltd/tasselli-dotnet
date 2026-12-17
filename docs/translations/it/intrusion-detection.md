@@ -748,6 +748,7 @@ stessi limiti.
 | Il verificatore di attestazione della chiave del dispositivo lancia un'eccezione, supera il suo tempo massimo o restituisce un verdetto non valido (0.35.0) | 503 `Authentication.AttestationUnavailable` | `tasselli.device-key.attestation-unavailable` | Low |
 | Codice di autorizzazione nativo riscattato in un ID token di un altro emittente o soggetto (0.36.0) | Il login già completato resta; i token vengono scartati | `tasselli.provider-token.subject-mismatch` | High |
 | Un provider rifiuta l'autenticazione del client di una revoca di token del provider (0.36.0) | Un risultato `Rejected` con `ProviderError` `invalid_client` | `tasselli.provider-token.revocation-rejected` | Medium |
+| Lo store dei grant del provider elimina un grant che non ha revocato, o trova una riga che non riesce a leggere (0.36.0) | La cancellazione, lo scollegamento o la pulizia proseguono; la riga viene eliminata o conservata come descritto | `tasselli.provider-token.abandoned` | Medium |
 
 Note:
 
@@ -816,16 +817,17 @@ i contatori corrispondenti sono nella
 ### Segnali dei token del provider
 
 Dalla 0.36.0, [conservare e revocare i token del provider](doc:oidc-login#keep-and-revoke-provider-tokens-0360)
-emette due segnali tramite `ISecuritySignalWriter`, quando ne è registrato uno. Entrambi
+emette tre segnali tramite `ISecuritySignalWriter`, quando ne è registrato uno. Tutti
 sono best effort: un writer guasto non cambia mai l'esito. Il testo di dettaglio è
-`provider=` seguito dall'id del provider, e mai un token, un codice, un id di client o un
-soggetto. Valgono comunque la
+`provider=` seguito dall'id del provider (il terzo segnale aggiunge ` reason=` e un codice),
+e mai un token, un codice, un id di client o un soggetto. Valgono comunque la
 [deduplicazione e i limiti](doc:intrusion-detection#deduplication-and-caps) del writer.
 
 | Regola | Gravità | Emessa quando |
 | --- | --- | --- |
 | `tasselli.provider-token.subject-mismatch` | High | Un codice di autorizzazione nativo, riscattato presso il provider, restituisce un ID token il cui emittente o soggetto differisce da quello dell'ID token nativo validato. Emessa a ogni occorrenza; l'esito del contatore è `mismatch` |
 | `tasselli.provider-token.revocation-rejected` | Medium | Un provider rifiuta con `invalid_client` l'autenticazione del client di una revoca. Emessa al massimo una volta per provider in un'ora mobile, per processo |
+| `tasselli.provider-token.abandoned` | Medium | [Lo store dei grant](doc:oidc-login#let-tasselli-keep-and-revoke-the-grants) ha eliminato un grant che non ha revocato, oppure il pruner ha trovato una riga che non riesce a leggere. Il `reason` è `unsupported` (il provider non può revocare, o il client non può più autenticarsi), `exhausted` (i tentativi di scollegamento o di riga non associata sono finiti), `erasure` (`DeleteUnrevokedOnErasure`) o `unreadable` (una riga che non si decifra, eliminata da una cancellazione o conservata dal pruner). Emessa per ogni riga, con la chiave del soggetto quando la riga era associata |
 
 La prima regola indica un codice iniettato da un altro account: la richiesta portava un ID
 token valido per una persona e un codice per un'altra. Tasselli scarta i token, e il login

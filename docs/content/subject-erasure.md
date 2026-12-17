@@ -38,6 +38,7 @@ builder.Services.AddTasselliMailErasure<AppDbContext>();              // Tassell
 builder.Services.AddTasselliNotificationErasure();                    // Tasselli.Infrastructure, every router database
 builder.Services.AddTasselliDetectionErasure<DetectionDbContext>();   // Tasselli.Detection.EntityFrameworkCore
 builder.Services.AddTasselliLegacySessionErasure<AppDbContext>();     // legacy refresh sessions
+builder.Services.AddTasselliProviderGrantStore<AppDbContext>();       // provider grants (0.36.0), see below
 builder.Services.AddTasselliSubjectErasureParticipant<OrderErasure>(); // your own stores, see the participant order
 builder.Services.AddTasselliSubjectErasureParticipant<UserErasure>();
 ```
@@ -53,6 +54,15 @@ registered first over the same context. Since 0.33.0 it throws
 `InvalidOperationException` at registration otherwise: a detection stage over
 a context that holds no signals would report `Done` while the subject's
 signals stay.
+
+`AddTasselliProviderGrantStore<TContext>` (since 0.36.0, [the grant
+store](doc:oidc-login#let-tasselli-keep-and-revoke-the-grants)) registers its own
+participant, `tasselli.provider-grants`, at the `Product` stage with the store
+`provider_grants`, so you do not register another. It revokes the subject's provider
+grants at the providers and deletes the rows. A grant the provider rejected or could not
+be reached for is kept and reported `Partial` with `Pending` and `RerunAfter`, never
+thrown, so `StopProductsAfterFailure` does not hold back later participants: run again
+with the same `ErasureId`.
 
 A stage you do not register is not run and not reported. Register a stage for
 every Tasselli package that stores data in your host.
@@ -235,6 +245,7 @@ of every slice: the erasure is complete when each part of it was.
 | One-time intents, consumed or not | Deleted; `Failed` with `Erasure.StoreUnreachable` when the registered intent store keeps them outside the identity context |
 | Attempt limits keyed by the subject or by a named login | Deleted for every window configured now; a login your resolver maps to another account now is skipped (since 0.33.0); `Failed` with `Erasure.StoreUnreachable` when the registered action limiter keeps them outside the identity context |
 | Action confirmation rows (`authentication_action_confirmations`) of the subject (since 0.34.0) | Deleted; `Failed` with `Erasure.StoreUnreachable` when the registered `IActionConfirmationStore` keeps them outside the identity context |
+| Provider grants (`provider_grants`) bound to the subject (since 0.36.0) | Revoked at the provider, then deleted: every client of every account. Kept, with `Partial`, when the provider rejected the request or could not be reached, unless `DeleteUnrevokedOnErasure` deletes them as abandoned. A grant that cannot be revoked (`Unsupported`) or read is deleted and audited as abandoned. Only with `AddTasselliProviderGrantStore`; the audit events stay |
 | Remembered factor rows (`authentication_remembered_factors`) of the subject (since 0.34.0) | Deleted; their audit events stay. `Failed` with `Erasure.StoreUnreachable` when the registered `IRememberedFactorStore` keeps them outside the identity context. A host that does not map the table, because it never sets `RememberedFactor`, has nothing to erase and no `Failed` |
 | `access.zone-test.subject` limit rows and the author key of runtime blocks (since 0.34.0) | The limit rows are deleted. The author key of a block the subject wrote is set to null; the block stays. `Failed` with `Erasure.StoreUnreachable` when the access tables live outside the identity context |
 | Attempt limits keyed by login or subject and network (`*.pair`) | Kept until they expire: the network is not known |

@@ -505,15 +505,18 @@ key id, subject or client id is ever a tag or in a log line.
 
 ### Provider token counters
 
-Since 0.36.0 the meter `Tasselli.Authentication` publishes two counters for
+Since 0.36.0 the meter `Tasselli.Authentication` publishes four counters for
 [keeping and revoking provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens-0360).
-They exist only in a host that sets `TokenRetention` on a provider or calls
-`IProviderTokenRevocation`.
+The first two exist only in a host that sets `TokenRetention` on a provider or calls
+`IProviderTokenRevocation`, the last two only in a host that registers
+[the grant store](doc:oidc-login#let-tasselli-keep-and-revoke-the-grants).
 
 | Instrument | Tags and values |
 | --- | --- |
 | `tasselli.provider_tokens.captures` | `origin`: `redirect`, `native-code`; `outcome`: `delivered`, `no-token`, `no-id-token`, `invalid`, `rejected`, `mismatch`, `audience-missing`, `secret-unavailable`, `unavailable`, `sink-failed` |
 | `tasselli.provider_tokens.revocations` | `strategy`: `rfc7009`, `adapter`, `none`; `outcome`: `revoked`, `already-invalid`, `unsupported`, `rejected`, `unavailable` |
+| `tasselli.provider_grants.pending` | An up-down counter with no tags: rows of the grant store waiting for revocation, as this node saw them change |
+| `tasselli.provider_grants.unbound_link` | No tags: Link tokens the grant store refused because the completion named no subject |
 
 A capture counts once per completed login or link of a provider with retention, and a
 reauthentication counts nothing. `delivered` means every sink returned; `sink-failed` means a

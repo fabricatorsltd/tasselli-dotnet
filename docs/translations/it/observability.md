@@ -548,15 +548,18 @@ log.
 
 ### Contatori dei token del provider
 
-Dalla 0.36.0 il meter `Tasselli.Authentication` pubblica due contatori per
+Dalla 0.36.0 il meter `Tasselli.Authentication` pubblica quattro contatori per
 [conservare e revocare i token del provider](doc:oidc-login#keep-and-revoke-provider-tokens-0360).
-Esistono solo in un host che imposta `TokenRetention` su un provider o chiama
-`IProviderTokenRevocation`.
+I primi due esistono solo in un host che imposta `TokenRetention` su un provider o chiama
+`IProviderTokenRevocation`, gli ultimi due solo in un host che registra
+[lo store dei grant](doc:oidc-login#let-tasselli-keep-and-revoke-the-grants).
 
 | Strumento | Tag e valori |
 | --- | --- |
 | `tasselli.provider_tokens.captures` | `origin`: `redirect`, `native-code`; `outcome`: `delivered`, `no-token`, `no-id-token`, `invalid`, `rejected`, `mismatch`, `audience-missing`, `secret-unavailable`, `unavailable`, `sink-failed` |
 | `tasselli.provider_tokens.revocations` | `strategy`: `rfc7009`, `adapter`, `none`; `outcome`: `revoked`, `already-invalid`, `unsupported`, `rejected`, `unavailable` |
+| `tasselli.provider_grants.pending` | Un contatore up-down senza tag: righe dello store dei grant in attesa di revoca, come questo nodo le ha viste cambiare |
+| `tasselli.provider_grants.unbound_link` | Senza tag: token di un Link che lo store dei grant ha rifiutato perché il completamento non indicava alcun soggetto |
 
 Una cattura conta una volta per ogni login o collegamento completato di un provider con
 conservazione, e una riautenticazione non conta nulla. `delivered` significa che ogni sink

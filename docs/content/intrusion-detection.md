@@ -714,6 +714,7 @@ status, body and limits.
 | Device key attestation verifier throws, runs over its budget or returns an invalid verdict (0.35.0) | 503 `Authentication.AttestationUnavailable` | `tasselli.device-key.attestation-unavailable` | Low |
 | Native authorization code redeemed to an ID token of another issuer or subject (0.36.0) | The login already completed and stays; the tokens are dropped | `tasselli.provider-token.subject-mismatch` | High |
 | A provider refuses the client authentication of a provider token revocation (0.36.0) | A `Rejected` result with `ProviderError` `invalid_client` | `tasselli.provider-token.revocation-rejected` | Medium |
+| The provider grant store deletes a grant it did not revoke, or finds a row it cannot read (0.36.0) | The erasure, unlink or prune goes on; the row is deleted or kept as described | `tasselli.provider-token.abandoned` | Medium |
 
 Notes:
 
@@ -774,15 +775,17 @@ outage, not a rejection, and raises no signal. The matching audit codes and coun
 ### Provider token signals
 
 Since 0.36.0, [keeping and revoking provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens-0360)
-raises two signals through `ISecuritySignalWriter`, when one is registered. Both are best
+raises three signals through `ISecuritySignalWriter`, when one is registered. All are best
 effort: a broken writer never changes the outcome. The detail text is `provider=` and the
-provider id, and never a token, a code, a client id or a subject. The writer's own
+provider id (the third signal adds ` reason=` and a code), and never a token, a code, a
+client id or a subject. The writer's own
 [deduplication and caps](doc:intrusion-detection#deduplication-and-caps) still apply.
 
 | Rule | Severity | Raised when |
 | --- | --- | --- |
 | `tasselli.provider-token.subject-mismatch` | High | A native authorization code, redeemed at the provider, returns an ID token whose issuer or subject differs from the validated native ID token. Raised for each occurrence; the counter outcome is `mismatch` |
 | `tasselli.provider-token.revocation-rejected` | Medium | A provider rejects the client authentication of a revocation with `invalid_client`. Raised at most once per provider in any rolling hour, per process |
+| `tasselli.provider-token.abandoned` | Medium | [The grant store](doc:oidc-login#let-tasselli-keep-and-revoke-the-grants) deleted a grant it did not revoke, or the pruner found a row it cannot read. The `reason` is `unsupported` (the provider cannot revoke, or the client can no longer authenticate), `exhausted` (the unlink or unbound-row attempts ran out), `erasure` (`DeleteUnrevokedOnErasure`) or `unreadable` (a row that cannot be decrypted, deleted by an erasure or kept by the pruner). Raised for each row, with the subject key when the row was bound |
 
 The first rule points at a code injected from another account: the request carried a
 valid ID token for one person and a code for another. Tasselli drops the tokens, and the

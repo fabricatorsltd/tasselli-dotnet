@@ -908,6 +908,14 @@ builder.Services.AddTasselliAccessChain<IdentityDbContext>(
   sotto non cambia: `authentication_remembered_factors` non è una tabella di audit e
   usa i normali diritti di lettura e scrittura dell'applicazione (vedi
   [accesso condizionale](doc:conditional-access#audit)).
+- Con `AddTasselliProviderGrantStore` (0.36.0) il contesto di identità scrive anche
+  quattro eventi con il solo codice, concatenati come gli altri e legati al soggetto
+  quando il grant è associato: `Authentication.ProviderGrantStored`,
+  `Authentication.ProviderGrantRevoked`, `Authentication.ProviderGrantRevocationFailed`
+  (ogni tentativo fallito di una revoca di cancellazione o di scollegamento) e
+  `Authentication.ProviderGrantAbandoned` (una riga eliminata senza revoca). Non hanno una
+  tabella di dettaglio e non contengono mai un token, un account del provider o un id di
+  client (vedi [lo store dei grant](doc:oidc-login#let-tasselli-keep-and-revoke-the-grants)).
 - Il recorder delle ispezioni accetta anche `Audit.Revealed`, `Audit.Viewed` e
   `Audit.Retired` (`AuditInspection.Revealed`, `Viewed`, `Retired`) con gli
   stessi dettagli, per le letture del registro delle modifiche e la retention

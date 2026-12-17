@@ -491,11 +491,12 @@ account (App Store Review Guideline 5.1.1(v) requires revoking the person's Sign
 with Apple tokens), end the grant when a person unlinks Google, or call a provider API
 later. Tasselli hands the tokens of a completed login or link to a sink you write, and
 offers one call, `IProviderTokenRevocation`, that revokes a token at any provider it
-signs in with. Tasselli does not store the tokens. A Tasselli-owned encrypted grant
-store that revokes on erasure and unlink is a later phase of the RFC and is **not
-available** in this release: you keep the tokens in your own store and call the
-revocation from your own erasure and unlink code (see
+signs in with. By default Tasselli does not store the tokens: you keep them in your own
+store and call the revocation from your own erasure and unlink code (see
 [the Apple account deletion walkthrough](doc:mobile-authentication#delete-an-account-that-signed-in-with-apple)).
+A second opt-in, [the grant store](doc:oidc-login#let-tasselli-keep-and-revoke-the-grants), keeps only
+the revocation material, encrypted, binds it to the local subject and revokes it on
+erasure and unlink for you.
 
 ### Choose what to keep
 
@@ -772,6 +773,110 @@ it in client JSON or logs. Tasselli ships no adapters; the
 [runtime provider guide](doc:runtime-external-login#revoke-provider-tokens-with-a-keyed-adapter)
 shows one for GitHub.
 
+### Let Tasselli keep and revoke the grants
+
+The grant store is the second opt-in of RFC 0009: instead of writing a sink and an
+erasure participant, register one call. It keeps the revocation material of each
+external account, binds it to the local subject, revokes it when the subject is erased or
+unlinks the provider, and retries a failed revocation. Nothing changes for a host that
+does not call it.
+
+```csharp
+builder.Services.AddTasselliProviderGrantStore<AppDbContext>(options =>
+{
+    // options.UnboundLifetime = TimeSpan.FromHours(1);   // 5 minutes to 1 day
+    // options.DeleteUnrevokedOnErasure = false;
+    // options.MaximumUnlinkAttempts = 12;                // 1 to 100
+});
+```
+
+The call is generic in the context that holds your identity tables, as the other
+Entity Framework registrations are. Apply `ProviderGrantConfiguration` (an optional
+schema, the table `provider_grants`) to that context and generate your migration:
+Tasselli ships none. Start fails without `AddTasselliIdentity` and a valid
+`StrongAuthenticationOptions.Authority`, an `ISecretProtector`, an
+`IAuthenticationStateProtector`, an `IProviderTokenRevocation` (registered by
+`AddTasselliOidc` and `AddTasselliExternalProviders`), an `IDbContextFactory` of the
+context, a context that maps `provider_grants` and the authentication audit, or with
+options outside their bounds. The store is itself an `IProviderTokenSink`, so it also
+satisfies the start check of a provider with retention, and it composes with a sink of
+your own: both are called, in registration order.
+
+| What | How |
+| --- | --- |
+| Rows | One row per authority, provider account and OAuth client id. One Apple account that signed in on the web (services id) and in the app (bundle id) has two grants at Apple and two rows; a login replaces only its own client's row. |
+| What is kept | The refresh token, or an access token that has no expiry. Never a token that expires, and never an access token over a stored refresh token: a returning Google user's code exchange carries none. The token, issuer, provider subject and runtime account namespace are protected with `ISecretProtector` under the scope of the authority and the provider id; the table holds no provider subject in clear and no email or name. |
+| Replacement | A new login for the same account and client replaces that row's material. The replaced token is never revoked, because Google ends the whole grant on any revocation and Apple's revocation ends the user's authorization of the client, so revoking the old token could end the new grant. A login that names no subject keeps an existing binding, and a row queued for revocation by an unlink goes back to active. |
+| Hosts that refresh tokens | Call `IProviderGrantStore.ReplaceAsync(account, oauthClientId, token, type, ct)` after a refresh, or the store may revoke a token the provider already rotated away. A row that does not exist is left alone. |
+
+**Binding.** A row is bound to the local subject when `ProviderTokens.Subject` is set at
+write time: the linked Tasselli identity path sets it, and a product completion that
+logs in or links calls `ProviderTokenSubject.Set`. The registration that follows an
+unlinked Tasselli identity login binds the rows it left (`ContinueLoginAsync` calls
+`IProviderGrantStore.BindAsync`), and a product that finishes a registration outside
+Tasselli identity calls `BindAsync(account, subject, ct)` itself. Only unbound rows that
+are still active are bound; a row that belongs to another subject is never taken over.
+
+- A Login row that stays unbound for `UnboundLifetime` is revoked and deleted by the
+  pruner: the person never finished, and an unowned grant is what the store exists to
+  avoid.
+- A **Link** that names no subject is not stored: counted on
+  `tasselli.provider_grants.unbound_link` and logged once per provider and hour. A
+  product Link completion must call `ProviderTokenSubject.Set`; a missing call shows at
+  the first link in testing.
+
+**Erasure.** The store registers a subject erasure participant named
+`tasselli.provider-grants`, store `provider_grants`, at the Product stage. It revokes
+every row bound to the subject, every client of every account:
+
+| Provider answer | Row | Audit code |
+| --- | --- | --- |
+| `Revoked`, `AlreadyInvalid` | Deleted | `Authentication.ProviderGrantRevoked` |
+| `Unsupported` (Microsoft, a driver without revocation, a client that was removed from configuration) | Deleted, since nothing was revoked | `Authentication.ProviderGrantAbandoned` and the signal below |
+| `Rejected`, `Unavailable` | Kept | `Authentication.ProviderGrantRevocationFailed` |
+| A row that cannot be read (the key ring was lost) | Deleted, since the subject is going away; reported as `Deleted` only | `Authentication.ProviderGrantAbandoned` and the signal below |
+
+A run that kept rows reports `Partial` with `Pending` set to the rows kept and
+`RerunAfter` set to the longest `RetryAfter` a provider sent, at least five minutes. The
+participant does not throw for a provider failure, so `StopProductsAfterFailure` does not
+hold back later product participants for an outage that concerns only this store. The run
+is `Incomplete`: run it again with the same `ErasureId` after the delay. A host that
+prefers a complete run over a provider outage sets `DeleteUnrevokedOnErasure`: the rows
+are then deleted, audited as abandoned, signalled and counted as deleted. Erasing an
+Apple account, like unlinking Apple on one surface, ends the app's Sign in with Apple
+consent on every client grouped under the same primary App ID.
+
+**Unlink.** After `DELETE /auth/identity/login-providers/{providerId}` committed and its
+event was emitted, the route queues the revocation of the subject's rows of that provider
+(`IProviderGrantStore.QueueRevocationAsync(subject, providerId, ct)`) and wakes the pruner.
+The route makes no outbound call, and its answer never changes: a failure to queue is
+logged. `SecurityEvent.ProviderId` carries the unlinked provider id on
+`LoginProviderUnlinked`, so a product that keeps its own tokens can revoke from an
+observer.
+
+**The pruner.** `AddTasselliIdentity` registers the hosted service; it does nothing until
+the store is registered. One loop per node takes up to 100 due rows per pass, every five
+minutes or when a revocation was queued, and again at once while a pass finds more. Each
+pass creates a dependency injection scope, so a scoped secret source, runtime provider
+source or revocation adapter resolves as in a request. A node claims a row with a
+conditional update of its due time (a lease of 15 minutes) before calling the provider, so
+two nodes do not revoke one row in one pass. A failed attempt is retried after one minute
+doubling to six hours, or after the provider's `RetryAfter` when that is longer, up to
+`MaximumUnlinkAttempts`; the last failure deletes the row as abandoned. A row it cannot
+read is never deleted: it is signalled, kept and tried again after six hours, so a node
+with a wrong key ring cannot destroy what another node can still read.
+
+**Audit, signal and counters.** Every write and delete is a code-only
+`authentication_audit` row, chained like the others, with the subject when the row is
+bound: `Authentication.ProviderGrantStored`, `Authentication.ProviderGrantRevoked`,
+`Authentication.ProviderGrantRevocationFailed` (each failed attempt of an erasure or
+unlink revocation) and `Authentication.ProviderGrantAbandoned`. A row deleted without a
+revocation also raises
+[the signal](doc:intrusion-detection#provider-token-signals)
+`tasselli.provider-token.abandoned`. The counters
+`tasselli.provider_grants.pending` and `tasselli.provider_grants.unbound_link` are in
+[the observability guide](doc:observability#provider-token-counters).
+
 ### Start checks
 
 Registration fails with `ArgumentException` when:
@@ -796,7 +901,7 @@ when some provider or driver uses the feature, or, for the last one, when an id 
 
 ### Signals, counters and logs
 
-Two signals and two counters describe the feature. See
+Three signals and four counters describe the feature. See
 [provider token signals](doc:intrusion-detection#provider-token-signals) and
 [provider token counters](doc:observability#provider-token-counters). Logs name the
 provider id and an outcome code; no exception text from IdentityModel or `HttpClient`, no

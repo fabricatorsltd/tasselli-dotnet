@@ -40,6 +40,7 @@ builder.Services.AddTasselliMailErasure<AppDbContext>();              // Tassell
 builder.Services.AddTasselliNotificationErasure();                    // Tasselli.Infrastructure, ogni database del router
 builder.Services.AddTasselliDetectionErasure<DetectionDbContext>();   // Tasselli.Detection.EntityFrameworkCore
 builder.Services.AddTasselliLegacySessionErasure<AppDbContext>();     // sessioni di refresh legacy
+builder.Services.AddTasselliProviderGrantStore<AppDbContext>();       // grant dei provider (0.36.0), vedi sotto
 builder.Services.AddTasselliSubjectErasureParticipant<OrderErasure>(); // i tuoi store, vedi l'ordine dei partecipanti
 builder.Services.AddTasselliSubjectErasureParticipant<UserErasure>();
 ```
@@ -55,6 +56,15 @@ registrato prima sullo stesso contesto. Dalla 0.33.0, altrimenti, lancia
 `InvalidOperationException` già alla registrazione: una fase di detection su
 un contesto che non contiene segnali riporterebbe `Done` mentre i segnali del
 soggetto restano.
+
+`AddTasselliProviderGrantStore<TContext>` (dalla 0.36.0, [lo store dei
+grant](doc:oidc-login#let-tasselli-keep-and-revoke-the-grants)) registra un proprio
+partecipante, `tasselli.provider-grants`, alla fase `Product` con lo store
+`provider_grants`, quindi non ne registri un altro. Revoca presso i provider i grant del
+soggetto ed elimina le righe. Un grant che il provider ha rifiutato o che non è stato
+raggiungibile viene conservato e riportato `Partial` con `Pending` e `RerunAfter`, mai
+con un'eccezione, quindi `StopProductsAfterFailure` non blocca i partecipanti successivi:
+riesegui con lo stesso `ErasureId`.
 
 Una fase che non registri non viene eseguita né riportata. Registra una fase
 per ogni pacchetto Tasselli che conserva dati nel tuo host.
@@ -250,6 +260,7 @@ ogni blocco: la cancellazione è completa quando lo è ogni sua parte.
 | Intent monouso, consumati o no | Eliminati; `Failed` con `Erasure.StoreUnreachable` quando lo store di intent registrato li tiene fuori dal contesto di identità |
 | Limiti di tentativi con chiave sul soggetto o su un login indicato | Eliminati per ogni finestra configurata ora; un login che il tuo resolver ora associa a un altro account viene saltato (dalla 0.33.0); `Failed` con `Erasure.StoreUnreachable` quando l'action limiter registrato li tiene fuori dal contesto di identità |
 | Righe di conferma delle azioni (`authentication_action_confirmations`) del soggetto (dalla 0.34.0) | Eliminate; `Failed` con `Erasure.StoreUnreachable` quando l'`IActionConfirmationStore` registrato le tiene fuori dal contesto di identità |
+| Grant dei provider (`provider_grants`) associati al soggetto (dalla 0.36.0) | Revocati presso il provider, poi eliminati: ogni client di ogni account. Conservati, con `Partial`, quando il provider ha rifiutato la richiesta o non è stato raggiungibile, a meno che `DeleteUnrevokedOnErasure` non li elimini come abbandonati. Un grant che non si può revocare (`Unsupported`) o leggere viene eliminato e registrato come abbandonato. Solo con `AddTasselliProviderGrantStore`; gli eventi di audit restano |
 | Righe dei fattori ricordati (`authentication_remembered_factors`) del soggetto (dalla 0.34.0) | Eliminate; i relativi eventi di audit restano. `Failed` con `Erasure.StoreUnreachable` quando l'`IRememberedFactorStore` registrato le tiene fuori dal contesto di identità. Un host che non mappa la tabella, perché non imposta mai `RememberedFactor`, non ha nulla da cancellare e nessun `Failed` |
 | Righe del limite `access.zone-test.subject` e chiave autore dei blocchi runtime (dalla 0.34.0) | Le righe del limite vengono eliminate. La chiave autore di un blocco scritto dal soggetto diventa null; il blocco resta. `Failed` con `Erasure.StoreUnreachable` quando le tabelle di accesso stanno fuori dal contesto di identità |
 | Limiti di tentativi con chiave su login o soggetto e rete (`*.pair`) | Conservati fino alla scadenza: la rete non è nota |

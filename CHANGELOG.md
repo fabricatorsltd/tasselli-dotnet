@@ -6,8 +6,8 @@
   `OidcProvider.TokenRetention` and `ExternalProviderDriver.TokenRetention`
   (`None`, `Revocation`, `ApiAccess`) hand a provider's refresh and access
   tokens to the registered `IProviderTokenSink`s after a completed login or
-  link, never on reauthentication. Tasselli stores nothing, and the tokens
-  never reach the ticket, a cookie, a log or a metric. A product completion
+  link, never on reauthentication. Tasselli stores nothing unless the grant
+  store below is registered, and the tokens never reach the ticket, a cookie, a log or a metric. A product completion
   names the local subject with `ProviderTokenSubject`. A Google provider with
   retention requests `access_type=offline`; `OidcProvider.ForceRefreshToken`
   adds `prompt=consent`. Start fails when a provider keeps tokens and no sink
@@ -40,6 +40,28 @@
   `tasselli.provider-token.subject-mismatch` (High); counters
   `tasselli.provider_tokens.captures` and `tasselli.provider_tokens.revocations`
   on the `Tasselli.Authentication` meter.
+- Provider grant store (RFC 0009 phase two), a second opt-in:
+  `AddTasselliProviderGrantStore<TContext>` keeps the refresh token (or an access
+  token that does not expire) of each completed login and link in the new
+  `provider_grants` table, one row per account and OAuth client id, encrypted
+  with the host's `ISecretProtector` and bound to the local subject. Apply
+  `ProviderGrantConfiguration` and generate your migration; Tasselli ships none.
+  It is an `IProviderTokenSink` and registers the subject erasure participant
+  `tasselli.provider-grants`, which revokes and deletes the subject's grants: a
+  provider that rejects or cannot be reached leaves a `Partial` run with
+  `RerunAfter` to run again with the same `ErasureId`, unless
+  `DeleteUnrevokedOnErasure` deletes the row as abandoned. The unlink route
+  queues the revocation, and a hosted pruner registered by `AddTasselliIdentity`
+  retries it with backoff up to `MaximumUnlinkAttempts`, and revokes Login
+  grants that stay unbound for `UnboundLifetime`. A Link completion must call
+  `ProviderTokenSubject.Set`, or its tokens are not stored. New:
+  `IProviderGrantStore`, `ProviderGrantStoreOptions`,
+  `SecurityEvent.ProviderId` (set on `LoginProviderUnlinked`), the audit codes
+  `Authentication.ProviderGrantStored`, `.ProviderGrantRevoked`,
+  `.ProviderGrantRevocationFailed` and `.ProviderGrantAbandoned`, the signal
+  `tasselli.provider-token.abandoned` (Medium) and the counters
+  `tasselli.provider_grants.pending` and `tasselli.provider_grants.unbound_link`.
+  A host that does not call it sees no change.
 - Fixed: `EfStrongAuthenticationStore.PruneSessionsAsync` also deletes expired
   strong-authentication challenges, consumed or not, up to `batchSize` per
   call, so `authentication_challenges` no longer grows without bound. Hosts that
@@ -47,7 +69,8 @@
   map the challenges prunes sessions only. A host that uses strong
   authentication without interactive sessions never calls `PruneSessionsAsync`,
   so its challenge table still grows.
-- Upgrade notes: nothing changes while `TokenRetention` is `None`; the
+- Upgrade notes: nothing changes while `TokenRetention` is `None` and no grant store is
+  registered; the
   fingerprint of a runtime provider stays as in 0.35.0 while the new
   revocation members are unset. Start fails when a fixed provider id equals an
   external login driver id and either keeps tokens or has a keyed revocation
