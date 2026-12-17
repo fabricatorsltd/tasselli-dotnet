@@ -1,8 +1,8 @@
 # Integrate OIDC behind a BFF
 
 Connect a browser or Capacitor client through a BFF while keeping the provider
-validation, account resolution and local session boundaries explicit. This guide
-uses Tasselli 0.35.0; the exact API contract is in [external login](doc:oidc-login).
+validation, account resolution and local session boundaries explicit. The exact
+API contract is in [external login](doc:oidc-login).
 
 A signed session assertion never authorizes an API call. Tasselli
 can give a stateless BFF a signed statement of who the session belongs to, but
