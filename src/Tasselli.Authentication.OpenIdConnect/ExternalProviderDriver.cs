@@ -7,6 +7,9 @@ public enum ExternalClientAuthentication
 {
     ClientSecretPost,
     ClientSecretBasic,
+
+    /// <summary>Since 0.36.0: no client authentication, only for ExternalProviderDriver.RevocationAuthentication; the token endpoint always authenticates.</summary>
+    None,
 }
 
 /// <summary>Trusted startup policy. Runtime data cannot register drivers, code, or outbound origins.</summary>
@@ -40,6 +43,18 @@ public sealed record ExternalProviderDriver(
     /// IProviderTokenSink.
     /// </summary>
     public ProviderTokenRetention TokenRetention { get; init; }
+
+    /// <summary>Since 0.36.0: the exact revocation endpoints the built-in RFC 7009 strategy may call; the discovered or defined revocation endpoint must equal one of them.</summary>
+    public ImmutableArray<Uri> RevocationEndpoints { get; init; } = [];
+
+    /// <summary>Since 0.36.0: the HTTPS origins of revocation requests. A driver that lists only origins needs a keyed IProviderTokenRevocationAdapter.</summary>
+    public ImmutableArray<Uri> RevocationOrigins { get; init; } = [];
+
+    /// <summary>Since 0.36.0: how the RFC 7009 strategy authenticates; ClientSecretPost by default, None sends the token alone.</summary>
+    public ExternalClientAuthentication RevocationAuthentication { get; init; }
+
+    /// <summary>Since 0.36.0: starts a driver with token retention and no way to revoke, with a warning, instead of failing.</summary>
+    public bool AllowUnrevocableRetention { get; init; }
 
     /// <summary>Explicit host opt-in for internal identity providers; TLS certificate validation remains required.</summary>
     public bool AllowPrivateNetwork { get; init; }

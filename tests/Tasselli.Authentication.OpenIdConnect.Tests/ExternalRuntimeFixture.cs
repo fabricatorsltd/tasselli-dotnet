@@ -455,6 +455,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         ) with
         {
             TokenRetention = _tokenRetention,
+            AllowUnrevocableRetention = true,
         };
         ExternalProviderDriver oauthDriver = Driver(
             "oauth",
@@ -464,6 +465,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         ) with
         {
             TokenRetention = _tokenRetention,
+            AllowUnrevocableRetention = true,
         };
         productBuilder.Services.AddSingleton<IExternalProviderSource>(
             SourceStore

@@ -1,0 +1,72 @@
+using System.Collections.Concurrent;
+using System.Net.Http.Headers;
+
+namespace Tasselli.Authentication.OpenIdConnect;
+
+// One client per fixed revocation endpoint (Apple's and Google's), each
+// pinned to that URL by ExternalHttpClientFactory: no redirect, 15 seconds,
+// 1 MiB. The endpoints are constants of the profile; discovery is never read.
+internal sealed class FixedRevocationTransport : IDisposable
+{
+    internal static readonly Uri Apple = new(
+        "https://appleid.apple.com/auth/revoke"
+    );
+    internal static readonly Uri Google = new(
+        "https://oauth2.googleapis.com/revoke"
+    );
+
+    private readonly Func<
+        ExternalHttpClientPolicy,
+        HttpMessageHandler
+    > _handler;
+    private readonly ConcurrentDictionary<Uri, HttpClient> _clients = new();
+
+    public FixedRevocationTransport()
+        : this(ExternalHttpClientFactory.CreateNetworkHandler) { }
+
+    internal FixedRevocationTransport(
+        Func<ExternalHttpClientPolicy, HttpMessageHandler> handler
+    )
+    {
+        _handler = handler;
+    }
+
+    public void Dispose()
+    {
+        foreach (HttpClient client in _clients.Values)
+        {
+            client.Dispose();
+        }
+    }
+
+    internal HttpClient Client(Uri endpoint) =>
+        _clients.GetOrAdd(endpoint, Create);
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Reliability",
+        "CA2000:Dispose objects before losing scope",
+        Justification = "HttpClient owns and disposes the handler chain."
+    )]
+    private HttpClient Create(Uri endpoint)
+    {
+        var policy = new ExternalHttpClientPolicy
+        {
+            AllowedOrigins =
+            [
+                new Uri(endpoint.GetLeftPart(UriPartial.Authority)),
+            ],
+            PinnedEndpoints = [endpoint],
+        };
+        HttpClient client = ExternalHttpClientFactory.Create(
+            policy,
+            _handler(policy)
+        );
+        client.DefaultRequestHeaders.UserAgent.Add(
+            new ProductInfoHeaderValue("Tasselli-ExternalLogin", "1.0")
+        );
+        client.DefaultRequestHeaders.Accept.Add(
+            new MediaTypeWithQualityHeaderValue("application/json")
+        );
+        return client;
+    }
+}

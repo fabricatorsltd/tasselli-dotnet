@@ -146,6 +146,7 @@ internal static class ExternalLoginRules
                 || value.AuthorizationEndpoint is not null
                 || value.TokenEndpoint is not null
                 || value.UserInfoEndpoint is not null
+                || value.RevocationEndpoint is not null
             )
             {
                 throw Rejected();
@@ -158,6 +159,11 @@ internal static class ExternalLoginRules
             )
             || !Endpoint(value.TokenEndpoint, driver.TokenEndpoints)
             || !Endpoint(value.UserInfoEndpoint, driver.UserInfoEndpoints)
+            || value.RevocationEndpoint is not null
+                && !Endpoint(
+                    value.RevocationEndpoint,
+                    driver.RevocationEndpoints
+                )
             || value.MetadataAddress is not null
             || value.SupportsReauthentication
             || value.UseFormPost

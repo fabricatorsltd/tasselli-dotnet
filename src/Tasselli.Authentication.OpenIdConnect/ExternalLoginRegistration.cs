@@ -47,11 +47,16 @@ public static class ExternalLoginRegistration
                 driver.KeyOrigins,
                 driver.TokenOrigins,
                 driver.UserInfoOrigins,
+                driver.RevocationOrigins,
             ];
             if (
                 !ExternalLoginRules.Text(driver.Id, 64)
                 || !Enum.IsDefined(driver.Protocol)
                 || !Enum.IsDefined(driver.ClientAuthentication)
+                // None authenticates a revocation only; the token endpoint always does.
+                || driver.ClientAuthentication
+                    == ExternalClientAuthentication.None
+                || !Enum.IsDefined(driver.RevocationAuthentication)
                 || !Enum.IsDefined(driver.TokenRetention)
                 || lists.Any(list =>
                     list.IsDefault
@@ -61,6 +66,11 @@ public static class ExternalLoginRegistration
                         || uri.AbsolutePath != "/"
                         || uri.Query.Length != 0
                     )
+                )
+                || driver.RevocationEndpoints.IsDefault
+                || driver.RevocationEndpoints.Length > 32
+                || driver.RevocationEndpoints.Any(uri =>
+                    !ExternalLoginRules.Allowed(uri, driver.RevocationOrigins)
                 )
                 || driver.Protocol == ExternalLoginProtocol.OAuth2
                     && (
@@ -114,6 +124,8 @@ public static class ExternalLoginRegistration
         {
             ProviderTokenRegistration.RequireSink(services);
         }
+        ProviderTokenRegistration.AddRevocation(services);
+        ProviderTokenRegistration.RequireDriverRevocation(services, snapshot);
         services.AddDataProtection();
         services.AddAuthentication();
         services.TryAddSingleton(TimeProvider.System);

@@ -169,7 +169,7 @@ public sealed class DetectionContractTests
                 .Where(field => field.IsLiteral)
                 .Select(field => (string)field.GetRawConstantValue()!),
         ];
-        Assert.Equal(44, rules.Length);
+        Assert.Equal(45, rules.Length);
         Assert.Equal(rules.Length, rules.Distinct().Count());
         foreach (string rule in rules)
         {
@@ -238,6 +238,23 @@ public sealed class DetectionContractTests
                 SecurityRules.DeviceKeyAttestation,
                 SecurityRules.DeviceKeyAttestationUnavailable,
             ]
+        );
+    }
+
+    [Fact]
+    public void ProviderTokenRuleNamesAreFrozen()
+    {
+        Assert.Equal(
+            "tasselli.provider-token.revocation-rejected",
+            SecurityRules.ProviderTokenRevocationRejected
+        );
+        Assert.True(
+            SecurityRules.IsValid(SecurityRules.ProviderTokenRevocationRejected)
+        );
+        Assert.True(
+            SecurityRules.IsReserved(
+                SecurityRules.ProviderTokenRevocationRejected
+            )
         );
     }
 

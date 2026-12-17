@@ -15,6 +15,7 @@ internal enum ExternalDestination
     Keys,
     Token,
     UserInfo,
+    Revocation,
 }
 
 internal sealed class ExternalProviderTransport : IDisposable
@@ -68,11 +69,18 @@ internal sealed class ExternalProviderTransport : IDisposable
             ? client
             : throw ExternalLoginRules.Rejected();
 
+    // Null when the driver lists no revocation origin.
+    internal HttpClient? FindClient(
+        ExternalProviderDriver driver,
+        ExternalDestination role
+    ) => _clients.GetValueOrDefault((driver.Id, role));
+
     private static IEnumerable<ExternalDestination> Roles(
         ExternalProviderDriver driver
     )
     {
         yield return ExternalDestination.Token;
+        yield return ExternalDestination.Revocation;
         if (driver.Protocol == ExternalLoginProtocol.OpenIdConnect)
         {
             yield return ExternalDestination.Metadata;
@@ -120,11 +128,13 @@ internal sealed class ExternalProviderTransport : IDisposable
                 ExternalDestination.Metadata => driver.MetadataOrigins,
                 ExternalDestination.Keys => driver.KeyOrigins,
                 ExternalDestination.Token => driver.TokenOrigins,
+                ExternalDestination.Revocation => driver.RevocationOrigins,
                 _ => driver.UserInfoOrigins,
             },
             PinnedEndpoints = role switch
             {
                 ExternalDestination.Token => driver.TokenEndpoints,
+                ExternalDestination.Revocation => driver.RevocationEndpoints,
                 _ => [],
             },
             AllowPrivateNetwork = driver.AllowPrivateNetwork,
@@ -152,8 +162,11 @@ internal sealed class ExternalProviderTransport : IDisposable
         {
             if (
                 role == ExternalDestination.Token
-                && driver.ClientAuthentication
-                    == ExternalClientAuthentication.ClientSecretBasic
+                    && driver.ClientAuthentication
+                        == ExternalClientAuthentication.ClientSecretBasic
+                || role == ExternalDestination.Revocation
+                    && driver.RevocationAuthentication
+                        == ExternalClientAuthentication.ClientSecretBasic
             )
             {
                 if (

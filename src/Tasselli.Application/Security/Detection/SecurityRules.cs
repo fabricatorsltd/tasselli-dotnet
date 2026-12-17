@@ -150,6 +150,10 @@ public static class SecurityRules
     public const string DeviceKeyAttestationUnavailable =
         "tasselli.device-key.attestation-unavailable";
 
+    /// <summary>Since 0.36.0: a provider refused the client authentication of a provider token revocation (invalid_client). Medium; once per provider and hour.</summary>
+    public const string ProviderTokenRevocationRejected =
+        "tasselli.provider-token.revocation-rejected";
+
     /// <summary>True for [a-z0-9]+(\.[a-z0-9-]+)+ of at most 64 characters.</summary>
     public static bool IsValid(string rule)
     {

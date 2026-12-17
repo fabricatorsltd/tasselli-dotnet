@@ -38,6 +38,8 @@ public static class OidcRegistration
         services.TryAddScoped<OidcLoginBridge>();
         services.TryAddScoped<OidcNativeTokenValidator>();
         ProviderTokenRegistration.AddSubject(services);
+        ProviderTokenRegistration.AddRevocation(services);
+        services.AddSingleton(new FixedRevocationProviders([.. providers]));
         AuthenticationBuilder authentication = services
             .AddAuthentication()
             .AddScheme<AuthenticationSchemeOptions, NoSessionHandler>(

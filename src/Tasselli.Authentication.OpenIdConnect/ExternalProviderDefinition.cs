@@ -19,6 +19,9 @@ public sealed record ExternalProviderDefinition(
     public Uri? AuthorizationEndpoint { get; init; }
     public Uri? TokenEndpoint { get; init; }
     public Uri? UserInfoEndpoint { get; init; }
+
+    /// <summary>Since 0.36.0: OAuth 2 definitions only; must equal an entry of the driver's RevocationEndpoints.</summary>
+    public Uri? RevocationEndpoint { get; init; }
     public bool UsePkce { get; init; } = true;
     public bool UseFormPost { get; init; }
     public bool SupportsReauthentication { get; init; }
