@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.OneTimeIntents;
 using Tasselli.Application.Security.OpenIdConnect;
@@ -207,6 +208,11 @@ public static partial class IdentityEndpoints
                                 ProviderId = providerId,
                             },
                             http.RequestAborted
+                        );
+                        await QueueProviderRevocationAsync(
+                            http,
+                            subject,
+                            providerId
                         );
                         return Results.NoContent();
                     })
@@ -814,6 +820,41 @@ public static partial class IdentityEndpoints
             throw new StrongAuthenticationException(
                 "Authentication.MethodUnavailable"
             );
+        }
+    }
+
+    // The unlink already committed and its event was emitted: queueing the
+    // provider's grant for revocation makes no outbound call, and a failure
+    // here is logged and never changes the answer.
+    private static async Task QueueProviderRevocationAsync(
+        HttpContext http,
+        AuthenticationSubject subject,
+        string providerId
+    )
+    {
+        if (
+            http.RequestServices.GetService<IProviderGrantStore>()
+            is not { } grants
+        )
+        {
+            return;
+        }
+        try
+        {
+            await grants.QueueRevocationAsync(
+                subject,
+                providerId,
+                CancellationToken.None
+            );
+        }
+        catch (Exception error)
+        {
+            http.RequestServices.GetService<ILoggerFactory>()
+                ?.CreateLogger("Tasselli.Authentication.ProviderGrants")
+                .LogError(
+                    "Queueing the provider grant revocation of an unlinked provider failed ({ErrorType}).",
+                    error.GetType().Name
+                );
         }
     }
 

@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
@@ -440,6 +441,48 @@ public static class TasselliOidcRegistration
             resolution,
             ct
         );
+        await BindProviderGrantsAsync(
+            services,
+            registration.Identity,
+            resolution.Subject
+        );
+    }
+
+    // The tokens of this login were stored unbound, before the registration
+    // gave the identity a subject; bind them now so the pruner does not
+    // revoke a grant of a person who finished. A failure leaves the rows
+    // unbound, which the pruner revokes after UnboundLifetime: safe, never a
+    // failed login.
+    private static async Task BindProviderGrantsAsync(
+        IServiceProvider services,
+        OidcExternalIdentity identity,
+        AuthenticationSubject subject
+    )
+    {
+        if (services.GetService<IProviderGrantStore>() is not { } grants)
+        {
+            return;
+        }
+        try
+        {
+            // The login committed: an aborted request must not leave the rows
+            // unbound for the pruner to revoke.
+            await grants.BindAsync(
+                ProviderAccountKey.Of(identity),
+                subject,
+                CancellationToken.None
+            );
+        }
+        catch (Exception error)
+        {
+            services
+                .GetService<ILoggerFactory>()
+                ?.CreateLogger("Tasselli.Authentication.ProviderGrants")
+                .LogError(
+                    "Binding the provider grants of a registered identity failed ({ErrorType}).",
+                    error.GetType().Name
+                );
+        }
     }
 }
 

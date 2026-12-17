@@ -134,6 +134,56 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task UnlinkingQueuesTheProviderGrantAfterTheEventAndAFailureChangesNothing()
+    {
+        await using var host = new HttpFixture();
+        var links = new UnlinkLinks(["corp", "other"]);
+        var grants = new RecordingGrantStore();
+        await StartIdentityAsync(
+            host,
+            Admitted(host),
+            more: services =>
+            {
+                services.AddSingleton<ILoginProviderLinks>(links);
+                services.AddSingleton<IProviderGrantStore>(grants);
+            },
+            map: app => app.MapTasselliLoginProviders()
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Browser);
+
+        using (
+            HttpResponseMessage first = await caller.DeleteAsync(
+                Identity + "/login-providers/corp"
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.NoContent, first.StatusCode);
+        }
+        // The port refuses the last link: nothing is queued.
+        Assert.Equal(
+            "Authentication.LastLoginMethod",
+            await EnvelopeAsync(
+                await caller.DeleteAsync(Identity + "/login-providers/other"),
+                HttpStatusCode.Conflict
+            )
+        );
+        (AuthenticationSubject queued, string? providerId) = Assert.Single(
+            grants.Queued
+        );
+        Assert.Equal(host.State.Base.Subject, queued);
+        Assert.Equal("corp", providerId);
+
+        // A store that fails never changes the answer: the unlink committed.
+        links.Linked.Add("corp");
+        grants.Failure = new InvalidOperationException("store down");
+        using HttpResponseMessage failed = await caller.DeleteAsync(
+            Identity + "/login-providers/corp"
+        );
+        Assert.Equal(HttpStatusCode.NoContent, failed.StatusCode);
+        Assert.Equal(2, grants.Queued.Count);
+    }
+
+    [Fact]
     public async Task ARefreshTheAuthorizerRefusesReportsTheEndOnce()
     {
         await using var host = new HttpFixture();

@@ -346,6 +346,57 @@ public sealed class OidcTasselliLoginTests
         );
     }
 
+    // The tokens of an unlinked login are stored with no subject; the
+    // registration that gives the identity one binds them, and a store that
+    // fails never fails the login.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARegistrationBindsTheProviderGrantsOfItsIdentity(
+        bool failing
+    )
+    {
+        var grants = new RecordingGrantStore
+        {
+            Failure = failing ? new InvalidOperationException("down") : null,
+        };
+        await using Harness h = await Harness.StartAsync(extra: services =>
+            services.AddSingleton<IProviderGrantStore>(grants)
+        );
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        (await h.SignInAtProviderAsync(browser)).Dispose();
+        using HttpResponseMessage notLinked = await browser.FinishAsync(
+            InteractiveSessionService.NewRequestId()
+        );
+        JsonElement error = await ErrorAsync(
+            notLinked,
+            HttpStatusCode.Forbidden,
+            "Authentication.AccountNotLinked"
+        );
+        string handle = error.GetProperty("registration").GetString()!;
+        Assert.Empty(grants.Bound);
+
+        JsonElement registered = await LoginHost.ValueAsync(
+            await browser.RegisterAsync(handle, link: true)
+        );
+
+        Assert.Equal(
+            "external-subject",
+            registered.GetProperty("subject").GetString()
+        );
+        (ProviderAccountKey account, AuthenticationSubject subject) =
+            Assert.Single(grants.Bound);
+        Assert.Equal("test-provider", account.ProviderId);
+        Assert.Equal("external-subject", account.Subject);
+        Assert.Equal(h.Host.F.Subject, subject);
+        // The login goes on to the session either way.
+        JsonElement signedIn = await LoginHost.ValueAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId())
+        );
+        Assert.Equal("signedIn", signedIn.GetProperty("status").GetString());
+    }
+
     [Fact]
     public async Task AnotherClientContextCannotRedeemOrSpendTheHandle()
     {

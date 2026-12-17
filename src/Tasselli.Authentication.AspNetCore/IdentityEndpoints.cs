@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.ActionLimits;
@@ -122,6 +123,14 @@ public static partial class IdentityEndpoints
             services.TryAddSingleton<IdentityPasswordSettings>();
         }
         services.AddHttpContextAccessor();
+        // Does nothing unless AddTasselliProviderGrantStore registered the
+        // store.
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IHostedService,
+                ProviderGrantHostedService
+            >()
+        );
         services.TryAddScoped<
             IStrongAuthenticationAuthority,
             TasselliHttpAuthenticationAuthority
