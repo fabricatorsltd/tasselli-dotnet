@@ -1,20 +1,19 @@
 # Verifica e salva le password
 
-Disponibile dalla **0.25.0**. Tasselli può salvare un hash della password per
+Tasselli può salvare un hash della password per
 account, verificare un login senza rivelare a un chiamante anonimo se il login
 esiste, riautenticare con una password un utente che ha già effettuato
 l'accesso, importare hash da una tabella utenti esistente e inviare link di
 reset tramite un mailer del prodotto. Ogni parte è facoltativa: un host che non
 ne registra nessuna mantiene invariato il proprio codice per le password.
 
-Tasselli 0.25.0 ha fornito servizi e una sola route, la riautenticazione con
-password. Dalla **0.26.0** l'host può mappare anche il login con password, il
+L'host può mappare il login con password, il
 secondo fattore, il cambio password e il reset con `MapTasselliLogin` e
 `MapTasselliPasswordRoutes` (consulta le [route di identità](doc:identity-http)),
-oppure mantenere i propri endpoint: chiama i servizi come prima e passa la prova
+oppure mantenere i propri endpoint: chiama i servizi e passa la prova
 al login di sessione esistente.
 
-La versione 0.26.0 aggiunge, ciascuna facoltativa: una policy per password e MFA
+Ciascuna è facoltativa: una policy per password e MFA
 che un provider del prodotto fornisce a runtime, l'applicazione di una policy
 resa più severa al login successivo, gli account noti ma bloccati e un reset
 emesso dallo staff e inviato per email.
@@ -31,7 +30,7 @@ modelBuilder.ApplyConfiguration(new AuthenticationPasswordConfiguration("securit
 modelBuilder.ApplyConfiguration(new ActionLimitConfiguration("security"));
 // Only with password reset:
 modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration("security"));
-// Only with the 0.26.0 login routes (login continuations):
+// Only with the login routes (login continuations):
 modelBuilder.ApplyConfiguration(new LoginContinuationConfiguration("security"));
 ```
 
@@ -53,7 +52,7 @@ fallisce quando non è registrato un `IPasswordCredentialStore` o un
 `IAuthenticationAttemptLimiter`. Chiamato da solo,
 `AddTasselliPasswords` accetta un `Action<PasswordCredentialOptions>`
 facoltativo. `AddTasselliPasswordStore` registra anche lo store delle
-continuazioni di login che le route di login della 0.26.0 richiedono.
+continuazioni di login che le route di login richiedono.
 
 I servizi richiedono:
 
@@ -81,13 +80,9 @@ La tabella `authentication_passwords` ha una riga per account: `AccountKey`
 `action_limits` e il reset usa `one_time_intents`. Un host che ha già adottato
 i limiti di azione o gli intenti monouso ha già queste tabelle.
 
-La versione 0.26.0 aggiunge la colonna nullable
+Il modello contiene anche la colonna nullable
 `authentication_accounts.PasswordChangeRequiredUtcTicks` e la tabella
-`authentication_login_continuations`. Genera e applica la migrazione prima di
-distribuire la 0.26.0, anche se non usi nessuna delle nuove funzionalità: la
-modifica al modello è additiva e i nodi 0.25 la ignorano, quindi la migrazione
-può essere eseguita mentre i nodi 0.25 sono ancora in servizio. Consulta
-[aggiornamento dalla 0.25.0](doc:identity-http#upgrade-from-0250).
+`authentication_login_continuations`. Genera e applica una migrazione per esse.
 
 ## Salvataggio e hashing
 
@@ -122,7 +117,7 @@ restituisce un `PasswordLoginResult`:
 | --- | --- | --- |
 | `Succeeded` | Password corretta, e la policy di login non richiede un secondo fattore | Restituisci `Proof` e `Subject.UserId` al client, che li invia a `/auth/session/{profile}/login` |
 | `SecondFactorRequired` | Password corretta, e il soggetto ha un fattore | Prosegui con il tuo passaggio del secondo fattore usando `Subject`, `VerifiedAt` e `SecurityVersion`; non è stata emessa alcuna prova |
-| `Blocked` | Password corretta per un account noto che non può accedere (0.26.0) | Consulta [segnala un account bloccato](doc:passwords#report-a-blocked-account) |
+| `Blocked` | Password corretta per un account noto che non può accedere | Consulta [segnala un account bloccato](doc:passwords#report-a-blocked-account) |
 | `Failed` | Login sconosciuto, nessuna password, password errata o un hash che l'hasher non supporta | Rispondi con un unico errore generico |
 | `Throttled` | Un limite è pieno, oppure il gate di verifica è rimasto pieno | Rispondi 429 con `RetryAfterSeconds` |
 
@@ -202,12 +197,12 @@ fittizia; al login non si applica alcun filtro sui caratteri.
 `Succeeded`, `SecondFactorRequired` e `Blocked` portano anche `VerifiedAt`,
 `SecurityVersion` ed `Epoch`, le versioni dell'account lette prima dell'hash.
 
-Per `SecondFactorRequired`, le route di login della 0.26.0 conservano il
+Per `SecondFactorRequired`, le route di login conservano il
 risultato in una continuazione di login lato server ed eseguono da lì il secondo
 fattore (consulta [le route di login](doc:identity-http#map-the-login-routes)).
 Un host con route proprie può chiamare `LoginFlowService.StartAsync(result, start)`
 per ottenere lo stesso comportamento. Un host che mantiene un proprio stato di
-login in sospeso, come richiedeva la 0.25.0, esegue il secondo fattore come
+login in sospeso esegue il secondo fattore come
 l'attore `(Subject, client.Binding, VerifiedAt, Primary, SecurityVersion)`
 all'interno di `AuthenticationActorScope.RunAsAsync`, per esempio
 `BeginVerificationAsync(method, AuthenticationPurpose.Login)` e
@@ -249,7 +244,7 @@ private static AccountResolution? Resolve(ProductUser? user) =>
         };
 ```
 
-Sovrascrivili entrambi o nessuno. Dalla 0.29.0 un resolver registrato per tipo
+Sovrascrivili entrambi o nessuno. Un resolver registrato per tipo
 o per istanza che ne sovrascrive solo uno fa fallire l'avvio con una
 `OptionsValidationException` (da `AddTasselliPasswords` e
 `AddTasselliIdentityPolicy`): `The registered IAuthenticationAccountResolver
@@ -293,23 +288,20 @@ via email, gli accessi con passkey e il riscatto dei link usano
 `ResolveLoginAsync` o `ResolveSubjectAsync`: un account bloccato riceve il
 link come uno attivo e scopre di essere bloccato solo dopo che il link o la
 passkey e l'eventuale secondo fattore sono riusciti. Quando blocchi un account,
-chiama anche `OneTimeIntentService.RevokeForSubjectAsync(subject)` (dalla
-0.27.0), così i link inviati prima del blocco non tornano a funzionare dopo uno
-sblocco. Dalla 0.27.0 questo vale
+chiama anche `OneTimeIntentService.RevokeForSubjectAsync(subject)`, così i link inviati prima del blocco non tornano a funzionare dopo uno
+sblocco. Questo vale
 anche per un link emesso quando l'account era attivo e riscattato dopo il
 blocco: il riscatto consuma il link, quindi uno sblocco successivo non lo
 riattiva.
 
-Dalla 0.27.0 il completamento di un reset interroga `ResolveSubjectAsync` per
+Il completamento di un reset interroga `ResolveSubjectAsync` per
 l'account del link dopo averlo consumato, quindi un link emesso prima del
 blocco, dall'utente o dallo staff, non imposta più una password. Una risposta
 bloccata restituisce `PasswordResetStatus.Blocked` e scrive la riga
 `Authentication.LoginBlocked`; la route di reset la risponde con lo stesso 400
 `Authentication.InvalidProof` di ogni altro fallimento del link, perché il link
 prova la casella di posta ma nessun secondo fattore. Il link resta consumato:
-dopo uno sblocco l'utente ne chiede uno nuovo. Prima della 0.27.0 solo
-`FindByLoginAsync` che restituiva null teneva un account bloccato lontano da un
-reset, e solo alla richiesta.
+dopo uno sblocco l'utente ne chiede uno nuovo.
 
 Gli accessi con passkey e link via email e i completamenti di reset scrivono la loro riga
 `Authentication.LoginBlocked` tramite `IStrongAuthenticationStore.RecordLoginBlockedAsync`.
@@ -342,7 +334,7 @@ consumano il budget del nome; un successo non azzera nient'altro:
 | `password.reauth` | soggetto della sessione | 10 al minuto e 200 al giorno | `ReauthSubjectLimits` |
 | `password.reset.pair` | login più rete | 3 all'ora | `ResetPairLimit` |
 | `password.reset.login` | login, da qualsiasi rete | 10 all'ora e 30 al giorno | `ResetLoginLimits` |
-| `password.reset.account` | l'account a cui risolve il login | 10 all'ora e 30 al giorno (dalla 0.29.0) | `ResetAccountLimits` |
+| `password.reset.account` | l'account a cui risolve il login | 10 all'ora e 30 al giorno | `ResetAccountLimits` |
 | `password.reset.network` | rete | 20 all'ora | `ResetNetworkLimit` |
 
 La chiave della coppia impedisce a un indirizzo di indovinare un login senza
@@ -400,7 +392,7 @@ propri metodi.
 
 ## Imposta la policy delle password
 
-Disponibile dalla **0.26.0**. Ogni decisione sulle password (impostazione,
+Ogni decisione sulle password (impostazione,
 cambio, completamento del reset, nuovo controllo al login, route della policy e
 `/state`) chiede a un solo provider, `IIdentityPolicyProvider`, la policy del
 soggetto coinvolto, una volta per soggetto e per scope di richiesta. Il provider
@@ -426,7 +418,7 @@ cambiamento. Un soggetto per cui l'MFA è obbligatoria ma che non ha ancora un
 fattore accede con la sola password, quindi per lui vale 12.
 `MinimumLengthWithSecondFactor` è verificata solo rispetto all'intervallo da 8 a
 64 e il valore effettivo è al massimo `MinimumLength`. Impostala a
-`MinimumLength` per mantenere la regola della 0.25.0. La lunghezza conta i
+`MinimumLength` per applicare un solo minimo a ogni account. La lunghezza conta i
 valori scalari Unicode, non le unità UTF-16, e non viene applicata alcuna
 normalizzazione: gli hash esistenti sono stati creati dall'input così come
 digitato e normalizzare ora ne farebbe fallire alcuni. Un host che vuole la
@@ -472,7 +464,7 @@ route risponde 500: è un bug dell'host e non si ricade mai sulle opzioni. Una
 scrittura fallisce in modo chiuso quando il provider o un controllo del
 candidato genera un'eccezione. Il nuovo controllo al login fallisce in modo
 aperto (vedi sotto). La valutazione della policy MFA nel percorso di sessione
-fallisce in modo chiuso come nella 0.25.0, quindi un provider che può fallire
+fallisce in modo chiuso, quindi un provider che può fallire
 dovrebbe restituire l'ultimo valore valido in cache.
 
 Dopo i controlli dichiarativi, ogni `IPasswordCandidateCheck` registrato viene
@@ -504,8 +496,8 @@ alzarla oltre il valore predefinito 0 contraddice quell'indicazione.
 
 `GET /auth/identity/password-policy` (anonima, da `MapTasselliPasswordRoutes`)
 restituisce `minimumLength`, `maximumLength` e `minimumCharacterClasses` per
-nessun soggetto, quindi con i valori predefiniti riporta 12. Dalla 0.27.0
-restituisce anche `minimumLengthWithSecondFactor`: il minimo che la policy dà a
+nessun soggetto, quindi con i valori predefiniti riporta 12.
+Restituisce anche `minimumLengthWithSecondFactor`: il minimo che la policy dà a
 un soggetto con ogni secondo fattore registrato, cioè
 `MinimumLengthWithSecondFactor` limitato a `MinimumLength` con le opzioni (8 per
 impostazione predefinita), oppure la risposta del tuo `IIdentityPolicyProvider`
@@ -520,12 +512,12 @@ corta, troppo lunga, troppe poche classi di caratteri, oppure "not allowed" per
 il rifiuto di un controllo del candidato, senza dire quale elenco ha
 corrisposto) e `max` è impostato per troppo lunga.
 `StrongAuthenticationException.ClientError` e `UseTasselliExceptionHandler`
-mantengono il corpo `Error.Validation` della 0.25.0.
+mantengono il corpo `Error.Validation`.
 
 ## Rendi più severa la policy senza escludere nessuno
 
-Disponibile dalla **0.26.0**. Con `Enforcement = OnChange`, il valore
-predefinito, la policy si applica solo alle nuove password, come nella 0.25.0.
+Con `Enforcement = OnChange`, il valore
+predefinito, la policy si applica solo alle nuove password.
 Con `PasswordPolicyEnforcement.RequireChangeAtLogin`, ogni login con password
 corretta ricontrolla la password rispetto alla policy del soggetto, l'unico
 momento in cui il testo in chiaro di una credenziale esistente è disponibile, e
@@ -601,12 +593,7 @@ store che non dichiara `SupportsRevokeOthers` scrive con `Preserve` e la route
 risponde `otherSessionsRevoked: false`; lo store EF lo dichiara. Il servizio non
 usa `RevokeOtherSessionsAsync`, che richiede una sessione senza restrizioni.
 
-Abilita `RequireChangeAtLogin` solo quando ogni nodo esegue la 0.26.0. Un nodo
-0.25 rifiuta il nuovo tipo di restrizione come sessione non valida, e una
-password impostata o reimpostata su un nodo 0.25 non cancella il marcatore,
-quindi i nodi 0.26 continuano a limitare quel soggetto, compresi i login OIDC e
-con passkey, finché un nodo 0.26 non scrive la password o il login con password
-successivo non la ricontrolla. Attivarla limita ogni utente la cui password non
+Attivare `RequireChangeAtLogin` limita ogni utente la cui password non
 supera la policy al login successivo, hash importati inclusi, quindi annunciala
 prima.
 
@@ -661,8 +648,7 @@ effettuato di nuovo l'accesso.
 
 `PasswordResetService` emette e riscatta link di reset tramite i
 [link monouso per email](doc:one-time-intents) con lo scopo
-`foundation.password-reset`. La versione 0.25.0 ha fornito solo il servizio;
-dalla 0.26.0 `MapTasselliPasswordRoutes` mappa `POST
+`foundation.password-reset`. `MapTasselliPasswordRoutes` mappa `POST
 /auth/identity/password-reset/{browser|native}/request` e `/complete` quando il
 reset è abilitato (consulta [le route di identità](doc:identity-http#map-the-password-routes)),
 e un host può comunque mappare le proprie. Abilitalo con
@@ -684,7 +670,7 @@ rete, una terza parte che invia 30 richieste per un login in un giorno lo
 riempie e sopprime le email di reset di quell'account fino a un giorno, in
 silenzio per entrambi.
 
-Dalla 0.29.0 `ResetAccountLimits` (e `TasselliEmailLinkOptions.AccountLimits`
+`ResetAccountLimits` (e `TasselliEmailLinkOptions.AccountLimits`
 per i link di login via email) limita anche le email per l'account a cui
 risolve un login, quindi un nome utente, un indirizzo email e ogni variante di
 login che il tuo resolver accetta condividono un solo budget. È attivo per
@@ -724,9 +710,8 @@ con la chiave giornaliera piena quell'intervallo può durare quasi un giorno. I
 link di login via email sono legati al client che li richiede, quindi le email
 provocate da un attaccante non servono al titolare, che accede in un altro modo
 per la durata della finestra. Un reset emesso dallo staff (`IssueForSubjectAsync`)
-non ha limiti e resta la via d'uscita. Lo stesso vale già oggi per il limite
-per login di un account con un solo login. Un'esenzione per le reti da cui
-l'account ha fatto accesso di recente è una candidata per la 0.30.
+non ha limiti e resta la via d'uscita. Lo stesso vale per il limite
+per login di un account con un solo login.
 
 Per un login noto emette un link che dura
 `ResetLifetime` (30 minuti per impostazione predefinita, da 5 minuti a 24 ore)
@@ -751,7 +736,7 @@ nei log.
 
 ### Indica alla mail chi l'ha chiesta e passa dati di prodotto
 
-Disponibile dalla **0.27.0**. `PasswordResetLink.Issuer` indica chi ha chiesto
+`PasswordResetLink.Issuer` indica chi ha chiesto
 il link: `PasswordResetIssuer.SelfService` per `RequestAsync`, oppure un
 emittente di tipo `PasswordResetIssuerKind.Staff` il cui `ActorKey` è la chiave
 dell'attore passata a `IssueForSubjectAsync`, così un unico mailer può scrivere
@@ -780,20 +765,19 @@ raggiungono. Contiene al massimo 16 voci
 `ArgumentException` prima di ogni altra operazione: in una richiesta prima che
 il login venga cercato, che esista o no, e in un reset dallo staff prima che
 termini qualsiasi sessione. La route di richiesta del reset non passa alcun
-contesto. Le firme della 0.26.0 restano, quindi i chiamanti esistenti e i
-binari già compilati continuano a funzionare.
+contesto.
 
 `CompleteAsync(token, newPassword)` restituisce un `PasswordResetStatus`:
 `PolicyRejected` prima che il link venga consumato quando la policy delle
 password del soggetto fallisce, `Invalid`, `Expired` o `AlreadyUsed` per il
 link, `CredentialChanged` quando la password o un fattore sono cambiati dopo
-l'emissione del link, `Blocked` (dalla 0.27.0) quando il resolver segnala
+l'emissione del link, `Blocked` quando il resolver segnala
 l'account come bloccato (vedi
 [segnala un account bloccato](doc:passwords#report-a-blocked-account)), e
 `Completed`. La policy viene risolta solo dopo che il
 token ha corrisposto, per il soggetto a cui appartiene il link, quindi un link
-che non corrisponde risponde `Invalid` dove la 0.25.0 rispondeva
-`PolicyRejected` per un token errato con una password corta; questo impedisce di
+che non corrisponde risponde `Invalid`
+anche con una password corta; questo impedisce di
 sondare la policy con token inventati. Un fallimento della policy lascia il link
 utilizzabile. Il soggetto deve ancora essere risolto tramite
 `ISessionPrincipalSource`, altrimenti il risultato è `Invalid`. La nuova
@@ -802,7 +786,7 @@ link, con `ResetSessionEffect` (`RevokeAll` per impostazione predefinita), e
 cancella il marcatore di `RequireChangeAtLogin`. Le route di reset non fanno
 accedere l'utente e rispondono 400 `Authentication.InvalidProof` per ogni
 fallimento del link, quindi la logica del client è "richiedi un nuovo link".
-Dalla 0.29.0 esiste un'altra risposta: un
+Esiste un'altra risposta: un
 [partecipante alla scrittura della password](doc:passwords#write-product-rows-with-the-password)
 che rifiuta la scrittura dà 409 `Authentication.PasswordWriteRefused`. A quel
 punto il link è già consumato, quindi anche qui il client chiede un nuovo link,
@@ -812,12 +796,11 @@ Un'eccezione dopo che il link è stato consumato, da `ResolveSubjectAsync`,
 `ISessionPrincipalSource`, dall'hasher o dallo store delle password, arriva al
 chiamante e lascia il link consumato e la password invariata; l'utente richiede
 un nuovo link. Tasselli non restituisce il link, quindi un link non viene mai
-riscattato due volte. È la decisione della 0.29.0 sulla nota di revisione della
-0.28.
+riscattato due volte.
 
 ## Emetti un reset dallo staff
 
-Disponibile dalla **0.26.0**. `PasswordResetService.IssueForSubjectAsync(subject,
+`PasswordResetService.IssueForSubjectAsync(subject,
 actorKey, revokeSessions = true)` è una chiamata attendibile lato server per uno
 strumento di assistenza. Non esiste una route: Tasselli non verifica nulla
 sull'attore. Il tuo prodotto decide chi può reimpostare chi, incluso un membro
@@ -852,7 +835,7 @@ di un'altra authority genera `ArgumentException`. Poi, in quest'ordine:
 3. scrive la riga di audit `Authentication.PasswordResetIssued` con la chiave
    dell'attore, prima che il token lasci il servizio;
 4. consegna il link all'`IPasswordResetMailer`, con un `Issuer` di tipo `Staff`
-   e la chiave dell'attore, più il contesto facoltativo (dalla 0.27.0).
+   e la chiave dell'attore, più il contesto facoltativo.
 
 Il token non torna mai al chiamante, quindi un reset dello staff non può
 diventare un accesso dello staff come utente. Un'eccezione del mailer invece si
@@ -872,13 +855,13 @@ La password corrente continua a consentire l'accesso finché il reset non si
 completa, e i link emessi in precedenza restano validi finché una scrittura
 della password non li invalida. Per chiuderli prima, chiama
 `OneTimeIntentService.RevokeForSubjectAsync(subject, PasswordResetService.Purpose)`
-(dalla 0.27.0; vedi [revocare i link aperti](doc:one-time-intents#revoke-outstanding-links)).
+(vedi [revocare i link aperti](doc:one-time-intents#revoke-outstanding-links)).
 Per un blocco immediato combina la chiamata con `RequireChangeAtLogin` o revoca
 la credenziale nel tuo host.
 
 ## Scrivi righe del prodotto con la password
 
-Disponibile dalla **0.29.0**, solo con lo store EF. `ISecurityEventObserver`
+Solo con lo store EF, `ISecurityEventObserver`
 viene eseguito dopo il commit della scrittura e un observer che fallisce viene
 ignorato, quindi non può rendere atomico con la password un effetto del
 prodotto, come un'epoca delle credenziali che chiude i token API personali. Un
@@ -970,7 +953,7 @@ services.AddTasselliPasswordWriteParticipant<AppDbContext, TokenEpoch>();
 
 Ogni scrittura aggiunge una riga di audit nella stessa transazione:
 `Authentication.PasswordSet`, `Authentication.PasswordReset`,
-`Authentication.PasswordChanged` (0.26.0, il cambio self-service),
+`Authentication.PasswordChanged` (il cambio self-service),
 `Authentication.PasswordImported` o `Authentication.PasswordRehashed`. Un'emissione
 dello staff scrive `Authentication.PasswordResetIssued`. Un login o una
 riautenticazione rifiutati scrivono `Authentication.PasswordRejected`, senza
@@ -990,7 +973,7 @@ che hanno superato `ResetMinimumDuration`. Un numero crescente di superamenti
 significa che la durata minima non nasconde più il percorso del login noto;
 sposta lavoro fuori dal mailer.
 
-La versione 0.26.0 aggiunge, sullo stesso meter,
+Lo stesso meter contiene anche
 `tasselli.password_login.recheck_failures` e
 `tasselli.password_login.compliance_unsupported` (consulta
 [rendi più severa la policy](doc:passwords#tighten-the-policy-without-locking-anyone-out)),
@@ -998,7 +981,7 @@ La versione 0.26.0 aggiunge, sullo stesso meter,
 `tasselli.security_events.failures` (consulta
 [autenticazione forte](doc:strong-authentication#react-to-logins-and-security-events))
 e `tasselli.email_link.delivery_failures` e
-`tasselli.email_link.overruns`. La versione 0.29.0 aggiunge
+`tasselli.email_link.overruns`,
 `tasselli.password_reset.account_limited` e
 `tasselli.email_link.account_limited`.
 
