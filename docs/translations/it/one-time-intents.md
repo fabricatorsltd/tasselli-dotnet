@@ -3,8 +3,7 @@
 Usa `OneTimeIntentService` per i link di recupero password, di accesso magico e
 di reset della sicurezza. Tasselli genera il token, salva solo il suo digest e
 lo consuma in modo atomico. Il prodotto decide comunque chi può richiedere un
-link, cosa fa il link una volta riscattato e come viene inviata la posta. Disponibile
-dalla **0.22.0**.
+link, cosa fa il link una volta riscattato e come viene inviata la posta.
 
 ## Registrare il servizio e lo store
 
@@ -27,9 +26,8 @@ modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration("security"));
 La tabella `one_time_intents` contiene ID, scopo, authority, ID utente,
 versione delle credenziali, digest del token e colonne in tick UTC per
 creazione, scadenza, consumo e completamento. È indicizzata per scadenza e per
-soggetto (autorità e ID utente). L'indice per soggetto è arrivato con la 0.29.0:
-genera una migrazione dopo l'aggiornamento. Su una tabella PostgreSQL grande,
-costruiscilo in modo concorrente modificando la migrazione generata, così le
+soggetto (autorità e ID utente). Su una tabella PostgreSQL grande,
+costruisci l'indice per soggetto in modo concorrente modificando la migrazione generata, così le
 scritture sulla tabella non restano bloccate.
 
 ## Emettere un link
@@ -115,7 +113,7 @@ consumato.
 
 ## Revocare i link aperti
 
-Disponibile dalla **0.27.0**. Revoca i link inviati per email ma non ancora
+Revoca i link inviati per email ma non ancora
 usati, per esempio quando un account viene bloccato, quando il suo indirizzo
 email cambia o quando un link più recente li sostituisce:
 
@@ -138,8 +136,8 @@ viene eliminato con una sola istruzione, quindi il suo token risponde `Invalid`
 e non può mai essere consumato; un riscatto concorrente lo ha consumato prima, e
 allora resta, oppure non trova nulla. Gli intenti consumati e il loro passaggio
 `FinishAsync` non vengono mai toccati, e `RevokeAsync` risponde false per essi.
-Le chiamate non richiedono modifiche allo schema proprie; l'indice per soggetto
-che usano dalla 0.29.0 richiede la migrazione descritta sopra.
+Le chiamate non richiedono modifiche allo schema proprie; usano l'indice per
+soggetto descritto sopra.
 
 Passano per due membri predefiniti di `IOneTimeIntentStore`,
 `RevokeForSubjectAsync` e `TryRevokeAsync`, che lanciano
@@ -184,7 +182,7 @@ abbastanza lontano nel passato per le tue esigenze di audit.
 
 ## Link di reimpostazione della password
 
-Dalla 0.25.0 `PasswordResetService` emette e riscatta i link di reimpostazione
+`PasswordResetService` emette e riscatta i link di reimpostazione
 tramite questo servizio con lo scopo `foundation.password-reset`, la versione
 delle credenziali dell'autenticazione forte e `ResetLifetime`; consulta
 [reimpostare una password](doc:passwords#reset-a-password). Non emettere
@@ -194,7 +192,7 @@ accesso via email con `EmailLinkLoginService.Purpose`.
 
 ## Confermare un indirizzo email
 
-Disponibile dalla **0.30.0**. `EmailConfirmationService` dimostra che un
+`EmailConfirmationService` dimostra che un
 soggetto controlla un indirizzo. Il link resta il comportamento predefinito: un
 link monouso con un token da 256 bit. La modalità Code va attivata
 esplicitamente e invia un codice di sei caratteri che la mail mostra in due

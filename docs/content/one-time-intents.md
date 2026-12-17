@@ -3,8 +3,7 @@
 Use `OneTimeIntentService` for password recovery, magic login and security
 reset links. Tasselli generates the token, stores only its digest and consumes
 it atomically. The product still decides who may request a link, what the link
-does once redeemed and how the mail is sent. Available since
-**0.22.0**.
+does once redeemed and how the mail is sent.
 
 ## Register the service and store
 
@@ -27,8 +26,7 @@ modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration("security"));
 The `one_time_intents` table holds the ID, purpose, authority, user ID,
 credential version, token digest and UTC tick columns for creation, expiry,
 consumption and completion. It is indexed by expiry and by subject (authority
-and user ID). The subject index arrived in 0.29.0: generate a migration after
-the upgrade. On a large PostgreSQL table, build it concurrently by editing the
+and user ID). On a large PostgreSQL table, build the subject index concurrently by editing the
 generated migration, so writes to the table are not blocked.
 
 ## Issue a link
@@ -112,7 +110,7 @@ once per consumed intent.
 
 ## Revoke outstanding links
 
-Available since **0.27.0**. Revoke links that were mailed but not yet used,
+Revoke links that were mailed but not yet used,
 for example when an account is blocked, its email address changes or a newer
 link replaces them:
 
@@ -134,8 +132,8 @@ links, and `EmailLinkLoginService.Purpose` covers the per-client purposes
 its token answers `Invalid` and can never be consumed; a concurrent redemption
 either consumed it first, and it is kept, or finds nothing. Consumed intents and
 their `FinishAsync` follow-up are never touched, and `RevokeAsync` answers false
-for them. The calls need no schema change of their own; the subject index they
-use since 0.29.0 needs the migration described above.
+for them. The calls need no schema change of their own; they use the subject
+index described above.
 
 They run through two default members of `IOneTimeIntentStore`,
 `RevokeForSubjectAsync` and `TryRevokeAsync`, which throw
@@ -176,7 +174,7 @@ the past for your audit needs.
 
 ## Password reset links
 
-Since 0.25.0 `PasswordResetService` issues and redeems reset links through this
+`PasswordResetService` issues and redeems reset links through this
 service with the purpose `foundation.password-reset`, the strong authentication
 credential version and `ResetLifetime`; see
 [reset a password](doc:passwords#reset-a-password). Do not issue intents with
@@ -186,7 +184,7 @@ links with `EmailLinkLoginService.Purpose`.
 
 ## Confirm an email address
 
-Available since **0.30.0**. `EmailConfirmationService` proves that a subject
+`EmailConfirmationService` proves that a subject
 controls an address. The link stays the default: a single-use link with a
 256-bit token. Code mode is opt-in and mails a six-character code that the
 mail shows as two groups of three, such as `482 913` or `K7Q 2ZD`; once Code

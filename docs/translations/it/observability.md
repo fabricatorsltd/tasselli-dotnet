@@ -22,7 +22,7 @@ il contenuto dei documenti, le credenziali e gli identificatori dei clienti.
 
 ## Correlare le richieste
 
-Disponibile dalla **0.22.0**. Ogni risposta di un host che chiama
+Ogni risposta di un host che chiama
 AddTasselliHttpDiagnostics o AddTasselliRequestCorrelation contiene
 `X-Tasselli-TraceId`; anche `UseTasselliRequestDiagnosticsWithPolicy` la imposta
 sulle risposte che gestisce. Ogni corpo di errore di Tasselli contiene lo stesso
@@ -55,7 +55,7 @@ proprietà dello scope, come il percorso della richiesta, restano associate.
 Entrambi sopprimono la diagnostica del gestore delle
 eccezioni di ASP.NET Core: il suo log, il suo evento diagnostico
 `HandledException` e il tag `error.type` sulle metriche delle richieste.
-Dalla **0.23.0** entrambi tengono inoltre lontane da ASP.NET Core e dal server
+Entrambi tengono inoltre lontane da ASP.NET Core e dal server
 due eccezioni che
 altrimenti verrebbero registrate per intero, messaggio incluso
 (`Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware` eventi 1
@@ -210,18 +210,16 @@ tramite BFF richiedono una policy esplicita del prodotto.
 
 ## Controllare l'esposizione dei dati diagnostici
 
-Dalla 0.14.0, i tempi restano nascosti per impostazione predefinita, anche in
+I tempi restano nascosti per impostazione predefinita, anche in
 Development. Usa il [controllo pubblico di autorizzazione](doc:authorization)
 per richiedere sia l'abilitazione esplicita nell'ambiente sia il permesso
 diagnostico corrente. Per compatibilità, l'API di basso livello conserva una
 deroga esplicita per Development o una `DisclosurePolicy` definita dal
-prodotto. La release 0.13.0 abilitava l'esposizione in Development per
-impostazione predefinita. La modifica al sorgente cambia tale impostazione.
-Una singola intestazione del chiamante o un singolo ruolo non basta per
+prodotto. Una singola intestazione del chiamante o un singolo ruolo non basta per
 abilitare la diagnostica. Mantieni `Cache-Control: no-store` nel BFF o nel proxy
 e tieni la telemetria interna indipendente dall'esposizione nella risposta.
 
-Dalla **0.16.0**, il controllo pubblico valuta la policy registrata senza
+Il controllo pubblico valuta la policy registrata senza
 generare un log di errore di autorizzazione o bloccare la richiesta in caso
 di normale rifiuto dell'esposizione. L'autorizzazione dell'endpoint continua
 a usare le policy ASP.NET e a registrare i rifiuti. I requisiti aggiuntivi
@@ -241,7 +239,7 @@ dei componenti che scrivono nella cache delle risposte, affinché il callback
 OnStarting legga la loro policy finale. Il BFF deve preservare questo confine ed
 escludere i tempi privati dalle risposte pubbliche memorizzate in cache.
 
-Dalla 0.16.0 vengono conservati gli errori dei comandi EF e dell'host,
+Vengono conservati gli errori dei comandi EF e dell'host,
 incluse le eccezioni all'avvio. Per impostazione predefinita, le query SQL
 riuscite e gli eventi ASP.NET grezzi di inizio e fine richiesta restano
 soppressi. Tasselli fornisce eventi di completamento con dati filtrati.
@@ -254,7 +252,7 @@ del testo SQL resta a carico del prodotto.
 
 ## Scegliere dove vanno i dati di telemetria
 
-Disponibile dalla **0.35.0**. `AddTasselliObservability` risolve ogni segnale
+`AddTasselliObservability` risolve ogni segnale
 (tracce, metriche, log) una sola volta, quando lo chiami, a partire dalla
 configurazione del builder. Le fonti di configurazione che aggiungi dopo la
 chiamata non vengono viste: aggiungi prima variabili d'ambiente, file e
@@ -283,7 +281,7 @@ all'SDK, con le sue variabili `OTEL_EXPORTER_OTLP_*`, e il campionatore resta
 Il campionatore segue lo span padre e applica `TraceSamplingRatio` a una
 radice. Senza `AddTasselliHttpDiagnostics`, ASP.NET Core avvia comunque una
 propria activity per la richiesta, fuori da OpenTelemetry e mai registrata;
-dalla 0.35.0 Tasselli la tratta come una radice, quindi i suoi span di flusso e
+Tasselli la tratta come una radice, quindi i suoi span di flusso e
 MCP vengono esportati secondo il rapporto invece di andare persi. Quando
 quell'activity prosegue il `traceparent` di un chiamante, decide ancora il flag
 di campionamento del chiamante. L'activity stessa non viene mai esportata,
@@ -320,18 +318,14 @@ Un cluster che esporta in `http` semplice verso un nome DNS di servizio, come
 
 ### `OtlpEndpoint` è un URI di base
 
-`OtlpEndpoint` ora ha il significato di `OTEL_EXPORTER_OTLP_ENDPOINT`. Con
+`OtlpEndpoint` ha il significato di `OTEL_EXPORTER_OTLP_ENDPOINT`. Con
 `HttpProtobuf`, il valore predefinito, Tasselli aggiunge `v1/traces`,
 `v1/metrics` e `v1/logs`. Con `Grpc` usa l'URI così com'è.
 
-**Migrazione.** Prima della 0.35.0 dovevi scrivere il percorso del segnale
-nell'opzione. Eliminalo, altrimenti ogni segnale viene inviato a
-`.../v1/traces/v1/traces`:
+Non scrivere il percorso del segnale nell'opzione, altrimenti ogni segnale
+viene inviato a `.../v1/traces/v1/traces`:
 
 ```csharp
-// prima della 0.35.0
-options.OtlpEndpoint = new Uri("http://collector:4318/v1/traces");
-// dalla 0.35.0
 options.OtlpEndpoint = new Uri("http://collector:4318");
 ```
 
@@ -485,8 +479,7 @@ meter o una sorgente di Tasselli esiste ma non è sottoscritto.
 | `Tasselli.Mcp` | `tasselli.mcp.*` (vedi [telemetria MCP](doc:mcp#telemetry)) | sì |
 | `Experimental.ModelContextProtocol` | le metriche dell'SDK MCP, con il testo del chiamante filtrato da span e metriche (vedi [telemetria MCP](doc:mcp#telemetry)) | sì |
 
-Con l'aggiornamento alla 0.35.0 questi flussi di metriche si aggiungono agli
-host che già esportano. Valuta il costo del tuo backend di metriche prima del
+Questi flussi di metriche si aggiungono a quelli che un host già esporta. Valuta il costo del tuo backend di metriche prima del
 rilascio.
 
 I contatori non hanno unità, salvo dove indicato. Due strumenti su cui
@@ -525,7 +518,7 @@ conservazione e gli endpoint di annullamento dell'iscrizione.
 
 ### Contatori delle chiavi del dispositivo
 
-Dalla 0.35.0 il meter `Tasselli.Authentication` pubblica due contatori per il
+Il meter `Tasselli.Authentication` pubblica due contatori per il
 [fattore chiave del dispositivo](doc:native-app#use-a-device-key-as-a-factor). Lo span
 `step_up` qui sopra porta la fase `device-key` per il suo completamento.
 
@@ -548,7 +541,7 @@ log.
 
 ### Contatori dei token del provider
 
-Dalla 0.36.0 il meter `Tasselli.Authentication` pubblica quattro contatori per
+Il meter `Tasselli.Authentication` pubblica quattro contatori per
 [conservare e revocare i token del provider](doc:oidc-login#keep-and-revoke-provider-tokens-0360).
 I primi due esistono solo in un host che imposta `TokenRetention` su un provider o chiama
 `IProviderTokenRevocation`, gli ultimi due solo in un host che registra
@@ -716,7 +709,7 @@ reali: controlla ogni pannello dopo l'importazione.
 
 ## Strumenti della posta
 
-Dalla 0.35.0 l'outbox della posta e il flusso Graph per mail grandi pubblicano
+L'outbox della posta e il flusso Graph per mail grandi pubblicano
 contatori e un istogramma sul meter `Tasselli.Mailing`, come
 `tasselli.mail.outbox.completed` (tag `state`) e
 `tasselli.mail.attachments.failed` (tag `reason`). `AddTasselliObservability`

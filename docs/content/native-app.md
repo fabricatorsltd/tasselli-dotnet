@@ -2,7 +2,7 @@
 
 Sign people in to an iOS or Android app, keep them signed in behind Face ID,
 Touch ID or the Android biometric prompt, and keep sensitive actions behind a
-real factor. This guide uses Tasselli 0.35.0. The calls are plain HTTPS, so the
+real factor. The calls are plain HTTPS, so the
 same sequence works from Swift, Kotlin, Flutter, React Native or Capacitor.
 Platform code appears only where the platform decides the outcome: secure
 storage and cookies.
@@ -35,8 +35,7 @@ count the unlock as a factor.
   sign-in on a new device and for step-up. The unlock in this guide does not
   need one.
 
-- A [device key](doc:native-app#use-a-device-key-as-a-factor) is a third thing
-  (0.35.0). The app signs a message from Tasselli with a key that the biometric
+- A [device key](doc:native-app#use-a-device-key-as-a-factor) is a third thing. The app signs a message from Tasselli with a key that the biometric
   check guards, and Tasselli verifies the signature. Use it when the same gesture
   should confirm a sensitive step, with no system sheet at enrollment.
 
@@ -154,7 +153,7 @@ builder.Services.AddTasselliIdentity(options =>
 
 The example sets 30 days idle and 90 days absolute. A person who opens the app
 at least once a month stays signed in, and signs in again with a password (and a
-second factor) every 90 days at most. 90 days is a hard cap in 0.34.0: start
+second factor) every 90 days at most. 90 days is a hard cap: start
 fails if either option is above it, and no setting renews the absolute lifetime
 on activity.
 
@@ -237,7 +236,7 @@ If a proxy or tunnel sits in front, route these two paths of the relying-party
 host to Tasselli over HTTPS with the original `Host`.
 
 The files carry `webcredentials` and `get_login_creds` only. They do not enable
-universal links or App Links (see [limits](doc:native-app#limits-in-0340)).
+universal links or App Links (see [limits](doc:native-app#limits)).
 
 The platform side is Apple's and Google's behaviour, not Tasselli's. On iOS, add
 the entitlement `com.apple.developer.associated-domains` with
@@ -276,9 +275,9 @@ modelBuilder.ApplyConfiguration(new AuthenticationAuditAccessSourceConfiguration
 modelBuilder.ApplyConfiguration(new RememberedFactorConfiguration());
 ```
 
-Since 0.35.0 `AuthenticationAccountConfiguration` also maps a nullable
+`AuthenticationAccountConfiguration` also maps a nullable
 `DeviceKeyCount` column on `authentication_accounts`. Generate a migration for it
-even if the app uses no device key: a row written before reads as zero keys.
+even if the app uses no device key: a row with no value reads as zero keys.
 
 The six configurations named in
 [browser and Capacitor sessions](doc:mobile-authentication#required-host-composition)
@@ -432,7 +431,7 @@ default and allows 5 attempts.
 | --- | --- | --- |
 | TOTP | `POST /auth/identity/login/native/second-factor/totp` | `{continuation, code, requestId, rememberFactor?}` |
 | Passkey | `POST .../second-factor/passkey`, run the platform ceremony with `publicKey`, then `POST .../second-factor/passkey/complete` | `{continuation}`, then `{continuation, challengeId, credential, requestId, rememberFactor?}` |
-| Device key (0.35.0) | `POST .../second-factor/device-key`, sign the `message`, then `POST .../second-factor/device-key/complete` | `{continuation, keyId}`, then `{continuation, challengeId, signature, requestId}`; see [sign in on this device](doc:native-app#sign-in-on-this-device) |
+| Device key | `POST .../second-factor/device-key`, sign the `message`, then `POST .../second-factor/device-key/complete` | `{continuation, keyId}`, then `{continuation, challengeId, signature, requestId}`; see [sign in on this device](doc:native-app#sign-in-on-this-device) |
 | Recovery code | `POST .../second-factor/recovery` | `{continuation, code, requestId}`: signs in a degraded Recovery session, only when the host allows recovery sessions |
 
 Use a new `requestId` for the second-factor call, as for any new operation. To
@@ -971,7 +970,7 @@ challenge.
 | --- | --- | --- |
 | Passkey | `POST /auth/identity/step-up/passkey` with `{}`, run the ceremony, `POST .../step-up/passkey/complete` with `{challengeId, credential}` | PhishingResistant; Primary without user verification |
 | TOTP | `POST /auth/identity/step-up/totp` with `{}`, then `POST .../step-up/totp/complete` with `{challengeId, code}` | MultiFactor |
-| Device key (0.35.0) | `POST /auth/identity/step-up/device-key` with `{keyId}`, sign the `message`, `POST .../step-up/device-key/complete` with `{challengeId, signature}` | MultiFactor |
+| Device key | `POST /auth/identity/step-up/device-key` with `{keyId}`, sign the `message`, `POST .../step-up/device-key/complete` with `{challengeId, signature}` | MultiFactor |
 | Password | `POST /auth/identity/reauthentication/password` with `{password}` | Primary |
 
 Each completion route answers `{ "proof": "...", "assurance": "...", "expiresAt": "..." }`.
@@ -1050,7 +1049,7 @@ See [confirm a sensitive action](doc:action-confirmation) for every code.
 
 ## Use a device key as a factor
 
-Since 0.35.0 (RFC 0006). A **device key** is a P-256 key pair that the app
+Defined in RFC 0006. A **device key** is a P-256 key pair that the app
 creates in the iOS Secure Enclave or the Android Keystore, that the platform
 releases only after a biometric check, and that the app registers with the
 account as a factor with the method name `deviceKey`. Tasselli verifies a
@@ -1126,8 +1125,8 @@ answers 403 `Authentication.MethodUnavailable` there too.
 
 Keys live in the protected account payload with the other factors, so there is no
 new table. `authentication_accounts` gains one nullable `DeviceKeyCount` summary
-column: generate a migration for it with your own tooling. A row written before
-0.35.0 reads as zero keys, and the backfill of the factor summaries fills the
+column: generate a migration for it with your own tooling. A row with no value
+reads as zero keys, and the backfill of the factor summaries fills the
 column.
 
 ### Know where a key counts
@@ -1892,7 +1891,7 @@ decides what a native request has:
   secret, from a socket peer in `BffPeers`. A native app that calls the API
   directly sends no such proof, so its request has **no address**.
 
-A request with no address is outside every zone. In 0.34.0 this means:
+A request with no address is outside every zone. This means:
 
 - A zone-bound remembered factor is never offered to it, never issued and never
   honored.
@@ -1975,7 +1974,7 @@ second factor.
 - [ ] The server logs redact `X-Session-Binding`, `Authorization` and `X-Tasselli-Remembered-Factor`.
 - [ ] Face ID, Touch ID, the Android prompt and the passkey ceremonies were run on physical devices.
 
-## Limits in 0.34.0
+## Limits
 
 - The session lifetime is capped at 90 days, and no option slides the absolute
   end on activity.

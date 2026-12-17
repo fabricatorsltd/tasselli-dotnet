@@ -18,7 +18,7 @@ do not put document bodies, credentials or customer identifiers into span names.
 
 ## Correlate requests
 
-Available since **0.22.0**. Every response from a host that calls
+Every response from a host that calls
 AddTasselliHttpDiagnostics or AddTasselliRequestCorrelation carries
 `X-Tasselli-TraceId`; `UseTasselliRequestDiagnosticsWithPolicy` also sets it on the
 responses it sees. Every Tasselli error body carries the same value in a
@@ -46,7 +46,7 @@ exception types, the `traceId` and their stack traces, or
 written inside the request logging scope, so scope properties such as the
 request path still attach. Both suppress the diagnostics of the ASP.NET Core
 exception handler: its log, its `HandledException` diagnostic event and the
-`error.type` tag on request metrics. Since **0.23.0**, both also keep two
+`error.type` tag on request metrics. Both also keep two
 exceptions away from ASP.NET Core and the server, which would otherwise log
 them in full, message included
 (`Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware` events 1
@@ -176,7 +176,7 @@ differs from `X-Tasselli-TraceId`.
 
 ## Order of the access gate
 
-Since 0.34.0, `AddTasselliAccess` installs its address resolution and gate after
+`AddTasselliAccess` installs its address resolution and gate after
 request correlation, so gate logs carry the trace id. Registering a filter marked
 `IRequestCorrelationStartupFilter` after `AddTasselliAccess` fails start (see
 [start checks](doc:conditional-access#start-checks)).
@@ -193,16 +193,15 @@ Timing-Allow-Origin and propagation through a BFF require explicit product polic
 
 ## Disclosure is intentional
 
-Starting in 0.14.0, timing disclosure defaults to disabled,
+Timing disclosure defaults to disabled,
 including in Development. Use the [public authorization gate](doc:authorization)
 to require both explicit environment enablement and current diagnostic permission.
 The low-level API retains an explicit Development bypass or a product-owned
-`DisclosurePolicy` for compatibility. Published 0.13.0 enabled Development by
-default; that default is changed by this source increment. A caller header or
+`DisclosurePolicy` for compatibility. A caller header or
 role alone must never grant diagnostics. Preserve `Cache-Control: no-store` at
 the BFF/proxy and keep internal telemetry independent of response disclosure.
 
-Starting in **0.16.0**, the public gate evaluates its registered policy quietly:
+The public gate evaluates its registered policy quietly:
 an ordinary denied disclosure emits no authorization-failure log and
 does not deny the request. Real endpoint authorization still uses ASP.NET
 policies and retains denial logging. Additional policy requirements and live
@@ -220,8 +219,8 @@ no cache policy gets no-store. Place diagnostics outside response-cache writers
 so its OnStarting callback sees their final policy. BFFs must preserve this
 boundary rather than copying private timing into a public cached response.
 
-EF command errors and hosting errors, including startup exceptions, are retained
-starting in 0.16.0. Successful SQL and raw ASP.NET request start/end events
+EF command errors and hosting errors, including startup exceptions, are retained.
+Successful SQL and raw ASP.NET request start/end events
 remain suppressed by default; Tasselli supplies sanitized completion events.
 `ObservabilityOptions.IncludeFrameworkRequestLogs` explicitly enables raw events
 when a host needs them; they can contain full URLs and duplicate completion logs.
@@ -230,7 +229,7 @@ EnableSensitiveDataLogging can still expose data; this is not a SQL sanitizer.
 
 ## Choose where telemetry goes
 
-Available since **0.35.0**. `AddTasselliObservability` resolves each signal
+`AddTasselliObservability` resolves each signal
 (traces, metrics, logs) once, when you call it, from the builder
 configuration. Configuration sources you add after the call are not seen, so
 add environment variables, files and secrets first. For each signal the first
@@ -256,7 +255,7 @@ variables, and the sampler stays `TraceSamplingRatio`.
 
 The sampler follows the parent span, and applies `TraceSamplingRatio` to a
 root. Without `AddTasselliHttpDiagnostics`, ASP.NET Core still starts a request
-activity of its own, outside OpenTelemetry and never recorded; since 0.35.0
+activity of its own, outside OpenTelemetry and never recorded;
 Tasselli treats it as a root, so its flow and MCP spans are exported at the
 ratio instead of being dropped. When that activity continues a caller's
 `traceparent`, the caller's sampled flag still decides. The activity itself is
@@ -292,17 +291,14 @@ A cluster that exports over plain `http` to a service DNS name, such as
 
 ### `OtlpEndpoint` is a base URI
 
-`OtlpEndpoint` now means what `OTEL_EXPORTER_OTLP_ENDPOINT` means. Over
+`OtlpEndpoint` means what `OTEL_EXPORTER_OTLP_ENDPOINT` means. Over
 `HttpProtobuf`, the default, Tasselli appends `v1/traces`, `v1/metrics` and
 `v1/logs`. Over `Grpc` it uses the URI as given.
 
-**Migration.** Before 0.35.0 you had to put the signal path in the option.
-Remove it, or each signal posts to `.../v1/traces/v1/traces`:
+Do not put the signal path in the option, or each signal posts to
+`.../v1/traces/v1/traces`:
 
 ```csharp
-// before 0.35.0
-options.OtlpEndpoint = new Uri("http://collector:4318/v1/traces");
-// since 0.35.0
 options.OtlpEndpoint = new Uri("http://collector:4318");
 ```
 
@@ -447,7 +443,7 @@ exists but is not subscribed.
 | `Tasselli.Mcp` | `tasselli.mcp.*` (see [MCP telemetry](doc:mcp#telemetry)) | yes |
 | `Experimental.ModelContextProtocol` | the MCP SDK's own metrics, with caller text filtered out of spans and metrics (see [MCP telemetry](doc:mcp#telemetry)) | yes |
 
-Upgrading to 0.35.0 adds these metric series to hosts that already export.
+These metric series add to what a host already exports.
 Check the cost of your metrics backend before you roll out.
 
 Counters have no unit unless the guide says so. Two instruments to alert on:
@@ -485,7 +481,7 @@ digests, mail sending, retention passes and unsubscribe endpoints.
 
 ### Device key counters
 
-Since 0.35.0 the meter `Tasselli.Authentication` publishes two counters for the
+The meter `Tasselli.Authentication` publishes two counters for the
 [device key factor](doc:native-app#use-a-device-key-as-a-factor). The `step_up` span above
 carries the phase `device-key` for its completion.
 
@@ -505,7 +501,7 @@ key id, subject or client id is ever a tag or in a log line.
 
 ### Provider token counters
 
-Since 0.36.0 the meter `Tasselli.Authentication` publishes four counters for
+The meter `Tasselli.Authentication` publishes four counters for
 [keeping and revoking provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens-0360).
 The first two exist only in a host that sets `TokenRetention` on a provider or calls
 `IProviderTokenRevocation`, the last two only in a host that registers
@@ -664,7 +660,7 @@ Grafana, so check each panel after import.
 
 ## Mail instruments
 
-Since 0.35.0 the mail outbox and the Graph large-mail flow publish counters and
+The mail outbox and the Graph large-mail flow publish counters and
 one histogram on the meter `Tasselli.Mailing`, such as
 `tasselli.mail.outbox.completed` (tag `state`) and
 `tasselli.mail.attachments.failed` (tag `reason`). `AddTasselliObservability`

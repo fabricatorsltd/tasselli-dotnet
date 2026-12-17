@@ -2,7 +2,7 @@
 
 Fai accedere le persone a un'app iOS o Android, tienile connesse dietro Face ID,
 Touch ID o il prompt biometrico di Android, e tieni le azioni sensibili dietro un
-fattore reale. Questa guida usa Tasselli 0.35.0. Le chiamate sono semplice HTTPS,
+fattore reale. Le chiamate sono semplice HTTPS,
 quindi la stessa sequenza funziona da Swift, Kotlin, Flutter, React Native o
 Capacitor. Il codice di piattaforma compare solo dove è la piattaforma a decidere
 l'esito: archiviazione sicura e cookie.
@@ -36,7 +36,7 @@ non conta lo sblocco come fattore.
   l'accesso su un nuovo dispositivo e per la verifica rafforzata. Lo sblocco di
   questa guida non ne ha bisogno.
 - Una [chiave del dispositivo](doc:native-app#use-a-device-key-as-a-factor) è una
-  terza cosa (0.35.0). L'app firma un messaggio di Tasselli con una chiave protetta
+  terza cosa. L'app firma un messaggio di Tasselli con una chiave protetta
   dal controllo biometrico, e Tasselli verifica la firma. Usala quando lo stesso gesto
   deve confermare un passaggio sensibile, senza nessun foglio di sistema alla
   registrazione.
@@ -156,7 +156,7 @@ builder.Services.AddTasselliIdentity(options =>
 L'esempio imposta 30 giorni di inattività e 90 giorni assoluti. Una persona che
 apre l'app almeno una volta al mese resta connessa, e accede di nuovo con una
 password (e un secondo fattore) al massimo ogni 90 giorni. 90 giorni è un tetto
-rigido nella 0.34.0: l'avvio fallisce se una delle due opzioni lo supera, e nessuna
+rigido: l'avvio fallisce se una delle due opzioni lo supera, e nessuna
 impostazione rinnova la durata assoluta in base all'attività.
 
 **Imposta `SessionMaximumAuthenticationAge` ad almeno `AbsoluteLifetime`.** È un
@@ -241,7 +241,7 @@ percorsi dell'host della relying party verso Tasselli su HTTPS con l'`Host`
 originale.
 
 I file portano solo `webcredentials` e `get_login_creds`. Non abilitano gli
-universal link né gli App Link (vedi [limiti](doc:native-app#limits-in-0340)).
+universal link né gli App Link (vedi [limiti](doc:native-app#limits)).
 
 Il lato piattaforma è comportamento di Apple e di Google, non di Tasselli. Su iOS,
 aggiungi l'entitlement `com.apple.developer.associated-domains` con
@@ -280,10 +280,10 @@ modelBuilder.ApplyConfiguration(new AuthenticationAuditAccessSourceConfiguration
 modelBuilder.ApplyConfiguration(new RememberedFactorConfiguration());
 ```
 
-Dalla 0.35.0 `AuthenticationAccountConfiguration` mappa anche una colonna
+`AuthenticationAccountConfiguration` mappa anche una colonna
 `DeviceKeyCount`, annullabile, su `authentication_accounts`. Genera una migrazione
-per essa anche se l'app non usa nessuna chiave del dispositivo: una riga scritta
-prima risulta con zero chiavi.
+per essa anche se l'app non usa nessuna chiave del dispositivo: una riga senza
+valore risulta con zero chiavi.
 
 Le sei configurazioni indicate in
 [sessioni browser e Capacitor](doc:mobile-authentication#required-host-composition)
@@ -437,7 +437,7 @@ predefinita e consente 5 tentativi.
 | --- | --- | --- |
 | TOTP | `POST /auth/identity/login/native/second-factor/totp` | `{continuation, code, requestId, rememberFactor?}` |
 | Passkey | `POST .../second-factor/passkey`, esegui la cerimonia della piattaforma con `publicKey`, poi `POST .../second-factor/passkey/complete` | `{continuation}`, poi `{continuation, challengeId, credential, requestId, rememberFactor?}` |
-| Chiave del dispositivo (0.35.0) | `POST .../second-factor/device-key`, firma il `message`, poi `POST .../second-factor/device-key/complete` | `{continuation, keyId}`, poi `{continuation, challengeId, signature, requestId}`; vedi [accedi su questo dispositivo](doc:native-app#sign-in-on-this-device) |
+| Chiave del dispositivo | `POST .../second-factor/device-key`, firma il `message`, poi `POST .../second-factor/device-key/complete` | `{continuation, keyId}`, poi `{continuation, challengeId, signature, requestId}`; vedi [accedi su questo dispositivo](doc:native-app#sign-in-on-this-device) |
 | Codice di recupero | `POST .../second-factor/recovery` | `{continuation, code, requestId}`: fa accedere con una sessione Recovery degradata, solo quando l'host consente le sessioni di recupero |
 
 Usa un nuovo `requestId` per la chiamata del secondo fattore, come per ogni nuova
@@ -993,7 +993,7 @@ challenge.
 | --- | --- | --- |
 | Passkey | `POST /auth/identity/step-up/passkey` con `{}`, esegui la cerimonia, `POST .../step-up/passkey/complete` con `{challengeId, credential}` | PhishingResistant; Primary senza verifica dell'utente |
 | TOTP | `POST /auth/identity/step-up/totp` con `{}`, poi `POST .../step-up/totp/complete` con `{challengeId, code}` | MultiFactor |
-| Chiave del dispositivo (0.35.0) | `POST /auth/identity/step-up/device-key` con `{keyId}`, firma il `message`, `POST .../step-up/device-key/complete` con `{challengeId, signature}` | MultiFactor |
+| Chiave del dispositivo | `POST /auth/identity/step-up/device-key` con `{keyId}`, firma il `message`, `POST .../step-up/device-key/complete` con `{challengeId, signature}` | MultiFactor |
 | Password | `POST /auth/identity/reauthentication/password` con `{password}` | Primary |
 
 Ogni route di completamento risponde `{ "proof": "...", "assurance": "...", "expiresAt": "..." }`.
@@ -1077,7 +1077,7 @@ per ogni codice.
 
 ## Usa una chiave del dispositivo come fattore
 
-Dalla 0.35.0 (RFC 0006). Una **chiave del dispositivo** è una coppia di chiavi P-256
+Definita nella RFC 0006. Una **chiave del dispositivo** è una coppia di chiavi P-256
 che l'app crea nel Secure Enclave di iOS o nell'Android Keystore, che la piattaforma
 rilascia solo dopo un controllo biometrico e che l'app registra sull'account come
 fattore con il nome di metodo `deviceKey`. Tasselli verifica una firma di quella
@@ -1156,7 +1156,7 @@ bootstrap richiede il valutatore delle policy di identità che registra
 Le chiavi stanno nel payload protetto dell'account con gli altri fattori, quindi non
 c'è nessuna tabella nuova. `authentication_accounts` acquisisce una colonna di
 riepilogo `DeviceKeyCount`, annullabile: genera una migrazione con i tuoi strumenti.
-Una riga scritta prima della 0.35.0 risulta con zero chiavi, e il backfill dei
+Una riga senza valore risulta con zero chiavi, e il backfill dei
 riepiloghi dei fattori riempie la colonna.
 
 ### Sappi dove conta una chiave
@@ -1942,7 +1942,7 @@ decide che cosa ha una richiesta nativa:
   direttamente l'API non invia una prova simile, quindi la sua richiesta non ha
   **alcun indirizzo**.
 
-Una richiesta senza indirizzo è fuori da ogni zona. Nella 0.34.0 questo significa:
+Una richiesta senza indirizzo è fuori da ogni zona. Questo significa:
 
 - Un fattore ricordato legato a una zona non le viene mai offerto, mai emesso e
   mai onorato.
@@ -2028,7 +2028,7 @@ dispositivo chiede un secondo fattore.
 - [ ] I log del server oscurano `X-Session-Binding`, `Authorization` e `X-Tasselli-Remembered-Factor`.
 - [ ] Face ID, Touch ID, il prompt di Android e le cerimonie passkey sono stati eseguiti su dispositivi fisici.
 
-## Limiti nella 0.34.0
+## Limiti
 
 - La durata della sessione ha un tetto di 90 giorni, e nessuna opzione sposta in
   avanti la fine assoluta in base all'attività.
