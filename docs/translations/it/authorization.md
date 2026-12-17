@@ -183,7 +183,7 @@ app.MapPost("/account/factors/setup", BeginSetup)
   richiederla, così le chiamate successive a `StrongAuthenticationService`, come
   la registrazione di un fattore, vedono il suo livello di garanzia.
 - `AllowRestrictedSession(kinds)` ammette le sessioni con restrizioni dei tipi
-  elencati. Un tipo può essere `PasswordChangeRequired`, prodotto da
+  elencati, o di ogni tipo quando non ne elenca nessuno. Un tipo può essere `PasswordChangeRequired`, prodotto da
   `RequireChangeAtLogin`; un endpoint che non elenca alcun tipo la ammette
   comunque, e un endpoint del prodotto che non aderisce risponde 403
   `Authentication.SessionRestricted`.

@@ -167,7 +167,7 @@ app.MapPost("/account/factors/setup", BeginSetup)
   requiring one, so downstream `StrongAuthenticationService` calls, such as
   factor enrollment, see its assurance.
 - `AllowRestrictedSession(kinds)` admits restricted sessions of the listed
-  kinds. A kind can be `PasswordChangeRequired`, produced by
+  kinds, or of every kind when none is listed. A kind can be `PasswordChangeRequired`, produced by
   `RequireChangeAtLogin`; an endpoint that lists no kinds admits it too, and a
   product endpoint that does not opt in answers 403
   `Authentication.SessionRestricted`.
