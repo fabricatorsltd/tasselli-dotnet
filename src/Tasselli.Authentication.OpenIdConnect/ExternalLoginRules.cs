@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Tasselli.Application.Security.OpenIdConnect;
 
 namespace Tasselli.Authentication.OpenIdConnect;
@@ -9,6 +10,27 @@ namespace Tasselli.Authentication.OpenIdConnect;
 internal static class ExternalLoginRules
 {
     internal static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
+
+    // The fingerprint keys durable intents and secrets: a member added since
+    // 0.36.0 enters it only when it is set, so a provider that does not use it
+    // keeps the fingerprint it had.
+    private static readonly JsonSerializerOptions Fingerprinted = new()
+    {
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver
+        {
+            Modifiers = { SkipUnsetMembers },
+        },
+    };
+
+    private static readonly string[] Added =
+    [
+        nameof(ExternalProviderDefinition.RevocationEndpoint),
+        nameof(ExternalProviderDriver.TokenRetention),
+        nameof(ExternalProviderDriver.RevocationEndpoints),
+        nameof(ExternalProviderDriver.RevocationOrigins),
+        nameof(ExternalProviderDriver.RevocationAuthentication),
+        nameof(ExternalProviderDriver.AllowUnrevocableRetention),
+    ];
 
     internal static bool Text(string? value, int maximum) =>
         !string.IsNullOrWhiteSpace(value)
@@ -68,9 +90,9 @@ internal static class ExternalLoginRules
             value.ClientNamespace,
             value.Revision,
             Hash(
-                JsonSerializer.Serialize(value)
+                JsonSerializer.Serialize(value, Fingerprinted)
                     + "\n"
-                    + JsonSerializer.Serialize(driver)
+                    + JsonSerializer.Serialize(driver, Fingerprinted)
             )
         );
 
@@ -170,6 +192,36 @@ internal static class ExternalLoginRules
         )
         {
             throw Rejected();
+        }
+    }
+
+    private static void SkipUnsetMembers(JsonTypeInfo type)
+    {
+        if (
+            type.Type != typeof(ExternalProviderDefinition)
+            && type.Type != typeof(ExternalProviderDriver)
+        )
+        {
+            return;
+        }
+        foreach (JsonPropertyInfo property in type.Properties)
+        {
+            if (Added.Contains(property.Name))
+            {
+                property.ShouldSerialize = (_, value) =>
+                    value switch
+                    {
+                        null => false,
+                        ProviderTokenRetention retention => retention
+                            != ProviderTokenRetention.None,
+                        ImmutableArray<Uri> list => !list.IsDefaultOrEmpty,
+                        ExternalClientAuthentication authentication =>
+                            authentication
+                                != ExternalClientAuthentication.ClientSecretPost,
+                        bool flag => flag,
+                        _ => true,
+                    };
+            }
         }
     }
 }
