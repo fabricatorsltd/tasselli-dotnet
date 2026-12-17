@@ -358,7 +358,11 @@ internal sealed class EfProviderGrantStore<TContext>
                     update
                         .SetProperty(row => row.State, Pending)
                         .SetProperty(row => row.Attempts, 0)
-                        .SetProperty(row => row.NextAttemptUtcTicks, ticks),
+                        .SetProperty(row => row.NextAttemptUtcTicks, ticks)
+                        .SetProperty(
+                            row => row.Version,
+                            row => row.Version + 1
+                        ),
                 cancellationToken
             );
         if (queued > 0)
@@ -477,7 +481,11 @@ internal sealed class EfProviderGrantStore<TContext>
                         update
                             .SetProperty(row => row.State, Pending)
                             .SetProperty(row => row.Attempts, 0)
-                            .SetProperty(row => row.NextAttemptUtcTicks, ticks),
+                            .SetProperty(row => row.NextAttemptUtcTicks, ticks)
+                            .SetProperty(
+                                row => row.Version,
+                                row => row.Version + 1
+                            ),
                     cancellationToken
                 );
             if (expired > 0)

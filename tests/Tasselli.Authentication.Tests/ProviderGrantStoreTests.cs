@@ -256,10 +256,33 @@ public sealed partial class ProviderGrantStoreTests
         await using GrantHarness h = await GrantHarness.CreateAsync(false);
         await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
         ProviderGrantRecord read = Assert.Single(await h.RowsAsync());
-        // Another writer changes the row between the read and the save: the
-        // save conflicts, and the retry replaces the row it reads again.
-        var race = new DeleteBeforeSave();
-        EfProviderGrantStore<GrantContext> store = Intercepted(h, race);
+        string other = AuthenticationRules.SubjectKey(h.Other);
+        // A binding lands between the read and the save: in the save's own
+        // transaction first, so only the version makes the save conflict,
+        // then committed before the retry, which keeps it.
+        var race = new DeleteBeforeSave
+        {
+            Race = (context, id) =>
+                context
+                    .Set<ProviderGrantRecord>()
+                    .Where(row => row.Id == id)
+                    .ExecuteUpdateAsync(update =>
+                        update
+                            .SetProperty(row => row.SubjectKey, other)
+                            .SetProperty(
+                                row => row.Version,
+                                row => row.Version + 1
+                            )
+                    ),
+        };
+        var committed = new CommitBeforeRetry(race, () =>
+            h.Store.BindAsync(h.Account(), h.Other, default)
+        );
+        EfProviderGrantStore<GrantContext> store = Intercepted(
+            h,
+            race,
+            committed
+        );
         race.Armed = true;
 
         await store.ReplaceAsync(
@@ -270,14 +293,91 @@ public sealed partial class ProviderGrantStoreTests
             default
         );
 
-        Assert.False(race.Armed);
+        Assert.True(committed.Done);
         ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
-        Assert.NotEqual(read.ProtectedPayload, row.ProtectedPayload);
-        Assert.Equal(read.Version + 1, row.Version);
+        Assert.Equal(other, row.SubjectKey);
+        Assert.Equal(read.Version + 2, row.Version);
         Assert.Equal(2, (await h.CodesAsync())["Stored"]);
-        await h.Store.QueueRevocationAsync(h.Subject, null, default);
+        await h.Store.QueueRevocationAsync(h.Other, null, default);
         Assert.Equal(1, await h.PassAsync());
         Assert.Equal("refreshed", Assert.Single(h.Revocation.Requests).Token);
+    }
+
+    [Fact]
+    public async Task ALoginThatBindsAfterAnUnlinkTakesTheQueuedRowBack()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        long ticks = h.Now.UtcTicks;
+        // The unlink queues the row between the login's read and its save.
+        var race = new DeleteBeforeSave
+        {
+            Race = (context, id) =>
+                context
+                    .Set<ProviderGrantRecord>()
+                    .Where(row => row.Id == id)
+                    .ExecuteUpdateAsync(update =>
+                        update
+                            .SetProperty(row => row.State, 1)
+                            .SetProperty(row => row.NextAttemptUtcTicks, ticks)
+                            .SetProperty(
+                                row => row.Version,
+                                row => row.Version + 1
+                            )
+                    ),
+        };
+        var committed = new CommitBeforeRetry(race, () =>
+            h.Store.QueueRevocationAsync(h.Subject, null, default)
+        );
+        EfProviderGrantStore<GrantContext> store = Intercepted(
+            h,
+            race,
+            committed
+        );
+        race.Armed = true;
+
+        await store.AcceptAsync(
+            h.Tokens(refresh: null, access: "access-1", bound: h.Other),
+            default
+        );
+
+        // As if the login came after the unlink: the row is the new
+        // subject's and active again, never queued under the new binding.
+        Assert.True(committed.Done);
+        ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
+        Assert.Equal(AuthenticationRules.SubjectKey(h.Other), row.SubjectKey);
+        Assert.Equal(0, row.State);
+        Assert.Equal(0, row.NextAttemptUtcTicks);
+        h.F.Clock.Advance(TimeSpan.FromDays(1));
+        Assert.Equal(0, await h.PassAsync());
+        Assert.Empty(h.Revocation.Requests);
+    }
+
+    [Fact]
+    public async Task QueueingAndExpiryMoveTheVersion()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(
+            false,
+            options => options.UnboundLifetime = TimeSpan.FromMinutes(5)
+        );
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        await h.Store.AcceptAsync(h.Tokens(subject: "unbound"), default);
+        var read = (await h.RowsAsync()).ToDictionary(
+            row => row.Id,
+            row => row.Version
+        );
+
+        // A save that read either row before it was queued conflicts.
+        await h.Store.QueueRevocationAsync(h.Subject, null, default);
+        h.Revocation.Answer = _ =>
+            new(ProviderTokenRevocationOutcome.Unavailable);
+        h.F.Clock.Advance(TimeSpan.FromMinutes(6));
+        await h.PassAsync();
+
+        List<ProviderGrantRecord> rows = await h.RowsAsync();
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, row => Assert.Equal(1, row.State));
+        Assert.All(rows, row => Assert.Equal(read[row.Id] + 1, row.Version));
     }
 
     [Fact]
@@ -1047,6 +1147,9 @@ public sealed partial class ProviderGrantStoreTests
 
         public bool Fired { get; private set; }
 
+        // What the racing writer does to the row; a delete when unset.
+        public Func<DbContext, Guid, Task>? Race { get; set; }
+
         public override async ValueTask<
             InterceptionResult<int>
         > SavingChangesAsync(
@@ -1069,10 +1172,17 @@ public sealed partial class ProviderGrantStoreTests
                 Armed = false;
                 Fired = true;
                 Guid id = entry.Entity.Id;
-                await context
-                    .Set<ProviderGrantRecord>()
-                    .Where(row => row.Id == id)
-                    .ExecuteDeleteAsync(cancellationToken);
+                if (Race is { } race)
+                {
+                    await race(context, id);
+                }
+                else
+                {
+                    await context
+                        .Set<ProviderGrantRecord>()
+                        .Where(row => row.Id == id)
+                        .ExecuteDeleteAsync(cancellationToken);
+                }
             }
             return result;
         }
