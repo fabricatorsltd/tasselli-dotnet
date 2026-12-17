@@ -154,6 +154,10 @@ public static class SecurityRules
     public const string ProviderTokenRevocationRejected =
         "tasselli.provider-token.revocation-rejected";
 
+    /// <summary>Since 0.36.0: a native authorization code redeemed to an ID token whose issuer or subject differs from the validated native one, a code injected from another account. High; written for each occurrence.</summary>
+    public const string ProviderTokenSubjectMismatch =
+        "tasselli.provider-token.subject-mismatch";
+
     /// <summary>True for [a-z0-9]+(\.[a-z0-9-]+)+ of at most 64 characters.</summary>
     public static bool IsValid(string rule)
     {

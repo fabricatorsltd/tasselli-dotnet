@@ -19,6 +19,9 @@ public sealed record OidcNativeClient(
     /// <summary>Defaults to the audience list when empty; never inferred from a token.</summary>
     public ImmutableArray<string> ValidAuthorizedParties { get; init; } = [];
 
+    /// <summary>Since 0.36.0: the OAuth client id that redeems OidcNativeTokenExchange.AuthorizationCode, such as an Apple bundle id. Trusted configuration, never read from a request or a token. Null (default): codes are not redeemed. Must be one of ValidAudiences; Apple providers with token retention only.</summary>
+    public string? CodeRedemptionClientId { get; init; }
+
     internal void Validate()
     {
         if (
@@ -26,6 +29,14 @@ public sealed record OidcNativeClient(
             || !Enum.IsDefined(NonceMode)
             || !ValidList(ValidAudiences, allowEmpty: false)
             || !ValidList(ValidAuthorizedParties, allowEmpty: true)
+            || CodeRedemptionClientId is not null
+                && (
+                    !Bounded(CodeRedemptionClientId)
+                    || !ValidAudiences.Contains(
+                        CodeRedemptionClientId,
+                        StringComparer.Ordinal
+                    )
+                )
         )
         {
             throw new ArgumentException("Invalid native OIDC client profile.");

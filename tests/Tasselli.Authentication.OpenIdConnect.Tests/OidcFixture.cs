@@ -656,5 +656,23 @@ internal sealed class OidcClock : TimeProvider
 {
     public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
 
+    /// <summary>Runs the 10 second native code redemption budget in 50 ms.</summary>
+    public bool CompressRedemptionBudget { get; set; }
+
     public override DateTimeOffset GetUtcNow() => Now;
+
+    public override ITimer CreateTimer(
+        TimerCallback callback,
+        object? state,
+        TimeSpan dueTime,
+        TimeSpan period
+    ) =>
+        base.CreateTimer(
+            callback,
+            state,
+            CompressRedemptionBudget && dueTime == TimeSpan.FromSeconds(10)
+                ? TimeSpan.FromMilliseconds(50)
+                : dueTime,
+            period
+        );
 }

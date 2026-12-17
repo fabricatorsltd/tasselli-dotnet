@@ -84,6 +84,9 @@ public sealed partial class OidcLoginBridge
         {
             throw Rejected();
         }
+        System.Security.Claims.ClaimsPrincipal validated;
+        OidcExternalIdentity identity;
+        OidcLoginContext context;
         try
         {
             OidcNativeTokenValidator validator =
@@ -95,11 +98,8 @@ public sealed partial class OidcLoginBridge
                     exchange,
                     http.RequestAborted
                 );
-            OidcExternalIdentity identity = ReadIdentity(
-                Principal,
-                Issuer,
-                provider
-            );
+            validated = Principal;
+            identity = ReadIdentity(Principal, Issuer, provider);
             string binding = NativeBinding(
                 client,
                 exchange.Nonce!,
@@ -128,6 +128,7 @@ public sealed partial class OidcLoginBridge
                 throw Rejected();
             }
             ValidateContext(intent.Context);
+            context = intent.Context;
             http.RequestAborted.ThrowIfCancellationRequested();
             if (intent.Context.Purpose == OidcLoginPurpose.Reauthenticate)
             {
@@ -151,6 +152,17 @@ public sealed partial class OidcLoginBridge
             // IdentityModel and product exceptions can contain tokens/PII.
             throw Rejected();
         }
+        // Outside the catch: a redemption never fails a completed login.
+        await ProviderTokenCapture.RedeemAsync(
+            http,
+            clock,
+            provider,
+            client,
+            exchange,
+            validated,
+            identity,
+            context
+        );
     }
 
     internal static string ProviderNonce(string nonce, OidcNonceMode mode) =>

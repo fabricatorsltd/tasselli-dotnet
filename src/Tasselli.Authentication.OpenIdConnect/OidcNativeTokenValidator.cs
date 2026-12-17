@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -22,62 +23,11 @@ internal sealed class OidcNativeTokenValidator(
         CancellationToken cancellationToken
     )
     {
-        OpenIdConnectOptions configured = options.Get(provider.Scheme);
-        var handler = new JsonWebTokenHandler
-        {
-            MapInboundClaims = false,
-            MaximumTokenSizeInBytes = 16_384,
-        };
-        TokenValidationParameters validation =
-            configured.TokenValidationParameters.Clone();
-        validation.RequireSignedTokens = true;
-        validation.RequireExpirationTime = true;
-        validation.ValidateIssuer = true;
-        validation.ValidateAudience = true;
-        validation.ValidAudience = null;
-        validation.ValidAudiences = client.ValidAudiences;
-        validation.ValidAlgorithms = [SecurityAlgorithms.RsaSha256];
-        validation.ValidateLifetime = true;
-        validation.ClockSkew = TimeSpan.FromSeconds(30);
-        validation.LifetimeValidator = (notBefore, expires, _, _) =>
-        {
-            DateTime now = clock.GetUtcNow().UtcDateTime;
-            return expires is { } end
-                && end > now - TimeSpan.FromSeconds(30)
-                && (
-                    notBefore is not { } start
-                    || start <= now + TimeSpan.FromSeconds(30) && start < end
-                );
-        };
-        if (configured.ConfigurationManager is BaseConfigurationManager manager)
-        {
-            // IdentityModel handles cached discovery, signing-key rollover and LKG.
-            validation.ConfigurationManager = manager;
-        }
-        else
-        {
-            OpenIdConnectConfiguration configuration =
-                await configured.ConfigurationManager!.GetConfigurationAsync(
-                    cancellationToken
-                );
-            validation.IssuerSigningKeys = configuration.SigningKeys;
-        }
-        cancellationToken.ThrowIfCancellationRequested();
-        TokenValidationResult result = await handler.ValidateTokenAsync(
+        (ClaimsPrincipal principal, JsonWebToken token) = await ReadAsync(
+            provider,
+            client.ValidAudiences,
             exchange.IdToken,
-            validation
-        );
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!result.IsValid || result.SecurityToken is not JsonWebToken token)
-        {
-            throw new InvalidOperationException(
-                "Authentication.ExternalRejected"
-            );
-        }
-        var principal = new ClaimsPrincipal(result.ClaimsIdentity);
-        OidcTokenRules.ValidatePayload(
-            token.EncodedPayload,
-            integerTimes: true
+            cancellationToken
         );
         string[] audiences = [.. token.Audiences];
         string? party = Single(principal, "azp");
@@ -107,14 +57,7 @@ internal sealed class OidcNativeTokenValidator(
                 Encoding.UTF8.GetBytes(nonce),
                 Encoding.UTF8.GetBytes(expected)
             )
-            || !long.TryParse(
-                Single(principal, "iat"),
-                System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture,
-                out long issuedAt
-            )
-            || issuedAt < 0
-            || issuedAt > clock.GetUtcNow().AddSeconds(30).ToUnixTimeSeconds()
+            || !IssuedAtValid(principal)
         )
         {
             throw new InvalidOperationException(
@@ -122,6 +65,132 @@ internal sealed class OidcNativeTokenValidator(
             );
         }
         return (principal, token.Issuer);
+    }
+
+    // Since 0.36.0: the ID token of a redeemed authorization code. The
+    // audience is the one trusted client id, the nonce must be the expected
+    // one (and must be there when the provider is known to repeat it), and an
+    // azp, when present, is the client id as well.
+    public async Task<(
+        ClaimsPrincipal Principal,
+        string Issuer
+    )> ValidateRedeemedAsync(
+        OidcProvider provider,
+        string clientId,
+        string idToken,
+        string expectedNonce,
+        bool nonceRequired,
+        CancellationToken cancellationToken
+    )
+    {
+        (ClaimsPrincipal principal, JsonWebToken token) = await ReadAsync(
+            provider,
+            [clientId],
+            idToken,
+            cancellationToken
+        );
+        string[] audiences = [.. token.Audiences];
+        string? party = Single(principal, "azp");
+        string? nonce = Single(principal, "nonce");
+        if (
+            audiences.Length != 1
+            || !string.Equals(audiences[0], clientId, StringComparison.Ordinal)
+            || party is not null
+                && !string.Equals(party, clientId, StringComparison.Ordinal)
+            || nonce is null && nonceRequired
+            || nonce is not null
+                && !CryptographicOperations.FixedTimeEquals(
+                    Encoding.UTF8.GetBytes(nonce),
+                    Encoding.UTF8.GetBytes(expectedNonce)
+                )
+            || !IssuedAtValid(principal)
+        )
+        {
+            throw new InvalidOperationException(
+                "Authentication.ExternalRejected"
+            );
+        }
+        return (principal, token.Issuer);
+    }
+
+    private bool IssuedAtValid(ClaimsPrincipal principal) =>
+        long.TryParse(
+            Single(principal, "iat"),
+            System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out long issuedAt
+        )
+        && issuedAt >= 0
+        && issuedAt <= clock.GetUtcNow().AddSeconds(30).ToUnixTimeSeconds();
+
+    private async Task<(
+        ClaimsPrincipal Principal,
+        JsonWebToken Token
+    )> ReadAsync(
+        OidcProvider provider,
+        ImmutableArray<string> validAudiences,
+        string idToken,
+        CancellationToken cancellationToken
+    )
+    {
+        OpenIdConnectOptions configured = options.Get(provider.Scheme);
+        var handler = new JsonWebTokenHandler
+        {
+            MapInboundClaims = false,
+            MaximumTokenSizeInBytes = 16_384,
+        };
+        TokenValidationParameters validation =
+            configured.TokenValidationParameters.Clone();
+        validation.RequireSignedTokens = true;
+        validation.RequireExpirationTime = true;
+        validation.ValidateIssuer = true;
+        validation.ValidateAudience = true;
+        validation.ValidAudience = null;
+        validation.ValidAudiences = validAudiences;
+        validation.ValidAlgorithms = [SecurityAlgorithms.RsaSha256];
+        validation.ValidateLifetime = true;
+        validation.ClockSkew = TimeSpan.FromSeconds(30);
+        validation.LifetimeValidator = (notBefore, expires, _, _) =>
+        {
+            DateTime now = clock.GetUtcNow().UtcDateTime;
+            return expires is { } end
+                && end > now - TimeSpan.FromSeconds(30)
+                && (
+                    notBefore is not { } start
+                    || start <= now + TimeSpan.FromSeconds(30) && start < end
+                );
+        };
+        if (configured.ConfigurationManager is BaseConfigurationManager manager)
+        {
+            // IdentityModel handles cached discovery, signing-key rollover and LKG.
+            validation.ConfigurationManager = manager;
+        }
+        else
+        {
+            OpenIdConnectConfiguration configuration =
+                await configured.ConfigurationManager!.GetConfigurationAsync(
+                    cancellationToken
+                );
+            validation.IssuerSigningKeys = configuration.SigningKeys;
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        TokenValidationResult result = await handler.ValidateTokenAsync(
+            idToken,
+            validation
+        );
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!result.IsValid || result.SecurityToken is not JsonWebToken token)
+        {
+            throw new InvalidOperationException(
+                "Authentication.ExternalRejected"
+            );
+        }
+        var principal = new ClaimsPrincipal(result.ClaimsIdentity);
+        OidcTokenRules.ValidatePayload(
+            token.EncodedPayload,
+            integerTimes: true
+        );
+        return (principal, token);
     }
 
     private static string? Single(ClaimsPrincipal principal, string type)

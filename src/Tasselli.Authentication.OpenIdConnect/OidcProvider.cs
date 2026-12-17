@@ -151,6 +151,10 @@ public sealed record OidcProvider(
         foreach (OidcNativeClient client in NativeClients)
         {
             client.Validate();
+            if (client.CodeRedemptionClientId is not null)
+            {
+                RequireRedemption();
+            }
         }
     }
 
@@ -160,6 +164,27 @@ public sealed record OidcProvider(
         && value.All(character =>
             character is '!' or >= '#' and <= '[' or >= ']' and <= '~'
         );
+
+    // A code is redeemed only where it can be: not without retention, not for
+    // Microsoft (a public client's code is bound to the app's PKCE verifier)
+    // and not for Google until its native interop vectors exist.
+    private void RequireRedemption()
+    {
+        if (TokenRetention == ProviderTokenRetention.None)
+        {
+            throw new ArgumentException(
+                "CodeRedemptionClientId needs a provider with TokenRetention."
+            );
+        }
+        if (Profile != OidcProviderProfile.Apple)
+        {
+            throw new ArgumentException(
+                Profile == OidcProviderProfile.Google
+                    ? "CodeRedemptionClientId is not supported for Google providers yet."
+                    : "CodeRedemptionClientId is not supported for Microsoft providers."
+            );
+        }
+    }
 
     private static bool IsTenantId(string? value) =>
         value is "common" or "organizations" or "consumers"

@@ -117,6 +117,28 @@ internal static partial class ProviderTokenCapture
         {
             return;
         }
+        await FinishAsync(
+            http,
+            clock,
+            retention,
+            account,
+            context,
+            item as CapturedTokens,
+            ProviderTokenOrigin.Redirect
+        );
+    }
+
+    // Counts, logs and delivers one capture. Never throws.
+    private static async Task FinishAsync(
+        HttpContext http,
+        TimeProvider clock,
+        ProviderTokenRetention retention,
+        ProviderAccountKey account,
+        OidcLoginContext context,
+        CapturedTokens? captured,
+        ProviderTokenOrigin origin
+    )
+    {
         string outcome;
         try
         {
@@ -126,30 +148,51 @@ internal static partial class ProviderTokenCapture
                 retention,
                 account,
                 context,
-                item as CapturedTokens
+                captured,
+                origin
             );
         }
         catch (Exception)
         {
             outcome = "sink-failed";
         }
-        Captures.Add(
-            1,
-            new TagList { { "origin", "redirect" }, { "outcome", outcome } }
-        );
+        Count(origin, outcome);
         if (outcome != "delivered")
         {
-            if (Logger(http) is { } logger)
+            Log(http, account.ProviderId, outcome);
+        }
+    }
+
+    private static string OriginTag(ProviderTokenOrigin origin) =>
+        origin == ProviderTokenOrigin.Redirect ? "redirect" : "native-code";
+
+    private static void Count(
+        ProviderTokenOrigin origin,
+        string outcome,
+        long value = 1
+    ) =>
+        Captures.Add(
+            value,
+            new TagList
             {
-                if (outcome == "no-token")
-                {
-                    LogNoToken(logger, account.ProviderId);
-                }
-                else
-                {
-                    LogFailed(logger, account.ProviderId, outcome);
-                }
+                { "origin", OriginTag(origin) },
+                { "outcome", outcome },
             }
+        );
+
+    private static void Log(HttpContext http, string providerId, string outcome)
+    {
+        if (Logger(http) is not { } logger)
+        {
+            return;
+        }
+        if (outcome == "no-token")
+        {
+            LogNoToken(logger, providerId);
+        }
+        else
+        {
+            LogFailed(logger, providerId, outcome);
         }
     }
 
@@ -159,7 +202,8 @@ internal static partial class ProviderTokenCapture
         ProviderTokenRetention retention,
         ProviderAccountKey account,
         OidcLoginContext context,
-        CapturedTokens? captured
+        CapturedTokens? captured,
+        ProviderTokenOrigin origin
     )
     {
         if (captured is null)
@@ -202,14 +246,7 @@ internal static partial class ProviderTokenCapture
         }
         if (invalid > 0)
         {
-            Captures.Add(
-                invalid,
-                new TagList
-                {
-                    { "origin", "redirect" },
-                    { "outcome", "invalid" },
-                }
-            );
+            Count(origin, "invalid", invalid);
         }
         if (refresh is null && access is null)
         {
@@ -220,7 +257,7 @@ internal static partial class ProviderTokenCapture
             captured.ClientId,
             context.Purpose,
             context.ContextId,
-            ProviderTokenOrigin.Redirect,
+            origin,
             received,
             http.RequestServices.GetService<ProviderTokenSubject>()?.Subject,
             refresh,

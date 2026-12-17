@@ -3,13 +3,17 @@ using System.Net.Http.Headers;
 
 namespace Tasselli.Authentication.OpenIdConnect;
 
-// One client per fixed revocation endpoint (Apple's and Google's), each
+// One client per fixed endpoint of a profile (the revocation endpoints of
+// Apple and Google, and Apple's token endpoint for a native code), each
 // pinned to that URL by ExternalHttpClientFactory: no redirect, 15 seconds,
 // 1 MiB. The endpoints are constants of the profile; discovery is never read.
 internal sealed class FixedRevocationTransport : IDisposable
 {
     internal static readonly Uri Apple = new(
         "https://appleid.apple.com/auth/revoke"
+    );
+    internal static readonly Uri AppleToken = new(
+        "https://appleid.apple.com/auth/token"
     );
     internal static readonly Uri Google = new(
         "https://oauth2.googleapis.com/revoke"

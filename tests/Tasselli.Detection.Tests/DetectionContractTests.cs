@@ -169,7 +169,7 @@ public sealed class DetectionContractTests
                 .Where(field => field.IsLiteral)
                 .Select(field => (string)field.GetRawConstantValue()!),
         ];
-        Assert.Equal(45, rules.Length);
+        Assert.Equal(46, rules.Length);
         Assert.Equal(rules.Length, rules.Distinct().Count());
         foreach (string rule in rules)
         {
@@ -255,6 +255,16 @@ public sealed class DetectionContractTests
             SecurityRules.IsReserved(
                 SecurityRules.ProviderTokenRevocationRejected
             )
+        );
+        Assert.Equal(
+            "tasselli.provider-token.subject-mismatch",
+            SecurityRules.ProviderTokenSubjectMismatch
+        );
+        Assert.True(
+            SecurityRules.IsValid(SecurityRules.ProviderTokenSubjectMismatch)
+        );
+        Assert.True(
+            SecurityRules.IsReserved(SecurityRules.ProviderTokenSubjectMismatch)
         );
     }
 

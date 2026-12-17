@@ -521,8 +521,45 @@ public sealed class ProviderTokenRevocationTests
         }
     }
 
-    // Slice 4 will let a native client's own OAuth client id through the
-    // configured-client check; the secret rule is already in place.
+    [Fact]
+    public async Task ANativeClientsRedemptionClientIdIsConfiguredAndUsesThePerClientSecret()
+    {
+        var secrets = new PerClientSecretSource();
+        using var rig = Rig.Create(
+            [
+                Provider(OidcProviderProfile.Apple, "apple") with
+                {
+                    TokenRetention = ProviderTokenRetention.Revocation,
+                    NativeClients =
+                    [
+                        new("ios", ["bundle.id", "other.bundle.id"])
+                        {
+                            CodeRedemptionClientId = "bundle.id",
+                        },
+                    ],
+                },
+            ],
+            secrets
+        );
+
+        ProviderTokenRevocationResult result = await rig.RevokeAsync(
+            Request("apple", client: "bundle.id")
+        );
+        ProviderTokenRevocationResult unnamed = await rig.RevokeAsync(
+            Request("apple", client: "other.bundle.id")
+        );
+
+        Assert.Equal(ProviderTokenRevocationOutcome.Revoked, result.Outcome);
+        Assert.Equal(
+            ProviderTokenRevocationOutcome.Unsupported,
+            unnamed.Outcome
+        );
+        SeenRequest seen = Assert.Single(rig.Provider.Seen);
+        Assert.Equal("bundle.id", seen.Form["client_id"]);
+        Assert.Equal("client-secret", seen.Form["client_secret"]);
+        Assert.Equal(["client:apple:bundle.id"], secrets.Calls);
+    }
+
     [Fact]
     public async Task TheExistingMemberServesTheProvidersClientAndTheNewOneAnyOther()
     {

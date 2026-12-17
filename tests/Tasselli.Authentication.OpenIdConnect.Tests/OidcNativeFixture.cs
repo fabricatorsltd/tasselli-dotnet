@@ -37,6 +37,107 @@ internal sealed partial class OidcFixture
             new OidcNativeTokenExchange(challenge.Id, challenge.Nonce, token)
         );
 
+    public Task<HttpResponseMessage> ExchangeNativeAsync(
+        OidcNativeChallenge challenge,
+        string token,
+        string? authorizationCode,
+        CancellationToken cancellationToken = default
+    ) =>
+        Browser.PostAsJsonAsync(
+            "/native/exchange",
+            new OidcNativeTokenExchange(challenge.Id, challenge.Nonce, token)
+            {
+                AuthorizationCode = authorizationCode,
+            },
+            cancellationToken
+        );
+
+    /// <summary>
+    /// The token endpoint answer of a redeemed code: what Apple recorded on
+    /// 2026-12-17 (access_token, token_type, expires_in, refresh_token,
+    /// id_token), with the ID token of the same person as NativeToken.
+    /// </summary>
+    public string RedeemedResponse(
+        OidcNativeChallenge challenge,
+        string failure = "",
+        string clientId = "native-client"
+    )
+    {
+        var response = new Dictionary<string, object>
+        {
+            ["access_token"] = "apple-access-token-canary",
+            ["token_type"] = "Bearer",
+            ["expires_in"] = 3600,
+            ["refresh_token"] = "apple-refresh-token-canary",
+        };
+        if (failure != "no-id-token")
+        {
+            response["id_token"] = RedeemedToken(challenge, failure, clientId);
+        }
+        return System.Text.Json.JsonSerializer.Serialize(response);
+    }
+
+    public string RedeemedToken(
+        OidcNativeChallenge challenge,
+        string failure,
+        string clientId
+    )
+    {
+        DateTime now = Clock.Now.UtcDateTime;
+        string nonce =
+            Provider.NativeClients[0].NonceMode == OidcNonceMode.Raw
+                ? challenge.Nonce
+                : Convert.ToHexStringLower(
+                    SHA256.HashData(Encoding.UTF8.GetBytes(challenge.Nonce))
+                );
+        var claims = new Dictionary<string, object>
+        {
+            ["sub"] =
+                failure == "other-subject"
+                    ? "someone-else"
+                    : "external-subject",
+            ["nonce"] = failure == "nonce" ? "wrong-nonce" : nonce,
+            ["email"] = "owner@example.test",
+            ["email_verified"] = "true",
+        };
+        if (failure == "missing-nonce")
+        {
+            claims.Remove("nonce");
+        }
+        if (failure == "azp")
+        {
+            claims["azp"] = "attacker-client";
+        }
+        var descriptor = new SecurityTokenDescriptor
+        {
+            Issuer =
+                failure == "other-issuer"
+                    ? "https://attacker.example.test"
+                    : TokenIssuer,
+            Audience = failure == "audience" ? "attacker-client" : clientId,
+            Claims = claims,
+            IssuedAt = now,
+            NotBefore = now.AddMinutes(-1),
+            Expires =
+                failure == "expired" ? now.AddMinutes(-2) : now.AddMinutes(5),
+            SigningCredentials = new SigningCredentials(
+                new RsaSecurityKey(
+                    failure == "signature" ? _wrongSigning : _signing
+                )
+                {
+                    KeyId = "fixture-key",
+                },
+                SecurityAlgorithms.RsaSha256
+            ),
+        };
+        if (failure == "expired")
+        {
+            descriptor.NotBefore = now.AddMinutes(-5);
+            descriptor.IssuedAt = now.AddMinutes(-5);
+        }
+        return new JsonWebTokenHandler().CreateToken(descriptor);
+    }
+
     public string NativeToken(
         OidcNativeChallenge challenge,
         string failure = "",

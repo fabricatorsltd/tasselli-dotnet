@@ -148,6 +148,80 @@ public sealed class ProviderTokenOptionsTests
     }
 
     [Fact]
+    public void ACodeRedemptionClientIdValidatesForAnAppleProviderWithRetention()
+    {
+        Provider(OidcProviderProfile.Apple, ProviderTokenRetention.Revocation)
+            .Validate();
+        Provider(OidcProviderProfile.Apple, ProviderTokenRetention.ApiAccess)
+            .Validate();
+        Assert.Null(
+            new OidcNativeClient("ios", ["bundle.id"]).CodeRedemptionClientId
+        );
+        Assert.Null(
+            new OidcNativeTokenExchange("c", "n", "t").AuthorizationCode
+        );
+    }
+
+    [Theory]
+    [InlineData(
+        OidcProviderProfile.Apple,
+        ProviderTokenRetention.None,
+        "TokenRetention"
+    )]
+    [InlineData(
+        OidcProviderProfile.Google,
+        ProviderTokenRetention.Revocation,
+        "Google"
+    )]
+    [InlineData(
+        OidcProviderProfile.Google,
+        ProviderTokenRetention.None,
+        "TokenRetention"
+    )]
+    [InlineData(
+        OidcProviderProfile.Microsoft,
+        ProviderTokenRetention.ApiAccess,
+        "Microsoft"
+    )]
+    public void ACodeRedemptionClientIdIsRefusedWhereItCannotWork(
+        OidcProviderProfile profile,
+        ProviderTokenRetention retention,
+        string reason
+    )
+    {
+        OidcProvider provider = Provider(profile, retention);
+
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            provider.Validate()
+        );
+
+        Assert.Contains(reason, error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("other.bundle.id")]
+    [InlineData("")]
+    public void ACodeRedemptionClientIdMustBeOneOfTheValidAudiences(string id)
+    {
+        OidcProvider provider = Provider(
+            OidcProviderProfile.Apple,
+            ProviderTokenRetention.Revocation
+        );
+        provider = provider with
+        {
+            NativeClients =
+            [
+                provider.NativeClients[0] with
+                {
+                    CodeRedemptionClientId = id,
+                },
+            ],
+        };
+
+        Assert.Throws<ArgumentException>(() => provider.Validate());
+    }
+
+    [Fact]
     public void ADriverWithRetentionNeedsASinkAtStart()
     {
         var services = new ServiceCollection();
@@ -217,6 +291,25 @@ public sealed class ProviderTokenOptionsTests
             new("https://login.example.test"),
             profile == OidcProviderProfile.Microsoft ? "common" : null
         );
+
+    // A provider with one native client that redeems codes as bundle.id.
+    private static OidcProvider Provider(
+        OidcProviderProfile profile,
+        ProviderTokenRetention retention
+    ) =>
+        Provider(profile) with
+        {
+            TokenRetention = retention,
+            AllowUnrevocableRetention =
+                profile == OidcProviderProfile.Microsoft,
+            NativeClients =
+            [
+                new("ios", ["bundle.id"])
+                {
+                    CodeRedemptionClientId = "bundle.id",
+                },
+            ],
+        };
 
     private sealed class NoSink : IProviderTokenSink
     {

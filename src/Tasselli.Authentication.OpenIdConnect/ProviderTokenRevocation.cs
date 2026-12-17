@@ -262,13 +262,20 @@ internal sealed partial class ProviderTokenRevocation(IServiceProvider services)
         );
     }
 
-    // The OAuth client ids of a fixed provider that can still authenticate.
-    // Slice 4 adds the CodeRedemptionClientId of each native client here.
+    // The OAuth client ids of a fixed provider that can still authenticate:
+    // its own and the CodeRedemptionClientId of each native client.
     private static IEnumerable<string> ConfiguredClientIds(
         OidcProvider provider
     )
     {
         yield return provider.ClientId;
+        foreach (OidcNativeClient client in provider.NativeClients)
+        {
+            if (client.CodeRedemptionClientId is { } clientId)
+            {
+                yield return clientId;
+            }
+        }
     }
 
     private static string ValidSecret(string? secret) =>
