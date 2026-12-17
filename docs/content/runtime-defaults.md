@@ -94,7 +94,7 @@ For explicit fixed-zone serializers, `OutputZone` resolves a TimeZoneInfo for
 each DateTimeOffset write. It is mutually exclusive with NormalizeOutputToUtc.
 The reusable `OffsetTimestampConverter` retains the same strict UTC-normalized
 read side. Do not capture a scoped service in global serializer options. HTTP
-hosts should use [request-zone registration](doc:presentation-localization#request-zone-json-and-hostbackground-controls-0190),
+hosts should use [request-zone registration](doc:presentation-localization#request-zone-json-and-hostbackground-controls),
 which resolves the already established presentation for each current request and
 rejects missing request/middleware instead of guessing a zone.
 

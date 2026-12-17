@@ -1773,7 +1773,7 @@ allora chiede un altro fattore, o un codice di recupero, e registra una chiave n
   `Authentication.RecoveryDeviceKeyEnrolled`. Quando l'avvio nomina `replaces`, il
   commit termina anche ogni altra sessione del soggetto, come fanno le altre
   sostituzioni di recupero (vedi
-  [sostituisci un fattore perso](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session-0290)).
+  [sostituisci un fattore perso](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session)).
   Sotto una regola `RequireMultiFactor` della RFC 0002, una sessione con garanzia
   Recovery viene revocata al refresh successivo, come per i soggetti con TOTP:
   registra la chiave sostitutiva da essa prima di allora e accedi di nuovo con la

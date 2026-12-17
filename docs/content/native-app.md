@@ -1734,7 +1734,7 @@ app then asks for another factor, or a recovery code, and enrolls a new key.
   would a TOTP, audited as `Authentication.RecoveryDeviceKeyEnrolled`. When the
   begin names `replaces`, the commit also ends every other session of the subject,
   as the other recovery replacements do (see
-  [replace a lost factor](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session-0290)).
+  [replace a lost factor](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session)).
   Under an RFC 0002 `RequireMultiFactor` rule, a session at Recovery assurance is
   revoked at the next refresh, as for TOTP subjects: enroll the replacement key
   from it before then and sign in again with it.
