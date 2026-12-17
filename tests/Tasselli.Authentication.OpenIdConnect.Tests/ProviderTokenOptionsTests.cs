@@ -265,6 +265,87 @@ public sealed class ProviderTokenOptionsTests
         );
     }
 
+    // A fixed provider and a driver with the same id would share the keyed
+    // adapter: refused at start when either keeps tokens or has one, in
+    // either registration order.
+    [Fact]
+    public void ASharedIdWithRetentionFailsAtStart()
+    {
+        var services = new ServiceCollection();
+        services.AddScoped<IProviderTokenSink, NoSink>();
+        services.AddTasselliOidc(
+            Provider(OidcProviderProfile.Google) with
+            {
+                TokenRetention = ProviderTokenRetention.Revocation,
+            }
+        );
+        services.AddTasselliExternalProviders(
+            Options(),
+            Driver(ProviderTokenRetention.None) with
+            {
+                Id = "provider",
+            }
+        );
+        using ServiceProvider started = services.BuildServiceProvider();
+
+        Assert.Throws<OptionsValidationException>(() =>
+            started.GetRequiredService<IOptions<ProviderTokenIdCheck>>().Value
+        );
+    }
+
+    [Fact]
+    public void ASharedIdWithAKeyedAdapterFailsAtStart()
+    {
+        var services = new ServiceCollection();
+        services.AddKeyedSingleton<IProviderTokenRevocationAdapter, NoAdapter>(
+            "provider"
+        );
+        services.AddTasselliExternalProviders(
+            Options(),
+            Driver(ProviderTokenRetention.None) with
+            {
+                Id = "provider",
+            }
+        );
+        services.AddTasselliOidc(Provider(OidcProviderProfile.Google));
+        using ServiceProvider started = services.BuildServiceProvider();
+
+        Assert.Throws<OptionsValidationException>(() =>
+            started.GetRequiredService<IOptions<ProviderTokenIdCheck>>().Value
+        );
+    }
+
+    [Fact]
+    public void ASharedIdWithoutRetentionOrAdapterStartsAndDistinctIdsAddNoCheck()
+    {
+        var shared = new ServiceCollection();
+        shared.AddTasselliOidc(Provider(OidcProviderProfile.Google));
+        shared.AddTasselliExternalProviders(
+            Options(),
+            Driver(ProviderTokenRetention.None) with
+            {
+                Id = "provider",
+            }
+        );
+        using ServiceProvider started = shared.BuildServiceProvider();
+
+        Assert.NotNull(
+            started.GetRequiredService<IOptions<ProviderTokenIdCheck>>().Value
+        );
+
+        var distinct = new ServiceCollection();
+        distinct.AddTasselliOidc(Provider(OidcProviderProfile.Google));
+        distinct.AddTasselliExternalProviders(
+            Options(),
+            Driver(ProviderTokenRetention.None)
+        );
+
+        Assert.DoesNotContain(distinct, descriptor =>
+            descriptor.ServiceType
+            == typeof(IValidateOptions<ProviderTokenIdCheck>)
+        );
+    }
+
     private static OidcBffOptions Options() =>
         new(new Uri("https://login.example.test"));
 
@@ -310,6 +391,19 @@ public sealed class ProviderTokenOptionsTests
                 },
             ],
         };
+
+    private sealed class NoAdapter : IProviderTokenRevocationAdapter
+    {
+        public Task<ProviderTokenRevocationResult> RevokeAsync(
+            ProviderTokenRevocationContext context,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult(
+                new ProviderTokenRevocationResult(
+                    ProviderTokenRevocationOutcome.Revoked
+                )
+            );
+    }
 
     private sealed class NoSink : IProviderTokenSink
     {

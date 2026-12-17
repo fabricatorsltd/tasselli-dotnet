@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -78,6 +79,50 @@ internal static partial class ProviderTokenRegistration
         }
     }
 
+    // A fixed provider and a driver with the same id share the keyed
+    // IProviderTokenRevocationAdapter, so one's adapter would receive the
+    // other's tokens and client secret. Both registrations call this; the
+    // start check is added only when an id is both.
+    internal static void RequireDistinctIds(IServiceCollection services)
+    {
+        OidcProvider[] providers =
+        [
+            .. Instances<FixedRevocationProviders>(services)
+                .SelectMany(catalog => catalog.Providers),
+        ];
+        ExternalProviderDriver[] drivers =
+        [
+            .. Instances<ExternalRevocationDrivers>(services)
+                .SelectMany(catalog => catalog.Drivers),
+        ];
+        string[] shared =
+        [
+            .. providers
+                .Select(provider => provider.Id)
+                .Intersect(
+                    drivers.Select(driver => driver.Id),
+                    StringComparer.Ordinal
+                ),
+        ];
+        if (shared.Length == 0)
+        {
+            return;
+        }
+        services.AddSingleton<IValidateOptions<ProviderTokenIdCheck>>(
+            provider => new IdCheck(shared, providers, drivers, provider)
+        );
+        services.AddOptions<ProviderTokenIdCheck>().ValidateOnStart();
+    }
+
+    private static IEnumerable<T> Instances<T>(IServiceCollection services) =>
+        services
+            .Where(descriptor =>
+                !descriptor.IsKeyedService
+                && descriptor.ServiceType == typeof(T)
+            )
+            .Select(descriptor => descriptor.ImplementationInstance)
+            .OfType<T>();
+
     private static bool HasAdapter(
         ExternalProviderDriver driver,
         IServiceProvider provider
@@ -133,6 +178,49 @@ internal static partial class ProviderTokenRegistration
         }
     }
 
+    private sealed class IdCheck(
+        string[] shared,
+        OidcProvider[] providers,
+        ExternalProviderDriver[] drivers,
+        IServiceProvider provider
+    ) : IValidateOptions<ProviderTokenIdCheck>
+    {
+        public ValidateOptionsResult Validate(
+            string? name,
+            ProviderTokenIdCheck options
+        )
+        {
+            IServiceProviderIsKeyedService? keyed =
+                provider.GetService<IServiceProviderIsKeyedService>();
+            foreach (string id in shared)
+            {
+                if (
+                    providers.Any(candidate =>
+                        candidate.Id == id
+                        && candidate.TokenRetention
+                            != ProviderTokenRetention.None
+                    )
+                    || drivers.Any(candidate =>
+                        candidate.Id == id
+                        && candidate.TokenRetention
+                            != ProviderTokenRetention.None
+                    )
+                    || keyed is not null
+                        && keyed.IsKeyedService(
+                            typeof(IProviderTokenRevocationAdapter),
+                            id
+                        )
+                )
+                {
+                    return ValidateOptionsResult.Fail(
+                        "A fixed OIDC provider and an external login driver with the same id cannot keep provider tokens or have a keyed IProviderTokenRevocationAdapter."
+                    );
+                }
+            }
+            return ValidateOptionsResult.Success;
+        }
+    }
+
     // Once at start for each driver that keeps tokens it cannot revoke.
     private sealed partial class UnrevocableRetentionWarning(
         ExternalProviderDriver[] drivers,
@@ -173,3 +261,10 @@ internal static partial class ProviderTokenRegistration
 internal sealed class ProviderTokenSinkCheck;
 
 internal sealed class ProviderTokenRevocationCheck;
+
+internal sealed class ProviderTokenIdCheck;
+
+// The drivers AddTasselliExternalProviders registered, for the id check.
+internal sealed record ExternalRevocationDrivers(
+    ImmutableArray<ExternalProviderDriver> Drivers
+);

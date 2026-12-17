@@ -40,6 +40,7 @@ public static class OidcRegistration
         ProviderTokenRegistration.AddSubject(services);
         ProviderTokenRegistration.AddRevocation(services);
         services.AddSingleton(new FixedRevocationProviders([.. providers]));
+        ProviderTokenRegistration.RequireDistinctIds(services);
         AuthenticationBuilder authentication = services
             .AddAuthentication()
             .AddScheme<AuthenticationSchemeOptions, NoSessionHandler>(

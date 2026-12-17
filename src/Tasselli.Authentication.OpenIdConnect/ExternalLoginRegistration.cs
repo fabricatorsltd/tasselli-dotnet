@@ -126,6 +126,8 @@ public static class ExternalLoginRegistration
         }
         ProviderTokenRegistration.AddRevocation(services);
         ProviderTokenRegistration.RequireDriverRevocation(services, snapshot);
+        services.AddSingleton(new ExternalRevocationDrivers([.. snapshot]));
+        ProviderTokenRegistration.RequireDistinctIds(services);
         services.AddDataProtection();
         services.AddAuthentication();
         services.TryAddSingleton(TimeProvider.System);
