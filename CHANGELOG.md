@@ -40,6 +40,13 @@
   `tasselli.provider-token.subject-mismatch` (High); counters
   `tasselli.provider_tokens.captures` and `tasselli.provider_tokens.revocations`
   on the `Tasselli.Authentication` meter.
+- Fixed: `EfStrongAuthenticationStore.PruneSessionsAsync` also deletes expired
+  strong-authentication challenges, consumed or not, up to `batchSize` per
+  call, so `authentication_challenges` no longer grows without bound. Hosts that
+  already schedule `PruneSessionsAsync` need no change; a context that does not
+  map the challenges prunes sessions only. A host that uses strong
+  authentication without interactive sessions never calls `PruneSessionsAsync`,
+  so its challenge table still grows.
 - Upgrade notes: nothing changes while `TokenRetention` is `None`; the
   fingerprint of a runtime provider stays as in 0.35.0 while the new
   revocation members are unset. Start fails when a fixed provider id equals an

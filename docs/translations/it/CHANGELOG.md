@@ -43,6 +43,14 @@
   e `tasselli.provider-token.subject-mismatch` (High); contatori
   `tasselli.provider_tokens.captures` e `tasselli.provider_tokens.revocations`
   sul meter `Tasselli.Authentication`.
+- Corretto: `EfStrongAuthenticationStore.PruneSessionsAsync` elimina anche le
+  challenge di autenticazione forte scadute, consumate o no, fino a `batchSize`
+  per chiamata, così `authentication_challenges` non cresce più senza limite.
+  Gli host che già pianificano `PruneSessionsAsync` non devono cambiare nulla;
+  un contesto che non mappa le challenge pulisce solo le sessioni. Un host che
+  usa l'autenticazione forte senza sessioni interattive non chiama mai
+  `PruneSessionsAsync`, quindi la sua tabella delle challenge continua a
+  crescere.
 - Note di aggiornamento: nulla cambia finché `TokenRetention` è `None`;
   l'impronta di un provider runtime resta quella della 0.35.0 finché i nuovi
   membri di revoca non sono impostati. L'avvio fallisce quando l'id di un
