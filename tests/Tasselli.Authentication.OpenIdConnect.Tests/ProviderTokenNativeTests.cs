@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Tasselli.Application.Security.Detection;
@@ -296,6 +297,7 @@ public sealed class ProviderTokenNativeTests
     [InlineData("expired")]
     [InlineData("audience")]
     [InlineData("azp")]
+    [InlineData("azp-trusted")]
     [InlineData("other-issuer")]
     public async Task AnIdTokenThatDoesNotValidateIsInvalidAndKeepsTheLogin(
         string failure
@@ -440,8 +442,7 @@ public sealed class ProviderTokenNativeTests
             rig.ExchangeAsync(cancellationToken: abort.Token)
         );
 
-        await rig.Apple.Finished.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        await Task.Delay(200);
+        await rig.Exchanged.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Empty(sink.Received);
         Assert.Equal(0, metrics.Count("native-code", "unavailable"));
         Assert.Equal(0, metrics.Total());
@@ -515,6 +516,9 @@ public sealed class ProviderTokenNativeTests
         public AppleHandler Apple { get; }
         public CountingClientSecretSource Secrets { get; }
         public RecordingSignalWriter Signals { get; }
+
+        // Completed when the product finished the exchange request.
+        public TaskCompletionSource Exchanged { get; }
         private OidcNativeChallenge? _challenge;
         private string _failure = "";
 
@@ -522,13 +526,15 @@ public sealed class ProviderTokenNativeTests
             OidcFixture f,
             AppleHandler apple,
             CountingClientSecretSource secrets,
-            RecordingSignalWriter signals
+            RecordingSignalWriter signals,
+            TaskCompletionSource exchanged
         )
         {
             F = f;
             Apple = apple;
             Secrets = secrets;
             Signals = signals;
+            Exchanged = exchanged;
         }
 
         public static async Task<Rig> StartAsync(
@@ -543,6 +549,9 @@ public sealed class ProviderTokenNativeTests
         {
             var apple = new AppleHandler();
             var signals = new RecordingSignalWriter();
+            var exchanged = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
             secrets ??= new PerClientSecretSource();
             OidcFixture f = await OidcFixture.StartAsync(
                 OidcProviderProfile.Apple,
@@ -574,9 +583,26 @@ public sealed class ProviderTokenNativeTests
                     services.AddSingleton(_ => new FixedRevocationTransport(_ =>
                         apple
                     ));
-                }
+                },
+                map: (_, app) =>
+                    app.Use(
+                        async (http, next) =>
+                        {
+                            try
+                            {
+                                await next(http);
+                            }
+                            finally
+                            {
+                                if (http.Request.Path == "/native/exchange")
+                                {
+                                    exchanged.TrySetResult();
+                                }
+                            }
+                        }
+                    )
             );
-            var rig = new Rig(f, apple, secrets, signals);
+            var rig = new Rig(f, apple, secrets, signals, exchanged);
             apple.Challenge = () => rig._challenge!;
             apple.Default = challenge =>
                 RevocationProvider.Json(
@@ -647,7 +673,6 @@ public sealed class ProviderTokenNativeTests
             OidcNativeChallenge,
             HttpResponseMessage
         >? Default { get; set; }
-        public TaskCompletionSource Finished { get; } = new();
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
@@ -662,21 +687,14 @@ public sealed class ProviderTokenNativeTests
                 request.Content.Headers.ContentType?.MediaType
             );
             _seen.Enqueue(seen);
-            try
+            if (Wait)
             {
-                if (Wait)
-                {
-                    OnWait?.Invoke();
-                    await Task.Delay(Timeout.Infinite, cancellationToken);
-                }
-                return Failure is null
-                    ? Answer?.Invoke(seen) ?? Default!(Challenge!())
-                    : throw Failure;
+                OnWait?.Invoke();
+                await Task.Delay(Timeout.Infinite, cancellationToken);
             }
-            finally
-            {
-                Finished.TrySetResult();
-            }
+            return Failure is null
+                ? Answer?.Invoke(seen) ?? Default!(Challenge!())
+                : throw Failure;
         }
     }
 }

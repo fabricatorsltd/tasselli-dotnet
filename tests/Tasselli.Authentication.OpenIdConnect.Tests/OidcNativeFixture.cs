@@ -108,6 +108,12 @@ internal sealed partial class OidcFixture
         {
             claims["azp"] = "attacker-client";
         }
+        if (failure == "azp-trusted")
+        {
+            // An authorized party the sign-in accepts, but not the client
+            // the code was redeemed for.
+            claims["azp"] = "ios-presenter";
+        }
         var descriptor = new SecurityTokenDescriptor
         {
             Issuer =
