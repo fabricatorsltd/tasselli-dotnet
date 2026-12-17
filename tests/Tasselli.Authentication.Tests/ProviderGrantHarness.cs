@@ -93,6 +93,31 @@ internal sealed class GrantRevocation : IProviderTokenRevocation
     }
 }
 
+// Every message and exception the store logs, formatted.
+internal sealed class GrantLog : Microsoft.Extensions.Logging.ILogger
+{
+    private readonly ConcurrentQueue<string> _lines = new();
+
+    public IReadOnlyList<string> Lines => [.. _lines];
+
+    public IDisposable? BeginScope<TState>(TState state)
+        where TState : notnull => null;
+
+    public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) =>
+        true;
+
+    public void Log<TState>(
+        Microsoft.Extensions.Logging.LogLevel logLevel,
+        Microsoft.Extensions.Logging.EventId eventId,
+        TState state,
+        Exception? exception,
+        Func<TState, Exception?, string> formatter
+    ) =>
+        _lines.Enqueue(
+            logLevel + " " + formatter(state, exception) + " " + exception
+        );
+}
+
 internal sealed class GrantSignals : ISecuritySignalWriter
 {
     private readonly ConcurrentQueue<SecuritySignal> _written = new();
@@ -172,6 +197,8 @@ internal sealed class GrantHarness : IAsyncDisposable
 
     public GrantSignals Signals { get; } = new();
 
+    public GrantLog Log { get; } = new();
+
     public ProviderGrantWake Wake { get; } = new();
 
     public ProviderGrantStoreOptions Options { get; }
@@ -223,7 +250,7 @@ internal sealed class GrantHarness : IAsyncDisposable
             F.Clock,
             Wake,
             () => Signals,
-            null
+            Log
         );
 
     public EfProviderGrantErasure<GrantContext> Participant() =>
