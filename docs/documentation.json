@@ -262,7 +262,7 @@
     {
       "id": "identity-http",
       "title": "Map the Tasselli identity routes",
-      "summary": "Evaluate MFA rules over product facts and map factor, step-up, reauthentication, passkey, password, email-link and OIDC login, reset and unlink routes, and upgrade from 0.25.0.",
+      "summary": "Evaluate MFA rules over product facts and map factor, step-up, reauthentication, passkey, password, email-link and OIDC login, reset and unlink routes.",
       "group": "Security",
       "kind": "guide",
       "status": "released",
@@ -274,8 +274,7 @@
         "passkey login",
         "authentication state",
         "login continuation",
-        "email link",
-        "upgrade"
+        "email link"
       ]
     },
     {

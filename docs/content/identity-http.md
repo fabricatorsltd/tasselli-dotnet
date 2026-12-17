@@ -13,9 +13,14 @@ Everything else has its own call: a runtime policy provider for the password and
 MFA rules, routes for password login, the second factor, email-link login, OIDC
 login, password change and reset, unlinking a login provider, session assertions
 for a stateless BFF, staff impersonation, a post-login hook and a security event
-observer. `MapTasselliIdentity` maps only the factor management, step-up,
-password reauthentication and passkey login routes, so a host that registers
-nothing else gets no other route.
+observer. `MapTasselliIdentity` always maps the state, factor management,
+step-up and browser and native passkey login routes. It maps password
+reauthentication only when `AddTasselliIdentity` registers passwords (the
+default), and provider reauthentication, action confirmation verification,
+remembered factors and device keys only with their own registration
+(`AddTasselliIdentityOidcReauthentication`, `AddTasselliActionConfirmation`,
+`AddTasselliAccess` with `RememberedFactor` set, `AddTasselliDeviceKeys`), so a
+host that registers nothing else gets no other route.
 
 ## Register the identity
 
@@ -254,7 +259,13 @@ the tenant's `TenantEntry` and `StepUp` rules and the host's, as described in
 | `Authentication.AccessPolicyUnavailable` | 503 | With access: the policy, the gate or a country resolution could not be read |
 
 The check throws `StrongAuthenticationException`; the statuses above are those
-`UseTasselliExceptionHandler` answers with.
+`UseTasselliExceptionHandler` answers with. Through
+`StrongAuthenticationException.ClientError` the handler also answers a 4xx
+`ResultEnvelope` for `Authentication.ReauthenticationRequired` (401),
+`Authentication.InvalidProof` (400), `Authentication.Conflict` (409),
+`Authentication.AccountBlocked` (403), `Authentication.AccountNotLinked` (403)
+and `Authentication.LastLoginMethod` (409); the `/auth/session/*` and
+`/auth/identity/*` routes keep their own mapping.
 `MfaLoginRequired` means "sign in again with a second factor": a step-up cannot
 raise the session's own assurance, so asking for one would loop the client.
 `AuthenticationPolicyEvaluator.RequireTenantMfaAsync(session, tenantId)` is the
@@ -657,6 +668,12 @@ Every login route answers with a `ResultEnvelope` and the same codes:
 | `Authentication.AccountNotLinked` | 403 | OIDC | Start the product's sign-up; the body carries a [registration handle](doc:oidc-login#register-an-identity-that-is-not-linked) |
 
 A provider that returns an invalid policy is a host error and answers 500.
+
+A proof or factor enrollment commit that loses the account version race only to
+another completion, session start or factor-usage write is retried, at most 32
+attempts within 5 seconds, then 409 `Authentication.Conflict`, so two
+simultaneous correct logins of one subject both succeed. A race with a security
+write is never retried and mints no proof.
 
 The native password login can name a device key and the login can
 require one. Only after the password verified, and only with

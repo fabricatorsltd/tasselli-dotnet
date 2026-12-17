@@ -15,9 +15,15 @@ le regole di password e MFA, route per il login con password, il secondo fattore
 il login con link via email, il login OIDC, il cambio e il reset della password,
 lo scollegamento di un provider di login, le asserzioni di sessione per un BFF
 senza stato, l'impersonificazione dello staff, un hook post-login e un
-osservatore degli eventi di sicurezza. `MapTasselliIdentity` mappa solo le route
-di gestione dei fattori, verifica rafforzata, riautenticazione con password e
-login con passkey, quindi un host che non registra altro non ottiene altre route.
+osservatore degli eventi di sicurezza. `MapTasselliIdentity` mappa sempre le
+route dello stato, della gestione dei fattori, della verifica rafforzata e del
+login con passkey da browser e da app nativa. Mappa la riautenticazione con
+password solo quando `AddTasselliIdentity` registra le password (il default), e
+la riautenticazione con provider, la verifica della conferma delle azioni, i
+fattori ricordati e le chiavi del dispositivo solo con la loro registrazione
+(`AddTasselliIdentityOidcReauthentication`, `AddTasselliActionConfirmation`,
+`AddTasselliAccess` con `RememberedFactor` impostato, `AddTasselliDeviceKeys`),
+quindi un host che non registra altro non ottiene altre route.
 
 ## Registra l'identità
 
@@ -273,7 +279,13 @@ descritto in [verifica rafforzata e ingresso nel tenant](doc:conditional-access#
 | `Authentication.AccessPolicyUnavailable` | 503 | Con l'accesso: la policy, il gate o una risoluzione del paese non si sono potuti leggere |
 
 Il controllo genera `StrongAuthenticationException`; gli stati qui sopra sono
-quelli con cui risponde `UseTasselliExceptionHandler`.
+quelli con cui risponde `UseTasselliExceptionHandler`. Tramite
+`StrongAuthenticationException.ClientError` l'handler risponde con un
+`ResultEnvelope` 4xx anche per `Authentication.ReauthenticationRequired` (401),
+`Authentication.InvalidProof` (400), `Authentication.Conflict` (409),
+`Authentication.AccountBlocked` (403), `Authentication.AccountNotLinked` (403)
+e `Authentication.LastLoginMethod` (409); le route `/auth/session/*` e
+`/auth/identity/*` mantengono la propria mappatura.
 `MfaLoginRequired` significa "accedi di nuovo con un secondo fattore": una
 verifica rafforzata non può alzare il livello di garanzia proprio della
 sessione, quindi chiederne una manderebbe il client in loop.
@@ -711,6 +723,13 @@ Ogni route di login risponde con un `ResultEnvelope` e gli stessi codici:
 
 Un provider che restituisce una policy non valida è un errore dell'host e
 risponde 500.
+
+Il commit di una prova o della registrazione di un fattore che perde la corsa
+sulla versione dell'account solo contro un altro completamento, un avvio di
+sessione o una scrittura di uso del fattore viene ritentato, al massimo 32
+tentativi entro 5 secondi, poi 409 `Authentication.Conflict`, quindi due login
+corretti simultanei dello stesso soggetto riescono entrambi. Una corsa con una
+scrittura di sicurezza non viene mai ritentata e non emette alcuna prova.
 
 Il login nativo con password può nominare una chiave del dispositivo e il
 login può richiederne una. Solo dopo che la password è stata verificata, e solo con
