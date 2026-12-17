@@ -540,9 +540,8 @@ counted `invalid` (the login goes on, since the code is auxiliary).
    existing catch:
    - `grant_type=authorization_code`, `code`, `client_id` =
      `CodeRedemptionClientId`, and `client_secret` from the secret source for
-     that client id. Apple: no `redirect_uri`. Google: `redirect_uri` sent
-     empty, as Google's server auth code sample does for an app without a
-     web version, pending the interop test (see
+     that client id. No `redirect_uri`: Apple and Google both answer 200
+     without one in the interop vectors (see
      [Unresolved questions](#unresolved-questions)). No `code_verifier`: the
      platform SDK holds none for a server.
    - Budget: 10 seconds, through a token source linked to `RequestAborted`.
@@ -557,8 +556,10 @@ counted `invalid` (the login goes on, since the code is auxiliary).
    `sub` to equal the identity of step 1. For Apple the nonce is required
    and must equal the expected value of step 1: the interop vectors show
    that Apple repeats the nonce of the authorization request in the ID
-   token of the code exchange. For Google it is not required until its
-   vectors are recorded; when present it must equal the expected value. A response without an ID token is refused and
+   token of the code exchange. For Google it is not required, since the
+   native vectors show none in the ID token of a native code; when present
+   it must equal the expected value, and an `azp`, when present, must equal
+   the web client id. A response without an ID token is refused and
    counted `no-id-token`: Google returns one only when the authorization
    requested `openid`, which the guide tells apps to do.
 5. Call the sinks with `Origin = NativeCode`.
@@ -578,13 +579,15 @@ checks every value (`OidcNativeTokenValidator.cs:93-104`), so "the token's
 audience" is not one value. `CodeRedemptionClientId` names it once, start
 checks it is in `ValidAudiences`, and the token must carry it. For Apple it
 is the bundle id, which is why a secret per client id is needed. For Google
-it is the web client id the app names as server client id, so it would
-equal `provider.ClientId` and the existing secret would work; the interop
-test confirms this before the native slice merges.
+it is the web client id the app names as server client id, so it equals
+`provider.ClientId` and the existing secret works, as the iOS and Android
+vectors confirm.
 
 Start fails when `CodeRedemptionClientId` is set on a Microsoft provider:
 a public native client's code is bound to a PKCE verifier the app keeps, and
-the server cannot redeem it. Runtime providers have no native flow.
+the server cannot redeem it. It also fails on a Google provider when it
+differs from `provider.ClientId`: a wrong but existing client burns the
+code. Runtime providers have no native flow.
 
 ### Client secrets per OAuth client id
 
@@ -1017,7 +1020,7 @@ deleted without `Revoked` or `AlreadyInvalid` writes
 | `OidcProvider` | `TokenRetention` | `None` | enum |
 | `OidcProvider` | `AllowUnrevocableRetention` | `false` | |
 | `OidcProvider` | `ForceRefreshToken` | `false` | Google profile only |
-| `OidcNativeClient` | `CodeRedemptionClientId` | `null` | one of `ValidAudiences`; Apple and Google profiles; provider retention not `None` |
+| `OidcNativeClient` | `CodeRedemptionClientId` | `null` | one of `ValidAudiences`; Apple and Google profiles, Google only with `provider.ClientId`; provider retention not `None` |
 | `ExternalProviderDriver` | `TokenRetention` | `None` | enum |
 | `ExternalProviderDriver` | `RevocationEndpoints`, `RevocationOrigins` | empty | at most 32 each, the existing driver list rules |
 | `ExternalProviderDriver` | `RevocationAuthentication` | `ClientSecretPost` | enum, `None` allowed |
@@ -1031,7 +1034,8 @@ Start fails when:
 - a provider or driver has retention and no `IProviderTokenSink` is
   registered;
 - `CodeRedemptionClientId` is set on a client whose provider has retention
-  `None` or a Microsoft profile, or is not one of its `ValidAudiences`;
+  `None` or a Microsoft profile, differs from `ClientId` on a Google
+  provider, or is not one of its `ValidAudiences`;
 - `ForceRefreshToken` is set on a provider that is not Google, or whose
   retention is `None`;
 - a fixed Microsoft provider has retention `Revocation` (nothing it keeps
@@ -1190,7 +1194,8 @@ changelog:
   login succeeds) and `RequestAborted` firing (cancellation propagates as
   today); a returned ID token with another `sub`, another `iss`, a wrong
   audience, a wrong nonce, no nonce, a bad signature, an expired one, none
-  at all; Google `redirect_uri` sent empty; the secret source default
+  at all; no `redirect_uri` sent to Apple or Google; a Google returning
+  user without a refresh token (`no-token`); the secret source default
   throwing for a bundle id; each case keeps the login result of 0.35.0 and
   counts the right outcome; the mismatch signal.
 - Secrets: the existing member used for `provider.ClientId`, the new one
@@ -1287,11 +1292,10 @@ Phase one is the minimum and ships in 0.36.0, one commit per slice:
    their isolation.
 3. Revocation service: RFC 7009 client, fixed profiles, runtime drivers with
    the new transport destination and discovery check, keyed adapters.
-4. Native code redemption and its validation. The Apple vectors and the
-   Google web vectors are recorded; Google native redemption waits for its
-   native vectors (audience, `redirect_uri`, nonce), so the slice ships
-   Apple first and start refuses `CodeRedemptionClientId` on a Google
-   provider until then.
+4. Native code redemption and its validation, for Apple and Google. The
+   Apple vectors and the Google web, iOS and Android vectors are recorded;
+   start refuses a Google `CodeRedemptionClientId` other than the
+   provider's `ClientId`.
 5. Signals and counters; guides: token retention and revocation in
    `oidc-login.md` and `mobile-authentication.md` with an Apple account
    deletion walkthrough built on a host sink and a GitHub adapter sample,
@@ -1437,9 +1441,9 @@ caches them. This RFC claims no more than that.
   confirms it too. Google native redemption therefore validates the redeemed
   token against the web client id, does not require a nonce, and compares
   `sub` with the native sign-in (whose `azp` is the platform client id).
-- **Nonce in a redeemed ID token.** Resolved for Apple: it is repeated and
-  required. Open for Google: check it when present, require it once its
-  vectors show it is always repeated.
+- **Nonce in a redeemed ID token.** Resolved: Apple repeats it, so it is
+  required; Google leaves it out of a native code's ID token, so it is
+  checked only when present.
 - **Forcing a Google refresh token.** Resolved with the opt-in
   `ForceRefreshToken` (redirect) and the app's own force-code request
   (native); both show the consent screen again. Still open: whether the

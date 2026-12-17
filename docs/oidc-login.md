@@ -616,7 +616,8 @@ grants consent. A Google provider with retention other than `None` adds
 `access_type=offline` to its sign-in request, except on a reauthentication request, which
 never captures. A returning Google user who consented before gets no refresh token at the
 next code exchange, so enabling retention on an existing Google provider captures
-nothing for people who already signed in.
+nothing for people who already signed in. A native Google code follows the same rule; see
+[redeem a Google server auth code](doc:mobile-authentication#redeem-a-google-server-auth-code).
 
 `OidcProvider.ForceRefreshToken` (Google only, default `false`) adds `prompt=consent`, so
 Google shows its consent screen at every login and issues a refresh token again. That is
@@ -686,7 +687,8 @@ nothing it keeps could be revoked; `ApiAccess` is allowed.
 ### Client secrets per OAuth client id
 
 A native client's OAuth client id can differ from the web client's: an Apple bundle id
-against an Apple services id. `IOidcClientSecretSource` has a second member for it:
+against an Apple services id. Google native codes are redeemed with the web client id,
+so they use the existing member. `IOidcClientSecretSource` has a second member for it:
 
 ```csharp
 Task<string> GetAsync(
@@ -776,8 +778,9 @@ Registration fails with `ArgumentException` when:
 - `ForceRefreshToken` is set on a provider that is not Google, or whose retention is `None`;
 - a fixed Microsoft provider has retention `Revocation` and `AllowUnrevocableRetention` is
   not set;
-- a native client's `CodeRedemptionClientId` is set on a provider with retention `None`,
-  on a Google or Microsoft provider, or is not one of its `ValidAudiences`;
+- a native client's `CodeRedemptionClientId` is set on a provider with retention `None`
+  or on a Microsoft provider, differs from `ClientId` on a Google provider, or is not one
+  of its `ValidAudiences`;
 - a driver lists an invalid revocation endpoint or origin, or sets `None` as its token
   endpoint `ClientAuthentication`.
 

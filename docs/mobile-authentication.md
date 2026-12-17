@@ -412,10 +412,10 @@ ID token proves who signed in, and the code can be exchanged at Apple for a refr
 which is what an account deletion has to revoke. Since 0.36.0 the native exchange takes the
 code as well, and Tasselli redeems it for the sinks.
 
-**Apple only.** Google native redemption is **not supported yet**: start refuses a
-`CodeRedemptionClientId` on a Google provider with `ArgumentException`, until the
-provider's native audience, `redirect_uri` and nonce behavior are recorded. A Google
-provider still keeps tokens from the browser redirect flow.
+Apple and Google are supported (see
+[redeem a Google server auth code](doc:mobile-authentication#redeem-a-google-server-auth-code)). Start refuses a
+`CodeRedemptionClientId` on a Microsoft provider with `ArgumentException`: a public
+native client's code is bound to a PKCE verifier the app keeps.
 
 ### Redeem the Apple authorization code
 
@@ -443,7 +443,8 @@ services.AddSingleton<IOidcClientSecretSource, AppleSecrets>();
 
 `CodeRedemptionClientId` is trusted configuration, never read from a request or a token.
 It must be one of the client's `ValidAudiences`, and start fails when it is set on a
-provider with retention `None` or on a Google or Microsoft provider. The product's native
+provider with retention `None` or on a Microsoft provider, or on a Google provider with a
+value other than its `ClientId`. The product's native
 complete route passes the code in the new `AuthorizationCode` member, which is an `init`
 property, so existing callers compile unchanged:
 
@@ -491,16 +492,16 @@ provider id only, and never fails the login: the person sees no difference and y
 gets no tokens for that login.
 
 The redemption and the sinks run on `RequestAborted`. When the app disconnects while
-they run, the code is spent at Apple, the grant it created stays live, and no sink
-receives its tokens, so nothing on your side can revoke that grant. It is not counted.
-The person can still end it from the Apple account settings.
+they run, the code is spent at the provider, the grant it created stays live, and no
+sink receives its tokens, so nothing on your side can revoke that grant. It is not
+counted. The person can still end it from their Apple or Google account settings.
 
 | Counter outcome | Cause |
 | --- | --- |
 | `audience-missing` | The token's audiences do not include `CodeRedemptionClientId`. |
-| `invalid` | The code was out of bounds, the response was no JSON object, or its ID token failed validation (signature, issuer, lifetime, audience, nonce, a missing or repeated `sub`). |
-| `secret-unavailable` | The secret source has no secret for the bundle id, or threw. |
-| `rejected` | Apple refused the exchange with a 4xx other than 429, such as `invalid_grant` for a reused or unknown code. |
+| `invalid` | The code was out of bounds, the response was no JSON object, or its ID token failed validation (signature, issuer, lifetime, audience, `azp`, nonce, a missing or repeated `sub`). |
+| `secret-unavailable` | The secret source has no secret for the redeeming client id, or threw. |
+| `rejected` | The provider refused the exchange with a 4xx other than 429, such as `invalid_grant` for a reused or unknown code. |
 | `unavailable` | A network failure, the 10 second budget, 429 or a 5xx. |
 | `no-id-token` | The response had no ID token. |
 | `mismatch` | The ID token names another issuer or subject: a code of another account. Also raises the High signal `tasselli.provider-token.subject-mismatch`. |
@@ -515,6 +516,76 @@ token whose `aud` is the bundle id, whose `sub` equals the web one and whose non
 value the app sent (the hashed one with `NonceMode = Sha256Hex`, which is how Tasselli
 compares it). A native code sent with the services id answers 400 `invalid_grant` and is
 not spent. Apple answers the same with `redirect_uri` empty or omitted; Tasselli omits it. Run one
+exchange against your own app before you rely on it.
+
+### Redeem a Google server auth code
+
+Google's native SDKs issue a server auth code for the **web** client id, and the code is
+redeemed with that client and its existing secret, so `CodeRedemptionClientId` is the
+provider's `ClientId` and start refuses any other value. The app gets the code with a
+second call next to the sign-in:
+
+- iOS: GoogleSignIn with `serverClientID` set to the web client id returns the ID token
+  and `serverAuthCode` from one sign-in.
+- Android: Credential Manager returns the ID token, and a separate
+  `AuthorizationClient` request with `requestOfflineAccess(webClientId)` and the `openid`
+  scope returns the code. Without `openid` the exchange returns no ID token and the
+  capture is counted `no-id-token`.
+
+The sign-in ID token has `aud` equal to the web client id and `azp` equal to the iOS or
+Android client id, so list the web client id in `ValidAudiences` and the platform client
+ids in `ValidAuthorizedParties`:
+
+```csharp
+var google = new OidcProvider("google", OidcProviderProfile.Google,
+    webClientId, new Uri("https://app.example.test"))
+{
+    TokenRetention = ProviderTokenRetention.Revocation,
+    NativeClients =
+    [
+        new("mobile", [webClientId])
+        {
+            ValidAuthorizedParties = [iosClientId, androidClientId],
+            NonceMode = OidcNonceMode.Raw,
+            CodeRedemptionClientId = webClientId,
+        },
+    ],
+};
+```
+
+The existing `IOidcClientSecretSource.GetAsync(providerId, ct)` member supplies the
+secret; no per-client secret is needed. The order is the one above, with these
+differences:
+
+- Tasselli posts the code, the web client id and its secret to
+  `https://oauth2.googleapis.com/token`, a pinned constant, without `redirect_uri`.
+- The returned ID token must have `aud` equal to the web client id and, when present,
+  `azp` equal to it too. Google leaves the nonce out of a native code's ID token, so the
+  nonce is not required; a nonce that is present must equal the expected one. Either
+  spelling of Google's issuer is accepted, and the issuer and subject must equal the ones
+  of the sign-in token.
+- The sinks get `Origin = NativeCode` and `OAuthClientId` equal to the web client id, the
+  same client as a browser login. A refresh token kept from a native login revokes like a
+  web one.
+
+Google returns a refresh token only when the person grants consent. On Android a
+returning user's silent authorization yields a code without a refresh token, counted
+`no-token` with retention `Revocation`, and no sink is called. Set
+`forceCodeForRefreshToken` on the authorization request to get one again; it shows the
+consent screen. On iOS a refresh token came on every SDK sign-in in the recorded tests,
+returning users included. Keep the refresh token you already stored when a login brings
+none: it stays valid, and revoking it ends the authorization of the user for the
+web client, which covers web, iOS and Android grants alike.
+
+A failed attempt with a wrong but existing client id answers 401 `unauthorized_client`
+and spends the code, so the client id must be right on the first try. Google answers a
+reused or unknown code with 400 `invalid_grant` and an unknown client with 401
+`invalid_client`; all three count `rejected`.
+
+Interop status: recorded against Google's production service on 2026-12-17 with
+GoogleSignIn on iOS and `AuthorizationClient` on Android: the exchange answers 200 with
+`redirect_uri` empty, omitted or set to the web callback, and the redeemed ID token has
+`aud` = `azp` = the web client id, the same `sub` as the sign-in and no nonce. Run one
 exchange against your own app before you rely on it.
 
 ### Delete an account that signed in with Apple

@@ -24,13 +24,18 @@
   usare un `IProviderTokenRevocationAdapter` registrato per chiave. Apple
   risponde 200 anche per un token inviato con il client id sbagliato, quindi
   il client id conservato deve essere quello che lo ha emesso.
-- Login nativo con Apple: `OidcNativeTokenExchange.AuthorizationCode` e
-  `OidcNativeClient.CodeRedemptionClientId` permettono a Tasselli di
+- Login nativo con Apple e Google: `OidcNativeTokenExchange.AuthorizationCode`
+  e `OidcNativeClient.CodeRedemptionClientId` permettono a Tasselli di
   scambiare il codice di autorizzazione dell'app dopo che il login è
   completato, validare l'ID token restituito rispetto al login (stesso
-  issuer e soggetto, nonce obbligatorio) e passarne i token ai sink. Uno
-  scambio fallito non fa mai fallire il login. L'avvio rifiuta
-  `CodeRedemptionClientId` per Microsoft e, per ora, per Google.
+  issuer e soggetto; nonce obbligatorio per Apple, verificato se presente
+  per Google) e passarne i token ai sink. Uno scambio fallito non fa mai
+  fallire il login. Un codice Google si scambia con il client id web e il
+  suo secret esistente, senza `redirect_uri`; con la conservazione
+  `Revocation`, il codice di un utente che ritorna senza refresh token conta
+  `no-token`. L'avvio rifiuta
+  `CodeRedemptionClientId` per Microsoft, e per Google quando non è il
+  `ClientId` del provider.
 - `IOidcClientSecretSource.GetAsync(providerId, oauthClientId, ct)` e
   `OidcClientSecretOptions.ClientSecretsByClient` forniscono il secret di un
   client diverso da `OidcProvider.ClientId`, come un bundle id Apple. Il

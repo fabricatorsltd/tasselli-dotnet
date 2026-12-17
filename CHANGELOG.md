@@ -22,12 +22,17 @@
   a keyed `IProviderTokenRevocationAdapter`. Apple answers 200 even for a
   token sent with the wrong client id, so the stored client id must be the
   issuing one.
-- Native Apple sign-in: `OidcNativeTokenExchange.AuthorizationCode` and
-  `OidcNativeClient.CodeRedemptionClientId` let Tasselli redeem the app's
+- Native Apple and Google sign-in: `OidcNativeTokenExchange.AuthorizationCode`
+  and `OidcNativeClient.CodeRedemptionClientId` let Tasselli redeem the app's
   authorization code after the login completed, validate the returned ID
-  token against the sign-in (same issuer and subject, nonce required) and
-  hand its tokens to the sinks. A failed redemption never fails the login.
-  Start refuses `CodeRedemptionClientId` for Microsoft and, for now, Google.
+  token against the sign-in (same issuer and subject; nonce required for
+  Apple, checked when present for Google) and hand its tokens to the sinks.
+  A failed redemption never fails the login. A Google code is redeemed with
+  the web client id and its existing secret, without `redirect_uri`; with
+  `Revocation` retention, a returning user's code without a refresh token
+  counts `no-token`. Start
+  refuses `CodeRedemptionClientId` for Microsoft, and for Google when it is
+  not the provider's `ClientId`.
 - `IOidcClientSecretSource.GetAsync(providerId, oauthClientId, ct)` and
   `OidcClientSecretOptions.ClientSecretsByClient` supply the secret of a
   client other than `OidcProvider.ClientId`, such as an Apple bundle id. The
