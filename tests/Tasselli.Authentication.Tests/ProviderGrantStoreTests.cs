@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Options;
@@ -216,29 +217,21 @@ public sealed partial class ProviderGrantStoreTests
     {
         await using GrantHarness h = await GrantHarness.CreateAsync(false);
         await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
-        string payload = Assert.Single(await h.RowsAsync()).ProtectedPayload;
         var race = new DeleteBeforeSave();
-        var factory = new GrantFactory(
-            new DbContextOptionsBuilder<GrantContext>(h.F.Options)
-                .AddInterceptors(race)
-                .Options
-        );
-        var store = new EfProviderGrantStore<GrantContext>(
-            factory,
-            h.Protector,
-            new EfStrongAuthenticationStore<GrantContext>(
-                factory,
-                h.F.StateProtector,
-                null,
-                Options.Create(h.F.AccessOptions),
-                [],
-                h.F.Clock,
-                null,
-                Options.Create(h.F.ChainOptions)
-            ),
-            "cloud",
-            Options.Create(h.Options),
-            h.F.Clock
+        // The delete in the replacement's own transaction rolls back with it;
+        // the one committed before the retry is the pruner's or an erasure's.
+        var committed = new CommitBeforeRetry(race, async () =>
+        {
+            await using GrantContext context = h.F.CreateDbContext();
+            await context
+                .Set<ProviderGrantRecord>()
+                .Where(row => row.State != GrantHarness.KeyRow)
+                .ExecuteDeleteAsync();
+        });
+        EfProviderGrantStore<GrantContext> store = Intercepted(
+            h,
+            race,
+            committed
         );
         race.Armed = true;
 
@@ -250,14 +243,87 @@ public sealed partial class ProviderGrantStoreTests
             default
         );
 
-        // No exception: the save found no row to update. The delete ran in
-        // the replacement's own transaction here, so it rolled back with it.
+        // No exception: the retry found no row to update.
         Assert.False(race.Armed);
-        Assert.Equal(
-            payload,
-            Assert.Single(await h.RowsAsync()).ProtectedPayload
-        );
+        Assert.True(committed.Done);
+        Assert.Empty(await h.RowsAsync());
         Assert.Equal(1, (await h.CodesAsync())["Stored"]);
+    }
+
+    [Fact]
+    public async Task AReplacementThatLosesARaceReadsTheRowAgain()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        ProviderGrantRecord read = Assert.Single(await h.RowsAsync());
+        // Another writer changes the row between the read and the save: the
+        // save conflicts, and the retry replaces the row it reads again.
+        var race = new DeleteBeforeSave();
+        EfProviderGrantStore<GrantContext> store = Intercepted(h, race);
+        race.Armed = true;
+
+        await store.ReplaceAsync(
+            h.Account(),
+            Web,
+            "refreshed",
+            ProviderTokenType.RefreshToken,
+            default
+        );
+
+        Assert.False(race.Armed);
+        ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
+        Assert.NotEqual(read.ProtectedPayload, row.ProtectedPayload);
+        Assert.Equal(read.Version + 1, row.Version);
+        Assert.Equal(2, (await h.CodesAsync())["Stored"]);
+        await h.Store.QueueRevocationAsync(h.Subject, null, default);
+        Assert.Equal(1, await h.PassAsync());
+        Assert.Equal("refreshed", Assert.Single(h.Revocation.Requests).Token);
+    }
+
+    [Fact]
+    public async Task TwoWritersOfOneRowNeverLoseAnUpdate()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        long version = Assert.Single(await h.RowsAsync()).Version;
+
+        // Two contexts read the row; the second save finds a newer version
+        // and fails instead of overwriting the first.
+        await using (GrantContext first = h.F.CreateDbContext())
+        await using (GrantContext second = h.F.CreateDbContext())
+        {
+            ProviderGrantRecord a = await first
+                .Set<ProviderGrantRecord>()
+                .SingleAsync(row => row.State != GrantHarness.KeyRow);
+            ProviderGrantRecord b = await second
+                .Set<ProviderGrantRecord>()
+                .SingleAsync(row => row.State != GrantHarness.KeyRow);
+            a.Attempts = 1;
+            a.Version++;
+            await first.SaveChangesAsync();
+            b.Attempts = 2;
+            b.Version++;
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() =>
+                second.SaveChangesAsync()
+            );
+        }
+        ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
+        Assert.Equal(1, row.Attempts);
+        Assert.Equal(version + 1, row.Version);
+
+        // A binding and a login that only binds move the version too, so a
+        // delete or retry of what was read before skips the row.
+        await h.Store.BindAsync(h.Account(), h.Other, default);
+        row = Assert.Single(await h.RowsAsync());
+        Assert.Equal(AuthenticationRules.SubjectKey(h.Other), row.SubjectKey);
+        Assert.Equal(version + 2, row.Version);
+        await h.Store.AcceptAsync(
+            h.Tokens(refresh: null, access: "access-1", bound: h.Subject),
+            default
+        );
+        row = Assert.Single(await h.RowsAsync());
+        Assert.Equal(h.SubjectKey, row.SubjectKey);
+        Assert.Equal(version + 3, row.Version);
     }
 
     [Fact]
@@ -943,11 +1009,43 @@ public sealed partial class ProviderGrantStoreTests
     private static string AccountHash(byte[] key, string subject) =>
         GrantHarness.AccountHash(key, "apple", subject);
 
+    // A store whose contexts, its audit's included, run the interceptors.
+    private static EfProviderGrantStore<GrantContext> Intercepted(
+        GrantHarness h,
+        params IInterceptor[] interceptors
+    )
+    {
+        var factory = new GrantFactory(
+            new DbContextOptionsBuilder<GrantContext>(h.F.Options)
+                .AddInterceptors(interceptors)
+                .Options
+        );
+        return new EfProviderGrantStore<GrantContext>(
+            factory,
+            h.Protector,
+            new EfStrongAuthenticationStore<GrantContext>(
+                factory,
+                h.F.StateProtector,
+                null,
+                Options.Create(h.F.AccessOptions),
+                [],
+                h.F.Clock,
+                null,
+                Options.Create(h.F.ChainOptions)
+            ),
+            "cloud",
+            Options.Create(h.Options),
+            h.F.Clock
+        );
+    }
+
     // Deletes the grant row a save is about to update, once armed: the pruner
     // or an erasure deleting it between a read and the save.
     private sealed class DeleteBeforeSave : SaveChangesInterceptor
     {
         public bool Armed { get; set; }
+
+        public bool Fired { get; private set; }
 
         public override async ValueTask<
             InterceptionResult<int>
@@ -969,11 +1067,39 @@ public sealed partial class ProviderGrantStoreTests
             )
             {
                 Armed = false;
+                Fired = true;
                 Guid id = entry.Entity.Id;
                 await context
                     .Set<ProviderGrantRecord>()
                     .Where(row => row.Id == id)
                     .ExecuteDeleteAsync(cancellationToken);
+            }
+            return result;
+        }
+    }
+
+    // Commits a racing writer's change on its own connection once the armed
+    // save conflicted, before the replacement's retry starts its transaction.
+    private sealed class CommitBeforeRetry(
+        DeleteBeforeSave race,
+        Func<Task> commit
+    ) : DbTransactionInterceptor
+    {
+        public bool Done { get; private set; }
+
+        public override async ValueTask<
+            InterceptionResult<DbTransaction>
+        > TransactionStartingAsync(
+            DbConnection connection,
+            TransactionStartingEventData eventData,
+            InterceptionResult<DbTransaction> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (race.Fired && !Done)
+            {
+                Done = true;
+                await commit();
             }
             return result;
         }

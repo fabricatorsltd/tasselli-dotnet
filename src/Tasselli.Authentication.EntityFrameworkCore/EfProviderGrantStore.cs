@@ -253,6 +253,7 @@ internal sealed class EfProviderGrantStore<TContext>
                             else if (subjectKey is not null)
                             {
                                 row.SubjectKey = subjectKey;
+                                row.Version++;
                             }
                             await context.SaveChangesAsync(cancellationToken);
                             return pending;
@@ -286,8 +287,8 @@ internal sealed class EfProviderGrantStore<TContext>
                 return;
             }
             // A concurrent first login for the same account and client wins
-            // the unique index, or the pruner deleted the row under us: read
-            // again and replace.
+            // the unique index, another writer changed the row, or the pruner
+            // deleted it under us: read again and replace.
             catch (DbUpdateException) when (attempt < 4) { }
         }
     }
@@ -321,7 +322,13 @@ internal sealed class EfProviderGrantStore<TContext>
                 && row.State == Active
             )
             .ExecuteUpdateAsync(
-                update => update.SetProperty(row => row.SubjectKey, key),
+                update =>
+                    update
+                        .SetProperty(row => row.SubjectKey, key)
+                        .SetProperty(
+                            row => row.Version,
+                            row => row.Version + 1
+                        ),
                 cancellationToken
             );
     }
@@ -384,41 +391,46 @@ internal sealed class EfProviderGrantStore<TContext>
         );
         string payload = Protect(account, token);
         DateTimeOffset now = _time.GetUtcNow();
-        try
+        for (int attempt = 0; ; attempt++)
         {
-            await _audit.ProviderGrantTransactionAsync(
-                async context =>
-                {
-                    ProviderGrantRecord? row = await context
-                        .Set<ProviderGrantRecord>()
-                        .SingleOrDefaultAsync(
-                            value =>
-                                value.Authority == _authority
-                                && value.AccountHash == hash
-                                && value.OAuthClientId == oauthClientId,
+            try
+            {
+                await _audit.ProviderGrantTransactionAsync(
+                    async context =>
+                    {
+                        ProviderGrantRecord? row = await context
+                            .Set<ProviderGrantRecord>()
+                            .SingleOrDefaultAsync(
+                                value =>
+                                    value.Authority == _authority
+                                    && value.AccountHash == hash
+                                    && value.OAuthClientId == oauthClientId,
+                                cancellationToken
+                            );
+                        if (row is null)
+                        {
+                            return false;
+                        }
+                        row.TokenType = (int)type;
+                        row.ProtectedPayload = payload;
+                        row.Version++;
+                        await Stored(
+                            context,
+                            row.SubjectKey,
+                            now,
                             cancellationToken
                         );
-                    if (row is null)
-                    {
-                        return false;
-                    }
-                    row.TokenType = (int)type;
-                    row.ProtectedPayload = payload;
-                    row.Version++;
-                    await Stored(
-                        context,
-                        row.SubjectKey,
-                        now,
-                        cancellationToken
-                    );
-                    return true;
-                },
-                cancellationToken
-            );
+                        return true;
+                    },
+                    cancellationToken
+                );
+                return;
+            }
+            // A login, a binding, the pruner or an erasure changed or deleted
+            // the row between the read and the save: read again, and leave a
+            // row that no longer exists alone.
+            catch (DbUpdateConcurrencyException) when (attempt < 4) { }
         }
-        // The pruner or an erasure deleted the row between the read and the
-        // save: a row that does not exist is left alone.
-        catch (DbUpdateConcurrencyException) { }
     }
 
     // The pruner pass: unbound Login rows past their lifetime join the queue

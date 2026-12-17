@@ -36,7 +36,7 @@ public sealed class ProviderGrantRecord
     public int State { get; set; }
     public int Attempts { get; set; }
 
-    /// <summary>Counts the replacements of the stored material, so a delete or retry applies only to the token that was read.</summary>
+    /// <summary>Counts the changes of the stored material and of the binding, so a delete, retry or save applies only to the row that was read; a concurrency token.</summary>
     public long Version { get; set; }
     public long ReceivedUtcTicks { get; set; }
     public long NextAttemptUtcTicks { get; set; }
@@ -63,6 +63,7 @@ public sealed class ProviderGrantConfiguration(string? schema = null)
             .IsRequired()
             .HasMaxLength(256);
         builder.Property(row => row.SubjectKey).HasMaxLength(64);
+        builder.Property(row => row.Version).IsConcurrencyToken();
         builder
             .Property(row => row.ProtectedPayload)
             .IsRequired()
