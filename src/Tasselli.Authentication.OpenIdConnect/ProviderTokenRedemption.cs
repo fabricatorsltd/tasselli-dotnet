@@ -147,9 +147,13 @@ internal static partial class ProviderTokenCapture
         {
             return new("secret-unavailable", null);
         }
-        // Apple is the only profile that starts with a CodeRedemptionClientId;
-        // its token endpoint is a constant, discovery is never read.
-        Uri endpoint = FixedRevocationTransport.AppleToken;
+        // Only Apple and Google start with a CodeRedemptionClientId; their
+        // token endpoints are constants, discovery is never read. Neither
+        // takes a redirect_uri for a native code.
+        Uri endpoint =
+            provider.Profile == OidcProviderProfile.Google
+                ? FixedRevocationTransport.GoogleToken
+                : FixedRevocationTransport.AppleToken;
         string body;
         try
         {
@@ -213,7 +217,8 @@ internal static partial class ProviderTokenCapture
                     clientId,
                     idToken,
                     OidcLoginBridge.ProviderNonce(nonce, client.NonceMode),
-                    // Apple repeats the nonce of the authorization request.
+                    // Apple repeats the nonce of the authorization request;
+                    // Google drops it from a native code's ID token.
                     provider.Profile == OidcProviderProfile.Apple,
                     cancellationToken
                 );

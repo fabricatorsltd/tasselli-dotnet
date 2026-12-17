@@ -198,6 +198,42 @@ public sealed class ProviderTokenOptionsTests
         Assert.Contains(reason, error.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void AGoogleCodeRedemptionClientIdMustBeTheWebClientId()
+    {
+        OidcProvider provider = Provider(OidcProviderProfile.Google) with
+        {
+            TokenRetention = ProviderTokenRetention.Revocation,
+            NativeClients =
+            [
+                new("android", ["client", "android.client"])
+                {
+                    ValidAuthorizedParties = ["android.client"],
+                    CodeRedemptionClientId = "client",
+                },
+            ],
+        };
+        provider.Validate();
+
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            (
+                provider with
+                {
+                    NativeClients =
+                    [
+                        provider.NativeClients[0] with
+                        {
+                            CodeRedemptionClientId = "android.client",
+                        },
+                    ],
+                }
+            ).Validate()
+        );
+
+        Assert.Contains("ClientId", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Google", error.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("other.bundle.id")]
     [InlineData("")]

@@ -151,9 +151,9 @@ public sealed record OidcProvider(
         foreach (OidcNativeClient client in NativeClients)
         {
             client.Validate();
-            if (client.CodeRedemptionClientId is not null)
+            if (client.CodeRedemptionClientId is { } clientId)
             {
-                RequireRedemption();
+                RequireRedemption(clientId);
             }
         }
     }
@@ -166,9 +166,10 @@ public sealed record OidcProvider(
         );
 
     // A code is redeemed only where it can be: not without retention, not for
-    // Microsoft (a public client's code is bound to the app's PKCE verifier)
-    // and not for Google until its native interop vectors exist.
-    private void RequireRedemption()
+    // Microsoft (a public client's code is bound to the app's PKCE verifier),
+    // and for Google only with the web client id, which Google's native SDKs
+    // name as the server client id of the code.
+    private void RequireRedemption(string clientId)
     {
         if (TokenRetention == ProviderTokenRetention.None)
         {
@@ -176,12 +177,19 @@ public sealed record OidcProvider(
                 "CodeRedemptionClientId needs a provider with TokenRetention."
             );
         }
-        if (Profile != OidcProviderProfile.Apple)
+        if (Profile == OidcProviderProfile.Microsoft)
         {
             throw new ArgumentException(
-                Profile == OidcProviderProfile.Google
-                    ? "CodeRedemptionClientId is not supported for Google providers yet."
-                    : "CodeRedemptionClientId is not supported for Microsoft providers."
+                "CodeRedemptionClientId is not supported for Microsoft providers."
+            );
+        }
+        if (
+            Profile == OidcProviderProfile.Google
+            && !string.Equals(clientId, ClientId, StringComparison.Ordinal)
+        )
+        {
+            throw new ArgumentException(
+                "CodeRedemptionClientId of a Google provider must equal its ClientId, the web client id."
             );
         }
     }

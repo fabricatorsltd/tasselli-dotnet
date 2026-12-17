@@ -8,9 +8,9 @@ using Tasselli.Authentication.OpenIdConnect;
 
 namespace Tasselli.Integrations.Tests;
 
-// RFC 0009 native code redemption (Apple): the pinned token request, the
-// validation of the returned ID token, each outcome and its counter, and that
-// a redemption never changes the result of the login.
+// RFC 0009 native code redemption (Apple and Google): the pinned token
+// request, the validation of the returned ID token, each outcome and its
+// counter, and that a redemption never changes the result of the login.
 [Collection("provider-token-capture")]
 public sealed class ProviderTokenNativeTests
 {
@@ -43,7 +43,7 @@ public sealed class ProviderTokenNativeTests
         Assert.Equal("external-subject", tokens.Account.Subject);
         Assert.Equal(1, metrics.Count("native-code", "delivered"));
         Assert.Equal(1, metrics.Total());
-        SeenRequest seen = Assert.Single(rig.Apple.Seen);
+        SeenRequest seen = Assert.Single(rig.Endpoint.Seen);
         Assert.Equal(HttpMethod.Post, seen.Method);
         Assert.Equal(
             "https://appleid.apple.com/auth/token",
@@ -131,7 +131,7 @@ public sealed class ProviderTokenNativeTests
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Single(rig.F.Reauthentication.Verifications);
-        Assert.Empty(rig.Apple.Seen);
+        Assert.Empty(rig.Endpoint.Seen);
         Assert.Empty(sink.Received);
         Assert.Equal(0, metrics.Total());
     }
@@ -148,7 +148,7 @@ public sealed class ProviderTokenNativeTests
         );
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        Assert.Empty(rig.Apple.Seen);
+        Assert.Empty(rig.Endpoint.Seen);
         Assert.Empty(sink.Received);
         Assert.Equal(0, metrics.Total());
     }
@@ -165,7 +165,7 @@ public sealed class ProviderTokenNativeTests
         using HttpResponseMessage response = await rig.ExchangeAsync(code);
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        Assert.Empty(rig.Apple.Seen);
+        Assert.Empty(rig.Endpoint.Seen);
         Assert.Empty(sink.Received);
         Assert.Equal(1, metrics.Count("native-code", "invalid"));
     }
@@ -182,7 +182,7 @@ public sealed class ProviderTokenNativeTests
         );
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        Assert.Empty(rig.Apple.Seen);
+        Assert.Empty(rig.Endpoint.Seen);
         Assert.Equal(1, metrics.Count("native-code", "invalid"));
     }
 
@@ -200,7 +200,7 @@ public sealed class ProviderTokenNativeTests
         using HttpResponseMessage response = await rig.ExchangeAsync();
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        Assert.Empty(rig.Apple.Seen);
+        Assert.Empty(rig.Endpoint.Seen);
         Assert.Empty(sink.Received);
         Assert.Equal(0, metrics.Total());
         Assert.Empty(rig.Secrets.Calls);
@@ -217,7 +217,7 @@ public sealed class ProviderTokenNativeTests
         using HttpResponseMessage response = await rig.ExchangeAsync();
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        Assert.Empty(rig.Apple.Seen);
+        Assert.Empty(rig.Endpoint.Seen);
         Assert.Empty(sink.Received);
         Assert.Equal(0, metrics.Total());
     }
@@ -235,7 +235,7 @@ public sealed class ProviderTokenNativeTests
         using HttpResponseMessage response = await rig.ExchangeAsync();
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        Assert.Empty(rig.Apple.Seen);
+        Assert.Empty(rig.Endpoint.Seen);
         Assert.Empty(sink.Received);
         Assert.Equal(1, metrics.Count("native-code", "audience-missing"));
         Assert.Equal(1, metrics.Total());
@@ -248,7 +248,7 @@ public sealed class ProviderTokenNativeTests
         var sink = new RecordingTokenSink();
         await using Rig rig = await Rig.StartAsync(sink);
         OidcNativeChallenge challenge = await rig.F.BeginNativeAsync();
-        rig.Apple.Answer = _ =>
+        rig.Endpoint.Answer = _ =>
             RevocationProvider.Json(
                 HttpStatusCode.OK,
                 rig.F.RedeemedResponse(challenge)
@@ -345,7 +345,7 @@ public sealed class ProviderTokenNativeTests
         using var metrics = new CaptureMetrics();
         var sink = new RecordingTokenSink();
         await using Rig rig = await Rig.StartAsync(sink);
-        rig.Apple.Answer = _ =>
+        rig.Endpoint.Answer = _ =>
             RevocationProvider.Json(
                 HttpStatusCode.BadRequest,
                 "{\"error\":\"invalid_grant\",\"error_description\":\""
@@ -370,7 +370,7 @@ public sealed class ProviderTokenNativeTests
         using var metrics = new CaptureMetrics();
         var sink = new RecordingTokenSink();
         await using Rig rig = await Rig.StartAsync(sink);
-        rig.Apple.Answer = _ =>
+        rig.Endpoint.Answer = _ =>
             RevocationProvider.Json((HttpStatusCode)status, "");
 
         using HttpResponseMessage response = await rig.ExchangeAsync();
@@ -386,7 +386,7 @@ public sealed class ProviderTokenNativeTests
         using var metrics = new CaptureMetrics();
         var sink = new RecordingTokenSink();
         await using Rig rig = await Rig.StartAsync(sink);
-        rig.Apple.Failure = new HttpRequestException("socket detail");
+        rig.Endpoint.Failure = new HttpRequestException("socket detail");
 
         using HttpResponseMessage response = await rig.ExchangeAsync();
 
@@ -401,7 +401,7 @@ public sealed class ProviderTokenNativeTests
         using var metrics = new CaptureMetrics();
         var sink = new RecordingTokenSink();
         await using Rig rig = await Rig.StartAsync(sink);
-        rig.Apple.Answer = _ =>
+        rig.Endpoint.Answer = _ =>
             RevocationProvider.Json(HttpStatusCode.OK, "<html>no</html>");
 
         using HttpResponseMessage response = await rig.ExchangeAsync();
@@ -417,7 +417,7 @@ public sealed class ProviderTokenNativeTests
         var sink = new RecordingTokenSink();
         await using Rig rig = await Rig.StartAsync(sink);
         rig.F.Clock.CompressRedemptionBudget = true;
-        rig.Apple.Wait = true;
+        rig.Endpoint.Wait = true;
 
         using HttpResponseMessage response = await rig.ExchangeAsync();
 
@@ -435,8 +435,8 @@ public sealed class ProviderTokenNativeTests
         var sink = new RecordingTokenSink();
         await using Rig rig = await Rig.StartAsync(sink);
         using var abort = new CancellationTokenSource();
-        rig.Apple.Wait = true;
-        rig.Apple.OnWait = abort.Cancel;
+        rig.Endpoint.Wait = true;
+        rig.Endpoint.OnWait = abort.Cancel;
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             rig.ExchangeAsync(cancellationToken: abort.Token)
@@ -461,7 +461,7 @@ public sealed class ProviderTokenNativeTests
         using HttpResponseMessage response = await rig.ExchangeAsync();
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        Assert.Empty(rig.Apple.Seen);
+        Assert.Empty(rig.Endpoint.Seen);
         Assert.Empty(sink.Received);
         Assert.Equal(1, metrics.Count("native-code", "secret-unavailable"));
         Assert.Single(rig.F.Completion.Logins);
@@ -495,7 +495,7 @@ public sealed class ProviderTokenNativeTests
         using HttpResponseMessage response = await rig.ExchangeAsync();
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.Empty(rig.Apple.Seen);
+        Assert.Empty(rig.Endpoint.Seen);
         Assert.Empty(sink.Received);
     }
 
@@ -510,10 +510,257 @@ public sealed class ProviderTokenNativeTests
         Assert.DoesNotContain(Code, exchange.ToString());
     }
 
+    [Fact]
+    public async Task AGoogleCodeIsRedeemedWithTheWebClientAndItsSecretWithoutARedirectUri()
+    {
+        using var metrics = new CaptureMetrics();
+        var sink = new RecordingTokenSink();
+        await using Rig rig = await Rig.StartAsync(
+            sink,
+            profile: OidcProviderProfile.Google
+        );
+
+        using HttpResponseMessage response = await rig.ExchangeAsync();
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        ProviderTokens tokens = Assert.Single(sink.Received);
+        Assert.Equal(Refresh, tokens.RefreshToken);
+        Assert.Null(tokens.AccessToken);
+        Assert.Equal("test-client", tokens.OAuthClientId);
+        Assert.Equal(ProviderTokenOrigin.NativeCode, tokens.Origin);
+        Assert.Equal("external-subject", tokens.Account.Subject);
+        Assert.Equal(1, metrics.Count("native-code", "delivered"));
+        Assert.Equal(1, metrics.Total());
+        SeenRequest seen = Assert.Single(rig.Endpoint.Seen);
+        Assert.Equal(HttpMethod.Post, seen.Method);
+        Assert.Equal(
+            "https://oauth2.googleapis.com/token",
+            seen.Uri.AbsoluteUri
+        );
+        Assert.Equal("application/x-www-form-urlencoded", seen.ContentType);
+        Assert.Equal(
+            new Dictionary<string, string>
+            {
+                ["grant_type"] = "authorization_code",
+                ["code"] = Code,
+                ["client_id"] = "test-client",
+                ["client_secret"] = "web-secret",
+            },
+            seen.Form
+        );
+        Assert.Equal(["provider:test-provider"], rig.Secrets.Calls);
+        rig.AssertNothingLeaked();
+    }
+
+    [Fact]
+    public async Task AGoogleReturningUserWithoutARefreshTokenIsNoTokenWithNoSinkCall()
+    {
+        using var metrics = new CaptureMetrics();
+        var sink = new RecordingTokenSink();
+        await using Rig rig = await Rig.StartAsync(
+            sink,
+            profile: OidcProviderProfile.Google
+        );
+
+        using HttpResponseMessage response = await rig.ExchangeAsync(
+            failure: "returning-user"
+        );
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Single(rig.F.Completion.Logins);
+        Assert.Empty(sink.Received);
+        Assert.Equal(1, metrics.Count("native-code", "no-token"));
+        Assert.Equal(1, metrics.Total());
+    }
+
+    [Fact]
+    public async Task GoogleApiAccessDeliversTheAccessTokenAndItsScopes()
+    {
+        var sink = new RecordingTokenSink();
+        await using Rig rig = await Rig.StartAsync(
+            sink,
+            retention: ProviderTokenRetention.ApiAccess,
+            profile: OidcProviderProfile.Google
+        );
+
+        using HttpResponseMessage response = await rig.ExchangeAsync();
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        ProviderTokens tokens = Assert.Single(sink.Received);
+        Assert.Equal(Refresh, tokens.RefreshToken);
+        Assert.Equal(Access, tokens.AccessToken);
+        Assert.Equal(
+            "openid https://www.googleapis.com/auth/userinfo.email",
+            string.Join(' ', tokens.Scopes)
+        );
+    }
+
+    [Theory]
+    [InlineData("with-nonce")]
+    [InlineData("bare-issuer")]
+    public async Task AGoogleIdTokenWithTheExpectedNonceOrTheBareIssuerIsDelivered(
+        string variant
+    )
+    {
+        using var metrics = new CaptureMetrics();
+        var sink = new RecordingTokenSink();
+        await using Rig rig = await Rig.StartAsync(
+            sink,
+            profile: OidcProviderProfile.Google
+        );
+        if (variant == "bare-issuer")
+        {
+            // Google signs with either spelling; both compare canonical.
+            rig.F.NativeIssuer = "https://accounts.google.com";
+        }
+
+        using HttpResponseMessage response = await rig.ExchangeAsync(
+            failure: variant
+        );
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Single(sink.Received);
+        Assert.Equal(1, metrics.Count("native-code", "delivered"));
+    }
+
+    [Theory]
+    [InlineData("nonce")]
+    [InlineData("azp")]
+    [InlineData("audience")]
+    [InlineData("signature")]
+    [InlineData("expired")]
+    [InlineData("other-issuer")]
+    public async Task AGoogleIdTokenThatDoesNotValidateIsInvalidAndKeepsTheLogin(
+        string failure
+    )
+    {
+        using var metrics = new CaptureMetrics();
+        var sink = new RecordingTokenSink();
+        await using Rig rig = await Rig.StartAsync(
+            sink,
+            profile: OidcProviderProfile.Google
+        );
+
+        using HttpResponseMessage response = await rig.ExchangeAsync(
+            failure: failure
+        );
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Single(rig.F.Completion.Logins);
+        Assert.Empty(sink.Received);
+        Assert.Equal(1, metrics.Count("native-code", "invalid"));
+        Assert.Empty(rig.Signals.Signals);
+        rig.AssertNothingLeaked();
+    }
+
+    [Theory]
+    [InlineData("other-subject")]
+    [InlineData("google-issuer")]
+    public async Task AGoogleCodeOfAnotherSubjectOrIssuerIsDroppedCountedAndSignalledHigh(
+        string failure
+    )
+    {
+        using var metrics = new CaptureMetrics();
+        var sink = new RecordingTokenSink();
+        await using Rig rig = await Rig.StartAsync(
+            sink,
+            profile: OidcProviderProfile.Google
+        );
+
+        using HttpResponseMessage response = await rig.ExchangeAsync(
+            failure: failure
+        );
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Single(rig.F.Completion.Logins);
+        Assert.Empty(sink.Received);
+        Assert.Equal(1, metrics.Count("native-code", "mismatch"));
+        SecuritySignal signal = Assert.Single(rig.Signals.Signals);
+        Assert.Equal("tasselli.provider-token.subject-mismatch", signal.Rule);
+        Assert.Equal(SecuritySeverity.High, signal.Severity);
+        Assert.Equal("provider=test-provider", signal.Detail);
+        rig.AssertNothingLeaked("someone-else");
+    }
+
+    [Theory]
+    [InlineData(400, "invalid_grant")]
+    [InlineData(401, "unauthorized_client")]
+    [InlineData(401, "invalid_client")]
+    public async Task AGoogleRefusalIsRejectedAndKeepsTheLogin(
+        int status,
+        string error
+    )
+    {
+        using var metrics = new CaptureMetrics();
+        var sink = new RecordingTokenSink();
+        await using Rig rig = await Rig.StartAsync(
+            sink,
+            profile: OidcProviderProfile.Google
+        );
+        rig.Endpoint.Answer = _ =>
+            RevocationProvider.Json(
+                (HttpStatusCode)status,
+                "{\"error\":\""
+                    + error
+                    + "\",\"error_description\":\"Bad Request\"}"
+            );
+
+        using HttpResponseMessage response = await rig.ExchangeAsync();
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Single(rig.F.Completion.Logins);
+        Assert.Empty(sink.Received);
+        Assert.Equal(1, metrics.Count("native-code", "rejected"));
+        rig.AssertNothingLeaked(error);
+    }
+
+    [Fact]
+    public async Task TheGoogleBudgetExpiringIsUnavailableAndTheLoginSucceeds()
+    {
+        using var metrics = new CaptureMetrics();
+        var sink = new RecordingTokenSink();
+        await using Rig rig = await Rig.StartAsync(
+            sink,
+            profile: OidcProviderProfile.Google
+        );
+        rig.F.Clock.CompressRedemptionBudget = true;
+        rig.Endpoint.Wait = true;
+
+        using HttpResponseMessage response = await rig.ExchangeAsync();
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Single(rig.F.Completion.Logins);
+        Assert.Empty(sink.Received);
+        Assert.Equal(1, metrics.Count("native-code", "unavailable"));
+        Assert.Equal(1, metrics.Total());
+    }
+
+    [Fact]
+    public async Task ARequestAbortedDuringAGoogleRedemptionPropagatesAndCountsNothing()
+    {
+        using var metrics = new CaptureMetrics();
+        var sink = new RecordingTokenSink();
+        await using Rig rig = await Rig.StartAsync(
+            sink,
+            profile: OidcProviderProfile.Google
+        );
+        using var abort = new CancellationTokenSource();
+        rig.Endpoint.Wait = true;
+        rig.Endpoint.OnWait = abort.Cancel;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            rig.ExchangeAsync(cancellationToken: abort.Token)
+        );
+
+        await rig.Exchanged.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Empty(sink.Received);
+        Assert.Equal(0, metrics.Total());
+    }
+
     private sealed class Rig : IAsyncDisposable
     {
         public OidcFixture F { get; }
-        public AppleHandler Apple { get; }
+        public TokenEndpoint Endpoint { get; }
         public CountingClientSecretSource Secrets { get; }
         public RecordingSignalWriter Signals { get; }
 
@@ -524,14 +771,14 @@ public sealed class ProviderTokenNativeTests
 
         private Rig(
             OidcFixture f,
-            AppleHandler apple,
+            TokenEndpoint endpoint,
             CountingClientSecretSource secrets,
             RecordingSignalWriter signals,
             TaskCompletionSource exchanged
         )
         {
             F = f;
-            Apple = apple;
+            Endpoint = endpoint;
             Secrets = secrets;
             Signals = signals;
             Exchanged = exchanged;
@@ -542,21 +789,28 @@ public sealed class ProviderTokenNativeTests
             ProviderTokenRetention retention =
                 ProviderTokenRetention.Revocation,
             bool redeem = true,
-            string redemptionClientId = "native-client",
+            string? redemptionClientId = null,
             bool reauthentication = false,
-            CountingClientSecretSource? secrets = null
+            CountingClientSecretSource? secrets = null,
+            OidcProviderProfile profile = OidcProviderProfile.Apple
         )
         {
-            var apple = new AppleHandler();
+            bool google = profile == OidcProviderProfile.Google;
+            var endpoint = new TokenEndpoint();
             var signals = new RecordingSignalWriter();
             var exchanged = new TaskCompletionSource(
                 TaskCreationOptions.RunContinuationsAsynchronously
             );
-            secrets ??= new PerClientSecretSource();
+            // Google redeems with the web client id and its existing secret;
+            // the native sign-in token's aud is that web client id and its
+            // azp the platform client (ios-presenter).
+            secrets ??= google
+                ? new CountingClientSecretSource()
+                : new PerClientSecretSource();
             OidcFixture f = await OidcFixture.StartAsync(
-                OidcProviderProfile.Apple,
+                profile,
                 reauthentication: reauthentication,
-                nonceMode: OidcNonceMode.Sha256Hex,
+                nonceMode: google ? OidcNonceMode.Raw : OidcNonceMode.Sha256Hex,
                 provider: provider =>
                     provider with
                     {
@@ -565,8 +819,21 @@ public sealed class ProviderTokenNativeTests
                         [
                             provider.NativeClients[0] with
                             {
+                                ValidAudiences = google
+                                    ? [provider.ClientId]
+                                    : provider.NativeClients[0].ValidAudiences,
+                                ValidAuthorizedParties = google
+                                    ? ["ios-presenter"]
+                                    : provider
+                                        .NativeClients[0]
+                                        .ValidAuthorizedParties,
                                 CodeRedemptionClientId = redeem
                                     ? redemptionClientId
+                                        ?? (
+                                            google
+                                                ? provider.ClientId
+                                                : "native-client"
+                                        )
                                     : null,
                             },
                             provider.NativeClients[1],
@@ -581,7 +848,7 @@ public sealed class ProviderTokenNativeTests
                     services.AddSingleton<IOidcClientSecretSource>(secrets);
                     services.AddSingleton<ISecuritySignalWriter>(signals);
                     services.AddSingleton(_ => new FixedRevocationTransport(_ =>
-                        apple
+                        endpoint
                     ));
                 },
                 map: (_, app) =>
@@ -602,12 +869,21 @@ public sealed class ProviderTokenNativeTests
                         }
                     )
             );
-            var rig = new Rig(f, apple, secrets, signals, exchanged);
-            apple.Challenge = () => rig._challenge!;
-            apple.Default = challenge =>
+            if (google)
+            {
+                f.NativeAudience = f.Provider.ClientId;
+            }
+            var rig = new Rig(f, endpoint, secrets, signals, exchanged);
+            endpoint.Challenge = () => rig._challenge!;
+            endpoint.Default = challenge =>
                 RevocationProvider.Json(
                     HttpStatusCode.OK,
-                    f.RedeemedResponse(challenge, rig._failure)
+                    f.RedeemedResponse(
+                        challenge,
+                        rig._failure,
+                        f.Provider.NativeClients[0].CodeRedemptionClientId
+                            ?? "native-client"
+                    )
                 );
             return rig;
         }
@@ -640,6 +916,8 @@ public sealed class ProviderTokenNativeTests
                         Access,
                         ClientSecret,
                         "native-client",
+                        "web-secret",
+                        F.Provider.ClientId,
                     }.Concat(extra)
                 )
                 {
@@ -655,10 +933,10 @@ public sealed class ProviderTokenNativeTests
         public ValueTask DisposeAsync() => F.DisposeAsync();
     }
 
-    // Apple's token endpoint of the recorded vectors, under the policy
-    // handler: it records the request and answers from the fixture's
-    // challenge, so the ID token repeats the nonce of the request.
-    private sealed class AppleHandler : HttpMessageHandler
+    // Apple's or Google's token endpoint of the recorded vectors, under the
+    // policy handler: it records the request and answers from the fixture's
+    // challenge, so an Apple ID token repeats the nonce of the request.
+    private sealed class TokenEndpoint : HttpMessageHandler
     {
         private readonly System.Collections.Concurrent.ConcurrentQueue<SeenRequest> _seen =
             new();

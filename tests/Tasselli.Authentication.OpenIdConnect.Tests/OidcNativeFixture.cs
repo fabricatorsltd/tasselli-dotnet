@@ -17,6 +17,12 @@ internal sealed partial class OidcFixture
     public string NativeBinding { get; set; } = new('b', 43);
     public bool NativeKeyRotated { get; set; }
 
+    /// <summary>The aud of the next native tokens instead of the client's, such as Google's web client id.</summary>
+    public string? NativeAudience { get; set; }
+
+    /// <summary>The iss of the next native tokens instead of TokenIssuer, signed with the same key.</summary>
+    public string? NativeIssuer { get; set; }
+
     public async Task<OidcNativeChallenge> BeginNativeAsync()
     {
         using HttpResponseMessage result = await Browser.PostAsJsonAsync(
@@ -55,7 +61,9 @@ internal sealed partial class OidcFixture
     /// <summary>
     /// The token endpoint answer of a redeemed code: what Apple recorded on
     /// 2026-12-17 (access_token, token_type, expires_in, refresh_token,
-    /// id_token), with the ID token of the same person as NativeToken.
+    /// id_token), with the ID token of the same person as NativeToken. A
+    /// Google provider answers as Google recorded the same day for iOS and
+    /// Android: scope as well, and no refresh_token for a returning user.
     /// </summary>
     public string RedeemedResponse(
         OidcNativeChallenge challenge,
@@ -70,6 +78,15 @@ internal sealed partial class OidcFixture
             ["expires_in"] = 3600,
             ["refresh_token"] = "apple-refresh-token-canary",
         };
+        if (Provider.Profile == OidcProviderProfile.Google)
+        {
+            response["scope"] =
+                "openid https://www.googleapis.com/auth/userinfo.email";
+        }
+        if (failure == "returning-user")
+        {
+            response.Remove("refresh_token");
+        }
         if (failure != "no-id-token")
         {
             response["id_token"] = RedeemedToken(challenge, failure, clientId);
@@ -100,6 +117,16 @@ internal sealed partial class OidcFixture
             ["email"] = "owner@example.test",
             ["email_verified"] = "true",
         };
+        if (Provider.Profile == OidcProviderProfile.Google)
+        {
+            // A native code's ID token: aud = azp = the web client id, and
+            // no nonce unless a test puts one back.
+            claims["azp"] = clientId;
+            if (failure is not ("nonce" or "with-nonce"))
+            {
+                claims.Remove("nonce");
+            }
+        }
         if (failure == "missing-nonce")
         {
             claims.Remove("nonce");
@@ -116,10 +143,13 @@ internal sealed partial class OidcFixture
         }
         var descriptor = new SecurityTokenDescriptor
         {
-            Issuer =
-                failure == "other-issuer"
-                    ? "https://attacker.example.test"
-                    : TokenIssuer,
+            Issuer = failure switch
+            {
+                "other-issuer" => "https://attacker.example.test",
+                "google-issuer" => "https://accounts.google.com",
+                "bare-issuer" => "accounts.google.com",
+                _ => TokenIssuer,
+            },
             Audience = failure == "audience" ? "attacker-client" : clientId,
             Claims = claims,
             IssuedAt = now,
@@ -200,7 +230,7 @@ internal sealed partial class OidcFixture
             Issuer =
                 failure == "issuer"
                     ? "https://attacker.example.test"
-                    : TokenIssuer,
+                    : NativeIssuer ?? TokenIssuer,
             Claims = claims,
             IssuedAt = failure == "future-iat" ? now.AddMinutes(2) : now,
             NotBefore =
@@ -229,6 +259,7 @@ internal sealed partial class OidcFixture
                 :
                 [
                     failure == "audience" ? "attacker-client"
+                    : NativeAudience is { } configured ? configured
                     : NativeClient == "other-mobile" ? "other-client"
                     : "native-client",
                 ]

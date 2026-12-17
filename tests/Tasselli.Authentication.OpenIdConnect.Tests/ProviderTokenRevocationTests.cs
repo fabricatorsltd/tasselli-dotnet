@@ -593,6 +593,49 @@ public sealed class ProviderTokenRevocationTests
         Assert.Equal(["client:apple:bundle.id"], secrets.Calls);
     }
 
+    // A Google native code is redeemed with the web client id, so its stored
+    // client id is the provider's ClientId and it revokes as a web token.
+    [Fact]
+    public async Task AGoogleNativeCodesWebClientIdRevokesWithTheTokenAlone()
+    {
+        var secrets = new ThrowingClientSecretSource();
+        using var rig = Rig.Create(
+            [
+                Provider(OidcProviderProfile.Google, "google") with
+                {
+                    TokenRetention = ProviderTokenRetention.Revocation,
+                    NativeClients =
+                    [
+                        new("android", [ClientId])
+                        {
+                            ValidAuthorizedParties = ["android.client"],
+                            CodeRedemptionClientId = ClientId,
+                        },
+                    ],
+                },
+            ],
+            secrets
+        );
+        rig.Provider.Answer = _ =>
+            RevocationProvider.Json(HttpStatusCode.OK, "{\n}");
+
+        ProviderTokenRevocationResult result = await rig.RevokeAsync(
+            Request("google", client: ClientId)
+        );
+
+        Assert.Equal(ProviderTokenRevocationOutcome.Revoked, result.Outcome);
+        SeenRequest seen = Assert.Single(rig.Provider.Seen);
+        Assert.Equal(
+            "https://oauth2.googleapis.com/revoke",
+            seen.Uri.AbsoluteUri
+        );
+        Assert.Equal(
+            new Dictionary<string, string> { ["token"] = Token },
+            seen.Form
+        );
+        Assert.Equal(0, secrets.Calls);
+    }
+
     [Fact]
     public async Task TheExistingMemberServesTheProvidersClientAndTheNewOneAnyOther()
     {
