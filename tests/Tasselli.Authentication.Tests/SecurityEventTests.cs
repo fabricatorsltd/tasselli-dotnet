@@ -404,6 +404,7 @@ public sealed class SecurityEventTests
                 "Kind",
                 "Method",
                 "OccurredAt",
+                "ProviderId",
                 "RecoveryReplacement",
                 "Subject",
             ],

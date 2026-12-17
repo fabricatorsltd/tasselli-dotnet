@@ -127,6 +127,9 @@ public sealed record SecurityEvent(
 
     /// <summary>Since 0.29.0, factor events: the change was made by a Recovery-assurance actor under a Recovery requirement, from MfaPolicy.AllowRecoveryFactorReplacement or a host authority that answers Recovery.</summary>
     public bool RecoveryReplacement { get; init; }
+
+    /// <summary>Since 0.36.0, LoginProviderUnlinked: the id of the provider the subject unlinked, as the link store keys it. Lets a product that keeps its own provider tokens revoke from an observer.</summary>
+    public string? ProviderId { get; init; }
 }
 
 /// <summary>

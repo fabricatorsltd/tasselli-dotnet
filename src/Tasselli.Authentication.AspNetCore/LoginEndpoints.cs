@@ -204,6 +204,7 @@ public static partial class IdentityEndpoints
                                 ActorKey = AuthenticationRules.SubjectKey(
                                     subject
                                 ),
+                                ProviderId = providerId,
                             },
                             http.RequestAborted
                         );

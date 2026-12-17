@@ -129,6 +129,7 @@ public sealed partial class SessionHttpTests
         SecurityEvent unlinked = Assert.Single(sink.Events);
         Assert.Equal(SecurityEventKind.LoginProviderUnlinked, unlinked.Kind);
         Assert.Equal(host.State.Base.Subject, unlinked.Subject);
+        Assert.Equal("corp", unlinked.ProviderId);
         Assert.False(linkedAtEvent);
     }
 

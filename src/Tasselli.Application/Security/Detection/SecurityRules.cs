@@ -158,6 +158,10 @@ public static class SecurityRules
     public const string ProviderTokenSubjectMismatch =
         "tasselli.provider-token.subject-mismatch";
 
+    /// <summary>Since 0.36.0: the provider grant store deleted a grant it did not revoke (Unsupported, unreadable in an erasure, unlink attempts exhausted, or DeleteUnrevokedOnErasure), or the pruner found a row it cannot read. Medium.</summary>
+    public const string ProviderTokenAbandoned =
+        "tasselli.provider-token.abandoned";
+
     /// <summary>True for [a-z0-9]+(\.[a-z0-9-]+)+ of at most 64 characters.</summary>
     public static bool IsValid(string rule)
     {
