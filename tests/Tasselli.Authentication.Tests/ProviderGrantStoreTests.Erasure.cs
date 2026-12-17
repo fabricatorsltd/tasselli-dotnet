@@ -493,7 +493,9 @@ public sealed partial class ProviderGrantStoreTests
     private static async Task<int> RowsOfAsync(ErasureHarness e)
     {
         await using ErasureContext context = e.F.CreateDbContext();
-        return context.Set<ProviderGrantRecord>().Count();
+        return context
+            .Set<ProviderGrantRecord>()
+            .Count(row => row.State != GrantHarness.KeyRow);
     }
 
     // A product participant that records that it ran.

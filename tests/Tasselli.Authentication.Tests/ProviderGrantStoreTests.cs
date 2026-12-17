@@ -259,6 +259,89 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Equal(1, (await h.CodesAsync())["Stored"]);
     }
 
+    [Fact]
+    public async Task TheAccountHashIsKeyedAndTheSameOnEveryNode()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        // A second node reads the same key and finds the same row.
+        await h.Node()
+            .AcceptAsync(h.Tokens(refresh: "again", bound: h.Subject), default);
+
+        ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
+        Assert.Equal(1, await h.KeyRowsAsync());
+        byte[] key = await h.HashKeyAsync();
+        Assert.Equal(32, key.Length);
+        Assert.Equal(
+            GrantHarness.AccountHash(key, "apple", "apple-subject-1"),
+            row.AccountHash
+        );
+        // Not the unkeyed digest anyone could compute from a public id.
+        Assert.NotEqual(
+            AuthenticationRules.Hash(
+                "apple\0" + GrantHarness.Issuer + "\0apple-subject-1"
+            ),
+            row.AccountHash
+        );
+        Assert.DoesNotContain(
+            "apple-subject-1",
+            row.AccountHash,
+            StringComparison.Ordinal
+        );
+
+        // Another database has another key: the same account hashes apart.
+        await using GrantHarness other = await GrantHarness.CreateAsync(false);
+        await other.Store.AcceptAsync(
+            other.Tokens(bound: other.Subject),
+            default
+        );
+        byte[] otherKey = await other.HashKeyAsync();
+        Assert.NotEqual(key, otherKey);
+        string otherHash = Assert.Single(await other.RowsAsync()).AccountHash;
+        Assert.NotEqual(row.AccountHash, otherHash);
+        Assert.Equal(
+            GrantHarness.AccountHash(otherKey, "apple", "apple-subject-1"),
+            otherHash
+        );
+    }
+
+    [Fact]
+    public async Task AnAccountHashKeyThatCannotBeReadIsNeverReplaced()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        h.Protector.Broken = true;
+        EfProviderGrantStore<GrantContext> node = h.Node();
+
+        // A node that cannot read the key writes nothing under a new one.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            node.AcceptAsync(h.Tokens(client: App, bound: h.Subject), default)
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            node.BindAsync(h.Account(), h.Subject, default)
+        );
+        Assert.Equal(1, await h.KeyRowsAsync());
+        Assert.Single(await h.RowsAsync());
+
+        // Its pruner keeps every row as unreadable.
+        await node.QueueRevocationAsync(h.Subject, null, default);
+        Assert.Equal(
+            1,
+            await node.PassAsync(h.Revocation, 100, CancellationToken.None)
+        );
+        Assert.Empty(h.Revocation.Requests);
+        Assert.Single(await h.RowsAsync());
+
+        // With the key ring back, the same key serves again.
+        h.Protector.Broken = false;
+        await node.AcceptAsync(
+            h.Tokens(client: App, bound: h.Subject),
+            default
+        );
+        Assert.Equal(2, (await h.RowsAsync()).Count);
+        Assert.Equal(1, await h.KeyRowsAsync());
+    }
+
     private static async Task TwoClientsAsync(bool postgres)
     {
         await using GrantHarness h = await GrantHarness.CreateAsync(postgres);
@@ -320,15 +403,20 @@ public sealed partial class ProviderGrantStoreTests
             }
         }
         Assert.Equal(rows[0].AccountHash, rows[1].AccountHash);
-        // The scope is the authority, the fixed segments and the provider id.
+        // The scope is the authority, the fixed segments and the provider id;
+        // the account hash key has its own, wrapped once.
         Assert.All(h.Protector.Scopes, scope =>
-        {
-            Assert.Equal("cloud", scope.Authority);
-            Assert.Equal<string>(
-                ["tasselli", "provider-grant", "apple"],
-                scope.Purposes
-            );
-        });
+            Assert.Equal("cloud", scope.Authority)
+        );
+        Assert.Equal<string>(
+            [
+                "tasselli/provider-grant-key",
+                "tasselli/provider-grant/apple",
+                "tasselli/provider-grant/apple",
+            ],
+            h.Protector.Scopes.Select(scope => string.Join('/', scope.Purposes))
+                .Order(StringComparer.Ordinal)
+        );
         Assert.Equal(2, (await h.CodesAsync())["Stored"]);
         // Code-only, subject-keyed and chained like every audit row.
         foreach (AuthenticationAuditRecord audit in await h.GrantAuditsAsync())
@@ -506,9 +594,10 @@ public sealed partial class ProviderGrantStoreTests
             h.Tokens(subject: "claimed", bound: h.Other),
             default
         );
+        byte[] key = await h.HashKeyAsync();
         Assert.All(
             (await h.RowsAsync()).Where(row =>
-                row.AccountHash == AccountHash(h, "apple-subject-1")
+                row.AccountHash == AccountHash(key, "apple-subject-1")
             ),
             row => Assert.Null(row.SubjectKey)
         );
@@ -525,16 +614,16 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Equal(
             2,
             rows.Count(row =>
-                row.AccountHash == AccountHash(h, "apple-subject-1")
+                row.AccountHash == AccountHash(key, "apple-subject-1")
                 && row.SubjectKey == h.SubjectKey
             )
         );
         Assert.Contains(rows, row =>
-            row.AccountHash == AccountHash(h, "stranger")
+            row.AccountHash == AccountHash(key, "stranger")
             && row.SubjectKey is null
         );
         Assert.Contains(rows, row =>
-            row.AccountHash == AccountHash(h, "claimed")
+            row.AccountHash == AccountHash(key, "claimed")
             && row.SubjectKey == h.SubjectKey
         );
 
@@ -546,7 +635,7 @@ public sealed partial class ProviderGrantStoreTests
         await h.PassAsync();
         await h.Store.BindAsync(h.Account(subject: "late"), h.Subject, default);
         ProviderGrantRecord late = Assert.Single(await h.RowsAsync(), row =>
-            row.AccountHash == AccountHash(h, "late")
+            row.AccountHash == AccountHash(key, "late")
         );
         Assert.Equal(1, late.State);
         Assert.Null(late.SubjectKey);
@@ -571,6 +660,8 @@ public sealed partial class ProviderGrantStoreTests
         ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
         Assert.Equal(h.SubjectKey, row.SubjectKey);
         Assert.Equal(6, (await h.CodesAsync())["Stored"]);
+        // Both nodes made or read the one account hash key.
+        Assert.Equal(1, await h.KeyRowsAsync());
     }
 
     private static async Task HostReplaceAsync(bool postgres)
@@ -617,6 +708,9 @@ public sealed partial class ProviderGrantStoreTests
         );
     }
 
+    private static string AccountHash(byte[] key, string subject) =>
+        GrantHarness.AccountHash(key, "apple", subject);
+
     // Deletes the grant row a save is about to update, once armed: the pruner
     // or an erasure deleting it between a read and the save.
     private sealed class DeleteBeforeSave : SaveChangesInterceptor
@@ -658,9 +752,4 @@ public sealed partial class ProviderGrantStoreTests
     {
         public GrantContext CreateDbContext() => new(options);
     }
-
-    private static string AccountHash(GrantHarness h, string subject) =>
-        AuthenticationRules.Hash(
-            "apple\0" + GrantHarness.Issuer + "\0" + subject
-        );
 }

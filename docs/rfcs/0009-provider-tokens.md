@@ -1124,8 +1124,10 @@ body.
 Layer one stores nothing. The grant store adds one table, `provider_grants`,
 with an `IEntityTypeConfiguration` in the identity mapping, an optional
 schema, snake_case names and UTC ticks, and a unique index on authority,
-the account key hash (SHA-256 of the provider id, issuer and subject, so the
-index holds no provider subject in clear) and the OAuth client id, plus an
+the account key hash (HMAC-SHA256 of the provider id, issuer and subject
+under a random key of the authority, so the index holds no provider subject
+in clear and a reader of the database cannot recompute it from a public
+provider id, such as a GitHub numeric id) and the OAuth client id, plus an
 index on the bound subject key. The host generates its migration,
 as for every Tasselli table (`docs/engineering/persistence-rules.md`), and
 the store gets a row in that file's table with the providers it is tested
@@ -1339,6 +1341,18 @@ Implementation notes for phase two, where the code reads this document one way:
 - A null `AccessTokenExpiresAt` under `ApiAccess` is treated as a token that does not
   expire; the worst case is a dead token that later revokes as `AlreadyInvalid`.
 - Logs use direct `ILogger` calls, as the sibling Entity Framework stores do.
+- The account hash key is 32 random bytes made by the first node that writes, wrapped with
+  `ISecretProtector` under `(authority, ["tasselli", "provider-grant-key"])` and kept in a key
+  row of `provider_grants` itself (state 2, no subject, never due), so it needs no new host
+  registration, no new table and no new option, and every node reads the same key. No
+  existing Tasselli primitive gives a deterministic keyed hash from the secret protector,
+  whose output is randomized. Two nodes creating it at once meet on the unique index and read
+  the winner's. Data Protection key rotation keeps the key row readable, as it keeps the
+  payloads. A lost key ring loses the key with every payload: a node that cannot read the
+  key writes nothing (the sink, `BindAsync` and `ReplaceAsync` throw, and the capture counts
+  the sink's failure) and never makes a new key, which would orphan the existing rows; its
+  pruner keeps the rows as unreadable and an erasure deletes them as abandoned, as before.
+  Deleting the key row by hand has the same effect on the existing rows.
 
 ## Security considerations
 
@@ -1356,7 +1370,7 @@ Implementation notes for phase two, where the code reads this document one way:
 | Revoking a newer grant | Replacing a token revokes the old one and with it the new grant | The store never revokes a replaced token of the same client, and keeps one row per client, so a native login does not displace the web grant. |
 | Deleting a live grant's material | A client id mix-up makes a provider answer `invalid_grant` and the material is dropped | Only `invalid_token` counts as already invalid; `invalid_grant` is `Rejected` and keeps the row. |
 | Erasure stalls on a provider outage | A long outage keeps an erasure Incomplete | Default keeps the rows and reports `Partial` with `RerunAfter`, so no live grant is orphaned and other participants still run; `DeleteUnrevokedOnErasure` is the documented opt-out, audited and signalled. |
-| Stored tokens at rest | A database dump exposes refresh tokens | The grant store encrypts with `ISecretProtector` under a provider scope and keeps the account key hashed; host sinks are told to encrypt. |
+| Stored tokens at rest | A database dump exposes refresh tokens | The grant store encrypts with `ISecretProtector` under a provider scope and keeps the account key as a keyed hash; host sinks are told to encrypt. |
 | Unbound grants | A person starts a login and never finishes registration | Unbound Login rows are revoked and deleted after `UnboundLifetime`; Link tokens without a subject are never stored, so a link is never revoked for want of a binding. |
 | Denial of service through sinks | A slow sink or provider delays logins | Native redemption has a 10 second budget; revocation is off the login and unlink paths; sinks are the host's code, called once per login. |
 

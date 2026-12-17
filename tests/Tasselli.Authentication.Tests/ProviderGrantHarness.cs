@@ -188,6 +188,7 @@ internal sealed class GrantHarness : IAsyncDisposable
     public const string Issuer = "https://appleid.apple.com";
     public const string Web = "com.example.web";
     public const string App = "com.example.app";
+    public const int KeyRow = 2;
 
     public AccessChainFixture<GrantContext> F { get; }
 
@@ -290,16 +291,60 @@ internal sealed class GrantHarness : IAsyncDisposable
         string subject = "apple-subject-1"
     ) => new(provider, Issuer, subject);
 
+    // The grant rows, without the account hash key row.
     public async Task<List<ProviderGrantRecord>> RowsAsync()
     {
         await using GrantContext context = F.CreateDbContext();
         return await context
             .Set<ProviderGrantRecord>()
             .AsNoTracking()
+            .Where(row => row.State != KeyRow)
             .OrderBy(row => row.OAuthClientId)
             .ThenBy(row => row.ProviderId)
             .ToListAsync();
     }
+
+    public async Task<int> KeyRowsAsync()
+    {
+        await using GrantContext context = F.CreateDbContext();
+        return await context
+            .Set<ProviderGrantRecord>()
+            .CountAsync(row => row.State == KeyRow);
+    }
+
+    // The account hash key the store made, unwrapped as the store does.
+    public async Task<byte[]> HashKeyAsync()
+    {
+        await using GrantContext context = F.CreateDbContext();
+        string wrapped = await context
+            .Set<ProviderGrantRecord>()
+            .Where(row => row.State == KeyRow)
+            .Select(row => row.ProtectedPayload)
+            .SingleAsync();
+        return Convert.FromBase64String(
+            Protector.Unprotect(
+                new SecretProtectionScope(
+                    "cloud",
+                    ["tasselli", "provider-grant-key"]
+                ),
+                wrapped
+            )
+        );
+    }
+
+    public static string AccountHash(
+        byte[] key,
+        string provider,
+        string subject
+    ) =>
+        Convert.ToHexStringLower(
+            HMACSHA256.HashData(
+                key,
+                Encoding.UTF8.GetBytes(
+                    provider + "\0" + Issuer + "\0" + subject
+                )
+            )
+        );
 
     public async Task<List<AuthenticationAuditRecord>> GrantAuditsAsync()
     {

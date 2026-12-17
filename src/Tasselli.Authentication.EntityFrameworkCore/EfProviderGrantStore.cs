@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -57,7 +59,13 @@ internal static class ProviderGrantTelemetry
 //      affected the row, so the pruner and an erasure racing on one row
 //      audit it once.
 // No token, provider subject or client id reaches a log, a tag, a signal or an audit
-// row; the logs name the provider id and an outcome.
+// row; the logs name the provider id and an outcome. AccountHash is an
+// HMAC-SHA256 under a random key of the authority, kept wrapped with the
+// host's ISecretProtector in a key row of the table itself (State KeyRow), so
+// a reader of the database cannot map a row back to a public provider id.
+// The key row is never deleted and never replaced: Data Protection key
+// rotation keeps it readable, and a lost key ring loses it together with
+// every payload, which are then unreadable rows as before.
 internal sealed class EfProviderGrantStore<TContext>
     : IProviderGrantStore,
         IProviderTokenSink,
@@ -66,6 +74,10 @@ internal sealed class EfProviderGrantStore<TContext>
 {
     private const int Active = 0;
     private const int Pending = 1;
+    private const int KeyRow = 2;
+    private const string KeyHash = "account-hash-key";
+    private const string KeyClient = "tasselli";
+    private const int KeyBytes = 32;
     private const int MaximumText = 16_384;
     private const int PayloadVersion = 1;
 
@@ -94,6 +106,7 @@ internal sealed class EfProviderGrantStore<TContext>
     // the provider list.
     private readonly ConcurrentDictionary<string, DateTimeOffset> _logged =
         new();
+    private byte[]? _hashKey;
 
     internal EfProviderGrantStore(
         IDbContextFactory<TContext> factory,
@@ -167,7 +180,10 @@ internal sealed class EfProviderGrantStore<TContext>
         string? subjectKey = tokens.Subject is { } subject
             ? AuthenticationRules.SubjectKey(subject)
             : null;
-        string hash = AccountHash(account);
+        string hash = AccountHash(
+            await HashKeyAsync(cancellationToken),
+            account
+        );
         string client = tokens.OAuthClientId;
         string payload = Protect(account, token);
         long received = tokens.ReceivedAt.UtcTicks;
@@ -285,7 +301,10 @@ internal sealed class EfProviderGrantStore<TContext>
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(subject);
         string key = AuthenticationRules.SubjectKey(subject);
-        string hash = AccountHash(account);
+        string hash = AccountHash(
+            await HashKeyAsync(cancellationToken),
+            account
+        );
         await using TContext context = await _factory.CreateDbContextAsync(
             cancellationToken
         );
@@ -359,7 +378,10 @@ internal sealed class EfProviderGrantStore<TContext>
         {
             throw new ArgumentException("Invalid provider grant material.");
         }
-        string hash = AccountHash(account);
+        string hash = AccountHash(
+            await HashKeyAsync(cancellationToken),
+            account
+        );
         string payload = Protect(account, token);
         DateTimeOffset now = _time.GetUtcNow();
         try
@@ -412,6 +434,8 @@ internal sealed class EfProviderGrantStore<TContext>
         DateTimeOffset now = _time.GetUtcNow();
         long ticks = now.UtcTicks;
         long unbound = (now - _options.UnboundLifetime).UtcTicks;
+        // Null when the key cannot be read: every row is then unreadable.
+        byte[]? hashKey = await LoadHashKeyAsync(false, cancellationToken);
         List<(Guid Id, long Due)> due;
         await using (
             TContext context = await _factory.CreateDbContextAsync(
@@ -504,6 +528,7 @@ internal sealed class EfProviderGrantStore<TContext>
                 lease,
                 revocation,
                 claimedAt,
+                hashKey,
                 cancellationToken
             );
         }
@@ -523,6 +548,7 @@ internal sealed class EfProviderGrantStore<TContext>
         ArgumentNullException.ThrowIfNull(subject);
         ArgumentNullException.ThrowIfNull(revocation);
         string key = AuthenticationRules.SubjectKey(subject);
+        byte[]? hashKey = await LoadHashKeyAsync(false, cancellationToken);
         int deleted = 0;
         int kept = 0;
         TimeSpan? rerun = null;
@@ -557,7 +583,7 @@ internal sealed class EfProviderGrantStore<TContext>
             foreach (ProviderGrantRecord row in rows)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                Payload? payload = Read(row);
+                Payload? payload = Read(row, hashKey);
                 if (payload is null)
                 {
                     // Only an erasure deletes what it cannot read: the
@@ -686,10 +712,11 @@ internal sealed class EfProviderGrantStore<TContext>
         long lease,
         IProviderTokenRevocation revocation,
         DateTimeOffset now,
+        byte[]? hashKey,
         CancellationToken cancellationToken
     )
     {
-        Payload? payload = Read(row);
+        Payload? payload = Read(row, hashKey);
         if (payload is null)
         {
             // Never deleted here: another node with the key ring may read it.
@@ -1009,8 +1036,12 @@ internal sealed class EfProviderGrantStore<TContext>
     // Null for anything that cannot be read back as this row's own grant: a
     // lost or other key, a tampered payload, or a payload whose account is not
     // the one the row's hash and provider id name.
-    private Payload? Read(ProviderGrantRecord row)
+    private Payload? Read(ProviderGrantRecord row, byte[]? hashKey)
     {
+        if (hashKey is null)
+        {
+            return null;
+        }
         try
         {
             Payload? payload = JsonSerializer.Deserialize<Payload>(
@@ -1021,7 +1052,8 @@ internal sealed class EfProviderGrantStore<TContext>
                 || !ValidToken(payload.Token)
                 || string.IsNullOrEmpty(payload.Issuer)
                 || string.IsNullOrEmpty(payload.Subject)
-                || row.AccountHash != AccountHash(Account(row, payload))
+                || row.AccountHash
+                    != AccountHash(hashKey, Account(row, payload))
                 || payload.Namespace is { } space
                     && space.LinkProviderId != row.ProviderId
                 || row.TokenType
@@ -1055,10 +1087,117 @@ internal sealed class EfProviderGrantStore<TContext>
             ExternalAccount = payload.Namespace,
         };
 
-    private static string AccountHash(ProviderAccountKey account) =>
-        AuthenticationRules.Hash(
-            account.ProviderId + "\0" + account.Issuer + "\0" + account.Subject
+    // Lowercase hex HMAC-SHA256 of the provider id, issuer and subject.
+    private static string AccountHash(byte[] key, ProviderAccountKey account) =>
+        Convert.ToHexStringLower(
+            HMACSHA256.HashData(
+                key,
+                Encoding.UTF8.GetBytes(
+                    account.ProviderId
+                        + "\0"
+                        + account.Issuer
+                        + "\0"
+                        + account.Subject
+                )
+            )
         );
+
+    // The account hash key for a lookup: made by the first node that needs
+    // it. Throws when the stored key cannot be read, so nothing is written
+    // under a key that would orphan the existing rows.
+    private async Task<byte[]> HashKeyAsync(
+        CancellationToken cancellationToken
+    ) =>
+        await LoadHashKeyAsync(true, cancellationToken)
+        ?? throw new InvalidOperationException(
+            "The provider grant account hash key cannot be read; check the data protection key ring."
+        );
+
+    // The cached key, else the key row's, else (create) a new one. Two nodes
+    // that create at once meet on the unique index and read the winner's.
+    // Null when there is no key row and create is false, or when the key row
+    // cannot be unwrapped; a key that cannot be read is never replaced.
+    private async Task<byte[]?> LoadHashKeyAsync(
+        bool create,
+        CancellationToken cancellationToken
+    )
+    {
+        if (Volatile.Read(ref _hashKey) is { } cached)
+        {
+            return cached;
+        }
+        for (int attempt = 0; ; attempt++)
+        {
+            await using TContext context = await _factory.CreateDbContextAsync(
+                cancellationToken
+            );
+            string? wrapped = await context
+                .Set<ProviderGrantRecord>()
+                .AsNoTracking()
+                .Where(row =>
+                    row.Authority == _authority
+                    && row.AccountHash == KeyHash
+                    && row.OAuthClientId == KeyClient
+                )
+                .Select(row => row.ProtectedPayload)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (wrapped is null)
+            {
+                if (!create)
+                {
+                    return null;
+                }
+                byte[] fresh = RandomNumberGenerator.GetBytes(KeyBytes);
+                context.Add(
+                    new ProviderGrantRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        Authority = _authority,
+                        AccountHash = KeyHash,
+                        ProviderId = KeyClient,
+                        OAuthClientId = KeyClient,
+                        State = KeyRow,
+                        ProtectedPayload = _secrets.Protect(
+                            KeyScope(),
+                            Convert.ToBase64String(fresh)
+                        ),
+                    }
+                );
+                try
+                {
+                    await context.SaveChangesAsync(cancellationToken);
+                    Volatile.Write(ref _hashKey, fresh);
+                    return fresh;
+                }
+                catch (DbUpdateException) when (attempt < 4)
+                {
+                    continue;
+                }
+            }
+            byte[] key;
+            try
+            {
+                key = Convert.FromBase64String(
+                    _secrets.Unprotect(KeyScope(), wrapped)
+                );
+            }
+#pragma warning disable CA1031 // A key that cannot be read is no key; the caller decides.
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+                return null;
+            }
+            if (key.Length != KeyBytes)
+            {
+                return null;
+            }
+            Volatile.Write(ref _hashKey, key);
+            return key;
+        }
+    }
+
+    private SecretProtectionScope KeyScope() =>
+        new(_authority, ["tasselli", "provider-grant-key"]);
 
     private static bool ValidToken(string? token) =>
         !string.IsNullOrEmpty(token)
