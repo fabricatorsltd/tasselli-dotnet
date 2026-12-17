@@ -4,7 +4,6 @@
 persona: righe di identità, sessioni, limiti di tentativi, posta, notifiche,
 segnali di detection e sessioni token legacy, più i tuoi store che registri
 come partecipanti. È una chiamata di libreria: Tasselli non mappa alcuna route.
-Disponibile dalla **0.29.0**.
 
 Una cancellazione non è finita quando la chiamata ritorna. È finita quando
 un'esecuzione risponde `Completed`. Questa guida accompagna un host verso una
@@ -40,7 +39,7 @@ builder.Services.AddTasselliMailErasure<AppDbContext>();              // Tassell
 builder.Services.AddTasselliNotificationErasure();                    // Tasselli.Infrastructure, ogni database del router
 builder.Services.AddTasselliDetectionErasure<DetectionDbContext>();   // Tasselli.Detection.EntityFrameworkCore
 builder.Services.AddTasselliLegacySessionErasure<AppDbContext>();     // sessioni di refresh legacy
-builder.Services.AddTasselliProviderGrantStore<AppDbContext>();       // grant dei provider (0.36.0), vedi sotto
+builder.Services.AddTasselliProviderGrantStore<AppDbContext>();       // grant dei provider, vedi sotto
 builder.Services.AddTasselliSubjectErasureParticipant<OrderErasure>(); // i tuoi store, vedi l'ordine dei partecipanti
 builder.Services.AddTasselliSubjectErasureParticipant<UserErasure>();
 ```
@@ -52,12 +51,12 @@ ogni altro evento. L'avvio fallisce senza di esso, e fallisce quando uno dei
 tuoi partecipanti dichiara la fase riservata `Identity`.
 
 `AddTasselliDetectionErasure<TContext>` richiede `AddTasselliSecurityAlerts`
-registrato prima sullo stesso contesto. Dalla 0.33.0, altrimenti, lancia
+registrato prima sullo stesso contesto. Altrimenti lancia
 `InvalidOperationException` già alla registrazione: una fase di detection su
 un contesto che non contiene segnali riporterebbe `Done` mentre i segnali del
 soggetto restano.
 
-`AddTasselliProviderGrantStore<TContext>` (dalla 0.36.0, [lo store dei
+`AddTasselliProviderGrantStore<TContext>` ([lo store dei
 grant](doc:oidc-login#let-tasselli-keep-and-revoke-the-grants)) registra un proprio
 partecipante, `tasselli.provider-grants`, alla fase `Product` con lo store
 `provider_grants`, quindi non ne registri un altro. Revoca presso i provider i grant del
@@ -70,7 +69,7 @@ Una fase che non registri non viene eseguita né riportata. Registra una fase
 per ogni pacchetto Tasselli che conserva dati nel tuo host.
 
 Con un database per tenant, registra `AddTasselliTenantMailErasure()` al posto di
-`AddTasselliMailErasure<TContext>()` (dalla 0.35.0). Esegue i passi sulla posta su
+`AddTasselliMailErasure<TContext>()`. Esegue i passi sulla posta su
 ogni database del tuo `ITenantDatabaseRouter` e riporta una voce per indice di
 database, come `mail:3`, sotto il partecipante `tasselli.mail`, così il report ha la
 stessa forma per ogni soggetto. Un database che fallisce viene riportato `Failed`
@@ -103,8 +102,8 @@ Il tuo codice ha tre doveri che Tasselli non può verificare:
   utente del soggetto; qualsiasi altro valore viene rifiutato con
   `Erasure.InvalidRequest`.
 
-**La posta viene trovata prima con la chiave del soggetto.** Dalla 0.33.0
-l'outbox salva con ogni posta in coda la chiave di account di
+**La posta viene trovata prima con la chiave del soggetto.** L'outbox
+salva con ogni posta in coda la chiave di account di
 `MailOutboxItem.Subject`, e la fase di posta trova ogni riga con la chiave del
 soggetto qualunque sia la grafia del destinatario: non serve ricordare gli
 indirizzi usati dal soggetto. La posta delle notifiche e dei digest porta la
@@ -118,7 +117,7 @@ consegne sono protette solo finché Tasselli può dimostrare il collegamento,
 vedi la tabella più sotto.
 
 **La posta senza chiave viene confrontata per grafia del destinatario, non
-per proprietario.** Le righe accodate prima della 0.33.0, senza `Subject` o in
+per proprietario.** Le righe accodate senza `Subject` o in
 un host che ignora la colonna non hanno chiave, e Tasselli non può sapere a
 chi appartiene oggi il loro indirizzo. Ogni riga di questo tipo il cui
 destinatario è uguale a uno dei `MailAddresses` viene eliminata o oscurata,
@@ -129,7 +128,7 @@ attesa senza chiave di quella persona e oscura la sua posta inviata senza
 chiave. Passa solo le grafie esatte a cui hai scritto al soggetto, e solo
 finché il soggetto le possedeva. Questo controllo spetta a te.
 
-I login sono più sicuri: dalla 0.33.0 la fase di identità chiede al tuo
+I login sono più sicuri: la fase di identità chiede al tuo
 `IAuthenticationAccountResolver` di ogni login e salta quello che ora si
 risolve in un altro account (vedi
 [leggere il report](doc:subject-erasure#read-the-report)). Un host senza
@@ -207,7 +206,7 @@ che identifica già un altro evento di audit.
 I limiti sulle voci contano la lista come la passi, duplicati compresi;
 l'esecuzione poi toglie i duplicati (confronto ordinale).
 
-Dalla 0.33.0 un testo di anteprima di 1 o 2 caratteri non rifiuta più
+Un testo di anteprima di 1 o 2 caratteri non rifiuta
 l'esecuzione. Sostituire un testo così corto rovinerebbe parole estranee,
 quindi viene escluso da ogni fase, compresi i tuoi partecipanti, e contato una
 volta per testo distinto in `PreviewTextsSkipped`. Quando quel conteggio non è
@@ -253,16 +252,16 @@ ogni blocco: la cancellazione è completa quando lo è ogni sua parte.
 
 | Dati | Azione |
 | --- | --- |
-| Account, fattori, password, id delle credenziali passkey, continuazioni | Eliminati. Le chiavi del dispositivo (dalla 0.35.0) stanno nel payload dell'account, quindi se ne vanno con esso, e le loro righe `Hash("device-key:" + id)` in `authentication_credentials` se ne vanno con le righe di indice dell'account, il che libera la chiave pubblica |
-| Intenti di login OIDC e dei provider runtime che portano il soggetto in un contesto Reauthenticate (dalla 0.30.0) | Eliminati; `Failed` con `Erasure.StoreUnreachable` quando l'`IOidcLoginIntentStore` o l'`IExternalLoginIntentStore` registrato li tiene fuori dal contesto di identità |
+| Account, fattori, password, id delle credenziali passkey, continuazioni | Eliminati. Le chiavi del dispositivo stanno nel payload dell'account, quindi se ne vanno con esso, e le loro righe `Hash("device-key:" + id)` in `authentication_credentials` se ne vanno con le righe di indice dell'account, il che libera la chiave pubblica |
+| Intenti di login OIDC e dei provider runtime che portano il soggetto in un contesto Reauthenticate | Eliminati; `Failed` con `Erasure.StoreUnreachable` quando l'`IOidcLoginIntentStore` o l'`IExternalLoginIntentStore` registrato li tiene fuori dal contesto di identità |
 | Sessioni e token del soggetto, e sessioni di impersonificazione che aveva su altri account | Eliminati |
 | Challenge | Ogni payload decifrato e confrontato; quelli del soggetto eliminati |
 | Intent monouso, consumati o no | Eliminati; `Failed` con `Erasure.StoreUnreachable` quando lo store di intent registrato li tiene fuori dal contesto di identità |
-| Limiti di tentativi con chiave sul soggetto o su un login indicato | Eliminati per ogni finestra configurata ora; un login che il tuo resolver ora associa a un altro account viene saltato (dalla 0.33.0); `Failed` con `Erasure.StoreUnreachable` quando l'action limiter registrato li tiene fuori dal contesto di identità |
-| Righe di conferma delle azioni (`authentication_action_confirmations`) del soggetto (dalla 0.34.0) | Eliminate; `Failed` con `Erasure.StoreUnreachable` quando l'`IActionConfirmationStore` registrato le tiene fuori dal contesto di identità |
-| Grant dei provider (`provider_grants`) associati al soggetto (dalla 0.36.0) | Revocati presso il provider, poi eliminati: ogni client di ogni account. Conservati, con `Partial`, quando il provider ha rifiutato la richiesta o non è stato raggiungibile, a meno che `DeleteUnrevokedOnErasure` non li elimini come abbandonati. Un grant che non si può revocare (`Unsupported`) o leggere viene eliminato e registrato come abbandonato. Solo con `AddTasselliProviderGrantStore`; gli eventi di audit restano |
-| Righe dei fattori ricordati (`authentication_remembered_factors`) del soggetto (dalla 0.34.0) | Eliminate; i relativi eventi di audit restano. `Failed` con `Erasure.StoreUnreachable` quando l'`IRememberedFactorStore` registrato le tiene fuori dal contesto di identità. Un host che non mappa la tabella, perché non imposta mai `RememberedFactor`, non ha nulla da cancellare e nessun `Failed` |
-| Righe del limite `access.zone-test.subject` e chiave autore dei blocchi runtime (dalla 0.34.0) | Le righe del limite vengono eliminate. La chiave autore di un blocco scritto dal soggetto diventa null; il blocco resta. `Failed` con `Erasure.StoreUnreachable` quando le tabelle di accesso stanno fuori dal contesto di identità |
+| Limiti di tentativi con chiave sul soggetto o su un login indicato | Eliminati per ogni finestra configurata ora; un login che il tuo resolver ora associa a un altro account viene saltato; `Failed` con `Erasure.StoreUnreachable` quando l'action limiter registrato li tiene fuori dal contesto di identità |
+| Righe di conferma delle azioni (`authentication_action_confirmations`) del soggetto | Eliminate; `Failed` con `Erasure.StoreUnreachable` quando l'`IActionConfirmationStore` registrato le tiene fuori dal contesto di identità |
+| Grant dei provider (`provider_grants`) associati al soggetto | Revocati presso il provider, poi eliminati: ogni client di ogni account. Conservati, con `Partial`, quando il provider ha rifiutato la richiesta o non è stato raggiungibile, a meno che `DeleteUnrevokedOnErasure` non li elimini come abbandonati. Un grant che non si può revocare (`Unsupported`) o leggere viene eliminato e registrato come abbandonato. Solo con `AddTasselliProviderGrantStore`; gli eventi di audit restano |
+| Righe dei fattori ricordati (`authentication_remembered_factors`) del soggetto | Eliminate; i relativi eventi di audit restano. `Failed` con `Erasure.StoreUnreachable` quando l'`IRememberedFactorStore` registrato le tiene fuori dal contesto di identità. Un host che non mappa la tabella, perché non imposta mai `RememberedFactor`, non ha nulla da cancellare e nessun `Failed` |
+| Righe del limite `access.zone-test.subject` e chiave autore dei blocchi runtime | Le righe del limite vengono eliminate. La chiave autore di un blocco scritto dal soggetto diventa null; il blocco resta. `Failed` con `Erasure.StoreUnreachable` quando le tabelle di accesso stanno fuori dal contesto di identità |
 | Limiti di tentativi con chiave su login o soggetto e rete (`*.pair`) | Conservati fino alla scadenza: la rete non è nota |
 | Righe di access context del soggetto e delle sue chiavi attore | Eliminate, senza un secondo evento; `Failed` con `Erasure.StoreUnreachable` quando lo store di access context registrato è su un altro contesto |
 | Segnali di detection del soggetto | Eliminati dopo aver tolto sorgente e dettaglio dalle consegne dei loro alert |
@@ -270,15 +269,15 @@ ogni blocco: la cancellazione è completa quando lo è ogni sua parte.
 | Posta non inviata (`Pending`, `Failed`, `Superseded`, `Cancelled`) con la chiave del soggetto, oppure senza chiave a una grafia indicata | Eliminata |
 | Posta inviata o forse inviata (`Accepted`, `UnknownOutcome`, `Pending` ritentata) trovata allo stesso modo | Conservata fino alla sua retention; destinatario sostituito con `erased@erased.invalid`, payload e chiave di account rimossi |
 | Testi di errore di quelle righe e del log delle consegne | Sostituiti con `erased:<ErasureId>`; il log delle consegne di una riga trovata per chiave si trova tramite `OutboxItemId`, qualunque sia la grafia |
-| Righe di outbox a una grafia indicata con la chiave di un altro soggetto (dalla 0.33.0) | Non toccate; contate in `Protected` |
-| Righe del log delle consegne a una grafia indicata la cui riga di outbox è ancora salvata e ha la chiave di un altro soggetto (dalla 0.33.0) | Non toccate; contate in `Protected`. Quando l'appartenenza non si può dimostrare (il log non mappa `OutboxItemId`, la riga non lo ha, oppure la sua riga di outbox è già stata eliminata) la riga viene oscurata per grafia, come per la posta senza chiave |
+| Righe di outbox a una grafia indicata con la chiave di un altro soggetto | Non toccate; contate in `Protected` |
+| Righe del log delle consegne a una grafia indicata la cui riga di outbox è ancora salvata e ha la chiave di un altro soggetto | Non toccate; contate in `Protected`. Quando l'appartenenza non si può dimostrare (il log non mappa `OutboxItemId`, la riga non lo ha, oppure la sua riga di outbox è già stata eliminata) la riga viene oscurata per grafia, come per la posta senza chiave |
 | Anteprime di quelle righe | Anonimizzate: indirizzi e `PreviewTexts` sostituiti, scadenza invariata |
-| Allegati per valore di una riga di posta eliminata o oscurata (dalla 0.35.0) | Rimossi insieme al payload. Gli allegati referenziati sono byte conservati dal tuo host: li cancella il tuo partecipante |
+| Allegati per valore di una riga di posta eliminata o oscurata | Rimossi insieme al payload. Gli allegati referenziati sono byte conservati dal tuo host: li cancella il tuo partecipante |
 | Il soggetto in Cc, Ccn o Rispondi-a della posta in coda di altre persone | Tolto, nome visualizzato compreso; la posta viene comunque inviata. Le voci sono confrontate come testo (ignorando maiuscole, spazi interni, virgolette, commenti, parentesi angolari e punti finali), quindi sparisce anche una grafia che i parser di posta leggono in modo diverso; una voce che nessun parser legge ma che contiene ancora la parte locale del soggetto resta ed è contata `Unreadable`. Viene tolta anche una voce il cui nome visualizzato contiene l'indirizzo del soggetto (`"ada@example.com" <bob@example.com>`), quindi quel destinatario perde la copia |
-| Notifiche indirizzate al soggetto, con tutto ciò che ne dipende, in ogni database elencato dal router (dalla 0.32.0) | Eliminate |
+| Notifiche indirizzate al soggetto, con tutto ciò che ne dipende, in ogni database elencato dal router | Eliminate |
 | Notifiche scritte dal soggetto, che lo menzionano o che lo nominano come staff nella chiave sorgente | Conservate; autore, menzione e riferimento nella chiave sorgente rimossi, `MailAddresses` e `PreviewTexts` sostituiti in titoli e testi, parametri svuotati, link conservato; snapshot dell'indirizzo delle consegne uguali a `MailAddresses` rimossi |
 | Letture, watermark, preferenze, impostazioni del digest, digest, righe dei destinatari e target di disiscrizione delle notifiche del soggetto | Eliminati |
-| Voci di presenza sui documenti del soggetto (`presence_entries`, dalla 0.35.0) | La presenza non aggiunge nessun partecipante alla cancellazione: la fine sessione `Erased` e lo sweep della presenza le rimuovono entro `EntryLifetime + SweepInterval` (vedi [Presenza sui documenti](doc:presence#subject-erasure)) |
+| Voci di presenza sui documenti del soggetto (`presence_entries`) | La presenza non aggiunge nessun partecipante alla cancellazione: la fine sessione `Erased` e lo sweep della presenza le rimuovono entro `EntryLifetime + SweepInterval` (vedi [Presenza sui documenti](doc:presence#subject-erasure)) |
 | `RefreshSessions` e `UserSessionCounters` legacy | Eliminati per `LegacyTokenUserId` |
 | `authentication_audit`, `authentication_audit_action`, `authentication_audit_access`, catena di accesso | Conservati; viene aggiunto un evento `Authentication.SubjectErased`. Le righe di dettaglio delle azioni contengono solo digest e codici, e oscurarle romperebbe l'hash della catena |
 | Voci dell'audit trail (registro delle modifiche) | Conservate fino al ritiro della loro chain; le chiavi attore restano calcolabili dall'id utente (vedi [l'audit trail](doc:audit-trail#erasure-and-the-audit-trail)) |
@@ -330,7 +329,7 @@ scontato che uno precedente sia riuscito. Ne seguono due regole:
 
 Quando ordine e idempotenza non bastano, perché un partecipante successivo non
 deve partire se uno precedente è fallito (elimina le righe che quello fallito
-deve ancora leggere), attiva `StopProductsAfterFailure` (dalla 0.33.0):
+deve ancora leggere), attiva `StopProductsAfterFailure`:
 
 ```csharp
 builder.Services.AddTasselliSubjectErasure(options =>
@@ -353,7 +352,7 @@ ripetizione.
 
 ### Vedere gli esiti precedenti
 
-`SubjectErasureContext.EarlierStores` (dalla 0.33.0) contiene i report degli
+`SubjectErasureContext.EarlierStores` contiene i report degli
 store della stessa esecuzione prima della chiamata, nell'ordine del report:
 store di Tasselli e partecipanti, e nel secondo passaggio anche la fase di
 identità. Un partecipante può controllare lì se uno store da cui dipende è
@@ -372,9 +371,8 @@ testi. Decidi in base a `Status`, mai sui soli conteggi:
 | `Incomplete` | Uno store `Failed` o `Partial`, un partecipante non eseguito (`Erasure.ParticipantNotRun`), righe `Pending` o `Unreadable`, un `RerunAfter`, oppure `AccountRecreated` | Risolvi la causa indicata dalla tabella qui sotto, poi esegui di nuovo con lo stesso `ErasureId` |
 | `Refused` | Una richiesta non valida (`Erasure.InvalidRequest`), un gate che non ha confermato (`Erasure.NotConfirmed`) o una chiamata legacy su un id utente attuale (`Erasure.NotLegacy`) | Nulla è stato toccato; correggi la richiesta o la presa in carico |
 
-Uno store `Partial` ha sempre reso l'esecuzione `Incomplete`. Dalla 0.33.0 lo
-fanno anche un `RerunAfter` in sospeso e `AccountRecreated`; prima
-un'esecuzione così poteva rispondere `Completed`.
+Uno store `Partial`, un `RerunAfter` in sospeso e `AccountRecreated` rendono
+ciascuno l'esecuzione `Incomplete`.
 
 | Segnale nel report | Significato | Cosa fare |
 | --- | --- | --- |
@@ -448,8 +446,8 @@ identità non può raggiungerle: la voce di quello store è `Failed` con
 tabelle nel contesto della cancellazione di identità, oppure registra gli store
 su di esso. Il controllo accetta solo gli store EF di Tasselli su quel
 contesto: anche un decoratore che registri attorno a uno di essi risulta non
-raggiungibile, e ogni esecuzione resta `Incomplete`. È un limite noto della
-0.29; registra lo store di Tasselli senza decoratore quando ti servono
+raggiungibile, e ogni esecuzione resta `Incomplete`. È un limite noto;
+registra lo store di Tasselli senza decoratore quando ti servono
 esecuzioni `Completed`.
 
 Ogni challenge che non si decifra (una chiave ruotata o persa) viene contato
@@ -464,7 +462,7 @@ tabella utenti, la tua posta, limiti di tentativi del prodotto, tutto ciò che
 ha come chiave il tuo id utente):
 
 - dichiara in `Stores` gli store che riporti, e restituisci una voce per ogni
-  store dichiarato a ogni esecuzione, zeri compresi. Dalla 0.33.0 uno store
+  store dichiarato a ogni esecuzione, zeri compresi. Uno store
   dichiarato che ometti viene riportato `Failed` con
   `Erasure.StoreNotReported` e l'esecuzione resta `Incomplete`. Conta anche per
   i decoy: un'esecuzione su un decoy riporta ogni store dichiarato `Done` con
@@ -556,8 +554,8 @@ indica l'indirizzo di un terzo con della posta, e il tentativo genera comunque
 | Righe del log delle consegne di posta con chiave la cui riga di outbox è già stata eliminata, a una grafia che non hai indicato | `DeliveryLogRetention`, oppure una tua pulizia |
 | Testi di anteprima di 1 o 2 caratteri (`PreviewTextsSkipped`) | Il tuo partecipante, oppure accettati |
 | Dati personali in modelli, oggetti, contesti o chiavi della posta di altre persone | Fino all'invio o alla pulizia |
-| Nomi di file e byte per valore degli allegati nella posta in coda di altre persone che citano il soggetto (dalla 0.35.0) | Fino a quando quella posta viene inviata e ripulita dopo `CompletedRetention`; la cancellazione non li legge |
-| I byte a cui punta un riferimento di allegato (dalla 0.35.0) | Il tuo partecipante; Tasselli non ne conserva copie |
+| Nomi di file e byte per valore degli allegati nella posta in coda di altre persone che citano il soggetto | Fino a quando quella posta viene inviata e ripulita dopo `CompletedRetention`; la cancellazione non li legge |
+| I byte a cui punta un riferimento di allegato | Il tuo partecipante; Tasselli non ne conserva copie |
 | Anteprime di posta altrui che citano il soggetto, nomi che non hai passato | Retention delle anteprime, al massimo 365 giorni |
 | Anteprime della posta del soggetto la cui riga di outbox è già stata eliminata, compresa una riga trattenuta per un'anteprima non decifrabile | Retention delle anteprime, al massimo 365 giorni; le nuove anteprime mascherano per impostazione predefinita gli indirizzi dell'elemento |
 | Segnali sotto una chiave di detection ruotata | Contati come `Unreadable`; eliminali come indica la guida di detection |
@@ -566,36 +564,6 @@ indica l'indirizzo di un terzo con della posta, e il tentativo genera comunque
 
 Tieni disattivato il logging dei dati sensibili di EF in produzione: la
 cancellazione passa indirizzi e login come parametri delle query.
-
-## Cancellare righe lasciate con un id utente precedente alla 0.29
-
-Un soggetto registrato di nuovo con un Guid può aver lasciato righe con il suo
-vecchio id utente testuale ([aggiornamento dalla
-0.28](doc:strong-authentication#upgrade-from-028) indica quali utenti
-ricevono una chiave nuova). Il codice di migrazione del prodotto le cancella
-con `ILegacySubjectEraser`, registrato da
-`AddTasselliLegacySubjectErasure<TContext>()`. L'avvio fallisce senza il tuo
-`ILegacySubjectErasureAuthorizer`, che conferma esattamente autorità, testo
-legacy, id utente sostitutivo, partizione del tenant ed `ErasureId` dal tuo
-record di nuova registrazione confermato. Il testo legacy viene usato
-esattamente come salvato: mai ripulito dagli spazi, convertito di maiuscole o
-analizzato, e un testo Guid canonico risponde `Erasure.NotLegacy`. Una riga di
-account con la vecchia chiave deve nominare esattamente quel testo, e la catena
-di accesso e il tuo resolver di partizione devono concordare con il tenant che
-indichi; altrimenti la chiamata viene rifiutata senza scrivere nulla. Vengono
-toccate solo le righe che risultano appartenere alla vecchia chiave o alla
-coppia esatta; nulla con la chiave di un id utente attuale. I limiti della
-richiesta, i blocchi e il report descritti sopra valgono anche qui.
-
-Un soggetto registrato di nuovo spesso conserva il suo indirizzo. Dalla 0.33.0
-la posta con la chiave del soggetto attuale, o di qualsiasi account, non viene
-toccata ed è contata in `Protected`. I `MailAddresses` vengono ancora
-applicati così come sono alla posta senza chiave: indica solo indirizzi che il
-soggetto attuale non usa più, altrimenti la cancellazione legacy elimina la
-sua posta in attesa senza chiave e oscura la sua posta inviata senza chiave. Dalla 0.33.0 un login che
-il tuo resolver associa al soggetto attuale (o a qualsiasi altro account)
-viene saltato e contato in `LoginsSkipped`, quindi i suoi limiti di tentativi
-restano; senza resolver ogni login viene applicato così com'è.
 
 Avanti: [l'access context](doc:access-context) e
 [l'audit trail](doc:audit-trail#erasure-and-the-audit-trail).
