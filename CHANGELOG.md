@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.36.0 (unreleased)
+
+- Provider token retention and revocation (RFC 0009), off by default.
+  `OidcProvider.TokenRetention` and `ExternalProviderDriver.TokenRetention`
+  (`None`, `Revocation`, `ApiAccess`) hand a provider's refresh and access
+  tokens to the registered `IProviderTokenSink`s after a completed login or
+  link, never on reauthentication. Tasselli stores nothing, and the tokens
+  never reach the ticket, a cookie, a log or a metric. A product completion
+  names the local subject with `ProviderTokenSubject`. A Google provider with
+  retention requests `access_type=offline`; `OidcProvider.ForceRefreshToken`
+  adds `prompt=consent`. Start fails when a provider keeps tokens and no sink
+  is registered.
+- `IProviderTokenRevocation`, registered by `AddTasselliOidc` and
+  `AddTasselliExternalProviders`, revokes a kept token and answers
+  `Revoked`, `AlreadyInvalid`, `Unsupported`, `Rejected` or `Unavailable`.
+  Apple and Google use pinned RFC 7009 endpoints, Microsoft answers
+  `Unsupported`, runtime drivers use a revocation endpoint they list
+  (`RevocationEndpoints`, `RevocationOrigins`, `RevocationAuthentication`,
+  with the new `ExternalClientAuthentication.None`), and any provider can use
+  a keyed `IProviderTokenRevocationAdapter`. Apple answers 200 even for a
+  token sent with the wrong client id, so the stored client id must be the
+  issuing one.
+- Native Apple sign-in: `OidcNativeTokenExchange.AuthorizationCode` and
+  `OidcNativeClient.CodeRedemptionClientId` let Tasselli redeem the app's
+  authorization code after the login completed, validate the returned ID
+  token against the sign-in (same issuer and subject, nonce required) and
+  hand its tokens to the sinks. A failed redemption never fails the login.
+  Start refuses `CodeRedemptionClientId` for Microsoft and, for now, Google.
+- `IOidcClientSecretSource.GetAsync(providerId, oauthClientId, ct)` and
+  `OidcClientSecretOptions.ClientSecretsByClient` supply the secret of a
+  client other than `OidcProvider.ClientId`, such as an Apple bundle id. The
+  default member throws `NotSupportedException`.
+- Detection rules `tasselli.provider-token.revocation-rejected` (Medium) and
+  `tasselli.provider-token.subject-mismatch` (High); counters
+  `tasselli.provider_tokens.captures` and `tasselli.provider_tokens.revocations`
+  on the `Tasselli.Authentication` meter.
+- Upgrade notes: nothing changes while `TokenRetention` is `None`; the
+  fingerprint of a runtime provider stays as in 0.35.0 while the new
+  revocation members are unset. Start fails when a fixed provider id equals an
+  external login driver id and either keeps tokens or has a keyed revocation
+  adapter. Turning retention on for an existing Google provider captures no
+  refresh token for people who consented before, until they consent again.
+
 ## 0.35.0 (2026-12-15)
 
 - **Breaking:** `ObservabilityOptions.OtlpEndpoint` is now a base URI with the

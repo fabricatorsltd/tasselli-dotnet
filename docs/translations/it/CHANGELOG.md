@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.36.0 (non rilasciata)
+
+- Conservazione e revoca dei token dei provider (RFC 0009), spente per
+  impostazione predefinita. `OidcProvider.TokenRetention` e
+  `ExternalProviderDriver.TokenRetention` (`None`, `Revocation`, `ApiAccess`)
+  passano i token di refresh e di accesso del provider agli
+  `IProviderTokenSink` registrati dopo un login o un collegamento completato,
+  mai in una riautenticazione. Tasselli non conserva nulla, e i token non
+  arrivano mai nel ticket, in un cookie, in un log o in una metrica. Una
+  completion del prodotto indica il soggetto locale con
+  `ProviderTokenSubject`. Un provider Google con conservazione chiede
+  `access_type=offline`; `OidcProvider.ForceRefreshToken` aggiunge
+  `prompt=consent`. L'avvio fallisce quando un provider conserva i token e
+  nessun sink è registrato.
+- `IProviderTokenRevocation`, registrato da `AddTasselliOidc` e
+  `AddTasselliExternalProviders`, revoca un token conservato e risponde
+  `Revoked`, `AlreadyInvalid`, `Unsupported`, `Rejected` o `Unavailable`.
+  Apple e Google usano endpoint RFC 7009 fissati, Microsoft risponde
+  `Unsupported`, i driver runtime usano un endpoint di revoca che elencano
+  (`RevocationEndpoints`, `RevocationOrigins`, `RevocationAuthentication`,
+  con il nuovo `ExternalClientAuthentication.None`), e ogni provider può
+  usare un `IProviderTokenRevocationAdapter` registrato per chiave. Apple
+  risponde 200 anche per un token inviato con il client id sbagliato, quindi
+  il client id conservato deve essere quello che lo ha emesso.
+- Login nativo con Apple: `OidcNativeTokenExchange.AuthorizationCode` e
+  `OidcNativeClient.CodeRedemptionClientId` permettono a Tasselli di
+  scambiare il codice di autorizzazione dell'app dopo che il login è
+  completato, validare l'ID token restituito rispetto al login (stesso
+  issuer e soggetto, nonce obbligatorio) e passarne i token ai sink. Uno
+  scambio fallito non fa mai fallire il login. L'avvio rifiuta
+  `CodeRedemptionClientId` per Microsoft e, per ora, per Google.
+- `IOidcClientSecretSource.GetAsync(providerId, oauthClientId, ct)` e
+  `OidcClientSecretOptions.ClientSecretsByClient` forniscono il secret di un
+  client diverso da `OidcProvider.ClientId`, come un bundle id Apple. Il
+  membro predefinito lancia `NotSupportedException`.
+- Regole di rilevamento `tasselli.provider-token.revocation-rejected` (Medium)
+  e `tasselli.provider-token.subject-mismatch` (High); contatori
+  `tasselli.provider_tokens.captures` e `tasselli.provider_tokens.revocations`
+  sul meter `Tasselli.Authentication`.
+- Note di aggiornamento: nulla cambia finché `TokenRetention` è `None`;
+  l'impronta di un provider runtime resta quella della 0.35.0 finché i nuovi
+  membri di revoca non sono impostati. L'avvio fallisce quando l'id di un
+  provider fisso coincide con l'id di un driver di login esterno e uno dei
+  due conserva i token o ha un adapter di revoca registrato per chiave.
+  Attivare la conservazione su un provider Google esistente non cattura
+  alcun refresh token per chi aveva già dato il consenso, finché non lo dà
+  di nuovo.
+
 ## 0.35.0 (2026-12-15)
 
 - **Modifica incompatibile:** `ObservabilityOptions.OtlpEndpoint` ora è un URI
