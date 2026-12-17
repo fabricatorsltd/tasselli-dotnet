@@ -31,7 +31,7 @@ and [cache behavior](content/caching.md). Consumers select the release explicitl
 | Authoring analyzer/formatter/layout kit | Implemented | Positive/negative package consumers and installed layout tool |
 | Durable cron execution, mail retries, distributed backplanes | Product integration required | No lease, delivery or exactly-once guarantee is inferred from an adapter |
 | App MCP contributions and real workload authorization | Planned in the consuming product | SDK composition, identity, licensing, approvals, quotas and audit gates still required |
-| Publication and downstream adoption | Versioned release workflow | The `v0.6.0` tag publishes verified packages; products upgrade their pinned references explicitly |
+| Publication and downstream adoption | Versioned release workflow | A version tag publishes verified packages; products upgrade their pinned references explicitly |
 
 Run `dotnet run --project build/Tasselli.Build -p:RestoreLockedMode=true -- verify` from the repository root. The gate checks the new
 and modified source, runs all existing and new tests, packs every package, and
