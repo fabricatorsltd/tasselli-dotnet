@@ -814,8 +814,11 @@ write time: the linked Tasselli identity path sets it, and a product completion 
 logs in or links calls `ProviderTokenSubject.Set`. The registration that follows an
 unlinked Tasselli identity login binds the rows it left (`ContinueLoginAsync` calls
 `IProviderGrantStore.BindAsync`), and a product that finishes a registration outside
-Tasselli identity calls `BindAsync(account, subject, ct)` itself. Only unbound rows that
-are still active are bound; a row that belongs to another subject is never taken over.
+Tasselli identity calls `BindAsync(account, subject, ct)` itself. Every active row of the
+account is bound, also one still bound to an earlier owner: the registration made the
+provider account the new subject's, so a binding left by an erasure that could not revoke,
+or by a link removed outside the unlink route, passes to it. A row queued for revocation
+stays queued.
 
 - A Login row that stays unbound for `UnboundLifetime` is revoked and deleted by the
   pruner: the person never finished, and an unowned grant is what the store exists to
@@ -864,7 +867,11 @@ two nodes do not revoke one row in one pass. A failed attempt is retried after o
 doubling to six hours, or after the provider's `RetryAfter` when that is longer, up to
 `MaximumUnlinkAttempts`; the last failure deletes the row as abandoned. A row it cannot
 read is never deleted: it is signalled, kept and tried again after six hours, so a node
-with a wrong key ring cannot destroy what another node can still read.
+with a wrong key ring cannot destroy what another node can still read. A login that
+arrives while the pruner is revoking the same row keeps the row with its new token, but the
+revocation already sent can end the grant at the provider (Google ends the whole grant), so
+the stored token may already be dead: its later revocation answers `AlreadyInvalid` and
+deletes the row.
 
 **Audit, signal and counters.** Every write and delete is a code-only
 `authentication_audit` row, chained like the others, with the subject when the row is

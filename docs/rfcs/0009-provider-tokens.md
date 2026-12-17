@@ -988,7 +988,7 @@ subject is going away anyway: it writes `Authentication.ProviderGrantAbandoned`
 and the signal `tasselli.provider-token.abandoned`, and reports the row as
 `Deleted` only (`Unreadable` in the erasure contract means rows that were
 left, and forces Incomplete). The pruner never deletes an unreadable row: it
-counts it and raises the signal, so a node with a misconfigured or unshared
+logs it and raises the signal, so a node with a misconfigured or unshared
 key ring cannot destroy revocation material that other nodes can still
 read.
 
@@ -1315,17 +1315,27 @@ Implementation notes for phase two, where the code reads this document one way:
 - The row authority, the protection scope and the audit authority come from
   `StrongAuthenticationOptions.Authority`, since an unbound row has no subject.
 - The pruner is hosted by `AddTasselliIdentity` and does nothing until the store is
-  registered. "Needs `AddTasselliIdentity`" is checked as an `IStrongAuthenticationAuthority`
-  and an `IAuthenticationStateProtector`.
+  registered. "Needs `AddTasselliIdentity`" is checked as an `IStrongAuthenticationAuthority`,
+  an `IAuthenticationStateProtector` and an internal marker that `AddTasselliIdentity`
+  registers with the pruner's hosted service, so a host that registers the authority on its
+  own still fails at start rather than run without a pruner.
 - `provider_grants` has a `Version` column, bumped by every replacement. Deletes and
   retries apply only to the version that was read, so a refreshed token is never deleted
   as if it had been revoked.
 - A row that cannot be read is never deleted by the pruner. An unbound one is not reached
   by an erasure either, so it is kept and signalled again every six hours.
 - Expired unbound Login rows follow the unlink schedule and `MaximumUnlinkAttempts`.
-- `BindAsync` binds unbound, active rows only. An access token never replaces a stored
-  refresh token. A login with no subject that revives a row queued by an unlink clears the
-  old subject.
+- `BindAsync` binds every active row of the account, also one bound to another subject: the
+  registration made the provider account the new subject's, and links are keyed by the same
+  account, so a binding left by an erasure that could not revoke, or by a link removed outside
+  the unlink route, is stale and would let a rerun of the old erasure revoke the new owner's
+  grant. A queued row stays queued. A login that names no subject still keeps the binding of
+  an active row. An access token never replaces a stored refresh token, but its login takes a
+  queued row back to active, as a replacement does. A login with no subject that revives a row
+  queued by an unlink clears the old subject.
+- An erasure whose delete finds a newer version of the row (a replacement since the read)
+  keeps it, reports it pending and asks for a rerun. A provider or host `RetryAfter` is capped
+  at one day, as the built-in revocation service caps it.
 - A null `AccessTokenExpiresAt` under `ApiAccess` is treated as a token that does not
   expire; the worst case is a dead token that later revokes as `AlreadyInvalid`.
 - Logs use direct `ILogger` calls, as the sibling Entity Framework stores do.
