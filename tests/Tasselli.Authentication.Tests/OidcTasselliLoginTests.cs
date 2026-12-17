@@ -166,6 +166,33 @@ public sealed class OidcTasselliLoginTests
         Assert.Equal("external-subject", tokens.Account.Subject);
     }
 
+    // The sinks run at the callback, before the finish route answers: a
+    // blocked account is still named, and the finish refuses it afterwards.
+    [Fact]
+    public async Task ABlockedLoginStillNamesItsSubjectForTheProviderTokenSink()
+    {
+        var sink = new RecordingTokenSink();
+        await using Harness h = await Harness.StartAsync(
+            extra: services => services.AddSingleton<IProviderTokenSink>(sink),
+            retention: ProviderTokenRetention.Revocation
+        );
+        h.Links.Resolution = new(
+            h.Host.F.Subject,
+            AccountResolutionStatus.Blocked
+        );
+        OidcBrowser browser = await h.BrowserAsync();
+
+        (await h.SignInAtProviderAsync(browser)).Dispose();
+
+        ProviderTokens tokens = Assert.Single(sink.Received);
+        Assert.Equal(h.Host.F.Subject, tokens.Subject);
+        await ErrorAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.Forbidden,
+            "Authentication.AccountBlocked"
+        );
+    }
+
     [Fact]
     public async Task ASecondFactorFollowsTheProviderAndAmrNeverCounts()
     {
