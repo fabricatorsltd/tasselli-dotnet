@@ -104,6 +104,7 @@ The legacy IUserSessionStore/IAccessTokenIssuer stack is separate and has no
 automatic migration to this opaque-token adapter. Trusted directory/security
 events use idempotent InvalidateSubjectAsync; products schedule bounded pruning
 without deleting unexpired replay evidence or security-event audit IDs too soon.
+The same PruneSessionsAsync batch also deletes expired challenges.
 
 ## User ids
 

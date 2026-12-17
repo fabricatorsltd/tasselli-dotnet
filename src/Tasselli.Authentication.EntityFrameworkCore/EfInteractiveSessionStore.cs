@@ -852,10 +852,23 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             .Select(value => value.Id)
             .Take(batchSize)
             .ToArrayAsync(cancellationToken);
+        deleted += await context
+            .Set<InteractiveSessionRecord>()
+            .Where(value => families.Contains(value.Id))
+            .ExecuteDeleteAsync(cancellationToken);
+        // A reservation and a commit need ExpiresUtcTicks after now, so an
+        // expired challenge, consumed or not, answers as a missing one.
+        string[] challenges = await context
+            .Set<AuthenticationChallengeRecord>()
+            .Where(value => value.ExpiresUtcTicks <= now.UtcTicks)
+            .OrderBy(value => value.ExpiresUtcTicks)
+            .Select(value => value.Key)
+            .Take(batchSize)
+            .ToArrayAsync(cancellationToken);
         return deleted
             + await context
-                .Set<InteractiveSessionRecord>()
-                .Where(value => families.Contains(value.Id))
+                .Set<AuthenticationChallengeRecord>()
+                .Where(value => challenges.Contains(value.Key))
                 .ExecuteDeleteAsync(cancellationToken);
     }
 

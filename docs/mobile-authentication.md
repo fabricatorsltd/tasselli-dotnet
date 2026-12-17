@@ -361,8 +361,9 @@ user session. Delivery is idempotent: redelivering that ID does not kill a later
 new login. Retain the corresponding audit IDs for the event-redelivery window.
 Do not expose this trusted operation through anonymous input.
 
-Schedule bounded PruneSessionsAsync batches. Clear expired retry receipts and
-expired rows, but retain consumed unexpired refresh rows as replay evidence.
+Schedule bounded PruneSessionsAsync batches. Clear expired retry receipts,
+expired rows and expired strong-authentication challenges, but retain consumed
+unexpired refresh rows as replay evidence.
 Audit failure rolls back login, rotation and revocation. Current tests establish
 SQLite and PostgreSQL behavior; accept another relational provider explicitly
 before production use. In-flight requests admitted before a revocation require

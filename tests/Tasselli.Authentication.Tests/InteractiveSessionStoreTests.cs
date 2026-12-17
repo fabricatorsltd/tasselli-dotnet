@@ -988,6 +988,45 @@ public sealed class InteractiveSessionStoreTests
     }
 
     [Fact]
+    public Task APruneTakesChallengesFromTheirExpiryInstant() =>
+        ChallengePruneAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresPruneTakesChallengesFromTheirExpiryInstant() =>
+        ChallengePruneAsync(true);
+
+    [Fact]
+    public async Task APruneTakesExpiredChallengesInBatches()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        TotpEnrollment enrollment = await f.Service.BeginTotpEnrollmentAsync(
+            "Device"
+        );
+        AuthenticationChallenge begun = (
+            await f.Store.ReadChallengeAsync(enrollment.ChallengeId, default)
+        )!;
+        DateTimeOffset expiry = begun.CreatedAt.AddTicks(1);
+        for (int index = 0; index < 3; index++)
+        {
+            await f.Store.CreateChallengeAsync(
+                begun with
+                {
+                    Id = AuthenticationRules.Token(),
+                    ExpiresAt = expiry,
+                },
+                default
+            );
+        }
+
+        Assert.Equal(2, await f.Store.PruneSessionsAsync(expiry, 2, default));
+        Assert.Equal(1, await f.Store.PruneSessionsAsync(expiry, 2, default));
+        Assert.Equal(0, await f.Store.PruneSessionsAsync(expiry, 2, default));
+        Assert.True(await ChallengeExistsAsync(f, begun.Id));
+    }
+
+    [Fact]
     public async Task AnAssuranceRaiseNeedsAnAccessTokenBeforeItsExpiry()
     {
         await using var f = new SessionFixture();
@@ -1558,6 +1597,92 @@ public sealed class InteractiveSessionStoreTests
 
     private static Task<int> PruneAsync(SessionFixture f, DateTimeOffset now) =>
         f.Base.Store.PruneSessionsAsync(now, 100, default);
+
+    // A challenge goes at its expiry instant, consumed or not, and a
+    // completion with a purged one answers as with an expired one.
+    private static async Task ChallengePruneAsync(bool postgres)
+    {
+        await using var f = new StrongAuthenticationTests.AuthenticationFixture(
+            postgres
+        );
+        await f.InitializeAsync();
+        TotpEnrollment enrollment = await f.Service.BeginTotpEnrollmentAsync(
+            "Device"
+        );
+        AuthenticationChallenge begun = (
+            await f.Store.ReadChallengeAsync(enrollment.ChallengeId, default)
+        )!;
+        var tick = TimeSpan.FromTicks(1);
+        AuthenticationChallenge brief = begun with
+        {
+            Id = AuthenticationRules.Token(),
+            ExpiresAt = begun.CreatedAt + tick,
+        };
+        AuthenticationChallenge next = begun with
+        {
+            Id = AuthenticationRules.Token(),
+            ExpiresAt = begun.CreatedAt + tick + tick,
+        };
+        await f.Store.CreateChallengeAsync(brief, default);
+        await f.Store.CreateChallengeAsync(next, default);
+        f.Clock.Advance(tick);
+        Task CompleteBriefAsync() =>
+            f.Service.CompleteTotpEnrollmentAsync(
+                brief.Id,
+                f.Code(enrollment.SharedSecret)
+            );
+
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await CodeAsync(CompleteBriefAsync)
+        );
+        Assert.Equal(
+            1,
+            await f.Store.PruneSessionsAsync(f.Clock.GetUtcNow(), 100, default)
+        );
+        Assert.False(await ChallengeExistsAsync(f, brief.Id));
+        Assert.True(await ChallengeExistsAsync(f, next.Id));
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await CodeAsync(CompleteBriefAsync)
+        );
+
+        await f.Service.CompleteTotpEnrollmentAsync(
+            enrollment.ChallengeId,
+            f.Code(enrollment.SharedSecret)
+        );
+        f.Clock.Advance(tick);
+        Assert.Equal(
+            1,
+            await f.Store.PruneSessionsAsync(f.Clock.GetUtcNow(), 100, default)
+        );
+        Assert.False(await ChallengeExistsAsync(f, next.Id));
+        Assert.True(await ChallengeExistsAsync(f, begun.Id));
+        f.Clock.Advance(begun.ExpiresAt - f.Clock.GetUtcNow() - tick);
+        Assert.Equal(
+            0,
+            await f.Store.PruneSessionsAsync(f.Clock.GetUtcNow(), 100, default)
+        );
+        f.Clock.Advance(tick);
+        Assert.Equal(
+            1,
+            await f.Store.PruneSessionsAsync(f.Clock.GetUtcNow(), 100, default)
+        );
+        Assert.False(await ChallengeExistsAsync(f, begun.Id));
+    }
+
+    private static async Task<bool> ChallengeExistsAsync(
+        StrongAuthenticationTests.AuthenticationFixture f,
+        string id
+    )
+    {
+        string key = AuthenticationRules.Hash(id);
+        await using StrongAuthenticationTests.AuthenticationContext context =
+            f.Factory.CreateDbContext();
+        return await context
+            .Set<AuthenticationChallengeRecord>()
+            .AnyAsync(value => value.Key == key);
+    }
 
     private static async Task<bool> TokenExistsAsync(
         SessionFixture f,
