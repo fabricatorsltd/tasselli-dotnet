@@ -1307,6 +1307,29 @@ with the provider tests, the persistence rules row and its guide section.
 It belongs to this RFC and ships in 0.36.0 only if it is ready with the
 rest; otherwise it moves to a later release, and phase one does not change.
 
+Implementation notes for phase two, where the code reads this document one way:
+
+- `AddTasselliProviderGrantStore` is generic, `AddTasselliProviderGrantStore<TContext>`,
+  like the other Entity Framework registrations: the store needs the context of the
+  identity tables.
+- The row authority, the protection scope and the audit authority come from
+  `StrongAuthenticationOptions.Authority`, since an unbound row has no subject.
+- The pruner is hosted by `AddTasselliIdentity` and does nothing until the store is
+  registered. "Needs `AddTasselliIdentity`" is checked as an `IStrongAuthenticationAuthority`
+  and an `IAuthenticationStateProtector`.
+- `provider_grants` has a `Version` column, bumped by every replacement. Deletes and
+  retries apply only to the version that was read, so a refreshed token is never deleted
+  as if it had been revoked.
+- A row that cannot be read is never deleted by the pruner. An unbound one is not reached
+  by an erasure either, so it is kept and signalled again every six hours.
+- Expired unbound Login rows follow the unlink schedule and `MaximumUnlinkAttempts`.
+- `BindAsync` binds unbound, active rows only. An access token never replaces a stored
+  refresh token. A login with no subject that revives a row queued by an unlink clears the
+  old subject.
+- A null `AccessTokenExpiresAt` under `ApiAccess` is treated as a token that does not
+  expire; the worst case is a dead token that later revokes as `AlreadyInvalid`.
+- Logs use direct `ILogger` calls, as the sibling Entity Framework stores do.
+
 ## Security considerations
 
 | Threat | Scenario | Control |
