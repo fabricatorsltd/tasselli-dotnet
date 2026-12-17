@@ -626,6 +626,7 @@ public sealed class ProviderTokenNativeTests
     [Theory]
     [InlineData("nonce")]
     [InlineData("azp")]
+    [InlineData("azp-trusted")]
     [InlineData("audience")]
     [InlineData("signature")]
     [InlineData("expired")]
@@ -680,6 +681,33 @@ public sealed class ProviderTokenNativeTests
         Assert.Equal(SecuritySeverity.High, signal.Severity);
         Assert.Equal("provider=test-provider", signal.Detail);
         rig.AssertNothingLeaked("someone-else");
+    }
+
+    // A nonce in a Google redeemed token is compared in the client's mode.
+    [Theory]
+    [InlineData("with-nonce", "delivered")]
+    [InlineData("nonce", "invalid")]
+    public async Task AGoogleNonceIsComparedHashedInSha256HexMode(
+        string variant,
+        string outcome
+    )
+    {
+        using var metrics = new CaptureMetrics();
+        var sink = new RecordingTokenSink();
+        await using Rig rig = await Rig.StartAsync(
+            sink,
+            profile: OidcProviderProfile.Google,
+            nonceMode: OidcNonceMode.Sha256Hex
+        );
+
+        using HttpResponseMessage response = await rig.ExchangeAsync(
+            failure: variant
+        );
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Single(rig.F.Completion.Logins);
+        Assert.Equal(outcome == "delivered" ? 1 : 0, sink.Received.Count);
+        Assert.Equal(1, metrics.Count("native-code", outcome));
     }
 
     [Theory]
@@ -792,7 +820,8 @@ public sealed class ProviderTokenNativeTests
             string? redemptionClientId = null,
             bool reauthentication = false,
             CountingClientSecretSource? secrets = null,
-            OidcProviderProfile profile = OidcProviderProfile.Apple
+            OidcProviderProfile profile = OidcProviderProfile.Apple,
+            OidcNonceMode? nonceMode = null
         )
         {
             bool google = profile == OidcProviderProfile.Google;
@@ -810,7 +839,8 @@ public sealed class ProviderTokenNativeTests
             OidcFixture f = await OidcFixture.StartAsync(
                 profile,
                 reauthentication: reauthentication,
-                nonceMode: google ? OidcNonceMode.Raw : OidcNonceMode.Sha256Hex,
+                nonceMode: nonceMode
+                    ?? (google ? OidcNonceMode.Raw : OidcNonceMode.Sha256Hex),
                 provider: provider =>
                     provider with
                     {
