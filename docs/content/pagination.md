@@ -1,8 +1,6 @@
 # Paginate by page, positional range or cursor
 
-Status: supplied in **0.15.0**. Version 0.14.0
-contains only the existing `PagedResult<T>` numbered-page response; it does not
-contain the APIs described below. Consumer adoption remains explicit.
+Status: supplied. Consumer adoption remains explicit.
 
 ## Contracts and endpoint policy
 

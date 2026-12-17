@@ -1,7 +1,6 @@
 # Scegli i pacchetti in base alle responsabilità
 
-Limita le dipendenze di ogni livello a quelle necessarie. La famiglia corrente
-è la 0.35.0. Indica esplicitamente la release e allinea le versioni dei pacchetti.
+Limita le dipendenze di ogni livello a quelle necessarie. Indica esplicitamente la release e allinea le versioni dei pacchetti.
 L'host resta responsabile di configurare middleware, credenziali, dati, job e
 policy di accesso dopo l'installazione di ogni adattatore.
 
@@ -27,13 +26,13 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | --- | --- | --- |
 | Autenticazione forte e sessioni locali | `Tasselli.Authentication`, `Tasselli.Authentication.AspNetCore`, `Tasselli.Authentication.EntityFrameworkCore` | [Scegli l'autenticazione](doc:authentication-paths) |
 | Accesso con Google, Apple o Microsoft | `Tasselli.Authentication.OpenIdConnect` | [BFF e OIDC](doc:bff-authentication) |
-| Audit trail delle operazioni (dalla 0.27.0) | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Riferimento](doc:api.tasselli.auditing) |
-| Database per tenant (dalla 0.32.0) | `Tasselli.Tenancy.EntityFrameworkCore` | [Database dei tenant](doc:tenant-databases) |
-| Route dell'inbox, hub e route di disiscrizione con un clic delle notifiche (dalla 0.32.0) | `Tasselli.Notifications.AspNetCore` | [Notifiche](doc:notifications#http-routes) |
-| Route e hub della presenza sui documenti, con il servizio e gli store in `Tasselli.Infrastructure` (dalla 0.35.0) | `Tasselli.Presence.AspNetCore` | [Presenza sui documenti](doc:presence#http-routes) |
-| Rilevamento delle intrusioni (dalla 0.28.0) | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoy e avvisi](doc:intrusion-detection) |
-| CLI dell'esercitazione di sicurezza (dalla 0.28.0) | `Tasselli.Detection.Drill.Tool` | [Esercitazione](doc:security-drill) |
-| CLI di verifica offline degli export di audit (dalla 0.29.0) | `Tasselli.Auditing.Tool` | [Verificare un'esportazione](doc:audit-trail#verify-an-export) |
+| Audit trail delle operazioni | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Riferimento](doc:api.tasselli.auditing) |
+| Database per tenant | `Tasselli.Tenancy.EntityFrameworkCore` | [Database dei tenant](doc:tenant-databases) |
+| Route dell'inbox, hub e route di disiscrizione con un clic delle notifiche | `Tasselli.Notifications.AspNetCore` | [Notifiche](doc:notifications#http-routes) |
+| Route e hub della presenza sui documenti, con il servizio e gli store in `Tasselli.Infrastructure` | `Tasselli.Presence.AspNetCore` | [Presenza sui documenti](doc:presence#http-routes) |
+| Rilevamento delle intrusioni | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoy e avvisi](doc:intrusion-detection) |
+| CLI dell'esercitazione di sicurezza | `Tasselli.Detection.Drill.Tool` | [Esercitazione](doc:security-drill) |
+| CLI di verifica offline degli export di audit | `Tasselli.Auditing.Tool` | [Verificare un'esportazione](doc:audit-trail#verify-an-export) |
 | Protezione dei segreti persistiti | `Tasselli.Security.DataProtection`, `Tasselli.Security.DataProtection.EntityFrameworkCore` | [Portachiavi e segreti di runtime](doc:secret-protection) |
 | Cache senza EF | `Tasselli.Caching.FusionCache` | [Ambiti e invalidazione](doc:caching) |
 | Log strutturati e OTLP | `Tasselli.Observability` | [Osservabilità](doc:observability) |
@@ -42,7 +41,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | Trasporto in tempo reale | `Tasselli.Realtime.SignalR` | [Riferimento](doc:api.tasselli.realtime.signalr) |
 | Calcolo delle occorrenze cron | `Tasselli.Scheduling.Cronos` | [Attività in background](doc:background-work) |
 | Instradamento tramite connessione e invio SMTP o Graph | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit`, `Tasselli.Mailing.MicrosoftGraph` | [Posta in uscita](doc:mail-setup) |
-| Invio di sistema tramite API Gmail (dalla 0.22.0) | `Tasselli.Mailing.Google` | [Posta transazionale](doc:transactional-mail) |
+| Invio di sistema tramite API Gmail | `Tasselli.Mailing.Google` | [Posta transazionale](doc:transactional-mail) |
 | Template revisionati con dati JSON | `Tasselli.Templating.Scriban` | [Composizione delle email](doc:connected-mail) |
 | Validatori e decoratori per gli handler | `Tasselli.Validation` | [Sviluppo](doc:authoring) |
 | Integrazione MCP progressiva nell'applicazione | `Tasselli.Mcp.Contracts`, `Tasselli.Mcp`, `Tasselli.Mcp.AspNetCore` | [Responsabilità dell'integrazione MCP](doc:mcp) |

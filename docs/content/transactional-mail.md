@@ -10,7 +10,7 @@ senders:
 - `AddTasselliGoogleSystemMail` in `Tasselli.Mailing.Google`, which sends
   through the Gmail API from one Google Workspace mailbox.
 
-Both senders are available since **0.22.0**. Each registers the host's
+Each sender registers the host's
 `IMailTransport` in place of SMTP from `AddTasselliMail`; register only one,
 because a second registration of any of the three throws at startup. The Tasselli contract for the Graph
 sender is in [connected mail](doc:connected-mail#app-only-microsoft-graph-sender).
@@ -522,7 +522,7 @@ check the delivered headers for `dkim=pass` and `dmarc=pass` before you rely on 
 
 ## Send files
 
-Since 0.35.0 a system mail can carry up to 10 attachments, by value or by
+A system mail can carry up to 10 attachments, by value or by
 reference to a record revision your product stores (see
 [attachments](doc:connected-mail#attachments) for the allowlist, the file name
 rules and the limits). Attachments are part of the MIME, so they count toward
@@ -571,7 +571,7 @@ draft are in [large mail over Graph](doc:connected-mail#large-mail-over-microsof
 
 ## Add a List-Unsubscribe header
 
-Available since **0.23.0**. Mail that a recipient can opt out of, such as a newsletter or a digest, can carry
+Mail that a recipient can opt out of, such as a newsletter or a digest, can carry
 the `List-Unsubscribe` header from RFC 2369 and the one-click
 `List-Unsubscribe-Post` header from RFC 8058. Set `ListUnsubscribe` on the
 `OutgoingMail`:

@@ -1,7 +1,5 @@
 # Request presentation and runtime app translations
 
-Status: supplied in **0.15.0**. These APIs are not in 0.14.0.
-
 `AddTasselliPresentation` and `UseTasselliPresentation` provide a scoped
 `RequestPresentation` without changing CurrentCulture/CurrentUICulture. Explicit
 supported locales and timezones are resolved at startup, independently of the
@@ -17,7 +15,7 @@ and deterministic language fallback; unsupported languages use the default.
 Invalid, duplicate or unsupported explicit overrides return a no-store 400
 `Presentation.InvalidPreferences`; bounded negotiation prevents unbounded input.
 
-Version **0.16.0** also applies parent-language fallback to explicit
+Parent-language fallback also applies to explicit
 overrides: `x-locale: it` resolves to supported `it-IT`, just as Accept-Language
 does. `RejectUnsupportedOverrides` defaults to true; setting it to false makes
 unsupported, well-formed overrides use the configured default. The scoped
@@ -51,8 +49,8 @@ translation keys remain stable machine identifiers alongside translated text.
 
 ## Response controls
 
-Status: **supplied in 0.18.0**, not included in 0.17.0. Resolution,
-strictness, invariant serialization and UTC defaults are unchanged. New options:
+Resolution, strictness, invariant serialization and UTC defaults are
+unchanged. Options:
 
 | Option | Default | Behavior |
 | --- | --- | --- |
@@ -140,7 +138,7 @@ consumer work; no frontend is supplied here.
 
 ### Catalog bounds
 
-Status: configurable in **0.23.0**; earlier versions apply the defaults below.
+Catalog bounds are configurable; the defaults are below.
 `TranslationCatalogComposer` rejects a catalog that exceeds any bound with an
 ArgumentException. Locales are limited to 64 characters and revisions to 128;
 these are fixed. The other bounds come from `TranslationCatalogOptions`:
@@ -176,9 +174,9 @@ Raise `MaximumKeyLength` the same way if the product allows keys longer than
 catalog is held in memory once per composed snapshot, so budget the cache for
 the largest catalog you admit.
 
-## Request-zone JSON and host/background controls (0.19.0)
+## Request-zone JSON and host/background controls
 
-Status: **supplied in 0.19.0**, not in 0.18.0. The existing defaults preserve
+The existing defaults preserve
 explicit DateTimeOffset offsets and do not convert UTC output automatically.
 For products whose BFF always forwards the effective preference headers, opt in:
 
@@ -252,13 +250,13 @@ never logged/echoed. This includes duplicates, comma-joined, empty and overlong
 values reaching the middleware. HTTP server/proxy protocol parsing can still
 reject invalid wire headers before Tasselli runs. Strict mode remains the
 unchanged default; malformed Accept-Language negotiation remains bounded and
-strict. Earlier sections describing non-strict malformed rejection apply through
-0.18.0 only. This opt-in compatibility change is intentional, not a global change
+strict. Earlier sections describing non-strict malformed rejection are superseded by
+this rule. This opt-in compatibility change is intentional, not a global change
 to request validation.
 
 ## Calendar days in a zone
 
-Status: **supplied in 0.23.0**. `IZonedClock` in Tasselli.Kernel.Common
+`IZonedClock` in Tasselli.Kernel.Common
 answers calendar-day questions in one zone. `Today` is the current `DateOnly`
 in that zone, read from the injected `TimeProvider`. `StartOfDay(date)` is the
 first instant of the date and `EndOfDay(date)` is the exclusive end, equal to
@@ -301,8 +299,7 @@ DateTimeOffset until = clock.EndOfDay(clock.Today);
 
 `InboxMessagePattern` in `Tasselli.Application.Notifications` formats the
 texts of notifications: named placeholders and plural selection, a subset of
-ICU MessageFormat. It is plain code with no I/O and no persistence. Available
-since **0.32.0**.
+ICU MessageFormat. It is plain code with no I/O and no persistence.
 
 ```csharp
 InboxMessagePattern pattern = InboxMessagePattern.Parse(

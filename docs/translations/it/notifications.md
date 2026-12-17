@@ -1,6 +1,6 @@
 # Notifiche
 
-Disponibili dalla **0.32.0**. Le notifiche danno a ogni persona un'inbox per
+Le notifiche danno a ogni persona un'inbox per
 scope del prodotto con un conteggio dei non letti, posta immediata o raccolta in
 un digest, un avviso in tempo reale quando arriva qualcosa di nuovo,
 preferenze per tipo e canale e una disiscrizione con un clic in ogni mail da

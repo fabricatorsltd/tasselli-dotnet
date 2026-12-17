@@ -1,7 +1,5 @@
 # Presentazione della richiesta e traduzioni delle app a runtime
 
-Disponibile dalla **0.15.0**. Le API descritte qui sono assenti nella 0.14.0.
-
 `AddTasselliPresentation` e `UseTasselliPresentation` forniscono un
 `RequestPresentation` con scope, mantenendo CurrentCulture/CurrentUICulture.
 I locale e i fusi orari supportati sono dichiarati esplicitamente e risolti
@@ -22,7 +20,7 @@ valide, duplicate o non supportate restituiscono HTTP 400 con la direttiva
 no-store e il codice `Presentation.InvalidPreferences`. La negoziazione
 applica limiti all'input.
 
-Dalla **0.16.0**, il fallback dalla lingua di base a un locale supportato vale
+Il fallback dalla lingua di base a un locale supportato vale
 anche per le preferenze esplicite. `x-locale: it` viene risolto in `it-IT`
 quando supportato, come in Accept-Language. `RejectUnsupportedOverrides` ha
 valore predefinito true. Se lo imposti a false, i valori non supportati ma
@@ -64,9 +62,9 @@ identificatori stabili per le macchine accanto al testo tradotto.
 
 ## Controlli della risposta
 
-Disponibili dalla **0.18.0**. Risoluzione, convalida rigorosa,
+Risoluzione, convalida rigorosa,
 serializzazione invariante e valori predefiniti UTC restano invariati.
-Sono disponibili le opzioni seguenti.
+Opzioni:
 
 | Opzione | Valore predefinito | Comportamento |
 | --- | --- | --- |
@@ -169,8 +167,8 @@ e l'integrazione dei testi nel proprio frontend.
 
 ### Limiti dei cataloghi
 
-Configurabili dalla **0.23.0**; le versioni precedenti applicano i valori
-predefiniti indicati sotto. `TranslationCatalogComposer` rifiuta con una
+I limiti dei cataloghi sono configurabili; i valori predefiniti sono indicati
+sotto. `TranslationCatalogComposer` rifiuta con una
 ArgumentException un catalogo che supera un limite. Locale e revisione restano
 fissi a 64 e 128 caratteri. Gli altri limiti provengono da
 `TranslationCatalogOptions`:
@@ -207,9 +205,9 @@ lunghe di 256 caratteri, e dimensiona `MaximumCatalogLength` per quella
 lunghezza. Un catalogo con limiti alzati resta in memoria una volta per ogni
 snapshot composto: dimensiona la cache per il catalogo più grande che ammetti.
 
-## JSON nel fuso della richiesta e controlli per host e worker (0.19.0)
+## JSON nel fuso della richiesta e controlli per host e worker
 
-Disponibile dalla **0.19.0**. Le impostazioni predefinite conservano gli
+Le impostazioni predefinite conservano gli
 offset espliciti di DateTimeOffset e lasciano invariati in automatico i
 valori UTC in uscita. Per i prodotti il cui BFF inoltra sempre le
 intestazioni delle preferenze effettive, abilita esplicitamente l'opzione.
@@ -304,12 +302,12 @@ server HTTP o nel proxy può comunque rifiutare intestazioni non valide
 prima che Tasselli le elabori. La modalità rigorosa rimane l'impostazione
 predefinita e la negoziazione di Accept-Language malformato rimane limitata
 e rigorosa. Il rifiuto dei valori malformati in modalità permissiva,
-descritto nelle sezioni precedenti, vale fino alla 0.18.0. La modifica
+descritto nelle sezioni precedenti, è sostituito da questa regola. La modifica
 di compatibilità si applica solo se abiliti il fallback.
 
 ## Giorni di calendario in un fuso
 
-Disponibile dalla **0.23.0**. `IZonedClock`, in Tasselli.Kernel.Common,
+`IZonedClock`, in Tasselli.Kernel.Common,
 risponde a domande sui giorni di calendario in un unico fuso. `Today` è la
 data corrente (`DateOnly`) in quel fuso, letta dal `TimeProvider` iniettato.
 `StartOfDay(date)` è il primo istante della data ed `EndOfDay(date)` è la fine
@@ -354,7 +352,6 @@ DateTimeOffset until = clock.EndOfDay(clock.Today);
 `InboxMessagePattern` in `Tasselli.Application.Notifications` formatta i testi
 delle notifiche: segnaposto con nome e selezione del plurale, un sottoinsieme di
 ICU MessageFormat. È codice semplice, senza I/O e senza persistenza.
-Disponibile dalla **0.32.0**.
 
 ```csharp
 InboxMessagePattern pattern = InboxMessagePattern.Parse(

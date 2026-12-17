@@ -2,7 +2,7 @@
 
 Choose SMTP, Microsoft Graph or the Gmail API, protect runtime secrets and preserve the difference
 between provider acceptance and delivery. Tasselli supplies sending adapters
-and, since 0.24.0, a mail outbox with retry, a delivery log and redacted
+and a mail outbox with retry, a delivery log and redacted
 previews; campaigns, mailing lists, pacing and recipient consent belong to the
 application.
 
@@ -13,15 +13,15 @@ application.
 | One deployment-owned SMTP sender | `AddTasselliMail` and `IMailTransport` | Trusted host SMTP settings and authorized system-mail use |
 | Customers configure their own SMTP | `AddTasselliConnectedSmtp` and `IConnectedMailTransport` | Current connection authority and runtime settings source |
 | Microsoft 365 mailbox or shared mailbox | `AddTasselliGraphMail` and `IConnectedMailTransport` | Exact selected mailbox, approved OAuth grant and token source |
-| One Microsoft 365 system mailbox (since 0.22.0) | `AddTasselliGraphSystemMail` and `IMailTransport` | Entra app certificate, Exchange RBAC scope and allowed senders |
-| One Google Workspace system mailbox (since 0.22.0) | `AddTasselliGoogleSystemMail` and `IMailTransport` | Service account key, `gmail.send` domain-wide delegation and allowed senders |
+| One Microsoft 365 system mailbox | `AddTasselliGraphSystemMail` and `IMailTransport` | Entra app certificate, Exchange RBAC scope and allowed senders |
+| One Google Workspace system mailbox | `AddTasselliGoogleSystemMail` and `IMailTransport` | Service account key, `gmail.send` domain-wide delegation and allowed senders |
 | HTML/text from reviewed data | Optional Scriban adapter | Reviewed template, JSON data and rendering budget |
 
 A relay is not a requirement for Microsoft 365: use Graph with the mailbox's
 approved application/delegated permissions. A user login through Microsoft OIDC
 does not automatically grant access to their mail. Gmail/Workspace sending via
 SMTP OAuth needs the product's corresponding Google grant/token implementation.
-Since 0.22.0: app-only system senders for one Microsoft 365 or Google Workspace
+App-only system senders for one Microsoft 365 or Google Workspace
 mailbox; [transactional mail](doc:transactional-mail) covers DNS and tenant setup.
 
 ## Store configuration, not live clients
@@ -76,7 +76,7 @@ when selecting host and per-connection limits.
 
 ## Attach files
 
-Since 0.35.0 a mail carries up to 10 bounded attachments, by value or as a
+A mail carries up to 10 bounded attachments, by value or as a
 reference to a record revision your product stores, from an allowlist of media
 types (PDF, XML, plain text, CSV, PNG, JPEG, plus the types you add). The
 attachments count toward the MIME limits above, so raise `MaximumMimeBytes`
@@ -92,7 +92,7 @@ an attachment stays your responsibility: see
 
 Persist the business change and outbox intent atomically. A worker then leases the
 item, resolves current authority, renders if needed and submits outside that database
-transaction. Persist the outcome before advancing the queue. Since 0.24.0
+transaction. Persist the outcome before advancing the queue.
 `AddTasselliMailOutbox` and `AddTasselliMailOutboxDispatcher` do this for
 you; see [the outbox](doc:background-work#persist-before-delivery). With one
 database per tenant, `AddTasselliTenantMailOutboxDispatcher` sends the outbox of

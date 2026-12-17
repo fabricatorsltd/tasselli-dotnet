@@ -10,7 +10,7 @@ uno dei due mittenti solo applicazione:
 - `AddTasselliGoogleSystemMail` in `Tasselli.Mailing.Google`, che invia
   tramite l'API Gmail da una sola casella Google Workspace.
 
-Entrambi i mittenti sono disponibili dalla **0.22.0**. Ciascuno registra
+Ciascun mittente registra
 l'`IMailTransport` dell'host al posto di SMTP di `AddTasselliMail`; registrane
 uno solo, perché una seconda registrazione di uno qualsiasi dei tre genera
 un'eccezione all'avvio. Il contratto Tasselli del mittente Graph è descritto in
@@ -554,7 +554,7 @@ intestazioni recapitate prima di farci affidamento.
 
 ## Inviare file
 
-Dalla 0.35.0 una mail di sistema può portare fino a 10 allegati, per valore o come
+Una mail di sistema può portare fino a 10 allegati, per valore o come
 riferimento a una revisione di un record che il tuo prodotto conserva (vedi
 [allegati](doc:connected-mail#attachments) per la allowlist, le regole sui nomi dei
 file e i limiti). Gli allegati fanno parte del MIME, quindi contano nel budget MIME
@@ -606,7 +606,7 @@ nuovi tentativi, la tabella degli esiti e come trovare una bozza residua sono in
 
 ## Aggiungere l'intestazione List-Unsubscribe
 
-Disponibile dalla **0.23.0**. La posta da cui il destinatario può disiscriversi, come una newsletter o un
+La posta da cui il destinatario può disiscriversi, come una newsletter o un
 riepilogo, può includere l'intestazione `List-Unsubscribe` della RFC 2369 e
 l'intestazione `List-Unsubscribe-Post` della RFC 8058 per la disiscrizione con un
 clic. Imposta `ListUnsubscribe` su `OutgoingMail`:

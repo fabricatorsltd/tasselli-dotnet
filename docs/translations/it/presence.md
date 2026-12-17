@@ -1,6 +1,6 @@
 # Presenza sui documenti
 
-Disponibile dalla **0.35.0**. La presenza dice a una pagina chi altro ha aperto
+La presenza dice a una pagina chi altro ha aperto
 lo stesso record e se ha modifiche non salvate. Una pagina invia un beat ogni 20
 secondi per una risorsa opaca, Tasselli conserva in uno store condiviso una
 voce di breve durata per ogni pagina aperta, e uno snapshot elenca i soggetti

@@ -4,7 +4,7 @@ Keep transactional mail templates in the database, one row per app, key and
 locale, and render them into `OutgoingMail` through the existing
 `ITemplateRenderer`. Tasselli owns the locale allowlist, the fallback chain
 and the revision; the product owns the template text, who may edit it and when
-mail is sent. Available since **0.22.0**.
+mail is sent.
 
 ## Register templates and the store
 
@@ -24,7 +24,7 @@ services.AddTasselliMailTemplateStore<AppDbContext>();
 `AddTasselliMailTemplates` also registers the Scriban renderer with its
 default bounds. Startup fails when the allowlist is empty, has invalid or
 case-insensitive duplicate tags, or does not contain the default. Call it once:
-since **0.23.0** a second call throws `InvalidOperationException` before it
+a second call throws `InvalidOperationException` before it
 registers anything, instead of running both configure callbacks. The store uses
 the host's `IDbContextFactory<AppDbContext>`. Apply the mapping and generate the
 migration with your own EF tooling; Tasselli ships no migrations:
@@ -39,7 +39,7 @@ and the last update in UTC ticks.
 
 ## Ship templates with the application
 
-Available since **0.23.0**. Templates that the product owns, such as system
+Templates that the product owns, such as system
 mail, can ship as JSON files inside the application instead of rows that a
 person edits. Write one file per app and locale:
 
@@ -61,7 +61,7 @@ person edits. Write one file per app and locale:
 ```
 
 - `format` must be `1`. `appId`, `locale`, `templates`, and each entry's `key`
-  and `subject` are required; `text`, `html`, `htmlKind` and, since 0.24.0,
+  and `subject` are required; `text`, `html`, `htmlKind` and
   `layout` are optional. An entry needs `text`, `html` or both.
   `htmlKind` is `Html` (the default) or `HtmlExplicitEscaping`.
 - There is no revision field: each revision is computed with
@@ -217,7 +217,7 @@ the HTML body. Images are not stored in the template row.
 
 ## Wrap mail in a layout
 
-Available since **0.24.0**. A template can name a layout row of the same app
+A template can name a layout row of the same app
 with `LayoutKey`. Rendering then works in two passes: the template renders
 first, and the layout renders around it.
 
@@ -278,7 +278,7 @@ await templates.SaveAsync(
 
 ## Derive the text from HTML
 
-Available since **0.24.0**. A template or layout with HTML may leave
+A template or layout with HTML may leave
 `TextSource` null. The text is then derived from the rendered HTML by
 `IMailTextDeriver`; `HtmlMailTextDeriver` is registered by
 `AddTasselliMail`, `AddTasselliConnectedMail`,
@@ -301,18 +301,14 @@ With a layout, a template's text is its rendered `TextSource` or its derived
 HTML, and the final text is the layout's `TextSource` rendered with `text`, or
 the text derived from the final HTML.
 
-Roll this out in two steps. A 0.23 node does not read the layout key, so it
-sends a layout template without its layout, and it fails on rows whose text
-source is null. Author no such rows until every node runs 0.24.0.
-
 ## Edit templates and revisions
 
 `IMailTemplateStore.SaveAsync` creates or replaces a row and sets its revision
 from the content: `MailTemplateContent.ComputeRevision()` is a SHA-256 of the
 subject, text and HTML sources, the HTML mode and the layout key. Every edit
 therefore changes the revision, and seed migrations can compute the same value.
-Content without a layout and with a text source keeps the revision it had in
-0.23, so stored revisions stay valid. Pass the revision
+Content without a layout and with a text source keeps its revision when you
+add layouts, so stored revisions stay valid. Pass the revision
 you read as `expectedRevision` to reject concurrent edits; `null` is returned on
 conflict. Save through `LocalizedMailTemplates.SaveAsync`, which stores the
 allowlisted spelling of the locale and rejects others; the store alone accepts

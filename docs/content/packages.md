@@ -1,7 +1,6 @@
 # Choose packages by responsibility
 
-Use the smallest dependency surface needed by each layer. The current family is
-0.35.0; pin an explicit release and keep its packages aligned. Installing an
+Use the smallest dependency surface needed by each layer. Pin an explicit release and keep its packages aligned. Installing an
 adapter does not configure middleware, credentials, data, jobs or access policy.
 
 Stable releases are available from nuget.org. Use the fabricators GitHub
@@ -26,13 +25,13 @@ only in the integration layer that actually needs it.
 | --- | --- | --- |
 | Strong authentication and local sessions | `Tasselli.Authentication`, `Tasselli.Authentication.AspNetCore`, `Tasselli.Authentication.EntityFrameworkCore` | [Choose authentication](doc:authentication-paths) |
 | Google/Apple/Microsoft sign-in | `Tasselli.Authentication.OpenIdConnect` | [BFF and OIDC](doc:bff-authentication) |
-| Operation audit trail (since 0.27.0) | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Reference](doc:api.tasselli.auditing) |
-| Per-tenant databases (since 0.32.0) | `Tasselli.Tenancy.EntityFrameworkCore` | [Tenant databases](doc:tenant-databases) |
-| Notification inbox routes, hub and one-click unsubscribe route (since 0.32.0) | `Tasselli.Notifications.AspNetCore` | [Notifications](doc:notifications#http-routes) |
-| Document presence routes and hub, with the service and stores in `Tasselli.Infrastructure` (since 0.35.0) | `Tasselli.Presence.AspNetCore` | [Document presence](doc:presence#http-routes) |
-| Intrusion detection (since 0.28.0) | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoys and alerts](doc:intrusion-detection) |
-| Security drill CLI (since 0.28.0) | `Tasselli.Detection.Drill.Tool` | [Drill](doc:security-drill) |
-| Offline audit export verification CLI (since 0.29.0) | `Tasselli.Auditing.Tool` | [Verify an export](doc:audit-trail#verify-an-export) |
+| Operation audit trail | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Reference](doc:api.tasselli.auditing) |
+| Per-tenant databases | `Tasselli.Tenancy.EntityFrameworkCore` | [Tenant databases](doc:tenant-databases) |
+| Notification inbox routes, hub and one-click unsubscribe route | `Tasselli.Notifications.AspNetCore` | [Notifications](doc:notifications#http-routes) |
+| Document presence routes and hub, with the service and stores in `Tasselli.Infrastructure` | `Tasselli.Presence.AspNetCore` | [Document presence](doc:presence#http-routes) |
+| Intrusion detection | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoys and alerts](doc:intrusion-detection) |
+| Security drill CLI | `Tasselli.Detection.Drill.Tool` | [Drill](doc:security-drill) |
+| Offline audit export verification CLI | `Tasselli.Auditing.Tool` | [Verify an export](doc:audit-trail#verify-an-export) |
 | Protected persisted secrets | `Tasselli.Security.DataProtection`, `Tasselli.Security.DataProtection.EntityFrameworkCore` | [Key ring and runtime secrets](doc:secret-protection) |
 | Cache without EF | `Tasselli.Caching.FusionCache` | [Scope and invalidation](doc:caching) |
 | Structured logs and OTLP | `Tasselli.Observability` | [Observability](doc:observability) |
@@ -41,7 +40,7 @@ only in the integration layer that actually needs it.
 | Realtime transport | `Tasselli.Realtime.SignalR` | [Reference](doc:api.tasselli.realtime.signalr) |
 | Cron calculation | `Tasselli.Scheduling.Cronos` | [Background work](doc:background-work) |
 | Connection dispatch and SMTP/Graph sending | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit`, `Tasselli.Mailing.MicrosoftGraph` | [Outgoing mail](doc:mail-setup) |
-| Gmail API system sending (since 0.22.0) | `Tasselli.Mailing.Google` | [Transactional mail](doc:transactional-mail) |
+| Gmail API system sending | `Tasselli.Mailing.Google` | [Transactional mail](doc:transactional-mail) |
 | Reviewed JSON-data templates | `Tasselli.Templating.Scriban` | [Mail composition](doc:connected-mail) |
 | Validators and handler decorators | `Tasselli.Validation` | [Authoring](doc:authoring) |
 | Progressive application MCP | `Tasselli.Mcp.Contracts`, `Tasselli.Mcp`, `Tasselli.Mcp.AspNetCore` | [MCP boundaries](doc:mcp) |

@@ -34,7 +34,7 @@ connettore non è un'app nativa fidata solo perché può ottenere un token OAuth
 
 ## Telemetria
 
-Disponibile dalla **0.35.0**. Tasselli si sottoscrive al meter e alla sorgente
+Tasselli si sottoscrive al meter e alla sorgente
 `Tasselli.Mcp` e al meter e alla sorgente `Experimental.ModelContextProtocol`
 dell'SDK MCP in ogni host che chiama `AddTasselliObservability` (vedi
 [osservabilità](doc:observability#know-what-tasselli-records)). Nessuna
@@ -64,12 +64,10 @@ oppure il nome del tipo di eccezione senza namespace, come
 `InvalidOperationException`. Ogni rifiuto ora lascia uno span in errore, una
 metrica e un log Warning.
 
-**Rinominati nella 0.35.0.** Lo span `mcp.tool.call` ora è
-`execute_tool {tool}` e il tag `mcp.tool.name` ora è `gen_ai.tool.name`, come
-nelle convenzioni OpenTelemetry per gli strumenti di AI generativa. Il tag
-viene impostato prima dell'autorizzazione, quindi una chiamata rifiutata porta
-il suo id di catalogo oppure `unknown`. Aggiorna le query sulle tracce e i
-dashboard che usano i vecchi nomi.
+Lo span è `execute_tool {tool}` e il tag è `gen_ai.tool.name`, come nelle
+convenzioni OpenTelemetry per gli strumenti di AI generativa. Il tag viene
+impostato prima dell'autorizzazione, quindi una chiamata rifiutata porta il suo
+id di catalogo oppure `unknown`.
 
 I warning sono `MCP tool {ToolId} refused with {Reason}`,
 `MCP tool {ToolId} failed with {ErrorType}`,

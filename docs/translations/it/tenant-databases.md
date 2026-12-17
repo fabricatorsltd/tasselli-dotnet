@@ -5,7 +5,7 @@ contratto che notifiche e audit trail condividono per trovare il database di
 uno scope, di un indice o di un contesto. Un host con un solo database registra
 il router integrato; un host con un database per tenant implementa
 `ITenantDatabaseRouter` una sola volta per ogni funzionalità che lo usa: notifiche,
-audit trail e, dalla 0.35.0, l'outbox della posta. Disponibile dalla **0.32.0**.
+audit trail e l'outbox della posta.
 
 Il pacchetto referenzia EF Core e le astrazioni di DI, logging e hosting, e
 nessun altro pacchetto Tasselli.
@@ -131,7 +131,7 @@ le query del proprio proprietario.
 
 ## Posta
 
-Dalla 0.35.0 l'outbox della posta è la terza funzionalità che usa il router. Un
+L'outbox della posta è la terza funzionalità che usa il router. Un
 host con un database per tenant registra:
 
 ```csharp

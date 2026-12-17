@@ -1,22 +1,20 @@
 # OIDC scopes and optional profile data
 
-Available since **0.20.0**, not included in 0.19.0. Configure provider consent
+Configure provider consent
 without replacing the protocol handler or changing existing consumers implicitly.
 
 ## Configure exact scopes
 
-Since **0.31.0**, `OidcProvider.Scopes` defaults to `["openid", "email", "profile"]`
+`OidcProvider.Scopes` defaults to `["openid", "email", "profile"]`
 for Google and Microsoft, which send the `name` claim (and Google the `picture`
 claim) only when `profile` is requested, and to `["openid", "email"]` for Apple. Apple has no
 `profile` scope: its name arrives only in the unsigned first-login `user` form
-field, which Tasselli ignores. Before 0.31.0 every provider defaulted to
-`["openid", "email"]`. The default follows the profile passed to the
+field, which Tasselli ignores. The default follows the profile passed to the
 constructor; changing `Profile` later with a `with` expression keeps the
 earlier default.
 
 An explicit list replaces that default; Tasselli never appends hidden scopes.
-To keep the Google or Microsoft consent screen without the profile request, as
-before 0.31.0:
+To keep the Google or Microsoft consent screen without the profile request:
 
 ```csharp
 services.AddTasselliOidc(new OidcProvider(
@@ -67,7 +65,7 @@ Provider tokens remain excluded from completion, responses and diagnostic string
 
 ## Read optional email claims
 
-From **0.21.2**, `OidcExternalIdentity.EmailDomainOwnerVerified` carries the
+`OidcExternalIdentity.EmailDomainOwnerVerified` carries the
 signed `xms_edov` claim and `IsPrivateEmail` carries the signed `is_private_email`
 claim, in both web and native completion. Tasselli reads both from the
 validated ID token whichever provider signed it. An absent claim produces null.

@@ -2,7 +2,7 @@
 
 Scegli SMTP, Microsoft Graph o la Gmail API, proteggi i segreti a runtime e distingui
 l'accettazione del provider dal recapito. Tasselli fornisce gli adattatori di
-invio e, dalla 0.24.0, una outbox con nuovi tentativi, un registro degli invii e
+invio e una outbox con nuovi tentativi, un registro degli invii e
 anteprime oscurate. L'applicazione gestisce campagne, liste, frequenza di invio
 e consenso dei destinatari.
 
@@ -13,16 +13,16 @@ e consenso dei destinatari.
 | Un mittente SMTP gestito dalla distribuzione | `AddTasselliMail` e `IMailTransport` | Impostazioni SMTP attendibili dell'host e uso autorizzato della posta di sistema |
 | Clienti che configurano il proprio SMTP | `AddTasselliConnectedSmtp` e `IConnectedMailTransport` | Autorità corrente della connessione e fonte delle impostazioni a runtime |
 | Casella Microsoft 365, anche condivisa | `AddTasselliGraphMail` e `IConnectedMailTransport` | Casella esatta selezionata, autorizzazione OAuth approvata e fonte dei token |
-| Una casella di sistema Microsoft 365 (dalla 0.22.0) | `AddTasselliGraphSystemMail` e `IMailTransport` | Certificato dell'app Entra, ambito RBAC di Exchange e mittenti consentiti |
-| Una casella di sistema Google Workspace (dalla 0.22.0) | `AddTasselliGoogleSystemMail` e `IMailTransport` | Chiave del service account, delega a livello di dominio `gmail.send` e mittenti consentiti |
+| Una casella di sistema Microsoft 365 | `AddTasselliGraphSystemMail` e `IMailTransport` | Certificato dell'app Entra, ambito RBAC di Exchange e mittenti consentiti |
+| Una casella di sistema Google Workspace | `AddTasselliGoogleSystemMail` e `IMailTransport` | Chiave del service account, delega a livello di dominio `gmail.send` e mittenti consentiti |
 | Testo o HTML da dati verificati | Adattatore Scriban facoltativo | Template verificato, dati JSON e limiti di rendering |
 
 Microsoft 365 può usare Graph con le autorizzazioni applicative o
 delegate approvate per la casella, senza un relay. L'accesso utente
 tramite Microsoft OIDC non concede automaticamente l'accesso alla
 posta. L'invio Gmail/Workspace via SMTP OAuth richiede che il prodotto
-implementi le autorizzazioni e i token Google corrispondenti. Dalla
-0.22.0: mittenti di sistema solo applicazione per una casella Microsoft 365
+implementi le autorizzazioni e i token Google corrispondenti. Mittenti
+di sistema solo applicazione per una casella Microsoft 365
 o Google Workspace; [posta transazionale](doc:transactional-mail) descrive la
 configurazione del DNS e del tenant.
 
@@ -89,7 +89,7 @@ per scegliere i limiti dell'host e delle singole connessioni.
 
 ## Allegare file
 
-Dalla 0.35.0 una mail porta fino a 10 allegati limitati, per valore o come
+Una mail porta fino a 10 allegati limitati, per valore o come
 riferimento a una revisione di un record che il tuo prodotto conserva, da una
 allowlist di media type (PDF, XML, testo semplice, CSV, PNG, JPEG, più i tipi che
 aggiungi). Gli allegati contano nei limiti MIME sopra, quindi aumenta
@@ -107,7 +107,7 @@ Salva in modo atomico la modifica di business e l'intento nell'outbox.
 Un worker acquisisce quindi un lease sull'elemento, risolve l'autorità
 corrente, esegue il rendering se necessario e invia fuori da quella
 transazione del database. Salva l'esito prima di avanzare nella coda.
-Dalla 0.24.0 lo fanno `AddTasselliMailOutbox` e
+Lo fanno `AddTasselliMailOutbox` e
 `AddTasselliMailOutboxDispatcher`; consulta
 [l'outbox](doc:background-work#persist-before-delivery). Con un database per
 tenant, `AddTasselliTenantMailOutboxDispatcher` invia l'outbox di ogni database del

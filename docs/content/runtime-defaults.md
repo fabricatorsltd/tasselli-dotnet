@@ -1,9 +1,7 @@
 # UTC instants and invariant technical culture
 
-Status: supplied in **0.15.0**; **0.18.0** preserves explicit
-DateTimeOffset output offsets and adds an explicit UTC-only output policy.
-Versions 0.15.0-0.17.0 normalize both input and output to UTC. Version 0.14.0
-does not supply these configuration methods. This contract is independent of
+Status: supplied. Explicit DateTimeOffset output offsets are preserved, and an
+explicit UTC-only output policy is available. This contract is independent of
 machine locale/TZ.
 
 Call `TasselliRuntime.UseInvariantCulture()` from `Tasselli.Kernel.Common`
@@ -82,9 +80,9 @@ timezone/culture databases. Configuration must work on Windows, Linux and macOS
 without selecting the local machine timezone. Consumer adoption, schema/data
 migration and product frontend localization remain explicit operations.
 
-## Additional explicit policies (0.19.0)
+## Additional explicit policies
 
-Status: supplied in **0.19.0**; the 0.18.0 defaults above remain unchanged.
+Status: supplied; the defaults above remain unchanged.
 `JsonTimeOptions.ConfigureTimestamps` and `ConfigureNumbers` default to true.
 Disable the latter to preserve existing `JsonNumberHandling` when adopting date
 validation; disable the former for number-only configuration. A disabled switch

@@ -5,8 +5,7 @@ ogni regola di rilevamento su cui conti raggiunga i tuoi sink. L'esercitazione
 fa scattare ogni regola che si può esercitare attraverso la tua pipeline HTTP
 reale, attende che ogni avviso sia consegnato a ogni sink previsto dal routing
 e restituisce un report. Eseguila in CI e prima di una release: un percorso di
-avviso che non è mai stato esercitato è un'ipotesi. Disponibile dalla
-**0.28.0**.
+avviso che non è mai stato esercitato è un'ipotesi.
 
 L'esercitazione richiede il [rilevamento delle intrusioni](doc:intrusion-detection)
 registrata con gli avvisi e, per le regole sugli account, i decoy. Esiste solo

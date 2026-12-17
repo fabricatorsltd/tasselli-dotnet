@@ -30,7 +30,7 @@ trusted native app simply because it can obtain an OAuth token.
 
 ## Telemetry
 
-Available since **0.35.0**. Tasselli subscribes to the `Tasselli.Mcp` meter
+Tasselli subscribes to the `Tasselli.Mcp` meter
 and source and to the MCP SDK's `Experimental.ModelContextProtocol` source and
 meter in every host that calls `AddTasselliObservability` (see
 [observability](doc:observability#know-what-tasselli-records)). Nothing here
@@ -58,11 +58,9 @@ for a refused request, or the name of the exception type without its namespace,
 such as `InvalidOperationException`. Every refusal now leaves an Error span, a
 metric and a Warning log.
 
-**Renamed in 0.35.0.** The span `mcp.tool.call` is now `execute_tool {tool}`
-and the tag `mcp.tool.name` is now `gen_ai.tool.name`, following the
-OpenTelemetry conventions for generative AI tools. The tag is set before
-authorization, so a refused call carries its catalog id or `unknown`. Update
-trace queries and dashboards that use the old names.
+The span is `execute_tool {tool}` and the tag is `gen_ai.tool.name`, following
+the OpenTelemetry conventions for generative AI tools. The tag is set before
+authorization, so a refused call carries its catalog id or `unknown`.
 
 The warnings are `MCP tool {ToolId} refused with {Reason}`,
 `MCP tool {ToolId} failed with {ErrorType}`,

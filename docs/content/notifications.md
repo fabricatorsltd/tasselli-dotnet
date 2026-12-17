@@ -1,6 +1,6 @@
 # Notifications
 
-Available since **0.32.0**. Notifications give each person an inbox per
+Notifications give each person an inbox per
 product scope with an unread count, mail that is immediate or collected into a
 digest, a realtime nudge when something new arrives, preferences per type and
 channel, and a one-click unsubscribe in every mail a person can opt out of.

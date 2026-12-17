@@ -4,7 +4,7 @@ Use the security drill to check, in a test environment, that every detection
 rule you rely on reaches your sinks. The drill fires each drillable rule through
 your real HTTP pipeline, waits until each alert is delivered to every routed
 sink, and returns a report. Run it in CI and before a release: an alert path
-that was never exercised is an assumption. Available since **0.28.0**.
+that was never exercised is an assumption.
 
 The drill needs [intrusion detection](doc:intrusion-detection) registered with
 alerts and, for the account rules, decoys. It exists only inside a gate: it

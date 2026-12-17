@@ -40,7 +40,7 @@ updates them transactionally. IUserSessionStore is the counter's sole owner.
 Products implement IAccessTokenIssuer and enforce the counter on protected
 requests. Refresh-token replay evidence must remain until expiry.
 
-Version 0.7.0 adds a separate complete opaque-token session adapter with
+A separate complete opaque-token session adapter provides
 cookie/CSRF and native bearer/binding profiles, atomic rotation and authoritative
 request validation. Its counter has one writer in the authentication/session
 store. It does not automatically adopt legacy sessions. Its X-Session-CSRF proof

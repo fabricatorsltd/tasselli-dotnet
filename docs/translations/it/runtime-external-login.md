@@ -1,6 +1,6 @@
 # Configurare i provider di login a runtime
 
-Disponibile dalla **0.21.0**. I pacchetti 0.20.0 non contengono queste API. L'integrazione
+L'integrazione
 esistente con Google, Apple e Microsoft resta invariata.
 
 Tasselli offre due driver aggiuntivi basati sugli handler ASP.NET Core: OIDC
@@ -59,7 +59,7 @@ all'ID del driver. `ExternalOAuthIdentityContext.GetAsync` consente ulteriori
 letture delle API approvate con limiti di rete e risposta, senza esporre il token.
 Le richieste hanno uno User-Agent Tasselli; le immagini non vengono scaricate.
 Un driver OIDC generico usa invece issuer esatto, discovery e claim firmate.
-Dalla **0.21.2** espone anche i claim firmati `xms_edov` e `is_private_email` in
+Espone anche i claim firmati `xms_edov` e `is_private_email` in
 `ExternalLoginIdentity.EmailDomainOwnerVerified` e `IsPrivateEmail`, con le
 [stesse regole](doc:oidc-scopes-profile#read-optional-email-claims). Le identità
 OAuth lasciano entrambi i valori a null. Un emittente configurato dal tenant può
@@ -113,7 +113,7 @@ conferiscono MFA locale. Consensi e token per mailbox/CRM restano separati.
 
 ## Accedere tramite Tasselli
 
-Disponibile dalla **0.30.0**. Un provider runtime può terminare nello stesso login Tasselli dei
+Un provider runtime può terminare nello stesso login Tasselli dei
 [provider fissi](doc:oidc-login#sign-in-through-tasselli): stesso
 `ILoginProviderLinks`, stessa continuazione di login, gestione dell'account
 bloccato e del secondo fattore, handle di registrazione e route di finish. Vale
@@ -263,7 +263,7 @@ perde salta il controllo.
 
 ## Revocare i token del provider con un adapter con chiave
 
-Disponibile dalla **0.36.0**. Un driver può conservare i token emessi dal suo provider e
+Un driver può conservare i token emessi dal suo provider e
 revocarli in seguito: vedi [conservare e revocare i token del provider](doc:oidc-login#keep-and-revoke-provider-tokens-0360)
 per la conservazione, il sink e gli esiti. Un driver il cui provider pubblica un
 `revocation_endpoint` RFC 7009 lo elenca in `RevocationEndpoints` e Tasselli lo chiama. Un

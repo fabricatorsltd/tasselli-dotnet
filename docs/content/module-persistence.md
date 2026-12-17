@@ -1,8 +1,7 @@
 # Compose persistence across modules
 
 Give approved modules a shared EF model without hiding context ownership,
-transactions or tenant admission. The optional composition APIs arrived in 0.18.0
-and are available in the 0.35.0 package family.
+transactions or tenant admission. The composition APIs are optional.
 
 ## Choose the ownership boundary
 
@@ -29,7 +28,7 @@ must deliberately use the same context/transaction or the provider's explicit
 transaction-sharing mechanism. Do not rely on a repository-per-save convention.
 Never cache a DbContext or use it concurrently across requests.
 
-A password write participant (since 0.29.0, see
+A password write participant (see
 [write product rows with the password](doc:passwords#write-product-rows-with-the-password))
 is the one place where Tasselli runs product code inside its own transaction:
 the participant receives the store's context, so its entities must be mapped in

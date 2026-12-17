@@ -4,8 +4,7 @@ Conserva i template della posta transazionale nel database, una riga per app,
 chiave e locale, e trasformali in `OutgoingMail` tramite l'`ITemplateRenderer`
 esistente. Tasselli gestisce l'allowlist dei locale, la catena di fallback e la
 revisione; il prodotto gestisce il testo dei template, chi può modificarli e
-quando viene inviata la posta. Disponibile dalla
-**0.22.0**.
+quando viene inviata la posta.
 
 ## Registrare i template e lo store
 
@@ -25,7 +24,7 @@ services.AddTasselliMailTemplateStore<AppDbContext>();
 `AddTasselliMailTemplates` registra anche il renderer Scriban con i limiti
 predefiniti. L'avvio fallisce se l'allowlist è vuota, contiene tag non validi o
 duplicati senza distinzione tra maiuscole e minuscole, oppure non contiene il
-locale predefinito. Va chiamato una sola volta: dalla **0.23.0** una seconda
+locale predefinito. Va chiamato una sola volta: una seconda
 chiamata lancia `InvalidOperationException` prima di registrare qualsiasi cosa,
 invece di eseguire entrambe le callback di configurazione. Lo store usa
 l'`IDbContextFactory<AppDbContext>` dell'host.
@@ -42,7 +41,7 @@ revisione e l'ultimo aggiornamento in tick UTC.
 
 ## Distribuire i template con l'applicazione
 
-Disponibile dalla **0.23.0**. I template di cui è responsabile il prodotto, come
+I template di cui è responsabile il prodotto, come
 la posta di sistema, possono essere distribuiti come file JSON dentro
 l'applicazione invece che come righe modificate da una persona. Scrivi un file
 per app e locale:
@@ -65,8 +64,8 @@ per app e locale:
 ```
 
 - `format` deve valere `1`. `appId`, `locale`, `templates` e, per ogni voce,
-  `key` e `subject` sono obbligatori; `text`, `html`, `htmlKind` e, dalla
-  0.24.0, `layout` sono facoltativi. Ogni voce richiede `text`, `html` o
+  `key` e `subject` sono obbligatori; `text`, `html`, `htmlKind` e
+  `layout` sono facoltativi. Ogni voce richiede `text`, `html` o
   entrambi. `htmlKind` vale `Html` (predefinito) o `HtmlExplicitEscaping`.
 - Non esiste un campo di revisione: ogni revisione viene calcolata con
   `ComputeRevision()`, come per le righe salvate.
@@ -229,7 +228,7 @@ corpo HTML. Le immagini non vengono salvate nella riga del template.
 
 ## Avvolgere la mail in un layout
 
-Disponibile dalla **0.24.0**. Un template può indicare con `LayoutKey` una riga
+Un template può indicare con `LayoutKey` una riga
 di layout della stessa app. La generazione avviene allora in due passaggi: prima
 il template, poi il layout intorno a esso.
 
@@ -290,7 +289,7 @@ await templates.SaveAsync(
 
 ## Ricavare il testo dall'HTML
 
-Disponibile dalla **0.24.0**. Un template o un layout con HTML può lasciare
+Un template o un layout con HTML può lasciare
 `TextSource` a null. Il testo viene allora ricavato dall'HTML generato tramite
 `IMailTextDeriver`; `HtmlMailTextDeriver` è registrato da
 `AddTasselliMail`, `AddTasselliConnectedMail`,
@@ -314,11 +313,6 @@ testo del template è il suo `TextSource` generato o il testo ricavato dal suo
 HTML, e il testo finale è il `TextSource` del layout generato con `text`, oppure
 il testo ricavato dall'HTML finale.
 
-Introduci la funzione in due fasi. Un nodo 0.23 non legge la chiave di layout,
-quindi invia un template con layout senza il suo layout, e fallisce sulle righe
-con un sorgente di testo null. Non creare righe di questo tipo finché tutti i
-nodi non eseguono la 0.24.0.
-
 ## Modificare template e revisioni
 
 `IMailTemplateStore.SaveAsync` crea o sostituisce una riga e ne imposta la
@@ -326,7 +320,7 @@ revisione a partire dal contenuto: `MailTemplateContent.ComputeRevision()` è un
 SHA-256 dei sorgenti di oggetto, testo e HTML, della modalità HTML e della
 chiave di layout. Ogni modifica cambia quindi la revisione e le migrazioni di
 seed possono calcolare lo stesso valore. Un contenuto senza layout e con un
-sorgente di testo mantiene la revisione che aveva nella 0.23, quindi le
+sorgente di testo mantiene la revisione che aveva, anche quando aggiungi layout, quindi le
 revisioni salvate restano valide. Passa la revisione letta come `expectedRevision` per rifiutare
 modifiche concorrenti; in caso di conflitto viene restituito `null`. Salva
 tramite `LocalizedMailTemplates.SaveAsync`, che usa la forma del locale presente

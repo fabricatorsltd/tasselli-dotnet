@@ -1,6 +1,6 @@
 # Document presence
 
-Available since **0.35.0**. Presence tells a page who else has the same record
+Presence tells a page who else has the same record
 open and whether they have unsaved changes. A page beats every 20 seconds for
 an opaque resource, Tasselli keeps one short-lived entry per open page in a
 shared store, and a snapshot lists the subjects your product allows the caller

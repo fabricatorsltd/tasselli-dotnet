@@ -4,8 +4,7 @@
 contract notifications and the audit trail share to find the database of a
 scope, an index or a context. A host with one database registers the built-in
 router; a host with a database per tenant implements `ITenantDatabaseRouter`
-once for every feature that uses it: notifications, the audit trail and, since
-0.35.0, the mail outbox. Available since **0.32.0**.
+once for every feature that uses it: notifications, the audit trail and the mail outbox.
 
 The package references EF Core and the DI, logging and hosting abstractions,
 and no other Tasselli package.
@@ -125,7 +124,7 @@ queries of its owner.
 
 ## Mail
 
-Since 0.35.0 the mail outbox is the third feature on the router. A host with a
+The mail outbox is the third feature on the router. A host with a
 database per tenant registers:
 
 ```csharp

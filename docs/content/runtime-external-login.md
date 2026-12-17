@@ -1,6 +1,6 @@
 # Configure external login providers at runtime
 
-Available since **0.21.0**. Version 0.20.0 does not contain these APIs. Existing
+Existing
 [Google/Apple/Microsoft integration](doc:oidc-login) remains unchanged.
 
 Use `Tasselli.Authentication.OpenIdConnect` for two additive code-flow drivers:
@@ -87,7 +87,7 @@ For a generic OIDC driver, configure metadata, key, authorization and token orig
 policies and set the tenant definition's exact `Issuer` and `MetadataAddress`.
 Discovery must return that exact issuer and approved endpoints. A scope list such
 as `openid profile email` requests optional signed name/picture data. Scope and
-profile availability remain provider-specific. From **0.21.2**, the driver also
+profile availability remain provider-specific. The driver also
 maps signed `xms_edov` and `is_private_email` claims to
 `ExternalLoginIdentity.EmailDomainOwnerVerified` and `IsPrivateEmail` under the
 [same rules](doc:oidc-scopes-profile#read-optional-email-claims). OAuth
@@ -145,7 +145,7 @@ local MFA. Keep mail/CRM consent and stored grants separate from login consent.
 
 ## Sign in through Tasselli
 
-Available since **0.30.0**. A runtime provider can end in the same Tasselli login as the
+A runtime provider can end in the same Tasselli login as the
 [fixed providers](doc:oidc-login#sign-in-through-tasselli): the same
 `ILoginProviderLinks`, login continuation, blocked-account and second-factor
 handling, registration handle and finish route. It works for every registered
@@ -287,7 +287,7 @@ a store that drops it skips the recheck.
 
 ## Revoke provider tokens with a keyed adapter
 
-Available since **0.36.0**. A driver can keep the tokens its provider issues and revoke
+A driver can keep the tokens its provider issues and revoke
 them later: see [keep and revoke provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens-0360)
 for retention, the sink and the outcomes. A driver whose provider publishes an RFC 7009
 `revocation_endpoint` lists it in `RevocationEndpoints` and Tasselli calls it. A provider
@@ -366,7 +366,7 @@ specification. The adapter result is bounded like a built-in one, and an excepti
 
 ## Network and supported-protocol boundaries
 
-From **0.21.1**, consumers can reuse the same HTTP protections outside Tasselli
+Consumers can reuse the same HTTP protections outside Tasselli
 login through public `ExternalHttpClientPolicy` and
 `ExternalHttpClientFactory.Create(policy)`. Explicit HTTPS `AllowedOrigins` are
 required; optional `PinnedEndpoints` restrict every request to exact URLs.
