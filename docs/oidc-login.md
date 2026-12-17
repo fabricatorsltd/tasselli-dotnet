@@ -564,9 +564,9 @@ and return.
 | `OAuthClientId` | The exact OAuth client the tokens were issued to: the provider's `ClientId` for a redirect login, the native client's `CodeRedemptionClientId` for a redeemed code. Tasselli sets it from configuration, never from a request or a token. Store it unchanged: revocation is only as correct as this value. |
 | `Purpose`, `ContextId`, `Origin` | `Login` or `Link`, your `OidcLoginContext.ContextId`, and `Redirect` or `NativeCode`. |
 | `ReceivedAt` | UTC instant of the capture. |
-| `Subject` | The local `AuthenticationSubject`, when the completion named it (below); otherwise `null`. |
+| `Subject` | The local `AuthenticationSubject` the completion resolved, when it named it (below); otherwise `null`. It is not a signed-in session: the subject may still need a second factor, and the finish route may still refuse it, for example as blocked. |
 | `RefreshToken`, `AccessToken` | The tokens, per the retention. |
-| `AccessTokenExpiresAt`, `Scopes` | `ApiAccess` only. |
+| `AccessTokenExpiresAt`, `Scopes` | `ApiAccess` only. `AccessTokenExpiresAt` is `null` when the response had no `expires_in`, or one that is not a whole number of seconds up to ten years, which is also counted `invalid`. A `null` expiry is unknown, not "does not expire". |
 
 `ToString` is redacted and the token members carry `[JsonIgnore]`. Tasselli never puts
 a provider token into `AuthenticationProperties`, the ticket, a cookie, a log line, an
@@ -646,9 +646,9 @@ has the HTTP client's 15 second timeout and 1 MiB body bound; retries belong to 
 | --- | --- | --- |
 | `Revoked` | The provider accepted the request (any 2xx). | Delete the token. |
 | `AlreadyInvalid` | The provider answered 400 `invalid_token`: expired, revoked or unknown. | Delete the token. |
-| `Unsupported` | The provider cannot revoke by design, or the token's client can no longer authenticate: Microsoft; a fixed provider id or a client id that left the configuration (neither `ClientId` nor a `CodeRedemptionClientId`); a runtime driver with no revocation endpoint and no adapter; a runtime definition whose `ClientId` changed. | Delete the token, but do not tell the person it was revoked. |
+| `Unsupported` | The provider cannot revoke by design, or the token's client can no longer authenticate: Microsoft; a client id that left the configuration of a fixed provider that authenticates the revocation (neither `ClientId` nor a `CodeRedemptionClientId`, for Apple or an adapter); a runtime driver with no revocation endpoint and no adapter; a runtime definition whose `ClientId` changed, when the revocation authenticates the client (not for `RevocationAuthentication = None`). Google takes the token alone, so any client id still revokes. | Delete the token, but do not tell the person it was revoked. |
 | `Rejected` | The provider refused the request: 400 or 401 with another OAuth error (`ProviderError` holds the code), or another 4xx such as 403 or 404 (no code). `invalid_grant` is `Rejected`, because RFC 6749 also uses it for a grant issued to another client. | Keep the token and look at `ProviderError`. |
-| `Unavailable` | A network failure, timeout, 429, 503 or other 5xx (`RetryAfter` is set from `Retry-After` on 429 and 503, at most one day), a refused redirect, a secret that could not be read, a runtime definition or driver that could not be resolved, or an adapter that threw. | Keep the token and retry later. |
+| `Unavailable` | A network failure, timeout, 429, 503 or other 5xx (`RetryAfter` is set from `Retry-After` on 429 and 503, at most one day), a refused redirect, a secret that could not be read, a fixed provider this host does not configure, a runtime definition or driver that could not be resolved, an account key whose `ProviderId` is not its `ExternalAccount.LinkProviderId` or whose `Issuer` is not the definition's (nothing is sent), or an adapter that threw. | Keep the token and retry later. |
 
 `Revoked` means that the provider accepted the request. For Apple that is not proof that
 a grant ended, as the next section shows.
@@ -785,7 +785,10 @@ The host fails at start when a provider or driver has retention and no `IProvide
 is registered, when a driver lists `RevocationOrigins` but no `RevocationEndpoints` and no
 keyed adapter is registered for it, and when a driver has retention but neither
 `RevocationEndpoints` nor a keyed adapter and `AllowUnrevocableRetention` is not set.
-These checks are added only when some provider or driver uses the feature.
+It also fails when a fixed provider id equals a runtime driver id and either has
+retention or a keyed adapter is registered for that id: the two would share the adapter,
+which would receive the other's tokens and client secret. These checks are added only
+when some provider or driver uses the feature, or, for the last one, when an id is both.
 
 ### Signals, counters and logs
 

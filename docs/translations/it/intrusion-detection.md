@@ -825,7 +825,7 @@ soggetto. Valgono comunque la
 | Regola | Gravità | Emessa quando |
 | --- | --- | --- |
 | `tasselli.provider-token.subject-mismatch` | High | Un codice di autorizzazione nativo, riscattato presso il provider, restituisce un ID token il cui emittente o soggetto differisce da quello dell'ID token nativo validato. Emessa a ogni occorrenza; l'esito del contatore è `mismatch` |
-| `tasselli.provider-token.revocation-rejected` | Medium | Un provider rifiuta con `invalid_client` l'autenticazione del client di una revoca. Emessa al massimo una volta per provider e per ora di orologio, per processo |
+| `tasselli.provider-token.revocation-rejected` | Medium | Un provider rifiuta con `invalid_client` l'autenticazione del client di una revoca. Emessa al massimo una volta per provider in un'ora mobile, per processo |
 
 La prima regola indica un codice iniettato da un altro account: la richiesta portava un ID
 token valido per una persona e un codice per un'altra. Tasselli scarta i token, e il login

@@ -782,7 +782,7 @@ provider id, and never a token, a code, a client id or a subject. The writer's o
 | Rule | Severity | Raised when |
 | --- | --- | --- |
 | `tasselli.provider-token.subject-mismatch` | High | A native authorization code, redeemed at the provider, returns an ID token whose issuer or subject differs from the validated native ID token. Raised for each occurrence; the counter outcome is `mismatch` |
-| `tasselli.provider-token.revocation-rejected` | Medium | A provider rejects the client authentication of a revocation with `invalid_client`. Raised at most once per provider and clock hour, per process |
+| `tasselli.provider-token.revocation-rejected` | Medium | A provider rejects the client authentication of a revocation with `invalid_client`. Raised at most once per provider in any rolling hour, per process |
 
 The first rule points at a code injected from another account: the request carried a
 valid ID token for one person and a code for another. Tasselli drops the tokens, and the

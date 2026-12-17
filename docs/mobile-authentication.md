@@ -490,6 +490,11 @@ Each failure after step 1 ends the capture, is counted and logged by code with t
 provider id only, and never fails the login: the person sees no difference and your sink
 gets no tokens for that login.
 
+The redemption and the sinks run on `RequestAborted`. When the app disconnects while
+they run, the code is spent at Apple, the grant it created stays live, and no sink
+receives its tokens, so nothing on your side can revoke that grant. It is not counted.
+The person can still end it from the Apple account settings.
+
 | Counter outcome | Cause |
 | --- | --- |
 | `audience-missing` | The token's audiences do not include `CodeRedemptionClientId`. |
