@@ -136,7 +136,7 @@ public sealed partial class OidcLoginBridge(
         }
         finally
         {
-            ProviderTokenCapture.Drop(context.HttpContext);
+            ProviderTokenItem.Drop(context.HttpContext);
         }
     }
 

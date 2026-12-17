@@ -177,7 +177,7 @@ public sealed partial class ExternalLoginBridge
                     CompleteAsync(context, definition, driver, binding),
                 OnRemoteFailure = context =>
                 {
-                    ProviderTokenCapture.Drop(context.HttpContext);
+                    ProviderTokenItem.Drop(context.HttpContext);
                     context.HandleResponse();
                     return OidcLoginBridge.FailAsync(
                         context.HttpContext,
@@ -265,7 +265,7 @@ public sealed partial class ExternalLoginBridge
                     CompleteAsync(context, definition, driver, binding),
                 OnRemoteFailure = context =>
                 {
-                    ProviderTokenCapture.Drop(context.HttpContext);
+                    ProviderTokenItem.Drop(context.HttpContext);
                     context.HandleResponse();
                     return OidcLoginBridge.FailAsync(context.HttpContext);
                 },

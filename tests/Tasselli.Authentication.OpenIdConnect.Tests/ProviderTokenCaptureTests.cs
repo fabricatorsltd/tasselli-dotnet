@@ -728,7 +728,7 @@ public sealed class ProviderTokenCaptureTests
         public HttpContext? Http { get; set; }
 
         public bool ItemNow(HttpContext http) =>
-            http.Items.ContainsKey(ProviderTokenCapture.ItemKey);
+            http.Items.ContainsKey(ProviderTokenItem.Key);
     }
 
     private sealed class SubjectCompletion(

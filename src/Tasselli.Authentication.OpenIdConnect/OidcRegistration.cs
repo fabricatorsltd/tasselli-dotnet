@@ -287,7 +287,7 @@ public static class OidcRegistration
             },
             OnRemoteFailure = context =>
             {
-                ProviderTokenCapture.Drop(context.HttpContext);
+                ProviderTokenItem.Drop(context.HttpContext);
                 context.HandleResponse();
                 return OidcLoginBridge.FailAsync(
                     context.HttpContext,

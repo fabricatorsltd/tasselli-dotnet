@@ -13,6 +13,16 @@ using Tasselli.Application.Security.OpenIdConnect;
 
 namespace Tasselli.Authentication.OpenIdConnect;
 
+// The item holding the request's CapturedTokens, removed by the bridge in a
+// finally and by the handlers' remote failure. Apart from ProviderTokenCapture
+// so that a host without retention never creates its meter.
+internal static class ProviderTokenItem
+{
+    internal static readonly object Key = new();
+
+    internal static void Drop(HttpContext http) => http.Items.Remove(Key);
+}
+
 // The redirect flow keeps what a token endpoint returned in one private
 // request item, from the handler's token event to the bridge, and never
 // anywhere else: not the properties, the ticket, a cookie or a log. The
@@ -20,10 +30,6 @@ namespace Tasselli.Authentication.OpenIdConnect;
 // a login, and every outcome is counted by code.
 internal static partial class ProviderTokenCapture
 {
-    // The item holding the request's CapturedTokens, removed by the bridge in
-    // a finally and by the handlers' remote failure.
-    internal static readonly object ItemKey = new();
-
     private const int MaximumToken = 16_384;
     private const int MaximumScopes = 64;
     private const long MaximumExpiresIn = 315_360_000;
@@ -52,7 +58,7 @@ internal static partial class ProviderTokenCapture
             return;
         }
         OpenIdConnectMessage? response = context.TokenEndpointResponse;
-        context.HttpContext.Items[ItemKey] = new CapturedTokens(
+        context.HttpContext.Items[ProviderTokenItem.Key] = new CapturedTokens(
             clientId,
             response?.RefreshToken,
             response?.AccessToken,
@@ -85,7 +91,7 @@ internal static partial class ProviderTokenCapture
         {
             scope = value.GetString();
         }
-        context.HttpContext.Items[ItemKey] = new CapturedTokens(
+        context.HttpContext.Items[ProviderTokenItem.Key] = new CapturedTokens(
             clientId,
             context.RefreshToken,
             context.AccessToken,
@@ -94,8 +100,6 @@ internal static partial class ProviderTokenCapture
             requestedScopes
         );
     }
-
-    internal static void Drop(HttpContext http) => http.Items.Remove(ItemKey);
 
     // Called after the product's completion returned, for a Login or Link
     // that completed. Takes the item out of the request first. Never throws.
@@ -111,8 +115,8 @@ internal static partial class ProviderTokenCapture
         {
             return;
         }
-        http.Items.TryGetValue(ItemKey, out object? item);
-        Drop(http);
+        http.Items.TryGetValue(ProviderTokenItem.Key, out object? item);
+        ProviderTokenItem.Drop(http);
         if (context.Purpose == OidcLoginPurpose.Reauthenticate)
         {
             return;

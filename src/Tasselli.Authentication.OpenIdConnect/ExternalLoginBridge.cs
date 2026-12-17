@@ -326,7 +326,7 @@ public sealed partial class ExternalLoginBridge
         }
         finally
         {
-            ProviderTokenCapture.Drop(ticket.HttpContext);
+            ProviderTokenItem.Drop(ticket.HttpContext);
         }
     }
 
