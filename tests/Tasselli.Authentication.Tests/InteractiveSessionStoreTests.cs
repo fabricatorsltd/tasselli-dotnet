@@ -1,7 +1,10 @@
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
 using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Kernel.Common;
 
@@ -1007,23 +1010,71 @@ public sealed class InteractiveSessionStoreTests
         AuthenticationChallenge begun = (
             await f.Store.ReadChallengeAsync(enrollment.ChallengeId, default)
         )!;
-        DateTimeOffset expiry = begun.CreatedAt.AddTicks(1);
-        for (int index = 0; index < 3; index++)
+        string[] ids = new string[3];
+        for (int index = 0; index < ids.Length; index++)
         {
+            ids[index] = AuthenticationRules.Token();
             await f.Store.CreateChallengeAsync(
                 begun with
                 {
-                    Id = AuthenticationRules.Token(),
-                    ExpiresAt = expiry,
+                    Id = ids[index],
+                    ExpiresAt = begun.CreatedAt.AddTicks(index + 1),
                 },
                 default
             );
         }
+        DateTimeOffset expiry = begun.CreatedAt.AddTicks(ids.Length);
 
         Assert.Equal(2, await f.Store.PruneSessionsAsync(expiry, 2, default));
+        Assert.False(await ChallengeExistsAsync(f, ids[0]));
+        Assert.False(await ChallengeExistsAsync(f, ids[1]));
+        Assert.True(await ChallengeExistsAsync(f, ids[2]));
         Assert.Equal(1, await f.Store.PruneSessionsAsync(expiry, 2, default));
         Assert.Equal(0, await f.Store.PruneSessionsAsync(expiry, 2, default));
         Assert.True(await ChallengeExistsAsync(f, begun.Id));
+    }
+
+    [Fact]
+    public async Task APruneWithoutTheChallengeMappingTakesSessionsOnly()
+    {
+        string path = Path.Combine(
+            Path.GetTempPath(),
+            "tasselli-sessions-" + Guid.NewGuid().ToString("N") + ".db"
+        );
+        var factory = new PooledDbContextFactory<SessionsOnlyContext>(
+            new DbContextOptionsBuilder<SessionsOnlyContext>()
+                .UseSqlite("Data Source=" + path + ";Pooling=False")
+                .Options
+        );
+        try
+        {
+            await using (
+                SessionsOnlyContext context =
+                    await factory.CreateDbContextAsync()
+            )
+            {
+                await context.Database.EnsureCreatedAsync();
+            }
+            var store = new EfStrongAuthenticationStore<SessionsOnlyContext>(
+                factory,
+                new DataProtectionAuthenticationStateProtector(
+                    new EphemeralDataProtectionProvider()
+                )
+            );
+
+            Assert.Equal(
+                0,
+                await store.PruneSessionsAsync(
+                    DateTimeOffset.UtcNow,
+                    100,
+                    default
+                )
+            );
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [Fact]
@@ -1735,4 +1786,26 @@ public sealed class InteractiveSessionStoreTests
 
     private static async Task<string> CodeAsync(Func<Task> action) =>
         (await Assert.ThrowsAsync<StrongAuthenticationException>(action)).Code;
+
+    // The session tables of a host that maps no challenges.
+    private sealed class SessionsOnlyContext(
+        DbContextOptions<SessionsOnlyContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAccountConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new InteractiveSessionConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new InteractiveSessionTokenConfiguration()
+            );
+        }
+    }
 }

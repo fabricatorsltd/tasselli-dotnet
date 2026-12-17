@@ -856,6 +856,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             .Set<InteractiveSessionRecord>()
             .Where(value => families.Contains(value.Id))
             .ExecuteDeleteAsync(cancellationToken);
+        if (
+            context.Model.FindEntityType(typeof(AuthenticationChallengeRecord))
+            is null
+        )
+        {
+            return deleted;
+        }
         // A reservation and a commit need ExpiresUtcTicks after now, so an
         // expired challenge, consumed or not, answers as a missing one.
         string[] challenges = await context

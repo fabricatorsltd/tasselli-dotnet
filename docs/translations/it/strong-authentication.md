@@ -119,7 +119,7 @@ una migrazione esplicita a questo adattatore con token opachi. Gli eventi
 attendibili della directory e della sicurezza usano InvalidateSubjectAsync,
 che è idempotente. Il prodotto pianifica una pulizia limitata, conservando
 le prove di replay fino alla scadenza e gli ID di audit degli eventi di sicurezza
-per il periodo richiesto. Lo stesso lotto di PruneSessionsAsync elimina anche le
+per il periodo richiesto. La stessa chiamata a PruneSessionsAsync elimina anche le
 challenge scadute.
 
 ## Id utente
