@@ -1,8 +1,10 @@
 # Tasselli capability status
 
-This is the current release candidate. Consumer upgrades and product deployment remain
-explicit operations; a package version alone does not establish either. Release
-contents, breaking changes and schema changes are in [the changelog](../CHANGELOG.md).
+This page lists each Tasselli capability with its status, the guide that documents it
+and its known limits, and records how the releases were verified. Consumer upgrades
+and product deployment remain explicit operations; a package version alone does not
+establish either. Release contents, breaking changes and schema changes are in
+[the changelog](../CHANGELOG.md).
 
 ## SQL Server verification
 
@@ -50,10 +52,7 @@ does not start it; confirmation is the first successful run of that job.
 ## Verification history
 
 Local release verification, one row per release. Counts describe the run recorded
-for that release, not the current build. Every release was also gated on a
-zero-warning Release build, style, analyzer, unused-import and layout checks, locked
-restore, package archives, independent consumers and installed tools, and a
-deterministic documentation export.
+for that release, not the current build.
 
 | Release | SDK-only tests | PostgreSQL tests | Note |
 | --- | --- | --- | --- |
@@ -94,6 +93,10 @@ Graph and Gmail delivery, domain-wide delegation, Gmail Message-ID preservation,
 DKIM coverage of the unsubscribe headers, or a consumer's own storage and BFF
 adoption. These stay separate acceptance steps. Local checks do not imply consumer
 adoption, and the release workflow verifies the exact commit before publication.
+
+The client data of `NativePasskeyOptions.BrowserAndroidOrigins`, the Android app
+origins that browser and BFF sessions accept for a site shown in a WebView, was
+observed on an Android emulator, not on a physical phone.
 
 ## Capabilities
 
@@ -157,7 +160,7 @@ adoption, and the release workflow verifies the exact commit before publication.
 | Mail template layouts and derived text | Supplied | [Layouts](content/mail-templates.md#wrap-mail-in-a-layout) and [derived text](content/mail-templates.md#derive-the-text-from-html); two-pass rendering with the layout resolved through the template's locale chain, `ApplyLayoutAsync`, host-registered layout images, `HtmlMailTextDeriver` registered by every mail registration, revisions are kept for content without a layout |
 | Combined packaged mail templates | Supplied | [Mail templates](content/mail-templates.md#ship-templates-with-the-application); `PackagedMailTemplates.Combine` merges one package per module and rejects a duplicate (app, key, locale), compared without case, or more than 16384 templates in total |
 | Password credentials, verification and import | Supplied | [Passwords](content/passwords.md); hash encrypted per account key, one verification per admitted attempt against the stored or a dummy hash (`DummyHash` sets its parameters) with equal store reads and audit rows, pair, name, network and subject limits committed before verification with the name attempt given back on a verified password, process-wide verification gate, CAS rehash, `IfAbsent` import without version changes, SQLite tests and PostgreSQL concurrency tests; the login and second-factor routes are in the identity rows below |
-| Password reset service | Supplied | [Reset a password](content/passwords.md#reset-a-password); single-use link bound to the credential version, padded and enumeration-safe request, only the network limit reported, eligibility rechecked, metrics on the `Tasselli.Authentication` meter; request and completion routes and mail content are in the identity rows below; mail content stays with the host |
+| Password reset service | Supplied | [Reset a password](content/passwords.md#reset-a-password); single-use link bound to the credential version, padded and enumeration-safe request, only the network limit reported, eligibility rechecked, metrics on the `Tasselli.Authentication` meter; request and completion routes are in the identity rows below; mail content stays with the host |
 | Tasselli identity policy and routes | Supplied | [Identity routes](content/identity-http.md); MFA by global, role and tenant rules over `IAuthenticationFactsSource`, SetupRequired sessions with a lift after enrollment, factor, step-up, password reauthentication and discoverable passkey login routes on both profiles, authentication state version 2, identity CORS policy; non-discoverable passkey login and tenant enforcement outside `RequireTasselliTenantMfaAsync` remain host-owned |
 | Endpoint assurance and opt-in denials | Supplied | [Combine permission and assurance](content/authorization.md#combine-permission-and-assurance); proof redeemed after authorization and once per request, folded group and endpoint requirements, actor seam and overlay with a binding check, `ResultEnvelope` denials only on marked endpoints with `/auth/session/*`, API-key and MCP bodies unchanged |
 | Runtime password and MFA policy | Supplied | [Set the password policy](content/passwords.md#set-the-password-policy); `IIdentityPolicyProvider` resolved per check and cached per request scope, default provider over `IOptionsMonitor`, rune-counted length with 8 for subjects with an allowed second factor and 12 otherwise, `IPasswordCandidateCheck`, `AllowedFactors`; no breach corpus is shipped |
@@ -177,7 +180,7 @@ adoption, and the release workflow verifies the exact commit before publication.
 | Security drill and tasselli-drill | Supplied | [Security drill](content/security-drill.md) and [tasselli-drill](content/security-drill.md#run-the-drill-from-the-command-line); test environments only, closed in production; leaves throwaway rows and sends marked alerts; the timing test of the decoy answers is opt-in and not part of the default run; phase 2 and 3 not included |
 | Immutable Guid user ids | Supplied | [User ids](content/strong-authentication.md#user-ids); `AuthenticationSubject(Authority, Guid UserId)`, replaceable `IUserIdGenerator` (random version 4 by default, time-ordered version 7 optional), lowercase `"D"` text on the wire and in stored text columns, authentication state version 2; a session or stored row whose user id is not lowercase `"D"` text is refused, with no remap tool and no migration |
 | Full subject erasure | Supplied | [Erase a data subject](content/subject-erasure.md); `ISubjectEraser` over identity, mail, detection and legacy session stages plus product participants, one `Authentication.SubjectErased` event, audit chains kept and verifying, retry by `ErasureId`, fail-closed decoy check, optional `ISubjectErasureGate`; stores outside the identity erasure context, decorated stores and held undecryptable previews are known limitations; no schema change |
-| Erasure of rows under a legacy user id | Supplied | [Subject erasure](content/subject-erasure.md); opt-in `ILegacySubjectEraser` for product migration jobs, required product authorizer, identity and tenant binding before any write, no route or CLI |
+| Erasure of rows under a legacy user id | Supplied | [Erase rows left under a legacy user id](content/subject-erasure.md#erase-rows-left-under-a-legacy-user-id); opt-in `ILegacySubjectEraser` for product migration jobs, required product authorizer, identity and tenant binding before any write, no route or CLI |
 | Per-account reset and email-link mail limits | Supplied | [Limits and the client IP](content/passwords.md#limits-and-the-client-ip); `ResetAccountLimits` and `TasselliEmailLinkOptions.AccountLimits`, 10 per hour and 30 per day by default, silent like an unknown login, counted on the `Tasselli.Authentication` meter; staff-issued reset has no limit; rows go to the existing action limit table |
 | Password write participant | Supplied | [Write product rows with the password](content/passwords.md#write-product-rows-with-the-password); EF store only, runs inside the password write transaction for set, reset and import, a refusal rolls everything back and answers 409 `Authentication.PasswordWriteRefused`; SQLite and PostgreSQL tests |
 | One-time intent revocation by subject index | Supplied | [Revoke outstanding links](content/one-time-intents.md#revoke-outstanding-links); non-unique index on `one_time_intents (Authority, UserId)`; products generate the migration, upgrade tests on SQLite and PostgreSQL show only that index |

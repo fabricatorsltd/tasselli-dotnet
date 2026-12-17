@@ -20,7 +20,8 @@ overrides: `x-locale: it` resolves to supported `it-IT`, just as Accept-Language
 does. `RejectUnsupportedOverrides` defaults to true; setting it to false makes
 unsupported, well-formed overrides use the configured default. The scoped
 `LocaleOverrideFallback` and `TimeZoneOverrideFallback` flags record that choice.
-Malformed, duplicate, comma-joined, empty or overlong values remain 400.
+Malformed, duplicate, comma-joined, empty or overlong values answer 400 in strict
+mode; with `RejectUnsupportedOverrides = false` they fall back too (see G-08).
 
 `AcceptAnyResolvableTimeZone` defaults to false. Opting in permits any zone the
 host's TimeZoneInfo resolves, rather than requiring an exhaustive allowlist.
@@ -73,8 +74,8 @@ never the rejected value. The middleware first applies HTTP 400 and no-store;
 the callback chooses the response representation and can resolve scoped services
 through HttpContext. Keep it thread-safe and honor RequestAborted. With no callback,
 the existing application/json body `{ "code": "Presentation.InvalidPreferences" }`
-is preserved. Malformed/duplicate/oversized headers remain errors even with
-`RejectUnsupportedOverrides = false`; unsupported values alone may fall back.
+is preserved. With `RejectUnsupportedOverrides = false`, malformed, duplicate,
+oversized and unsupported explicit overrides fall back instead (see G-08).
 
 ```csharp
 services.AddTasselliPresentation(options =>
@@ -244,15 +245,14 @@ after retrieval. The BFF owns precedence (saved user preference, detected browse
 zone, fallback) and should overwrite untrusted incoming preference headers.
 
 G-08: when `RejectUnsupportedOverrides = false`, malformed explicit locale/zone
-values now fall back to their respective configured defaults too, with fallback
-flags and a debug event containing only the header name. Invalid raw values are
-never logged/echoed. This includes duplicates, comma-joined, empty and overlong
-values reaching the middleware. HTTP server/proxy protocol parsing can still
-reject invalid wire headers before Tasselli runs. Strict mode remains the
-unchanged default; malformed Accept-Language negotiation remains bounded and
-strict. Earlier sections describing non-strict malformed rejection are superseded by
-this rule. This opt-in compatibility change is intentional, not a global change
-to request validation.
+values fall back to their respective configured defaults, like unsupported ones,
+with fallback flags and a debug event containing only the header name. Invalid raw
+values are never logged/echoed. This includes duplicates, comma-joined, empty and
+overlong values reaching the middleware. HTTP server/proxy protocol parsing can
+still reject invalid wire headers before Tasselli runs. Strict mode is the
+default; malformed Accept-Language negotiation remains bounded and strict. The
+fallback applies only when you opt in, and only to these presentation headers,
+not to request validation in general.
 
 ## Calendar days in a zone
 

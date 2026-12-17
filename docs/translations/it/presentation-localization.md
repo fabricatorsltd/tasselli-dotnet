@@ -27,7 +27,8 @@ valore predefinito true. Se lo imposti a false, i valori non supportati ma
 ben formati usano il valore predefinito configurato. I flag con scope
 `LocaleOverrideFallback` e `TimeZoneOverrideFallback` registrano questa scelta.
 I valori malformati, duplicati, separati da virgole, vuoti o troppo lunghi
-continuano a produrre HTTP 400.
+producono HTTP 400 in modalità rigorosa; con `RejectUnsupportedOverrides =
+false` usano anch'essi il fallback (vedi G-08).
 
 `AcceptAnyResolvableTimeZone` ha valore predefinito false. Abilitandolo,
 accetti tutti i fusi orari risolti dal TimeZoneInfo dell'host e puoi evitare
@@ -90,9 +91,9 @@ HTTP 400 e no-store. Il callback sceglie la rappresentazione della risposta
 e può risolvere i servizi con scope tramite HttpContext. Mantienilo
 thread-safe e rispetta RequestAborted. In assenza di callback, si conserva
 il corpo application/json `{ "code": "Presentation.InvalidPreferences" }`.
-Le intestazioni malformate, duplicate o troppo lunghe generano un errore
-anche con `RejectUnsupportedOverrides = false`. Solo i valori non
-supportati possono usare il fallback.
+Con `RejectUnsupportedOverrides = false`, gli override espliciti malformati,
+duplicati, troppo lunghi o non supportati usano invece il fallback (vedi
+G-08).
 
 ```csharp
 services.AddTasselliPresentation(options =>
@@ -291,9 +292,9 @@ dopo il recupero. Il BFF definisce la precedenza tra preferenza salvata
 dell'utente, fuso rilevato nel browser e fallback. Deve sovrascrivere
 le intestazioni delle preferenze in ingresso che non sono attendibili.
 
-G-08 estende il fallback. Con `RejectUnsupportedOverrides = false` anche
-i valori espliciti malformati per locale o fuso orario ricadono nei
-rispettivi valori predefiniti configurati. I flag di fallback e un evento
+G-08: con `RejectUnsupportedOverrides = false` i valori espliciti malformati
+per locale o fuso orario ricadono nei rispettivi valori predefiniti
+configurati, come quelli non supportati. I flag di fallback e un evento
 di debug lo segnalano. L'evento contiene solo il nome dell'intestazione.
 I valori grezzi non validi restano esclusi da log e risposte. Questo
 vale anche per i valori duplicati, separati da virgole, vuoti o troppo
@@ -301,9 +302,8 @@ lunghi che raggiungono il middleware. L'analisi del protocollo nel
 server HTTP o nel proxy può comunque rifiutare intestazioni non valide
 prima che Tasselli le elabori. La modalità rigorosa rimane l'impostazione
 predefinita e la negoziazione di Accept-Language malformato rimane limitata
-e rigorosa. Il rifiuto dei valori malformati in modalità permissiva,
-descritto nelle sezioni precedenti, è sostituito da questa regola. La modifica
-di compatibilità si applica solo se abiliti il fallback.
+e rigorosa. Il fallback si applica solo se lo abiliti, e solo a queste
+intestazioni di presentazione, non alla validazione delle richieste in generale.
 
 ## Giorni di calendario in un fuso
 

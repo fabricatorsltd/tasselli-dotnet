@@ -464,7 +464,8 @@ quando il token è prossimo alla scadenza.
 
 Un IInteractiveSessionStore personalizzato deve valorizzare
 SessionState.TokenExpiresAt in ReadSessionAsync per ottenere questo
-comportamento; in caso contrario la connessione resta aperta come prima.
+comportamento; in caso contrario la connessione non viene chiusa alla scadenza
+dell'access token.
 
 
 ## Chiusura immediata alla revoca
@@ -1032,7 +1033,7 @@ che se ne dimentica perde solo il controllo a livello di servizio.
 
 `StrongAuthenticationService` ha un costruttore che riceve lo scope prima del
 verificatore di passkey opzionale. `AddStrongAuthentication` registra il
-servizio per tipo come prima e il container sceglie quel costruttore, così lo
+servizio per tipo e il container sceglie quel costruttore, così lo
 scope dell'attore si applica che sia registrato o meno un verificatore di
 passkey, e uno store o un'authority mancante fa ancora fallire
 `ValidateOnBuild`. Il costruttore a 5 argomenti resta per i chiamanti esistenti.
@@ -1240,8 +1241,8 @@ le riporta tramite `IInteractiveSessionStore.RevokeSessionReportingAsync`,
 valori `EndedImpersonation` (staff, destinatario, id della sessione, codice del
 motivo dell'avvio) per le righe revocate nella propria transazione. Lo store EF
 li implementa; una revoca ripetuta o un id di evento rieseguito non termina e
-non riporta nulla. Le implementazioni predefinite chiamano il membro precedente
-e non restituiscono nulla, quindi uno store di terze parti continua a scrivere
+non riporta nulla. Le implementazioni predefinite chiamano il membro
+corrispondente senza `Reporting` e non restituiscono nulla, quindi uno store di terze parti continua a scrivere
 righe di audit senza emettere eventi. Un host che chiama
 direttamente `InvalidateSubjectAsync` dello store non ottiene eventi; per
 ottenerne uno chiama il metodo del servizio. Un'impersonificazione che termina
@@ -1253,7 +1254,7 @@ nella stessa transazione resta la registrazione duratura.
 
 `StrongAuthenticationService` ha un costruttore pubblico che riceve
 `IEnumerable<ISecurityEventObserver>` dopo `AuthenticationActorScope`, e i
-costruttori precedenti restano. Un host che registra una factory per
+costruttori senza di esso restano. Un host che registra una factory per
 `StrongAuthenticationService` non ottiene eventi.
 
 ## Impersonifica un utente come staff

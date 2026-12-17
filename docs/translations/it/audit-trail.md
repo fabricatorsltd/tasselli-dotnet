@@ -526,7 +526,9 @@ using (auditScope.Begin(correlationId: operationRowId.ToString("N")))
 - `BeginPartition(partition, authority)` non è un'autorizzazione: aprilo solo
   dopo il tuo controllo. `authority` nomina quella decisione e diventa
   l'`Authority` della voce quando né la bozza né un `Begin` interno ne danno
-  una.
+  una. È un membro di interfaccia predefinito: un `IAuditScope` personalizzato
+  compila senza implementarlo, ma solleva `NotSupportedException` da
+  `BeginPartition` finché non lo implementa.
 - `Begin` e `RunAs` al suo interno mantengono la partizione. Un
   `BeginPartition` annidato con la stessa partizione è ammesso; un'altra
   partizione solleva `Audit.InvalidPartition`, a meno che lo scope esterno sia
@@ -1204,7 +1206,7 @@ un router. Per export e verifica non serve registrare alcun
 quando viene usato. Le chain degli accessi restano nel database delle identità
 e usano la sorgente degli accessi registrata. Senza router, o con quello
 integrato senza la scelta, rispondono le sorgenti registrate e ogni partizione
-appartiene all'unico database, come prima; una partizione di azienda che
+appartiene all'unico database; una partizione di azienda che
 indica un altro indice (`s5.c-acme`) risponde null e le route rispondono 404,
 quindi nessuna chain viene letta o verificata dal database sbagliato.
 
@@ -1260,8 +1262,9 @@ dettagli di ispezione sottoposti a hash (`AuditInspection.Database`, salvato
 come `{chainId}@{indice}` nella colonna della chain di
 `authentication_audit_inspection`, senza migrazione), e il manifest del bundle
 porta un membro `database`. Il membro del manifest è un'etichetta per chi legge
-il bundle, non firmata; il record è l'evento di accesso. Le ispezioni senza
-database producono hash ed export esattamente come prima. Il recorder rifiuta
+il bundle, non firmata; il record è l'evento di accesso. Un'ispezione senza
+database non ha alcuna parte di database nei dettagli sottoposti a hash, nella
+colonna della chain o nel manifest del bundle. Il recorder rifiuta
 un id di chain che non si interpreta, quindi nessuna nuova riga può terminare
 con `@<cifre>` senza un database; una riga di ispezione scritta a mano
 la cui colonna della chain termina con `@<cifre>` si legge come
@@ -1704,7 +1707,7 @@ non incrementa mai `tasselli.audit.verification_failures`; il contenuto di
 quelle posizioni è solo nella tua copia write-once. Un intervallo che finisce all'origine (`toSequence` 50) controlla il
 ritiro e il checkpoint a `S` ed è valido quando reggono, ed è così che la
 retention riprende un'esecuzione interrotta. Un intervallo che finisce dopo
-l'origine parte dopo di essa, come prima: `FromSequence` 51 e le voci da lì.
+l'origine parte dopo di essa: `FromSequence` 51 e le voci da lì.
 
 ### Esportazioni e bundle di una chain ritirata
 

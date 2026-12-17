@@ -486,7 +486,9 @@ using (auditScope.Begin(correlationId: operationRowId.ToString("N")))
 
 - `BeginPartition(partition, authority)` is not an authorization: open it only
   after your own check. `authority` names that decision and becomes the entry's
-  `Authority` when neither the draft nor an inner `Begin` gives one.
+  `Authority` when neither the draft nor an inner `Begin` gives one. It is a
+  default interface member: a custom `IAuditScope` compiles without it but
+  throws `NotSupportedException` from `BeginPartition` until it implements it.
 - `Begin` and `RunAs` inside it keep the partition. A nested `BeginPartition`
   with the same partition is allowed; another partition throws
   `Audit.InvalidPartition` unless the outer scope is cross-partition.
@@ -1125,7 +1127,7 @@ names the database, which is opened as the application principal with
 without one and throws only when used. Access chains stay in the identity
 database and use the registered access source. With no router, or the built-in
 one without the opt-in, the registered sources answer and every partition
-belongs to the one database, as before; a company partition naming another
+belongs to the one database; a company partition naming another
 index (`s5.c-acme`) answers null and the routes answer 404, so no chain is read
 or verified from the wrong database.
 
@@ -1179,8 +1181,8 @@ inspection details (`AuditInspection.Database`, stored as `{chainId}@{index}`
 in the chain column of `authentication_audit_inspection`, no migration), and
 the bundle manifest carries a `database` member. The manifest member is a label
 for whoever reads the bundle, not signed; the access event is the record.
-Inspections without a database hash and export exactly as before. The
-recorder refuses a chain id that does not parse, so no new row can end in
+An inspection without a database has no database part in its hashed details,
+its chain column or its bundle manifest. The recorder refuses a chain id that does not parse, so no new row can end in
 `@<digits>` without a database; an inspection row written by hand
 whose chain column ends in `@<digits>` reads as naming a database,
 re-hashes differently and reports as tampered.
@@ -1593,7 +1595,7 @@ tool. It is not an integrity issue and never raises
 positions is only in your write-once copy. A range that ends at the origin
 (`toSequence` 50) checks the retirement and the checkpoint at `S` and is valid
 when they hold, which is how retention resumes an interrupted run. A range that
-ends after the origin starts after it, as before: `FromSequence` 51 and the
+ends after the origin starts after it: `FromSequence` 51 and the
 entries from there.
 
 ### Exports and bundles of a retired chain

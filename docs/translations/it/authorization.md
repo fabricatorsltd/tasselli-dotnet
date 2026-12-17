@@ -182,8 +182,8 @@ app.MapPost("/account/factors/setup", BeginSetup)
 - `AcceptTasselliStepUp()` riscatta una prova inviata nell'header senza
   richiederla, così le chiamate successive a `StrongAuthenticationService`, come
   la registrazione di un fattore, vedono il suo livello di garanzia.
-- `AllowRestrictedSession(kinds)` ammette le sessioni con restrizioni come prima.
-  Un tipo può essere `PasswordChangeRequired`, prodotto da
+- `AllowRestrictedSession(kinds)` ammette le sessioni con restrizioni dei tipi
+  elencati. Un tipo può essere `PasswordChangeRequired`, prodotto da
   `RequireChangeAtLogin`; un endpoint che non elenca alcun tipo la ammette
   comunque, e un endpoint del prodotto che non aderisce risponde 403
   `Authentication.SessionRestricted`.
@@ -319,7 +319,8 @@ l'esposizione della diagnostica mantenendo la policy di cache. Consulta
 Il precedente `UseTasselliRequestDiagnosticsWithPolicy` resta un'API di compatibilità
 di basso livello per le policy esistenti gestite dal prodotto. L'esposizione
 predefinita in Development è **disattivata**. Impostare
-`ExposeInDevelopment = true` mantiene la vecchia deroga locale. Il controllo
+`ExposeInDevelopment = true` espone la diagnostica in Development senza
+controllare la `DisclosurePolicy`. Il controllo
 pubblico dei permessi deve usare la policy dedicata. Una `DisclosurePolicy`
 personalizzata deve imporre direttamente i vincoli di ambiente e autorizzazione
 del prodotto. Le misurazioni predefinite in

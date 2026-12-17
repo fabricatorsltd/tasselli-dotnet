@@ -295,7 +295,8 @@ mapped with `MapTasselliRealtime<THub>(route, policy)`, reaches the browser
 through a same-origin path of the BFF, and the browser keeps the official
 `@microsoft/signalr` client. This section is the backend's view; the Kit guide
 "Use a realtime hub through the BFF" covers the SvelteKit side (the gate, the
-Node wrapper, the Workers relay and the client helper).
+Node wrapper, the Workers relay and the client helper). The SvelteKit side
+needs Kit 0.4.0 or later.
 
 ### Topology
 

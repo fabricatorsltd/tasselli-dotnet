@@ -861,11 +861,11 @@ la credenziale nel tuo host.
 
 ## Scrivi righe del prodotto con la password
 
-Solo con lo store EF, `ISecurityEventObserver`
-viene eseguito dopo il commit della scrittura e un observer che fallisce viene
-ignorato, quindi non può rendere atomico con la password un effetto del
-prodotto, come un'epoca delle credenziali che chiude i token API personali. Un
-`IPasswordWriteParticipant<TContext>` può farlo: viene eseguito dentro la
+`ISecurityEventObserver` viene eseguito dopo il commit della scrittura e un
+observer che fallisce viene ignorato, quindi non può rendere atomico con la
+password un effetto del prodotto, come un'epoca delle credenziali che chiude i
+token API personali. Un `IPasswordWriteParticipant<TContext>` può farlo, solo
+con lo store EF: viene eseguito dentro la
 transazione dello store, con il lock dell'account, sul contesto che contiene la
 nuova riga della password, dopo che le righe dell'account e dell'audit sono
 cambiate e prima di `SaveChanges`.
@@ -976,11 +976,11 @@ sposta lavoro fuori dal mailer.
 Lo stesso meter contiene anche
 `tasselli.password_login.recheck_failures` e
 `tasselli.password_login.compliance_unsupported` (consulta
-[rendi più severa la policy](doc:passwords#tighten-the-policy-without-locking-anyone-out)),
+[rendi più severa la policy](doc:passwords#tighten-the-policy-without-locking-anyone-out));
 `tasselli.login_flow.release_failures`, `tasselli.post_login.failures` e
 `tasselli.security_events.failures` (consulta
-[autenticazione forte](doc:strong-authentication#react-to-logins-and-security-events))
-e `tasselli.email_link.delivery_failures` e
+[autenticazione forte](doc:strong-authentication#react-to-logins-and-security-events));
+e `tasselli.email_link.delivery_failures`,
 `tasselli.email_link.overruns`,
 `tasselli.password_reset.account_limited` e
 `tasselli.email_link.account_limited`.

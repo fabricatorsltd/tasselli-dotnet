@@ -22,8 +22,12 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Scope
 
-Every capability below is opt-in. A host that registers nothing keeps its schema
-and behavior, and a migration is needed only for the tables a host maps.
+A host turns on each capability below by registering it. A host that registers
+nothing keeps its schema and behavior, and a migration is needed only for the
+tables a host maps. A registered capability applies its defaults without further
+configuration, such as the default OIDC scopes, the standard `OTEL_*` variables
+that observability reads, and the per-account limits on reset and email-link
+mail.
 
 - Authentication: opt-in [password](doc:passwords) credentials with protected
   Argon2id storage, a runtime password and MFA policy, [login routes](doc:identity-http)

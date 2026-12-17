@@ -792,10 +792,10 @@ credential in your host.
 
 ## Write product rows with the password
 
-With the EF store only, `ISecurityEventObserver` runs after
-the write committed and a failing observer is swallowed, so it cannot make a
-product side effect, such as a credential epoch that ends personal API tokens,
-atomic with the password. An `IPasswordWriteParticipant<TContext>` can: it runs
+`ISecurityEventObserver` runs after the write committed and a failing observer
+is swallowed, so it cannot make a product side effect, such as a credential
+epoch that ends personal API tokens, atomic with the password. An
+`IPasswordWriteParticipant<TContext>` can, with the EF store only: it runs
 inside the store's transaction, under the account lock, on the context that
 holds the new password row, after the account and audit rows changed and
 before `SaveChanges`.
@@ -900,11 +900,11 @@ padding no longer hides the known-login path; move work out of the mailer.
 The same meter also carries
 `tasselli.password_login.recheck_failures` and
 `tasselli.password_login.compliance_unsupported` (see
-[tighten the policy](doc:passwords#tighten-the-policy-without-locking-anyone-out)),
+[tighten the policy](doc:passwords#tighten-the-policy-without-locking-anyone-out));
 `tasselli.login_flow.release_failures`, `tasselli.post_login.failures`
 and `tasselli.security_events.failures` (see
-[strong authentication](doc:strong-authentication#react-to-logins-and-security-events))
-and `tasselli.email_link.delivery_failures` and
+[strong authentication](doc:strong-authentication#react-to-logins-and-security-events));
+and `tasselli.email_link.delivery_failures`,
 `tasselli.email_link.overruns`,
 `tasselli.password_reset.account_limited` and
 `tasselli.email_link.account_limited`.

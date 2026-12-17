@@ -166,8 +166,8 @@ app.MapPost("/account/factors/setup", BeginSetup)
 - `AcceptTasselliStepUp()` redeems a proof sent in the header without
   requiring one, so downstream `StrongAuthenticationService` calls, such as
   factor enrollment, see its assurance.
-- `AllowRestrictedSession(kinds)` admits restricted sessions as before. A
-  kind can be `PasswordChangeRequired`, produced by
+- `AllowRestrictedSession(kinds)` admits restricted sessions of the listed
+  kinds. A kind can be `PasswordChangeRequired`, produced by
   `RequireChangeAtLogin`; an endpoint that lists no kinds admits it too, and a
   product endpoint that does not opt in answers 403
   `Authentication.SessionRestricted`.
@@ -287,8 +287,8 @@ see [observability](doc:observability).
 
 The older `UseTasselliRequestDiagnosticsWithPolicy` remains a low-level compatibility
 API for existing product-owned policies. Its default Development exposure is
-**off**. Explicit `ExposeInDevelopment = true` retains the old local bypass;
-it must not be used as the public permission gate. A custom `DisclosurePolicy`
+**off**. Explicit `ExposeInDevelopment = true` discloses diagnostics in
+Development without checking the `DisclosurePolicy`; it must not be used as the public permission gate. A custom `DisclosurePolicy`
 must itself enforce the product's environment and authorization restrictions.
 Default Development timings stay hidden until a host opts in.
 

@@ -408,8 +408,8 @@ refreshed access token from it. Refresh before connecting when the token is
 close to expiry.
 
 A custom IInteractiveSessionStore must set SessionState.TokenExpiresAt in
-ReadSessionAsync to get this behavior; without it the connection stays open as
-before.
+ReadSessionAsync to get this behavior; without it the connection is not closed
+when the access token expires.
 
 ## Immediate close on revocation
 
@@ -928,7 +928,7 @@ service-level gate.
 
 `StrongAuthenticationService` has a constructor that takes the scope before
 the optional passkey verifier. `AddStrongAuthentication` registers the service
-by type as before and the container selects that constructor, so the actor
+by type and the container selects that constructor, so the actor
 scope applies whether or not a passkey verifier is registered, and a missing
 store or authority still fails `ValidateOnBuild`. The 5-argument constructor is
 kept for existing callers.
@@ -1125,7 +1125,8 @@ through `IInteractiveSessionStore.RevokeSessionReportingAsync`,
 `EndedImpersonation` (staff, target, session id, start reason code) values for
 the rows it revoked in its transaction. The EF store implements them; a
 repeated revoke or a replayed event id ends and reports nothing. Their default
-implementations call the earlier member and return none, so a third-party store
+implementations call the matching member without `Reporting` and return none,
+so a third-party store
 keeps writing audit rows and emits no event. A host that calls the store's
 `InvalidateSubjectAsync` directly gets no event; it calls the service method
 for one. An impersonation that ends because the target's credentials were
@@ -1136,7 +1137,7 @@ the same transaction stays the durable record.
 
 `StrongAuthenticationService` has a public constructor that takes
 `IEnumerable<ISecurityEventObserver>` after the `AuthenticationActorScope`, and
-the earlier constructors stay. A host that registers a factory for
+the constructors without it stay. A host that registers a factory for
 `StrongAuthenticationService` gets no events.
 
 ## Impersonate a user as staff
