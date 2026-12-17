@@ -687,8 +687,8 @@ nothing it keeps could be revoked; `ApiAccess` is allowed.
 ### Client secrets per OAuth client id
 
 A native client's OAuth client id can differ from the web client's: an Apple bundle id
-against an Apple services id. Google native codes are redeemed with the web client id,
-so they use the existing member. `IOidcClientSecretSource` has a second member for it:
+against an Apple services id. `IOidcClientSecretSource` has a second member for the
+bundle id:
 
 ```csharp
 Task<string> GetAsync(
@@ -696,7 +696,8 @@ Task<string> GetAsync(
 ```
 
 Tasselli calls the existing member when the client id equals the provider's `ClientId`
-and the new one for any other. The default implementation throws
+and the new one for any other. Google native codes are redeemed with the web client id,
+so they use the existing member. The default implementation throws
 `NotSupportedException`, so a source never answers with the web client's secret for
 another client; the throw is counted `secret-unavailable` for a capture and answers
 `Unavailable` for a revocation. Existing implementations compile and behave as before.

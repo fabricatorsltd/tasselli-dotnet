@@ -30,9 +30,8 @@
   A failed redemption never fails the login. A Google code is redeemed with
   the web client id and its existing secret, without `redirect_uri`; with
   `Revocation` retention, a returning user's code without a refresh token
-  counts `no-token`. Start
-  refuses `CodeRedemptionClientId` for Microsoft, and for Google when it is
-  not the provider's `ClientId`.
+  counts `no-token`. Start refuses `CodeRedemptionClientId` for Microsoft,
+  and for Google when it is not the provider's `ClientId`.
 - `IOidcClientSecretSource.GetAsync(providerId, oauthClientId, ct)` and
   `OidcClientSecretOptions.ClientSecretsByClient` supply the secret of a
   client other than `OidcProvider.ClientId`, such as an Apple bundle id. The

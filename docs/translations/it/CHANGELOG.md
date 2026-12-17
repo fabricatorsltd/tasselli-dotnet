@@ -33,9 +33,8 @@
   fallire il login. Un codice Google si scambia con il client id web e il
   suo secret esistente, senza `redirect_uri`; con la conservazione
   `Revocation`, il codice di un utente che ritorna senza refresh token conta
-  `no-token`. L'avvio rifiuta
-  `CodeRedemptionClientId` per Microsoft, e per Google quando non è il
-  `ClientId` del provider.
+  `no-token`. L'avvio rifiuta `CodeRedemptionClientId` per Microsoft, e per
+  Google quando non è il `ClientId` del provider.
 - `IOidcClientSecretSource.GetAsync(providerId, oauthClientId, ct)` e
   `OidcClientSecretOptions.ClientSecretsByClient` forniscono il secret di un
   client diverso da `OidcProvider.ClientId`, come un bundle id Apple. Il
