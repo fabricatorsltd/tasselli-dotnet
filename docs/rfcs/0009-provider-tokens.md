@@ -753,9 +753,8 @@ A native (bundle id) code exchanged with the services id answers 400
 `invalid_grant` ("client_id mismatch") and does not spend the code; the
 redeemed ID token of a native code carries the nonce the app sent, which is
 the hashed value when the client's `NonceMode` is `Sha256Hex`, so the
-redemption compares it in the client's nonce mode. The vectors used an empty
-`redirect_uri`; Tasselli omits it, which Apple's documentation allows for
-native codes but the vectors did not try.
+redemption compares it in the client's nonce mode. A native code exchange
+answers the same with `redirect_uri` empty or omitted; Tasselli omits it.
 
 Google, as recorded in the interop vectors (2026-12-17, a Google Workspace
 account, web client only): `/revoke` answers 200 with an empty JSON object
@@ -1243,7 +1242,7 @@ changelog:
     `sub` as the web, the nonce the app sent, hashed in `Sha256Hex` mode),
     the same code with the services id (400 `invalid_grant`, code not
     spent), revoking one native refresh token ended the other native grant
-    and the web grant. Still to record: an omitted `redirect_uri`;
+    and the web grant; `redirect_uri` empty or omitted both answer 200;
   - Google, web part recorded on 2026-12-17 and summarized under
     Revocation: code exchange (first consent with `access_type=offline`
     returns a refresh token; a returning user without `prompt=consent`
@@ -1260,12 +1259,22 @@ changelog:
     and the nonce sent; the redeemed ID token has `aud` = `azp` = web
     client id, the same `sub` and NO nonce; a refresh token comes on every
     SDK sign-in, returning users included; revoking one iOS refresh token
-    ended the other iOS grant. Still to record: Android (SDK call,
-    `redirect_uri`, audience, nonce), a web grant against a native grant of
-    the same account, and an expired access token;
+    ended the other iOS grant. Android, recorded the same day: the code
+    comes from `AuthorizationClient` (`requestOfflineAccess` with the web
+    client id) and carries no ID token, while the sign-in ID token comes
+    from Credential Manager (`aud` = web client id, `azp` = the Android
+    client id, the nonce set by the app); the code exchanges with the web
+    client id and secret with `redirect_uri` empty, omitted or the web
+    callback (200 all three); the redeemed ID token has `aud` = `azp` = web
+    client id, the same `sub` and NO nonce; a returning user's silent code
+    gives no refresh token unless `forceCodeForRefreshToken` is set, which
+    shows a consent screen; revoking one Android refresh token ended the
+    other Android grants. Native codes of every platform are redeemed with
+    the web client, so web, iOS and Android are one authorization of the
+    user for that client. Still to record: an expired access token;
   - nonce in a redeemed ID token: repeated by Apple (native and web) and by
-    Google web, absent in a Google iOS code exchange, so Google native
-    redemption cannot require it.
+    Google web, absent in a Google iOS or Android code exchange, so Google
+    native redemption cannot require it.
 
 ### Delivery plan
 
@@ -1409,9 +1418,8 @@ caches them. This RFC claims no more than that.
 
 - **Google redirect URI for server auth codes.** Google's legacy backend
   sample sends the web redirect URI, or an empty string when there is no web
-  version; the current `AuthorizationClient` flow is not documented on this
-  point. Recommendation: send an empty string, and settle it in the interop
-  test before the native slice merges.
+  version. Resolved by the vectors: iOS and Android codes answer 200 with
+  an empty, omitted or web callback `redirect_uri`; omit it, as for Apple.
 - **Apple revocation scope.** Mostly resolved by the interop vectors:
   revoking either token of a grant ends that grant, Apple answers 200 for an
   already revoked token, and revoking the services id grant removed the app
@@ -1425,8 +1433,10 @@ caches them. This RFC claims no more than that.
 - **Google native audience.** The design expects a Google server auth code
   flow to yield an ID token whose audience is the web client id.
   iOS confirms it (the redeemed token's `aud` and `azp` are the web client
-  id, so `CodeRedemptionClientId` is `provider.ClientId`). Recommendation:
-  confirm on Android before Google native redemption is allowed.
+  id, so `CodeRedemptionClientId` is `provider.ClientId`), and Android
+  confirms it too. Google native redemption therefore validates the redeemed
+  token against the web client id, does not require a nonce, and compares
+  `sub` with the native sign-in (whose `azp` is the platform client id).
 - **Nonce in a redeemed ID token.** Resolved for Apple: it is repeated and
   required. Open for Google: check it when present, require it once its
   vectors show it is always repeated.

@@ -514,7 +514,7 @@ bundle id was recorded on a real iPhone the same day: 200 with a refresh token a
 token whose `aud` is the bundle id, whose `sub` equals the web one and whose nonce is the
 value the app sent (the hashed one with `NonceMode = Sha256Hex`, which is how Tasselli
 compares it). A native code sent with the services id answers 400 `invalid_grant` and is
-not spent. The recorded exchange sent an empty `redirect_uri`; Tasselli omits it. Run one
+not spent. Apple answers the same with `redirect_uri` empty or omitted; Tasselli omits it. Run one
 exchange against your own app before you rely on it.
 
 ### Delete an account that signed in with Apple
