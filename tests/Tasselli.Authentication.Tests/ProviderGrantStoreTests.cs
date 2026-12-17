@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Authentication;
 using Tasselli.Authentication.EntityFrameworkCore;
@@ -323,14 +324,18 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Equal(1, await h.KeyRowsAsync());
         Assert.Single(await h.RowsAsync());
 
-        // Its pruner keeps every row as unreadable.
+        // Its pruner touches no row.
         await node.QueueRevocationAsync(h.Subject, null, default);
+        long due = Assert.Single(await h.RowsAsync()).NextAttemptUtcTicks;
         Assert.Equal(
-            1,
+            0,
             await node.PassAsync(h.Revocation, 100, CancellationToken.None)
         );
         Assert.Empty(h.Revocation.Requests);
-        Assert.Single(await h.RowsAsync());
+        Assert.Equal(
+            due,
+            Assert.Single(await h.RowsAsync()).NextAttemptUtcTicks
+        );
 
         // With the key ring back, the same key serves again.
         h.Protector.Broken = false;
@@ -340,6 +345,160 @@ public sealed partial class ProviderGrantStoreTests
         );
         Assert.Equal(2, (await h.RowsAsync()).Count);
         Assert.Equal(1, await h.KeyRowsAsync());
+    }
+
+    [Fact]
+    public Task SqliteTwoNodesStartingTogetherMakeOneKey() =>
+        KeyRaceAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresTwoNodesStartingTogetherMakeOneKey() =>
+        KeyRaceAsync(postgres: true);
+
+    [Fact]
+    public async Task AKeyRowThatCannotBeReadLeavesEveryReadableGrantInPlace()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        // Only the key row's wrap fails: the payloads stay readable.
+        h.Protector.BrokenPurpose = "provider-grant-key";
+        EfProviderGrantStore<GrantContext> node = h.Node();
+
+        SubjectErasureStoreReport report = Assert.Single(
+            await new EfProviderGrantErasure<GrantContext>(
+                node,
+                h.Revocation
+            ).EraseAsync(
+                new SubjectErasureContext(
+                    new SubjectErasureRequest(h.Subject, "staff-1"),
+                    h.Now
+                ),
+                default
+            )
+        );
+
+        // Kept for a rerun, never deleted as abandoned.
+        Assert.Equal(SubjectErasureOutcome.Partial, report.Outcome);
+        Assert.Equal(0, report.Deleted);
+        Assert.Equal(1, report.Pending);
+        Assert.Equal(TimeSpan.FromHours(6), report.RerunAfter);
+        Assert.Single(await h.RowsAsync());
+        Assert.Empty(h.Revocation.Requests);
+        Assert.False((await h.CodesAsync()).ContainsKey("Abandoned"));
+        Assert.Empty(h.Signals.Written);
+
+        // The pruner revokes and deletes nothing either.
+        await node.QueueRevocationAsync(h.Subject, null, default);
+        h.F.Clock.Advance(TimeSpan.FromDays(2));
+        Assert.Equal(
+            0,
+            await node.PassAsync(h.Revocation, 100, CancellationToken.None)
+        );
+        Assert.Empty(h.Revocation.Requests);
+        Assert.Single(await h.RowsAsync());
+        Assert.Contains(h.Log.Lines, line =>
+            line.Contains("hash key cannot be read", StringComparison.Ordinal)
+        );
+
+        // With the key readable again, the rerun revokes it.
+        h.Protector.BrokenPurpose = null;
+        report = Assert.Single(await Erase(h, h.Subject));
+        Assert.Equal(SubjectErasureOutcome.Done, report.Outcome);
+        Assert.Equal(1, report.Deleted);
+    }
+
+    [Fact]
+    public async Task EachProcessWrapsTheKeyRowAgainWithTheCurrentKey()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        string first = await h.KeyPayloadAsync();
+        byte[] key = await h.HashKeyAsync();
+
+        // The protector rotated: a new process wraps the key row again.
+        h.Protector.Generation = 1;
+        EfProviderGrantStore<GrantContext> node = h.Node();
+        await node.BindAsync(h.Account(), h.Subject, default);
+        string second = await h.KeyPayloadAsync();
+        Assert.NotEqual(first, second);
+        Assert.StartsWith("p1:", second, StringComparison.Ordinal);
+        Assert.Equal(key, await h.HashKeyAsync());
+
+        // Once per process: a later call writes nothing.
+        h.Protector.Generation = 2;
+        await node.BindAsync(h.Account(), h.Subject, default);
+        Assert.Equal(second, await h.KeyPayloadAsync());
+        Assert.Equal(1, await h.KeyRowsAsync());
+    }
+
+    [Fact]
+    public async Task TheKeyRowOutlivesThePrunerAnErasureAndAnUnlink()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(
+            false,
+            options => options.UnboundLifetime = TimeSpan.FromMinutes(5)
+        );
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        await h.Store.AcceptAsync(h.Tokens(subject: "unbound"), default);
+        await h.Store.AcceptAsync(
+            h.Tokens(provider: "google", bound: h.Other),
+            default
+        );
+        byte[] key = await h.HashKeyAsync();
+
+        await h.Store.QueueRevocationAsync(h.Other, null, default);
+        h.F.Clock.Advance(TimeSpan.FromMinutes(6));
+        Assert.Equal(2, await h.PassAsync());
+        Assert.Equal(
+            SubjectErasureOutcome.Done,
+            Assert.Single(await Erase(h, h.Subject)).Outcome
+        );
+
+        Assert.Empty(await h.RowsAsync());
+        Assert.Equal(1, await h.KeyRowsAsync());
+        Assert.Equal(key, await h.HashKeyAsync());
+        Assert.Equal(0, await h.PassAsync());
+        Assert.Equal(1, await h.KeyRowsAsync());
+    }
+
+    private static async Task KeyRaceAsync(bool postgres)
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(postgres);
+        EfProviderGrantStore<GrantContext> first = h.Node();
+        EfProviderGrantStore<GrantContext> second = h.Node();
+        using var start = new Barrier(2);
+
+        await Task.WhenAll(
+            Task.Run(async () =>
+            {
+                start.SignalAndWait();
+                await first.AcceptAsync(
+                    h.Tokens(client: Web, bound: h.Subject),
+                    default
+                );
+            }),
+            Task.Run(async () =>
+            {
+                start.SignalAndWait();
+                await second.AcceptAsync(
+                    h.Tokens(client: App, bound: h.Subject),
+                    default
+                );
+            })
+        );
+
+        // One key, so both nodes hashed the account alike.
+        Assert.Equal(1, await h.KeyRowsAsync());
+        List<ProviderGrantRecord> rows = await h.RowsAsync();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(
+            GrantHarness.AccountHash(
+                await h.HashKeyAsync(),
+                "apple",
+                "apple-subject-1"
+            ),
+            Assert.Single(rows.Select(row => row.AccountHash).Distinct())
+        );
     }
 
     private static async Task TwoClientsAsync(bool postgres)

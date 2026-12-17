@@ -63,9 +63,9 @@ internal static class ProviderGrantTelemetry
 // HMAC-SHA256 under a random key of the authority, kept wrapped with the
 // host's ISecretProtector in a key row of the table itself (State KeyRow), so
 // a reader of the database cannot map a row back to a public provider id.
-// The key row is never deleted and never replaced: Data Protection key
-// rotation keeps it readable, and a lost key ring loses it together with
-// every payload, which are then unreadable rows as before.
+// The key row is never deleted and never replaced; each process wraps it
+// again with the current key on its first read, as each login does for its
+// payload. A node that cannot read it revokes and deletes nothing.
 internal sealed class EfProviderGrantStore<TContext>
     : IProviderGrantStore,
         IProviderTokenSink,
@@ -434,8 +434,14 @@ internal sealed class EfProviderGrantStore<TContext>
         DateTimeOffset now = _time.GetUtcNow();
         long ticks = now.UtcTicks;
         long unbound = (now - _options.UnboundLifetime).UtcTicks;
-        // Null when the key cannot be read: every row is then unreadable.
         byte[]? hashKey = await LoadHashKeyAsync(false, cancellationToken);
+        // A key row this node cannot read says nothing about the payloads:
+        // touch no row until it can.
+        if (hashKey is null && await KeyRowExistsAsync(cancellationToken))
+        {
+            KeyUnreadable();
+            return 0;
+        }
         List<(Guid Id, long Due)> due;
         await using (
             TContext context = await _factory.CreateDbContextAsync(
@@ -549,6 +555,27 @@ internal sealed class EfProviderGrantStore<TContext>
         ArgumentNullException.ThrowIfNull(revocation);
         string key = AuthenticationRules.SubjectKey(subject);
         byte[]? hashKey = await LoadHashKeyAsync(false, cancellationToken);
+        if (hashKey is null)
+        {
+            // Without the key no row can be checked, but its payload may
+            // still be revocable: keep every row and ask for a rerun, never
+            // delete one as abandoned for a key row this node cannot read.
+            await using TContext context = await _factory.CreateDbContextAsync(
+                cancellationToken
+            );
+            int bound = await context
+                .Set<ProviderGrantRecord>()
+                .CountAsync(
+                    row => row.Authority == _authority && row.SubjectKey == key,
+                    cancellationToken
+                );
+            if (bound == 0)
+            {
+                return new(0, 0, null);
+            }
+            KeyUnreadable();
+            return new(0, bound, UnreadableDelay);
+        }
         int deleted = 0;
         int kept = 0;
         TimeSpan? rerun = null;
@@ -1191,9 +1218,54 @@ internal sealed class EfProviderGrantStore<TContext>
             {
                 return null;
             }
+            // Wrapped again once per process with the protector's current
+            // key, so the key row follows key rotation as the payloads do at
+            // each login. Conditional on the value read, so two nodes never
+            // overwrite a newer wrap.
+            string rewrapped = _secrets.Protect(
+                KeyScope(),
+                Convert.ToBase64String(key)
+            );
+            if (rewrapped != wrapped)
+            {
+                await context
+                    .Set<ProviderGrantRecord>()
+                    .Where(row =>
+                        row.Authority == _authority
+                        && row.AccountHash == KeyHash
+                        && row.OAuthClientId == KeyClient
+                        && row.ProtectedPayload == wrapped
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update.SetProperty(
+                                row => row.ProtectedPayload,
+                                rewrapped
+                            ),
+                        cancellationToken
+                    );
+            }
             Volatile.Write(ref _hashKey, key);
             return key;
         }
+    }
+
+    private async Task<bool> KeyRowExistsAsync(
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await _factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        return await context
+            .Set<ProviderGrantRecord>()
+            .AnyAsync(
+                row =>
+                    row.Authority == _authority
+                    && row.AccountHash == KeyHash
+                    && row.OAuthClientId == KeyClient,
+                cancellationToken
+            );
     }
 
     private SecretProtectionScope KeyScope() =>
@@ -1274,6 +1346,11 @@ internal sealed class EfProviderGrantStore<TContext>
         _logger.LogError(
             "A provider grant row of {ProviderId} cannot be read, so it is kept; check the data protection key ring.",
             providerId
+        );
+
+    private void KeyUnreadable() =>
+        _logger.LogError(
+            "The provider grant account hash key cannot be read, so no grant was revoked or deleted; check the data protection key ring."
         );
 
     private void Abandoned(

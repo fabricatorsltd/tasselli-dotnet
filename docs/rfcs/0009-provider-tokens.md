@@ -1334,7 +1334,8 @@ Implementation notes for phase two, where the code reads this document one way:
   grant. A queued row stays queued. A login that names no subject still keeps the binding of
   an active row. An access token never replaces a stored refresh token, but its login takes a
   queued row back to active, as a replacement does. A login with no subject that revives a row
-  queued by an unlink clears the old subject.
+  queued by an unlink clears the old subject: the row is then an unbound Active row, so its
+  revocation waits `UnboundLifetime` unless a registration binds it first.
 - An erasure whose delete finds a newer version of the row (a replacement since the read)
   keeps it, reports it pending and asks for a rerun. A provider or host `RetryAfter` is capped
   at one day, as the built-in revocation service caps it.
@@ -1347,12 +1348,17 @@ Implementation notes for phase two, where the code reads this document one way:
   registration, no new table and no new option, and every node reads the same key. No
   existing Tasselli primitive gives a deterministic keyed hash from the secret protector,
   whose output is randomized. Two nodes creating it at once meet on the unique index and read
-  the winner's. Data Protection key rotation keeps the key row readable, as it keeps the
-  payloads. A lost key ring loses the key with every payload: a node that cannot read the
-  key writes nothing (the sink, `BindAsync` and `ReplaceAsync` throw, and the capture counts
-  the sink's failure) and never makes a new key, which would orphan the existing rows; its
-  pruner keeps the rows as unreadable and an erasure deletes them as abandoned, as before.
-  Deleting the key row by hand has the same effect on the existing rows.
+  the winner's. A payload is protected again at each login, but the key row only when a
+  process first reads it: each process wraps it again with the protector's current key,
+  conditional on the value it read, so a retired Data Protection key or certificate does not
+  strand the key row while the payloads stay readable. A node that cannot read the key row
+  writes nothing (the sink, `BindAsync` and `ReplaceAsync` throw, and the capture counts the
+  sink's failure) and never makes a new key, which would orphan the existing rows. It also
+  revokes and deletes nothing: its pruner pass touches no row, and an erasure keeps every row
+  of the subject and reports `Partial` with a rerun after six hours, since the payloads may
+  still be revocable. Only a payload that cannot be read on its own is deleted as abandoned by
+  an erasure. Deleting the key row by hand leaves the existing rows unfindable by a login and
+  kept by every erasure: restore it from a backup.
 
 ## Security considerations
 

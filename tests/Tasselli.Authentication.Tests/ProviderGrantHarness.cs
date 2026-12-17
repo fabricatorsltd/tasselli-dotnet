@@ -34,10 +34,17 @@ internal sealed class GrantProtector : ISecretProtector
 
     public bool Broken { get; set; }
 
+    // Fails only the scopes that carry this purpose.
+    public string? BrokenPurpose { get; set; }
+
+    // The key ring's current key: a new generation wraps differently and
+    // still reads what the older ones wrapped.
+    public int Generation { get; set; }
+
     public string Protect(SecretProtectionScope scope, string plaintext)
     {
         _scopes.Enqueue(scope);
-        return "p:"
+        return (Generation == 0 ? "p:" : "p" + Generation + ":")
             + Convert.ToHexString(
                 Encoding.UTF8.GetBytes(Key(scope) + "|" + plaintext)
             );
@@ -45,12 +52,15 @@ internal sealed class GrantProtector : ISecretProtector
 
     public string Unprotect(SecretProtectionScope scope, string ciphertext)
     {
-        if (Broken)
+        if (
+            Broken
+            || BrokenPurpose is { } purpose && scope.Purposes.Contains(purpose)
+        )
         {
             throw new CryptographicException("The key ring has no such key.");
         }
         string text = Encoding.UTF8.GetString(
-            Convert.FromHexString(ciphertext["p:".Length..])
+            Convert.FromHexString(ciphertext[(ciphertext.IndexOf(':') + 1)..])
         );
         string prefix = Key(scope) + "|";
         return text.StartsWith(prefix, StringComparison.Ordinal)
@@ -310,6 +320,16 @@ internal sealed class GrantHarness : IAsyncDisposable
         return await context
             .Set<ProviderGrantRecord>()
             .CountAsync(row => row.State == KeyRow);
+    }
+
+    public async Task<string> KeyPayloadAsync()
+    {
+        await using GrantContext context = F.CreateDbContext();
+        return await context
+            .Set<ProviderGrantRecord>()
+            .Where(row => row.State == KeyRow)
+            .Select(row => row.ProtectedPayload)
+            .SingleAsync();
     }
 
     // The account hash key the store made, unwrapped as the store does.
