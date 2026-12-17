@@ -185,6 +185,13 @@ tutto ciò che Tasselli conserva su una persona, chiama `ISubjectEraser`: vedi
 [cancellare un interessato](doc:subject-erasure), che tratta anche la
 cancellazione reversibile dietro un gate.
 
+## Cancellare righe lasciate con un id utente legacy
+
+Il codice di migrazione del prodotto cancella con `ILegacySubjectEraser` le
+righe che un soggetto registrato di nuovo ha lasciato con il suo vecchio id
+utente testuale: vedi [cancellare righe lasciate con un id utente
+legacy](doc:subject-erasure#erase-rows-left-under-a-legacy-user-id).
+
 ## Leggere lo storico
 
 `IAccessHistory.ListAsync` restituisce gli eventi di autenticazione di un

@@ -532,5 +532,38 @@ party's address with mail can see it, and the attempt still raises
 Keep EF sensitive data logging off in production: the erasure passes addresses
 and logins as query parameters.
 
+## Erase rows left under a legacy user id
+
+A legacy user id is user id text that is not the lowercase `"D"` form of a
+Guid: an email, a username, a number, an uppercase or braced Guid. Such a text
+gives a different account key from the Guid the subject is re-enrolled under,
+so the subject signs in again and enrolls its factors again under a new key,
+and the rows under the old key stay until they are erased; until then
+`ProbeKeyRingAsync` counts such an account row as failed, and
+`BackfillFactorSummariesAsync` and `ClearFactorSummariesAsync` throw on a batch
+that holds one, on every run.
+
+Product migration code erases those rows with `ILegacySubjectEraser`,
+registered by `AddTasselliLegacySubjectErasure<TContext>()`. Startup fails
+without your `ILegacySubjectErasureAuthorizer`, which confirms the exact
+authority, legacy text, replacement user id, tenant partition and `ErasureId`
+from your committed re-enrolment record. The legacy text is used exactly as
+stored: never trimmed, case-folded or parsed, and a canonical Guid text answers
+`Erasure.NotLegacy`. An account row under the old key must name exactly that
+text, and the access chain and your partition resolver must agree with the
+tenant you assert; otherwise the call is refused with nothing written. Only
+rows proven to belong to the old key or the exact pair are touched; nothing
+keyed by a current user id is. The request limits, slices and report above
+apply to it too.
+
+A re-enrolled subject often keeps its address. Mail keyed to the current
+subject, or to any account, is left untouched and counted in `Protected`.
+`MailAddresses` are still applied as given to mail without a key: name only
+addresses the current subject no longer uses, otherwise the legacy erasure
+deletes its unkeyed pending mail and redacts its unkeyed sent mail. A login
+your resolver maps to the current subject (or any other account) is skipped
+and counted in `LoginsSkipped`, so its attempt limits stay; without a resolver
+every login is applied as given.
+
 Next: [the access context](doc:access-context) and
 [the audit trail](doc:audit-trail#erasure-and-the-audit-trail).

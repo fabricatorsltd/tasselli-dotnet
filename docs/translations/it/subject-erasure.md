@@ -565,5 +565,42 @@ indica l'indirizzo di un terzo con della posta, e il tentativo genera comunque
 Tieni disattivato il logging dei dati sensibili di EF in produzione: la
 cancellazione passa indirizzi e login come parametri delle query.
 
+## Cancellare righe lasciate con un id utente legacy
+
+Un id utente legacy è un id utente testuale che non è la forma `"D"` minuscola
+di un Guid: un indirizzo email, uno username, un numero, un Guid maiuscolo o tra
+parentesi graffe. Un testo del genere dà una chiave di account diversa da
+quella del Guid con cui il soggetto viene registrato di nuovo, quindi il
+soggetto accede di nuovo e registra di nuovo i suoi fattori con una chiave
+nuova, e le righe con la vecchia chiave restano finché non vengono cancellate;
+fino ad allora `ProbeKeyRingAsync` conta una riga di account del genere come
+fallita, e `BackfillFactorSummariesAsync` e `ClearFactorSummariesAsync`
+lanciano un'eccezione su un blocco che ne contiene una, a ogni esecuzione.
+
+Il codice di migrazione del prodotto cancella quelle righe con
+`ILegacySubjectEraser`, registrato da
+`AddTasselliLegacySubjectErasure<TContext>()`. L'avvio fallisce senza il tuo
+`ILegacySubjectErasureAuthorizer`, che conferma esattamente autorità, testo
+legacy, id utente sostitutivo, partizione del tenant ed `ErasureId` dal tuo
+record di nuova registrazione confermato. Il testo legacy viene usato
+esattamente come salvato: mai ripulito dagli spazi, convertito di maiuscole o
+analizzato, e un testo Guid canonico risponde `Erasure.NotLegacy`. Una riga di
+account con la vecchia chiave deve nominare esattamente quel testo, e la catena
+di accesso e il tuo resolver di partizione devono concordare con il tenant che
+indichi; altrimenti la chiamata viene rifiutata senza scrivere nulla. Vengono
+toccate solo le righe che risultano appartenere alla vecchia chiave o alla
+coppia esatta; nulla con la chiave di un id utente attuale. I limiti della
+richiesta, i blocchi e il report descritti sopra valgono anche qui.
+
+Un soggetto registrato di nuovo spesso conserva il suo indirizzo. La posta con
+la chiave del soggetto attuale, o di qualsiasi account, non viene toccata ed è
+contata in `Protected`. I `MailAddresses` vengono ancora applicati così come
+sono alla posta senza chiave: indica solo indirizzi che il soggetto attuale non
+usa più, altrimenti la cancellazione legacy elimina la sua posta in attesa
+senza chiave e oscura la sua posta inviata senza chiave. Un login che il tuo
+resolver associa al soggetto attuale (o a qualsiasi altro account) viene
+saltato e contato in `LoginsSkipped`, quindi i suoi limiti di tentativi
+restano; senza resolver ogni login viene applicato così com'è.
+
 Avanti: [l'access context](doc:access-context) e
 [l'audit trail](doc:audit-trail#erasure-and-the-audit-trail).

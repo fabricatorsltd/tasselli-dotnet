@@ -176,6 +176,12 @@ Tasselli stores about one person, call `ISubjectEraser`: see
 [erase a data subject](doc:subject-erasure), which also covers reversible
 deletion behind a gate.
 
+## Erase rows left under a legacy user id
+
+Product migration code erases rows a re-enrolled subject left under its old
+user id text with `ILegacySubjectEraser`: see
+[erase rows left under a legacy user id](doc:subject-erasure#erase-rows-left-under-a-legacy-user-id).
+
 ## Read the history
 
 `IAccessHistory.ListAsync` returns a subject's authentication events, newest
