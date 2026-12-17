@@ -67,6 +67,12 @@
   `tasselli.provider_grants.pending` e `tasselli.provider_grants.unbound_link`.
   `provider_grants` contiene anche una riga chiave per authority, la chiave HMAC
   della ricerca dell'account cifrata con `ISecretProtector`; non cancellarla.
+  Finché restano righe di grant e la riga chiave manca o non si legge, lo store
+  non crea una nuova chiave e fallisce in modo chiuso: un login non conserva
+  nulla, il pruner non tocca righe e una cancellazione mantiene ogni riga con
+  `RerunAfter`; ripristina la riga chiave da un backup.
+  `ProviderGrantRecord.Version` è un concurrency token, quindi scritture
+  concorrenti sullo stesso grant non si sovrascrivono.
   Un host che non la chiama non vede alcun cambiamento.
 - Corretto: `EfStrongAuthenticationStore.PruneSessionsAsync` elimina anche le
   challenge di autenticazione forte scadute, consumate o no, fino a `batchSize`

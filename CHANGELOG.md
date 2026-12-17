@@ -62,7 +62,12 @@
   `tasselli.provider-token.abandoned` (Medium) and the counters
   `tasselli.provider_grants.pending` and `tasselli.provider_grants.unbound_link`.
   `provider_grants` also holds one key row per authority, the HMAC key of the
-  account lookup wrapped with `ISecretProtector`; do not delete it.
+  account lookup wrapped with `ISecretProtector`; do not delete it. While grant
+  rows are left and the key row is missing or cannot be read, the store makes
+  no new key and fails closed: a login stores nothing, the pruner touches no
+  row and an erasure keeps every row with `RerunAfter`; restore the key row
+  from a backup. `ProviderGrantRecord.Version` is a concurrency token, so
+  concurrent writes to one grant never overwrite each other.
   A host that does not call it sees no change.
 - Fixed: `EfStrongAuthenticationStore.PruneSessionsAsync` also deletes expired
   strong-authentication challenges, consumed or not, up to `batchSize` per
