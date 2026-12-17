@@ -65,6 +65,8 @@
   `.ProviderGrantRevocationFailed` e `.ProviderGrantAbandoned`, il segnale
   `tasselli.provider-token.abandoned` (Medium) e i contatori
   `tasselli.provider_grants.pending` e `tasselli.provider_grants.unbound_link`.
+  `provider_grants` contiene anche una riga chiave per authority, la chiave HMAC
+  della ricerca dell'account cifrata con `ISecretProtector`; non cancellarla.
   Un host che non la chiama non vede alcun cambiamento.
 - Corretto: `EfStrongAuthenticationStore.PruneSessionsAsync` elimina anche le
   challenge di autenticazione forte scadute, consumate o no, fino a `batchSize`

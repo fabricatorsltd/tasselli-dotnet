@@ -61,6 +61,8 @@
   `.ProviderGrantRevocationFailed` and `.ProviderGrantAbandoned`, the signal
   `tasselli.provider-token.abandoned` (Medium) and the counters
   `tasselli.provider_grants.pending` and `tasselli.provider_grants.unbound_link`.
+  `provider_grants` also holds one key row per authority, the HMAC key of the
+  account lookup wrapped with `ISecretProtector`; do not delete it.
   A host that does not call it sees no change.
 - Fixed: `EfStrongAuthenticationStore.PruneSessionsAsync` also deletes expired
   strong-authentication challenges, consumed or not, up to `batchSize` per
