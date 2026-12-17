@@ -5,8 +5,7 @@ usando dati che solo un ladro possiede. Tasselli pianta account decoy e
 credenziali API decoy, controlla le richieste a percorsi che nessun client
 legittimo visita e consegna ogni rilevamento a un webhook o a una casella di
 posta, lontano dalla macchina che un attaccante può controllare. Un decoy ha
-quasi zero falsi positivi, perché nulla di legittimo lo usa mai. Disponibile
-dalla **0.28.0**.
+quasi zero falsi positivi, perché nulla di legittimo lo usa mai.
 
 Il rilevamento non sostituisce la prevenzione. I limiti sui tentativi, il
 binding della sessione e la policy multi-fattore continuano a fermare gli
@@ -305,7 +304,7 @@ un altro thread possa detenere. Sceglie solo nomi tra i sink che hai registrato.
 
 Invia gli avvisi di inganno solo ai sink dell'operatore. Un router che invia un
 avviso `decoy.*` a un sink di proprietà di un tenant rivela agli amministratori
-di quel tenant quali account sono decoy. Il rilevamento 0.28 non ha regole con
+di quel tenant quali account sono decoy. Il rilevamento non ha regole con
 ambito tenant, quindi non instradare verso alcun sink di tenant.
 
 L'instradamento per gravità ha un costo: la colonna `Sink` di
@@ -353,7 +352,7 @@ contesto del rilevamento ed è letto tramite la sua factory.
 | `DomainMode` | `OperatorDomains` | `OperatorDomains` oppure `TenantDomain` |
 | `ProvisioningActorKey` | nessuno | La chiave dell'attore di sistema che già hai, vedi sotto |
 | `Crackable` | `false` | Dà ai decoy password violabili; richiede `AllNodesConfirmed` |
-| `AllNodesConfirmed` | `false` | Dichiari che ogni nodo esegue la 0.28 con i decoy registrati |
+| `AllNodesConfirmed` | `false` | Dichiari che ogni nodo ha i decoy registrati |
 | `CreateCredentialRow` | `true` | Crea anche una riga di prodotto per ogni credenziale piantata |
 | `MaxPerPlacement` | 16 | Decoy per placement, da 1 a 64 |
 | `MaxGlobalExclusion` | 1.000 | La lista di esclusione globale più grande, da 1 a 1.500 |
@@ -372,7 +371,7 @@ plausibile, e lì gli account decoy portano un indizio residuo (vedi
 
 `DecoyEntry.Environment`, `DecoyEntry.EnvironmentRetired`, `DecoyEnvironmentUse`
 e `IDecoyPersonaSource.EnvironmentFor` sono riservati, così il contratto non
-cambia quando una versione futura aggiungerà gli ambienti decoy. Nella 0.28 sono
+cambia quando una versione futura aggiungerà gli ambienti decoy. Sono
 inerti: lascia `EnvironmentFor` al valore predefinito.
 
 ### Controlli di avvio
@@ -407,13 +406,13 @@ predisposto.
 
 ### Flotte miste
 
-Un nodo che esegue la 0.27 non conosce i decoy. Durante un deploy progressivo
+Un nodo che non conosce i decoy, durante un deploy progressivo,
 invierebbe una vera email di reset o di login a un indirizzo decoy, e
 concederebbe una sessione per un decoy la cui password è stata violata. Una
 password decoy casuale non può essere verificata, quindi il valore predefinito
 (`Crackable = false`, `OperatorDomains`) è sicuro in una flotta mista.
 `Crackable` e `TenantDomain` rifiutano entrambi di avviarsi finché non imposti
-`AllNodesConfirmed`, che è la tua dichiarazione che ogni nodo esegue la 0.28 con
+`AllNodesConfirmed`, che è la tua dichiarazione che ogni nodo ha
 i decoy registrati. Impostarlo a torto riapre quella falla.
 
 ### Implementare lo scrittore degli account
@@ -735,20 +734,20 @@ stessi limiti.
 | Hook di collisione del prodotto | La tua risposta normale | `decoy.collision` | High |
 | Cancellazione dell'interessato di un decoy | Come per un soggetto senza nulla da cancellare; nessuna riga del decoy cambia | `decoy.erasure.attempt` (dettaglio: l'`ErasureId`) | High |
 | Percorso honeypot | La risposta propria del tuo host | `honeypot.hits` | Low |
-| Ticket d'azione di un'altra sessione o di un altro soggetto (0.34.0) | Una nuova challenge, o 404 quando la risorsa non esiste più | `tasselli.action.ticket.foreign` | High |
+| Ticket d'azione di un'altra sessione o di un altro soggetto | Una nuova challenge, o 404 quando la risorsa non esiste più | `tasselli.action.ticket.foreign` | High |
 | Ticket d'azione già consumato inviato con un'altra richiesta | Una nuova challenge, o 404 quando la risorsa non esiste più | `tasselli.action.ticket.replay` | High |
 | Ticket d'azione con selettore noto e segreto sbagliato | Una nuova challenge | `tasselli.action.ticket.secret` | Medium |
 | Challenge d'azione bloccata da frasi errate | 429 `Authentication.ActionConfirmationLimit` | `tasselli.action.locked` | Medium |
 | Handler d'azione terminato senza consumare il ticket | La risposta propria dell'handler | `tasselli.action.unconsumed` | High |
 | `X-Tasselli-Action-Expected` su un endpoint senza azione | 400 `Authentication.ActionConfirmationNotConfigured` | `tasselli.action.not-configured` (dettaglio: il pattern della route) | Medium |
 | Finestra delle challenge raggiunta per un soggetto e un'azione | 429 `Authentication.ActionConfirmationLimit` | `tasselli.action.challenge.limit` | Low |
-| Firma ben formata che fallisce per una chiave del dispositivo registrata, in verifica rafforzata o al login (0.35.0) | 400 `Authentication.InvalidProof` | `tasselli.device-key.signature` | Medium |
-| Id di una chiave del dispositivo di un altro soggetto o client in verifica rafforzata o al login (0.35.0) | 403 `Authentication.MethodUnavailable` | `tasselli.device-key.foreign` | High |
-| Evidenza di attestazione della chiave del dispositivo mancante con `Required`, o rifiutata (0.35.0) | 400 `Authentication.AttestationRejected` | `tasselli.device-key.attestation` | Medium |
-| Il verificatore di attestazione della chiave del dispositivo lancia un'eccezione, supera il suo tempo massimo o restituisce un verdetto non valido (0.35.0) | 503 `Authentication.AttestationUnavailable` | `tasselli.device-key.attestation-unavailable` | Low |
-| Codice di autorizzazione nativo riscattato in un ID token di un altro emittente o soggetto (0.36.0) | Il login già completato resta; i token vengono scartati | `tasselli.provider-token.subject-mismatch` | High |
-| Un provider rifiuta l'autenticazione del client di una revoca di token del provider (0.36.0) | Un risultato `Rejected` con `ProviderError` `invalid_client` | `tasselli.provider-token.revocation-rejected` | Medium |
-| Lo store dei grant del provider elimina un grant che non ha revocato, o trova una riga che non riesce a leggere (0.36.0) | La cancellazione, lo scollegamento o la pulizia proseguono; la riga viene eliminata o conservata come descritto | `tasselli.provider-token.abandoned` | Medium |
+| Firma ben formata che fallisce per una chiave del dispositivo registrata, in verifica rafforzata o al login | 400 `Authentication.InvalidProof` | `tasselli.device-key.signature` | Medium |
+| Id di una chiave del dispositivo di un altro soggetto o client in verifica rafforzata o al login | 403 `Authentication.MethodUnavailable` | `tasselli.device-key.foreign` | High |
+| Evidenza di attestazione della chiave del dispositivo mancante con `Required`, o rifiutata | 400 `Authentication.AttestationRejected` | `tasselli.device-key.attestation` | Medium |
+| Il verificatore di attestazione della chiave del dispositivo lancia un'eccezione, supera il suo tempo massimo o restituisce un verdetto non valido | 503 `Authentication.AttestationUnavailable` | `tasselli.device-key.attestation-unavailable` | Low |
+| Codice di autorizzazione nativo riscattato in un ID token di un altro emittente o soggetto | Il login già completato resta; i token vengono scartati | `tasselli.provider-token.subject-mismatch` | High |
+| Un provider rifiuta l'autenticazione del client di una revoca di token del provider | Un risultato `Rejected` con `ProviderError` `invalid_client` | `tasselli.provider-token.revocation-rejected` | Medium |
+| Lo store dei grant del provider elimina un grant che non ha revocato, o trova una riga che non riesce a leggere | La cancellazione, lo scollegamento o la pulizia proseguono; la riga viene eliminata o conservata come descritto | `tasselli.provider-token.abandoned` | Medium |
 
 Note:
 
@@ -765,8 +764,8 @@ Note:
   `decoy.session.refused`. `POST /login` con un id decoy e una prova priva di
   senso riceve esattamente la risposta e le scritture di un id di utente reale e
   solleva solo `decoy.session.probe`.
-- Le righe reset-redeemed ed email-link-redeemed non possono verificarsi su una
-  flotta 0.28, perché nessun link viene mai emesso a un decoy. Esistono per una
+- Le righe reset-redeemed ed email-link-redeemed non possono verificarsi quando
+  ogni nodo conosce i decoy, perché nessun link viene mai emesso a un decoy. Esistono per una
   flotta mista.
 - I limiti sui tentativi vengono consumati per un decoy esattamente come per un
   account reale.
@@ -774,16 +773,16 @@ Note:
   regole usano altri prefissi, tranne `decoy.collision`.
 - Le righe `tasselli.action.*` sono emesse dalla [conferma delle azioni](doc:action-confirmation#signals-and-metrics),
   non dai decoy, e portano il nome dell'azione come dettaglio.
-- I segnali `tasselli.access.*` (0.34.0) vengono dall'[accesso condizionale](doc:conditional-access#signals-and-metrics):
+- I segnali `tasselli.access.*` vengono dall'[accesso condizionale](doc:conditional-access#signals-and-metrics):
   rifiuti della policy, zone allargate, indirizzi sconosciuti o dominanti, colpi di blocchi
   di origine e di paesi, un gate mancante o in ritardo e zone di tenant pendenti. Non portano
   né un decoy né una partizione di origine.
-- I segnali `tasselli.device-key.*` (0.35.0) sono descritti in
+- I segnali `tasselli.device-key.*` sono descritti in
   [segnali delle chiavi del dispositivo](doc:intrusion-detection#device-key-signals).
-- I segnali `tasselli.provider-token.*` (0.36.0) sono descritti in
+- I segnali `tasselli.provider-token.*` sono descritti in
   [segnali dei token del provider](doc:intrusion-detection#provider-token-signals).
 - Il punto di aggancio dei tentativi, `IAuthenticationAttemptObserver`, è
-  pubblico. Nella 0.28 viene chiamato solo per le corrispondenze con i decoy.
+  pubblico. Viene chiamato solo per le corrispondenze con i decoy.
   Un'implementazione gira sul percorso della richiesta, non deve fare I/O e deve
   essere un singleton. Un avviso durevole passa da `ISecuritySignalWriter` e da
   un sink, mai da un observer, perché un observer è best effort e può
@@ -791,7 +790,7 @@ Note:
 
 ### Segnali delle chiavi del dispositivo
 
-Dalla 0.35.0 il [fattore chiave del dispositivo](doc:native-app#use-a-device-key-as-a-factor)
+Il [fattore chiave del dispositivo](doc:native-app#use-a-device-key-as-a-factor)
 emette quattro segnali tramite `ISecuritySignalWriter`, quando ne è registrato uno. Ognuno
 viene emesso al massimo una volta per soggetto e regola in un'ora di orologio, per
 processo, ed è best effort: un writer guasto non cambia mai la risposta. Il segnale porta
@@ -816,7 +815,7 @@ i contatori corrispondenti sono nella
 
 ### Segnali dei token del provider
 
-Dalla 0.36.0, [conservare e revocare i token del provider](doc:oidc-login#keep-and-revoke-provider-tokens-0360)
+[Conservare e revocare i token del provider](doc:oidc-login#keep-and-revoke-provider-tokens-0360)
 emette tre segnali tramite `ISecuritySignalWriter`, quando ne è registrato uno. Tutti
 sono best effort: un writer guasto non cambia mai l'esito. Il testo di dettaglio è
 `provider=` seguito dall'id del provider (il terzo segnale aggiunge ` reason=` e un codice),
@@ -1083,7 +1082,7 @@ testo in chiaro come un segreto.
 ### Ritirare un decoy
 
 `RetireAsync(entryId)` marca la voce come in ritiro, revoca gli intent monouso
-del decoy (così un link che un nodo 0.27 ha inviato durante un deploy misto non
+del decoy (così un link inviato da un nodo che non conosce i decoy non
 può essere riscattato), cancella le righe di prodotto in ordine inverso di
 creazione e rimuove la voce. Uno store che non può revocare per soggetto conta
 la chiamata su `tasselli.detection.retire_revocation_unsupported` e il ritiro
@@ -1168,8 +1167,8 @@ SecuritySignalErasure erased = await eraser.EraseSubjectAsync(
 ```
 
 `ISecuritySignalEraser.EraseSubjectAsync` calcola i tag del soggetto per ogni
-bucket dentro la conservazione (gli otto tag di slot e il tag unico che scrivono
-la 0.28 e le versioni precedenti), legge i segnali corrispondenti in blocchi di
+bucket dentro la conservazione (gli otto tag di slot e il tag unico delle righe salvate
+prima dei tag di slot), legge i segnali corrispondenti in blocchi di
 al massimo 1.000 tag, paginando per chiave, e prima toglie origine e dettaglio
 da ogni consegna degli alert che quei segnali hanno generato, in qualsiasi
 stato. Poi **elimina** i segnali del soggetto. I segnali che non si decifrano
@@ -1195,8 +1194,7 @@ Gli indirizzi di origine dentro altri segnali non sono cancellabili per
 soggetto; sono limitati da `SignalRetention` e, se lo imposti,
 `SourcePrecision = Truncated`. I segnali ancora in coda in memoria su qualsiasi
 nodo vengono scritti dopo la chiamata: eseguila di nuovo dopo `FlushInterval`
-più il massimo scarto di orologio tra i tuoi nodi. Aggiorna ogni nodo prima di
-cancellare: una flotta mista 0.28 e 0.29 non è supportata.
+più il massimo scarto di orologio tra i tuoi nodi.
 
 ### Eseguire più nodi
 
@@ -1209,16 +1207,6 @@ idempotente il tuo ricevente sull'`id` dell'avviso. Il registro è suddiviso in
 un nuovo decoy è riconosciuto da ogni nodo entro un intervallo. Il conteggio
 degli honeypot, il limite del digest delle email e i limiti sono per nodo, come
 questa guida segnala dove compaiono.
-
-Aggiorna tutti i nodi alla 0.29 insieme. Una flotta mista 0.28 e 0.29 e un
-ritorno alla 0.28 non sono supportati: dalla 0.29 il tag del soggetto di un
-segnale contiene uno slot, che un nodo 0.28 non legge. La sua cancellazione non
-troverebbe i segnali che i nodi 0.29 salvano, e il suo sweep rimetterebbe in
-coda quei tentativi come recuperati. Un segnale recuperato non ha origine,
-quindi la sua chiave di deduplicazione è diversa da quella del segnale originale
-e genera un secondo alert High per decoy e ora. La 0.29 legge ancora il tag
-unico delle righe salvate prima dell'aggiornamento, quindi la cancellazione, lo
-sweep e l'eliminazione per conservazione le coprono finché non scadono.
 
 ## Privacy e aspetti legali
 
@@ -1261,7 +1249,7 @@ sweep e l'eliminazione per conservazione le coprono finché non scadono.
 | T-13 | Un honeypot usato per bloccare un indirizzo condiviso | Una sola acquisizione di budget per origine e finestra, solo con `TrustedClientAddress` | La stessa esposizione dei login falliti |
 | T-14 | L'esercitazione contro la produzione | Il blocco, un rifiuto in fase di mapping, un token legato alla richiesta con memoria dei replay | Un host di produzione configurato come `Development` e a cui è data la chiave dell'esercitazione |
 | T-15 | Una chiave salvata nel database sottoposto a dump | Chiavi solo dal tuo secret store | Errore dell'operatore |
-| T-16 | Una flotta mista con un nodo che non conosce i decoy | `Crackable` e `TenantDomain` rifiutati finché non c'è `AllNodesConfirmed`; il controllo di avvio sui nodi 0.28 | Un nodo 0.27 può ancora concedere una sessione per un decoy violato se confermi a torto |
+| T-16 | Una flotta mista con un nodo che non conosce i decoy | `Crackable` e `TenantDomain` rifiutati finché non c'è `AllNodesConfirmed`; il controllo di avvio sui nodi che conoscono i decoy | Un nodo che non conosce i decoy può ancora concedere una sessione per un decoy violato se confermi a torto |
 
 ### Debolezze residue
 
@@ -1277,7 +1265,7 @@ Sono note e accettate. Pianifica tenendone conto:
 - **Una riga di secondo fattore in una flotta mista.** Un codice valido di secondo
   fattore di un decoy scrive `Authentication.Verified` invece di un rifiuto e può
   far avanzare l'ultimo step accettato. Richiede una continuation per un decoy,
-  che una flotta 0.28 non crea mai, quindi è raggiungibile solo in una flotta
+  che una flotta che conosce i decoy non crea mai, quindi è raggiungibile solo in una flotta
   mista.
 - **Conteggi che restano in un dump.** I tag di slot distribuiscono i segnali
   di un soggetto solo dentro un bucket: il numero di righe di un tag non ripete
@@ -1289,12 +1277,12 @@ Sono note e accettate. Pianifica tenendone conto:
   login falliti sommano a quel numero includono il decoy, e quando esiste un
   solo insieme del genere lo indica. Anche il numero di tag distinti in un
   bucket è in chiaro, un soggetto con un solo segnale in un bucket ha un tag con
-  una riga, e le righe salvate prima della 0.29 tengono un tag del soggetto per
+  una riga, e le righe salvate prima dei tag di slot tengono un tag del soggetto per
   soggetto e bucket, e un tag di placement legato a placement e bucket, finché
   `SignalRetention` non le elimina. Il marker di deduplicazione di
   un alert conserva il numero di occorrenze di un decoy e di un'origine in
   quell'ora, che ripete i login falliti di quel decoy da una sola origine: è un
-  limite noto, previsto per la 0.30. Chi ha un dump delle tabelle del
+  limite noto. Chi ha un dump delle tabelle del
   rilevamento e un dump del database di identità può abbinare questi conteggi ai
   login falliti per chiave dell'account nella stessa ora, e un conteggio unico in
   quell'ora indica l'account decoy. Se le tabelle del rilevamento stanno nel

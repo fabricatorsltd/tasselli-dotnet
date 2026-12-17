@@ -5,7 +5,7 @@ thief holds. Tasselli plants decoy accounts and decoy API credentials,
 watches for requests to paths that no honest client visits, and delivers every
 detection to a webhook or a mailbox, away from the machine an attacker may
 control. A decoy has almost no false positives, because nothing legitimate ever
-uses it. Available since **0.28.0**.
+uses it.
 
 Detection does not replace prevention. Attempt limits, session binding and
 multi-factor policy still stop attacks; detection shortens the time between a
@@ -296,7 +296,7 @@ only chooses names from the sinks you registered.
 
 Send deception alerts to operator sinks only. A router that sends a `decoy.*`
 alert to a sink a tenant owns tells that tenant's administrators which accounts
-are decoys. Detection 0.28 has no tenant-scoped rules, so route to no tenant sink
+are decoys. Detection has no tenant-scoped rules, so route to no tenant sink
 at all.
 
 Routing by severity has a cost: the `Sink` column of `security_alert_deliveries`
@@ -341,7 +341,7 @@ detection context and is read through its factory.
 | `DomainMode` | `OperatorDomains` | `OperatorDomains` or `TenantDomain` |
 | `ProvisioningActorKey` | none | Your existing system actor key, see below |
 | `Crackable` | `false` | Gives decoys crackable passwords; needs `AllNodesConfirmed` |
-| `AllNodesConfirmed` | `false` | You assert that every node runs 0.28 with decoys registered |
+| `AllNodesConfirmed` | `false` | You assert that every node has decoys registered |
 | `CreateCredentialRow` | `true` | Also creates a product row for each planted credential |
 | `MaxPerPlacement` | 16 | Decoys per placement, 1 to 64 |
 | `MaxGlobalExclusion` | 1,000 | The largest global exclusion list, 1 to 1,500 |
@@ -359,7 +359,7 @@ residual tell (see [residual tells](doc:intrusion-detection#residual-tells)).
 
 `DecoyEntry.Environment`, `DecoyEntry.EnvironmentRetired`, `DecoyEnvironmentUse`
 and `IDecoyPersonaSource.EnvironmentFor` are reserved so that the contract does
-not change when a later release adds decoy environments. They are inert in 0.28:
+not change when a later release adds decoy environments. They are inert:
 leave `EnvironmentFor` at its default.
 
 ### Start gates
@@ -392,12 +392,12 @@ option to `false` to validate when a decoy is provisioned instead.
 
 ### Mixed fleets
 
-A node that runs 0.27 does not know decoys. During a rolling deploy it would
+A node that does not know decoys would, during a rolling deploy,
 send a real reset or login mail to a decoy address, and it would grant a session
 for a decoy whose password was cracked. A random decoy password cannot verify,
 so the default (`Crackable = false`, `OperatorDomains`) is safe in a mixed
 fleet. `Crackable` and `TenantDomain` both refuse to start until you set
-`AllNodesConfirmed`, which is your statement that every node runs 0.28 with
+`AllNodesConfirmed`, which is your statement that every node has
 decoys registered. Setting it wrongly re-opens that gap.
 
 ### Implement the account writer
@@ -701,20 +701,20 @@ status, body and limits.
 | Product collision hook | Your ordinary answer | `decoy.collision` | High |
 | Subject erasure of a decoy | As for a subject with nothing to erase; no decoy row changes | `decoy.erasure.attempt` (detail: the `ErasureId`) | High |
 | Honeypot path | Your host's own answer | `honeypot.hits` | Low |
-| Action ticket from another session or subject (0.34.0) | A fresh challenge, or 404 when the resource is gone | `tasselli.action.ticket.foreign` | High |
+| Action ticket from another session or subject | A fresh challenge, or 404 when the resource is gone | `tasselli.action.ticket.foreign` | High |
 | Consumed action ticket sent with another request | A fresh challenge, or 404 when the resource is gone | `tasselli.action.ticket.replay` | High |
 | Action ticket with a known selector and the wrong secret | A fresh challenge | `tasselli.action.ticket.secret` | Medium |
 | Action challenge locked by phrase mismatches | 429 `Authentication.ActionConfirmationLimit` | `tasselli.action.locked` | Medium |
 | Action handler returned without consuming its ticket | The handler's own answer | `tasselli.action.unconsumed` | High |
 | `X-Tasselli-Action-Expected` on an endpoint without an action | 400 `Authentication.ActionConfirmationNotConfigured` | `tasselli.action.not-configured` (detail: the route pattern) | Medium |
 | Challenge window reached for a subject and action | 429 `Authentication.ActionConfirmationLimit` | `tasselli.action.challenge.limit` | Low |
-| Well-formed signature that fails for an enrolled device key, at step-up or login (0.35.0) | 400 `Authentication.InvalidProof` | `tasselli.device-key.signature` | Medium |
-| Device key id of another subject or client at step-up or login (0.35.0) | 403 `Authentication.MethodUnavailable` | `tasselli.device-key.foreign` | High |
-| Device key attestation evidence missing under `Required`, or rejected (0.35.0) | 400 `Authentication.AttestationRejected` | `tasselli.device-key.attestation` | Medium |
-| Device key attestation verifier throws, runs over its budget or returns an invalid verdict (0.35.0) | 503 `Authentication.AttestationUnavailable` | `tasselli.device-key.attestation-unavailable` | Low |
-| Native authorization code redeemed to an ID token of another issuer or subject (0.36.0) | The login already completed and stays; the tokens are dropped | `tasselli.provider-token.subject-mismatch` | High |
-| A provider refuses the client authentication of a provider token revocation (0.36.0) | A `Rejected` result with `ProviderError` `invalid_client` | `tasselli.provider-token.revocation-rejected` | Medium |
-| The provider grant store deletes a grant it did not revoke, or finds a row it cannot read (0.36.0) | The erasure, unlink or prune goes on; the row is deleted or kept as described | `tasselli.provider-token.abandoned` | Medium |
+| Well-formed signature that fails for an enrolled device key, at step-up or login | 400 `Authentication.InvalidProof` | `tasselli.device-key.signature` | Medium |
+| Device key id of another subject or client at step-up or login | 403 `Authentication.MethodUnavailable` | `tasselli.device-key.foreign` | High |
+| Device key attestation evidence missing under `Required`, or rejected | 400 `Authentication.AttestationRejected` | `tasselli.device-key.attestation` | Medium |
+| Device key attestation verifier throws, runs over its budget or returns an invalid verdict | 503 `Authentication.AttestationUnavailable` | `tasselli.device-key.attestation-unavailable` | Low |
+| Native authorization code redeemed to an ID token of another issuer or subject | The login already completed and stays; the tokens are dropped | `tasselli.provider-token.subject-mismatch` | High |
+| A provider refuses the client authentication of a provider token revocation | A `Rejected` result with `ProviderError` `invalid_client` | `tasselli.provider-token.revocation-rejected` | Medium |
+| The provider grant store deletes a grant it did not revoke, or finds a row it cannot read | The erasure, unlink or prune goes on; the row is deleted or kept as described | `tasselli.provider-token.abandoned` | Medium |
 
 Notes:
 
@@ -729,22 +729,22 @@ Notes:
   post-login hook, emits no security event and raises `decoy.session.refused`.
   `POST /login` with a decoy id and a garbage proof gets exactly the answer and
   writes of a real user id and raises only `decoy.session.probe`.
-- The reset-redeemed and email-link-redeemed rows cannot happen on a 0.28 fleet,
+- The reset-redeemed and email-link-redeemed rows cannot happen when every node knows decoys,
   because no link is ever issued to a decoy. They exist for a mixed fleet.
 - Attempt limits are spent for a decoy exactly as for a real account.
 - `decoy.*` and `honeypot.*` and `fab.*` are reserved rule prefixes. Your own
   rules use other prefixes, except `decoy.collision`.
 - The `tasselli.action.*` rows are raised by [action confirmation](doc:action-confirmation#signals-and-metrics),
   not by decoys, and carry the action name as their detail.
-- The `tasselli.access.*` signals (0.34.0) come from
+- The `tasselli.access.*` signals come from
   [conditional access](doc:conditional-access#signals-and-metrics): policy denies, widened
   zones, unknown or dominant addresses, source block and country hits, a missing or late
   gate and dangling tenant zones. They carry no decoy or source partition.
-- The `tasselli.device-key.*` signals (0.35.0) are described under
+- The `tasselli.device-key.*` signals are described under
   [device key signals](doc:intrusion-detection#device-key-signals).
-- The `tasselli.provider-token.*` signals (0.36.0) are described under
+- The `tasselli.provider-token.*` signals are described under
   [provider token signals](doc:intrusion-detection#provider-token-signals).
-- The attempt seam, `IAuthenticationAttemptObserver`, is public. In 0.28 it is
+- The attempt seam, `IAuthenticationAttemptObserver`, is public. It is
   called for decoy matches only. An implementation runs on the request path,
   must not perform I/O and must be a singleton. A durable alert goes through
   `ISecuritySignalWriter` and a sink, never through an observer, because an
@@ -752,7 +752,7 @@ Notes:
 
 ### Device key signals
 
-Since 0.35.0 the [device key factor](doc:native-app#use-a-device-key-as-a-factor) raises
+The [device key factor](doc:native-app#use-a-device-key-as-a-factor) raises
 four signals through `ISecuritySignalWriter`, when one is registered. Each is raised at
 most once per subject and rule in a clock hour, per process, and is best effort: a broken
 writer never changes the answer. The signal carries the subject key and a fixed detail text,
@@ -774,7 +774,7 @@ outage, not a rejection, and raises no signal. The matching audit codes and coun
 
 ### Provider token signals
 
-Since 0.36.0, [keeping and revoking provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens-0360)
+[Keeping and revoking provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens-0360)
 raises three signals through `ISecuritySignalWriter`, when one is registered. All are best
 effort: a broken writer never changes the outcome. The detail text is `provider=` and the
 provider id (the third signal adds ` reason=` and a code), and never a token, a code, a
@@ -1015,7 +1015,7 @@ over a channel you trust, and treat the plaintext as a secret.
 ### Retire a decoy
 
 `RetireAsync(entryId)` marks the entry retiring, revokes the decoy's one-time
-intents (so a link a 0.27 node mailed during a mixed deploy cannot redeem), deletes
+intents (so a link mailed by a node that does not know decoys cannot redeem), deletes
 the product rows in reverse order of creation, and removes the entry. A store
 that cannot revoke by subject counts the call on
 `tasselli.detection.retire_revocation_unsupported` and retirement continues.
@@ -1097,8 +1097,8 @@ SecuritySignalErasure erased = await eraser.EraseSubjectAsync(
 ```
 
 `ISecuritySignalEraser.EraseSubjectAsync` computes the subject's tags for every
-bucket inside the retention (the eight slot tags and the single tag that 0.28
-and earlier write), reads the matching signals in chunks of at most 1,000 tags,
+bucket inside the retention (the eight slot tags and the single tag of rows stored
+before slot tags), reads the matching signals in chunks of at most 1,000 tags,
 paged by key, and first removes source and detail from every delivery of the
 alerts those signals raised, in any state. Then it **deletes** the subject's
 signals. Signals that fail to decrypt are counted `Unreadable` and left. The
@@ -1120,8 +1120,7 @@ attempt on that decoy, or let `SignalRetention` bound them.
 Source addresses inside other signals are not erasable by subject; they are
 bounded by `SignalRetention` and, when you set it, `SourcePrecision = Truncated`.
 Signals still queued in memory on any node are written after the call: run it
-again after `FlushInterval` plus your longest node clock skew. Upgrade every
-node before you erase: a mixed 0.28 and 0.29 fleet is not supported.
+again after `FlushInterval` plus your longest node clock skew.
 
 ### Run several nodes
 
@@ -1133,15 +1132,6 @@ registry is sharded in 64 rows and each node reloads changed shards every
 `RefreshInterval`, so a new decoy is recognized on every node within one
 interval. Honeypot counting, the mail digest limit and the caps are per node, as
 this guide notes where they appear.
-
-Upgrade every node to 0.29 together. A mixed 0.28 and 0.29 fleet and a
-rollback to 0.28 are not supported: from 0.29 a signal's subject tag carries a
-slot, which a 0.28 node does not read. Its eraser would miss the signals that
-0.29 nodes store, and its sweep would queue those attempts again as recovered.
-A recovered signal has no source, so its deduplication key differs from the live
-signal's and it raises a second High alert per decoy and hour. 0.29 still reads
-the single tag of rows stored before the upgrade, so erasure, the sweep and the
-retention purge cover them until they expire.
 
 ## Privacy and legal
 
@@ -1183,7 +1173,7 @@ retention purge cover them until they expire.
 | T-13 | A honeypot used to lock out a shared address | One budget acquisition per source and window, only with `TrustedClientAddress` | The same exposure as failed logins |
 | T-14 | The drill against production | The gate, a map-time refusal, a request-bound token with replay memory | A production host configured as `Development` and given the drill key |
 | T-15 | A key stored in the dumped database | Keys only from your secret store | Operator error |
-| T-16 | A mixed fleet with a node that does not know decoys | `Crackable` and `TenantDomain` refused until `AllNodesConfirmed`; the session start check on 0.28 nodes | A 0.27 node can still grant a session for a cracked decoy if you confirm wrongly |
+| T-16 | A mixed fleet with a node that does not know decoys | `Crackable` and `TenantDomain` refused until `AllNodesConfirmed`; the session start check on nodes that know decoys | A node that does not know decoys can still grant a session for a cracked decoy if you confirm wrongly |
 
 ### Residual weaknesses
 
@@ -1198,7 +1188,7 @@ These are known and accepted. Plan around them:
   snapshot.
 - **A second-factor row in a mixed fleet.** A valid decoy second-factor code
   writes `Authentication.Verified` instead of a rejection and may advance the
-  last accepted step. It needs a continuation for a decoy, which a 0.28 fleet
+  last accepted step. It needs a continuation for a decoy, which a fleet that knows decoys
   never creates, so it is reachable only in a mixed fleet.
 - **Counts left in a dump.** Slot tags spread the signals of one subject only
   within one bucket: the row count of a tag no longer repeats the subject's
@@ -1209,11 +1199,11 @@ These are known and accepted. Plan around them:
   accounts whose failed logins add up to that number include the decoy, and when
   only one such set exists it names the decoy. The number of distinct tags in a
   bucket is clear as well, a subject with one signal in a bucket has a tag with
-  one row, and rows stored before 0.29 keep one subject tag per subject and
+  one row, and rows stored before slot tags keep one subject tag per subject and
   bucket, and a placement tag keyed by placement and bucket, until
   `SignalRetention` purges them. The deduplication marker of an alert keeps the
   hit count of one decoy and source in that hour, which repeats the failed
-  logins of that decoy from one source: a known limitation, tracked for 0.30.
+  logins of that decoy from one source: a known limitation.
   Someone holding a dump of the detection tables and a dump of the identity
   database can match these counts to the failed logins per account key in the
   same hour, and a count that is unique in that hour names the decoy account.
