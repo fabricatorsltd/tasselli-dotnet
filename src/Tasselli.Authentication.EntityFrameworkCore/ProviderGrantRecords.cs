@@ -8,18 +8,21 @@ namespace Tasselli.Authentication.EntityFrameworkCore;
 /// account and OAuth client, one row per authority, account and client. The
 /// token, the issuer, the provider subject and the runtime account namespace
 /// live only in ProtectedPayload, protected with the provider's scope; the
-/// account hash is the SHA-256 of the provider id, issuer and subject, so no
-/// provider subject is stored in clear. SubjectKey is the local account key
-/// the grant is bound to, null while unbound. State is 0 for Active and 1 for
-/// PendingRevocation; NextAttemptUtcTicks is the due time of a pending row
-/// and the lease of the node that claimed it.
+/// account hash is an HMAC-SHA256 of the provider id, issuer and subject
+/// under a random key of the authority, so no provider subject is stored in
+/// clear or can be recomputed from a public id. SubjectKey is the local
+/// account key the grant is bound to, null while unbound. State is 0 for
+/// Active and 1 for PendingRevocation; NextAttemptUtcTicks is the due time of
+/// a pending row and the lease of the node that claimed it. State 2 marks the
+/// one key row per authority, which holds that key wrapped with
+/// ISecretProtector and is never a grant: never delete it.
 /// </summary>
 public sealed class ProviderGrantRecord
 {
     public Guid Id { get; set; }
     public string Authority { get; set; } = "";
 
-    /// <summary>The SHA-256 of the provider id, issuer and provider subject as 64 lowercase hex characters.</summary>
+    /// <summary>The HMAC-SHA256 of the provider id, issuer and provider subject under the key of the key row, as 64 lowercase hex characters.</summary>
     public string AccountHash { get; set; } = "";
     public string ProviderId { get; set; } = "";
     public string OAuthClientId { get; set; } = "";
