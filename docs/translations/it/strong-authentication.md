@@ -1,7 +1,6 @@
 # Integra autenticazione forte e sessioni
 
-L'integrazione backend è disponibile dalla **0.7.0**. La **0.7.1** aggiunge le
-correzioni di policy e metadati descritte qui sotto. Il prodotto gestisce la
+L'integrazione backend è disponibile. Il prodotto gestisce la
 directory, la risoluzione attendibile dell'attore, le policy, il deployment e
 l'integrazione dei client. Tasselli fornisce il ciclo di vita backend
 riutilizzabile.
@@ -17,8 +16,8 @@ autenticazione conformi agli standard. Un codice TOTP viene accettato nel suo
 intervallo di 30 secondi e, per un codice cambiato mentre veniva digitato, nei
 primi 10 secondi dell'intervallo successivo. Un codice di un intervallo non
 ancora iniziato viene rifiutato, quindi un'app di autenticazione con l'orologio in
-anticipo deve sincronizzarlo. Dalla 0.35.0 un'app nativa può avere anche una
-[chiave del dispositivo](doc:strong-authentication#device-keys-0350), una chiave P-256
+anticipo deve sincronizzarlo. Un'app nativa può avere anche una
+[chiave del dispositivo](doc:strong-authentication#device-keys), una chiave P-256
 nel Secure Enclave o nell'Android Keystore la cui firma conta come MultiFactor. I
 codici di recupero sono credenziali
 di emergenza monouso. Il loro uso non attesta automaticamente MFA o
@@ -29,8 +28,8 @@ Per impostazione predefinita, i metodi sono disabilitati. Quando l'MFA è
 obbligatoria, completala prima di emettere una sessione ordinaria.
 CompletePrimaryLoginAsync richiede un attore attendibile fornito dall'host
 e autenticato di recente, oltre alla policy corrente. L'host verifica OIDC e
-link di accesso, a meno che non aderisca alle route della 0.26.0. Dalla 0.25.0
-Tasselli può [verificare le password](doc:passwords), e dalla 0.26.0 può
+link di accesso, a meno che non aderisca alle route di login.
+Tasselli può [verificare le password](doc:passwords) e può
 eseguire il login con password, con link via email e OIDC per browser tramite
 [route facoltative](doc:identity-http#map-the-login-routes). Un flag di esito biometrico fornito dal
 client e claim OIDC amr o acr arbitrari non sono prove attendibili.
@@ -90,12 +89,11 @@ conflitto o superate ricevono 409. Un replay tardivo revoca solo la famiglia
 interessata. Ogni richiesta protetta verifica lo stato autorevole, entrambe le
 versioni di sicurezza e i ruoli e la policy correnti. Il refresh mantiene il
 livello di garanzia, il metodo e l'ora di autenticazione originali, oltre alla
-scadenza assoluta. Dalla 0.7.1, la gestione ordinaria dei fattori conserva le
+scadenza assoluta. La gestione ordinaria dei fattori conserva le
 sessioni e una revisione separata delle credenziali invalida challenge e prove
-pendenti. L'host decide esplicitamente la policy di revoca globale. Nella 0.7.0
-pubblicata, ogni modifica a un fattore invalida ancora tutte le sessioni.
+pendenti. L'host decide esplicitamente la policy di revoca globale.
 
-La 0.7.1 aggiunge la revoca delle altre sessioni mantenendo la famiglia e le
+Il servizio supporta la revoca delle altre sessioni mantenendo la famiglia e le
 credenziali del chiamante autenticato, insieme a una policy esplicita per
 livello di garanzia, recenza e permessi delle operazioni di gestione. I metadati
 facoltativi di accesso sono disabilitati per impostazione predefinita e vengono
@@ -103,7 +101,7 @@ cifrati se abilitati. IP e user agent sono informazioni osservate dal server.
 Posizione GPS ed etichette dei dispositivi, dichiarate con consenso, sono
 informazioni fornite dal client e prive di verifica. Consulta [policy e metadati delle sessioni](doc:mobile-authentication).
 
-Dalla 0.34.0, con l'opzione `RememberedFactor` dell'[accesso condizionale](doc:conditional-access#forget-remembered-devices),
+Con l'opzione `RememberedFactor` dell'[accesso condizionale](doc:conditional-access#forget-remembered-devices),
 la revoca di tutte le sessioni di un soggetto (`POST /revoke-all`,
 `InvalidateSubjectAsync`) revoca anche tutti i dispositivi ricordati del soggetto
 nella stessa transazione, e revoke-others li revoca tutti tranne quello che il
@@ -124,7 +122,7 @@ challenge scadute.
 
 ## Id utente
 
-Dalla **0.29.0** un utente è `AuthenticationSubject(Authority, Guid UserId)`: un
+Un utente è `AuthenticationSubject(Authority, Guid UserId)`: un
 Guid immutabile sotto un'autorità. Ogni riferimento a un utente passa da quell'id;
 un nome, uno username o un indirizzo email è un attributo di ricerca o di
 presentazione della tua directory, mai il riferimento. Una rinomina non sposta mai
@@ -210,42 +208,6 @@ tabella degli utenti.
   l'utente con un id nuovo dal generatore. Più collegamenti possono puntare a un
   id, e scollegarne uno non lo cambia mai.
 
-### Aggiornamento dalla 0.28
-
-La chiave dell'account di un utente il cui testo `UserId` nella 0.28 era già la
-forma `"D"` minuscola di un Guid non cambia: sessioni, fattori, passkey, catene di
-audit e righe di detection continuano a funzionare senza modifiche ai dati. Per
-verificarlo, calcola `AuthenticationRules.SubjectKey(new(authority, id))` per ogni
-utente e cercala in `authentication_accounts.Key`.
-
-Qualsiasi altro testo (un'email, uno username, un numero, un Guid maiuscolo o tra
-graffe) dà una chiave nuova. Non esiste uno strumento di rimappatura: un utente
-così accede di nuovo e registra di nuovo i suoi fattori (le passkey conservano la
-vecchia chiave come user handle e non possono essere spostate). Le righe sotto la
-vecchia chiave restano finché non vengono cancellate; le catene di audit sotto di
-essa continuano a verificarsi. `ProbeKeyRingAsync` conta una riga di account così
-come fallita, e `BackfillFactorSummariesAsync` e `ClearFactorSummariesAsync`
-generano un'eccezione sul batch che la contiene, a ogni esecuzione, finché le
-vecchie righe non vengono cancellate. Cancellale dal tuo job di migrazione con
-`ILegacySubjectEraser`, che verifica che la vecchia chiave appartenga
-esattamente a quel testo prima di eliminare qualsiasi cosa; vedi
-[cancellare righe lasciate con un id utente precedente alla 0.29](doc:subject-erasure#erase-rows-left-under-a-pre-029-user-id).
-
-Una riga salvata prima della 0.29 il cui `UserId` non è esattamente il testo `"D"`
-minuscolo di un Guid viene rifiutata invece che considerata attendibile, perché la
-revoca cerca solo quel testo: una sessione interattiva sigillata per essa risponde
-`Authentication.InvalidSession` (401), una riga legacy di `RefreshSessions` viene
-rifiutata al riscatto e una riga aperta di `one_time_intents` risulta scomparsa.
-Elimina queste righe legacy di sessione e di intento prima dell'aggiornamento,
-così non resta nulla che la revoca non possa raggiungere.
-
-Lo stato di autenticazione è ora la versione 2 (`GET /state`): `userId` e
-`actor.userId` sono testo Guid `"D"` minuscolo. I tipi legacy `UserIdentity`,
-`IUserSessionStore`, `RefreshSessionRecord` e `UserSessionCounter` accettano un
-Guid, salvato come lo stesso testo nelle colonne esistenti, quindi per loro non
-serve alcuna migrazione. `IDecoyAccountWriter.FormatUserId` non esiste più:
-registra invece il tuo `IUserIdGenerator`.
-
 ## Identità nativa e collaudo
 
 Configura le origini HTTPS esatte dei browser, gli ID team e bundle Apple, gli
@@ -268,7 +230,7 @@ configurazione, semantica dei tentativi, migrazione e requisiti di deployment.
 Prosegui con la [protezione delle richieste](doc:request-security) e il
 [contratto della documentazione](doc:documentation).
 
-## Ammissione di nuove sessioni nella 0.11.0
+## Ammissione di nuove sessioni
 
 SessionPolicy.LoginRequiredAssurance aggiunge un requisito allo scambio di
 una prova recente, mentre RequiredAssurance continua a regolare sessioni
@@ -281,7 +243,7 @@ Il prodotto deve impedire l'emissione e il collegamento di credenziali e le
 altre operazioni sensibili fino a una riautenticazione adeguata. Il recupero
 mantiene il proprio livello di garanzia e non equivale all'MFA.
 
-## Sostituisci un fattore perso da una sessione di recupero (0.29.0)
+## Sostituisci un fattore perso da una sessione di recupero
 
 Per impostazione predefinita una sessione Recovery (accesso con un codice di
 recupero) non può gestire i fattori: registrazione e rimozione richiedono
@@ -353,11 +315,11 @@ sicurezza. Mantiene in ordine la traccia di audit (una riga di registrazione
 Recovery precede sempre una rimozione Recovery) e blocca il puro sabotaggio,
 cioè rimuovere un fattore dalla sessione Recovery senza aggiungerne uno.
 Abilita l'opzione solo quando un codice di recupero è protetto come un secondo
-fattore completo. Dalla 0.29.0 un'autorità host che
+fattore completo. Un'autorità host che
 risponde Recovery per la gestione dei fattori riceve la stessa regola del nuovo
 fattore e gli stessi codici di audit.
 
-## Chiavi del dispositivo (0.35.0)
+## Chiavi del dispositivo
 
 Una chiave del dispositivo è il fattore `deviceKey`, valore 16 di
 `StrongAuthenticationMethods`: una coppia di chiavi P-256 che un'app nativa crea
@@ -394,7 +356,7 @@ sessioni di recupero o la sostituzione dei fattori sono spente.
 
 - `AuthenticationAccount.DeviceKeys` è un membro init che contiene record
   `DeviceKeyCredential` (`Id`, `Name`, `PublicKey`, `Algorithm`, `ClientId`,
-  `CreatedAt`, `LastUsedAt`, `Attestation`). Un payload scritto prima della 0.35.0
+  `CreatedAt`, `LastUsedAt`, `Attestation`). Un payload senza chiavi del dispositivo
   risulta senza chiavi. Le chiavi stanno nel payload protetto con gli altri fattori,
   e una colonna di riepilogo `DeviceKeyCount` annullabile e righe
   `Hash("device-key:" + id)` in `authentication_credentials` mantengono una chiave
@@ -481,32 +443,13 @@ metodo `DeviceKey`. I segnali `tasselli.device-key.*` e i contatori
 `tasselli.device_key.*` sono nel [rilevamento delle intrusioni](doc:intrusion-detection#device-key-signals)
 e nell'[osservabilità](doc:observability#device-key-counters).
 
-### Aggiornamento alla 0.35.0
-
-Queste modifiche rompono sorgenti o comportamento, e il CHANGELOG le elenca:
-
-- `FactorResetScope.All` passa da 7 a 15.
-- `AuthenticationFactorsStateV2` acquisisce il membro posizionale `DeviceKeys`, quindi
-  il suo costruttore cambia. `AuthenticationFactorState` e `AuthenticationFactor`
-  acquisiscono membri, e un `IStrongAuthenticationStore` dell'host che non implementa i
-  riepiloghi continua a funzionare tramite il ripiego sul payload.
-- Il codice che fa uno switch su `StrongAuthenticationMethods` vede un valore nuovo.
-- Un `IActionConfirmationStore` personalizzato che convalida `ActionVerification.Method`
-  con `[a-z0-9.-]` deve accettare le maiuscole: il nome del metodo è `deviceKey`.
-- Un `ISessionPrincipalSource` personalizzato che non sovrascrive il `ResolveAsync` con
-  il client ignora le chiavi del dispositivo.
-- Un `IStrongAuthenticationAuthority` personalizzato che costruisce policy proprie deve
-  includere `DeviceKey` nei suoi metodi di verifica rafforzata per usare la funzione.
-- Aggiungi la colonna `DeviceKeyCount` con una migrazione dell'host. Gli host che non
-  registrano mai `AddTasselliDeviceKeys` non vedono altre modifiche.
-
-## Connessioni realtime nella 0.21.3
+## Connessioni realtime
 
 Il ticket TasselliSession riporta la scadenza dell'access token presentato e
 gli hub mappati con MapTasselliRealtime si chiudono quando viene superata.
 Il socket di una sessione revocata resta quindi aperto al massimo per una durata
-dell'access token (5 minuti per impostazione predefinita, 15 al massimo). Dalla
-0.32.0 il registro di chiusura immediata descritto sotto lo chiude appena la
+dell'access token (5 minuti per impostazione predefinita, 15 al massimo). Il
+registro di chiusura immediata descritto sotto lo chiude appena la
 revoca viene confermata.
 
 Ogni connessione si riconnette almeno una volta per durata dell'access token.
@@ -525,8 +468,6 @@ comportamento; in caso contrario la connessione resta aperta come prima.
 
 
 ## Chiusura immediata alla revoca
-
-Disponibile dalla **0.32.0**.
 
 `AddTasselliRealtime<THub>` aggiunge un filtro dell'hub a THub, e
 `AddTasselliNotificationHub` lo aggiunge all'hub delle notifiche. Il filtro
@@ -605,8 +546,6 @@ una sessione revocata riceve 401.
 
 ## Operazioni attendibili sui fattori
 
-Disponibili dalla **0.22.0**.
-
 ### Attore dell'audit
 
 AuthenticationCommit.ActorKey e la colonna nullable ActorKey di
@@ -682,21 +621,15 @@ di ciascun membro. Accetta al massimo AuthenticationFactorSummary.MaximumBatchSi
 risultano senza fattori e con versione 0. Lo store EF risponde con una sola query
 sulle colonne di riepilogo non segrete di authentication_accounts e non decifra i
 payload degli account. Ogni scrittura dell'account mantiene quelle colonne
-allineate al payload. Un nodo 0.21.x ancora attivo durante un rilascio riscrive
-il payload senza aggiornarle, quindi i riepiloghi possono essere obsoleti finché
-un nodo aggiornato non scrive di nuovo quell'account; completa il rilascio prima
-di farvi affidamento. Il riepilogo è una vista di stato: le decisioni di autorizzazione
+allineate al payload. Il riepilogo è una vista di stato: le decisioni di autorizzazione
 continuano a leggere l'account tramite il servizio.
 
-Le righe non più scritte dalla 0.21.x hanno colonne di riepilogo vuote. Lo store
+Le righe scritte prima delle colonne di riepilogo le hanno vuote. Lo store
 decifra solo quelle righe, in una seconda query limitata, finché non vengono
-riscritte. Per eliminare questo fallback completa prima l'aggiornamento di tutti
-i nodi: un nodo 0.21.x che scrive ancora inserisce nuovi account con colonne
-vuote anche dopo che il backfill ha restituito 0, e riscrive i payload lasciando
-obsolete le colonne già popolate. Quando nessun nodo 0.21.x è attivo, verifica
+riscritte. Per eliminare questo fallback verifica
 prima che il key ring di data protection di questo host decifri gli account
-memorizzati con EfStrongAuthenticationStore.ProbeKeyRingAsync(sampleSize),
-disponibile dalla **0.23.0**. sampleSize va da 1 a 1000; ogni altro valore
+memorizzati con EfStrongAuthenticationStore.ProbeKeyRingAsync(sampleSize).
+sampleSize va da 1 a 1000; ogni altro valore
 genera ArgumentOutOfRangeException. Decifra i primi sampleSize payload in ordine
 di chiave, come fa il backfill, e restituisce il numero di payload campionati e
 quello dei payload non decifrati; un payload che non è base64url valido conta
@@ -706,7 +639,7 @@ sbagliata ottiene un key ring nuovo, e un riepilogo svuotato lì non potrebbe pi
 essere ricalcolato. Poi svuota una volta ogni riepilogo con
 EfStrongAuthenticationStore.ClearFactorSummariesAsync(afterKey, batchSize), che
 procede in ordine di chiave e restituisce la chiave da cui continuare, oppure
-null quando non restano righe. Dalla **0.23.0** ogni batch decifra prima le
+null quando non restano righe. Ogni batch decifra prima le
 proprie righe e, se una non si decifra o non è base64url valido, genera
 InvalidOperationException senza svuotare nulla; il messaggio contiene solo
 conteggi. Anche un'esecuzione ripresa da una chiave salvata viene verificata. La
@@ -743,8 +676,8 @@ interfaccia predefinito che genera NotSupportedException.
 Usa una sessione con restrizioni quando un utente può accedere ma deve prima
 completare un passaggio di configurazione, per esempio registrare un nuovo
 fattore dopo un reset. Imposta SessionPrincipal.Restriction su una
-SessionRestrictionPolicy con il tipo (SetupRequired, EnrollmentOnly o, dalla
-0.26.0, PasswordChangeRequired) e una durata massima compresa tra 1 minuto e 1
+SessionRestrictionPolicy con il tipo (SetupRequired, EnrollmentOnly o
+PasswordChangeRequired) e una durata massima compresa tra 1 minuto e 1
 giorno. Al login lo store limita la
 scadenza assoluta della sessione a quella durata e salva la restrizione nel
 record protetto della sessione. SessionState.Restriction riporta il tipo e la
@@ -760,10 +693,9 @@ UseAuthentication; senza endpoint una sessione con restrizioni viene sempre
 rifiutata. Ammetti gli endpoint con AllowRestrictedSession(kinds), oppure senza
 tipi per qualsiasi restrizione. Tra le route di Tasselli, GET /me la ammette e
 restituisce la restrizione, mentre refresh e logout funzionano perché usano la
-credenziale di refresh. Le route di revoca non la ammettono. Prima della 0.25.0
-Tasselli non aveva route HTTP per la registrazione dei fattori, quindi l'host
-mappa i propri endpoint di registrazione e li ammette esplicitamente; dalla
-0.25.0 [MapTasselliIdentity](doc:identity-http) li mappa già ammessi. Sugli endpoint ammessi il
+credenziale di refresh. Le route di revoca non la ammettono. [MapTasselliIdentity](doc:identity-http) mappa già ammesse le route di
+registrazione dei fattori; un host con propri endpoint di registrazione li ammette
+esplicitamente. Sugli endpoint ammessi il
 principal contiene il claim tasselli:session_restriction e
 SessionHttpIdentityFeature espone la restrizione. RequireUnrestrictedSession()
 su un endpoint, o su un AuthorizationPolicyBuilder, nega le sessioni con
@@ -789,11 +721,9 @@ restituisce una concessione di login senza la restrizione richiesta o con una
 durata maggiore, il servizio la revoca e rifiuta il login.
 
 La restrizione è salvata nella colonna protetta esistente della sessione, quindi
-non serve una modifica dello schema, e le sessioni create dalla 0.21.x risultano
-senza restrizioni. Non emettere sessioni con restrizioni finché tutti i nodi non
-eseguono questa versione: un nodo precedente ignora la restrizione.
+non serve una modifica dello schema.
 
-Dalla 0.26.0 `PasswordChangeRequired` contrassegna una sessione la cui password
+`PasswordChangeRequired` contrassegna una sessione la cui password
 non rispetta più la policy con `RequireChangeAtLogin` (consulta
 [rendi più severa la policy](doc:passwords#tighten-the-policy-without-locking-anyone-out)).
 Le route di identità la ammettono sulle route di riparazione delle credenziali:
@@ -801,13 +731,11 @@ Le route di identità la ammettono sulle route di riparazione delle credenziali:
 codici di recupero. Tasselli rimuove una restrizione `SetupRequired` o
 `PasswordChangeRequired` salvata dopo un cambio di password o una registrazione
 solo quando la sorgente dei principal non restituisce più alcuna restrizione,
-quindi un soggetto che deve entrambe le riparazioni le esegue entrambe. Un nodo
-0.25 rifiuta il nuovo tipo come sessione non valida; abilitalo solo quando ogni
-nodo esegue la 0.26.0.
+quindi un soggetto che deve entrambe le riparazioni le esegue entrambe.
 
 ### Indica una policy di sessione con la restrizione
 
-Dalla 0.29.0 una restrizione del prodotto può indicare la policy di sessione del
+Una restrizione del prodotto può indicare la policy di sessione del
 principal limitato, così il prodotto non deve più avvolgere
 `TasselliSessionPrincipalSource` per adattarla. Imposta
 `SessionRestrictionPolicy.Policy` sulla restrizione che restituisce
@@ -847,7 +775,7 @@ la policy delle opzioni, e una tua sorgente dei principal decide da sé.
 
 ## Elevazione della sessione
 
-Disponibile dalla **0.24.0**. Un'elevazione della sessione permette a una sola
+Un'elevazione della sessione permette a una sola
 verifica rafforzata recente di coprire per qualche minuto le chiamate sensibili
 successive, invece di richiedere una prova per ogni chiamata. Il client
 completa la verifica rafforzata come oggi e poi invia la prova a
@@ -928,7 +856,7 @@ FactorChangeSessionEffect.RevokeAll terminano la sessione e la sua finestra.
 Una modifica dei fattori che conserva le sessioni elimina la finestra e
 mantiene la sessione. Una sessione con restrizioni non può essere elevata (403
 Authentication.SessionRestricted) e una restrizione aggiunta dalla fonte del
-principal nasconde una finestra aperta. La versione 0.24.0 non ha una route per
+principal nasconde una finestra aperta. Non esiste una route per
 chiudere prima una finestra; scade da sola.
 
 Quando ElevationLifetime è impostato e l'host copia Elevation nell'attore, ogni
@@ -940,22 +868,17 @@ RequireCurrentAssuranceAsync(false) o riscattare una prova propria con
 RedeemAsync.
 
 La finestra è salvata nella colonna protetta della sessione, quindi non serve
-una modifica dello schema. Le sessioni scritte dalla 0.23.x risultano senza
-finestra. Un nodo 0.23.x ignora la finestra, quindi una richiesta servita da
-quel nodo non è elevata, e la rimozione di una restrizione su quel nodo elimina
-la finestra. Imposta ElevationLifetime solo quando tutti i nodi eseguono la
-0.24.0, altrimenti durante il rollout agli utenti può essere chiesta di nuovo
-una verifica rafforzata. Un IInteractiveSessionStore personalizzato continua a
-compilare: il nuovo membro ElevateSessionAsync è un metodo di interfaccia
+una modifica dello schema. Un IInteractiveSessionStore personalizzato non richiede
+modifiche: il membro ElevateSessionAsync è un metodo di interfaccia
 predefinito che genera NotSupportedException finché lo store non lo implementa,
 e ElevateAsync lo riporta come Authentication.ElevationUnavailable (403 sulla
 route).
 
 ### Innalzamento dopo la registrazione di un fattore
 
-Dalla **0.32.0** la registrazione di un fattore completata sulle route di
+La registrazione di un fattore completata sulle route di
 identità con una prova di verifica rafforzata recente di metodo Primary
-(riautenticazione con password, riautenticazione tramite provider dalla 0.33.0
+(riautenticazione con password, riautenticazione tramite provider
 o CompletePrimaryStepUpAsync) porta una sessione
 Primary a MultiFactor, a differenza di un'elevazione, che non cambia mai il
 livello di garanzia della sessione. L'innalzamento mantiene l'id della
@@ -966,7 +889,7 @@ refresh della sessione nella stessa transazione e scrive un audit
 Authentication.SessionAssuranceRaised; un vecchio token di refresh viene poi
 rifiutato come sessione non valida, senza la revoca per riuso. Le sessioni con
 restrizioni, Recovery e di impersonificazione non vengono mai innalzate, né una
-sessione che dimostra solo un secondo fattore o nulla. Dalla 0.32.0
+sessione che dimostra solo un secondo fattore o nulla.
 VerifiedAuthentication e ChallengeStepUp riportano il Method e il SessionId
 della prova, e la prova deve essere emessa per la sessione che innalza, così un
 host può riconoscere una prova primaria. Vedi [registrazione dei
@@ -1016,7 +939,7 @@ l'host registra JsonStringEnumConverter nelle opzioni JSON HTTP.
 
 ## Requisiti di garanzia degli endpoint e punto di estensione dell'attore
 
-Disponibile dalla **0.25.0**. Un `AssuranceRequirement(level, maximumAge)` è la
+Un `AssuranceRequirement(level, maximumAge)` è la
 soglia di un endpoint in aggiunta alla policy di verifica rafforzata dell'host.
 Il livello è Primary, MultiFactor o PhishingResistant e l'età va da 10 secondi
 a 1 giorno; per qualsiasi altro valore il costruttore genera
@@ -1043,14 +966,14 @@ policy più severa ma mai allentarla. `RedeemAsync` con un minimo risponde
 dell'età e non la consuma. Gli overload esistenti mantengono il loro
 comportamento. `RequireTasselliAssurance` su un endpoint usa questi overload;
 consulta i [requisiti degli endpoint](doc:authorization#combine-permission-and-assurance).
-Dove Tasselli legge da sé l'header di verifica rafforzata, dalla 0.34.0 una
+Dove Tasselli legge da sé l'header di verifica rafforzata, una
 prova che supera ogni altro controllo ma è sotto il livello o sotto la garanzia
 della sessione stessa viene consumata e la richiesta riceve la risposta di una
 richiesta senza prova (vedi
 [invia una prova di verifica rafforzata con una richiesta](doc:identity-http#send-a-step-up-proof-with-a-request));
 `RedeemAsync` chiamato dall'host mantiene la risposta descritta sopra.
 
-Dalla 0.34.0 `RequireCurrentAssuranceAsync` indica quale prova risolve
+`RequireCurrentAssuranceAsync` indica quale prova risolve
 un'autenticazione più vecchia dell'età. Genera `Authentication.StepUpRequired`
 quando l'account ha un TOTP o una passkey che le opzioni e la policy di verifica
 rafforzata accettano, la policy imposta `AllowStepUpFromExistingSession` e la
@@ -1064,8 +987,7 @@ la rimozione dei fattori e la rigenerazione dei codici di recupero usano la
 stessa regola sui fattori dell'account, quindi una prima registrazione mantiene
 `ReauthenticationRequired`. Il completamento del login, la verifica rafforzata
 Primary e la policy di sessione, dove serve solo una nuova prova primaria,
-mantengono `ReauthenticationRequired`. Prima della 0.34.0 ogni autenticazione
-troppo vecchia generava `ReauthenticationRequired`.
+mantengono `ReauthenticationRequired`.
 
 `AuthenticationActorScope` è un servizio scoped, uno per richiesta e non per
 uso concorrente al suo interno. `RunAsAsync(actor, body)` è un punto di
@@ -1113,15 +1035,14 @@ verificatore di passkey opzionale. `AddStrongAuthentication` registra il
 servizio per tipo come prima e il container sceglie quel costruttore, così lo
 scope dell'attore si applica che sia registrato o meno un verificatore di
 passkey, e uno store o un'authority mancante fa ancora fallire
-`ValidateOnBuild`. Il costruttore a 5 argomenti resta per il codice compilato
-con la 0.24.0.
+`ValidateOnBuild`. Il costruttore a 5 argomenti resta per i chiamanti esistenti.
 
 ## Avvia una sessione transitoria
 
-Disponibile dalla **0.26.0**. Un login che non deve sopravvivere al browser, come
+Un login che non deve sopravvivere al browser, come
 un login "non ricordarmi" su un computer condiviso, passa
-`new SessionLoginOptions { Persistent = false }` al nuovo overload di
-`InteractiveSessionService.LoginWithInformationAsync`; gli overload della 0.25
+`new SessionLoginOptions { Persistent = false }` all'overload di
+`InteractiveSessionService.LoginWithInformationAsync`; gli altri overload
 equivalgono a `Persistent = true`. `/auth/session/{profile}/login` e le route di
 login di Tasselli accettano un membro `persistent` facoltativo, e ometterlo non
 cambia nulla.
@@ -1134,12 +1055,10 @@ ignora il flag. I suoi cookie del browser di accesso, di rinnovo e di binding no
 hanno `Expires`, al login e a ogni rinnovo, letti da `SessionState.Persistent`; i
 client nativi ottengono solo il limite di durata. Il flag risiede nella colonna
 nullable `interactive_sessions.Persistent`, e null viene letto come persistente.
-Usa i login transitori solo quando ogni nodo esegue la 0.26.0: un rinnovo di un
-nodo 0.25 scrive cookie persistenti.
 
 ## Dai un nome all'account negli autenticatori
 
-Disponibile dalla **0.27.0**. Alla registrazione di una passkey il verificatore
+Alla registrazione di una passkey il verificatore
 nativo invia un'entità utente WebAuthn con nome uguale allo `UserId` del
 soggetto e nome visualizzato `Account`, e l'URI di attivazione TOTP etichetta
 l'account con lo stesso `UserId`, quindi gli autenticatori mostrano un valore
@@ -1238,7 +1157,7 @@ quindi pubblica tu `assetlinks.json` per un'app senza sessioni native.
 
 ## Reagisci ai login e agli eventi di sicurezza
 
-Disponibile dalla **0.26.0**. Due porte permettono a un prodotto di reagire senza
+Due porte permettono a un prodotto di reagire senza
 unirsi alle transazioni di Tasselli.
 
 `IPostLoginHook` viene eseguito dopo il commit di una nuova sessione e prima
@@ -1297,8 +1216,8 @@ richiesta, nell'ordine di registrazione, al massimo una volta:
 | `FactorEnrolled`, `FactorRemoved`, `RecoveryCodesRegenerated`, `FactorsReset` | La scrittura del fattore |
 | `LoginProviderUnlinked` | `ILoginProviderLinks.UnlinkAsync` ha restituito true |
 | `ImpersonationStarted` | Il commit dell'avvio |
-| `ImpersonationEnded` | Il logout o la revoca propri dell'impersonificazione, una fine al rinnovo o all'autenticazione (staff disattivato, rifiuto dell'authorizer) e ogni impersonificazione terminata da una cascata dello store (dalla 0.27.0) |
-| `SessionAssuranceRaised` | Una registrazione di un fattore ha portato la sua sessione a MultiFactor (dalla 0.32.0); `Method` è il fattore registrato |
+| `ImpersonationEnded` | Il logout o la revoca propri dell'impersonificazione, una fine al rinnovo o all'autenticazione (staff disattivato, rifiuto dell'authorizer) e ogni impersonificazione terminata da una cascata dello store |
+| `SessionAssuranceRaised` | Una registrazione di un fattore ha portato la sua sessione a MultiFactor; `Method` è il fattore registrato |
 
 `SecurityEvent` contiene il tipo, il soggetto, l'ora, `ActorKey` o `Actor` e, per
 gli eventi sui fattori, il `Method`. Non contiene mai un token, una password o un
@@ -1306,7 +1225,7 @@ codice. I login (usa l'hook), un ricalcolo, un'importazione `IfAbsent`, le
 richieste di reset self-service, le scritture fallite e un'impersonificazione che
 semplicemente scade non emettono nulla.
 
-Dalla 0.27.0 vengono riportate anche le impersonificazioni che uno store termina
+Vengono riportate anche le impersonificazioni che uno store termina
 a cascata, un `ImpersonationEnded` per ogni sessione terminata dopo il commit,
 con il destinatario come `Subject` e il membro dello staff come `Actor`:
 revoke-all e revoke-others dello staff, la revoca da parte del destinatario
@@ -1321,31 +1240,28 @@ le riporta tramite `IInteractiveSessionStore.RevokeSessionReportingAsync`,
 valori `EndedImpersonation` (staff, destinatario, id della sessione, codice del
 motivo dell'avvio) per le righe revocate nella propria transazione. Lo store EF
 li implementa; una revoca ripetuta o un id di evento rieseguito non termina e
-non riporta nulla. Le implementazioni predefinite chiamano il membro della 0.26
-e non restituiscono nulla, quindi uno store di terze parti mantiene il
-comportamento della 0.26: righe di audit, nessun evento. Un host che chiama
+non riporta nulla. Le implementazioni predefinite chiamano il membro precedente
+e non restituiscono nulla, quindi uno store di terze parti continua a scrivere
+righe di audit senza emettere eventi. Un host che chiama
 direttamente `InvalidateSubjectAsync` dello store non ottiene eventi; per
 ottenerne uno chiama il metodo del servizio. Un'impersonificazione che termina
 perché le credenziali del destinatario sono state reimpostate con `RevokeAll`
 (cambia la sua versione di sicurezza, nessuna riga viene revocata) continua a
 non emettere nulla. Un'eccezione dell'osservatore viene ignorata e contata su
 `tasselli.security_events.failures`; la riga di `authentication_audit` scritta
-nella stessa transazione resta la registrazione duratura. `SecondFactorLimitReached`
-non è nella 0.26.0.
+nella stessa transazione resta la registrazione duratura.
 
 `StrongAuthenticationService` ha un costruttore pubblico che riceve
-`IEnumerable<ISecurityEventObserver>` dopo `AuthenticationActorScope`, ed entrambi
-i costruttori della 0.25 restano. Un host che registra una factory per
+`IEnumerable<ISecurityEventObserver>` dopo `AuthenticationActorScope`, e i
+costruttori precedenti restano. Un host che registra una factory per
 `StrongAuthenticationService` non ottiene eventi.
 
 ## Impersonifica un utente come staff
 
-Disponibile dalla **0.26.0**, disattivata per impostazione predefinita. Un membro
+Disattivata per impostazione predefinita. Un membro
 dell'assistenza accede come utente destinatario per un tempo limitato, ogni
 azione resta attribuibile al membro dello staff e Tasselli rifiuta le
 operazioni che permetterebbero allo staff di cambiare le credenziali del
-destinatario. Abilitala solo quando ogni nodo esegue la 0.26.0: un nodo 0.25
-ignora le colonne dell'attore e tratterebbe la sessione come quella del
 destinatario.
 
 ```csharp
@@ -1389,7 +1305,7 @@ registra il motivo nel tuo audit. La route risponde:
 | Il chiamante sta già impersonificando | 409 `Impersonation.ActorRefused` |
 | Il destinatario è il membro dello staff, o `reasonCode` non è valido | 400 `Authentication.InvalidInput` |
 
-Dalla 0.34.0, con `AddTasselliAccess`, l'avvio è anche un punto `StepUp` della
+Con `AddTasselliAccess`, l'avvio è anche un punto `StepUp` della
 [policy di accesso](doc:conditional-access#impersonation-start): un `Deny` risponde 403
 `Authentication.AccessDenied` e un esito sul fattore non soddisfatto 401
 `Authentication.StepUpRequired`. L'età più lunga di `ZoneStepUp` non si applica mai
@@ -1444,7 +1360,7 @@ destinatario o un reset delle credenziali del destinatario con `RevokeAll`. Il
 fatto che il membro dello staff esca da un altro dispositivo non la termina. Un
 logout, un rifiuto al rinnovo, una cascata dello store o un
 `InvalidateSubjectAsync` scrivono `Authentication.ImpersonationEnded` su entrambi
-gli account e, dalla 0.27.0, emettono l'evento `ImpersonationEnded` (vedi gli
+gli account ed emettono l'evento `ImpersonationEnded` (vedi gli
 eventi di sicurezza sopra); la scadenza, un reset dei fattori dello staff e un
 reset del destinatario con `RevokeAll` la terminano tramite le versioni
 dell'account, senza riga né evento.
@@ -1455,8 +1371,8 @@ All'interno della sessione queste operazioni rispondono 409
 | Azione | Operazioni |
 | --- | --- |
 | `tasselli.step-up` | Avvio e completamento della verifica rafforzata, `/auth/session/{profile}/elevate` e qualsiasi controllo di garanzia senza `AllowImpersonation()` |
-| `tasselli.action-confirmation` | Una challenge d'azione e `POST /action-confirmations/verify` (0.34.0), qualunque cosa dica `AllowImpersonation()` |
-| `tasselli.access-administration` | Le route di amministrazione dell'accesso e le due route `DELETE /remembered-factors` (0.34.0), qualunque cosa dica `AllowImpersonation()` |
+| `tasselli.action-confirmation` | Una challenge d'azione e `POST /action-confirmations/verify`, qualunque cosa dica `AllowImpersonation()` |
+| `tasselli.access-administration` | Le route di amministrazione dell'accesso e le due route `DELETE /remembered-factors`, qualunque cosa dica `AllowImpersonation()` |
 | `tasselli.factor-management` | Registrazione e rimozione dei fattori, codici di recupero |
 | `tasselli.password` | Riautenticazione e cambio della password |
 | `tasselli.session-revocation` | Revoke-all, revoke-others e revoca di un'altra sessione |
@@ -1469,31 +1385,9 @@ Il logout e la revoca della sessione di impersonificazione stessa sono
 consentiti. Il corpo 409 è il `ResultEnvelope` sulle route di identità e il
 `{code, traceId}` piatto su `/auth/session/*`.
 
-## Aggiornamento dalla 0.21.x
-
-Applica le configurazioni aggiornate e genera una migrazione nel contesto del
-prodotto. Ogni modifica è una colonna nullable aggiuntiva senza valore
-predefinito, quindi righe, chiavi e payload cifrati esistenti restano invariati:
-
-- authentication_audit.ActorKey, stringa di al massimo 128 caratteri.
-- authentication_accounts.HasTotp, PasskeyCount, HasRecovery e
-  CredentialVersion, il riepilogo non segreto dei fattori. Quando nessun nodo
-  0.21.x scrive più, verifica il key ring con ProbeKeyRingAsync e fermati se
-  Failed non è 0, svuotale una volta richiamando ClearFactorSummariesAsync
-  finché non restituisce null, popolale con
-  BackfillFactorSummariesAsync(100) finché non restituisce 0, poi verifica che
-  CountPendingFactorSummariesAsync restituisca 0; fino ad allora le letture dei
-  riepiloghi decifrano le righe ancora vuote.
-
-Applica la migrazione prima di distribuire i nuovi pacchetti. La suite di
-accettazione genera la differenza rispetto al modello 0.21.4 con il model differ
-e il generatore SQL di EF, annulla il DDL, lo applica e poi autentica e rinnova
-una sessione creata con il modello 0.21.4, su SQLite e PostgreSQL.
-
 ## Guide di integrazione correlate
 
 Parti dalla [scelta del percorso di autenticazione](doc:authentication-paths) per decidere
 client e fonte dell'identità, quindi consulta [la guida BFF](doc:bff-authentication) per
 l'accesso tramite provider.
 Per la policy MFA e le route gestite da Tasselli consulta [le route di identità](doc:identity-http), e per salvare e verificare le password [le password](doc:passwords).
-Prima di passare alla 0.26.0 leggi [aggiornamento dalla 0.25.0](doc:identity-http#upgrade-from-0250): la migrazione viene per prima.
