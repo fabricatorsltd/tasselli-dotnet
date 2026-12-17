@@ -5,11 +5,10 @@ address, the user agent, client labels and a client-reported location. You can
 show it on a "recent activity" page, hand it to staff investigating an account,
 or feed your own alerting. It is an authentication security feature. It needs
 no [audit trail](doc:audit-trail), and the audit trail needs no access context.
-Available since **0.27.0**.
 
 The data is descriptive. Tasselli never uses it to allow, deny or step up a
 request, and it is never identity or assurance proof. The
-[conditional access policy](doc:conditional-access) (0.34.0) reads the live trusted
+[conditional access policy](doc:conditional-access) reads the live trusted
 address of the request, never these rows.
 
 ## Register the access context
@@ -176,12 +175,6 @@ rows deleted. `actorKey` is the staff member who asked, or `null`.
 Tasselli stores about one person, call `ISubjectEraser`: see
 [erase a data subject](doc:subject-erasure), which also covers reversible
 deletion behind a gate.
-
-## Erase rows left under a pre-0.29 user id
-
-Product migration code erases rows a re-enrolled subject left under its old
-user id text with `ILegacySubjectEraser`: see
-[erase rows left under a pre-0.29 user id](doc:subject-erasure#erase-rows-left-under-a-pre-029-user-id).
 
 ## Read the history
 

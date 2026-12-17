@@ -1,7 +1,7 @@
 # Schedule work and submit mail reliably
 
-Tasselli supplies calculation, rendering, transport adapters and, since
-0.24.0, a mail outbox with a dispatcher, a delivery log and redacted previews.
+Tasselli supplies calculation, rendering, transport adapters and
+a mail outbox with a dispatcher, a delivery log and redacted previews.
 Products own business recurrence, campaigns and recipient consent.
 
 ## Calculate an occurrence
@@ -17,7 +17,7 @@ does not by itself preserve an invoice recurrence or prevent duplicate drafts.
 ## Persist before delivery
 
 Write the domain change and the mail in one database transaction, then let a
-worker submit it outside that transaction. Since 0.24.0 Tasselli supplies that
+worker submit it outside that transaction. Tasselli supplies that
 outbox; a product that keeps its own outbox follows the same rules: lease the
 item, recheck current rights, render, submit, persist the outcome and never hold
 the business transaction across SMTP or HTTP.
@@ -108,8 +108,7 @@ gets the Message-ID `{id:N}@{MessageIdDomain}`, which every attempt reuses.
 `Context` holds at most 2000 characters of non-secret product data; it reaches
 `IMailOutboxLocaleResolver`, the renderer and the observer.
 
-Set `Subject` to the account the mail is for whenever you know it (since
-0.33.0): account mail such as password reset and email login links, and
+Set `Subject` to the account the mail is for whenever you know it: account mail such as password reset and email login links, and
 product mail to a user. The row stores only its account key, in the
 `SubjectKey` column, and the [subject erasure](doc:subject-erasure#before-you-call-it)
 then finds the mail by that key even when you no longer know the address, and
@@ -120,7 +119,7 @@ who the mail is for: a wrong `Subject` makes that other subject's erasure
 delete or redact the mail, while the real recipient's erasure leaves it alone
 and counts it `Protected`.
 
-Upgrading to 0.33.0 maps the new nullable `SubjectKey` column (64 characters)
+The outbox maps a nullable `SubjectKey` column (64 characters)
 and its index: generate the migration, which holds one `AddColumn` and one
 `CreateIndex` on `mail_outbox`. A host that cannot add the column yet calls
 `Ignore(r => r.SubjectKey)` in the `customize` hook; it then stores no key
@@ -128,7 +127,7 @@ and the erasure matches its mail by spelling only.
 
 ### Attach files to a queued mail
 
-Since 0.35.0 `MailOutboxItem.Attachments` takes the same `MailAttachment` records
+`MailOutboxItem.Attachments` takes the same `MailAttachment` records
 as a direct send (see [attachments](doc:connected-mail#attachments) for the
 allowlist, file names and limits). Inside the transaction that closes the
 period, with the PDF and the CSV export of that revision stored in the same
@@ -247,7 +246,7 @@ or `Submit`) and decides `Retry`, `Fail` or `Unknown`. The default classifier
 retries database, timeout and I/O errors while rendering and a missing
 template, fails other render errors and unreadable payloads, keeps a transport
 `UnknownOutcome` unknown, fails `Rejected` and `MessageTooLarge`, and retries
-every other transport failure. Since 0.35.0 it also fails an attachment that is not
+every other transport failure. It also fails an attachment that is not
 allowed, does not match its digest or is too large, retries one that the source
 cannot return yet (`AttachmentUnavailable`), and retries a missing one only on the
 item's first attempt (`AttachmentMissing`), unless no `IMailAttachmentSource` is
@@ -380,7 +379,7 @@ value derived from a secret, such as a substring, is not detected. Name such
 members accordingly, or add their names to `SecretNameParts`. The `pin` part
 also matches names such as `Shipping`; remove it if that masks too much.
 
-Personal data is masked too, by default since 0.29.0. With
+Personal data is masked too, by default. With
 `MaskPersonalData` (true unless you set it false), every value under a
 property whose name contains one of `PersonalNameParts` (`name`, `email`,
 `phone`, `address`, `recipient`, `user`) becomes the masked text, and so does
@@ -392,9 +391,9 @@ template, values under a property that matches no part, and values derived
 from one (a first name split from a full name) are not masked. Narrow or extend
 `PersonalNameParts` instead of switching the feature off. A host that sets
 `MaskPersonalData = false` stores the addresses and personal values encrypted
-in new previews, as before 0.29.0; a [subject erasure](doc:subject-erasure)
+in new previews; a [subject erasure](doc:subject-erasure)
 then has to anonymize them, with the gaps it lists, so state the choice in your
-records of processing. Previews written before the upgrade stay as stored until
+records of processing. Stored previews stay as stored until
 they expire. Retention is unchanged.
 
 ### Erase a subject's mail
@@ -474,12 +473,14 @@ unreadable payload fails its item with `PayloadUnreadable`.
 
 ### Dispatch the outbox of every tenant database
 
-Available since **0.35.0**. A host with one database per tenant writes the outbox
+A host with one database per tenant writes the outbox
 row inside the tenant transaction, because `IMailOutboxWriter.EnqueueAsync`
 works on any context. `AddTasselliTenantMailOutboxDispatcher<TContext>` sends
 those rows: it passes every database of your
 [`ITenantDatabaseRouter`](doc:tenant-databases#a-database-per-tenant) with
-`TenantDatabasePasses`, as the notification dispatcher does.
+`TenantDatabasePasses`, as the notification dispatcher does. Apply
+`MailOutboxConfiguration` and the marker mapping to the tenant context that the
+dispatcher opens.
 
 ```csharp
 builder.Services.AddTasselliMailOutbox<TenantDb>(options =>
@@ -577,21 +578,6 @@ adds `AddMeter("Tasselli.Mailing")`. A rising
 the mail you queue; `Mismatch` says a stored revision changed after enqueue.
 Logs carry the item id, the database index, the attempt, the state and exception
 types, never an address, a file name or a reference.
-
-### Upgrade to 0.35.0
-
-No table or column changes: attachments live inside the encrypted payload and the
-tenant dispatcher uses the existing outbox mapping in each tenant context. Apply
-`MailOutboxConfiguration` and the marker mapping to the tenant context that the
-tenant dispatcher opens. The 0.35.0 release changes some signatures and one
-default; the changelog of 0.35.0 lists the migration for each.
-
-Every new item is written in a second payload layout that records its database;
-mail queued in the old layout before the upgrade is still read and sent.
-
-The default `Lease` rises from 5 to 10 minutes, and `MailOutboxOptions.IsValid`
-now requires `Lease >= 2 * SubmitTimeout + 10 * SourceTimeout + MaxClockSkew`, which
-is 7.5 minutes with the defaults. A host that set `Lease` below that fails the start.
 
 ## Render reviewed templates
 

@@ -8,7 +8,7 @@ current admission and the business effects of a successful login.
 
 | Requirement | Tasselli path | Product work |
 | --- | --- | --- |
-| Username/password or magic link | Host verifies primary identity, then enters the strong-authentication/session flow; since 0.25.0 [password verification](doc:passwords) can be Tasselli's | User records and login lookup, mail proof, uniqueness and the login route |
+| Username/password or magic link | Host verifies primary identity, then enters the strong-authentication/session flow; [password verification](doc:passwords) can be Tasselli's | User records and login lookup, mail proof, uniqueness and the login route |
 | Google, Apple or Microsoft in a browser | Correlated OIDC code flow | Provider application, durable intent store, account resolution and consent |
 | Provider SDK token on Capacitor | Native OIDC challenge and token exchange | Native SDK, approved audiences/nonce convention and original client binding |
 | Touch ID, Face ID or a security key | WebAuthn/passkey verification | Native/browser bridge, relying-party associations and credential ownership |
@@ -55,7 +55,7 @@ OIDC-only user to create a local password.
 Adding a factor or regenerating recovery codes does not automatically revoke all
 sessions. Choose a revocation policy explicitly; expose revoke-other-sessions when
 needed. Confirming a resource name is intent confirmation, not an identity factor.
-Since 0.34.0, [action confirmation](doc:action-confirmation) supplies the generic
+[Action confirmation](doc:action-confirmation) supplies the generic
 workflow: a typed phrase, fresh authentication and a one-use ticket per operation.
 Declare it on the endpoint; do not build it from the obsolete
 `RequireAuthConfirmationError`.

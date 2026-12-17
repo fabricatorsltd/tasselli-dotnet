@@ -1,6 +1,6 @@
 # Controlla l'accesso per zona di rete, blocco di origine e paese
 
-Disponibile dalla **0.34.0**. Indichi le reti di cui ti fidi, come un ufficio o
+Indichi le reti di cui ti fidi, come un ufficio o
 l'uscita di una VPN, e scrivi regole che aggiungono passaggi in più in base a
 dove arriva la richiesta: un secondo fattore, una nuova verifica rafforzata o un
 rifiuto. Puoi anche bloccare una sorgente che sta indovinando password e
@@ -589,10 +589,6 @@ attenuazioni:
   `tasselli.access.relaxations`, e `GET /state` mostra che cosa si
   applicherebbe.
 
-Attiva un'attenuazione solo quando ogni nodo esegue la 0.34.0. Un nodo più vecchio
-ignora il marcatore di una sessione ricordata e la tratta come una sessione
-MultiFactor completa.
-
 Disattivare `RememberedFactor` termina ogni sessione ricordata al suo refresh
 successivo. Rimuovere `AddTasselliAccess` no: senza di esso nulla controlla una
 sessione ricordata, che continua a funzionare come una sessione MultiFactor
@@ -641,7 +637,7 @@ condizioni:
 - il client lo ha chiesto, con `rememberFactor: true` nella richiesta del secondo
   fattore TOTP o passkey.
 
-Una [chiave del dispositivo](doc:native-app#use-a-device-key-as-a-factor) (0.35.0) non
+Una [chiave del dispositivo](doc:native-app#use-a-device-key-as-a-factor) non
 emette né offre mai una concessione: `rememberFactor` sul suo completamento risponde 400
 `Authentication.InvalidInput`. Una concessione non sostituisce nemmeno mai una chiave
 richiesta. Quando la chiave è l'unico fattore negli `AllowedFactors` del soggetto per il
@@ -988,7 +984,7 @@ passaggio primario, con il soggetto noto. Tre idee valgono ovunque:
   `Authentication.MfaSetupRequired`. `AllowedFactors` continua ad applicarsi. Per
   un soggetto con un fattore nulla cambia: il secondo fattore è già richiesto.
   `RequireFreshStepUp` al login si riduce a `RequireMultiFactor`. Una chiave del
-  dispositivo (0.35.0) è un fattore che la regola può richiedere sul client nativo che la
+  dispositivo è un fattore che la regola può richiedere sul client nativo che la
   possiede, quindi lì il login la richiede; su un altro client o sul browser il soggetto
   non ha un fattore da dare e segue il percorso SetupRequired. Il callback OIDC differito
   non ha un client nativo, quindi per un soggetto il cui unico fattore è una chiave del
@@ -1413,7 +1409,7 @@ in `authentication_audit_access`: il tipo di evento, il punto di accesso,
 l'esito, il motivo, gli id di regola, zona, tenant e blocco, un paese, i limiti
 orari e i conteggi di una riga oraria di rifiuti, e il JSON canonico di una
 modifica. Entra nell'hash di catena dell'evento con un proprio tag, solo quando
-esiste, quindi gli hash e le esportazioni sigillati prima della 0.34.0 non
+esiste, quindi gli hash e le esportazioni sigillati senza di esso non
 cambiano (vedi [la traccia di audit](doc:audit-trail)).
 
 | Codice | Scritto quando |

@@ -1,6 +1,6 @@
 # Map the Tasselli identity routes
 
-Available since **0.25.0**. `AddTasselliIdentity` and `MapTasselliIdentity`
+`AddTasselliIdentity` and `MapTasselliIdentity`
 give a host one MFA policy evaluated over its own facts, HTTP routes for factor
 management, step-up, password reauthentication and discoverable passkey login,
 and an authentication state the client reads to decide what to show. Nothing
@@ -9,14 +9,13 @@ changes for a host that does not call them.
 The product still owns users, roles, tenants, account linking and the login
 screens. Tasselli evaluates the MFA rules and runs the flows.
 
-Version **0.26.0** adds, each behind its own call, a runtime policy provider
-for the password and MFA rules, routes for password login, the second factor,
-email-link login, OIDC login, password change and reset, unlinking a login
-provider, session assertions for a stateless BFF, staff impersonation, a
-post-login hook and a security event observer. `MapTasselliIdentity` still
-maps exactly the 0.25.0 routes, so a host that upgrades and changes no
-registration gets no new route. Read [upgrade from 0.25.0](doc:identity-http#upgrade-from-0250)
-first: the 0.26.0 migration must be applied before the packages are deployed.
+Everything else has its own call: a runtime policy provider for the password and
+MFA rules, routes for password login, the second factor, email-link login, OIDC
+login, password change and reset, unlinking a login provider, session assertions
+for a stateless BFF, staff impersonation, a post-login hook and a security event
+observer. `MapTasselliIdentity` maps only the factor management, step-up,
+password reauthentication and passkey login routes, so a host that registers
+nothing else gets no other route.
 
 ## Register the identity
 
@@ -47,7 +46,7 @@ hasher; start fails when no `IPasswordCredentialStore` or
 `AddTasselliPasswordStore` registers; `MapTasselliIdentity` throws when
 passkey login is enabled without one, when `StrongAuthenticationOptions.Methods`
 lists `Passkey` and no `IPasskeyVerifier` is registered (`AddNativePasskeys`
-registers one; since 0.34.0), and when `AddTasselliIdentity` was not called.
+registers one), and when `AddTasselliIdentity` was not called.
 
 It registers:
 
@@ -73,8 +72,8 @@ denies with 403 `Authentication.AccessDenied`:
 
 - `GetPrincipalAsync(subject, applicationId)` runs on every session request.
   Return the subject's roles (at most 100, each 1 to 128 characters) and an
-  optional product `SessionRestrictionPolicy`, from one cheap read. Since
-  0.29.0 the restriction can carry a stricter session policy (see
+  optional product `SessionRestrictionPolicy`, from one cheap read. The
+  restriction can carry a stricter session policy (see
   [carry a session policy](doc:strong-authentication#carry-a-session-policy-with-the-restriction)).
 - `GetAsync(subject, applicationId)` feeds `/state`: the principal facts, at
   most 100 tenants with `TenantsTruncated`, and an optional `Product` JSON value
@@ -95,25 +94,25 @@ denies with 403 `Authentication.AccessDenied`:
 | `Mfa.EnforceFrom` | null | The global and role rules apply when null or once the clock reaches it |
 | `Mfa.RestrictSetupRequiredSessions` | true | Issue SetupRequired sessions to subjects that need a factor and have none |
 | `Mfa.SetupSessionLifetime` | 1 hour | 1 minute to 1 day |
-| `Mfa.AllowedFactors` | Totp, Passkey | Factor kinds that count for compliance and may be newly enrolled (0.26.0); `DeviceKey` is also accepted since 0.35.0, see [device keys](doc:strong-authentication#device-keys-0350) |
+| `Mfa.AllowedFactors` | Totp, Passkey | Factor kinds that count for compliance and may be newly enrolled; `DeviceKey` is also accepted, see [device keys](doc:strong-authentication#device-keys-0350) |
 | `LoginMethods` | Password, Passkey | Reported in `/state`; Passkey enables passkey login |
-| `StepUpMethods` | Totp, Passkey, Primary | Each must also be in `StrongAuthenticationOptions.Methods`; `DeviceKey` (0.35.0) is added by the host |
+| `StepUpMethods` | Totp, Passkey, Primary | Each must also be in `StrongAuthenticationOptions.Methods`; `DeviceKey` is added by the host |
 | `ReauthenticationMethods` | Password, ExternalProvider | Sources of a Primary step-up |
 | `SessionMaximumAuthenticationAge` | 30 days | 1 minute to 90 days |
 | `StepUpMaximumAge` | 10 minutes | 30 seconds to 1 day |
 | `ElevationLifetime` | null | 1 to 15 minutes; null disables elevation |
 | `AllowRecoverySessions` | true | |
-| `AllowRecoveryFactorReplacement` | false | A Recovery session may enroll a factor and then remove a lost one (0.29.0); see [replace a lost factor](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session-0290) |
-| `AdmissionReads` | PerRequest | `Always` rereads the principal facts at every admission check (0.29.0) |
+| `AllowRecoveryFactorReplacement` | false | A Recovery session may enroll a factor and then remove a lost one; see [replace a lost factor](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session-0290) |
+| `AdmissionReads` | PerRequest | `Always` rereads the principal facts at every admission check |
 | `FactorChangeEffect` | Preserve | Session effect of a factor change |
 | `Revocation` | null | Session revocation policy |
 | `Password` | see [passwords](doc:passwords) | Applied to `PasswordCredentialOptions` |
 | `PasskeyLoginNetworkLimit` | 30 per minute | Per client network |
 | `PasskeyLoginGlobalLimit` | 600 per minute | Requests without a client IP, counted together |
-| `ContinuationLifetime` | null (5 minutes) | 30 seconds to 15 minutes when set; effective value at most `StepUpMaximumAge` (0.26.0) |
+| `ContinuationLifetime` | null (5 minutes) | 30 seconds to 15 minutes when set; effective value at most `StepUpMaximumAge` |
 | `SecondFactorPairLimit` | 5 per 15 minutes | Second-factor attempts per subject and network, key `mfa.login.pair` |
 | `SecondFactorSubjectLimits` | 10 per 15 minutes and 50 per day | Per subject from any network, key `mfa.login.subject`; 1 to 4 windows |
-| `FactorRenameLimit` | 20 per hour | Factor renames per subject, key `factor.rename.subject`; every admitted request counts, an invalid name or unknown factor included; without an `IAuthenticationAttemptLimiter` the route is not mapped (0.34.0) |
+| `FactorRenameLimit` | 20 per hour | Factor renames per subject, key `factor.rename.subject`; every admitted request counts, an invalid name or unknown factor included; without an `IAuthenticationAttemptLimiter` the route is not mapped |
 | `EmailLink` | see [email link](doc:identity-http#sign-in-by-email-link) | Email login links |
 | `Impersonation` | disabled | See [impersonation](doc:strong-authentication#impersonate-a-user-as-staff) |
 
@@ -139,12 +138,12 @@ longer required. The lift is best effort after the enrollment commit; a
 failure is logged and the route still succeeds. A product EnrollmentOnly
 restriction is never lifted by Tasselli.
 
-Since **0.32.0**, an enrollment completed under a fresh primary proof also
+An enrollment completed under a fresh primary proof also
 raises the session from Primary to MultiFactor, as a new login with the first
 factor and the new factor would, whether MFA is required or optional. A passkey
 enrollment gives MultiFactor too, never PhishingResistant, since the first
 factor was not. The primary proof is a step-up proof of method Primary: the
-`proof` of `POST /reauthentication/password`, since 0.33.0 the `proof` of
+`proof` of `POST /reauthentication/password`, the `proof` of
 `POST /reauthentication/external/complete` (see
 [reauthenticate through an external provider](doc:identity-http#reauthenticate-through-an-external-provider)),
 or one the host mints with
@@ -187,11 +186,9 @@ and runs no tenant MFA check. An endpoint that needs MFA must declare
 [endpoint requirements](doc:authorization#combine-permission-and-assurance)),
 which a step-up proof, a raised session or the new login then satisfies.
 
-Enable the MFA rules and `ElevationLifetime` only once every node runs 0.25.0.
-
 ### Resolve the policy from the product
 
-Since 0.26.0 the MFA policy and the password policy come from an
+The MFA policy and the password policy come from an
 `IIdentityPolicyProvider`, resolved per check and cached for the request scope
 only. The default provider reads these options through `IOptionsMonitor`, so
 options bound to configuration apply after a reload. A provider you register
@@ -221,8 +218,8 @@ factor. Tightening never locks anyone out:
 
 `AuthenticationPolicyEvaluator` is scoped, one per request, and by default reads
 `GetPrincipalAsync` once per subject per request: a subject the product
-disables after the first check is still admitted until the request ends. Since
-0.29.0 `AdmissionReads.Always` reads the facts again at every session admission
+disables after the first check is still admitted until the request ends.
+`AdmissionReads.Always` reads the facts again at every session admission
 (`TasselliSessionPrincipalSource.ResolveAsync`) and every
 `TasselliAuthenticationPolicy` check, so the next check answers
 `Authentication.AccessDenied` or denies admission. A fresh read also resolves
@@ -243,18 +240,18 @@ await http.RequireTasselliTenantMfaAsync(tenantId);
 
 It reads the tenant through `GetTenantAsync` and the session's own assurance.
 Without [conditional access](doc:conditional-access) it never reads a step-up
-proof or an elevation. Since 0.34.0, with `AddTasselliAccess`, it also evaluates
+proof or an elevation. With `AddTasselliAccess`, it also evaluates
 the tenant's `TenantEntry` and `StepUp` rules and the host's, as described in
 [step-up and tenant entry](doc:conditional-access#step-up-and-tenant-entry):
 
 | Code | Status | When |
 | --- | --- | --- |
 | `Authentication.AccessDenied` | 403 | Unknown or denied tenant |
-| `Authentication.MfaSetupRequired` | 403 | MFA is required and the subject has no factor. Since 0.35.0 it carries `factorElsewhere: true` when the subject's only factor is a device key of another native client |
+| `Authentication.MfaSetupRequired` | 403 | MFA is required and the subject has no factor. It carries `factorElsewhere: true` when the subject's only factor is a device key of another native client |
 | `Authentication.MfaLoginRequired` | 401 | MFA is required, the subject has a factor, and the session is below MultiFactor |
 | `Authentication.Unauthorized` | 401 | The request has no TasselliSession |
-| `Authentication.StepUpRequired` | 401 | Since 0.34.0 with access: a `StepUp` rule asks a level or age the request's assurance does not meet; retry with an `X-Tasselli-Step-Up` proof |
-| `Authentication.AccessPolicyUnavailable` | 503 | Since 0.34.0 with access: the policy, the gate or a country resolution could not be read |
+| `Authentication.StepUpRequired` | 401 | With access: a `StepUp` rule asks a level or age the request's assurance does not meet; retry with an `X-Tasselli-Step-Up` proof |
+| `Authentication.AccessPolicyUnavailable` | 503 | With access: the policy, the gate or a country resolution could not be read |
 
 The check throws `StrongAuthenticationException`; the statuses above are those
 `UseTasselliExceptionHandler` answers with.
@@ -273,30 +270,30 @@ same check for code that holds a `SessionIdentity`.
 | --- | --- | --- | --- |
 | GET `/state` | session | `AllowRestrictedSession()` | authentication state v2 |
 | POST `/reauthentication/password` | session, only with passwords | `AllowRestrictedSession(RepairKinds)` | `{proof, assurance, expiresAt}` |
-| POST `/reauthentication/external/{providerId}/begin` | session, only with `AddTasselliIdentityOidcReauthentication` (0.33.0) | `AllowRestrictedSession(RepairKinds)` | `{authorizationUrl}` (browser) or `{challengeId, nonce, expiresAt}` (native) |
+| POST `/reauthentication/external/{providerId}/begin` | session, only with `AddTasselliIdentityOidcReauthentication` | `AllowRestrictedSession(RepairKinds)` | `{authorizationUrl}` (browser) or `{challengeId, nonce, expiresAt}` (native) |
 | POST `/reauthentication/external/complete` | browser session, as above | as above | `{proof, assurance, expiresAt}` |
 | POST `/reauthentication/external/{providerId}/native/complete` | native session, as above, with the native delegates | as above | `{proof, assurance, expiresAt}` |
-| GET `/factors` | session | `AllowRestrictedSession(RepairKinds)` | `[{id, name, method, createdAt, lastUsedAt}]`, `lastUsedAt` (0.34.0) null until the factor completes a sign-in or a step-up; a device key (0.35.0) is `method: "deviceKey"`, its `id` is the key id, and it adds `clientId` and `attestation` (the verdict, null when none), written only for device keys |
+| GET `/factors` | session | `AllowRestrictedSession(RepairKinds)` | `[{id, name, method, createdAt, lastUsedAt}]`, `lastUsedAt` null until the factor completes a sign-in or a step-up; a device key is `method: "deviceKey"`, its `id` is the key id, and it adds `clientId` and `attestation` (the verdict, null when none), written only for device keys |
 | POST `/factors/totp/enrollment` | session | as above, `AcceptTasselliStepUp()` | `{challengeId, sharedSecret, provisioningUri, expiresAt}` |
 | POST `/factors/totp/enrollment/complete` | session | as above | `{signInAgainForMfa}`, with the login grant when raised |
 | POST `/factors/passkeys/enrollment` | session | as above | `{challengeId, publicKey, expiresAt}` |
 | POST `/factors/passkeys/enrollment/complete` | session | as above | `{signInAgainForMfa}`, with the login grant when raised |
-| POST `/factors/device-keys/enrollment` (0.35.0) | native session of a listed client, only with `AddTasselliDeviceKeys` | as above | `{challengeId, message, expiresAt}` |
-| POST `/factors/device-keys/enrollment/complete` (0.35.0) | as above | as above | the enrollment answer plus `keyId`, and `recoveryCodes` when issued |
-| PATCH `/factors/{factorId}` (0.34.0) | session, only with an `IAuthenticationAttemptLimiter` | none | 204; renames the factor, 1 to 80 characters; 429 `Authentication.AttemptsExceeded` past `FactorRenameLimit`; a device key id is accepted |
+| POST `/factors/device-keys/enrollment` | native session of a listed client, only with `AddTasselliDeviceKeys` | as above | `{challengeId, message, expiresAt}` |
+| POST `/factors/device-keys/enrollment/complete` | as above | as above | the enrollment answer plus `keyId`, and `recoveryCodes` when issued |
+| PATCH `/factors/{factorId}` | session, only with an `IAuthenticationAttemptLimiter` | none | 204; renames the factor, 1 to 80 characters; 429 `Authentication.AttemptsExceeded` past `FactorRenameLimit`; a device key id is accepted |
 | DELETE `/factors/{factorId}` | session | `AcceptTasselliStepUp()` | 204; a device key id is accepted |
 | POST `/factors/recovery-codes` | session | `AllowRestrictedSession(RepairKinds)`, `AcceptTasselliStepUp()` | `{codes}` |
 | POST `/step-up/totp` | session | `AllowRestrictedSession(SetupKinds)` | `{challengeId, expiresAt}` |
 | POST `/step-up/totp/complete` | session | as above | `{proof, assurance, expiresAt}` |
 | POST `/step-up/passkey` | session | as above | `{challengeId, publicKey, expiresAt}` |
 | POST `/step-up/passkey/complete` | session | as above | `{proof, assurance, expiresAt}` |
-| POST `/step-up/device-key` (0.35.0) | native session of a listed client, only with `AddTasselliDeviceKeys` | as above | `{challengeId, message, expiresAt}` |
-| POST `/step-up/device-key/complete` (0.35.0) | as above | as above | `{proof, assurance, expiresAt}` |
-| POST `/action-confirmations/verify` (0.34.0) | session, only with `AddTasselliActionConfirmation` | no restricted, impersonation or Recovery session | `{ticket, expiresAt}`; see [confirm a sensitive action](doc:action-confirmation#verify-the-challenge) |
+| POST `/step-up/device-key` | native session of a listed client, only with `AddTasselliDeviceKeys` | as above | `{challengeId, message, expiresAt}` |
+| POST `/step-up/device-key/complete` | as above | as above | `{proof, assurance, expiresAt}` |
+| POST `/action-confirmations/verify` | session, only with `AddTasselliActionConfirmation` | no restricted, impersonation or Recovery session | `{ticket, expiresAt}`; see [confirm a sensitive action](doc:action-confirmation#verify-the-challenge) |
 | POST `/passkey-login/{browser,native}/begin` | anonymous | session client, method, limit | `{challengeId, publicKey, expiresAt}` |
 | POST `/passkey-login/{browser,native}/complete` | anonymous | as above | as `/auth/session/{profile}/login` |
-| DELETE `/remembered-factors` (0.34.0) | session, only with `RememberedFactor` | none; no fresh factor | `{revoked}`; revokes the grant this device presents |
-| DELETE `/remembered-factors/all` (0.34.0) | session, only with `RememberedFactor` | MultiFactor within 5 minutes; host access rules alone | `{revoked}`; revokes every grant of the user |
+| DELETE `/remembered-factors` | session, only with `RememberedFactor` | none; no fresh factor | `{revoked}`; revokes the grant this device presents |
+| DELETE `/remembered-factors/all` | session, only with `RememberedFactor` | MultiFactor within 5 minutes; host access rules alone | `{revoked}`; revokes every grant of the user |
 
 Request bodies are JSON: `{name}` for TOTP enrollment and a factor rename, `{challengeId, code}`
 for TOTP completion, `{name, replaces?}` and `{challengeId, publicKey, signature, attestation?}` for
@@ -308,12 +305,12 @@ response object, `{password}` for password reauthentication, `{returnPath}`
 `{clientId, challengeId, nonce, idToken}` for its native completion and `{}`
 for the other begin routes and the browser completion. Bodies are limited to
 8 KB, to 72 KB on the passkey completion routes, to 32 KB on the native
-provider reauthentication completion, and, on the device key routes (0.35.0), to
+provider reauthentication completion, and, on the device key routes, to
 4 KB, or 4 KB plus the base64url length of `MaximumAttestationBytes` on the
 enrollment completion.
 
 The TOTP `provisioningUri` labels the account with the subject's `UserId`, or
-with the name an `IAccountDisplayNameSource` supplies since 0.27.0: see
+with the name an `IAccountDisplayNameSource` supplies: see
 [name the account in authenticators](doc:strong-authentication#name-the-account-in-authenticators).
 
 Every response is a `ResultEnvelope` (`isSuccess`, `value`, `error`, and
@@ -336,7 +333,7 @@ header (and, with `RememberedFactor`, `X-Tasselli-Remembered-Factor`) and expose
 native session CORS policies.
 
 `MapTasselliIdentity` maps no password login, second factor, email link,
-reset or OIDC route. Since 0.26.0 each of those is a separate call, listed under
+reset or OIDC route. Each of those is a separate call, listed under
 [map the login routes](doc:identity-http#map-the-login-routes); a host that
 keeps its own routes calls the [password services](doc:passwords) as before.
 Every call returns a `RouteGroupBuilder` with the same group conventions,
@@ -345,7 +342,7 @@ throws `InvalidOperationException` naming the missing call or interface.
 
 ### Choose the restriction kinds per route
 
-Available since **0.29.0**. The overloads `MapTasselliIdentity(configure,
+The overloads `MapTasselliIdentity(configure,
 prefix)` and `MapTasselliPasswordRoutes(configure, prefix)` take an
 `Action<TasselliIdentityRouteOptions>` that sets which
 [restricted sessions](doc:strong-authentication#restricted-sessions) each route
@@ -422,7 +419,7 @@ services behind `AcceptTasselliStepUp()` behaves the same way.
 
 ### Device key routes
 
-Since 0.35.0, `MapTasselliIdentity` maps the four device key routes when
+`MapTasselliIdentity` maps the four device key routes when
 `AddTasselliDeviceKeys` is registered. They carry the conventions of their passkey
 neighbours: the session scheme, the native binding header, `Cache-Control: no-store`,
 impersonation refused (`ImpersonationActions.FactorManagement` for enrollment,
@@ -464,7 +461,7 @@ and `Authentication.StepUpRequired`, 429 `Authentication.AttemptsExceeded`, 409
 
 `MapTasselliIdentity` returns the route group, and a convention added to it
 applies to every identity route, the anonymous passkey-login routes included;
-the 0.26.0 groups behave the same, and their login and reset routes are
+the login groups behave the same, and their login and reset routes are
 anonymous.
 `RequireTasselliAssurance` or `AcceptTasselliStepUp` on the group makes
 passkey login answer 401 `Authentication.Unauthorized`, because those requests
@@ -474,7 +471,7 @@ mean, or wrap only the routes that need them.
 
 ### Passkey login
 
-Passkey login is discoverable-only in 0.25.0: begin asks the authenticator for
+Passkey login is discoverable-only: begin asks the authenticator for
 any credential of the relying party, without a login name. Credentials
 registered as non-discoverable keep working only through a host route that
 calls `BeginPasskeyLoginAsync(subject)` inside `RunAsAsync`. Both routes check
@@ -494,7 +491,7 @@ fresh 43-character `requestId`.
 
 ## Map the login routes
 
-Available since **0.26.0**. `MapTasselliLogin()` is an explicit opt-in that
+`MapTasselliLogin()` is an explicit opt-in that
 maps password login, the second factor and, when their registrations exist, the
 email-link and OIDC routes:
 
@@ -516,13 +513,13 @@ calls), an `IAuthenticationAttemptLimiter` and, for password login, an
 
 | Method and path | Body | Value |
 | --- | --- | --- |
-| POST `/login/{profile}/password` | `{login, password, requestId, persistent?, context?, loginInformation?, useRememberedFactor?, deviceKey?}` (`deviceKey`, 0.35.0, native only) | signed in, or second factor required |
+| POST `/login/{profile}/password` | `{login, password, requestId, persistent?, context?, loginInformation?, useRememberedFactor?, deviceKey?}` (`deviceKey`, native only) | signed in, or second factor required |
 | POST `/login/{profile}/second-factor/totp` | `{continuation, code, requestId, loginInformation?, rememberFactor?}` | signed in |
 | POST `/login/{profile}/second-factor/recovery` | as TOTP; `rememberFactor` is ignored | signed in with a degraded Recovery session; only when recovery sessions are allowed |
 | POST `/login/{profile}/second-factor/passkey` | `{continuation}` | `{challengeId, publicKey, expiresAt}` |
 | POST `/login/{profile}/second-factor/passkey/complete` | `{continuation, challengeId, credential, requestId, loginInformation?, rememberFactor?}` | signed in |
-| POST `/login/native/second-factor/device-key` (0.35.0) | `{continuation, keyId}` | `{challengeId, message, expiresAt}`; native only |
-| POST `/login/native/second-factor/device-key/complete` (0.35.0) | `{continuation, challengeId, signature, requestId, loginInformation?}` | signed in; `rememberFactor` is `InvalidInput` |
+| POST `/login/native/second-factor/device-key` | `{continuation, keyId}` | `{challengeId, message, expiresAt}`; native only |
+| POST `/login/native/second-factor/device-key/complete` | `{continuation, challengeId, signature, requestId, loginInformation?}` | signed in; `rememberFactor` is `InvalidInput` |
 | POST `/login/{profile}/email-link` | `{login}` | 202 `{}` |
 | POST `/login/{profile}/email-link/complete` | `{token, requestId, persistent?, context?, loginInformation?, useRememberedFactor?}` | signed in, or second factor required |
 | POST `/login/browser/oidc/complete` | `{requestId, persistent?, context?, loginInformation?, useRememberedFactor?}` | signed in, or second factor required |
@@ -549,7 +546,7 @@ starts a [transient session](doc:strong-authentication#start-a-transient-session
 above that) that reaches the [post-login hook](doc:strong-authentication#react-to-logins-and-security-events)
 as untrusted client input. `loginInformation` is as on the session login.
 
-Since 0.34.0, with the `RememberedFactor` option of
+With the `RememberedFactor` option of
 [conditional access](doc:conditional-access#weaker-skip-the-second-factor-on-a-remembered-device-inside-a-zone),
 the primary routes (password, email link completion and the OIDC finish) accept
 `useRememberedFactor` (default true; send false to ignore a remembered device, for
@@ -657,11 +654,11 @@ Every login route answers with a `ResultEnvelope` and the same codes:
 | `Authentication.SessionLimit`, `RefreshConflict`, `RefreshSuperseded` | 409 | all | Sign out elsewhere or restart |
 | `Authentication.ClientRejected`, `CsrfRejected` | 403 | all | Reload the context |
 | `Authentication.InvalidInput` | 400 | all | Fix the request |
-| `Authentication.AccountNotLinked` | 403 | OIDC | Start the product's sign-up; from 0.27.0 the body carries a [registration handle](doc:oidc-login#register-an-identity-that-is-not-linked) |
+| `Authentication.AccountNotLinked` | 403 | OIDC | Start the product's sign-up; the body carries a [registration handle](doc:oidc-login#register-an-identity-that-is-not-linked) |
 
 A provider that returns an invalid policy is a host error and answers 500.
 
-Since 0.35.0 the native password login can name a device key and the login can
+The native password login can name a device key and the login can
 require one. Only after the password verified, and only with
 `DeviceKeyOptions.AllowLoginSecondFactor`, Tasselli looks the `deviceKey` id up among the
 subject's keys of the login's client: found, the answer is `SecondFactorRequired` with
@@ -680,7 +677,7 @@ for TOTP.
 
 ## Sign in by email link
 
-Available since **0.26.0**. Register an `IEmailLinkLoginMailer`, add
+Register an `IEmailLinkLoginMailer`, add
 `LoginMethods.EmailLink`, and Tasselli maps the request and completion routes
 with `MapTasselliLogin`. It needs the account resolver,
 `AddTasselliOneTimeIntents` with a store and an `ISessionPrincipalSource`.
@@ -706,7 +703,7 @@ services.AddScoped<IEmailLinkLoginMailer, LinkMailer>();
 | `SameClient` | true | Only the client context that requested a link can redeem it |
 | `PairLimit` | 5 per hour | Login plus network, key `email-link.pair`; a full key ends silently |
 | `LoginLimits` | 10 per hour and 30 per day | Login from any network, key `email-link.login`; ends silently |
-| `AccountLimits` | 10 per hour and 30 per day (since 0.29.0) | The account the login resolves to, key `email-link.account`, so every login of one account shares it; ends silently. `[]` disables it; a small hourly budget lets one network keep the key full and suppress the account's links (see [passwords](doc:passwords#reset-a-password)) |
+| `AccountLimits` | 10 per hour and 30 per day | The account the login resolves to, key `email-link.account`, so every login of one account shares it; ends silently. `[]` disables it; a small hourly budget lets one network keep the key full and suppress the account's links (see [passwords](doc:passwords#reset-a-password)) |
 | `NetworkLimit` | 20 per hour | Network, key `email-link.network`; the only one reported |
 | `MinimumDuration` | 400 ms | 0 to 2 seconds |
 
@@ -738,7 +735,7 @@ mailed to, so the product can mark it.
 
 ## Confirm an email address
 
-Available since **0.30.0**. `MapTasselliEmailConfirmation()` maps the
+`MapTasselliEmailConfirmation()` maps the
 [email confirmation](doc:one-time-intents#confirm-an-email-address) routes
 under `/auth/identity/email-confirmation` for the session subject. It needs
 `AddTasselliIdentity`, `AddTasselliEmailConfirmation` and an
@@ -805,7 +802,7 @@ confirmation is spent; an exception from it reaches the host exception handler.
 
 ## Sign in through an external provider
 
-Available since **0.26.0**. `AddTasselliIdentityOidcLogin()` registers the
+`AddTasselliIdentityOidcLogin()` registers the
 Tasselli completion for the OIDC login bridge, and `MapTasselliLogin` then
 maps `POST /login/browser/oidc/complete`. The begin call must be an XHR, the
 callback sets a continuation cookie and the SPA finishes with that route. The
@@ -814,7 +811,7 @@ whole flow, `ILoginProviderLinks` and Apple's cross-site form POST are in
 
 ## Reauthenticate through an external provider
 
-Available since **0.33.0**. A user who signs in only through an OIDC provider
+A user who signs in only through an OIDC provider
 has no password, so `POST /reauthentication/password` cannot give them the
 Primary proof that raises a session after a factor enrollment, and the
 enrollment answers `signInAgainForMfa`. `AddTasselliIdentityOidcReauthentication`
@@ -871,7 +868,7 @@ The flow has three steps:
    (with the `RecentSession` freshness, only the signed `auth_time`; see
    [choose the freshness](doc:identity-http#choose-the-freshness)).
    The 302 challenge becomes a 200 `{authorizationUrl}` that keeps the
-   Set-Cookie headers; the SPA sets `window.location` to it. From 0.33.1
+   Set-Cookie headers; the SPA sets `window.location` to it.
    `returnPath` may carry a query (`/orders/42?tab=billing`); the path is kept
    in the server-side context and is never read from the callback. Anything
    else answers 400 `Authentication.InvalidInput`: more than 512 characters,
@@ -880,7 +877,7 @@ The flow has three steps:
    set (ASCII letters and digits, `-._~!$&'()*+,;=:@/?`) or a percent-encoding
    other than `%` and two hex digits, and the encodings of `/`, `\`, `%` and
    control characters (`%2F`, `%5C`, `%25`, `%00` to `%1F`, `%7F`, either
-   case). Before 0.33.1 a query was refused too.
+   case).
 2. **Callback.** The bridge validates the code flow, the expected issuer and
    subject, and an `auth_time` no earlier than the begin minus 30 seconds and
    within `StepUpMaximumAge` (with `RecentSession`, within the provider's
@@ -893,10 +890,10 @@ The flow has three steps:
    redirects to `returnPath`; a refused callback answers 403
    `Authentication.ReauthenticationRejected` and leaves the session as it was.
    An ID token without `auth_time` is refused the same way and logs a warning
-   that names the provider and the missing claim (from 0.33.1). For the
+   that names the provider and the missing claim. For the
    Google profile, the bare issuer `accounts.google.com` that Google also signs
    with counts as `https://accounts.google.com`, in the token and in the stored
-   link (from 0.33.1); no other spelling of any issuer is folded.
+   link; no other spelling of any issuer is folded.
 3. **Complete.** The SPA posts `{}` to `/reauthentication/external/complete`.
    Tasselli reads and deletes the cookie, checks that it was made for this
    session, client and account versions, consumes the intent once, and mints a
@@ -904,8 +901,8 @@ The flow has three steps:
    the versions captured at begin and the provider's `auth_time` as its
    authentication time, not the time of the original sign-in, so it is fresh
    only within `StepUpMaximumAge` of the provider authentication. Send it in
-   the step-up header with the enrollment, as the password proof. From 0.33.2
-   a proof from a `RecentSession` provider is marked: its completion and the
+   the step-up header with the enrollment, as the password proof.
+   A proof from a `RecentSession` provider is marked: its completion and the
    redeemed `VerifiedAuthentication` have `RecentProviderSession` true, and its
    audit row is `Authentication.VerifiedRecentSession` instead of
    `Authentication.Verified`.
@@ -994,7 +991,7 @@ certify any provider.
 
 ### Choose the freshness
 
-Available since **0.33.2**. `OidcProvider.ReauthenticationFreshness` says what
+`OidcProvider.ReauthenticationFreshness` says what
 the provider's `auth_time` must prove:
 
 | Freshness | Asks the provider for | Accepts an `auth_time` | Guarantee |
@@ -1002,7 +999,7 @@ the provider's `auth_time` must prove:
 | `FreshLogin` (default) | `prompt=login`, `max_age=0`, essential `auth_time` | no earlier than the begin minus 30 seconds, within `StepUpMaximumAge` | The user signed in at the provider during this reauthentication |
 | `RecentSession` | essential `auth_time` only | within `ReauthenticationMaximumSessionAge`, possibly before the begin | The user's provider session signed in at most that long ago |
 
-`FreshLogin` is the 0.33.1 behaviour and needs no change. `RecentSession` is
+`FreshLogin` is the default and needs no change. `RecentSession` is
 for a provider that does not support forced reauthentication, such as Google:
 
 ```csharp
@@ -1089,12 +1086,12 @@ before you turn `SupportsReauthentication` on.
 
 ## Map the password routes
 
-Available since **0.26.0**. `MapTasselliPasswordRoutes()` needs
+`MapTasselliPasswordRoutes()` needs
 `AddTasselliIdentity` with passwords:
 
 | Method and path | Who | Value |
 | --- | --- | --- |
-| GET `/password-policy` | anonymous | `{minimumLength, maximumLength, minimumCharacterClasses, minimumLengthWithSecondFactor}` (the last since 0.27.0) |
+| GET `/password-policy` | anonymous | `{minimumLength, maximumLength, minimumCharacterClasses, minimumLengthWithSecondFactor}` |
 | POST `/password` | session; admits `RepairKinds` | `{restrictionLifted, otherSessionsRevoked}` |
 | POST `/password-reset/{profile}/request` | anonymous, with `ResetEnabled` | 202 `{}` |
 | POST `/password-reset/{profile}/complete` | anonymous, with `ResetEnabled` | 200 `{}` |
@@ -1110,7 +1107,7 @@ The completion body is `{token, newPassword}`:
 | --- | --- | --- |
 | `Completed` | 200 | |
 | `PolicyRejected` | 422 | `Authentication.PasswordPolicy` (`FieldValidationError`, `newPassword`); the link stays usable |
-| `Invalid`, `Expired`, `AlreadyUsed`, `CredentialChanged`, `Blocked` (0.27.0) | 400 | `Authentication.InvalidProof` |
+| `Invalid`, `Expired`, `AlreadyUsed`, `CredentialChanged`, `Blocked` | 400 | `Authentication.InvalidProof` |
 | Verification gate full | 429 with `Retry-After: 1` | `Authentication.AttemptsExceeded` |
 
 The completion does not sign in and does not touch the caller's cookies; the
@@ -1120,7 +1117,7 @@ client clears it. With `ResetEnabled` false the reset routes do not exist (404).
 
 ## Unlink a login provider
 
-Available since **0.26.0**. `MapTasselliLoginProviders()` maps `DELETE
+`MapTasselliLoginProviders()` maps `DELETE
 /login-providers/{providerId}`: a session route with `AcceptTasselliStepUp()`
 that needs a current step-up (browsers send `X-Session-CSRF`) and answers 204. It
 needs a host-registered `ILoginProviderLinks` that implements `UnlinkAsync`.
@@ -1141,13 +1138,12 @@ Two more calls map routes. `MapTasselliSessionContext()` maps `POST
 [session assertions](doc:bff-authentication#verify-the-session-assertion-in-the-bff).
 `MapTasselliImpersonation()` maps `POST /impersonation/{profile}` for
 [staff impersonation](doc:strong-authentication#impersonate-a-user-as-staff).
-Since 0.34.0, `MapTasselliAccess()` maps the
+`MapTasselliAccess()` maps the
 [access administration routes](doc:conditional-access#administer-the-policy-over-http).
 
 ## Read the authentication state
 
-`GET /state` returns version 2 of the authentication state (0.29.0; version 1
-carried `userId` as free text):
+`GET /state` returns version 2 of the authentication state:
 
 ```json
 {
@@ -1183,27 +1179,25 @@ enabled, the subject has a password, step-up needs only Primary and the session
 is not a recovery session. `providers` lists the configured reauthentication
 providers the subject has linked, from `IReauthenticationProviderCatalog`
 (registered by `AddTasselliOidc`) and the product's `IExternalAccountLinks`;
-it is empty without both; since 0.26.0 the linked providers come from
+it is empty without both; the linked providers come from
 `ILoginProviderLinks` when it is registered and from the obsolete
 `IExternalAccountLinks` otherwise. With `?tenantId=`, `tenants` holds that tenant only,
 read through `GetTenantAsync`. `userId` and `actor.userId` are the lowercase
 `"D"` text of the [user id](doc:strong-authentication#user-ids). New members may
 be added to version 2; a breaking change becomes version 3.
 
-Since 0.35.0, `factors.deviceKeys` is the subject's count of device keys on every client,
+`factors.deviceKeys` is the subject's count of device keys on every client,
 `stepUp.methods` lists `deviceKey` after `passkey` for a session of a client that owns a key
 when the method is allowed, and `mfa.allowedFactors` may list `deviceKey`. `mfa.factorElsewhere`
 is written only when true, for a SetupRequired session whose factor is a device key of another
 native client, so enrolling one here cannot succeed; it names no client, device or key.
-Adding `deviceKeys` to the positional record `AuthenticationFactorsStateV2` changes its
-constructor.
 
-Since 0.34.0, `features`, `{ "actionConfirmation": true }`, appears when
+`features`, `{ "actionConfirmation": true }`, appears when
 `AddTasselliActionConfirmation` is registered and `UseTasselliActionConfirmation` is in the
 pipeline, and is omitted otherwise: a client that sends a write before the person confirms
 checks it first (see [guard confirmable clients](doc:action-confirmation#guard-confirmable-clients)).
 
-Since 0.34.0, `access`, `{ "zone": { "id", "displayName" } or null, "reason": null }`,
+`access`, `{ "zone": { "id", "displayName" } or null, "reason": null }`,
 appears when `AddTasselliAccess` is registered: the host zone the request address is inside, and
 with `?tenantId=` the reason a tenant refuses this session (`outsideZone`, `unknownAddress`,
 `rule` or `country`). No network is ever sent (see
@@ -1212,7 +1206,7 @@ With `RememberedFactor` or `ZoneStepUp`, `access` also carries
 `rememberedFactor: { active, expiresAt, scope }` and `relaxations`, a list of
 `rememberedFactor` and `zoneStepUp`; the guide describes when each shows.
 
-Version 0.26.0 adds three members. `password` appears only when the password
+The state carries three more members. `password` appears only when the password
 services are registered: `changeRequired` is true while the
 `RequireChangeAtLogin` marker is set, and `policy` is the policy of this subject.
 `mfa.allowedFactors` lists the factor kinds that count. `actor`, `{ "userId":
@@ -1228,8 +1222,7 @@ header on an endpoint that declares `RequireTasselliAssurance` or
 [endpoint requirements](doc:authorization#combine-permission-and-assurance)).
 Tasselli redeems the proof only after authorization admitted the request,
 only on those endpoints and once per request; other endpoints never read or
-consume the header. The one exception is `RequireTasselliTenantMfaAsync`: since
-0.34.0, on an endpoint without those conventions it redeems the header itself when a
+consume the header. The one exception is `RequireTasselliTenantMfaAsync`: on an endpoint without those conventions it redeems the header itself when a
 `StepUp` rule of the host or the tenant matched (see
 [conditional access](doc:conditional-access#step-up-and-tenant-entry)). One proof is good for one request; the completion of an
 enrollment begun with a proof needs none (see
@@ -1248,7 +1241,7 @@ An endpoint with `RequireTasselliActionConfirmation` never redeems the header: o
 `POST /action-confirmations/verify` does, for one challenge (see
 [confirm a sensitive action](doc:action-confirmation)).
 
-Since 0.34.0 an authentication too old for the endpoint answers 401
+An authentication too old for the endpoint answers 401
 `Authentication.StepUpRequired` when a step-up can resolve it: the account holds
 a TOTP or a passkey that the step-up accepts (`stepUp.methods` of `GET /state`),
 and a proof from `/step-up/totp` or `/step-up/passkey` then meets the endpoint.
@@ -1260,17 +1253,15 @@ login, then resolves it; a primary proof meets a Primary requirement only, so an
 endpoint that asks for MultiFactor needs a factor enrolled first. A level the
 session does not meet answers `StepUpRequired`. Factor enrollment, removal and
 recovery code regeneration follow the same rule, and a first enrollment, with no
-factor yet, takes a primary proof. Before 0.34.0 every authentication that was
-too old answered `ReauthenticationRequired`.
+factor yet, takes a primary proof.
 
-Since 0.34.0 a proof that passes every check (made for this session, unexpired,
+A proof that passes every check (made for this session, unexpired,
 unspent, minted for step-up) but is below the level the endpoint asks for, or
 below the session's own assurance (a TOTP proof on a passkey session), is spent,
 and the request gets the answer it would get without a proof: 401
 `Authentication.StepUpRequired` where a step-up serves the account, or the
 endpoint's own answer where the session alone meets it. Such a proof never
-raises or lowers the session. It answered 400 `Authentication.InvalidProof` and
-stayed unspent. The header is redeemed once per request, so a later check of
+raises or lowers the session. The header is redeemed once per request, so a later check of
 the same request, such as `RequireTasselliTenantMfaAsync` behind the wrapper,
 never reads it again. Every other refused proof,
 unknown, forged, spent, expired, made for another session or too old, answers
@@ -1292,72 +1283,6 @@ same holds wherever Tasselli reads the step-up header: `AcceptTasselliStepUp`,
 | 409 `Authentication.Conflict` | No | The account changed during the request; retry |
 | 409 `Impersonation.ActorRefused` | No | Show "not available while impersonating"; the staff member ends the impersonation |
 | Any 4xx from the endpoint after admission | Yes | Fix the request, then step up again |
-
-## Upgrade from 0.25.0
-
-A host that upgrades the packages and registers or maps nothing new keeps its
-wire output, its configuration and its binaries, except for the changes listed
-below. Do these in order.
-
-1. **Apply the migration first.** Generate and apply the 0.26.0 migration before
-   the first 0.26.0 node starts. The changes are additive and nullable, and 0.25
-   nodes ignore them, so the migration runs while 0.25 nodes still serve.
-   Without it 0.26.0 fails at the first query that materializes an account or a
-   session; 0.22.0 had the same rule. The model gains:
-   `authentication_accounts.PasswordChangeRequiredUtcTicks`;
-   `one_time_intents.Login`, used only by email login links;
-   `interactive_sessions.ContextKey`, `Persistent`, `ActorAccountKey`,
-   `ActorSessionId`, `ActorSecurityVersion` and `ActorSessionVersion` with the
-   index `(ActorAccountKey, RevokedUtcTicks)`; and the table
-   `authentication_login_continuations`, mapped by `LoginContinuationConfiguration`
-   (apply it to your context beside the other authentication configurations).
-2. **Read the behavior changes.** These apply without opting in:
-   - `TasselliAssuranceOptions.LegacyStepUpHeader` is removed. A request that
-     carries only `X-Identity-Step-Up` counts as carrying no proof, hosts that
-     set the property stop compiling, and an assembly compiled against 0.25 that
-     sets it throws `MissingMethodException`. Move clients to `X-Tasselli-Step-Up`
-     before you take 0.26.0.
-   - `StrongAuthenticationException.ClientError` maps
-     `Authentication.ReauthenticationRequired` (401), `Authentication.InvalidProof`
-     (400) and `Authentication.Conflict` (409), and the new
-     `Authentication.AccountBlocked` (403), `Authentication.AccountNotLinked` (403)
-     and `Authentication.LastLoginMethod` (409). Where one of the first three
-     escaped to `UseTasselliExceptionHandler`, a 500 becomes a 4xx
-     `ResultEnvelope`. The `/auth/session/*` and `/auth/identity/*` routes keep
-     their own mapping.
-   - A subject with an allowed second factor may set or reset a password from 8
-     characters (`MinimumLengthWithSecondFactor`); password-only subjects keep 12.
-     Set `MinimumLengthWithSecondFactor = MinimumLength` to keep the 0.25 rule. A
-     subject who sets 8 characters and later removes their last factor keeps a
-     password below the minimum; only `RequireChangeAtLogin` notices it, at the
-     next login.
-   - Password length counts Unicode scalar values. A password that reaches the
-     minimum only through astral-plane characters, such as emoji, can be rejected
-     at set or reset. Login is unaffected.
-   - A proof or factor enrollment commit that loses the account version race only
-     to another completion, session start or factor-usage write is retried (each
-     retry follows another committed write, at most 32 attempts within 5
-     seconds, then 409 `Authentication.Conflict`), so two simultaneous correct
-     logins of one subject both succeed. A race with a security write is never
-     retried and mints no proof; a challenge spent concurrently answers
-     `Authentication.InvalidProof`.
-   - `GET /auth/identity/state` gains `password` and `mfa.allowedFactors`.
-   - `PasswordResetService.CompleteAsync` resolves the policy only after the
-     token matched, so a link that does not match answers `Invalid`.
-3. **Roll out opt-ins in order.** Enable the following only once every node runs
-   0.26.0:
-
-   | Opt-in | Why it waits |
-   | --- | --- |
-   | `RequireChangeAtLogin` | A 0.25 node rejects the new restriction kind as an invalid session, and a password write on a 0.25 node does not clear the marker |
-   | `Impersonation.Enabled` | A 0.25 node ignores the actor columns and would treat an impersonation session as the target's own |
-   | Transient logins (`persistent: false`) | A 0.25 node refreshes a transient session with persistent cookies, which defeats "do not remember me" on a shared computer |
-   | Post-login hook at most once | Relies on the session store setting `SessionGrant.Replayed`; the EF store does, a third-party store written for 0.25 does not, and hooks then rerun on a replayed login, so make them idempotent by `Session.Id` |
-
-   Session assertions and context selection are safe in a mixed fleet.
-4. **Map routes group by group.** `MapTasselliLogin`, `MapTasselliPasswordRoutes`,
-   `MapTasselliLoginProviders`, `MapTasselliSessionContext` and
-   `MapTasselliImpersonation` are separate opt-ins.
 
 Next: [authorize endpoints](doc:authorization) and
 [verify and store passwords](doc:passwords).

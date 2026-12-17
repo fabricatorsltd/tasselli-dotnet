@@ -37,7 +37,7 @@ Run locked restore, formatting/analyzers, member-layout checks, Release build an
 tests. Pack the artifact and consume it from outside the checkout to expose missing
 files or dependency leaks that project-reference tests can hide.
 
-Version 0.7.0 also checks unused imports across the whole solution and build
+Verification also checks unused imports across the whole solution and build
 runner with IDE0005 at info severity. Run the format mode to remove them and the
 normal verification mode to reject regressions. The runner enables documentation
 parsing only for this Roslyn check, because IDE0005 requires it; it does not force

@@ -1,6 +1,6 @@
 # Control access by network zone, source block and country
 
-Available since **0.34.0**. You name the networks you trust, such as an office
+You name the networks you trust, such as an office
 or a VPN egress, and write rules that add friction depending on where the
 request comes from: a second factor, a fresh step-up, or a refusal. You can
 also block a source that is guessing passwords and deny whole countries. The
@@ -550,9 +550,6 @@ relaxations:
 - **Audited and counted.** Each use writes an audit row and moves
   `tasselli.access.relaxations`, and `GET /state` shows what would apply.
 
-Turn a relaxation on only once every node runs 0.34.0. An older node ignores the
-marker of a remembered session and treats it as a full MultiFactor session.
-
 Switching `RememberedFactor` off ends every remembered session at its next refresh.
 Removing `AddTasselliAccess` does not: without it nothing checks a remembered
 session, which keeps working as a full MultiFactor session until its absolute
@@ -599,7 +596,7 @@ access.RememberedFactor = new RememberedFactorOptions
 - the client asked, with `rememberFactor: true` on the TOTP or passkey
   second-factor request.
 
-A [device key](doc:native-app#use-a-device-key-as-a-factor) (0.35.0) never issues a grant
+A [device key](doc:native-app#use-a-device-key-as-a-factor) never issues a grant
 and never offers one: `rememberFactor` on its completion answers 400
 `Authentication.InvalidInput`. A grant never replaces a required key either. When the key is
 the only factor in the subject's `AllowedFactors` for the login, a grant of another kind is
@@ -923,7 +920,7 @@ step, with the subject known. Three ideas hold everywhere:
   `RestrictSetupRequiredSessions`, otherwise `Authentication.MfaSetupRequired`.
   `AllowedFactors` still applies. For a subject with a factor nothing changes: the
   second factor is already required. `RequireFreshStepUp` at login folds to
-  `RequireMultiFactor`. A device key (0.35.0) is a factor the rule can ask for on the
+  `RequireMultiFactor`. A device key is a factor the rule can ask for on the
   native client that owns it, so the login asks for it there; on another client or the
   browser the subject has no factor to give and gets the SetupRequired path. The deferred
   OIDC callback has no native client, so for a subject whose only factor is a device key
@@ -1311,7 +1308,7 @@ Access events are `authentication_audit` rows with a detail row in
 `authentication_audit_access`: the event kind, access point, outcome, reason, rule,
 zone, tenant and block ids, a country, the hour bounds and counts of an hourly
 refusal row, and the canonical JSON of a change. It enters the event's chain hash
-under its own tag, only when it exists, so hashes and exports sealed before 0.34.0
+under its own tag, only when it exists, so hashes and exports sealed without it
 do not change (see [the audit trail](doc:audit-trail)).
 
 | Code | Written when |

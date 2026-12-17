@@ -1,7 +1,6 @@
 # Autorizza le funzionalità senza imporre un modello di identità al prodotto
 
-Disponibile da Tasselli **0.14.0**. La 0.13.0 è priva di queste API. Ogni
-applicazione aggiorna la dipendenza e collega esplicitamente l'autorizzazione
+Stato: disponibile. Ogni applicazione collega esplicitamente l'autorizzazione
 del prodotto allo stato corrente. La pubblicazione lascia invariati i permessi
 e i prodotti già in esercizio.
 
@@ -88,7 +87,7 @@ Il permesso è distinto dal livello di garanzia MFA, dalla recenza
 dell'autenticazione e dalla titolarità della risorsa. La policy aggiuntiva e
 i controlli di prodotto devono comunque riuscire. L'applicazione può imporre
 il livello di garanzia nei suoi adattatori, tramite requisiti ASP.NET
-indipendenti o, dalla 0.25.0, con
+indipendenti o con
 [`RequireTasselliAssurance`](doc:authorization#combine-permission-and-assurance). I limiti di ambito dei client macchina si aggiungono ai vincoli.
 Le assegnazioni agli utenti si verificano separatamente. L'host seleziona
 esplicitamente lo schema.
@@ -103,7 +102,7 @@ risorsa e del tipo di attore.
 
 ## Più moduli, un solo host
 
-Disponibile dalla **0.22.0**. Un host registra esattamente un IPermissionAuthorizer. Scegli una
+Un host registra esattamente un IPermissionAuthorizer. Scegli una
 delle due forme.
 
 **Un solo authorizer con permessi come dati (consigliato).** Ogni modulo
@@ -147,7 +146,7 @@ l'assenza di qualsiasi permesso.
 
 ## Combina permesso e livello di garanzia
 
-Disponibile dalla **0.25.0**. Un permesso non stabilisce l'MFA né
+Un permesso non stabilisce l'MFA né
 un'autenticazione recente. Dichiara entrambi sull'endpoint, in una sola catena:
 
 ```csharp
@@ -174,7 +173,7 @@ app.MapPost("/account/factors/setup", BeginSetup)
   sessione. Il livello è Primary, MultiFactor o PhishingResistant e l'età va da
   10 secondi a 1 giorno; un altro valore genera `ArgumentOutOfRangeException`
   quando la route viene mappata.
-- `RequireTasselliAssurance(level, maximumAge, allowElevation, tenant)` (0.34.0)
+- `RequireTasselliAssurance(level, maximumAge, allowElevation, tenant)`
   accetta anche una `Func<HttpContext, string?>` che legge l'id del tenant esattamente
   come fa l'handler, così il wrapper valuta le regole di accesso di quel tenant prima
   di riscattare una prova. Con `AddTasselliAccess`, la decisione di accesso entra nella
@@ -184,7 +183,7 @@ app.MapPost("/account/factors/setup", BeginSetup)
   richiederla, così le chiamate successive a `StrongAuthenticationService`, come
   la registrazione di un fattore, vedono il suo livello di garanzia.
 - `AllowRestrictedSession(kinds)` ammette le sessioni con restrizioni come prima.
-  Dalla 0.26.0 un tipo può essere `PasswordChangeRequired`, prodotto da
+  Un tipo può essere `PasswordChangeRequired`, prodotto da
   `RequireChangeAtLogin`; un endpoint che non elenca alcun tipo la ammette
   comunque, e un endpoint del prodotto che non aderisce risponde 403
   `Authentication.SessionRestricted`.
@@ -207,29 +206,27 @@ app.MapPost("/account/factors/setup", BeginSetup)
   comunque riscattata una sola volta.
 
 L'header di verifica rafforzata è `TasselliAssuranceOptions.StepUpHeader`.
-Dalla 0.26.0 è l'unico nome: l'opzione `LegacyStepUpHeader` della 0.25.0 è
-rimossa, e una richiesta che porta solo `X-Identity-Step-Up` conta come priva di
+È l'unico nome: una richiesta che porta solo `X-Identity-Step-Up` conta come priva di
 prova, quindi un endpoint con un requisito risponde 401
 `Authentication.StepUpRequired` e un endpoint che solo accetta la prova viene
-eseguito senza la sovrapposizione. Un host che impostava la vecchia opzione non
-compila più; passa prima i suoi client a `X-Tasselli-Step-Up`.
+eseguito senza la sovrapposizione.
 
 Un'autenticazione troppo vecchia per il requisito risponde 401
 `Authentication.StepUpRequired` quando l'account ha un TOTP o una passkey che una
 verifica rafforzata può usare, e `Authentication.ReauthenticationRequired` quando
 possono risolverla solo una riautenticazione con password o provider, oppure un
-nuovo login (dalla 0.34.0; vedi
+nuovo login (vedi
 [quale prova risolve quale codice](doc:identity-http#send-a-step-up-proof-with-a-request)).
 
 La prova viene riscattata dopo che il middleware di autorizzazione ha ammesso
 la richiesta, quindi un permesso negato o una sessione con restrizioni non la
-consumano mai. Dalla 0.34.0 una prova autentica sotto il requisito viene
+consumano mai. Una prova autentica sotto il requisito viene
 consumata e la richiesta riceve la risposta di una richiesta senza prova. Entrambe le convenzioni richiedono `AddTasselliAssurance`, che
 `AddTasselliIdentity` chiama; senza di essa la richiesta genera
 `InvalidOperationException`. Il lato client, l'header e i codici di risposta
 sono nella [guida alle route di identità](doc:identity-http#send-a-step-up-proof-with-a-request).
 
-Un endpoint che dichiara `RequireTasselliActionConfirmation` (0.34.0) fa eccezione:
+Un endpoint che dichiara `RequireTasselliActionConfirmation` fa eccezione:
 il wrapper di assurance si fa da parte e il filtro dell'azione applica il requisito
 combinato della policy, di queste voci e della policy di verifica rafforzata dell'host, quindi la prova
 viene riscattata nella route di verifica e mai da `X-Tasselli-Step-Up`. `AcceptTasselliStepUp`
@@ -290,7 +287,7 @@ La configurazione viene acquisita nella composizione dell'host. Il prodotto
 gestisce le assegnazioni correnti degli utenti. La route misurata deve
 eseguire l'autenticazione.
 
-Nelle versioni pubblicate 0.14.0 e 0.15.0, il middleware pubblico seleziona
+Il middleware pubblico seleziona
 questa policy e disabilita la deroga Development di basso livello, anche se la
 callback di personalizzazione cerca di sostituirle. Resta possibile
 personalizzare JSON e intestazioni. In caso di rifiuto, il middleware omette
@@ -302,7 +299,7 @@ autorizzate delle misurazioni. Le metriche interne proseguono a prescindere
 dall'esposizione nella risposta. Totali e fasi usano lo stesso snapshot
 monotono, acquisito prima dei controlli asincroni di autorizzazione.
 
-Dalla **0.16.0**, un predicato di policy senza log di rifiuto controlla
+Un predicato di policy senza log di rifiuto controlla
 l'arricchimento facoltativo delle risposte. Mantiene il vincolo di ambiente
 acquisito all'avvio, i requisiti della policy denominata, gli handler e il
 valutatore registrati e gli adattatori di prodotto che leggono lo stato corrente,
@@ -321,12 +318,12 @@ l'esposizione della diagnostica mantenendo la policy di cache. Consulta
 
 Il precedente `UseTasselliRequestDiagnosticsWithPolicy` resta un'API di compatibilità
 di basso livello per le policy esistenti gestite dal prodotto. L'esposizione
-predefinita in Development è **disattivata dalla 0.14.0**. Impostare
+predefinita in Development è **disattivata**. Impostare
 `ExposeInDevelopment = true` mantiene la vecchia deroga locale. Il controllo
 pubblico dei permessi deve usare la policy dedicata. Una `DisclosurePolicy`
 personalizzata deve imporre direttamente i vincoli di ambiente e autorizzazione
-del prodotto. Questo cambiamento nasconde le misurazioni predefinite in
-Development finché l'host non le abilita.
+del prodotto. Le misurazioni predefinite in
+Development restano nascoste finché l'host non le abilita.
 
 I tempi di risposta della rete rimangono osservabili anche senza le intestazioni
 diagnostiche. La verifica delle password va valutata separatamente per il

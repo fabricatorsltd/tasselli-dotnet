@@ -4,7 +4,7 @@ Connect a browser or Capacitor client through a BFF while keeping the provider
 validation, account resolution and local session boundaries explicit. This guide
 uses Tasselli 0.35.0; the exact API contract is in [external login](doc:oidc-login).
 
-A signed session assertion never authorizes an API call. Since 0.26.0 Tasselli
+A signed session assertion never authorizes an API call. Tasselli
 can give a stateless BFF a signed statement of who the session belongs to, but
 every API request is still authenticated by the opaque access token and the
 session row and authorized by the product inside the API; see
@@ -21,7 +21,7 @@ Register the exact public URL with the provider:
 `https://app.example.test/api/auth/oidc/callback/google`. The Microsoft and Apple
 profiles use their own final provider ID. Register Google's/Apple's client IDs and
 Microsoft's tenant mode deliberately; Tasselli does not configure consoles.
-Version 0.21.1 supports the explicit `common`, `organizations` and `consumers`
+Tasselli supports the explicit `common`, `organizations` and `consumers`
 Microsoft profiles with maintained multi-tenant issuer/key validation.
 
 ## Authenticate the BFF-to-API transport
@@ -38,7 +38,7 @@ See [request security](doc:request-security) for the rest of the private transpo
 
 ## Serve several public frontends
 
-From **0.21.1**, add the explicitly admitted HTTPS origins to
+Add the explicitly admitted HTTPS origins to
 `AdditionalPublicOrigins` on both `OidcProvider` and `OidcBffOptions` (or the
 options passed to `AddTasselliExternalProviders`). They share `PublicPathBase`;
 register the exact derived callback for each origin in the provider console.
@@ -68,9 +68,9 @@ switching traffic; Tasselli cannot configure the product's BFF routes.
 
 | Port/state | Responsibility |
 | --- | --- |
-| `IOidcLoginIntentStore` | Durable, expiring, provider/client-bound intent and atomic one-use consumption across replicas; `AddTasselliOidcLoginIntentStore<TContext>()` provides an EF store (since 0.30.0) |
+| `IOidcLoginIntentStore` | Durable, expiring, provider/client-bound intent and atomic one-use consumption across replicas; `AddTasselliOidcLoginIntentStore<TContext>()` provides an EF store |
 | `IOidcLoginCompletion` | Current user/linking admission, stable external key, audit and local MFA/session handoff |
-| `IOidcClientSecretSource` | Runtime confidential-client secret; Apple uses its signed client-secret JWT; `AddTasselliOidcClientSecrets(section)` reads the others from configuration (since 0.30.0) |
+| `IOidcClientSecretSource` | Runtime confidential-client secret; Apple uses its signed client-secret JWT; `AddTasselliOidcClientSecrets(section)` reads the others from configuration |
 | BFF pending state | Original client/session binding and safe return context, not an anonymous UserId from JSON |
 | Shared Data Protection | Correlation/state readability across API instances |
 
@@ -81,7 +81,7 @@ stores. A valid provider identity is not an application session or tenant grant.
 ## Complete browser login
 
 From a CSRF-protected product POST, create the trusted `OidcLoginContext` and call
-`BeginAsync`. Since 0.26.0, when Tasselli completes the login, the context comes
+`BeginAsync`. When Tasselli completes the login, the context comes
 from `TasselliOidcLogin.CreateContext`, which needs `X-Session-CSRF`: the begin
 call is a JSON POST from script, not a top-level form POST, which cannot send
 that header. `BeginAsync` answers a 302 challenge, which a cross-origin XHR or
@@ -100,7 +100,7 @@ provider principal directly into the application's session.
 
 ## Forward the runtime provider callback
 
-Available since **0.30.0**. A runtime provider (see
+A runtime provider (see
 [sign in through Tasselli](doc:runtime-external-login#sign-in-through-tasselli))
 redirects the browser to one fixed callback for every tenant, driver and
 provider. Register `https://<public origin><PublicPathBase>/auth/external/callback`
@@ -140,10 +140,10 @@ preserve each `Set-Cookie` header individually. With the default
 | `__Host-tasselli-access` | session login, refresh | Opaque access token |
 | `__Host-tasselli-refresh` | session login, refresh | Opaque refresh token |
 | `__Host-tasselli-client` | session context, login | Session client binding |
-| `__Host-tasselli-context` | session grants, since 0.26.0 | Signed session assertion; only with `AddTasselliSessionAssertions` |
-| `__Host-tasselli-continuation` | OIDC callback, since 0.26.0 | Sealed outcome of an OIDC login for 5 minutes; only with `AddTasselliIdentityOidcLogin` |
+| `__Host-tasselli-context` | session grants | Signed session assertion; only with `AddTasselliSessionAssertions` |
+| `__Host-tasselli-continuation` | OIDC callback | Sealed outcome of an OIDC login for 5 minutes; only with `AddTasselliIdentityOidcLogin` |
 | `__Host-tasselli.oidc.*`, `__Host-tasselli.external.*` | OIDC begin and callback | Intent, correlation and nonce state, including their deletions |
-| `__Host-tasselli-rf` | A second-factor login that asked to remember the device, since 0.34.0 | The remembered factor secret; only with `RememberedFactor` in [conditional access](doc:conditional-access#weaker-skip-the-second-factor-on-a-remembered-device-inside-a-zone) |
+| `__Host-tasselli-rf` | A second-factor login that asked to remember the device | The remembered factor secret; only with `RememberedFactor` in [conditional access](doc:conditional-access#weaker-skip-the-second-factor-on-a-remembered-device-inside-a-zone) |
 
 Browser writes also need the `X-Session-CSRF` header, and native clients the
 `X-Session-Binding` header. The CSRF token expires after
@@ -178,7 +178,7 @@ The assertion never authorizes an API call. Every API request is authenticated
 by the opaque access token and the session row, and authorized by the product
 inside the API. The BFF may use the assertion for routing, rendering and early
 rejection only, and the API must authorize the team, tenant and permission
-itself. Available since **0.26.0**, and only when the host opts in:
+itself. This works only when the host opts in:
 
 ```csharp
 services.AddTasselliSessionHttp(...);
@@ -228,7 +228,7 @@ Limits and freshness:
   The API path is unaffected.
 - `prd` is readable by anyone who holds the cookie. Never put a secret there.
 - A claims source that returns null omits `prd`; the assertion is still issued.
-- Without the registration every session response keeps its 0.25 body and
+- Without the registration every session response keeps its usual body and
   `Set-Cookie` headers.
 
 `POST /auth/identity/session-context` takes `{ "contextId": "team-7" }` (1 to 128
@@ -264,7 +264,7 @@ time.
 
 ## Elevate the session through the proxy
 
-From **0.24.0**, `POST /auth/session/browser/elevate` sits under the same
+`POST /auth/session/browser/elevate` sits under the same
 `/auth/session/browser/*` prefix as login, refresh and logout, so a path-prefix
 proxy that already forwards that prefix reaches it without a new route. Forward
 the session cookies and the X-Session-CSRF header as for the other writes; a
@@ -290,7 +290,7 @@ A client-supplied nonce with no server-bound intent is not the same protection.
 
 ## Serve realtime hubs through the BFF
 
-Available since Tasselli **0.32.0** and Kit 0.4.0. A product's SignalR hub,
+A product's SignalR hub,
 mapped with `MapTasselliRealtime<THub>(route, policy)`, reaches the browser
 through a same-origin path of the BFF, and the browser keeps the official
 `@microsoft/signalr` client. This section is the backend's view; the Kit guide
@@ -334,8 +334,8 @@ a child `traceparent`, the trace secret when one is set and the browser's
   every 60 seconds.
 - Keep `EnableDetailedErrors` off and keep internal detail out of `HubException`
   messages: hub frames reach the browser unchanged.
-- With [conditional access](doc:conditional-access#say-where-the-client-address-comes-from)
-  (0.34.0), declare `AddressSource = BffAuthenticated`, list the BFF's socket peers in
+- With [conditional access](doc:conditional-access#say-where-the-client-address-comes-from),
+  declare `AddressSource = BffAuthenticated`, list the BFF's socket peers in
   `BffPeers`, and make the BFF strip a client `X-Original-For`; the gate runs
   `UseBffClientIp` for you.
 - Run `UseBffClientIp` before authentication, list the public origin in

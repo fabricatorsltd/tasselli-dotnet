@@ -4,7 +4,7 @@ Usa `IActionLimiter` per limiti che devono valere tra istanze e riavvii, come 3
 mail di recupero per indirizzo all'ora o 20 reset di sicurezza per attore al
 giorno. Il rate limiter HTTP continua a proteggere gli endpoint; questo limiter
 protegge una singola azione di business e registra ogni acquisizione in una
-transazione del database. Disponibile dalla **0.22.0**.
+transazione del database.
 
 ## Registrare il limiter
 
@@ -116,7 +116,7 @@ database, quindi l'ordine conta su PostgreSQL e SQL Server.
 
 ## Limiti usati da Tasselli
 
-Dalla 0.25.0 i [servizi per le password](doc:passwords) e il login con passkey
+I [servizi per le password](doc:passwords) e il login con passkey
 delle route di identità registrano i tentativi tramite
 `IAuthenticationAttemptLimiter`. `AddTasselliPasswordStore` lo implementa con
 `EfAuthenticationAttemptLimiter`, che esegue questo limiter in un contesto e in
@@ -131,17 +131,16 @@ il login con password lo usa per restituire il tentativo di
 `password.reset.login`, `password.reset.network`, `passkey.login.network` e
 `passkey.login.global`, nella stessa tabella `action_limits` e con la stessa
 `PartitionKey` dei tuoi limiti. Non riusare questi nomi per i limiti del
-prodotto. La versione 0.26.0 aggiunge `mfa.login.pair` e `mfa.login.subject` per
+prodotto. `mfa.login.pair` e `mfa.login.subject` coprono
 il secondo fattore di un login (un fattore corretto restituisce i tentativi del
 soggetto e della coppia tramite `ReleaseAsync`) e `email-link.pair`,
-`email-link.login` e `email-link.network` per i link di login via email. La
-versione 0.29.0 aggiunge `password.reset.account` e `email-link.account`, i
-limiti delle email per account (10 all'ora e 30 al giorno per impostazione
-predefinita). La versione 0.33.0 aggiunge `external.reauth` ed
-`external.network` per l'avvio della
+`email-link.login` e `email-link.network` coprono i link di login via email.
+`password.reset.account` e `email-link.account` sono i limiti delle email per
+account (10 all'ora e 30 al giorno per impostazione predefinita).
+`external.reauth` ed `external.network` coprono l'avvio della
 [riautenticazione tramite provider](doc:identity-http#reauthenticate-through-an-external-provider),
-con i limiti della riautenticazione con password. La versione 0.34.0 aggiunge
-`factor.rename.subject`, le rinomine di fattori per soggetto via HTTP.
+con i limiti della riautenticazione con password. `factor.rename.subject` limita
+le rinomine di fattori per soggetto via HTTP.
 
 ## Provider supportati
 

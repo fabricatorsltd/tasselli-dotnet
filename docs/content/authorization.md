@@ -1,7 +1,6 @@
 # Authorize capabilities without imposing a product identity model
 
-Status: supplied in Tasselli **0.14.0**. Version 0.13.0 does not contain these
-APIs. Consumers upgrade and bind current product authorization explicitly;
+Status: supplied. Consumers bind current product authorization explicitly;
 publication does not grant permissions or change a deployed product.
 
 ## Ownership
@@ -77,7 +76,7 @@ app.MapGet("/tickets/{id}", ReadTicket)
 A permission does not establish MFA assurance, recent authentication or resource
 ownership. The additional policy and product checks still have to succeed.
 Consumers may enforce assurance in their adapters, in independent ASP.NET
-requirements or, since 0.25.0, with
+requirements or with
 [`RequireTasselliAssurance`](doc:authorization#combine-permission-and-assurance).
 Machine scope ceilings are additional restrictions, not aliases for user
 grants. Explicit scheme selection remains the host's responsibility.
@@ -90,7 +89,7 @@ tenant model. A product must not silently ignore resource scope or actor kind.
 
 ## Several modules, one host
 
-Available since **0.22.0**. A host registers
+A host registers
 exactly one IPermissionAuthorizer. Pick one of two shapes.
 
 **One grants-as-data authorizer (recommended).** Each module declares its
@@ -132,7 +131,7 @@ satisfies read. A hidden section is simply the absence of any grant.
 
 ## Combine permission and assurance
 
-Available since **0.25.0**. A permission does not establish MFA or a recent
+A permission does not establish MFA or a recent
 authentication. Declare both on the endpoint, in one chain:
 
 ```csharp
@@ -158,7 +157,7 @@ app.MapPost("/account/factors/setup", BeginSetup)
   Level is Primary, MultiFactor or PhishingResistant and the age 10 seconds to
   1 day; another value throws `ArgumentOutOfRangeException` when the route is
   mapped.
-- `RequireTasselliAssurance(level, maximumAge, allowElevation, tenant)` (0.34.0)
+- `RequireTasselliAssurance(level, maximumAge, allowElevation, tenant)`
   also takes a `Func<HttpContext, string?>` that reads the tenant id exactly as the
   handler does, so the wrapper evaluates that tenant's access rules before it
   redeems a proof. With `AddTasselliAccess`, the access decision joins the fold
@@ -167,8 +166,8 @@ app.MapPost("/account/factors/setup", BeginSetup)
 - `AcceptTasselliStepUp()` redeems a proof sent in the header without
   requiring one, so downstream `StrongAuthenticationService` calls, such as
   factor enrollment, see its assurance.
-- `AllowRestrictedSession(kinds)` admits restricted sessions as before. Since
-  0.26.0 a kind can be `PasswordChangeRequired`, produced by
+- `AllowRestrictedSession(kinds)` admits restricted sessions as before. A
+  kind can be `PasswordChangeRequired`, produced by
   `RequireChangeAtLogin`; an endpoint that lists no kinds admits it too, and a
   product endpoint that does not opt in answers 403
   `Authentication.SessionRestricted`.
@@ -188,21 +187,18 @@ app.MapPost("/account/factors/setup", BeginSetup)
   and elevation only when every entry allows it. The proof is still redeemed
   once.
 
-The step-up header is `TasselliAssuranceOptions.StepUpHeader`. Since 0.26.0
-it is the only name: the 0.25.0 `LegacyStepUpHeader` option is removed, and a
+The step-up header is `TasselliAssuranceOptions.StepUpHeader`. It is the only name: a
 request that carries only `X-Identity-Step-Up` counts as carrying no proof, so an
 endpoint with a requirement answers 401 `Authentication.StepUpRequired` and an
-accept-only endpoint runs without the overlay. A host that set the old option
-stops compiling; move its clients to `X-Tasselli-Step-Up` first.
+accept-only endpoint runs without the overlay.
 
 An authentication too old for the requirement answers 401
 `Authentication.StepUpRequired` when the account holds a TOTP or a passkey a
 step-up can use, and `Authentication.ReauthenticationRequired` when only a
-password or provider reauthentication, or a new login, can resolve it (since
-0.34.0; see [which proof resolves which code](doc:identity-http#send-a-step-up-proof-with-a-request)).
+password or provider reauthentication, or a new login, can resolve it (see [which proof resolves which code](doc:identity-http#send-a-step-up-proof-with-a-request)).
 
 The proof is redeemed after the authorization middleware admitted the request,
-so a permission denial or a restricted session never spends it. Since 0.34.0 an
+so a permission denial or a restricted session never spends it. An
 authentic proof below the requirement is spent and the request is answered as
 one without a proof. Both
 conventions need `AddTasselliAssurance`, which `AddTasselliIdentity`
@@ -210,7 +206,7 @@ calls; without it the request throws `InvalidOperationException`. The client
 side, the header and the response codes are in
 [the identity routes guide](doc:identity-http#send-a-step-up-proof-with-a-request).
 
-An endpoint that declares `RequireTasselliActionConfirmation` (0.34.0) is the exception:
+An endpoint that declares `RequireTasselliActionConfirmation` is the exception:
 the assurance wrapper stands aside and the action's filter enforces the folded
 requirement of the policy, these entries and the host step-up policy, so the proof is
 redeemed at the verification route and never from `X-Tasselli-Step-Up`. `AcceptTasselliStepUp`
@@ -266,7 +262,7 @@ Development, a BFF connector, Owner or token scope alone is insufficient.
 Configuration is snapshotted at host composition; live user grants remain
 product-owned. Authentication must actually run on the measured route.
 
-In published 0.14.0/0.15.0, the public middleware selects this policy and disables the low-level
+The public middleware selects this policy and disables the low-level
 Development bypass, even if its customization callback attempts to replace
 them. JSON/header customization remains available. Denial emits no timing,
 trace ID or optional timing JSON and does not invoke the JSON payload factory.
@@ -275,7 +271,7 @@ this at their BFF/proxy and avoid caching/replaying authorized timing headers.
 Internal metrics continue regardless of response disclosure. Totals/phases use
 one monotonic snapshot before asynchronous authorization checks.
 
-Starting in **0.16.0**, a quiet policy predicate controls optional response
+A quiet policy predicate controls optional response
 enrichment. It preserves the frozen environment gate, named policy requirements,
 registered handlers/evaluator and current product binder/checker, but avoids
 calling ASP.NET's denial-logging service on every ordinary response. Additional
@@ -291,10 +287,10 @@ see [observability](doc:observability).
 
 The older `UseTasselliRequestDiagnosticsWithPolicy` remains a low-level compatibility
 API for existing product-owned policies. Its default Development exposure is
-**off starting in 0.14.0**. Explicit `ExposeInDevelopment = true` retains the old local bypass;
+**off**. Explicit `ExposeInDevelopment = true` retains the old local bypass;
 it must not be used as the public permission gate. A custom `DisclosurePolicy`
 must itself enforce the product's environment and authorization restrictions.
-This change hides default Development timings until a host opts in.
+Default Development timings stay hidden until a host opts in.
 
 Hiding diagnostic headers does not remove observable network response times or
 prove password verification constant-time. Credential verification, enumeration

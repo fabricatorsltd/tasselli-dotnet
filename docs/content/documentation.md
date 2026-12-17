@@ -1,6 +1,6 @@
 # Consume and contribute documentation
 
-Status: headless content pipeline supplied in **0.7.0**. The first
+Status: headless content pipeline supplied. The first
 consumer is tasselli-dotnet itself. A future app SDK can reuse this
 contract after its contribution/visibility policy is defined.
 

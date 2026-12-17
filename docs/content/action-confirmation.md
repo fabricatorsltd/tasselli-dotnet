@@ -1,6 +1,6 @@
 # Confirm a sensitive action and reauthenticate its user
 
-Available since **0.34.0**. An endpoint can ask the person to confirm what it
+An endpoint can ask the person to confirm what it
 is about to do, and to authenticate again, before the request has any effect.
 You declare the action on the endpoint, Tasselli answers a challenge until the
 person confirms, and your handler spends a one-use ticket in the same
@@ -44,7 +44,7 @@ Each action chooses either requirement, both or neither:
    shows it, so it does nothing against someone who holds the session.
 2. **Recent authentication.** One assurance level and a maximum age, met
    through the account's own methods: a password when it has one, a passkey,
-   TOTP, a device key of a native app (0.35.0) or a linked identity provider. A password is never asked of a
+   TOTP, a device key of a native app or a linked identity provider. A password is never asked of a
    passkey-only or SSO-only user, because the challenge lists only the methods
    the account can use.
 
@@ -259,7 +259,7 @@ targets, the phrase and the challenge's `resource` are those of the first.
 Checks at start: the action name is 1 to 64 of `[a-z0-9.-]`; `Describe` and
 `Resolve` are set; the assurance age is at most `StepUpMaximumAge`; the endpoint
 carries one action, is a minimal API endpoint whose data source builds its
-endpoint filters (MVC fails to start in 0.34), maps only methods other than GET,
+endpoint filters (MVC fails to start), maps only methods other than GET,
 HEAD, OPTIONS and TRACE and does not accept every method (those skip the
 session's CSRF check, so a foreign page could spend the person's challenge
 window), and neither it nor its groups use `AcceptTasselliStepUp`. Two endpoints
@@ -359,7 +359,7 @@ here are invented:
 | `resource`, `count` | The first target as resolved, and how many targets there are |
 | `phrase` | What to type, or null when none is required |
 | `assurance` | The effective requirement, or null; `level` is `primary`, `multiFactor` or `phishingResistant` |
-| `methods` | The step-up methods that meet that level for this account, in the vocabulary of `stepUp.methods` in `/state`: `passkey`, `totp`, `deviceKey` (0.35.0, only for a session of the native client that owns a key), `primary`. For `primary`, read the `reauthentication` block of `/state` for the password and providers. Empty when `assurance` is null |
+| `methods` | The step-up methods that meet that level for this account, in the vocabulary of `stepUp.methods` in `/state`: `passkey`, `totp`, `deviceKey` (only for a session of the native client that owns a key), `primary`. For `primary`, read the `reauthentication` block of `/state` for the password and providers. Empty when `assurance` is null |
 | `attemptsLeft` | Phrase mismatches left before the challenge locks |
 | `expiresAt` | When the challenge stops being accepted |
 
@@ -403,7 +403,7 @@ acknowledgement-only challenge: sending one answers 400
 `Authentication.InvalidInput`. A step-up proof travels in `X-Tasselli-Step-Up`,
 never in the body; the route takes no password or code of its own. The client
 gets the proof from the existing routes: `/step-up/totp/complete`,
-`/step-up/passkey/complete`, `/step-up/device-key/complete` (0.35.0),
+`/step-up/passkey/complete`, `/step-up/device-key/complete`,
 `/reauthentication/password` or the provider reauthentication (see
 [the identity routes](doc:identity-http#routes)).
 
@@ -423,7 +423,7 @@ The route runs these steps in order:
    the challenge recorded. An unmet requirement answers as the assurance wrapper
    does: 401 `Authentication.StepUpRequired` or
    `Authentication.ReauthenticationRequired`, 400 `Authentication.InvalidProof`
-   or 409 `Authentication.Conflict`. Since 0.34.0 an authentic proof below the
+   or 409 `Authentication.Conflict`. An authentic proof below the
    requirement is spent and the check runs as without a proof.
 5. Mark the challenge verified with one conditional update, write
    `Authentication.ActionConfirmed` to the audit and return the ticket.
@@ -444,7 +444,7 @@ rate limiter in front of it; the row limits below are in addition.
 
 ### Prove an action with a device key
 
-Since 0.35.0 a native app can answer the challenge with a device key. It calls
+A native app can answer the challenge with a device key. It calls
 `POST /auth/identity/step-up/device-key` with `{keyId, actionChallengeId}`, where
 `actionChallengeId` is the challenge's `challengeId`. Tasselli loads that challenge for
 this subject and session, open and unexpired (409 `Authentication.ActionChallengeExpired`
@@ -467,8 +467,8 @@ completion mints a MultiFactor proof that carries the action challenge id.
   whose policy sets `AllowElevation`, as any window does.
 
 A custom `IActionConfirmationStore` that validates `ActionVerification.Method` must accept
-uppercase letters, because the method name is `deviceKey`: the rule is now
-`[A-Za-z0-9.-]`, where 0.34.0 accepted `[a-z0-9.-]`.
+uppercase letters, because the method name is `deviceKey`: the rule is
+`[A-Za-z0-9.-]`.
 
 ## The ticket
 
@@ -545,7 +545,7 @@ the limits bound loops and keep the metrics meaningful. Passwords keep
 
 ## Conditional access
 
-Since 0.34.0, with `AddTasselliAccess`, challenge issuance and
+With `AddTasselliAccess`, challenge issuance and
 `POST /action-confirmations/verify` are `StepUp` points of the
 [access policy](doc:conditional-access#action-confirmation), for the tenant the action's
 `Resolve` admitted. A `Deny` answers 403 `Authentication.AccessDenied` before a challenge
@@ -649,7 +649,7 @@ characters of lowercase hex (SHA-256 with a purpose prefix):
 - `authentication_audit_action`: the detail row of an audit event (action,
   resource kind, digests of the target ids, request, state and operation key,
   method). It enters the chain hash only when it exists, so hashes and exports
-  sealed before 0.34.0 do not change.
+  sealed without it do not change.
 
 The phrase digest keeps resource names out of plain view, but a short or common
 name can be recovered by trying candidates. Treat the table as personal data:
@@ -670,33 +670,15 @@ that wraps one), the filter, the verification route and the consume answer 503
 confirmed and the handler's transaction rolls back; a custom store that throws
 anything else answers 500.
 
-## Migrate from ConfirmationMode
-
-`ConfirmationMode` and `RequireAuthConfirmationError` are `[Obsolete]` since
-0.34.0 and removed in **0.36.0**. They described an `X-Auth-Confirmation` token
-bound to the method, path and body hash. Nothing in Tasselli issued or checked
-it, and it assumed a local password. Tasselli builds with warnings as errors,
-so a host that uses them and does the same fails to build on 0.34.0 until it
-migrates or suppresses CS0618.
-
-To migrate, declare the action with `RequireTasselliActionConfirmation` and
-stop returning `RequireAuthConfirmationError`. The error type
-`ErrorType.RequireAuthConfirmation` (5) stays and now carries
-`ActionConfirmationRequiredError`, so a client that branches on `error.type`
-keeps working. The code changes from `Auth.ConfirmationRequired` to
-`Authentication.ActionConfirmationRequired`, and the `actionToken`,
-`expiresInSeconds` and `mode` members give way to the challenge members above.
-
 ## OIDC-only users: dedicated reauthentication
 
-Supplied in **0.15.0**; version 0.14.0 still has Login/Link only.
 `OidcLoginPurpose.Reauthenticate` uses a server-owned context binding the current
 subject/session, session-binding hash, already linked issuer/subject and operation
 hash. It never matches by email, registers an account or links a provider.
 `IOidcReauthenticationAuthority` must recheck live admission before redirect,
 at callback and atomically with its product completion/audit. A product must not
 register an allow-all adapter or accept these context records from browser JSON.
-Since **0.33.0** `AddTasselliIdentityOidcReauthentication` supplies such an
+`AddTasselliIdentityOidcReauthentication` supplies such an
 authority and the routes around it for Tasselli identity hosts, ending in a
 Primary step-up proof: see
 [reauthenticate through an external provider](doc:identity-http#reauthenticate-through-an-external-provider).
@@ -717,7 +699,7 @@ future skew and clamps that timestamp to the current instant. Comparisons use
 DateTimeOffset instants; persisted/transmitted proof times normalize to UTC.
 New callback/token issuance or account selection alone is insufficient. Provider
 `amr`/`acr` does not automatically establish local MFA or phishing resistance.
-From 0.33.2 a provider with `ReauthenticationFreshness = RecentSession` is asked
+A provider with `ReauthenticationFreshness = RecentSession` is asked
 only for the essential `auth_time` and accepts a provider session that signed in
 within its `ReauthenticationMaximumSessionAge`, possibly before the intent: a
 weaker guarantee for providers that cannot force a fresh login, such as Google.
@@ -729,7 +711,7 @@ ceremony. The host supplies the validated primary actor, exact current session
 binding and provider authentication time. A host authority completing a provider
 reauthentication passes `verification.Freshness ==
 OidcReauthenticationFreshness.RecentSession` to the overload with
-`recentProviderSession` (0.33.2); the overload without it records a fresh-login
+`recentProviderSession`; the overload without it records a fresh-login
 proof. This mints an audited one-use StepUp
 proof, not a login proof, and cannot satisfy a stronger MFA policy. Redemption
 rechecks current freshness, assurance, methods and epochs. The action
@@ -757,7 +739,7 @@ known: the ticket carries the canonical request and state of one operation, and
 Cancelling or failing reauthentication leaves the current session intact and
 offers a supported method or a bounded unavailable result.
 
-From **0.24.0** a product can also open a short
+A product can also open a short
 [session elevation](doc:strong-authentication#session-elevation) with one
 step-up proof, so the sensitive calls of the next few minutes pass
 RequireCurrentAssuranceAsync without a new prompt. An elevation proves recent
@@ -767,7 +749,7 @@ per-operation proof redeemed with RedeemAsync, and call
 RequireCurrentAssuranceAsync(false), for actions that must not ride an open
 window and need no typed phrase.
 
-From **0.25.0** an endpoint can declare the freshness and assurance it needs
+An endpoint can declare the freshness and assurance it needs
 with RequireTasselliAssurance, and the client sends a step-up proof in the
 `X-Tasselli-Step-Up` header; Tasselli redeems it after authorization, once
 per request. See [combine permission and assurance](doc:authorization#combine-permission-and-assurance).

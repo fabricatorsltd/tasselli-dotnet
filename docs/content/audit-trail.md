@@ -4,8 +4,7 @@ Use the audit trail to record who created, changed or deleted a designated
 record, when, why, and what the values were before and after. Entries are
 written in your own `SaveChanges`, so a change and its audit entry commit or
 roll back together. Tasselli links the entries into a hash chain and signs
-checkpoints, so an edit made later in the database is detected. Available since
-**0.27.0**.
+checkpoints, so an edit made later in the database is detected.
 
 Every part is opt-in. A host that registers nothing keeps its schema. The audit trail has two streams:
 
@@ -22,7 +21,7 @@ A library cannot make a system compliant with 21 CFR Part 11. Compliance is a
 property of a validated system operated under procedures. This table states
 which controls Tasselli supplies as tested mechanisms, and which stay with the
 product and the operator. Electronic signatures (Part 11 subpart C) are out of
-scope: Tasselli has no signature support in 0.27.0.
+scope: Tasselli has no signature support.
 
 | Clause | Tasselli supplies | Product | Operator |
 | --- | --- | --- | --- |
@@ -372,7 +371,7 @@ readable and verifiable, and retention logs a warning for them on every pass.
 
 A host with a database per tenant implements `ITenantDatabaseRouter` (see
 [tenant databases](doc:tenant-databases)) and registers the tenant sealer
-instead of `AddTasselliAuditSealer`. Available since **0.32.0**.
+instead of `AddTasselliAuditSealer`.
 
 ```csharp
 services.AddSingleton<ITenantDatabaseRouter, AppTenantRouter>();
@@ -775,7 +774,7 @@ them into the sealer:
 modelBuilder.ApplyConfiguration(new AuthenticationAuditConfiguration("security"));
 modelBuilder.ApplyTasselliAccessChainTables("security");
 modelBuilder.ApplyConfiguration(new AuthenticationAuditInspectionConfiguration("security"));
-modelBuilder.ApplyConfiguration(new AuthenticationAuditActionConfiguration("security")); // 0.34.0, for action confirmation
+modelBuilder.ApplyConfiguration(new AuthenticationAuditActionConfiguration("security")); // for action confirmation
 ```
 
 The identity tables and the operation tables may live in different contexts.
@@ -820,22 +819,22 @@ builder.Services.AddTasselliAccessChain<IdentityDbContext>(
   The performer is kept as given (up to 128 characters), so it is recorded even
   when it is not a Tasselli subject key. A call to `AuditChainVerifier` from
   your own code records nothing.
-- Action confirmation (0.34.0) writes `Authentication.ActionConfirmed`,
+- Action confirmation writes `Authentication.ActionConfirmed`,
   `Authentication.ActionTicketConsumed` and the other action events with a detail row in
   `authentication_audit_action`: the action, the resource kind and digests of the
   targets, the request and the state. The row is part of the event's chain hash only when it
-  exists, so hashes and exports sealed before 0.34.0 do not change. Map
+  exists, so hashes and exports sealed without it do not change. Map
   `AuthenticationAuditActionConfiguration` on the identity context of the access chain too, so
   the sealer, the export and the verification recompute the same hash (see
   [confirm a sensitive action](doc:action-confirmation#map-the-tables)).
-- Conditional access (0.34.0) writes `Authentication.AccessEvaluated`,
+- Conditional access writes `Authentication.AccessEvaluated`,
   `Authentication.NetworkZoneChanged`, `Authentication.AccessRuleChanged` and the
   source block events with a detail row in `authentication_audit_access`: the event
   kind, the access point, outcome and reason, the rule, zone, tenant and block ids, a
   country, the hour bounds and counts of an hourly refusal row, and the canonical JSON
   of a change. The row enters the event's chain hash, after the action detail, under
   the tag byte `0x02`, and the export carries it as `"access"`, both only when it
-  exists, so hashes and exports sealed before 0.34.0 do not change. Client data never
+  exists, so hashes and exports sealed without it do not change. Client data never
   enters it: the source partitions of an hourly refusal row go to
   `authentication_audit_access_sources`, outside the hash. Map
   `AuthenticationAuditAccessConfiguration` on the identity context of the access chain
@@ -847,7 +846,7 @@ builder.Services.AddTasselliAccessChain<IdentityDbContext>(
   The grants SQL below does not change: `authentication_remembered_factors` is not
   an audit table and takes the application's ordinary read and write rights (see
   [conditional access](doc:conditional-access#audit)).
-- With `AddTasselliProviderGrantStore` (0.36.0) the identity context also writes four
+- With `AddTasselliProviderGrantStore` the identity context also writes four
   code-only events, chained like the others and keyed to the subject when the grant is
   bound: `Authentication.ProviderGrantStored`, `Authentication.ProviderGrantRevoked`,
   `Authentication.ProviderGrantRevocationFailed` (each failed attempt of an erasure or
@@ -1131,7 +1130,7 @@ index (`s5.c-acme`) answers null and the routes answer 404, so no chain is read
 or verified from the wrong database.
 
 Where partitions name databases, a prefixed partition that does not follow the
-company grammar and was written before 0.32 (for example `s1.legacy`) names a
+company grammar (for example `s1.legacy`) names a
 database prefix but no company: `ForChainAsync` answers null, and the
 `database` parameter refuses it because it is prefixed. Such a chain is not
 reachable for export or verify; export it before moving to a router of your
@@ -1182,8 +1181,8 @@ the bundle manifest carries a `database` member. The manifest member is a label
 for whoever reads the bundle, not signed; the access event is the record.
 Inspections without a database hash and export exactly as before. The
 recorder refuses a chain id that does not parse, so no new row can end in
-`@<digits>` without a database; an inspection row written by hand before 0.32
-whose chain column ends in `@<digits>` now reads as naming a database,
+`@<digits>` without a database; an inspection row written by hand
+whose chain column ends in `@<digits>` reads as naming a database,
 re-hashes differently and reports as tampered.
 
 ## Read the change log
@@ -1259,7 +1258,7 @@ app.MapTasselliAuditEntries(options =>
   On the reveal routes the step-up adds 401
   `Authentication.ReauthenticationRequired` or
   `Authentication.StepUpRequired` without a fresh enough authentication, 400
-  `Authentication.InvalidProof` for a stale or spent proof (since 0.34.0 an
+  `Authentication.InvalidProof` for a stale or spent proof (an
   authentic proof below the level is spent and answered as no proof) and
   409 `Impersonation.ActorRefused`. Every
   response the routes and the step-up write is `Cache-Control: no-store`; the
@@ -1616,19 +1615,15 @@ reports `RetirementUnattested` there. A bundle's retirement checks catch a
 changed origin, not a removed one: the manifest is not signed, so a bundle
 without `origin` verifies as a partial export from its `FromSequence`. For a
 verdict on a retired chain, verify from the database or require the
-time-stamped receipt. A 0.31 tool ignores `origin`: it treats
-such a bundle as a partial export starting after the checkpoint at `S` and
-reports it valid whenever the kept entries are intact, without checking the retirement, its signature or its time (a
-fully retired bundle has no entries and is never valid there). Verify bundles of
-retired chains with the 0.32 tool.
+time-stamped receipt. Verify bundles of
+retired chains with the current `tasselli-audit` tool.
 
 ## Run it on a database per tenant
 
 This recipe puts the pieces above in deploy order for a host that keeps one
 database per tenant. When you finish, each tenant database holds its own audit
 tables and chains, one sealer host seals all of them, and export, change-log
-reads and retention reach every chain in the database it was born in. Available
-since **0.32.0**. The sections it names carry the details; this one gives the
+reads and retention reach every chain in the database it was born in. The sections it names carry the details; this one gives the
 order and what refuses to start when you skip a step.
 
 ### Which host registers what
@@ -1779,7 +1774,7 @@ services.AddTasselliAccessChain<IdentityDbContext>(
 ```
 
 Set `PrefixedPartitionsOnly` only in the deploy that moves every writer to
-prefixed partitions (see "Upgrade from 0.31.0"). The host reads the router's
+prefixed partitions. The host reads the router's
 list again every minute, so a database you add is sealed from the next
 refresh. Use 24 hours for the checkpoint interval, as "Choose the checkpoint
 interval" explains. `AddTasselliAccessChain` needs a registered checkpoint
@@ -1851,7 +1846,7 @@ This recipe builds the "history of this record" a product shows a company's
 staff: what changed, who changed it, why, in the product's own words, with
 protected values behind a fresh step-up. It keeps nothing in the trail that you
 cannot keep for as long as the trail lives (see "Erasure and the audit trail").
-Available since **0.32.0**. A host with a database per tenant sets up the
+A host with a database per tenant sets up the
 partitions first, as in "Run it on a database per tenant"; a host with one
 database writes to `default` or to a resolver partition ("Partitions and
 tenancy") and follows the same steps.
@@ -2027,7 +2022,7 @@ alone and adds one `Authentication.SubjectErased` event (see
 editing or deleting one breaks the chain by design. The only way entries leave
 is retirement: whole positions up to a signed checkpoint, once the chain's
 retention period has passed ("Retire old entries"). Per-subject key shredding
-is not in 0.32.0: no part of the library encrypts entries per subject, and the
+is not supplied: no part of the library encrypts entries per subject, and the
 `Protected` capture is not a substitute, because its key scope is
 (partition, entity type, field), not a subject.
 
@@ -2298,94 +2293,6 @@ tagged `tasselli.database` with the index.
 Alert on a non-zero `retirements_refused`, `content_mismatches`, `orphan_entries`,
 `verification_failures`, `foreign_chains` or `closed_chain_pending`, and on a
 growing `seal_lag`.
-
-## Upgrade from 0.31.0
-
-What does not change: no hashed content of the chains 0.31.0 wrote, so every
-chain written by 0.31.0 verifies unchanged and stays sealable. Tasselli's tests keep a database that
-0.31.0 wrote and sealed (five entries, five seals, one signed checkpoint) and
-check that its entries keep their hashes, that it verifies, and that it takes
-new entries with display hints and still verifies. No row is rewritten by the
-upgrade, and Tasselli applies no schema change for you. Work through these
-steps in order:
-
-1. Generate the consumer migrations for your contexts and read them before you
-   apply them. They add the index
-   `(ChainId, EntityType, EntityKey, RecordedUtcTicks, Id)` to `audit_entries`
-   and replace `(ChainId, RecordedUtcTicks)` with `(ChainId, RecordedUtcTicks,
-   Id)`; they widen `Format` of `authentication_audit_inspection` from 16 to 80
-   characters; and, if you map `ApplyTasselliAuditRetirements`, they create
-   `audit_retirements`. Apply the identity migration before you map the
-   reveal routes or turn on `RecordViews`, or every reveal answers 503. Apply
-   the `audit_retirements` migration to every database that retires, exports or
-   verifies a retired chain before the retention host runs. "Migration" has the
-   index build advice for PostgreSQL and SQL Server.
-2. Apply the new grants ("Grant database permissions"): `SELECT` on
-   `audit_retirements` for the application and sealer principals, the retention
-   principal if you retire, and `SELECT` on `authentication_audit_inspection`
-   for the sealer principal, which the grants documented for 0.31.0 did not
-   list.
-3. Check your export and verify routes. A request now passes only when
-   `RequireTasselliAssurance` enforced a requirement on it. A step-up
-   convention that only declares an `IAssuranceRequirementMetadata` of your own
-   type used to pass and now fails every request.
-4. A host with one database changes nothing else. `AddTasselliAuditSealer`
-   keeps working, with no router or with the built-in one. A company partition
-   that names an index other than 0 is refused, and so is a prefixed partition
-   outside the company grammar (`s1.legacy`): in the same deploy, write new
-   records to an unprefixed partition or to `s0.c-{companyKey}` instead. The
-   old chain keeps its name and stays readable.
-5. A host with a database per tenant: first export every prefixed partition
-   that does not follow the company grammar (`s1.legacy`, for example). Do it
-   on 0.32.0 before you register a router of your own or set the opt-in: until
-   then the registered sources still answer for them. Afterwards they are not
-   reachable for export or verify, and the tenant sealer never seals such a
-   chain, so stop writing to it and write new entries to company partitions.
-6. Then, in one deploy, because each part breaks the host without the others:
-   - Implement and register `ITenantDatabaseRouter`, which 0.31.0 did not
-     have ("Step 1: Implement the router"). `AllAsync` must list every tenant
-     database and the `AccountDatabase`, and `ForIndexAsync` must answer each
-     listed index, or the host refuses to start. Registering it is what makes
-     partitions name databases: `AddTasselliAuditSealer` refuses to start next
-     to it, and every write to `default` or another unprefixed partition fails
-     with `Audit.InvalidPartition`. So it goes live together with the
-     items below, never before them.
-   - Change the partition resolution, or the `BeginPartition` calls, so every
-     partition is `s{Index}.c-{company}`. From this deploy a write to
-     `default`, or to any partition without the prefix, fails with
-     `Audit.InvalidPartition` and its business change rolls back; there is no
-     setting that admits it.
-   - Replace `AddTasselliAuditSealer` with `AddTasselliAuditTenantSealer` and
-     set `PrefixedPartitionsOnly`. `AddTasselliAuditSealer` refuses to start
-     next to a router of your own.
-   - Set `AuditPartitionOptions.PrefixedPartitionsOnly` the same way on every
-     node that reads the change log or exports without sealing ("The one rule:
-     when partitions name databases").
-   - Expect the tenant sealer to seal and close the chains of the old
-     unprefixed partitions once they have been quiet for `OrphanAge`. Entries
-     written to one after it closed are never sealed. Reach a legacy chain
-     with the `database` parameter ("Databases per tenant").
-7. If you retire entries, add the retention host, its keys and its principal
-   last, after the chains verify on 0.32.0 ("Retire old entries").
-8. Use the 0.32 `tasselli-audit` tool for bundles of retired chains and for
-   access chain bundles that contain a legacy chain inspection. A 0.31 tool
-   ignores `origin` and reports a retired bundle valid whenever the kept
-   entries are intact, without checking the retirement. An inspection that
-   records a database (a legacy chain reach, "Databases per tenant") adds the
-   database to its hashed digest, so a 0.31 tool reports an access chain
-   bundle that holds one as BROKEN (`ContentMismatch`); inspections without a
-   database hash as before. After the first legacy chain reach, do not roll
-   back to 0.31 or run 0.31 and 0.32 access sealers side by side.
-
-The new members of the audit interfaces are default interface members
-(`IAuditScope.BeginPartition`, `IAuditChainSource.ReadOriginAsync`,
-`FindSealAsync` and `CountSealedAsync`, `IAuditCheckpointAnchor.AnchorAsync`
-with a database index and `AnchorRetirementAsync`), so an implementation of your
-own compiles unchanged, but a custom `IAuditScope` throws
-`NotSupportedException` from `BeginPartition` until it implements it. The
-inspection recorder now accepts `Audit.Revealed`, `Audit.Viewed` and
-`Audit.Retired`. `Tasselli.Auditing.EntityFrameworkCore` and
-`Tasselli.Infrastructure` now reference `Tasselli.Tenancy.EntityFrameworkCore`.
 
 Next: [the access context](doc:access-context) and
 [strong authentication](doc:strong-authentication).

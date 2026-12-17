@@ -6,11 +6,10 @@ dichiarata dal client. Puoi mostrarli in una pagina "attività recente",
 passarli allo staff che indaga su un account o usarli per i tuoi avvisi. È una
 funzione di sicurezza del modulo di autenticazione. Non richiede l'[audit
 trail](doc:audit-trail), e l'audit trail non richiede l'access context.
-Disponibile dalla **0.27.0**.
 
 I dati sono descrittivi. Tasselli non li usa mai per consentire, negare o
 alzare il livello di garanzia di una richiesta, e non sono una prova di identità
-né di garanzia. La [policy di accesso condizionale](doc:conditional-access) (0.34.0)
+né di garanzia. La [policy di accesso condizionale](doc:conditional-access)
 legge l'indirizzo attendibile in tempo reale della richiesta, mai queste righe.
 
 ## Registrare l'access context
@@ -185,13 +184,6 @@ il membro dello staff che l'ha richiesta, oppure `null`.
 tutto ciò che Tasselli conserva su una persona, chiama `ISubjectEraser`: vedi
 [cancellare un interessato](doc:subject-erasure), che tratta anche la
 cancellazione reversibile dietro un gate.
-
-## Cancellare righe lasciate con un id utente precedente alla 0.29
-
-Il codice di migrazione del prodotto cancella con `ILegacySubjectEraser` le
-righe che un soggetto registrato di nuovo ha lasciato con il suo vecchio id
-utente testuale: vedi [cancellare righe lasciate con un id utente precedente
-alla 0.29](doc:subject-erasure#erase-rows-left-under-a-pre-029-user-id).
 
 ## Leggere lo storico
 

@@ -1,6 +1,6 @@
 # Mappa le route di identità di Tasselli
 
-Disponibile dalla **0.25.0**. `AddTasselliIdentity` e `MapTasselliIdentity`
+`AddTasselliIdentity` e `MapTasselliIdentity`
 forniscono a un host un'unica policy MFA valutata sui propri dati, route HTTP
 per la gestione dei fattori, la verifica rafforzata, la riautenticazione con
 password e il login con passkey individuabili, e uno stato di autenticazione che
@@ -10,17 +10,14 @@ cambia nulla.
 Il prodotto continua a gestire utenti, ruoli, tenant, collegamento degli account
 e schermate di login. Tasselli valuta le regole MFA ed esegue i flussi.
 
-La versione **0.26.0** aggiunge, ciascuna dietro una propria chiamata, un
-provider di policy a runtime per le regole di password e MFA, route per il
-login con password, il secondo fattore, il login con link via email, il login
-OIDC, il cambio e il reset della password, lo scollegamento di un provider di
-login, le asserzioni di sessione per un BFF senza stato, l'impersonificazione
-dello staff, un hook post-login e un osservatore degli eventi di sicurezza.
-`MapTasselliIdentity` continua a mappare esattamente le route della 0.25.0,
-quindi un host che aggiorna e non cambia alcuna registrazione non ottiene alcuna
-nuova route. Leggi prima [aggiornamento dalla 0.25.0](doc:identity-http#upgrade-from-0250):
-la migrazione della 0.26.0 deve essere applicata prima di distribuire i
-pacchetti.
+Tutto il resto ha una propria chiamata: un provider di policy a runtime per
+le regole di password e MFA, route per il login con password, il secondo fattore,
+il login con link via email, il login OIDC, il cambio e il reset della password,
+lo scollegamento di un provider di login, le asserzioni di sessione per un BFF
+senza stato, l'impersonificazione dello staff, un hook post-login e un
+osservatore degli eventi di sicurezza. `MapTasselliIdentity` mappa solo le route
+di gestione dei fattori, verifica rafforzata, riautenticazione con password e
+login con passkey, quindi un host che non registra altro non ottiene altre route.
 
 ## Registra l'identità
 
@@ -52,7 +49,7 @@ rispondere 500 a `/state` più tardi. Il login con passkey di Tasselli richiede 
 `MapTasselliIdentity` genera un'eccezione quando il login con passkey è
 abilitato senza di esso, quando `StrongAuthenticationOptions.Methods` contiene
 `Passkey` e nessun `IPasskeyVerifier` è registrato (`AddNativePasskeys` ne
-registra uno; dalla 0.34.0), e quando `AddTasselliIdentity` non è stato chiamato.
+registra uno), e quando `AddTasselliIdentity` non è stato chiamato.
 
 Registra:
 
@@ -81,7 +78,7 @@ esse nega con 403 `Authentication.AccessDenied`:
 - `GetPrincipalAsync(subject, applicationId)` viene eseguito a ogni richiesta di
   sessione. Restituisci i ruoli del soggetto (al massimo 100, ciascuno da 1 a
   128 caratteri) e una `SessionRestrictionPolicy` facoltativa del prodotto, con
-  una sola lettura economica. Dalla 0.29.0 la restrizione può indicare una
+  una sola lettura economica. La restrizione può indicare una
   policy di sessione più severa (consulta
   [indica una policy di sessione](doc:strong-authentication#carry-a-session-policy-with-the-restriction)).
 - `GetAsync(subject, applicationId)` alimenta `/state`: i dati del principal, al
@@ -103,25 +100,25 @@ esse nega con 403 `Authentication.AccessDenied`:
 | `Mfa.EnforceFrom` | null | Le regole globali e per ruolo si applicano quando è null o quando l'orologio lo raggiunge |
 | `Mfa.RestrictSetupRequiredSessions` | true | Emette sessioni SetupRequired ai soggetti che richiedono un fattore e non ne hanno |
 | `Mfa.SetupSessionLifetime` | 1 ora | Da 1 minuto a 1 giorno |
-| `Mfa.AllowedFactors` | Totp, Passkey | Tipi di fattore che contano per la conformità e possono essere registrati di nuovo (0.26.0); dalla 0.35.0 è accettato anche `DeviceKey`, vedi [chiavi del dispositivo](doc:strong-authentication#device-keys-0350) |
+| `Mfa.AllowedFactors` | Totp, Passkey | Tipi di fattore che contano per la conformità e possono essere registrati di nuovo; è accettato anche `DeviceKey`, vedi [chiavi del dispositivo](doc:strong-authentication#device-keys-0350) |
 | `LoginMethods` | Password, Passkey | Riportati in `/state`; Passkey abilita il login con passkey |
-| `StepUpMethods` | Totp, Passkey, Primary | Ciascuno deve essere anche in `StrongAuthenticationOptions.Methods`; `DeviceKey` (0.35.0) lo aggiunge l'host |
+| `StepUpMethods` | Totp, Passkey, Primary | Ciascuno deve essere anche in `StrongAuthenticationOptions.Methods`; `DeviceKey` lo aggiunge l'host |
 | `ReauthenticationMethods` | Password, ExternalProvider | Fonti di una verifica rafforzata Primary |
 | `SessionMaximumAuthenticationAge` | 30 giorni | Da 1 minuto a 90 giorni |
 | `StepUpMaximumAge` | 10 minuti | Da 30 secondi a 1 giorno |
 | `ElevationLifetime` | null | Da 1 a 15 minuti; null disattiva l'elevazione |
 | `AllowRecoverySessions` | true | |
-| `AllowRecoveryFactorReplacement` | false | Una sessione di recupero può registrare un fattore e poi rimuoverne uno perso (0.29.0); consulta [sostituisci un fattore perso](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session-0290) |
-| `AdmissionReads` | PerRequest | `Always` rilegge i dati del principal a ogni controllo di ammissione (0.29.0) |
+| `AllowRecoveryFactorReplacement` | false | Una sessione di recupero può registrare un fattore e poi rimuoverne uno perso; consulta [sostituisci un fattore perso](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session-0290) |
+| `AdmissionReads` | PerRequest | `Always` rilegge i dati del principal a ogni controllo di ammissione |
 | `FactorChangeEffect` | Preserve | Effetto sulle sessioni di una modifica dei fattori |
 | `Revocation` | null | Policy di revoca delle sessioni |
 | `Password` | vedi [password](doc:passwords) | Applicato a `PasswordCredentialOptions` |
 | `PasskeyLoginNetworkLimit` | 30 al minuto | Per rete del client |
 | `PasskeyLoginGlobalLimit` | 600 al minuto | Richieste senza IP del client, contate insieme |
-| `ContinuationLifetime` | null (5 minuti) | Da 30 secondi a 15 minuti quando impostato; il valore effettivo è al massimo `StepUpMaximumAge` (0.26.0) |
+| `ContinuationLifetime` | null (5 minuti) | Da 30 secondi a 15 minuti quando impostato; il valore effettivo è al massimo `StepUpMaximumAge` |
 | `SecondFactorPairLimit` | 5 ogni 15 minuti | Tentativi del secondo fattore per soggetto e rete, chiave `mfa.login.pair` |
 | `SecondFactorSubjectLimits` | 10 ogni 15 minuti e 50 al giorno | Per soggetto da qualsiasi rete, chiave `mfa.login.subject`; da 1 a 4 finestre |
-| `FactorRenameLimit` | 20 all'ora | Rinomine di fattori per soggetto, chiave `factor.rename.subject`; conta ogni richiesta ammessa, compresi un nome non valido o un fattore sconosciuto; senza un `IAuthenticationAttemptLimiter` la route non viene mappata (0.34.0) |
+| `FactorRenameLimit` | 20 all'ora | Rinomine di fattori per soggetto, chiave `factor.rename.subject`; conta ogni richiesta ammessa, compresi un nome non valido o un fattore sconosciuto; senza un `IAuthenticationAttemptLimiter` la route non viene mappata |
 | `EmailLink` | vedi [link via email](doc:identity-http#sign-in-by-email-link) | Link di login via email |
 | `Impersonation` | disabilitata | Consulta [impersonificazione](doc:strong-authentication#impersonate-a-user-as-staff) |
 
@@ -151,13 +148,13 @@ best effort dopo il commit della registrazione; un errore viene registrato nei
 log e la route riesce comunque. Una restrizione EnrollmentOnly del prodotto non
 viene mai rimossa da Tasselli.
 
-Dalla **0.32.0**, una registrazione completata con una prova primaria recente
+Una registrazione completata con una prova primaria recente
 porta anche la sessione da Primary a MultiFactor, come farebbe un nuovo login
 con il primo fattore e il nuovo fattore, sia con MFA richiesta sia facoltativa.
 Anche la registrazione di una passkey dà MultiFactor, mai PhishingResistant,
 perché il primo fattore non lo era. La prova primaria è una prova di verifica
 rafforzata con metodo Primary: la `proof` di `POST /reauthentication/password`,
-dalla 0.33.0 la `proof` di `POST /reauthentication/external/complete` (vedi
+la `proof` di `POST /reauthentication/external/complete` (vedi
 [riautenticati tramite un provider esterno](doc:identity-http#reauthenticate-through-an-external-provider)),
 oppure una che l'host emette con
 `StrongAuthenticationService.CompletePrimaryStepUpAsync` dopo una propria
@@ -202,12 +199,9 @@ tenant. Un endpoint che richiede l'MFA deve dichiarare
 che una prova di verifica rafforzata, una sessione innalzata o il nuovo login
 soddisfano.
 
-Abilita le regole MFA ed `ElevationLifetime` solo quando tutti i nodi eseguono
-la 0.25.0.
-
 ### Risolvi la policy dal prodotto
 
-Dalla 0.26.0 la policy MFA e quella delle password provengono da un
+La policy MFA e quella delle password provengono da un
 `IIdentityPolicyProvider`, risolto a ogni controllo e messo in cache solo per lo
 scope della richiesta. Il provider predefinito legge queste opzioni tramite
 `IOptionsMonitor`, quindi le opzioni associate alla configurazione si applicano
@@ -242,7 +236,7 @@ policy non esclude mai nessuno:
 `AuthenticationPolicyEvaluator` è scoped, uno per richiesta, e per impostazione
 predefinita legge `GetPrincipalAsync` una volta per soggetto per richiesta: un
 soggetto che il prodotto disattiva dopo il primo controllo resta ammesso fino
-alla fine della richiesta. Dalla 0.29.0 `AdmissionReads.Always` rilegge i dati
+alla fine della richiesta. `AdmissionReads.Always` rilegge i dati
 a ogni ammissione di sessione (`TasselliSessionPrincipalSource.ResolveAsync`) e
 a ogni controllo di `TasselliAuthenticationPolicy`, così il controllo
 successivo risponde `Authentication.AccessDenied` o nega l'ammissione. Una
@@ -265,18 +259,18 @@ await http.RequireTasselliTenantMfaAsync(tenantId);
 
 Legge il tenant tramite `GetTenantAsync` e il livello di garanzia proprio della
 sessione. Senza [accesso condizionale](doc:conditional-access) non legge mai una
-prova di verifica rafforzata o un'elevazione. Dalla 0.34.0, con `AddTasselliAccess`,
+prova di verifica rafforzata o un'elevazione. Con `AddTasselliAccess`,
 valuta anche le regole `TenantEntry` e `StepUp` del tenant e quelle dell'host, come
 descritto in [verifica rafforzata e ingresso nel tenant](doc:conditional-access#step-up-and-tenant-entry):
 
 | Codice | Stato | Quando |
 | --- | --- | --- |
 | `Authentication.AccessDenied` | 403 | Tenant sconosciuto o negato |
-| `Authentication.MfaSetupRequired` | 403 | L'MFA è richiesta e il soggetto non ha alcun fattore. Dalla 0.35.0 porta `factorElsewhere: true` quando l'unico fattore del soggetto è una chiave del dispositivo di un altro client nativo |
+| `Authentication.MfaSetupRequired` | 403 | L'MFA è richiesta e il soggetto non ha alcun fattore. Porta `factorElsewhere: true` quando l'unico fattore del soggetto è una chiave del dispositivo di un altro client nativo |
 | `Authentication.MfaLoginRequired` | 401 | L'MFA è richiesta, il soggetto ha un fattore e la sessione è sotto MultiFactor |
 | `Authentication.Unauthorized` | 401 | La richiesta non ha una TasselliSession |
-| `Authentication.StepUpRequired` | 401 | Dalla 0.34.0 con l'accesso: una regola `StepUp` chiede un livello o un'età che la garanzia della richiesta non soddisfa; riprova con una prova in `X-Tasselli-Step-Up` |
-| `Authentication.AccessPolicyUnavailable` | 503 | Dalla 0.34.0 con l'accesso: la policy, il gate o una risoluzione del paese non si sono potuti leggere |
+| `Authentication.StepUpRequired` | 401 | Con l'accesso: una regola `StepUp` chiede un livello o un'età che la garanzia della richiesta non soddisfa; riprova con una prova in `X-Tasselli-Step-Up` |
+| `Authentication.AccessPolicyUnavailable` | 503 | Con l'accesso: la policy, il gate o una risoluzione del paese non si sono potuti leggere |
 
 Il controllo genera `StrongAuthenticationException`; gli stati qui sopra sono
 quelli con cui risponde `UseTasselliExceptionHandler`.
@@ -296,30 +290,30 @@ valori predefiniti di `RepairKinds` e `SetupKinds` sono in
 | --- | --- | --- | --- |
 | GET `/state` | sessione | `AllowRestrictedSession()` | stato di autenticazione v2 |
 | POST `/reauthentication/password` | sessione, solo con le password | `AllowRestrictedSession(RepairKinds)` | `{proof, assurance, expiresAt}` |
-| POST `/reauthentication/external/{providerId}/begin` | sessione, solo con `AddTasselliIdentityOidcReauthentication` (0.33.0) | `AllowRestrictedSession(RepairKinds)` | `{authorizationUrl}` (browser) o `{challengeId, nonce, expiresAt}` (nativa) |
+| POST `/reauthentication/external/{providerId}/begin` | sessione, solo con `AddTasselliIdentityOidcReauthentication` | `AllowRestrictedSession(RepairKinds)` | `{authorizationUrl}` (browser) o `{challengeId, nonce, expiresAt}` (nativa) |
 | POST `/reauthentication/external/complete` | sessione browser, come sopra | come sopra | `{proof, assurance, expiresAt}` |
 | POST `/reauthentication/external/{providerId}/native/complete` | sessione nativa, come sopra, con i delegati nativi | come sopra | `{proof, assurance, expiresAt}` |
-| GET `/factors` | sessione | `AllowRestrictedSession(RepairKinds)` | `[{id, name, method, createdAt, lastUsedAt}]`, con `lastUsedAt` (0.34.0) null finché il fattore non completa un accesso o una verifica rafforzata; una chiave del dispositivo (0.35.0) è `method: "deviceKey"`, il suo `id` è l'id della chiave e aggiunge `clientId` e `attestation` (il verdetto, null quando non c'è), scritti solo per le chiavi del dispositivo |
+| GET `/factors` | sessione | `AllowRestrictedSession(RepairKinds)` | `[{id, name, method, createdAt, lastUsedAt}]`, con `lastUsedAt` null finché il fattore non completa un accesso o una verifica rafforzata; una chiave del dispositivo è `method: "deviceKey"`, il suo `id` è l'id della chiave e aggiunge `clientId` e `attestation` (il verdetto, null quando non c'è), scritti solo per le chiavi del dispositivo |
 | POST `/factors/totp/enrollment` | sessione | come sopra, `AcceptTasselliStepUp()` | `{challengeId, sharedSecret, provisioningUri, expiresAt}` |
 | POST `/factors/totp/enrollment/complete` | sessione | come sopra | `{signInAgainForMfa}`, con il grant del login se innalzata |
 | POST `/factors/passkeys/enrollment` | sessione | come sopra | `{challengeId, publicKey, expiresAt}` |
 | POST `/factors/passkeys/enrollment/complete` | sessione | come sopra | `{signInAgainForMfa}`, con il grant del login se innalzata |
-| POST `/factors/device-keys/enrollment` (0.35.0) | sessione nativa di un client elencato, solo con `AddTasselliDeviceKeys` | come sopra | `{challengeId, message, expiresAt}` |
-| POST `/factors/device-keys/enrollment/complete` (0.35.0) | come sopra | come sopra | la risposta di registrazione più `keyId`, e `recoveryCodes` quando emessi |
-| PATCH `/factors/{factorId}` (0.34.0) | sessione, solo con un `IAuthenticationAttemptLimiter` | nessuno | 204; rinomina il fattore, da 1 a 80 caratteri; 429 `Authentication.AttemptsExceeded` oltre `FactorRenameLimit`; è accettato l'id di una chiave del dispositivo |
+| POST `/factors/device-keys/enrollment` | sessione nativa di un client elencato, solo con `AddTasselliDeviceKeys` | come sopra | `{challengeId, message, expiresAt}` |
+| POST `/factors/device-keys/enrollment/complete` | come sopra | come sopra | la risposta di registrazione più `keyId`, e `recoveryCodes` quando emessi |
+| PATCH `/factors/{factorId}` | sessione, solo con un `IAuthenticationAttemptLimiter` | nessuno | 204; rinomina il fattore, da 1 a 80 caratteri; 429 `Authentication.AttemptsExceeded` oltre `FactorRenameLimit`; è accettato l'id di una chiave del dispositivo |
 | DELETE `/factors/{factorId}` | sessione | `AcceptTasselliStepUp()` | 204; è accettato l'id di una chiave del dispositivo |
 | POST `/factors/recovery-codes` | sessione | `AllowRestrictedSession(RepairKinds)`, `AcceptTasselliStepUp()` | `{codes}` |
 | POST `/step-up/totp` | sessione | `AllowRestrictedSession(SetupKinds)` | `{challengeId, expiresAt}` |
 | POST `/step-up/totp/complete` | sessione | come sopra | `{proof, assurance, expiresAt}` |
 | POST `/step-up/passkey` | sessione | come sopra | `{challengeId, publicKey, expiresAt}` |
 | POST `/step-up/passkey/complete` | sessione | come sopra | `{proof, assurance, expiresAt}` |
-| POST `/step-up/device-key` (0.35.0) | sessione nativa di un client elencato, solo con `AddTasselliDeviceKeys` | come sopra | `{challengeId, message, expiresAt}` |
-| POST `/step-up/device-key/complete` (0.35.0) | come sopra | come sopra | `{proof, assurance, expiresAt}` |
-| POST `/action-confirmations/verify` (0.34.0) | sessione, solo con `AddTasselliActionConfirmation` | nessuna sessione limitata, di impersonificazione o Recovery | `{ticket, expiresAt}`; vedi [conferma un'azione sensibile](doc:action-confirmation#verify-the-challenge) |
+| POST `/step-up/device-key` | sessione nativa di un client elencato, solo con `AddTasselliDeviceKeys` | come sopra | `{challengeId, message, expiresAt}` |
+| POST `/step-up/device-key/complete` | come sopra | come sopra | `{proof, assurance, expiresAt}` |
+| POST `/action-confirmations/verify` | sessione, solo con `AddTasselliActionConfirmation` | nessuna sessione limitata, di impersonificazione o Recovery | `{ticket, expiresAt}`; vedi [conferma un'azione sensibile](doc:action-confirmation#verify-the-challenge) |
 | POST `/passkey-login/{browser,native}/begin` | anonimo | client di sessione, metodo, limite | `{challengeId, publicKey, expiresAt}` |
 | POST `/passkey-login/{browser,native}/complete` | anonimo | come sopra | come `/auth/session/{profile}/login` |
-| DELETE `/remembered-factors` (0.34.0) | sessione, solo con `RememberedFactor` | nessuno; nessun fattore recente | `{revoked}`; revoca la concessione che questo dispositivo presenta |
-| DELETE `/remembered-factors/all` (0.34.0) | sessione, solo con `RememberedFactor` | MultiFactor entro 5 minuti; solo le regole di accesso dell'host | `{revoked}`; revoca ogni concessione dell'utente |
+| DELETE `/remembered-factors` | sessione, solo con `RememberedFactor` | nessuno; nessun fattore recente | `{revoked}`; revoca la concessione che questo dispositivo presenta |
+| DELETE `/remembered-factors/all` | sessione, solo con `RememberedFactor` | MultiFactor entro 5 minuti; solo le regole di accesso dell'host | `{revoked}`; revoca ogni concessione dell'utente |
 
 I corpi delle richieste sono JSON: `{name}` per la registrazione TOTP e per
 rinominare un fattore,
@@ -335,12 +329,12 @@ riautenticazione tramite provider, `{clientId, challengeId, nonce, idToken}` per
 il suo completamento nativo e `{}` per le altre route di avvio e per il
 completamento browser. I corpi sono limitati a 8 KB, a 72 KB sulle route di
 completamento delle passkey, a 32 KB sul completamento nativo della
-riautenticazione tramite provider e, sulle route delle chiavi del dispositivo
-(0.35.0), a 4 KB, oppure a 4 KB più la lunghezza base64url di
+riautenticazione tramite provider e, sulle route delle chiavi del dispositivo,
+a 4 KB, oppure a 4 KB più la lunghezza base64url di
 `MaximumAttestationBytes` sul completamento della registrazione.
 
 Il `provisioningUri` TOTP etichetta l'account con lo `UserId` del soggetto
-oppure, dalla 0.27.0, con il nome fornito da un `IAccountDisplayNameSource`:
+oppure con il nome fornito da un `IAccountDisplayNameSource`:
 consulta [dai un nome all'account negli autenticatori](doc:strong-authentication#name-the-account-in-authenticators).
 
 Ogni risposta è un `ResultEnvelope` (`isSuccess`, `value`, `error` e, in caso di
@@ -364,7 +358,7 @@ CORS. La policy ammette l'header di verifica rafforzata (e, con
 per browser e native.
 
 `MapTasselliIdentity` non mappa route di login con password, secondo fattore,
-link via email, reset o OIDC. Dalla 0.26.0 ciascuna è una chiamata separata,
+link via email, reset o OIDC. Ciascuna è una chiamata separata,
 elencata in [mappa le route di login](doc:identity-http#map-the-login-routes);
 un host che mantiene le proprie route chiama come prima i
 [servizi per le password](doc:passwords). Ogni chiamata restituisce un
@@ -374,7 +368,7 @@ un host che mantiene le proprie route chiama come prima i
 
 ### Scegli i tipi di restrizione per route
 
-Disponibile dalla **0.29.0**. Gli overload `MapTasselliIdentity(configure,
+Gli overload `MapTasselliIdentity(configure,
 prefix)` e `MapTasselliPasswordRoutes(configure, prefix)` accettano un
 `Action<TasselliIdentityRouteOptions>` che stabilisce quali
 [sessioni con restrizione](doc:strong-authentication#restricted-sessions)
@@ -460,7 +454,7 @@ Una route dell'host che chiama i servizi di registrazione dietro
 
 ### Route delle chiavi del dispositivo
 
-Dalla 0.35.0, `MapTasselliIdentity` mappa le quattro route delle chiavi del dispositivo
+`MapTasselliIdentity` mappa le quattro route delle chiavi del dispositivo
 quando `AddTasselliDeviceKeys` è registrato. Hanno le convenzioni delle vicine
 passkey: lo schema di sessione, l'header di binding nativo, `Cache-Control: no-store`,
 impersonificazione rifiutata (`ImpersonationActions.FactorManagement` per la
@@ -505,7 +499,7 @@ Il messaggio e le codifiche sono nella
 
 `MapTasselliIdentity` restituisce il gruppo di route, e una convenzione
 aggiunta al gruppo si applica a ogni route di identità, comprese le route
-anonime di login con passkey; i gruppi della 0.26.0 si comportano allo stesso
+anonime di login con passkey; i gruppi di login si comportano allo stesso
 modo, e le loro route di login e di reset sono anonime. `RequireTasselliAssurance` o
 `AcceptTasselliStepUp` sul gruppo fanno rispondere il login con passkey 401
 `Authentication.Unauthorized`, perché quelle richieste non hanno una sessione.
@@ -515,7 +509,7 @@ oppure incapsula solo le route che ne hanno bisogno.
 
 ### Login con passkey
 
-Nella 0.25.0 il login con passkey supporta solo credenziali individuabili:
+Il login con passkey supporta solo credenziali individuabili:
 l'avvio chiede all'autenticatore una qualsiasi credenziale del relying party,
 senza un nome di login. Le credenziali registrate come non individuabili
 continuano a funzionare solo tramite una route dell'host che chiama
@@ -536,7 +530,7 @@ nuovo `requestId` di 43 caratteri.
 
 ## Mappa le route di login
 
-Disponibile dalla **0.26.0**. `MapTasselliLogin()` è un'adesione esplicita che
+`MapTasselliLogin()` è un'adesione esplicita che
 mappa il login con password, il secondo fattore e, quando le registrazioni
 esistono, le route per il link via email e per OIDC:
 
@@ -558,13 +552,13 @@ chiama), un `IAuthenticationAttemptLimiter` e, per il login con password, un
 
 | Metodo e percorso | Corpo | Valore |
 | --- | --- | --- |
-| POST `/login/{profile}/password` | `{login, password, requestId, persistent?, context?, loginInformation?, useRememberedFactor?, deviceKey?}` (`deviceKey`, 0.35.0, solo nativo) | accesso effettuato, oppure secondo fattore richiesto |
+| POST `/login/{profile}/password` | `{login, password, requestId, persistent?, context?, loginInformation?, useRememberedFactor?, deviceKey?}` (`deviceKey`, solo nativo) | accesso effettuato, oppure secondo fattore richiesto |
 | POST `/login/{profile}/second-factor/totp` | `{continuation, code, requestId, loginInformation?, rememberFactor?}` | accesso effettuato |
 | POST `/login/{profile}/second-factor/recovery` | come TOTP; `rememberFactor` viene ignorato | accesso con una sessione di recupero degradata; solo quando le sessioni di recupero sono consentite |
 | POST `/login/{profile}/second-factor/passkey` | `{continuation}` | `{challengeId, publicKey, expiresAt}` |
 | POST `/login/{profile}/second-factor/passkey/complete` | `{continuation, challengeId, credential, requestId, loginInformation?, rememberFactor?}` | accesso effettuato |
-| POST `/login/native/second-factor/device-key` (0.35.0) | `{continuation, keyId}` | `{challengeId, message, expiresAt}`; solo nativo |
-| POST `/login/native/second-factor/device-key/complete` (0.35.0) | `{continuation, challengeId, signature, requestId, loginInformation?}` | accesso effettuato; `rememberFactor` è `InvalidInput` |
+| POST `/login/native/second-factor/device-key` | `{continuation, keyId}` | `{challengeId, message, expiresAt}`; solo nativo |
+| POST `/login/native/second-factor/device-key/complete` | `{continuation, challengeId, signature, requestId, loginInformation?}` | accesso effettuato; `rememberFactor` è `InvalidInput` |
 | POST `/login/{profile}/email-link` | `{login}` | 202 `{}` |
 | POST `/login/{profile}/email-link/complete` | `{token, requestId, persistent?, context?, loginInformation?, useRememberedFactor?}` | accesso effettuato, oppure secondo fattore richiesto |
 | POST `/login/browser/oidc/complete` | `{requestId, persistent?, context?, loginInformation?, useRememberedFactor?}` | accesso effettuato, oppure secondo fattore richiesto |
@@ -597,7 +591,7 @@ l'[hook post-login](doc:strong-authentication#react-to-logins-and-security-event
 come input non attendibile del client. `loginInformation` è come nel login di
 sessione.
 
-Dalla 0.34.0, con l'opzione `RememberedFactor` dell'[accesso condizionale](doc:conditional-access#weaker-skip-the-second-factor-on-a-remembered-device-inside-a-zone),
+Con l'opzione `RememberedFactor` dell'[accesso condizionale](doc:conditional-access#weaker-skip-the-second-factor-on-a-remembered-device-inside-a-zone),
 le route primarie (password, completamento del link via email e fine del flusso
 OIDC) accettano `useRememberedFactor` (true per impostazione predefinita; invia
 false per ignorare un dispositivo ricordato, per esempio subito dopo un
@@ -713,12 +707,12 @@ Ogni route di login risponde con un `ResultEnvelope` e gli stessi codici:
 | `Authentication.SessionLimit`, `RefreshConflict`, `RefreshSuperseded` | 409 | tutte | Esci altrove o riavvia |
 | `Authentication.ClientRejected`, `CsrfRejected` | 403 | tutte | Ricarica il contesto |
 | `Authentication.InvalidInput` | 400 | tutte | Correggi la richiesta |
-| `Authentication.AccountNotLinked` | 403 | OIDC | Avvia la registrazione del prodotto; dalla 0.27.0 il corpo contiene un [handle di registrazione](doc:oidc-login#register-an-identity-that-is-not-linked) |
+| `Authentication.AccountNotLinked` | 403 | OIDC | Avvia la registrazione del prodotto; il corpo contiene un [handle di registrazione](doc:oidc-login#register-an-identity-that-is-not-linked) |
 
 Un provider che restituisce una policy non valida è un errore dell'host e
 risponde 500.
 
-Dalla 0.35.0 il login nativo con password può nominare una chiave del dispositivo e il
+Il login nativo con password può nominare una chiave del dispositivo e il
 login può richiederne una. Solo dopo che la password è stata verificata, e solo con
 `DeviceKeyOptions.AllowLoginSecondFactor`, Tasselli cerca l'id `deviceKey` tra le chiavi
 del soggetto del client del login: se la trova, la risposta è `SecondFactorRequired` con
@@ -738,7 +732,7 @@ accesso al passo del fattore, come per TOTP.
 
 ## Accedi con un link via email
 
-Disponibile dalla **0.26.0**. Registra un `IEmailLinkLoginMailer`, aggiungi
+Registra un `IEmailLinkLoginMailer`, aggiungi
 `LoginMethods.EmailLink` e Tasselli mappa le route di richiesta e di
 completamento con `MapTasselliLogin`. Servono il resolver degli account,
 `AddTasselliOneTimeIntents` con uno store e un `ISessionPrincipalSource`. Il
@@ -765,7 +759,7 @@ services.AddScoped<IEmailLinkLoginMailer, LinkMailer>();
 | `SameClient` | true | Solo il contesto del client che ha richiesto un link può riscattarlo |
 | `PairLimit` | 5 all'ora | Login più rete, chiave `email-link.pair`; una chiave piena termina in silenzio |
 | `LoginLimits` | 10 all'ora e 30 al giorno | Login da qualsiasi rete, chiave `email-link.login`; termina in silenzio |
-| `AccountLimits` | 10 all'ora e 30 al giorno (dalla 0.29.0) | L'account a cui risolve il login, chiave `email-link.account`, quindi tutti i login di un account lo condividono; termina in silenzio. `[]` lo disattiva; un budget orario piccolo permette a una sola rete di tenere piena la chiave e sopprimere i link dell'account (vedi [password](doc:passwords#reset-a-password)) |
+| `AccountLimits` | 10 all'ora e 30 al giorno | L'account a cui risolve il login, chiave `email-link.account`, quindi tutti i login di un account lo condividono; termina in silenzio. `[]` lo disattiva; un budget orario piccolo permette a una sola rete di tenere piena la chiave e sopprimere i link dell'account (vedi [password](doc:passwords#reset-a-password)) |
 | `NetworkLimit` | 20 all'ora | Rete, chiave `email-link.network`; l'unica segnalata |
 | `MinimumDuration` | 400 ms | Da 0 a 2 secondi |
 
@@ -800,7 +794,7 @@ inviato, così il prodotto può segnarlo.
 
 ## Conferma un indirizzo email
 
-Disponibile dalla **0.30.0**. `MapTasselliEmailConfirmation()` mappa le route
+`MapTasselliEmailConfirmation()` mappa le route
 della [conferma email](doc:one-time-intents#confirm-an-email-address) sotto
 `/auth/identity/email-confirmation` per il soggetto della sessione. Richiede
 `AddTasselliIdentity`, `AddTasselliEmailConfirmation` e un
@@ -868,7 +862,7 @@ consumata; una sua eccezione arriva al gestore delle eccezioni dell'host.
 
 ## Accedi tramite un provider esterno
 
-Disponibile dalla **0.26.0**. `AddTasselliIdentityOidcLogin()` registra il
+`AddTasselliIdentityOidcLogin()` registra il
 completamento di Tasselli per il bridge di login OIDC, e `MapTasselliLogin`
 mappa poi `POST /login/browser/oidc/complete`. La chiamata di avvio deve essere
 una XHR, il callback imposta un cookie di continuazione e la SPA conclude con
@@ -878,7 +872,7 @@ cross-site di Apple sono in
 
 ## Riautenticati tramite un provider esterno
 
-Disponibile dalla **0.33.0**. Un utente che accede solo tramite un provider
+Un utente che accede solo tramite un provider
 OIDC non ha una password, quindi `POST /reauthentication/password` non può
 dargli la prova Primary che innalza la sessione dopo la registrazione di un
 fattore, e la registrazione risponde `signInAgainForMfa`.
@@ -939,7 +933,7 @@ Il flusso ha tre passi:
    solo l'`auth_time` firmato; vedi
    [scegli la freschezza](doc:identity-http#choose-the-freshness)). Il 302 della challenge diventa un 200
    `{authorizationUrl}` che mantiene gli header Set-Cookie; la SPA imposta
-   `window.location` su quell'URL. Dalla 0.33.1 `returnPath` può avere una
+   `window.location` su quell'URL. `returnPath` può avere una
    query (`/orders/42?tab=billing`); il percorso resta nel contesto lato server
    e non viene mai letto dal callback. Tutto il resto risponde 400
    `Authentication.InvalidInput`: più di 512 caratteri, nessuna `/` iniziale,
@@ -948,8 +942,7 @@ Il flusso ha tre passi:
    di RFC 3986 (lettere e cifre ASCII, `-._~!$&'()*+,;=:@/?`) o una codifica
    percentuale diversa da `%` seguito da due cifre esadecimali, e le codifiche
    di `/`, `\`, `%` e dei caratteri di controllo (`%2F`, `%5C`, `%25`, da `%00`
-   a `%1F`, `%7F`, in maiuscolo o minuscolo). Prima della 0.33.1 anche una
-   query veniva rifiutata.
+   a `%1F`, `%7F`, in maiuscolo o minuscolo).
 2. **Callback.** Il bridge valida il flusso con codice, l'issuer e il subject
    attesi e un `auth_time` non precedente all'avvio meno 30 secondi ed entro
    `StepUpMaximumAge` (con `RecentSession`, entro la
@@ -963,10 +956,10 @@ Il flusso ha tre passi:
    `returnPath`; un callback rifiutato risponde 403
    `Authentication.ReauthenticationRejected` e lascia la sessione com'era. Un
    ID token senza `auth_time` viene rifiutato allo stesso modo e registra un
-   avviso che nomina il provider e il claim mancante (dalla 0.33.1). Per il
+   avviso che nomina il provider e il claim mancante. Per il
    profilo Google, l'issuer senza schema `accounts.google.com`, con cui Google
    firma anche, vale come `https://accounts.google.com`, nel token e nel
-   collegamento salvato (dalla 0.33.1); nessun'altra grafia di alcun issuer
+   collegamento salvato; nessun'altra grafia di alcun issuer
    viene equiparata.
 3. **Completamento.** La SPA invia `{}` a `/reauthentication/external/complete`.
    Tasselli legge e cancella il cookie, controlla che sia stato creato per
@@ -976,8 +969,8 @@ Il flusso ha tre passi:
    e come momento di autenticazione l'`auth_time` del provider, non quello del
    login originale, quindi è recente solo entro `StepUpMaximumAge`
    dall'autenticazione presso il provider. Inviala nell'header di verifica
-   rafforzata con la registrazione, come la prova con password. Dalla 0.33.2
-   una prova da un provider `RecentSession` è marcata: il suo completamento e
+   rafforzata con la registrazione, come la prova con password.
+   Una prova da un provider `RecentSession` è marcata: il suo completamento e
    la `VerifiedAuthentication` riscattata hanno `RecentProviderSession` true, e
    la sua riga di audit è `Authentication.VerifiedRecentSession` invece di
    `Authentication.Verified`.
@@ -1068,7 +1061,7 @@ test di Tasselli usano un issuer controllato e non certificano alcun provider.
 
 ### Scegli la freschezza
 
-Disponibile dalla **0.33.2**. `OidcProvider.ReauthenticationFreshness` indica
+`OidcProvider.ReauthenticationFreshness` indica
 cosa deve dimostrare l'`auth_time` del provider:
 
 | Freschezza | Chiede al provider | Accetta un `auth_time` | Garanzia |
@@ -1076,7 +1069,7 @@ cosa deve dimostrare l'`auth_time` del provider:
 | `FreshLogin` (predefinita) | `prompt=login`, `max_age=0`, `auth_time` essenziale | non precedente all'avvio meno 30 secondi, entro `StepUpMaximumAge` | L'utente ha fatto l'accesso presso il provider durante questa riautenticazione |
 | `RecentSession` | solo `auth_time` essenziale | entro `ReauthenticationMaximumSessionAge`, anche prima dell'avvio | La sessione dell'utente presso il provider ha fatto l'accesso al massimo da quel tempo |
 
-`FreshLogin` è il comportamento della 0.33.1 e non richiede modifiche.
+`FreshLogin` è il valore predefinito e non richiede modifiche.
 `RecentSession` è per un provider che non supporta la riautenticazione forzata,
 come Google:
 
@@ -1168,12 +1161,12 @@ registrazione dell'app prima di attivare `SupportsReauthentication`.
 
 ## Mappa le route delle password
 
-Disponibile dalla **0.26.0**. `MapTasselliPasswordRoutes()` richiede
+`MapTasselliPasswordRoutes()` richiede
 `AddTasselliIdentity` con le password:
 
 | Metodo e percorso | Chi | Valore |
 | --- | --- | --- |
-| GET `/password-policy` | anonimo | `{minimumLength, maximumLength, minimumCharacterClasses, minimumLengthWithSecondFactor}` (l'ultimo dalla 0.27.0) |
+| GET `/password-policy` | anonimo | `{minimumLength, maximumLength, minimumCharacterClasses, minimumLengthWithSecondFactor}`  |
 | POST `/password` | sessione; ammette `RepairKinds` | `{restrictionLifted, otherSessionsRevoked}` |
 | POST `/password-reset/{profile}/request` | anonimo, con `ResetEnabled` | 202 `{}` |
 | POST `/password-reset/{profile}/complete` | anonimo, con `ResetEnabled` | 200 `{}` |
@@ -1189,7 +1182,7 @@ di rete risponde 429. Il corpo del completamento è `{token, newPassword}`:
 | --- | --- | --- |
 | `Completed` | 200 | |
 | `PolicyRejected` | 422 | `Authentication.PasswordPolicy` (`FieldValidationError`, `newPassword`); il link resta utilizzabile |
-| `Invalid`, `Expired`, `AlreadyUsed`, `CredentialChanged`, `Blocked` (0.27.0) | 400 | `Authentication.InvalidProof` |
+| `Invalid`, `Expired`, `AlreadyUsed`, `CredentialChanged`, `Blocked` | 400 | `Authentication.InvalidProof` |
 | Gate di verifica pieno | 429 con `Retry-After: 1` | `Authentication.AttemptsExceeded` |
 
 Il completamento non fa accedere e non tocca i cookie del chiamante; il client
@@ -1200,7 +1193,7 @@ detiene, la sua richiesta successiva risponde 401
 
 ## Scollega un provider di login
 
-Disponibile dalla **0.26.0**. `MapTasselliLoginProviders()` mappa `DELETE
+`MapTasselliLoginProviders()` mappa `DELETE
 /login-providers/{providerId}`: una route di sessione con
 `AcceptTasselliStepUp()` che richiede una verifica rafforzata corrente (i
 browser inviano `X-Session-CSRF`) e risponde 204. Richiede un
@@ -1227,8 +1220,7 @@ l'[impersonificazione dello staff](doc:strong-authentication#impersonate-a-user-
 
 ## Leggi lo stato di autenticazione
 
-`GET /state` restituisce la versione 2 dello stato di autenticazione (0.29.0; la
-versione 1 portava `userId` come testo libero):
+`GET /state` restituisce la versione 2 dello stato di autenticazione:
 
 ```json
 {
@@ -1265,7 +1257,7 @@ verifica rafforzata richiede solo Primary e la sessione non è una sessione di
 recupero. `providers` elenca i provider di riautenticazione configurati che il
 soggetto ha collegato, da `IReauthenticationProviderCatalog` (registrato da
 `AddTasselliOidc`) e da `IExternalAccountLinks` del prodotto; è vuoto senza
-entrambi; dalla 0.26.0 i provider collegati provengono da
+entrambi; i provider collegati provengono da
 `ILoginProviderLinks` quando è registrato e dall'obsoleto
 `IExternalAccountLinks` altrimenti. Con `?tenantId=`, `tenants` contiene solo
 quel tenant, letto tramite `GetTenantAsync`. `userId` e `actor.userId` sono il
@@ -1273,7 +1265,7 @@ testo `"D"` minuscolo dell'[id utente](doc:strong-authentication#user-ids). Alla
 versione 2 possono essere aggiunti nuovi membri; una modifica incompatibile
 diventa la versione 3.
 
-Dalla 0.34.0 compare `access`, `{ "zone": { "id", "displayName" } oppure null, "reason": null }`,
+Compare `access`, `{ "zone": { "id", "displayName" } oppure null, "reason": null }`,
 quando `AddTasselliAccess` è registrato: la zona dell'host in cui si trova l'indirizzo
 della richiesta e, con `?tenantId=`, il motivo per cui un tenant rifiuta questa sessione
 (`outsideZone`, `unknownAddress`, `rule` o `country`). Nessuna rete viene mai inviata
@@ -1282,22 +1274,20 @@ Con `RememberedFactor` o `ZoneStepUp`, `access` porta anche
 `rememberedFactor: { active, expiresAt, scope }` e `relaxations`, un elenco di
 `rememberedFactor` e `zoneStepUp`; la guida descrive quando compare ciascuno.
 
-Dalla 0.35.0, `factors.deviceKeys` è il numero di chiavi del dispositivo del soggetto su
+`factors.deviceKeys` è il numero di chiavi del dispositivo del soggetto su
 ogni client, `stepUp.methods` elenca `deviceKey` dopo `passkey` per una sessione di un
 client che possiede una chiave quando il metodo è ammesso, e `mfa.allowedFactors` può
 elencare `deviceKey`. `mfa.factorElsewhere` è scritto solo quando è vero, per una sessione
 SetupRequired il cui fattore è una chiave del dispositivo di un altro client nativo, così
 che registrarne una qui non può riuscire; non nomina nessun client, dispositivo o chiave.
-Aggiungere `deviceKeys` al record posizionale `AuthenticationFactorsStateV2` ne cambia il
-costruttore.
 
-Dalla 0.34.0 compare `features`, `{ "actionConfirmation": true }`, quando
+Compare `features`, `{ "actionConfirmation": true }`, quando
 `AddTasselliActionConfirmation` è registrato e `UseTasselliActionConfirmation` è nella
 pipeline; altrimenti è omesso: un client che invia una scrittura prima che la persona
 confermi lo controlla prima (vedi
 [proteggi i client confermabili](doc:action-confirmation#guard-confirmable-clients)).
 
-La versione 0.26.0 aggiunge tre membri. `password` compare solo quando i servizi
+Lo stato porta altri tre membri. `password` compare solo quando i servizi
 per le password sono registrati: `changeRequired` è true finché il marcatore di
 `RequireChangeAtLogin` è impostato, e `policy` è la policy di questo soggetto.
 `mfa.allowedFactors` elenca i tipi di fattore che contano. `actor`, `{ "userId":
@@ -1315,7 +1305,7 @@ o `AcceptTasselliStepUp` (consulta i
 Tasselli riscatta la prova solo dopo che l'autorizzazione ha ammesso la
 richiesta, solo su quegli endpoint e una volta per richiesta; gli altri endpoint
 non leggono né consumano mai l'header. L'unica eccezione è
-`RequireTasselliTenantMfaAsync`: dalla 0.34.0, su un endpoint senza quelle
+`RequireTasselliTenantMfaAsync`: su un endpoint senza quelle
 convenzioni riscatta da sé l'header quando una regola `StepUp` dell'host o del tenant
 corrisponde (vedi [accesso condizionale](doc:conditional-access#step-up-and-tenant-entry)). Una prova vale per una sola richiesta;
 il completamento di una registrazione avviata con una prova non ne richiede
@@ -1336,7 +1326,7 @@ Un endpoint con `RequireTasselliActionConfirmation` non riscatta mai l'header: l
 solo `POST /action-confirmations/verify`, per una challenge (vedi
 [conferma un'azione sensibile](doc:action-confirmation)).
 
-Dalla 0.34.0 un'autenticazione troppo vecchia per l'endpoint risponde 401
+Un'autenticazione troppo vecchia per l'endpoint risponde 401
 `Authentication.StepUpRequired` quando una verifica rafforzata può risolverla:
 l'account ha un TOTP o una passkey che la verifica rafforzata accetta
 (`stepUp.methods` di `GET /state`), e una prova da `/step-up/totp` o
@@ -1351,17 +1341,15 @@ solo un requisito Primary, quindi un endpoint che chiede MultiFactor richiede
 prima la registrazione di un fattore. Un livello che la sessione non raggiunge
 risponde `StepUpRequired`. La registrazione e la rimozione dei fattori e la
 rigenerazione dei codici di recupero seguono la stessa regola, e una prima
-registrazione, senza ancora un fattore, richiede una prova primaria. Prima della
-0.34.0 ogni autenticazione troppo vecchia rispondeva `ReauthenticationRequired`.
+registrazione, senza ancora un fattore, richiede una prova primaria.
 
-Dalla 0.34.0 una prova che supera ogni controllo (emessa per questa sessione,
+Una prova che supera ogni controllo (emessa per questa sessione,
 non scaduta, non usata, emessa per la verifica rafforzata) ma è sotto il livello
 che l'endpoint chiede, o sotto la garanzia della sessione stessa (una prova TOTP
 su una sessione passkey), viene consumata, e la richiesta riceve la risposta che
 riceverebbe senza prova: 401 `Authentication.StepUpRequired` dove una verifica
 rafforzata serve l'account, oppure la risposta dell'endpoint dove basta la
-sessione. Una prova del genere non alza né abbassa mai la sessione. Rispondeva
-400 `Authentication.InvalidProof` e non veniva consumata. L'header viene
+sessione. Una prova del genere non alza né abbassa mai la sessione. L'header viene
 riscattato una sola volta per richiesta, quindi un controllo successivo della
 stessa richiesta, come `RequireTasselliTenantMfaAsync` dietro il wrapper, non lo
 legge più. Ogni altra prova rifiutata, sconosciuta, falsificata, già
@@ -1384,77 +1372,6 @@ Tasselli legge l'header di verifica rafforzata: `AcceptTasselliStepUp`,
 | 409 `Authentication.Conflict` | No | L'account è cambiato durante la richiesta; riprova |
 | 409 `Impersonation.ActorRefused` | No | Mostra "non disponibile durante l'impersonificazione"; il membro dello staff termina l'impersonificazione |
 | Qualsiasi 4xx dall'endpoint dopo l'ammissione | Sì | Correggi la richiesta, poi esegui di nuovo la verifica rafforzata |
-
-## Aggiornamento dalla 0.25.0
-
-Un host che aggiorna i pacchetti e non registra né mappa nulla di nuovo mantiene
-il proprio output di rete, la propria configurazione e i propri binari, a parte
-le modifiche elencate di seguito. Procedi in quest'ordine.
-
-1. **Applica prima la migrazione.** Genera e applica la migrazione 0.26.0 prima
-   che si avvii il primo nodo 0.26.0. Le modifiche sono additive e nullable, e i
-   nodi 0.25 le ignorano, quindi la migrazione viene eseguita mentre i nodi 0.25
-   sono ancora in servizio. Senza di essa la 0.26.0 fallisce alla prima query che
-   materializza un account o una sessione; la 0.22.0 aveva la stessa regola. Il
-   modello acquisisce: `authentication_accounts.PasswordChangeRequiredUtcTicks`;
-   `one_time_intents.Login`, usata solo dai link di login via email;
-   `interactive_sessions.ContextKey`, `Persistent`, `ActorAccountKey`,
-   `ActorSessionId`, `ActorSecurityVersion` e `ActorSessionVersion` con l'indice
-   `(ActorAccountKey, RevokedUtcTicks)`; e la tabella
-   `authentication_login_continuations`, mappata da
-   `LoginContinuationConfiguration` (applicala al tuo contesto insieme alle altre
-   configurazioni di autenticazione).
-2. **Leggi le modifiche di comportamento.** Si applicano senza adesione:
-   - `TasselliAssuranceOptions.LegacyStepUpHeader` è rimossa. Una richiesta che
-     porta solo `X-Identity-Step-Up` conta come priva di prova, gli host che
-     impostano la proprietà non compilano più e un assembly compilato contro la
-     0.25 che la imposta genera `MissingMethodException`. Passa i client a
-     `X-Tasselli-Step-Up` prima di adottare la 0.26.0.
-   - `StrongAuthenticationException.ClientError` mappa
-     `Authentication.ReauthenticationRequired` (401),
-     `Authentication.InvalidProof` (400) e `Authentication.Conflict` (409), e i
-     nuovi `Authentication.AccountBlocked` (403), `Authentication.AccountNotLinked`
-     (403) e `Authentication.LastLoginMethod` (409). Dove uno dei primi tre
-     arrivava a `UseTasselliExceptionHandler`, un 500 diventa un
-     `ResultEnvelope` 4xx. Le route `/auth/session/*` e `/auth/identity/*`
-     mantengono la propria mappatura.
-   - Un soggetto con un secondo fattore consentito può impostare o reimpostare
-     una password a partire da 8 caratteri (`MinimumLengthWithSecondFactor`); i
-     soggetti con sola password mantengono 12. Imposta
-     `MinimumLengthWithSecondFactor = MinimumLength` per mantenere la regola della
-     0.25. Un soggetto che imposta 8 caratteri e poi rimuove l'ultimo fattore
-     mantiene una password sotto il minimo; solo `RequireChangeAtLogin` se ne
-     accorge, al login successivo.
-   - La lunghezza della password conta i valori scalari Unicode. Una password che
-     raggiunge il minimo solo con caratteri del piano astrale, come le emoji, può
-     essere rifiutata all'impostazione o al reset. Il login non è interessato.
-   - Un commit di prova o di registrazione di un fattore che perde la corsa sulla
-     versione dell'account solo contro un altro completamento, un avvio di sessione
-     o una scrittura sull'uso di un fattore viene ritentato (ogni nuovo tentativo
-     segue un'altra scrittura confermata, al massimo 32 tentativi entro 5 secondi,
-     poi 409 `Authentication.Conflict`), quindi due login corretti simultanei
-     dello stesso soggetto riescono entrambi. Una corsa con una scrittura di
-     sicurezza non viene mai ritentata e non emette alcuna prova; una sfida
-     consumata in concorrenza risponde `Authentication.InvalidProof`.
-   - `GET /auth/identity/state` acquisisce `password` e `mfa.allowedFactors`.
-   - `PasswordResetService.CompleteAsync` risolve la policy solo dopo che il
-     token ha corrisposto, quindi un link che non corrisponde risponde `Invalid`.
-3. **Estendi le adesioni in ordine.** Abilita quanto segue solo quando ogni nodo
-   esegue la 0.26.0:
-
-   | Adesione | Perché attende |
-   | --- | --- |
-   | `RequireChangeAtLogin` | Un nodo 0.25 rifiuta il nuovo tipo di restrizione come sessione non valida, e una scrittura della password su un nodo 0.25 non cancella il marcatore |
-   | `Impersonation.Enabled` | Un nodo 0.25 ignora le colonne dell'attore e tratterebbe una sessione di impersonificazione come quella del destinatario |
-   | Login transitori (`persistent: false`) | Un nodo 0.25 rinnova una sessione transitoria con cookie persistenti, il che vanifica "non ricordarmi" su un computer condiviso |
-   | Hook post-login al massimo una volta | Si basa sul fatto che lo store delle sessioni imposti `SessionGrant.Replayed`; lo store EF lo fa, uno store di terze parti scritto per la 0.25 no, e allora gli hook vengono rieseguiti su un login rieseguito, quindi rendili idempotenti per `Session.Id` |
-
-   Le asserzioni di sessione e la selezione del contesto sono sicure in una flotta
-   mista.
-4. **Mappa le route gruppo per gruppo.** `MapTasselliLogin`,
-   `MapTasselliPasswordRoutes`, `MapTasselliLoginProviders`,
-   `MapTasselliSessionContext` e `MapTasselliImpersonation` sono adesioni
-   separate.
 
 Avanti: [autorizza gli endpoint](doc:authorization) e
 [verifica e salva le password](doc:passwords).

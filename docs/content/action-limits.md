@@ -4,7 +4,6 @@ Use `IActionLimiter` for limits that must hold across instances and restarts,
 such as 3 recovery mails per address per hour or 20 security resets per actor
 per day. The HTTP rate limiter still protects endpoints; this limiter protects
 one business action and records each acquisition in a database transaction.
-Available since **0.22.0**.
 
 ## Register the limiter
 
@@ -110,7 +109,7 @@ and SQL Server.
 
 ## Limits used by Tasselli
 
-Since 0.25.0 the [password services](doc:passwords) and the identity passkey
+The [password services](doc:passwords) and the identity passkey
 login take attempts through `IAuthenticationAttemptLimiter`.
 `AddTasselliPasswordStore` implements it with `EfAuthenticationAttemptLimiter`,
 which runs this limiter in its own context and transaction under the context's
@@ -124,16 +123,15 @@ password that verified. The keys are `password.login.pair`, `password.login.name
 `password.reset.login`, `password.reset.network`, `passkey.login.network` and
 `passkey.login.global`, in the same `action_limits` table and under the same
 `PartitionKey` as your own limits. Do not reuse these names for product limits.
-Version 0.26.0 adds `mfa.login.pair` and `mfa.login.subject` for the second
+`mfa.login.pair` and `mfa.login.subject` cover the second
 factor of a login (a correct factor gives its subject and pair attempts back
 through `ReleaseAsync`) and `email-link.pair`, `email-link.login` and
-`email-link.network` for email login links. Version 0.29.0 adds
-`password.reset.account` and `email-link.account`, the per-account mail
-limits (10 per hour and 30 per day by default). Version 0.33.0 adds
-`external.reauth` and `external.network` for the begin of
+`email-link.network` cover email login links. `password.reset.account` and
+`email-link.account` are the per-account mail limits (10 per hour and 30 per
+day by default). `external.reauth` and `external.network` cover the begin of
 [provider reauthentication](doc:identity-http#reauthenticate-through-an-external-provider),
-with the limits of password reauthentication. Version 0.34.0 adds
-`factor.rename.subject`, the factor renames per subject over HTTP.
+with the limits of password reauthentication. `factor.rename.subject` limits the
+factor renames per subject over HTTP.
 
 ## Supported providers
 

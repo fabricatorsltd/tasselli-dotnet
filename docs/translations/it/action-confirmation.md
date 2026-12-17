@@ -1,6 +1,6 @@
 # Conferma un'azione sensibile e riautentica l'utente
 
-Disponibile dalla **0.34.0**. Un endpoint può chiedere alla persona di confermare
+Un endpoint può chiedere alla persona di confermare
 ciò che sta per fare, e di autenticarsi di nuovo, prima che la richiesta abbia
 qualsiasi effetto. Dichiari l'azione sull'endpoint, Tasselli risponde con una
 challenge finché la persona non conferma, e il tuo handler consuma un ticket
@@ -44,7 +44,7 @@ Ogni azione sceglie l'uno o l'altro requisito, entrambi o nessuno:
    mostra, quindi non protegge da chi possiede la sessione.
 2. **Autenticazione recente.** Un livello di garanzia e un'età massima, soddisfatti
    con i metodi propri dell'account: una password se ne ha una, una passkey, TOTP,
-   una chiave del dispositivo di un'app nativa (0.35.0) o un identity provider
+   una chiave del dispositivo di un'app nativa o un identity provider
    collegato. La password non viene mai chiesta a chi usa
    solo una passkey o solo SSO, perché la challenge elenca soltanto i metodi che
    l'account può usare.
@@ -262,8 +262,7 @@ Con più target, la frase e la `resource` della challenge sono quelle del primo.
 Controlli all'avvio: il nome dell'azione è di 1-64 caratteri di `[a-z0-9.-]`;
 `Describe` e `Resolve` sono impostati; l'età di assurance è al massimo
 `StepUpMaximumAge`; l'endpoint porta una sola azione, è un endpoint minimal API
-la cui data source costruisce i suoi endpoint filter (MVC non si avvia nella
-0.34), mappa solo metodi diversi da GET, HEAD, OPTIONS e TRACE e non accetta
+la cui data source costruisce i suoi endpoint filter (MVC non si avvia), mappa solo metodi diversi da GET, HEAD, OPTIONS e TRACE e non accetta
 ogni metodo (questi saltano il controllo CSRF della sessione, quindi una pagina
 estranea potrebbe consumare la finestra di challenge della persona), e né lui né
 i suoi gruppi usano `AcceptTasselliStepUp`. Due endpoint con lo stesso nome
@@ -366,7 +365,7 @@ e i valori qui sono inventati:
 | `resource`, `count` | Il primo target come risolto, e quanti target ci sono |
 | `phrase` | Cosa digitare, o null quando non ne serve una |
 | `assurance` | Il requisito effettivo, o null; `level` è `primary`, `multiFactor` oppure `phishingResistant` |
-| `methods` | I metodi di verifica rafforzata che raggiungono quel livello per questo account, nel vocabolario di `stepUp.methods` in `/state`: `passkey`, `totp`, `deviceKey` (0.35.0, solo per una sessione del client nativo che possiede una chiave), `primary`. Per `primary` leggi il blocco `reauthentication` di `/state` per password e provider. Vuoto quando `assurance` è null |
+| `methods` | I metodi di verifica rafforzata che raggiungono quel livello per questo account, nel vocabolario di `stepUp.methods` in `/state`: `passkey`, `totp`, `deviceKey` (solo per una sessione del client nativo che possiede una chiave), `primary`. Per `primary` leggi il blocco `reauthentication` di `/state` per password e provider. Vuoto quando `assurance` è null |
 | `attemptsLeft` | Frasi errate rimaste prima che la challenge si blocchi |
 | `expiresAt` | Quando la challenge smette di essere accettata |
 
@@ -411,7 +410,7 @@ conferma: inviarla risponde 400 `Authentication.InvalidInput`. La prova di verif
 rafforzata viaggia in `X-Tasselli-Step-Up`, mai nel corpo; la route non accetta
 password o codici propri. Il client ottiene la prova dalle route esistenti:
 `/step-up/totp/complete`, `/step-up/passkey/complete`,
-`/step-up/device-key/complete` (0.35.0), `/reauthentication/password` oppure la
+`/step-up/device-key/complete`, `/reauthentication/password` oppure la
 riautenticazione tramite provider (vedi [le route di identità](doc:identity-http#routes)).
 
 La route esegue questi passi, in ordine:
@@ -432,8 +431,8 @@ La route esegue questi passi, in ordine:
    verifica rafforzata, rispetto al requisito registrato nella challenge. Un
    requisito non soddisfatto risponde come il wrapper di assurance: 401
    `Authentication.StepUpRequired` o `Authentication.ReauthenticationRequired`, 400
-   `Authentication.InvalidProof` oppure 409 `Authentication.Conflict`. Dalla
-   0.34.0 una prova autentica sotto il requisito viene consumata e il controllo
+   `Authentication.InvalidProof` oppure 409 `Authentication.Conflict`. Una
+   prova autentica sotto il requisito viene consumata e il controllo
    procede come senza prova.
 5. Segna la challenge come verificata con un solo aggiornamento condizionale,
    scrive `Authentication.ActionConfirmed` nell'audit e restituisce il ticket.
@@ -456,7 +455,7 @@ aggiungono.
 
 ### Prova un'azione con una chiave del dispositivo
 
-Dalla 0.35.0 un'app nativa può rispondere alla challenge con una chiave del
+Un'app nativa può rispondere alla challenge con una chiave del
 dispositivo. Chiama `POST /auth/identity/step-up/device-key` con
 `{keyId, actionChallengeId}`, dove `actionChallengeId` è il `challengeId` della
 challenge. Tasselli carica quella challenge per questo soggetto e questa sessione,
@@ -484,7 +483,7 @@ azione.
 
 Un `IActionConfirmationStore` personalizzato che convalida `ActionVerification.Method`
 deve accettare le lettere maiuscole, perché il nome del metodo è `deviceKey`: la regola
-ora è `[A-Za-z0-9.-]`, mentre la 0.34.0 accettava `[a-z0-9.-]`.
+è `[A-Za-z0-9.-]`.
 
 ## Il ticket
 
@@ -565,7 +564,7 @@ restano su `/reauthentication/password` e sul suo limitatore di tentativi.
 
 ## Accesso condizionale
 
-Dalla 0.34.0, con `AddTasselliAccess`, l'emissione della challenge e
+Con `AddTasselliAccess`, l'emissione della challenge e
 `POST /action-confirmations/verify` sono punti `StepUp` della
 [policy di accesso](doc:conditional-access#action-confirmation), per il tenant che il
 `Resolve` dell'azione ha ammesso. Un `Deny` risponde 403 `Authentication.AccessDenied`
@@ -670,7 +669,7 @@ caratteri esadecimali minuscoli (SHA-256 con un prefisso per scopo):
 - `authentication_audit_action`: la riga di dettaglio di un evento di audit (azione,
   tipo di risorsa, digest degli id dei target, della richiesta, dello stato e della
   chiave dell'operazione, metodo). Entra nell'hash della catena solo quando esiste,
-  quindi gli hash e le esportazioni sigillati prima della 0.34.0 non cambiano.
+  quindi gli hash e le esportazioni sigillati senza di esso non cambiano.
 
 Il digest della frase tiene i nomi delle risorse fuori dalla vista, ma un nome breve
 o comune si può recuperare provando dei candidati. Tratta la tabella come dato
@@ -691,27 +690,8 @@ rispondono 503 `Authentication.ActionConfirmationUnavailable` con `no-store`: nu
 viene confermato e la transazione dell'handler fa rollback; uno store personalizzato
 che lancia qualsiasi altra eccezione risponde 500.
 
-## Migra da ConfirmationMode
-
-`ConfirmationMode` e `RequireAuthConfirmationError` sono `[Obsolete]` dalla 0.34.0 e
-verranno rimossi nella **0.36.0**. Descrivevano un token `X-Auth-Confirmation`
-legato a metodo, percorso e hash del corpo. In Tasselli nulla lo emetteva o lo
-controllava, e presupponeva una password locale. Tasselli compila con gli avvisi
-come errori, quindi un host che li usa e fa lo stesso non compila sulla 0.34.0
-finché non migra o non sopprime CS0618.
-
-Per migrare, dichiara l'azione con `RequireTasselliActionConfirmation` e smetti di
-restituire `RequireAuthConfirmationError`. Il tipo di errore
-`ErrorType.RequireAuthConfirmation` (5) resta e ora porta
-`ActionConfirmationRequiredError`, quindi un client che si basa su `error.type`
-continua a funzionare. Il codice passa da `Auth.ConfirmationRequired` a
-`Authentication.ActionConfirmationRequired`, e i membri `actionToken`,
-`expiresInSeconds` e `mode` lasciano il posto ai membri della challenge descritti
-sopra.
-
 ## Riautenticazione dedicata per utenti con solo OIDC
 
-Disponibile dalla **0.15.0**. La 0.14.0 supporta solo Login e Link.
 `OidcLoginPurpose.Reauthenticate` usa un contesto gestito dal server che associa
 soggetto e sessione correnti, hash del binding di sessione, issuer e subject già
 collegati e hash dell'operazione. Il flusso usa soltanto l'associazione esistente,
@@ -721,7 +701,7 @@ stato corrente prima del redirect, alla callback e in modo atomico con il
 completamento e l'audit del prodotto. Il prodotto deve registrare un adattatore che
 verifichi effettivamente l'ammissione e costruire i record di contesto sul server,
 senza accettarli da JSON del browser.
-Dalla **0.33.0** `AddTasselliIdentityOidcReauthentication` fornisce questa
+`AddTasselliIdentityOidcReauthentication` fornisce questa
 autorità e le route intorno a essa per gli host con identità Tasselli, che si
 concludono con una prova di verifica rafforzata Primary: vedi
 [riautenticarsi tramite un provider esterno](doc:identity-http#reauthenticate-through-an-external-provider).
@@ -748,7 +728,7 @@ in UTC gli orari delle prove persistite o trasmesse. Una nuova callback,
 l'emissione di un token o la selezione dell'account da sole non dimostrano
 un'autenticazione recente. I claim `amr` e `acr` del provider non attestano
 automaticamente l'MFA locale o la resistenza al phishing.
-Dalla 0.33.2 a un provider con `ReauthenticationFreshness = RecentSession` viene
+A un provider con `ReauthenticationFreshness = RecentSession` viene
 chiesto solo il claim essenziale `auth_time`, e il bridge accetta una sessione
 del provider che ha fatto l'accesso entro la sua
 `ReauthenticationMaximumSessionAge`, anche prima dell'intento: una garanzia più
@@ -762,7 +742,7 @@ verificato, il binding esatto della sessione corrente e l'ora di autenticazione
 del provider. Un'authority dell'host che completa una riautenticazione tramite
 provider passa `verification.Freshness ==
 OidcReauthenticationFreshness.RecentSession` all'overload con
-`recentProviderSession` (0.33.2); l'overload senza registra una prova da nuovo
+`recentProviderSession`; l'overload senza registra una prova da nuovo
 accesso. La chiamata emette e registra nell'audit una prova StepUp monouso,
 utilizzabile solo per lo step-up. Una policy MFA più rigorosa richiede una prova
 adeguata. Al consumo della prova, il flusso controlla nuovamente recenza, livello
@@ -796,7 +776,7 @@ nella tua transazione. Se la riautenticazione viene annullata o fallisce, la
 sessione corrente resta intatta e si offre un metodo supportato oppure un esito
 esplicito di indisponibilità.
 
-Dalla **0.24.0** un prodotto può anche aprire una breve
+Un prodotto può anche aprire una breve
 [elevazione della sessione](doc:strong-authentication#session-elevation) con una
 sola prova di step-up, così le chiamate sensibili dei minuti successivi superano
 RequireCurrentAssuranceAsync senza una nuova richiesta. Un'elevazione dimostra
@@ -806,7 +786,7 @@ Un'azione soddisfa il proprio requisito tramite un'elevazione solo con
 richiedono una frase digitata, mantieni una prova per operazione riscattata con
 RedeemAsync e chiama RequireCurrentAssuranceAsync(false).
 
-Dalla **0.25.0** un endpoint può dichiarare la recenza e il livello di
+Un endpoint può dichiarare la recenza e il livello di
 garanzia richiesti con RequireTasselliAssurance, e il client invia una prova
 di verifica rafforzata nell'header `X-Tasselli-Step-Up`; Tasselli la
 riscatta dopo l'autorizzazione, una volta per richiesta. Consulta
