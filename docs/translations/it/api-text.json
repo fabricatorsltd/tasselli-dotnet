@@ -8,7 +8,7 @@
   "\"JsonLines\" or \"Csv\" for exports.": "\"JsonLines\" o \"Csv\" per gli export.",
   "\"JsonLines\" or \"Csv\" for exports; null for verifications.": "\"JsonLines\" o \"Csv\" per gli export; null per le verifiche.",
   "Login or Link; the sinks never run for a reauthentication.": "Login o Link; le sink non vengono mai eseguite per una riautenticazione.",
-  "Network failure, timeout, 5xx, 429 or an unavailable secret: retry later.": "Errore di rete, timeout, 5xx, 429 o un secret non disponibile: riprovare più tardi.",
+  "Network failure, timeout, 5xx, 429, an unavailable secret, a provider this host does not configure, or an account key that does not match its provider: retry later.": "Errore di rete, timeout, 5xx, 429, un secret non disponibile, un provider che questo host non configura o una chiave di account che non corrisponde al suo provider: riprovare più tardi.",
   "OidcLoginContext.ContextId of the completed login.": "OidcLoginContext.ContextId del login completato.",
   "Once per request: the same value again is accepted, a different one throws.": "Una volta per richiesta: lo stesso valore di nuovo viene accettato, uno diverso lancia un'eccezione.",
   "One provider token to revoke, with the account and OAuth client it was issued to.": "Un token del provider da revocare, con l'account e il client OAuth a cui è stato emesso.",

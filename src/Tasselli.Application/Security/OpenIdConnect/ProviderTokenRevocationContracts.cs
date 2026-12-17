@@ -59,7 +59,7 @@ public enum ProviderTokenRevocationOutcome
     /// <summary>The provider refused the request: client authentication or a malformed request.</summary>
     Rejected = 4,
 
-    /// <summary>Network failure, timeout, 5xx, 429 or an unavailable secret: retry later.</summary>
+    /// <summary>Network failure, timeout, 5xx, 429, an unavailable secret, a provider this host does not configure, or an account key that does not match its provider: retry later.</summary>
     Unavailable = 5,
 }
 
