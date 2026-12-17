@@ -71,7 +71,7 @@
   non crea una nuova chiave e fallisce in modo chiuso: un login non conserva
   nulla, il pruner non tocca righe e una cancellazione mantiene ogni riga con
   `RerunAfter`; ripristina la riga chiave da un backup.
-  `ProviderGrantRecord.Version` è un concurrency token, quindi scritture
+  `ProviderGrantRecord.Version` è un token di concorrenza, quindi scritture
   concorrenti sullo stesso grant non si sovrascrivono.
   Un host che non la chiama non vede alcun cambiamento.
 - Corretto: `EfStrongAuthenticationStore.PruneSessionsAsync` elimina anche le

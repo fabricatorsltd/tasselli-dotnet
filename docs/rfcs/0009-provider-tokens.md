@@ -1321,9 +1321,11 @@ Implementation notes for phase two, where the code reads this document one way:
   an `IAuthenticationStateProtector` and an internal marker that `AddTasselliIdentity`
   registers with the pruner's hosted service, so a host that registers the authority on its
   own still fails at start rather than run without a pruner.
-- `provider_grants` has a `Version` column, bumped by every replacement. Deletes and
-  retries apply only to the version that was read, so a refreshed token is never deleted
-  as if it had been revoked.
+- `provider_grants` has a `Version` column, a concurrency token bumped by every write of the
+  material, the binding or the queue state (a login, a replacement, a binding, an unlink, an
+  unbound row that expired); the pruner's lease is not. Deletes, retries and saves apply
+  only to the version that was read, so a refreshed token is never deleted as if it had been
+  revoked and two writers never overwrite each other.
 - A row that cannot be read is never deleted by the pruner. An unbound one is not reached
   by an erasure either, so it is kept and signalled again every six hours.
 - Expired unbound Login rows follow the unlink schedule and `MaximumUnlinkAttempts`.
@@ -1357,8 +1359,9 @@ Implementation notes for phase two, where the code reads this document one way:
   revokes and deletes nothing: its pruner pass touches no row, and an erasure keeps every row
   of the subject and reports `Partial` with a rerun after six hours, since the payloads may
   still be revocable. Only a payload that cannot be read on its own is deleted as abandoned by
-  an erasure. Deleting the key row by hand leaves the existing rows unfindable by a login and
-  kept by every erasure: restore it from a backup.
+  an erasure. A missing key row while grant rows are left is treated as one that cannot be
+  read: no node makes a new key. Deleting the key row by hand leaves the existing rows
+  unfindable by a login and kept by every erasure: restore it from a backup.
 
 ## Security considerations
 

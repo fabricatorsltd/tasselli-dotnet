@@ -31,7 +31,7 @@ public sealed class ProviderGrantStoreOptions
 /// </summary>
 public interface IProviderGrantStore
 {
-    /// <summary>Binds every active client row of the account to subject, replacing an earlier binding; for registrations finished outside Tasselli identity.</summary>
+    /// <summary>Binds every active client row of the account to subject, replacing an earlier binding; for registrations finished outside Tasselli identity. Throws InvalidOperationException while the account hash key cannot be read or its row is missing.</summary>
     Task BindAsync(
         ProviderAccountKey account,
         AuthenticationSubject subject,
@@ -45,7 +45,7 @@ public interface IProviderGrantStore
         CancellationToken cancellationToken
     );
 
-    /// <summary>For hosts that refresh tokens themselves: replaces the stored material of one client with token. A row that does not exist is left alone.</summary>
+    /// <summary>For hosts that refresh tokens themselves: replaces the stored material of one client with token. A row that does not exist is left alone. Throws InvalidOperationException while the account hash key cannot be read or its row is missing, and DbUpdateConcurrencyException when other writes to the row conflicted five times in a row.</summary>
     Task ReplaceAsync(
         ProviderAccountKey account,
         string oauthClientId,
