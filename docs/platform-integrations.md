@@ -1,23 +1,22 @@
 # Optional platform integrations
 
-Introduced in release `0.6.0`, adding optional integrations to the 0.5.0 baseline.
 These are reusable adapters, not a business application installation or a production identity,
 licensing, durable-job or fiscal implementation. No frontend is included.
 
-Release **0.12.0** adds reviewed host composition helpers,
+Reviewed host composition helpers,
 default metadata/template caches and the latest stable dependencies compatible
-with the selected .NET/EF 10 baseline. See [dependency pins](dependency-baseline.md)
+with the selected .NET/EF 10 baseline are supplied. See [dependency pins](dependency-baseline.md)
 and [cache behavior](content/caching.md). Consumers select the release explicitly.
 
 ## Capability register
 
 | Capability | Source state | Evidence / remaining boundary |
 | --- | --- | --- |
-| Public authorization and diagnostic capability gate | Supplied in 0.14.0 | [Authorization](content/authorization.md); products supply current identity/resource/grant adapters; 0.13.0 does not contain this increment |
-| Runtime secret protection and EF key-ring registration | Implemented in 0.13.0 | See [secret protection](secret-protection.md); products own records, key-ring migrations and old-format migration |
-| Hostname relay opt-in, template-owned escaping, named timing, configurable docs and worker logging | Implemented in 0.13.0 | See [host compatibility](host-compatibility.md); no consumer migration or rollout is implied |
-| `AddTasselliHandlers`, endpoint discovery, module ordering/model contributions | Implemented in 0.12.0 | Covers all handler shapes, explicit host overrides, invalid graphs and shared EF composition |
-| Default bounded Scriban syntax and approved-assembly metadata caches | Implemented in 0.12.0 | Concurrent render isolation, expiry/capacity, source changes and discovery reuse tests |
+| Public authorization and diagnostic capability gate | Supplied | [Authorization](content/authorization.md); products supply current identity/resource/grant adapters |
+| Runtime secret protection and EF key-ring registration | Implemented | See [secret protection](secret-protection.md); products own records, key-ring migrations and old-format migration |
+| Hostname relay opt-in, template-owned escaping, named timing, configurable docs and worker logging | Implemented | See [host compatibility](host-compatibility.md); no consumer migration or rollout is implied |
+| `AddTasselliHandlers`, endpoint discovery, module ordering/model contributions | Implemented | Covers all handler shapes, explicit host overrides, invalid graphs and shared EF composition |
+| Default bounded Scriban syntax and approved-assembly metadata caches | Implemented | Concurrent render isolation, expiry/capacity, source changes and discovery reuse tests |
 | Central `net10.0`, SDK selection, transitive pinning, locked restore | Implemented | Shared verification gate; no consumer upgrade implied |
 | EF-free FusionCache adapter and compatibility facade | Implemented | Cache behavior and independently restored cache-only package consumer |
 | Serilog JSON, W3C correlation and configurable OpenTelemetry | Implemented | Host composition and log canary tests; real remote collector deployment remains product-owned |
@@ -127,11 +126,10 @@ Input/depth/loop/recursion/output bounds and cancellation apply per render. This
 not a hostile-code sandbox or hard CPU isolation. Product templates, recipients,
 consent, localization and secret configuration stay outside Tasselli.
 
-Version 0.16.0 separates `TemplateRenderOptions` from parsed-template cache
+`TemplateRenderOptions` is separate from parsed-template cache
 options. Defaults are 64 Ki characters of reviewed template source, 1 Mi
 characters each for the JSON model and rendered output, and 10,000 loop
-iterations. Published 0.16.0 constrains their upper values; version 0.17.0
-allows trusted hosts to raise or lower any positive budget independently of
+iterations. Trusted hosts can raise or lower any positive budget independently of
 the [MIME/provider byte policy](connected-mail.md#rendering-and-message-size-policy).
 Only syntax trees are cached: model data and rendered content remain private to
 the operation. Pass the rendering configuration as the second callback to
@@ -157,7 +155,7 @@ durable queues and pacing. No automatic splitting or queue/pacing engine is adde
 
 ## Shared module persistence
 
-Status: **supplied in 0.18.0**, not included in 0.17.0.
+Status: supplied.
 `Tasselli.Infrastructure.Persistence.IModuleDbContextFactory` returns a fresh
 shared `DbContext` without exposing the host's concrete context type to modules.
 The host registers its existing `IDbContextFactory<TContext>` and calls
@@ -237,12 +235,12 @@ assembly-keyed immutable metadata; see [default caches](content/caching.md).
 ## Observability and the future load-time widget
 
 `UseTasselliRequestDiagnosticsWithPolicy` records backend time up to response start.
-Starting in 0.14.0, default response disclosure is off, including in
+Default response disclosure is off, including in
 Development. Prefer the [public authorization gate](content/authorization.md):
 `UseTasselliRequestDiagnostics` requires both explicit environment enablement
 and current permission. The low-level API retains explicit
 `ExposeInDevelopment = true` or a product-owned `DisclosurePolicy` for
-compatibility; 0.13.0 originally enabled Development exposure by default.
+compatibility.
 Trace correlation follows the same disclosure rule.
 There is no blanket `Timing-Allow-Origin` header. Cross-origin/BFF exposure is a
 product decision, including authorized propagation of the original trace.
@@ -283,15 +281,15 @@ Publish through the product outbox after commit, and let clients refresh current
 authorized state after reconnect. A group hash is routing, not authorization.
 Scale-out and revocation of established subscriptions need product acceptance.
 
-From 0.21.3 the mapping sets `CloseOnAuthenticationExpiration`, so a connection
+The mapping sets `CloseOnAuthenticationExpiration`, so a connection
 closes once its authentication ticket's `ExpiresUtc` passes. Schemes that leave
 it unset, such as a custom `IInteractiveSessionStore` that does not set
-`SessionState.TokenExpiresAt`, keep the previous behavior. With Tasselli
+`SessionState.TokenExpiresAt`, do not close on expiry. With Tasselli
 sessions every connection reconnects at least once per access lifetime (default
 5 minutes). Each reconnect has a new connection id, so rejoin groups in
 `OnConnectedAsync`; pushes sent during the gap are lost, so clients refresh state
 after reconnecting. Use SignalR automatic reconnect and refresh credentials
-inside `accessTokenFactory`, which is awaited before negotiate. Since 0.32.0 a
+inside `accessTokenFactory`, which is awaited before negotiate. A
 registry also closes a revoked session's connections as soon as the revocation
 commits (see
 [Immediate close on revocation](content/strong-authentication.md#immediate-close-on-revocation)).
@@ -404,7 +402,7 @@ its constructor-before-property convention conflicts with this product's request
 layout. `Tasselli.Authoring.Tool` supplies the Roslyn check `TAS0001` instead:
 state/properties, constructors, public behavior, private helpers, then nested types.
 It skips build/generated sources and migrations. The same profile and tool check
-new Tasselli adapters themselves; existing 0.5 source is not reformatted wholesale.
+new Tasselli adapters themselves; existing source is not reformatted wholesale.
 
 ```bash
 dotnet tool install Tasselli.Authoring.Tool --version 0.6.0

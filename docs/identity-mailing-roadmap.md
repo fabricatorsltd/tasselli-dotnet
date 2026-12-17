@@ -12,23 +12,23 @@ ceremonies, opaque browser/native sessions, transactional EF mappings, MailKit
 submission and Scriban rendering. Product hosts supply the identity directory,
 trusted authority/principal resolution, migrations and real authorization policy.
 
-The legacy mail port retains one configured SMTP transport. Version 0.8.0 also
-supplies connection-bound SMTP/Graph dispatch, Cc/Bcc and reply/thread metadata.
-OAuth grant lifecycle, actual reading and attachments remain separate requirements.
+The legacy mail port retains one configured SMTP transport. Connection-bound
+SMTP/Graph dispatch, Cc/Bcc and reply/thread metadata are also supplied.
+OAuth grant lifecycle, actual reading and incoming attachments remain separate requirements.
 
 ## Tasselli responsibilities
 
 | Area | Reusable extension | Product-owned boundary |
 | --- | --- | --- |
-| OIDC | ASP.NET Core bridge for Google and Apple, official Microsoft validation for explicit directories and multitenant aliases in 0.21.1, and mandatory bounded intent/completion ports | User creation/linking, admitted tenants, primary-proof/MFA mapping, native handoff and allowed deployments |
-| Password hashing | Argon2id password hashing supplied through Infrastructure; since 0.25.0 opt-in protected storage, enumeration-safe verification, attempt limits, import and a reset service ([passwords](doc:passwords)) | Login lookup, login and reset routes, reset mail delivery and account lifecycle |
+| OIDC | ASP.NET Core bridge for Google and Apple, official Microsoft validation for explicit directories and multitenant aliases, and mandatory bounded intent/completion ports | User creation/linking, admitted tenants, primary-proof/MFA mapping, native handoff and allowed deployments |
+| Password hashing | Argon2id password hashing supplied through Infrastructure; opt-in protected storage, enumeration-safe verification, attempt limits, import and a reset service ([passwords](doc:passwords)) | Login lookup, login and reset routes, reset mail delivery and account lifecycle |
 | Mail connections | Provider-neutral references, capabilities, grant/token lifecycle and protected-store ports | Ownership, current authorization, credential persistence, consent and disconnect workflow |
-| Sending | Connection-bound SMTP submission, separately selected Microsoft Graph and Gmail adapters, and since 0.24.0 a durable outbox with retry and a delivery log | Sender admission, system versus customer connection selection, observer actions on failed and unknown mail |
+| Sending | Connection-bound SMTP submission, separately selected Microsoft Graph and Gmail adapters, and a durable outbox with retry and a delivery log | Sender admission, system versus customer connection selection, observer actions on failed and unknown mail |
 | Reading | Bounded folder/message/continuation/checkpoint contracts; later Graph/IMAP adapters | Durable ingestion, shared mail storage, app projections, leases, retention and privacy |
 
-The released implementation supplies SMTP/Graph sending and common connection/
-reading contracts. Incoming Graph/IMAP synchronization, attachments and webhook
-workers remain a separate increment. New code reuses the existing MimeKit dependency
+The current implementation supplies SMTP/Graph sending and common connection/
+reading contracts. Incoming Graph/IMAP synchronization, incoming attachments and webhook
+workers remain separate work. New code reuses the existing MimeKit dependency
 and .NET HTTP primitives; it introduces no Graph SDK or new OAuth library.
 
 ## Identity and mailbox authorization are separate

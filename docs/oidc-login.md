@@ -1,7 +1,6 @@
 # External login with product-owned admission
 
-Status: supplied in Tasselli 0.9.0. The older 0.8.0 packages do not contain this
-adapter. No real provider applications or callbacks are configured.
+Status: supplied. No real provider applications or callbacks are configured.
 
 ## Ownership
 
@@ -42,7 +41,7 @@ IOidcClientSecretSource. No permissive or process-local production fallback exis
 Configure persistent shared Data Protection keys with the correct application
 discriminator. Call `UseAuthentication()` before product endpoints. Configure
 trusted proxy forwarding before authentication; callback scheme/host must match
-PublicOrigin exactly. The released default has no path base; the 0.19.0
+PublicOrigin exactly. The default has no path base; the
 BFF transport below adds an explicit public prefix.
 
 From a CSRF-protected product POST, call OidcLoginBridge.BeginAsync with the fixed
@@ -75,7 +74,7 @@ trusted product context and a five-minute lifetime. TryConsumeAsync atomically
 checks all of those fields, creation/expiry and unused state across instances.
 Mismatches must not consume another intent. Prune expired data using host policy.
 The bridge independently checks the returned intent before product completion.
-Since 0.30.0, `AddTasselliOidcLoginIntentStore<TContext>()` registers an EF store
+`AddTasselliOidcLoginIntentStore<TContext>()` registers an EF store
 with this contract, and `AddTasselliOidcClientSecrets(section)` reads client
 secrets from configuration (not for Apple, whose secret is a signed JWT); see
 [store the intents](doc:runtime-external-login#store-the-intents) and
@@ -101,15 +100,15 @@ Native handoff/client UX and physical-device acceptance remain product work.
 
 ## Sign in through Tasselli
 
-Available since **0.26.0**, for browsers. The completion port above stays the
+This is for browsers. The completion port above stays the
 product's, and a product that wrote its own `IOidcLoginCompletion` keeps it:
 `AddTasselliIdentityOidcLogin()` registers `TasselliOidcLoginCompletion` only
 when the host registered none, and a product completion calls
 `TasselliOidcLogin.CompleteLoginAsync` for the Login contexts it does not
 handle itself. Link contexts stay product-owned; Reauthenticate contexts too,
-unless the host calls `AddTasselliIdentityOidcReauthentication` (since 0.33.0, see
+unless the host calls `AddTasselliIdentityOidcReauthentication` (see
 [provider reauthentication](doc:identity-http#reauthenticate-through-an-external-provider)). Runtime providers have the
-same flow through `AddTasselliIdentityExternalLogin()` (since 0.30.0): see
+same flow through `AddTasselliIdentityExternalLogin()`: see
 [sign in through Tasselli](doc:runtime-external-login#sign-in-through-tasselli). The call
 needs `AddTasselliIdentity`, a host `ILoginProviderLinks` and an
 `ILoginContinuationStore`; a missing port fails start with
@@ -159,7 +158,7 @@ The flow has three steps:
    `ILoginProviderLinks.ResolveAsync`, which maps provider, issuer and subject to
    a subject and never goes by email. For a linked subject it reads the account
    versions and stores a login continuation; for a subject that is not linked it
-   records `notLinked` and, from **0.27.0**, stores the validated identity behind
+   records `notLinked` and stores the validated identity behind
    a registration handle (see below). It then writes the `__Host-tasselli-continuation` cookie
    (`HttpOnly`, `Secure`, `SameSite=Lax`, 5 minutes) sealed with the binding hash,
    and the bridge redirects to the return path. Setting the cookie on Apple's
@@ -179,20 +178,20 @@ The flow has three steps:
    is still in progress), so the client can submit again, and a retry after a lost
    response still finds the cookie and gets the same session.
 
-`ILoginProviderLinks` replaces `IExternalAccountLinks`, which is obsolete and
-removed in 0.28. `ListLinkedProvidersAsync` keeps the old contract. `ResolveAsync`
+`ILoginProviderLinks` is the host port for linked providers.
+`ListLinkedProvidersAsync` lists them. `ResolveAsync`
 returns an `AccountResolution` (null when not linked, `Blocked` with a reason for
-a blocked link) and may still provision on a first login; from 0.27.0 the
+a blocked link) and may still provision on a first login; the
 product can instead register the account through the handle described below.
 `UnlinkAsync` serves the
-[unlink route](doc:identity-http#unlink-a-login-provider). Tasselli consumers
-resolve the new port first and fall back to the old one at request time, so a host
-that registers only `IExternalAccountLinks` keeps its `/state` output and keeps
-starting.
+[unlink route](doc:identity-http#unlink-a-login-provider). Tasselli resolves
+`ILoginProviderLinks` first and falls back to the obsolete `IExternalAccountLinks`
+at request time, so a host that registers only the obsolete port keeps its `/state`
+output and keeps starting.
 
 ### Register an identity that is not linked
 
-From **0.27.0**, when `ResolveAsync` returns null the callback stores the
+When `ResolveAsync` returns null the callback stores the
 validated identity server-side (provider, issuer, subject, `email` and
 `email_verified` exactly as the provider asserted them, the optional name and
 picture claims, the application and the client binding) and the finish route
@@ -276,20 +275,19 @@ controls to the target would outlive the impersonation.
 ## Provider profiles
 
 - Google uses its fixed authority and code/PKCE S256 flow. Its default scopes are
-  openid/email/profile since 0.31.0 (openid/email before); 0.20.0 adds
-  [an explicit scope list and optional profile data](doc:oidc-scopes-profile).
+  openid/email/profile; an
+  [explicit scope list and optional profile data](doc:oidc-scopes-profile) are supported.
 - Apple uses its fixed authority, code flow and form_post callback. PKCE is explicitly
   disabled for this profile, rather than inferred from another provider. Only signed
   identity claims are returned; Apple's unsigned first-login profile is ignored.
-  From **0.21.2**, a signed `is_private_email` claim is exposed as
+  A signed `is_private_email` claim is exposed as
   [`IsPrivateEmail`](doc:oidc-scopes-profile#read-optional-email-claims).
   IOidcClientSecretSource supplies a runtime signed client-secret JWT. The
   AppleClientSecret.Create helper signs ES256 with a server-owned P-256 key, explicit
   team/client/key IDs and a lifetime of one minute to one day; the caller owns key
   loading, protection and rotation. No key is serialized into login state.
-- Microsoft defaults to openid/email/profile scopes since 0.31.0 (openid/email
-  before), like Google. It accepts a canonical directory GUID. From **0.21.1**,
-  its explicit `MicrosoftTenantId` can also be `common` (organizational and personal accounts),
+- Microsoft defaults to openid/email/profile scopes, like Google. It accepts a
+  canonical directory GUID. Its explicit `MicrosoftTenantId` can also be `common` (organizational and personal accounts),
   `organizations` (organizational accounts) or `consumers` (personal accounts).
   These profiles use the official Microsoft issuer and signing-key issuer
   validators, require the signed canonical `tid` to match the exact tenant issuer,
@@ -297,7 +295,7 @@ controls to the target would outlive the impersonation.
   The returned issuer is the actual tenant issuer, never the `common` alias.
   Account admission remains the completion adapter's responsibility. Existing
   explicit-GUID profiles and their namespaces remain unchanged.
-  From **0.21.2**, a signed `xms_edov` claim is exposed as
+  A signed `xms_edov` claim is exposed as
   [`EmailDomainOwnerVerified`](doc:oidc-scopes-profile#read-optional-email-claims);
   Microsoft emits it only when the app registration enables that optional claim.
 
@@ -310,18 +308,16 @@ Microsoft sign-in requests no Graph grant: mailbox OAuth consent remains separat
 
 ## Evidence and limits
 
-Version **0.15.0** adds a separate Reauthenticate purpose; it is
-not in published 0.14.0. See [dedicated reauthentication](doc:action-confirmation#oidc-only-users-dedicated-reauthentication)
+A separate Reauthenticate purpose exists. See [dedicated reauthentication](doc:action-confirmation#oidc-only-users-dedicated-reauthentication)
 for issuer capability opt-in, expected linked identity, live session/operation
 admission, signed auth_time and one-use primary StepUp integration. Ordinary
 Login and Link retain their existing semantics. No provider is opted in by
 default and controlled issuer tests do not certify any live provider profile.
-Since 0.25.0 `AddTasselliOidc` also registers an
+`AddTasselliOidc` also registers an
 `IReauthenticationProviderCatalog` with the IDs of the providers whose
 `SupportsReauthentication` is true. Only the
 [authentication state](doc:identity-http#read-the-authentication-state) reads
-it, together with the product's `ILoginProviderLinks` (or, before 0.26.0, its
-`IExternalAccountLinks`), to list the providers a user can reauthenticate with.
+it, together with the product's `ILoginProviderLinks` (or the obsolete `IExternalAccountLinks`) to list the providers a user can reauthenticate with.
 
 Controlled HTTPS issuer fixtures exercise real discovery/JWKS retrieval, signed
 token exchange, PKCE, Apple's form POST, invalid signatures/issuer/audience/nonce,
@@ -341,9 +337,9 @@ References: [official OIDC integration](https://learn.microsoft.com/en-us/aspnet
 [Apple authentication](https://developer.apple.com/documentation/signinwithapple/authenticating-users-with-sign-in-with-apple),
 [Microsoft OIDC protocol](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc).
 
-## Native token exchange and authenticated BFFs (0.19.0)
+## Native token exchange and authenticated BFFs
 
-Status: **supplied in 0.19.0**, not included in 0.18.0. No frontend, provider-console
+Status: supplied. No frontend, provider-console
 configuration or physical-device acceptance is implied by these APIs.
 
 Native SDK tokens use a separate entry point. The existing web callback still
@@ -479,9 +475,9 @@ Protocol references: [native OAuth topology](https://www.rfc-editor.org/rfc/rfc8
 [Google backend ID-token validation](https://developers.google.com/identity/sign-in/web/backend-auth),
 [Apple server authentication](https://developer.apple.com/documentation/signinwithapple/authenticating-users-with-sign-in-with-apple).
 
-## Keep and revoke provider tokens (0.36.0)
+## Keep and revoke provider tokens
 
-Status: **supplied in 0.36.0**, not included in 0.35.0. Everything here is opt-in: a
+Status: supplied. Everything here is opt-in: a
 provider with the default `TokenRetention.None` discards provider tokens exactly as
 before, and a host that registers no sink sees no change in behavior, logs or wire output.
 The design is [RFC 0009](https://github.com/fabricatorsltd/tasselli-dotnet/blob/main/docs/rfcs/0009-provider-tokens.md).
@@ -546,7 +542,7 @@ handling, once per completed login or link, in the request:
 | Flow | Purpose | The sinks run |
 | --- | --- | --- |
 | Redirect, fixed or runtime provider | Login, Link | After `IOidcLoginCompletion.CompleteAsync` or `IExternalLoginCompletion.CompleteAsync` returned, before the redirect |
-| Native (see [the native guide](doc:mobile-authentication#keep-provider-tokens-from-a-native-login-0360)) | Login, Link | After the completion returned and the code, if any, was redeemed |
+| Native (see [the native guide](doc:mobile-authentication#keep-provider-tokens-from-a-native-login)) | Login, Link | After the completion returned and the code, if any, was redeemed |
 | Any | Reauthenticate | Never |
 | Any | The completion threw | Never; the tokens are dropped |
 

@@ -1,15 +1,13 @@
 # Browser and Capacitor authentication
 
-Status: backend integration supplied in **0.7.0**, with the session-policy and
-login-information corrections below supplied in **0.7.1**.
-Version 0.7.0 still invalidates all sessions on every
-factor mutation and does not expose these new APIs. The
+Status: backend integration supplied, including the session policy and
+login information below. The
 backend lifecycle is tested over HTTP and real databases. Physical devices,
 Capacitor bridges and frontend acceptance remain product integration work.
 
 ## One lifecycle, two transports
 
-Version **0.15.0** adds explicit fresh OIDC primary
+The package supplies explicit fresh OIDC primary
 reauthentication and opt-in local factor renewal from an existing session.
 See [the reauthentication contract](doc:action-confirmation). These
 primitives do not replace the browser/native session or revoke other families.
@@ -47,7 +45,7 @@ ISessionPrincipalSource. Resolve the actor from verified server identity or a
 protected pending-login context, never from an anonymous user ID or biometric
 flag. Resolve current enabled status, roles and required methods/assurance on
 login, refresh and protected requests. OIDC and magic-link verification remain
-host integrations; since 0.25.0 password verification can use the
+host integrations; password verification can use the
 [password services](doc:passwords) and the policy can come from
 [the identity routes](doc:identity-http). CompletePrimaryLoginAsync exchanges a verified, fresh
 host actor for a one-use completion proof; it cannot bypass required MFA or make
@@ -95,7 +93,7 @@ Successful responses and authentication errors use Cache-Control: no-store.
 | GET /browser/sessions or /native/sessions | Requires active access and an unrestricted session; lists the subject's live sessions in this application (see below) |
 | GET /me | Requires the TasselliSession scheme; returns bounded session metadata |
 
-The error body of these routes is the flat `{code, traceId}`. Since 0.35.0 a login refused
+The error body of these routes is the flat `{code, traceId}`. A login refused
 with `Authentication.MfaSetupRequired` for a subject whose only factor is a device key of
 another native client adds `factorElsewhere: true` to it, written only for that case (see
 [the native app guide](doc:native-app#let-another-client-say-where-the-key-is)).
@@ -326,7 +324,8 @@ creation/expiry, original authentication time, method and assurance. No continuo
 location tracking or per-request last-seen writes are introduced.
 
 Information is saved only in a successful initial-login transaction, encrypted
-in nullable ProtectedLoginInformation with a session-specific protection purpose.
+in ProtectedLoginInformation, a nullable string column on interactive_sessions
+(maximum length 16384), with a session-specific protection purpose.
 Audit failure rolls it back. Login retries return the original committed snapshot;
 refresh does not overwrite it or renew the GPS timestamp. The authenticated /me
 response and login response expose the caller's own snapshot. The session list
@@ -339,20 +338,7 @@ pruning deletes metadata with the expired family; schedule it and select suitabl
 session lifetimes/retention before enabling capture. It is not an automatic
 independent retention service for location data.
 
-## Upgrade from 0.7.0
-
-Generate a migration in the consuming context after updating its configurations.
-The relational change is one nullable string column, ProtectedLoginInformation,
-on interactive_sessions (maximum length 16384); no session/token rewrite or data
-backfill is needed. CredentialVersion is inside the protected account JSON and
-defaults to zero for older payloads. Existing constructors/deconstruction shapes
-remain unchanged; new optional data uses init properties.
-
-Apply the additive migration before deploying the new mapping. Tests generate
-the actual EF model difference and SQL on SQLite and PostgreSQL, roll DDL back,
-then apply it and authenticate/refresh a session created against the 0.7.0 model.
-Products retain their own migration history; Tasselli supplies configurations
-and upgrade acceptance, not an applied product migration chain.
+## Trusted invalidation and pruning
 
 For trusted password-reset, directory-disable or other security events call
 IInteractiveSessionStore.InvalidateSubjectAsync with a stable event ID. This
@@ -401,16 +387,16 @@ References: [Apple passkeys](https://developer.apple.com/documentation/authentic
 [Android passkey origins](https://developer.android.com/identity/passkeys/create-passkeys),
 [Capacitor configuration](https://capacitorjs.com/docs/config).
 
-## Keep provider tokens from a native login (0.36.0)
+## Keep provider tokens from a native login
 
-Status: **supplied in 0.36.0**, not included in 0.35.0, and opt-in. A native login that
+Status: supplied and opt-in. A native login that
 sends only an ID token behaves as before. Provider retention, the sink and revocation are
-described in [keep and revoke provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens-0360);
+described in [keep and revoke provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens);
 this section covers what is specific to a native app.
 
 Sign in with Apple returns an identity token and an authorization code in one call. The
 ID token proves who signed in, and the code can be exchanged at Apple for a refresh token,
-which is what an account deletion has to revoke. Since 0.36.0 the native exchange takes the
+which is what an account deletion has to revoke. The native exchange takes the
 code as well, and Tasselli redeems it for the sinks.
 
 Apple and Google are supported (see
@@ -757,9 +743,9 @@ needs no native code.
 
 For an iOS or Android app that keeps its session behind Face ID, Touch ID or the Android biometric prompt, follow [build a native app with biometric unlock](doc:native-app).
 
-For the public/private-origin topology, follow [BFF integration](doc:bff-authentication). For native provider SDK tokens, see [the 0.19 OIDC exchange](doc:oidc-login#native-token-exchange-and-authenticated-bffs-0190). Since 0.36.0 a native app can also [keep provider tokens](doc:mobile-authentication#keep-provider-tokens-from-a-native-login-0360) and delete an account that signed in with Apple.
+For the public/private-origin topology, follow [BFF integration](doc:bff-authentication). For native provider SDK tokens, see [the OIDC exchange](doc:oidc-login#native-token-exchange-and-authenticated-bffs). A native app can also [keep provider tokens](doc:mobile-authentication#keep-provider-tokens-from-a-native-login) and delete an account that signed in with Apple.
 
-Since 0.33.0 a native session of a user who signs in only through an OIDC
+A native session of a user who signs in only through an OIDC
 provider can get a Primary step-up proof from the provider's native SDK through
 the identity routes, so a factor enrollment raises the session and answers new
 tokens: see [native provider reauthentication](doc:identity-http#native-sessions).

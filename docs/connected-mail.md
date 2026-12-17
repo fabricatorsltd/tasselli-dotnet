@@ -1,7 +1,7 @@
 # Connected SMTP and Microsoft Graph mail
 
 Start with [configure outgoing email](doc:mail-setup) for the integration sequence.
-This page is the detailed connection, token and delivery contract for 0.20.0.
+This page is the detailed connection, token and delivery contract.
 
 ## SMTP certificate policy
 
@@ -41,10 +41,9 @@ wrong-host, self-signed certificate: strict/revocation-only reject before SMTP
 authentication; explicit insecure mode submits mail; a later strict connection
 still rejects it. An SMTP server without STARTTLS cannot trigger a downgrade.
 
-Status: supplied in **0.8.0**. The published 0.7.1
-packages retain their original APIs. This increment supplies sending and future
-reading contracts; it does not implement incoming synchronization, attachments,
-webhooks, OAuth consent UI or product credential persistence.
+Status: supplied. This page covers sending and future
+reading contracts; it does not implement incoming synchronization,
+incoming attachments, webhooks, OAuth consent UI or product credential persistence.
 
 ## Packages and compatibility
 
@@ -58,28 +57,27 @@ webhooks, OAuth consent UI or product credential persistence.
   connection-bound SMTP provider, including password, anonymous and SASL XOAUTH2.
 - `Tasselli.Mailing.MicrosoftGraph` adds Graph MIME submission using .NET HTTP
   primitives and the same composer; it does not pull in the SMTP adapter or Graph SDK.
-- Since 0.22.0, `Tasselli.Mailing.Google` adds an app-only Gmail API sender for one
+- `Tasselli.Mailing.Google` adds an app-only Gmail API sender for one
   Google Workspace mailbox through a delegated service account, with the same composer
   and token cache and no Google SDK. See [transactional mail](doc:transactional-mail).
 
 Current submission bounds are 50 total To/Cc/Bcc recipients, 10 ReplyTo addresses,
 50 References, 200 characters per message/thread ID and 500 subject characters.
-The published 0.16.0 adapter also limits each text/HTML body to 1 Mi characters;
-version 0.17.0 replaces that bound with the byte policy below.
+Message size follows the byte policy below.
 Header/address controls and default immutable collections
 are rejected before external submission. No arbitrary headers are accepted; the only
-extra body parts are the bounded [inline images](doc:connected-mail#inline-images) and,
-since 0.35.0, the bounded [attachments](doc:connected-mail#attachments).
+extra body parts are the bounded [inline images](doc:connected-mail#inline-images) and
+the bounded [attachments](doc:connected-mail#attachments).
 SMTP keeps blind recipients in its envelope without exposing a Bcc wire header;
 Graph receives the Bcc MIME header for its own recipient processing. Bcc is not
-included in incoming/public projections. Since 0.22.0, AllowedSenders entries are
-compared with the full parsed From address ignoring case (previously ordinal), and a
+included in incoming/public projections. AllowedSenders entries are
+compared with the full parsed From address ignoring case, and a
 From or recipient with an obsolete source route (`<@host:user@domain>`) is rejected.
 Display names and Reply-To are not checked against AllowedSenders.
 
 ## Rendering and message size policy
 
-Status: **supplied in 0.17.0**, not included in 0.16.0.
+Status: supplied.
 Rendering is optional and independent of sending. `TemplateRenderOptions`
 controls source, JSON model and output **characters**, plus loop iterations.
 Defaults remain 65,536 / 1,048,576 / 1,048,576 characters and 10,000 iterations.
@@ -152,7 +150,7 @@ and [Graph MIME submission](https://learn.microsoft.com/en-us/graph/outlook-send
 
 ## Inline images
 
-Available since **0.22.0**. `OutgoingMail.InlineImages` is an init-only
+`OutgoingMail.InlineImages` is an init-only
 `ImmutableArray<MailInlineImage>` that defaults to empty. Existing constructors,
 deconstruction and the redacted `ToString` are unchanged, and mail without images
 keeps its previous MIME structure. `MailInlineImage` carries a Content-ID, a media
@@ -217,7 +215,7 @@ assets, and rebuild the images before sending.
 
 ## Attachments
 
-Available since **0.35.0**. `OutgoingMail.Attachments` and
+`OutgoingMail.Attachments` and
 `MailOutboxItem.Attachments` are init-only `ImmutableArray<MailAttachment>`
 members that default to empty. Existing constructors, deconstruction and the
 redacted `ToString` are unchanged, and a mail without attachments keeps its MIME
@@ -517,7 +515,7 @@ app-only Graph sender and the Gmail sender all compose through
 
 ## Large mail over Microsoft Graph
 
-Available since **0.35.0**, off by default. Graph's `sendMail` takes the whole
+Off by default. Graph's `sendMail` takes the whole
 MIME as base64 in one request of at most 4,000,000 bytes, which leaves about
 2.1 MiB of raw content. Microsoft documents a separate flow for files up to
 150 MB: create a draft, add the files to it and send the draft. Tasselli
@@ -709,7 +707,7 @@ a scope, including in background workers, and dispose scopes/transports correctl
 
 ### Database index
 
-Since 0.35.0 every port that can read tenant data receives the database index of
+Every port that can read tenant data receives the database index of
 the item it works for. A connection id is unique only within its database, so the
 index is explicit: Tasselli never takes it from the request that happens to run
 the send.
@@ -759,7 +757,7 @@ What a host with a router must do:
 
 ## App-only Microsoft Graph sender
 
-Available since **0.22.0**. `AddTasselliGraphSystemMail` registers a Graph
+`AddTasselliGraphSystemMail` registers a Graph
 `IMailTransport` for host-owned system mail, such as transactional messages, as an
 alternative to SMTP from `AddTasselliMail`. Register one of the two: each
 call throws `InvalidOperationException` when an `IMailTransport` is already
@@ -950,10 +948,10 @@ key. Graph's optional ProviderRequestId is request correlation only.
 
 Connected transports classify failure as Unavailable, InvalidConfiguration,
 AuthenticationRequired, AccessDenied, Throttled, Rejected or UnknownOutcome.
-Version 0.17.0 adds the explicit `MessageTooLarge` outcome described above.
+The explicit `MessageTooLarge` outcome is described above.
 Graph 401/403/429 preserve authentication/authorization/throttling distinctions;
 ordinary 4xx rejection is explicit, while 408, 504, other 5xx and connection failure
-after entering submission remain conservatively uncertain. Since 0.22.0, Graph 503,
+after entering submission remain conservatively uncertain. Graph 503,
 name resolution and TLS handshake failures are `Unavailable`. Retry-After supports delta/date forms,
 bounded to 0-24 hours. No status causes an automatic retry or reauthentication replay.
 SMTP command rejection has a known negative outcome; a dropped response after DATA
@@ -962,7 +960,7 @@ that no message was sent. Preserve that outcome with a non-cancelled cleanup wor
 
 Rechecking grants cannot atomically cancel already in-flight SMTP/Graph processing.
 SMTP/Graph cannot join the product DB transaction or promise exactly-once delivery.
-Since 0.24.0 the Tasselli outbox persists intents, retries known failures, keeps
+The Tasselli outbox persists intents, retries known failures, keeps
 unknown outcomes unknown unless the host opts into a resend, and logs every attempt;
 see [the outbox](doc:background-work#persist-before-delivery). Products still own
 audit, reconciliation and disclosure of ambiguous outcomes. No network call is

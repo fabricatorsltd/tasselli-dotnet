@@ -1,11 +1,11 @@
 # Passkeys and multi-factor authentication
 
-Status: backend integrations supplied in **0.7.0**. Physical-device acceptance,
+Status: backend integrations supplied. Physical-device acceptance,
 client bridges, product identity and deployment configuration remain host-owned.
 
-Version 0.7.1 separates credential revisions from
-session revocation, adds revoke-others and explicit management policy, and permits
-opt-in encrypted login descriptions. These changes are not in published 0.7.0.
+Credential revisions are separate from
+session revocation, revoke-others and explicit management policy exist, and
+encrypted login descriptions are opt-in.
 See [session policy, metadata and migration](mobile-authentication.md).
 
 ## Methods and consuming applications
@@ -36,7 +36,7 @@ protocols are separate integrations, not implied by TOTP or FIDO2 support.
 The consumer owns its user directory, identity authority, tenant/role policy,
 supported client UI and deployment domains. Tasselli owns reusable contracts,
 ceremony verification adapters, secure defaults and conformance tests. The shared
-session lifecycle and transport integration are supplied in 0.7.0.
+session lifecycle and transport integration are supplied.
 Hosts select/configure the adapter and bind
 their user/policy model rather than inventing the security choreography.
 Use established framework/library implementations; do not implement WebAuthn
@@ -89,10 +89,10 @@ Recovery codes require adequate random entropy and hash-only storage. Consumptio
 is atomic and one-time. Regeneration revokes the previous set. Enrollment, adding
 or removing a factor and recovery need a declared fresh-authentication policy,
 audit and appropriate session invalidation. A password reset or magic link must
-not silently bypass mandatory MFA or create a recovery downgrade. Since 0.29.0 a
+not silently bypass mandatory MFA or create a recovery downgrade. A
 host can opt in to replacing a lost factor from a Recovery session, new factor
 first and with recovery codes still regenerated only at MultiFactor (see
-[replace a lost factor](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session-0290)).
+[replace a lost factor](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session)).
 
 Do not log seeds, codes, attestation/assertion payloads or recovery material.
 Public responses expose bounded enrollment/challenge data only. Preserve a safe
@@ -115,10 +115,10 @@ and acceptance; a backend adapter alone does not implement native app UX.
 
 ## Development order and acceptance
 
-Version **0.15.0** supplies dedicated OIDC primary reauthentication
-and explicit AllowStepUpFromExistingSession for fresh local factor ceremonies.
+Dedicated OIDC primary reauthentication
+and explicit AllowStepUpFromExistingSession for fresh local factor ceremonies are supplied.
 See [action confirmation and reauthentication](content/action-confirmation.md).
-This changes neither 0.14.0 nor existing session families automatically. Provider
+Existing session families are not changed automatically. Provider
 capability, product live session admission and current operation authorization
 remain required; a fresh primary IdP proof never implies local MFA.
 

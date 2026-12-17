@@ -1,4 +1,4 @@
-# Stable dependency baseline — 0.12.0
+# Stable dependency baseline
 
 Checked against the official NuGet version indexes and .NET release metadata on
 2026-11-16. The product decision is to stay on the .NET/EF 10 line: SDK 10.0.404,
@@ -62,7 +62,6 @@ temporary SDK folder. CI installs the pinned SDK on Windows, Linux and macOS.
 MailKit 5 sending now uses SmtpSendRequest; Swashbuckle 11 uses the current
 Microsoft.OpenApi namespace. The full gate verifies runtime OpenAPI/Scalar and
 SMTP behavior, package restores, installed tools and external package consumers.
-The source, documentation manifest, changelog and release tag select 0.12.0.
 Products adopt this baseline by explicitly upgrading their package references.
 
 Sources: [NuGet service index](https://api.nuget.org/v3/index.json),

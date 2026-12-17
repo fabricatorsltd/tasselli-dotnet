@@ -1,9 +1,9 @@
 # Personal API tokens and machine clients
 
-Version 0.10.0 adds provider-neutral credential contracts to Application,
-`CredentialService`/`CredentialNetworks` to Authentication, and the optional bearer
-scheme/client_credentials endpoint to Authentication.AspNetCore. Legacy API-consumer
-keys are unchanged; they are not silently migrated or reinterpreted as users.
+Provider-neutral credential contracts live in Application,
+`CredentialService`/`CredentialNetworks` in Authentication, and the optional bearer
+scheme/client_credentials endpoint in Authentication.AspNetCore. Legacy API-consumer
+keys are separate; they are not silently migrated or reinterpreted as users.
 
 ## Choose a credential
 
@@ -86,7 +86,7 @@ Network mode is explicit: Unrestricted with no networks, or AllowList with up to
 64 IPv4/IPv6 addresses/networks. An empty AllowList denies all. Malformed/scoped
 addresses, mapped CIDR networks and CIDRs with host bits are rejected. Single
 IPv4-mapped addresses normalize to IPv4; IPv6 networks never implicitly cover IPv4.
-Since 0.34.0, with `AddTasselliAccess`, issuing a personal access token for a user that a
+With `AddTasselliAccess`, issuing a personal access token for a user that a
 zone-based host `Deny` rule covers refuses `Unrestricted` and any `AllowList` network outside
 the admitted host zones (`Credentials.InvalidNetworkPolicy`); see
 [conditional access](doc:conditional-access#personal-access-tokens).

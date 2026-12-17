@@ -136,7 +136,7 @@ which prefers authenticated consumer identity and otherwise uses the same resolv
 Choose product-owned login failure counters and ban policy; Tasselli does not implement bans.
 
 The retained boolean `ResolveClientKey(context, behindCloudflare)` overload ignores the flag.
-Its old trust behavior is intentionally removed. Recompile consumers against 0.4.0 and adopt
+It does not select rate-limit keys from forwarding headers on its own. Adopt
 the forwarding middleware instead of expecting raw Cloudflare headers to select rate-limit keys.
 
 ## Verification boundary

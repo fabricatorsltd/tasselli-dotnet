@@ -1,6 +1,6 @@
 # Adapt existing hosts without hiding migration decisions
 
-Status: **released in Tasselli 0.13.0**. No consumer application code or database is
+Status: released. No consumer application code or database is
 changed by installing these packages.
 
 ## Existing encrypted records belong to the consumer
@@ -134,9 +134,8 @@ X-prefixed ASCII tokens; a JSON payload larger than 8192 characters is omitted.
 The callback runs only after disclosure is authorized. Do not include secrets,
 identifiers or raw request paths in that callback.
 
-Production disclosure still requires an authorization policy. It was already
-supported in 0.12.0. Development was the default convenience in 0.13.0; the
-0.14.0 release disables it by default. Prefer the
+Production disclosure still requires an authorization policy. Default response
+disclosure is off, including in Development. Prefer the
 [public permission/environment gate](doc:authorization) for new hosts.
 BFF forwarding and any cross-origin header exposure remain consumer decisions.
 
