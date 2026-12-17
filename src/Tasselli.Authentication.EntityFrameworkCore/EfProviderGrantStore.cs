@@ -435,11 +435,14 @@ internal sealed class EfProviderGrantStore<TContext>
         long ticks = now.UtcTicks;
         long unbound = (now - _options.UnboundLifetime).UtcTicks;
         byte[]? hashKey = await LoadHashKeyAsync(false, cancellationToken);
-        // A key row this node cannot read says nothing about the payloads:
-        // touch no row until it can.
-        if (hashKey is null && await KeyRowExistsAsync(cancellationToken))
+        // A key row this node cannot read, or a missing one with grants
+        // left, says nothing about the payloads: touch no row until it can.
+        if (hashKey is null)
         {
-            KeyUnreadable();
+            if (await AnyRowAsync(cancellationToken))
+            {
+                KeyUnreadable();
+            }
             return 0;
         }
         List<(Guid Id, long Due)> due;
@@ -1130,20 +1133,22 @@ internal sealed class EfProviderGrantStore<TContext>
         );
 
     // The account hash key for a lookup: made by the first node that needs
-    // it. Throws when the stored key cannot be read, so nothing is written
-    // under a key that would orphan the existing rows.
+    // it. Throws when the stored key cannot be read, or its row is missing
+    // while grants are left, so nothing is written under a key that would
+    // orphan the existing rows.
     private async Task<byte[]> HashKeyAsync(
         CancellationToken cancellationToken
     ) =>
         await LoadHashKeyAsync(true, cancellationToken)
         ?? throw new InvalidOperationException(
-            "The provider grant account hash key cannot be read; check the data protection key ring."
+            "The provider grant account hash key cannot be read; check the data protection key ring, or restore a missing key row from a backup."
         );
 
     // The cached key, else the key row's, else (create) a new one. Two nodes
     // that create at once meet on the unique index and read the winner's.
-    // Null when there is no key row and create is false, or when the key row
-    // cannot be unwrapped; a key that cannot be read is never replaced.
+    // Null when there is no key row and create is false, when the key row
+    // cannot be unwrapped, or when it is missing while grants are left; a key
+    // that cannot be read is never replaced.
     private async Task<byte[]?> LoadHashKeyAsync(
         bool create,
         CancellationToken cancellationToken
@@ -1158,6 +1163,18 @@ internal sealed class EfProviderGrantStore<TContext>
             await using TContext context = await _factory.CreateDbContextAsync(
                 cancellationToken
             );
+            // Read before the key row: a grant is written only after its key
+            // row committed, so grants seen here with no key row after mean
+            // the key row was lost, never that another node is making it.
+            bool granted =
+                create
+                && await context
+                    .Set<ProviderGrantRecord>()
+                    .AnyAsync(
+                        row =>
+                            row.Authority == _authority && row.State != KeyRow,
+                        cancellationToken
+                    );
             string? wrapped = await context
                 .Set<ProviderGrantRecord>()
                 .AsNoTracking()
@@ -1170,7 +1187,7 @@ internal sealed class EfProviderGrantStore<TContext>
                 .SingleOrDefaultAsync(cancellationToken);
             if (wrapped is null)
             {
-                if (!create)
+                if (!create || granted)
                 {
                     return null;
                 }
@@ -1250,22 +1267,15 @@ internal sealed class EfProviderGrantStore<TContext>
         }
     }
 
-    private async Task<bool> KeyRowExistsAsync(
-        CancellationToken cancellationToken
-    )
+    // Any row of the authority, the key row or a grant.
+    private async Task<bool> AnyRowAsync(CancellationToken cancellationToken)
     {
         await using TContext context = await _factory.CreateDbContextAsync(
             cancellationToken
         );
         return await context
             .Set<ProviderGrantRecord>()
-            .AnyAsync(
-                row =>
-                    row.Authority == _authority
-                    && row.AccountHash == KeyHash
-                    && row.OAuthClientId == KeyClient,
-                cancellationToken
-            );
+            .AnyAsync(row => row.Authority == _authority, cancellationToken);
     }
 
     private SecretProtectionScope KeyScope() =>
@@ -1350,7 +1360,7 @@ internal sealed class EfProviderGrantStore<TContext>
 
     private void KeyUnreadable() =>
         _logger.LogError(
-            "The provider grant account hash key cannot be read, so no grant was revoked or deleted; check the data protection key ring."
+            "The provider grant account hash key cannot be read, so no grant was revoked or deleted; check the data protection key ring, or restore a missing key row from a backup."
         );
 
     private void Abandoned(

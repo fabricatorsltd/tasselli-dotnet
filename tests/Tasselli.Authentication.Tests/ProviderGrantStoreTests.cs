@@ -348,6 +348,79 @@ public sealed partial class ProviderGrantStoreTests
     }
 
     [Fact]
+    public async Task AMissingKeyRowWithGrantsLeftIsNeverMadeAgain()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        string payload = Assert.Single(await h.RowsAsync()).ProtectedPayload;
+        await using (GrantContext context = h.F.CreateDbContext())
+        {
+            await context
+                .Set<ProviderGrantRecord>()
+                .Where(row => row.State == GrantHarness.KeyRow)
+                .ExecuteDeleteAsync();
+        }
+        EfProviderGrantStore<GrantContext> node = h.Node();
+
+        // A new key would orphan the rows: the node writes nothing.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            node.AcceptAsync(h.Tokens(client: App, bound: h.Subject), default)
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            node.BindAsync(h.Account(), h.Subject, default)
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            node.ReplaceAsync(
+                h.Account(),
+                Web,
+                "refreshed",
+                ProviderTokenType.RefreshToken,
+                default
+            )
+        );
+        Assert.Equal(0, await h.KeyRowsAsync());
+        Assert.Single(await h.RowsAsync());
+
+        // An erasure keeps the row for a rerun, never deleted as abandoned.
+        SubjectErasureStoreReport report = Assert.Single(
+            await new EfProviderGrantErasure<GrantContext>(
+                node,
+                h.Revocation
+            ).EraseAsync(
+                new SubjectErasureContext(
+                    new SubjectErasureRequest(h.Subject, "staff-1"),
+                    h.Now
+                ),
+                default
+            )
+        );
+        Assert.Equal(SubjectErasureOutcome.Partial, report.Outcome);
+        Assert.Equal(0, report.Deleted);
+        Assert.Equal(1, report.Pending);
+        Assert.Equal(TimeSpan.FromHours(6), report.RerunAfter);
+        Assert.False((await h.CodesAsync()).ContainsKey("Abandoned"));
+
+        // The pruner touches no row, as with a key row it cannot read.
+        await node.QueueRevocationAsync(h.Subject, null, default);
+        long due = Assert.Single(await h.RowsAsync()).NextAttemptUtcTicks;
+        int logged = h.Log.Lines.Count;
+        h.F.Clock.Advance(TimeSpan.FromDays(2));
+        Assert.Equal(
+            0,
+            await node.PassAsync(h.Revocation, 100, CancellationToken.None)
+        );
+        ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
+        Assert.Equal(due, row.NextAttemptUtcTicks);
+        Assert.Equal(payload, row.ProtectedPayload);
+        Assert.Contains(h.Log.Lines.Skip(logged), line =>
+            line.Contains("hash key cannot be read", StringComparison.Ordinal)
+        );
+        Assert.Empty(h.Revocation.Requests);
+        Assert.Empty(h.Signals.Written);
+        Assert.Equal(0, await h.KeyRowsAsync());
+    }
+
+    [Fact]
     public Task SqliteTwoNodesStartingTogetherMakeOneKey() =>
         KeyRaceAsync(postgres: false);
 
