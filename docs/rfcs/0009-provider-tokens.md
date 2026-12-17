@@ -741,13 +741,21 @@ Tasselli from configuration (`provider.ClientId` for the redirect flow, the
 native client's `CodeRedemptionClientId` for a redeemed code) and never from
 the request or the token. A host that stores tokens itself must store that
 value unchanged. Revoking either the access token or the refresh token of a
-grant ends both. Revoking the web (services id) grant removed the app from
-the person's list of apps using Sign in with Apple, so Apple appears to end
-the authorization of every client grouped under the same primary App ID; a
-native (bundle id) refresh token was not tested after it. Tasselli still
+grant ends both. Revocation ends the authorization of every client grouped
+under the same primary App ID, in both directions: revoking the web
+(services id) grant removed the app from the person's list of apps using
+Sign in with Apple, and revoking one native (bundle id) refresh token ended
+a second native grant and the web grant of the same person. Tasselli still
 revokes each client's grant on its own: a second call costs one request and
-Apple answers 200 for a token that is already revoked, so the design holds
-whichever way the grouped behavior turns out.
+Apple answers 200 for a token that is already revoked.
+
+A native (bundle id) code exchanged with the services id answers 400
+`invalid_grant` ("client_id mismatch") and does not spend the code; the
+redeemed ID token of a native code carries the nonce the app sent, which is
+the hashed value when the client's `NonceMode` is `Sha256Hex`, so the
+redemption compares it in the client's nonce mode. The vectors used an empty
+`redirect_uri`; Tasselli omits it, which Apple's documentation allows for
+native codes but the vectors did not try.
 
 Google, as recorded in the interop vectors (2026-12-17, a Google Workspace
 account, web client only): `/revoke` answers 200 with an empty JSON object
@@ -1230,9 +1238,12 @@ changelog:
     `invalid_grant`), revocation (200 for unknown, revoked and wrong-client
     tokens, 400 `invalid_client` for an unknown client id; revoking the
     access token ends the refresh token; revoking the services id grant
-    removed the app from the person's Sign in with Apple list). Still to
-    record: a native (bundle id) code exchange, and a native refresh token
-    tried after the services id grant was revoked;
+    removed the app from the person's Sign in with Apple list); native, on
+    a real iPhone: bundle id code exchange (200, `aud` = bundle id, the same
+    `sub` as the web, the nonce the app sent, hashed in `Sha256Hex` mode),
+    the same code with the services id (400 `invalid_grant`, code not
+    spent), revoking one native refresh token ended the other native grant
+    and the web grant. Still to record: an omitted `redirect_uri`;
   - Google, web part recorded on 2026-12-17 and summarized under
     Revocation: code exchange (first consent with `access_type=offline`
     returns a refresh token; a returning user without `prompt=consent`
@@ -1242,11 +1253,19 @@ changelog:
     client id 401 `invalid_client`; a wrong but existing client 401
     `unauthorized_client`, and that failed attempt burns the code, so the
     redeeming client id must be right on the first try), revocation (above).
-    Still to record: Android and iOS server auth code exchange (SDK call,
-    `redirect_uri`, `aud` and `azp`, nonce, first and returning user), a
-    web grant against a native grant of the same account, and an expired
-    access token;
-  - nonce in a redeemed ID token: repeated by Apple and by Google web.
+    iOS, recorded on 2026-12-17 with GoogleSignIn and `serverClientID` =
+    web client id: the server auth code exchanges with the web client id
+    and secret with `redirect_uri` empty or omitted (200 both); the SDK ID
+    token has `aud` = web client id, `azp` = iOS client id, the same `sub`
+    and the nonce sent; the redeemed ID token has `aud` = `azp` = web
+    client id, the same `sub` and NO nonce; a refresh token comes on every
+    SDK sign-in, returning users included; revoking one iOS refresh token
+    ended the other iOS grant. Still to record: Android (SDK call,
+    `redirect_uri`, audience, nonce), a web grant against a native grant of
+    the same account, and an expired access token;
+  - nonce in a redeemed ID token: repeated by Apple (native and web) and by
+    Google web, absent in a Google iOS code exchange, so Google native
+    redemption cannot require it.
 
 ### Delivery plan
 
@@ -1399,15 +1418,15 @@ caches them. This RFC claims no more than that.
   from the person's Sign in with Apple list, which points to the whole
   primary App ID group losing its authorization. The grant store keeps
   never revoking a replaced token, and erasure still revokes every client's
-  grant. Open: confirm with a native refresh token. Recommendation: the
-  guide tells hosts that unlinking Apple on one surface, or erasing the
-  account, is expected to end the app's Sign in with Apple consent on every
-  grouped client.
+  grant. Confirmed with a native refresh token: revocation from either side
+  ends every grouped client's grant. The guide tells hosts that unlinking
+  Apple on one surface, or erasing the account, ends the app's Sign in with
+  Apple consent on every grouped client.
 - **Google native audience.** The design expects a Google server auth code
   flow to yield an ID token whose audience is the web client id.
-  Recommendation: confirm on Android and iOS; if the audience is the
-  platform client id, Google hosts implement the per-client secret member
-  too.
+  iOS confirms it (the redeemed token's `aud` and `azp` are the web client
+  id, so `CodeRedemptionClientId` is `provider.ClientId`). Recommendation:
+  confirm on Android before Google native redemption is allowed.
 - **Nonce in a redeemed ID token.** Resolved for Apple: it is repeated and
   required. Open for Google: check it when present, require it once its
   vectors show it is always repeated.

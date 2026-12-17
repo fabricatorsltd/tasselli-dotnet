@@ -509,9 +509,13 @@ The person can still end it from the Apple account settings.
 Interop status: the code exchange and revocation for the **web** client (services id)
 were recorded against Apple's production service on 2026-12-17: Apple returns a refresh
 token and an ID token, repeats the nonce, keeps the same `sub` as the native sign-in and
-answers 400 `invalid_grant` for a reused or unknown code. A native exchange with a bundle id
-is covered by the automated tests against a controlled issuer, and has not yet been
-recorded live. Run one against your own app before you rely on it.
+answers 400 `invalid_grant` for a reused or unknown code. The native exchange with the
+bundle id was recorded on a real iPhone the same day: 200 with a refresh token and an ID
+token whose `aud` is the bundle id, whose `sub` equals the web one and whose nonce is the
+value the app sent (the hashed one with `NonceMode = Sha256Hex`, which is how Tasselli
+compares it). A native code sent with the services id answers 400 `invalid_grant` and is
+not spent. The recorded exchange sent an empty `redirect_uri`; Tasselli omits it. Run one
+exchange against your own app before you rely on it.
 
 ### Delete an account that signed in with Apple
 
@@ -670,9 +674,10 @@ revocation.
 Read the outcomes with care. `Revoked` from Apple means Apple accepted the request: it also
 answers 200 for an unknown token and, as observed, for a live token sent with a wrong client
 id of the same team, which stays live. That is why the sink stores `OAuthClientId`
-unchanged and the code sends it as is. Revoking the web grant appeared to end the app's
-consent too: as observed on 2026-12-17, the application disappeared from the person's
-Sign in with Apple list. Do not rely on that, and revoke each client's token you hold.
+unchanged and the code sends it as is. Revoking one client's grant ends the grants of every
+client under the same primary App ID, web and app alike (recorded 2026-12-17), so unlinking
+Apple on one surface, or erasing the account, ends the person's Sign in with Apple consent
+for the app everywhere. Revoke each client's token you hold anyway.
 A person who signed in only on the web and never in the app has one row, and the walkthrough
 needs no native code.
 

@@ -662,12 +662,12 @@ that last case the token stays live. A client id that does not exist answers 400
 `invalid_client`, which is `Rejected`. So `AlreadyInvalid` never occurs for Apple, and the
 request is only as correct as the client id it carries: send the `OAuthClientId` you stored
 from `ProviderTokens` unchanged. Revoking the access token or the refresh token of a
-grant ends both. Revoking the web (services id) grant removed the application from the
-person's list of apps using Sign in with Apple, so the observed behavior is that Apple ends
-the authorization of every client grouped under the same primary App ID; a native (bundle
-id) refresh token has not been tried after that. Revoke each client's token you hold
-anyway: a second call costs one request and Apple answers 200 for a token that is already
-revoked.
+grant ends both. Revocation ends the authorization of every client grouped under the same
+primary App ID, in both directions: revoking the web (services id) grant removed the
+application from the person's list of apps using Sign in with Apple, and revoking one native
+(bundle id) refresh token ended the other native grants and the web grant of the same
+person (recorded 2026-12-17). Revoke each client's token you hold anyway: a second call
+costs one request and Apple answers 200 for a token that is already revoked.
 
 **Google.** `https://oauth2.googleapis.com/revoke` is a pinned constant and takes the token
 alone: Tasselli sends neither a hint nor client authentication. As observed on 2026-12-17
