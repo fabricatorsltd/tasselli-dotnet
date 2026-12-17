@@ -135,13 +135,33 @@ internal static partial class SourceChecks
         }
         else if (!unitTestsOnly)
         {
+            // Test projects run side by side; timing tests run after them,
+            // one project at a time, so no other suite competes for the
+            // cores while a padded path is measured.
             await RunAsync(
                 "test",
                 "-c",
                 "Release",
                 "--no-build",
-                "--no-restore"
+                "--no-restore",
+                "--filter",
+                "Category!=Timing"
             );
+            foreach (string project in TestProjects.With(TestProjects.Timing))
+            {
+                await RunAsync(
+                    "test",
+                    project,
+                    "-c",
+                    "Release",
+                    "--no-build",
+                    "--no-restore",
+                    "--filter",
+                    "Category=Timing",
+                    "--",
+                    "RunConfiguration.TreatNoTestsAsError=true"
+                );
+            }
         }
         string feed = Path.Combine(Program.Root, "artifacts", "platform-feed");
         Directory.CreateDirectory(feed);

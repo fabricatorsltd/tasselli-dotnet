@@ -14,6 +14,8 @@ internal static partial class TestProjects
 
     public static Regex Postgres => PostgresTrait();
 
+    public static Regex Timing => TimingTrait();
+
     // Every folder under tests, a test project or shared sources.
     public static string[] Folders() =>
         [
@@ -61,4 +63,7 @@ internal static partial class TestProjects
         @"\bTrait\s*\(\s*""Category""\s*,\s*""Postgres""\s*\)|\bPostgresFact\b"
     )]
     private static partial Regex PostgresTrait();
+
+    [GeneratedRegex(@"\bTrait\s*\(\s*""Category""\s*,\s*""Timing""\s*\)")]
+    private static partial Regex TimingTrait();
 }
