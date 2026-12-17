@@ -285,6 +285,85 @@ when a disable must end them too. A product `ILoginContinuationStore` must
 round-trip `OidcExternalIdentity.ExternalAccount` in full, as the EF store does;
 a store that drops it skips the recheck.
 
+## Revoke provider tokens with a keyed adapter
+
+Available since **0.36.0**. A driver can keep the tokens its provider issues and revoke
+them later: see [keep and revoke provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens-0360)
+for retention, the sink and the outcomes. A driver whose provider publishes an RFC 7009
+`revocation_endpoint` lists it in `RevocationEndpoints` and Tasselli calls it. A provider
+with its own revocation API needs a keyed `IProviderTokenRevocationAdapter`, registered
+under the driver id.
+
+GitHub is such a provider. Its OAuth app tokens do not expire and no refresh token is
+issued, so retention `Revocation` delivers the access token. GitHub revokes the grant with
+`DELETE /applications/{client_id}/grant`, basic authentication with the client id and
+secret, and the access token in a JSON body. The path holds the client id, so the driver
+lists `RevocationOrigins` and leaves `RevocationEndpoints` empty. A driver that lists only
+origins needs the adapter, and the host fails at start without it.
+`RevocationAuthentication` keeps its default because the adapter authenticates itself and
+Tasselli does not read it.
+
+```csharp
+services.AddTasselliExternalProviders(
+    new OidcBffOptions(new Uri("https://app.example.test"), "/api"),
+    new ExternalProviderDriver("github", ExternalLoginProtocol.OAuth2)
+    {
+        AuthorizationOrigins = [new Uri("https://github.com")],
+        AuthorizationEndpoints = [new Uri("https://github.com/login/oauth/authorize")],
+        TokenOrigins = [new Uri("https://github.com")],
+        TokenEndpoints = [new Uri("https://github.com/login/oauth/access_token")],
+        UserInfoOrigins = [new Uri("https://api.github.com")],
+        UserInfoEndpoints = [new Uri("https://api.github.com/user")],
+        DefaultScopes = ["read:user", "user:email"],
+        TokenRetention = ProviderTokenRetention.Revocation,
+        RevocationOrigins = [new Uri("https://api.github.com")],
+    });
+services.AddKeyedSingleton<IProviderTokenRevocationAdapter, GitHubRevocation>("github");
+services.AddScoped<IProviderTokenSink, MyTokenSink>();
+```
+
+```csharp
+public sealed class GitHubRevocation : IProviderTokenRevocationAdapter
+{
+    public async Task<ProviderTokenRevocationResult> RevokeAsync(
+        ProviderTokenRevocationContext context,
+        CancellationToken cancellationToken)
+    {
+        ProviderTokenRevocationRequest request = context.Request;
+        string secret = await context.ClientSecretAsync(cancellationToken);
+        using var message = new HttpRequestMessage(
+            HttpMethod.Delete,
+            new Uri("https://api.github.com/applications/"
+                + Uri.EscapeDataString(request.OAuthClientId) + "/grant"))
+        {
+            Content = JsonContent.Create(new { access_token = request.Token }),
+        };
+        message.Headers.Authorization = new AuthenticationHeaderValue(
+            "Basic",
+            Convert.ToBase64String(Encoding.UTF8.GetBytes(
+                request.OAuthClientId + ":" + secret)));
+        using HttpResponseMessage response =
+            await context.Client.SendAsync(message, cancellationToken);
+        return (int)response.StatusCode switch
+        {
+            204 => new(ProviderTokenRevocationOutcome.Revoked),
+            429 or >= 500 => new(ProviderTokenRevocationOutcome.Unavailable),
+            // 422 is GitHub's documented validation failure.
+            _ => new(ProviderTokenRevocationOutcome.Rejected),
+        };
+    }
+}
+```
+
+`context.Client` is pinned to `https://api.github.com`, refuses redirects and private
+addresses, and carries a stable Tasselli User-Agent. The secret comes from your
+`IExternalProviderSecretSource` for the current binding. GitHub documents 204 for success
+and 422 for a validation failure. It does not document the answer for a grant that is
+already deleted, so the sample leaves it `Rejected`; if you map such an answer to
+`AlreadyInvalid`, say in a comment that you observed it and did not read it in a
+specification. The adapter result is bounded like a built-in one, and an exception is
+`Unavailable`.
+
 ## Network and supported-protocol boundaries
 
 From **0.21.1**, consumers can reuse the same HTTP protections outside Tasselli

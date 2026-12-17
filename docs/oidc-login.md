@@ -478,3 +478,319 @@ atomic durable intents remain necessary across API instances.
 Protocol references: [native OAuth topology](https://www.rfc-editor.org/rfc/rfc8252),
 [Google backend ID-token validation](https://developers.google.com/identity/sign-in/web/backend-auth),
 [Apple server authentication](https://developer.apple.com/documentation/signinwithapple/authenticating-users-with-sign-in-with-apple).
+
+## Keep and revoke provider tokens (0.36.0)
+
+Status: **supplied in 0.36.0**, not included in 0.35.0. Everything here is opt-in: a
+provider with the default `TokenRetention.None` discards provider tokens exactly as
+before, and a host that registers no sink sees no change in behavior, logs or wire output.
+The design is [RFC 0009](https://github.com/fabricatorsltd/tasselli-dotnet/blob/main/docs/rfcs/0009-provider-tokens.md).
+
+Some products must act on the provider's grant after the sign-in: delete an Apple
+account (App Store Review Guideline 5.1.1(v) requires revoking the person's Sign in
+with Apple tokens), end the grant when a person unlinks Google, or call a provider API
+later. Tasselli hands the tokens of a completed login or link to a sink you write, and
+offers one call, `IProviderTokenRevocation`, that revokes a token at any provider it
+signs in with. Tasselli does not store the tokens. A Tasselli-owned encrypted grant
+store that revokes on erasure and unlink is a later phase of the RFC and is **not
+available** in this release: you keep the tokens in your own store and call the
+revocation from your own erasure and unlink code (see
+[the Apple account deletion walkthrough](doc:mobile-authentication#delete-an-account-that-signed-in-with-apple)).
+
+### Choose what to keep
+
+`OidcProvider.TokenRetention` and `ExternalProviderDriver.TokenRetention` take one of:
+
+| Value | The sink receives |
+| --- | --- |
+| `None` (default) | Nothing. No sink is resolved. |
+| `Revocation` | The refresh token, or the access token when the provider issued no refresh token and the response had no `expires_in`. A short-lived access token is dropped, because it is no revocation material once it expires, and counted `no-token`. |
+| `ApiAccess` | Both tokens, the access token's expiry and the granted scopes (the requested scopes when the response lists none). |
+
+```csharp
+services.AddTasselliOidc(
+    new OidcProvider("apple", OidcProviderProfile.Apple,
+        "com.example.web", new Uri("https://app.example.test"))
+    {
+        TokenRetention = ProviderTokenRetention.Revocation,
+    },
+    new OidcProvider("google", OidcProviderProfile.Google,
+        googleWebClientId, new Uri("https://app.example.test"))
+    {
+        TokenRetention = ProviderTokenRetention.Revocation,
+    });
+services.AddScoped<IProviderTokenSink, MyTokenSink>();
+services.AddSingleton<IOidcClientSecretSource, AppleSecrets>();
+```
+
+A value outside the bounds (a token of 1 to 16,384 characters without control
+characters, at most 64 scopes of the usual scope grammar) is dropped on its own and
+counted `invalid`; the other members are still delivered. Retention is a property of the
+provider or driver and never of the product-supplied runtime definition. A provider with
+retention other than `None` needs at least one registered `IProviderTokenSink`: the host
+fails at start otherwise.
+
+### Receive the tokens in a sink
+
+```csharp
+public interface IProviderTokenSink
+{
+    Task AcceptAsync(ProviderTokens tokens, CancellationToken cancellationToken);
+}
+```
+
+Every registered sink is called in registration order, each with its own exception
+handling, once per completed login or link, in the request:
+
+| Flow | Purpose | The sinks run |
+| --- | --- | --- |
+| Redirect, fixed or runtime provider | Login, Link | After `IOidcLoginCompletion.CompleteAsync` or `IExternalLoginCompletion.CompleteAsync` returned, before the redirect |
+| Native (see [the native guide](doc:mobile-authentication#keep-provider-tokens-from-a-native-login-0360)) | Login, Link | After the completion returned and the code, if any, was redeemed |
+| Any | Reauthenticate | Never |
+| Any | The completion threw | Never; the tokens are dropped |
+
+"Completed" means your completion accepted the identity, not that a session exists:
+with Tasselli identity the session is issued later by the finish route, possibly after a
+second factor, and an unlinked identity first goes through registration. A response with
+nothing to deliver calls no sink. An exception in a sink is counted `sink-failed` and
+never fails the login. A slow sink delays the redirect or the native answer, so write
+and return.
+
+`ProviderTokens` has these members:
+
+| Member | Meaning |
+| --- | --- |
+| `Account` | `ProviderAccountKey(ProviderId, Issuer, Subject)`, the same triple `ILoginProviderLinks` keys links by. A runtime provider also carries `ExternalAccount`. |
+| `OAuthClientId` | The exact OAuth client the tokens were issued to: the provider's `ClientId` for a redirect login, the native client's `CodeRedemptionClientId` for a redeemed code. Tasselli sets it from configuration, never from a request or a token. Store it unchanged: revocation is only as correct as this value. |
+| `Purpose`, `ContextId`, `Origin` | `Login` or `Link`, your `OidcLoginContext.ContextId`, and `Redirect` or `NativeCode`. |
+| `ReceivedAt` | UTC instant of the capture. |
+| `Subject` | The local `AuthenticationSubject`, when the completion named it (below); otherwise `null`. |
+| `RefreshToken`, `AccessToken` | The tokens, per the retention. |
+| `AccessTokenExpiresAt`, `Scopes` | `ApiAccess` only. |
+
+`ToString` is redacted and the token members carry `[JsonIgnore]`. Tasselli never puts
+a provider token into `AuthenticationProperties`, the ticket, a cookie, a log line, an
+activity tag or an audit row, and no Tasselli route returns one. Store them encrypted,
+never log them and never return them to a client.
+
+Name the subject so the sink can tell whose tokens these are. `ProviderTokenSubject` is
+a scoped service, one per request. Tasselli identity sets it on its linked login path.
+Tasselli identity completes Login only, so a product completion that links an account
+(`OidcLoginPurpose.Link`), and every native completion, which is product-owned, must set
+it:
+
+```csharp
+public sealed class ProductLoginCompletion(
+    ProviderTokenSubject tokenSubject /* ... your services */) : IOidcLoginCompletion
+{
+    public async Task CompleteAsync(
+        ValidatedOidcLogin login, CancellationToken cancellationToken)
+    {
+        AuthenticationSubject subject = await LinkOrSignInAsync(login, cancellationToken);
+        tokenSubject.Set(subject);
+    }
+}
+```
+
+`Set` accepts the same value twice and throws `InvalidOperationException` for a
+different one. Without it, `ProviderTokens.Subject` is `null`: correlate by `ContextId`
+or key the row by the account key until the registration finishes.
+
+### Keep an existing refresh token
+
+A new login for an account you already hold tokens for does not always bring a refresh
+token. A `Revocation` sink is only called when there is something to keep, so a missing
+refresh token never reaches it. An `ApiAccess` sink can receive an access token with
+no refresh token: when `RefreshToken` is `null` and you already hold one for the same
+account and `OAuthClientId`, keep it. Do not revoke the token a new login replaces:
+Google revokes the whole authorization of that user and client on any revocation, and
+Apple's revocation was observed to end more than one grant (see below), so revoking
+the old token could end the new one.
+
+### Offline access and returning Google users
+
+Apple returns a refresh token at every code exchange. Microsoft returns one when the
+provider's `Scopes` include `offline_access`, but it cannot be revoked (see below).
+Google returns a refresh token only with `access_type=offline`, and only when the person
+grants consent. A Google provider with retention other than `None` adds
+`access_type=offline` to its sign-in request, except on a reauthentication request, which
+never captures. A returning Google user who consented before gets no refresh token at the
+next code exchange, so enabling retention on an existing Google provider captures
+nothing for people who already signed in.
+
+`OidcProvider.ForceRefreshToken` (Google only, default `false`) adds `prompt=consent`, so
+Google shows its consent screen at every login and issues a refresh token again. That is
+a visible cost for every person, so it stays opt-in. People who consented earlier
+otherwise get a refresh token only when they consent again, for example after they revoke
+the application's access.
+
+### Revoke a provider token
+
+`IProviderTokenRevocation` is registered by `AddTasselliOidc` and
+`AddTasselliExternalProviders` and serves fixed and runtime providers alike. It is
+scoped, so a background service creates a scope first.
+
+```csharp
+ProviderTokenRevocationResult result = await revocation.RevokeAsync(
+    new ProviderTokenRevocationRequest(
+        account, oauthClientId, refreshToken, ProviderTokenType.RefreshToken),
+    cancellationToken);
+```
+
+The call never throws for a provider answer, a network failure or a missing secret: each
+is an outcome. It throws `ArgumentException` for a null or out-of-bounds request and
+`OperationCanceledException` for cancellation. There is no retry inside the call and it
+has the HTTP client's 15 second timeout and 1 MiB body bound; retries belong to the caller.
+
+| Outcome | Meaning | Do this |
+| --- | --- | --- |
+| `Revoked` | The provider accepted the request (any 2xx). | Delete the token. |
+| `AlreadyInvalid` | The provider answered 400 `invalid_token`: expired, revoked or unknown. | Delete the token. |
+| `Unsupported` | The provider cannot revoke by design, or the token's client can no longer authenticate: Microsoft; a fixed provider id or a client id that left the configuration (neither `ClientId` nor a `CodeRedemptionClientId`); a runtime driver with no revocation endpoint and no adapter; a runtime definition whose `ClientId` changed. | Delete the token, but do not tell the person it was revoked. |
+| `Rejected` | The provider refused the request: 400 or 401 with another OAuth error (`ProviderError` holds the code), or another 4xx such as 403 or 404 (no code). `invalid_grant` is `Rejected`, because RFC 6749 also uses it for a grant issued to another client. | Keep the token and look at `ProviderError`. |
+| `Unavailable` | A network failure, timeout, 429, 503 or other 5xx (`RetryAfter` is set from `Retry-After` on 429 and 503, at most one day), a refused redirect, a secret that could not be read, a runtime definition or driver that could not be resolved, or an adapter that threw. | Keep the token and retry later. |
+
+`Revoked` means that the provider accepted the request. For Apple that is not proof that
+a grant ended, as the next section shows.
+
+**Apple.** `https://appleid.apple.com/auth/revoke` is a pinned constant and takes the
+token, a `token_type_hint` and the client authentication with the client id of the
+request and its secret. As observed against Apple's production service on 2026-12-17, it
+answers 200 with an empty body for an unknown token, for an already revoked token and for
+a live token sent with a wrong client id that exists in the same developer team, and in
+that last case the token stays live. A client id that does not exist answers 400
+`invalid_client`, which is `Rejected`. So `AlreadyInvalid` never occurs for Apple, and the
+request is only as correct as the client id it carries: send the `OAuthClientId` you stored
+from `ProviderTokens` unchanged. Revoking the access token or the refresh token of a
+grant ends both. Revoking the web (services id) grant removed the application from the
+person's list of apps using Sign in with Apple, so the observed behavior is that Apple ends
+the authorization of every client grouped under the same primary App ID; a native (bundle
+id) refresh token has not been tried after that. Revoke each client's token you hold
+anyway: a second call costs one request and Apple answers 200 for a token that is already
+revoked.
+
+**Google.** `https://oauth2.googleapis.com/revoke` is a pinned constant and takes the token
+alone: Tasselli sends neither a hint nor client authentication. As observed on 2026-12-17
+with a Google Workspace account and the web client, it answers 200 for a live token and
+400 `invalid_token` for a revoked or unknown one, which is `AlreadyInvalid`. Revoking
+either token ends the whole authorization of that user for that client, including the
+tokens of earlier code exchanges, and the next sign-in shows the first consent screen
+again. An expired access token was not tried.
+
+**Microsoft.** Entra ID has no per-grant revocation, so a fixed Microsoft provider answers
+`Unsupported`. Microsoft Graph `revokeSignInSessions` signs a user out of every
+application and is not what this call does. Retention `Revocation` on a Microsoft
+provider is refused at start unless `AllowUnrevocableRetention` is set on it, because
+nothing it keeps could be revoked; `ApiAccess` is allowed.
+
+### Client secrets per OAuth client id
+
+A native client's OAuth client id can differ from the web client's: an Apple bundle id
+against an Apple services id. `IOidcClientSecretSource` has a second member for it:
+
+```csharp
+Task<string> GetAsync(
+    string providerId, string oauthClientId, CancellationToken cancellationToken);
+```
+
+Tasselli calls the existing member when the client id equals the provider's `ClientId`
+and the new one for any other. The default implementation throws
+`NotSupportedException`, so a source never answers with the web client's secret for
+another client; the throw is counted `secret-unavailable` for a capture and answers
+`Unavailable` for a revocation. Existing implementations compile and behave as before.
+`ConfigurationOidcClientSecretSource` reads the new member from
+`OidcClientSecretOptions.ClientSecretsByClient`, provider id then client id then secret,
+under the same secret rules. Apple secrets are short-lived JWTs, so Apple hosts implement
+the source with `AppleClientSecret.Create`, once per client id:
+
+```csharp
+public sealed class AppleSecrets(AppleSigningKey key, TimeProvider clock)
+    : IOidcClientSecretSource
+{
+    public Task<string> GetAsync(string providerId, CancellationToken ct) =>
+        Task.FromResult(Create("com.example.web"));
+
+    public Task<string> GetAsync(
+        string providerId, string oauthClientId, CancellationToken ct) =>
+        oauthClientId == "com.example.app"
+            ? Task.FromResult(Create(oauthClientId))
+            : throw new InvalidOperationException("Unknown OAuth client.");
+
+    private string Create(string clientId) =>
+        AppleClientSecret.Create(
+            key.TeamId, clientId, key.KeyId, key.Key,
+            clock.GetUtcNow(), TimeSpan.FromMinutes(10));
+}
+```
+
+### Runtime drivers and keyed adapters
+
+A runtime provider keeps tokens when its trusted driver says so. The new
+`ExternalProviderDriver` members are:
+
+| Member | Default | Meaning |
+| --- | --- | --- |
+| `TokenRetention` | `None` | As for fixed providers. The definition never sets it. |
+| `RevocationEndpoints` | empty | The exact endpoints the built-in RFC 7009 strategy may call; at most 32, each inside a listed `RevocationOrigins` entry. |
+| `RevocationOrigins` | empty | HTTPS origins with no path; at most 32. A driver that lists only origins needs a keyed adapter. |
+| `RevocationAuthentication` | `ClientSecretPost` | `ClientSecretPost`, `ClientSecretBasic` or `None` (token alone). `None` is refused for the driver's token endpoint `ClientAuthentication`. |
+| `AllowUnrevocableRetention` | `false` | Starts a driver that keeps tokens and cannot revoke them, with a warning at start. |
+
+An OAuth 2 definition can carry `RevocationEndpoint`, which must equal a driver entry. For
+an OIDC driver the discovered `revocation_endpoint` is used only when it equals an entry of
+`RevocationEndpoints`; any other value answers `Unavailable`, is counted and logged, and
+never fails a login. Revocation resolves the current definition through
+`IExternalProviderSource` and proceeds only when its driver, client namespace and
+`ClientId` still match the request's account and client id. It then reads the secret of
+the current binding from `IExternalProviderSecretSource`. A rotated secret of the same
+client still revokes, and a disabled definition still revokes, so disabling a provider does
+not stop clean-up; a source that returns `null` for disabled providers therefore gives
+`Unavailable`.
+
+A provider with its own revocation API registers an `IProviderTokenRevocationAdapter`,
+keyed by the fixed provider id or the runtime driver id. An adapter takes precedence over
+the built-in strategy:
+
+```csharp
+public interface IProviderTokenRevocationAdapter
+{
+    Task<ProviderTokenRevocationResult> RevokeAsync(
+        ProviderTokenRevocationContext context, CancellationToken cancellationToken);
+}
+```
+
+The context carries the `Request`, the runtime `Definition` (`null` for a fixed provider),
+`ClientSecretAsync` for the secret of the request's client, and `Client`, an `HttpClient`
+pinned to the driver's `RevocationOrigins` and to its `RevocationEndpoints` when it lists
+any. `Client` throws `InvalidOperationException` for a fixed provider and for a driver
+with no revocation origin: the adapter owns its destination then. An exception from an
+adapter, or an undefined outcome, is `Unavailable`. The context is server-only: never put
+it in client JSON or logs. Tasselli ships no adapters; the
+[runtime provider guide](doc:runtime-external-login#revoke-provider-tokens-with-a-keyed-adapter)
+shows one for GitHub.
+
+### Start checks
+
+Registration fails with `ArgumentException` when:
+
+- `ForceRefreshToken` is set on a provider that is not Google, or whose retention is `None`;
+- a fixed Microsoft provider has retention `Revocation` and `AllowUnrevocableRetention` is
+  not set;
+- a native client's `CodeRedemptionClientId` is set on a provider with retention `None`,
+  on a Google or Microsoft provider, or is not one of its `ValidAudiences`;
+- a driver lists an invalid revocation endpoint or origin, or sets `None` as its token
+  endpoint `ClientAuthentication`.
+
+The host fails at start when a provider or driver has retention and no `IProviderTokenSink`
+is registered, when a driver lists `RevocationOrigins` but no `RevocationEndpoints` and no
+keyed adapter is registered for it, and when a driver has retention but neither
+`RevocationEndpoints` nor a keyed adapter and `AllowUnrevocableRetention` is not set.
+These checks are added only when some provider or driver uses the feature.
+
+### Signals, counters and logs
+
+Two signals and two counters describe the feature. See
+[provider token signals](doc:intrusion-detection#provider-token-signals) and
+[provider token counters](doc:observability#provider-token-counters). Logs name the
+provider id and an outcome code; no exception text from IdentityModel or `HttpClient`, no
+token and no provider error description is logged.

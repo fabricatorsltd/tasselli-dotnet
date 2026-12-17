@@ -261,6 +261,84 @@ provider quando una disattivazione deve chiudere anche quelle. Un
 `OidcExternalIdentity.ExternalAccount`, come fa lo store EF; uno store che lo
 perde salta il controllo.
 
+## Revocare i token del provider con un adapter con chiave
+
+Disponibile dalla **0.36.0**. Un driver può conservare i token emessi dal suo provider e
+revocarli in seguito: vedi [conservare e revocare i token del provider](doc:oidc-login#keep-and-revoke-provider-tokens-0360)
+per la conservazione, il sink e gli esiti. Un driver il cui provider pubblica un
+`revocation_endpoint` RFC 7009 lo elenca in `RevocationEndpoints` e Tasselli lo chiama. Un
+provider con una propria API di revoca richiede un `IProviderTokenRevocationAdapter` con
+chiave, registrato con l'id del driver.
+
+GitHub è un provider di questo tipo. I token delle sue OAuth app non scadono e non viene
+emesso nessun refresh token, quindi la conservazione `Revocation` consegna l'access token.
+GitHub revoca il grant con `DELETE /applications/{client_id}/grant`, autenticazione basic
+con client id e secret e l'access token in un corpo JSON. Il percorso contiene il client
+id, quindi il driver elenca `RevocationOrigins` e lascia vuoto `RevocationEndpoints`. Un
+driver che elenca solo le origini richiede l'adapter, e l'host non si avvia senza.
+`RevocationAuthentication` mantiene il valore predefinito perché l'adapter si autentica da
+sé e Tasselli non lo legge.
+
+```csharp
+services.AddTasselliExternalProviders(
+    new OidcBffOptions(new Uri("https://app.example.test"), "/api"),
+    new ExternalProviderDriver("github", ExternalLoginProtocol.OAuth2)
+    {
+        AuthorizationOrigins = [new Uri("https://github.com")],
+        AuthorizationEndpoints = [new Uri("https://github.com/login/oauth/authorize")],
+        TokenOrigins = [new Uri("https://github.com")],
+        TokenEndpoints = [new Uri("https://github.com/login/oauth/access_token")],
+        UserInfoOrigins = [new Uri("https://api.github.com")],
+        UserInfoEndpoints = [new Uri("https://api.github.com/user")],
+        DefaultScopes = ["read:user", "user:email"],
+        TokenRetention = ProviderTokenRetention.Revocation,
+        RevocationOrigins = [new Uri("https://api.github.com")],
+    });
+services.AddKeyedSingleton<IProviderTokenRevocationAdapter, GitHubRevocation>("github");
+services.AddScoped<IProviderTokenSink, MyTokenSink>();
+```
+
+```csharp
+public sealed class GitHubRevocation : IProviderTokenRevocationAdapter
+{
+    public async Task<ProviderTokenRevocationResult> RevokeAsync(
+        ProviderTokenRevocationContext context,
+        CancellationToken cancellationToken)
+    {
+        ProviderTokenRevocationRequest request = context.Request;
+        string secret = await context.ClientSecretAsync(cancellationToken);
+        using var message = new HttpRequestMessage(
+            HttpMethod.Delete,
+            new Uri("https://api.github.com/applications/"
+                + Uri.EscapeDataString(request.OAuthClientId) + "/grant"))
+        {
+            Content = JsonContent.Create(new { access_token = request.Token }),
+        };
+        message.Headers.Authorization = new AuthenticationHeaderValue(
+            "Basic",
+            Convert.ToBase64String(Encoding.UTF8.GetBytes(
+                request.OAuthClientId + ":" + secret)));
+        using HttpResponseMessage response =
+            await context.Client.SendAsync(message, cancellationToken);
+        return (int)response.StatusCode switch
+        {
+            204 => new(ProviderTokenRevocationOutcome.Revoked),
+            429 or >= 500 => new(ProviderTokenRevocationOutcome.Unavailable),
+            // 422 is GitHub's documented validation failure.
+            _ => new(ProviderTokenRevocationOutcome.Rejected),
+        };
+    }
+}
+```
+
+`context.Client` è vincolato a `https://api.github.com`, rifiuta i redirect e gli indirizzi
+privati e porta uno User-Agent Tasselli stabile. Il secret arriva dal tuo
+`IExternalProviderSecretSource` per il binding corrente. GitHub documenta 204 per il
+successo e 422 per un errore di validazione. Non documenta la risposta per un grant già
+eliminato, quindi l'esempio la lascia `Rejected`; se la mappi su `AlreadyInvalid`, scrivi in
+un commento che l'hai osservata e non letta in una specifica. Il risultato dell'adapter è
+limitato come quello di un adapter integrato, e un'eccezione vale `Unavailable`.
+
 ## Rete e limiti
 
 HTTPS e origini approvate per ruolo sono obbligatori. Redirect e proxy automatici

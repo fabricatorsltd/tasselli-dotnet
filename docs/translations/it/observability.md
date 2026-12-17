@@ -546,6 +546,42 @@ può usare e `invalid` è ogni altro rifiuto, compresa una firma che fallisce. U
 viene contato. Nessun id di chiave, soggetto o client è mai un tag o compare in una riga di
 log.
 
+### Contatori dei token del provider
+
+Dalla 0.36.0 il meter `Tasselli.Authentication` pubblica due contatori per
+[conservare e revocare i token del provider](doc:oidc-login#keep-and-revoke-provider-tokens-0360).
+Esistono solo in un host che imposta `TokenRetention` su un provider o chiama
+`IProviderTokenRevocation`.
+
+| Strumento | Tag e valori |
+| --- | --- |
+| `tasselli.provider_tokens.captures` | `origin`: `redirect`, `native-code`; `outcome`: `delivered`, `no-token`, `no-id-token`, `invalid`, `rejected`, `mismatch`, `audience-missing`, `secret-unavailable`, `unavailable`, `sink-failed` |
+| `tasselli.provider_tokens.revocations` | `strategy`: `rfc7009`, `adapter`, `none`; `outcome`: `revoked`, `already-invalid`, `unsupported`, `rejected`, `unavailable` |
+
+Una cattura conta una volta per ogni login o collegamento completato di un provider con
+conservazione, e una riautenticazione non conta nulla. `delivered` significa che ogni sink
+è tornato; `sink-failed` significa che un sink ha lanciato un'eccezione o che nessuno era
+registrato quando la cattura è girata. `no-token` significa che la risposta non aveva nulla
+da conservare, come per un utente Google di ritorno o un access token di breve durata con
+`Revocation`; viene registrato a livello information e gli altri fallimenti a livello
+warning. `invalid` viene contato una volta per ogni membro scartato (un token o un elenco
+di scope fuori dai limiti), quindi una cattura può contare `invalid` e finire comunque
+`delivered`. Gli esiti nativi sono spiegati in
+[riscattare il codice di autorizzazione di Apple](doc:mobile-authentication#redeem-the-apple-authorization-code).
+`rejected` è un provider che ha rifiutato lo scambio del codice, `unavailable` un guasto di
+rete, il budget di 10 secondi, un 429 o un 5xx, e `mismatch` un codice riscattato in un ID
+token di un altro account.
+
+Una revoca conta una volta per chiamata. La strategia è `adapter` quando per il provider o
+il driver è registrato un adapter con chiave, `none` per un provider che non può revocare
+(Microsoft, un driver senza endpoint né adapter, un provider fisso sconosciuto) e `rfc7009`
+negli altri casi. L'esito è il risultato in minuscolo: vedi
+[revocare un token del provider](doc:oidc-login#revoke-a-provider-token). Un allarme su
+`unavailable` o `rejected` sorveglia le revoche che il tuo codice di cancellazione e di
+scollegamento deve ancora eseguire. Nessun id di provider, id di client, soggetto, token o
+descrizione di errore è mai un tag. I log portano l'id del provider e un codice di esito, e
+mai un token, un codice, un id di client, un soggetto o il testo di un'eccezione.
+
 ### Tenere i dati personali fuori dai tag
 
 I valori dei tag appartengono a insiemi chiusi: esiti, tipi, conteggi, id di

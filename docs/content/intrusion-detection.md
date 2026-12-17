@@ -712,6 +712,8 @@ status, body and limits.
 | Device key id of another subject or client at step-up or login (0.35.0) | 403 `Authentication.MethodUnavailable` | `tasselli.device-key.foreign` | High |
 | Device key attestation evidence missing under `Required`, or rejected (0.35.0) | 400 `Authentication.AttestationRejected` | `tasselli.device-key.attestation` | Medium |
 | Device key attestation verifier throws, runs over its budget or returns an invalid verdict (0.35.0) | 503 `Authentication.AttestationUnavailable` | `tasselli.device-key.attestation-unavailable` | Low |
+| Native authorization code redeemed to an ID token of another issuer or subject (0.36.0) | The login already completed and stays; the tokens are dropped | `tasselli.provider-token.subject-mismatch` | High |
+| A provider refuses the client authentication of a provider token revocation (0.36.0) | A `Rejected` result with `ProviderError` `invalid_client` | `tasselli.provider-token.revocation-rejected` | Medium |
 
 Notes:
 
@@ -739,6 +741,8 @@ Notes:
   gate and dangling tenant zones. They carry no decoy or source partition.
 - The `tasselli.device-key.*` signals (0.35.0) are described under
   [device key signals](doc:intrusion-detection#device-key-signals).
+- The `tasselli.provider-token.*` signals (0.36.0) are described under
+  [provider token signals](doc:intrusion-detection#provider-token-signals).
 - The attempt seam, `IAuthenticationAttemptObserver`, is public. In 0.28 it is
   called for decoy matches only. An implementation runs on the request path,
   must not perform I/O and must be a singleton. A durable alert goes through
@@ -766,6 +770,30 @@ a key id it does not own. A key id that nobody holds is not foreign: it answers 
 `Authentication.MethodUnavailable` with no signal. A verifier that fails or times out is an
 outage, not a rejection, and raises no signal. The matching audit codes and counters are in
 [the native app guide](doc:native-app#read-what-the-server-records).
+
+### Provider token signals
+
+Since 0.36.0, [keeping and revoking provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens-0360)
+raises two signals through `ISecuritySignalWriter`, when one is registered. Both are best
+effort: a broken writer never changes the outcome. The detail text is `provider=` and the
+provider id, and never a token, a code, a client id or a subject. The writer's own
+[deduplication and caps](doc:intrusion-detection#deduplication-and-caps) still apply.
+
+| Rule | Severity | Raised when |
+| --- | --- | --- |
+| `tasselli.provider-token.subject-mismatch` | High | A native authorization code, redeemed at the provider, returns an ID token whose issuer or subject differs from the validated native ID token. Raised for each occurrence; the counter outcome is `mismatch` |
+| `tasselli.provider-token.revocation-rejected` | Medium | A provider rejects the client authentication of a revocation with `invalid_client`. Raised at most once per provider and clock hour, per process |
+
+The first rule points at a code injected from another account: the request carried a
+valid ID token for one person and a code for another. Tasselli drops the tokens, and the
+login that already completed stays, because it rests on the validated ID token alone. A
+host that sees it for its own app should also check that the app sends the code of the
+same Sign in with Apple call as the identity token. The second rule is an operations
+signal, not an attack: an expired or rotated client secret, or a client id the provider
+does not know, as for an Apple secret JWT that is past its lifetime. Apple answers 200
+for a client id that exists in the same team but is the wrong one, so that mistake raises
+nothing; send the `OAuthClientId` you stored unchanged. The matching counters are in
+[the observability guide](doc:observability#provider-token-counters).
 
 ## Add honeypots
 

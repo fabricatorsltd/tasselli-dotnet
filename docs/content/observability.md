@@ -503,6 +503,40 @@ before its challenge is read counts as `step-up`; `unavailable` is a method the 
 and `invalid` is any other refusal, a failed signature included. A begin is not counted. No
 key id, subject or client id is ever a tag or in a log line.
 
+### Provider token counters
+
+Since 0.36.0 the meter `Tasselli.Authentication` publishes two counters for
+[keeping and revoking provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens-0360).
+They exist only in a host that sets `TokenRetention` on a provider or calls
+`IProviderTokenRevocation`.
+
+| Instrument | Tags and values |
+| --- | --- |
+| `tasselli.provider_tokens.captures` | `origin`: `redirect`, `native-code`; `outcome`: `delivered`, `no-token`, `no-id-token`, `invalid`, `rejected`, `mismatch`, `audience-missing`, `secret-unavailable`, `unavailable`, `sink-failed` |
+| `tasselli.provider_tokens.revocations` | `strategy`: `rfc7009`, `adapter`, `none`; `outcome`: `revoked`, `already-invalid`, `unsupported`, `rejected`, `unavailable` |
+
+A capture counts once per completed login or link of a provider with retention, and a
+reauthentication counts nothing. `delivered` means every sink returned; `sink-failed` means a
+sink threw or none was registered when the capture ran. `no-token` means the response had
+nothing to keep, as for a returning Google user or a short-lived access token under
+`Revocation`; it is logged at information level and the other failures at warning level.
+`invalid` is counted once for each dropped member (a token or scope list outside the
+bounds), so one capture can count `invalid` and still end `delivered`. The native outcomes
+are explained in [redeem the Apple authorization code](doc:mobile-authentication#redeem-the-apple-authorization-code).
+`rejected` is a provider that refused the code exchange, `unavailable` a network failure,
+the 10 second budget, a 429 or a 5xx, and `mismatch` a code redeemed to another account's
+ID token.
+
+A revocation counts once per call. The strategy is `adapter` when a keyed adapter is
+registered for the provider or driver, `none` for a provider that cannot revoke (Microsoft,
+a driver without endpoints or adapter, an unknown fixed provider) and `rfc7009` otherwise.
+The outcome is the lowercase result: see
+[revoke a provider token](doc:oidc-login#revoke-a-provider-token). An alert on
+`unavailable` or `rejected` watches the revocations your erasure and unlink code owes. No
+provider id, client id, subject, token or error description is ever a tag. Logs carry the
+provider id and an outcome code, and never a token, a code, a client id, a subject or an
+exception text.
+
 ### Keep personal data out of tags
 
 Tag values are closed sets: outcomes, kinds, counts, catalog ids and error

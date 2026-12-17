@@ -400,11 +400,282 @@ References: [Apple passkeys](https://developer.apple.com/documentation/authentic
 [Android passkey origins](https://developer.android.com/identity/passkeys/create-passkeys),
 [Capacitor configuration](https://capacitorjs.com/docs/config).
 
+## Keep provider tokens from a native login (0.36.0)
+
+Status: **supplied in 0.36.0**, not included in 0.35.0, and opt-in. A native login that
+sends only an ID token behaves as before. Provider retention, the sink and revocation are
+described in [keep and revoke provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens-0360);
+this section covers what is specific to a native app.
+
+Sign in with Apple returns an identity token and an authorization code in one call. The
+ID token proves who signed in, and the code can be exchanged at Apple for a refresh token,
+which is what an account deletion has to revoke. Since 0.36.0 the native exchange takes the
+code as well, and Tasselli redeems it for the sinks.
+
+**Apple only.** Google native redemption is **not supported yet**: start refuses a
+`CodeRedemptionClientId` on a Google provider with `ArgumentException`, until the
+provider's native audience, `redirect_uri` and nonce behavior are recorded. A Google
+provider still keeps tokens from the browser redirect flow.
+
+### Redeem the Apple authorization code
+
+Configure the provider with retention and name the OAuth client that redeems the code,
+the app's bundle id:
+
+```csharp
+var apple = new OidcProvider("apple", OidcProviderProfile.Apple,
+    "com.example.app.web", new Uri("https://app.example.test"))
+{
+    TokenRetention = ProviderTokenRetention.Revocation,
+    NativeClients =
+    [
+        new("ios", ["com.example.app"])
+        {
+            NonceMode = OidcNonceMode.Sha256Hex,
+            CodeRedemptionClientId = "com.example.app",
+        },
+    ],
+};
+services.AddTasselliOidc(apple);
+services.AddScoped<IProviderTokenSink, AppleTokenSink>();
+services.AddSingleton<IOidcClientSecretSource, AppleSecrets>();
+```
+
+`CodeRedemptionClientId` is trusted configuration, never read from a request or a token.
+It must be one of the client's `ValidAudiences`, and start fails when it is set on a
+provider with retention `None` or on a Google or Microsoft provider. The product's native
+complete route passes the code in the new `AuthorizationCode` member, which is an `init`
+property, so existing callers compile unchanged:
+
+```csharp
+await bridge.CompleteNativeAsync(
+    http, apple, "ios",
+    new OidcNativeTokenExchange(body.ChallengeId, body.Nonce, body.IdentityToken)
+    {
+        AuthorizationCode = body.AuthorizationCode,
+    },
+    clientBinding);
+```
+
+The code is bounded to 1 to 4,096 characters without control characters. A value outside
+that is ignored and counted `invalid`; the login goes on, because the code is auxiliary.
+The native reauthentication route keeps its body: a reauthentication never redeems a code.
+
+The bundle id has its own Apple secret. `AppleSecrets` implements the new
+`IOidcClientSecretSource.GetAsync(providerId, oauthClientId, ct)` member for it (see
+[client secrets per OAuth client id](doc:oidc-login#client-secrets-per-oauth-client-id)),
+or you set `OidcClientSecretOptions.ClientSecretsByClient` for a static secret. A source
+without the member throws, and the capture is counted `secret-unavailable`.
+
+Tasselli redeems the code after the login, in this order:
+
+1. It validates the ID token, consumes the challenge and runs your completion, exactly as
+   today. Any error here is a rejected login.
+2. It stops there when retention is `None`, the client has no `CodeRedemptionClientId`, the
+   purpose is Reauthenticate or no code was sent. When the validated token's audiences do
+   not contain `CodeRedemptionClientId`, it stops and counts `audience-missing`: a
+   configuration gap, not an attack.
+3. It posts `grant_type=authorization_code`, the code, the bundle id as `client_id` and its
+   secret to Apple's token endpoint, a pinned constant that is not read from discovery.
+   There is no `redirect_uri` and no `code_verifier`. The whole redemption has a 10 second
+   budget, linked to `RequestAborted`: the budget ends it as `unavailable`, and a canceled
+   request propagates as for any native call.
+4. It validates the returned ID token (signature, issuer, lifetime, audience equal to the
+   bundle id). Apple repeats the nonce of the authorization request, so the nonce is
+   required and must equal the expected one. The issuer and subject must equal the ones of
+   the validated token.
+5. It calls the sinks with `Origin = NativeCode` and `OAuthClientId` equal to the bundle id.
+
+Each failure after step 1 ends the capture, is counted and logged by code with the
+provider id only, and never fails the login: the person sees no difference and your sink
+gets no tokens for that login.
+
+| Counter outcome | Cause |
+| --- | --- |
+| `audience-missing` | The token's audiences do not include `CodeRedemptionClientId`. |
+| `invalid` | The code was out of bounds, the response was no JSON object, or its ID token failed validation (signature, issuer, lifetime, audience, nonce, a missing or repeated `sub`). |
+| `secret-unavailable` | The secret source has no secret for the bundle id, or threw. |
+| `rejected` | Apple refused the exchange with a 4xx other than 429, such as `invalid_grant` for a reused or unknown code. |
+| `unavailable` | A network failure, the 10 second budget, 429 or a 5xx. |
+| `no-id-token` | The response had no ID token. |
+| `mismatch` | The ID token names another issuer or subject: a code of another account. Also raises the High signal `tasselli.provider-token.subject-mismatch`. |
+| `no-token`, `sink-failed`, `delivered` | As for the redirect flow. |
+
+Interop status: the code exchange and revocation for the **web** client (services id)
+were recorded against Apple's production service on 2026-12-17: Apple returns a refresh
+token and an ID token, repeats the nonce, keeps the same `sub` as the native sign-in and
+answers 400 `invalid_grant` for a reused or unknown code. A native exchange with a bundle id
+is covered by the automated tests against a controlled issuer, and has not yet been
+recorded live. Run one against your own app before you rely on it.
+
+### Delete an account that signed in with Apple
+
+App Store Review Guideline 5.1.1(v) asks an app that offers account creation to let people
+delete the account, and for Sign in with Apple to revoke the person's tokens when they do.
+Tasselli revokes for you only when you call it, because it keeps no tokens of its own in
+this release. The walkthrough keeps them in your store with a sink, revokes on erasure
+and on unlink, and handles both clients of the same person: a web login (services id) and
+the app (bundle id) are two grants at Apple, and each needs its own token and its own
+revocation.
+
+1. **Name the subject.** Your native completion resolves the account and calls
+   `ProviderTokenSubject.Set(subject)`, as shown in
+   [receive the tokens in a sink](doc:oidc-login#receive-the-tokens-in-a-sink). Tasselli
+   identity does not complete native logins, so nothing else sets it.
+2. **Store the tokens in a sink.** Encrypt them, and key a row by the account key and the
+   `OAuthClientId`. A new login replaces the row of the same key and never revokes the
+   replaced token.
+
+   ```csharp
+   public sealed class AppleTokenSink(AppDbContext db, ISecretProtector protector)
+       : IProviderTokenSink
+   {
+       public async Task AcceptAsync(
+           ProviderTokens tokens, CancellationToken cancellationToken)
+       {
+           string? token = tokens.RefreshToken ?? tokens.AccessToken;
+           if (token is null || tokens.Subject is not { } subject)
+           {
+               return; // nothing to keep, or no account to attach it to
+           }
+           ProviderTokenRow row = await db.ProviderTokens.SingleOrDefaultAsync(
+               candidate =>
+                   candidate.ProviderId == tokens.Account.ProviderId
+                   && candidate.Issuer == tokens.Account.Issuer
+                   && candidate.ProviderSubject == tokens.Account.Subject
+                   && candidate.OAuthClientId == tokens.OAuthClientId,
+               cancellationToken)
+               ?? db.ProviderTokens.Add(new ProviderTokenRow
+               {
+                   Id = Guid.NewGuid(),
+                   ProviderId = tokens.Account.ProviderId,
+                   Issuer = tokens.Account.Issuer,
+                   ProviderSubject = tokens.Account.Subject,
+                   OAuthClientId = tokens.OAuthClientId,
+               }).Entity;
+           row.UserId = subject.UserId;
+           row.Type = tokens.RefreshToken is null
+               ? ProviderTokenType.AccessToken
+               : ProviderTokenType.RefreshToken;
+           row.Protected = protector.Protect(ProviderGrants.Scope, token);
+           await db.SaveChangesAsync(cancellationToken);
+       }
+   }
+   ```
+
+3. **Revoke from one place.** `ProviderGrants` revokes a user's rows, for one provider or
+   for all, and deletes only the rows that reached a terminal outcome:
+
+   ```csharp
+   public sealed class ProviderGrants(
+       AppDbContext db,
+       ISecretProtector protector,
+       IProviderTokenRevocation revocation)
+   {
+       internal static readonly SecretProtectionScope Scope =
+           new("app", ["provider-token"]);
+
+       public async Task<(int Deleted, int Kept, TimeSpan? RetryAfter)> RevokeAsync(
+           Guid userId, string? providerId, CancellationToken cancellationToken)
+       {
+           int deleted = 0;
+           int kept = 0;
+           TimeSpan? retryAfter = null;
+           List<ProviderTokenRow> rows = await db.ProviderTokens
+               .AsNoTracking()
+               .Where(row => row.UserId == userId
+                   && (providerId == null || row.ProviderId == providerId))
+               .ToListAsync(cancellationToken);
+           foreach (ProviderTokenRow row in rows)
+           {
+               ProviderTokenRevocationResult result = await revocation.RevokeAsync(
+                   new ProviderTokenRevocationRequest(
+                       new ProviderAccountKey(
+                           row.ProviderId, row.Issuer, row.ProviderSubject),
+                       row.OAuthClientId,
+                       protector.Unprotect(Scope, row.Protected),
+                       row.Type),
+                   cancellationToken);
+               if (result.Outcome is ProviderTokenRevocationOutcome.Revoked
+                   or ProviderTokenRevocationOutcome.AlreadyInvalid
+                   or ProviderTokenRevocationOutcome.Unsupported)
+               {
+                   await db.ProviderTokens.Where(candidate => candidate.Id == row.Id)
+                       .ExecuteDeleteAsync(cancellationToken);
+                   deleted++;
+               }
+               else
+               {
+                   kept++;
+                   TimeSpan delay = result.RetryAfter ?? TimeSpan.FromMinutes(5);
+                   retryAfter = retryAfter is { } current && current > delay
+                       ? current
+                       : delay;
+               }
+           }
+           return (deleted, kept, retryAfter);
+       }
+   }
+   ```
+
+4. **Revoke on erasure.** A participant at the Product stage reports `Partial` while a
+   provider is unavailable, so the run stays `Incomplete` and you rerun it with the same
+   `ErasureId` after `RerunAfter`, without holding back the other participants (see
+   [your participants](doc:subject-erasure#your-participants) and
+   [rerun after RerunAfter](doc:subject-erasure#rerun-after-rerunafter)):
+
+   ```csharp
+   public sealed class ProviderTokenErasure(ProviderGrants grants)
+       : ISubjectErasureParticipant
+   {
+       public string Name => "product.provider-tokens";
+       public SubjectErasureStage Stage => SubjectErasureStage.Product;
+       public ImmutableArray<string> Stores => ["provider_tokens"];
+
+       public async Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+           SubjectErasureContext context, CancellationToken cancellationToken)
+       {
+           (int deleted, int kept, TimeSpan? retryAfter) = await grants.RevokeAsync(
+               context.Request.Subject.UserId, null, cancellationToken);
+           return
+           [
+               new(Name, "provider_tokens",
+                   kept == 0 ? SubjectErasureOutcome.Done : SubjectErasureOutcome.Partial)
+               {
+                   Deleted = deleted,
+                   Pending = kept,
+                   RerunAfter = kept == 0 ? null : retryAfter,
+               },
+           ];
+       }
+   }
+   ```
+
+   Register it with `AddTasselliSubjectErasureParticipant<ProviderTokenErasure>()`. Do
+   not delete the rows before the revocation: a deleted row is a grant nobody can revoke.
+5. **Revoke on unlink.** Tasselli's unlink route calls `ILoginProviderLinks.UnlinkAsync`,
+   which you implement, and its `LoginProviderUnlinked` event carries no provider id in
+   this release, so revoke from `UnlinkAsync` itself: after the transaction that removed
+   the link committed, and only when it returned true, call
+   `grants.RevokeAsync(subject.UserId, providerId, cancellationToken)`. Never call it inside
+   the transaction, because it makes an outbound request. A row that stays after
+   `Rejected` or `Unavailable` needs a retry in your own worker, which creates a scope per
+   pass because `IProviderTokenRevocation` is scoped.
+
+Read the outcomes with care. `Revoked` from Apple means Apple accepted the request: it also
+answers 200 for an unknown token and, as observed, for a live token sent with a wrong client
+id of the same team, which stays live. That is why the sink stores `OAuthClientId`
+unchanged and the code sends it as is. Revoking the web grant appeared to end the app's
+consent too: as observed on 2026-12-17, the application disappeared from the person's
+Sign in with Apple list. Do not rely on that, and revoke each client's token you hold.
+A person who signed in only on the web and never in the app has one row, and the walkthrough
+needs no native code.
+
 ## Related integration guides
 
 For an iOS or Android app that keeps its session behind Face ID, Touch ID or the Android biometric prompt, follow [build a native app with biometric unlock](doc:native-app).
 
-For the public/private-origin topology, follow [BFF integration](doc:bff-authentication). For native provider SDK tokens, see [the 0.19 OIDC exchange](doc:oidc-login#native-token-exchange-and-authenticated-bffs-0190).
+For the public/private-origin topology, follow [BFF integration](doc:bff-authentication). For native provider SDK tokens, see [the 0.19 OIDC exchange](doc:oidc-login#native-token-exchange-and-authenticated-bffs-0190). Since 0.36.0 a native app can also [keep provider tokens](doc:mobile-authentication#keep-provider-tokens-from-a-native-login-0360) and delete an account that signed in with Apple.
 
 Since 0.33.0 a native session of a user who signs in only through an OIDC
 provider can get a Primary step-up proof from the provider's native SDK through

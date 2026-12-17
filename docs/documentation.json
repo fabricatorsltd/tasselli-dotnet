@@ -553,7 +553,9 @@
         "Microsoft",
         "login",
         "PKCE",
-        "ILoginProviderLinks"
+        "ILoginProviderLinks",
+        "provider tokens",
+        "revocation"
       ]
     },
     {

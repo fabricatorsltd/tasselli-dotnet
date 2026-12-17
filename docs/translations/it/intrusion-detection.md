@@ -746,6 +746,8 @@ stessi limiti.
 | Id di una chiave del dispositivo di un altro soggetto o client in verifica rafforzata o al login (0.35.0) | 403 `Authentication.MethodUnavailable` | `tasselli.device-key.foreign` | High |
 | Evidenza di attestazione della chiave del dispositivo mancante con `Required`, o rifiutata (0.35.0) | 400 `Authentication.AttestationRejected` | `tasselli.device-key.attestation` | Medium |
 | Il verificatore di attestazione della chiave del dispositivo lancia un'eccezione, supera il suo tempo massimo o restituisce un verdetto non valido (0.35.0) | 503 `Authentication.AttestationUnavailable` | `tasselli.device-key.attestation-unavailable` | Low |
+| Codice di autorizzazione nativo riscattato in un ID token di un altro emittente o soggetto (0.36.0) | Il login già completato resta; i token vengono scartati | `tasselli.provider-token.subject-mismatch` | High |
+| Un provider rifiuta l'autenticazione del client di una revoca di token del provider (0.36.0) | Un risultato `Rejected` con `ProviderError` `invalid_client` | `tasselli.provider-token.revocation-rejected` | Medium |
 
 Note:
 
@@ -777,6 +779,8 @@ Note:
   né un decoy né una partizione di origine.
 - I segnali `tasselli.device-key.*` (0.35.0) sono descritti in
   [segnali delle chiavi del dispositivo](doc:intrusion-detection#device-key-signals).
+- I segnali `tasselli.provider-token.*` (0.36.0) sono descritti in
+  [segnali dei token del provider](doc:intrusion-detection#provider-token-signals).
 - Il punto di aggancio dei tentativi, `IAuthenticationAttemptObserver`, è
   pubblico. Nella 0.28 viene chiamato solo per le corrispondenze con i decoy.
   Un'implementazione gira sul percorso della richiesta, non deve fare I/O e deve
@@ -808,6 +812,31 @@ possiede. Un id di chiave che nessuno possiede non è estraneo: risponde 403
 scade è un'interruzione, non un rifiuto, e non emette alcun segnale. I codici di audit e
 i contatori corrispondenti sono nella
 [guida all'app nativa](doc:native-app#read-what-the-server-records).
+
+### Segnali dei token del provider
+
+Dalla 0.36.0, [conservare e revocare i token del provider](doc:oidc-login#keep-and-revoke-provider-tokens-0360)
+emette due segnali tramite `ISecuritySignalWriter`, quando ne è registrato uno. Entrambi
+sono best effort: un writer guasto non cambia mai l'esito. Il testo di dettaglio è
+`provider=` seguito dall'id del provider, e mai un token, un codice, un id di client o un
+soggetto. Valgono comunque la
+[deduplicazione e i limiti](doc:intrusion-detection#deduplication-and-caps) del writer.
+
+| Regola | Gravità | Emessa quando |
+| --- | --- | --- |
+| `tasselli.provider-token.subject-mismatch` | High | Un codice di autorizzazione nativo, riscattato presso il provider, restituisce un ID token il cui emittente o soggetto differisce da quello dell'ID token nativo validato. Emessa a ogni occorrenza; l'esito del contatore è `mismatch` |
+| `tasselli.provider-token.revocation-rejected` | Medium | Un provider rifiuta con `invalid_client` l'autenticazione del client di una revoca. Emessa al massimo una volta per provider e per ora di orologio, per processo |
+
+La prima regola indica un codice iniettato da un altro account: la richiesta portava un ID
+token valido per una persona e un codice per un'altra. Tasselli scarta i token, e il login
+già completato resta, perché si basa solo sull'ID token validato. Un host che la vede per
+la propria app deve anche controllare che l'app invii il codice della stessa chiamata Sign
+in with Apple dell'identity token. La seconda regola è un segnale operativo, non un
+attacco: un client secret scaduto o ruotato, oppure un id di client che il provider non
+conosce, come un JWT secret di Apple oltre la sua durata. Apple risponde 200 per un id di
+client che esiste nello stesso team ma è quello sbagliato, quindi quell'errore non emette
+nulla; invia l'`OAuthClientId` che hai salvato senza modificarlo. I contatori
+corrispondenti sono nella [guida all'osservabilità](doc:observability#provider-token-counters).
 
 ## Aggiungere gli honeypot
 
