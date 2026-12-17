@@ -74,6 +74,10 @@ internal sealed class EfProviderGrantStore<TContext>
     private static readonly TimeSpan MaximumBackoff = TimeSpan.FromHours(6);
     private static readonly TimeSpan UnreadableDelay = TimeSpan.FromHours(6);
     private static readonly TimeSpan MinimumRerun = TimeSpan.FromMinutes(5);
+
+    // The cap the built-in revocation service puts on a provider's
+    // Retry-After (Rfc7009Client), applied again to any host revocation.
+    private static readonly TimeSpan MaximumRetryAfter = TimeSpan.FromDays(1);
     private static readonly TimeSpan LogWindow = TimeSpan.FromHours(1);
 
     private readonly IDbContextFactory<TContext> _factory;
@@ -85,6 +89,9 @@ internal sealed class EfProviderGrantStore<TContext>
     private readonly ProviderGrantWake? _wake;
     private readonly Func<ISecuritySignalWriter?> _signals;
     private readonly ILogger _logger;
+
+    // One entry per provider id the host configured, so it stays as small as
+    // the provider list.
     private readonly ConcurrentDictionary<string, DateTimeOffset> _logged =
         new();
 
@@ -206,24 +213,34 @@ internal sealed class EfProviderGrantStore<TContext>
                             );
                             return false;
                         }
+                        bool pending = row.State == Pending;
                         // An access token never displaces a refresh token: a
-                        // returning Google user arrives without one.
+                        // returning Google user arrives without one. The login
+                        // still binds the row and takes a queued one back, as a
+                        // replacement would: revoking the kept token would end
+                        // the grant this login uses.
                         if (
                             type == ProviderTokenType.AccessToken
                             && row.TokenType
                                 == (int)ProviderTokenType.RefreshToken
                         )
                         {
-                            if (subjectKey is not null)
+                            if (pending)
                             {
                                 row.SubjectKey = subjectKey;
-                                await context.SaveChangesAsync(
-                                    cancellationToken
-                                );
+                                row.Version++;
+                                row.State = Active;
+                                row.Attempts = 0;
+                                row.ReceivedUtcTicks = received;
+                                row.NextAttemptUtcTicks = 0;
                             }
-                            return false;
+                            else if (subjectKey is not null)
+                            {
+                                row.SubjectKey = subjectKey;
+                            }
+                            await context.SaveChangesAsync(cancellationToken);
+                            return pending;
                         }
-                        bool pending = row.State == Pending;
                         row.TokenType = (int)type;
                         row.Purpose = (int)tokens.Purpose;
                         // A queued row (its provider was unlinked) that gets tokens
@@ -272,14 +289,16 @@ internal sealed class EfProviderGrantStore<TContext>
         await using TContext context = await _factory.CreateDbContextAsync(
             cancellationToken
         );
-        // Only unbound Active rows: a row already bound keeps its subject, and
-        // a row the pruner queued stays queued.
+        // Every Active row of the account, bound or not: the registration made
+        // the provider account the subject's, and links are keyed by the same
+        // account, so a row still bound to an earlier owner (an erasure that
+        // could not revoke, a link removed outside the unlink route) is stale.
+        // A row the pruner queued stays queued.
         await context
             .Set<ProviderGrantRecord>()
             .Where(row =>
                 row.Authority == _authority
                 && row.AccountHash == hash
-                && row.SubjectKey == null
                 && row.State == Active
             )
             .ExecuteUpdateAsync(
@@ -343,30 +362,41 @@ internal sealed class EfProviderGrantStore<TContext>
         string hash = AccountHash(account);
         string payload = Protect(account, token);
         DateTimeOffset now = _time.GetUtcNow();
-        await _audit.ProviderGrantTransactionAsync(
-            async context =>
-            {
-                ProviderGrantRecord? row = await context
-                    .Set<ProviderGrantRecord>()
-                    .SingleOrDefaultAsync(
-                        value =>
-                            value.Authority == _authority
-                            && value.AccountHash == hash
-                            && value.OAuthClientId == oauthClientId,
+        try
+        {
+            await _audit.ProviderGrantTransactionAsync(
+                async context =>
+                {
+                    ProviderGrantRecord? row = await context
+                        .Set<ProviderGrantRecord>()
+                        .SingleOrDefaultAsync(
+                            value =>
+                                value.Authority == _authority
+                                && value.AccountHash == hash
+                                && value.OAuthClientId == oauthClientId,
+                            cancellationToken
+                        );
+                    if (row is null)
+                    {
+                        return false;
+                    }
+                    row.TokenType = (int)type;
+                    row.ProtectedPayload = payload;
+                    row.Version++;
+                    await Stored(
+                        context,
+                        row.SubjectKey,
+                        now,
                         cancellationToken
                     );
-                if (row is null)
-                {
-                    return false;
-                }
-                row.TokenType = (int)type;
-                row.ProtectedPayload = payload;
-                row.Version++;
-                await Stored(context, row.SubjectKey, now, cancellationToken);
-                return true;
-            },
-            cancellationToken
-        );
+                    return true;
+                },
+                cancellationToken
+            );
+        }
+        // The pruner or an erasure deleted the row between the read and the
+        // save: a row that does not exist is left alone.
+        catch (DbUpdateConcurrencyException) { }
     }
 
     // The pruner pass: unbound Login rows past their lifetime join the queue
@@ -545,6 +575,10 @@ internal sealed class EfProviderGrantStore<TContext>
                         deleted++;
                         Abandoned("unreadable", row, now);
                     }
+                    else if (await StillBoundAsync(row, cancellationToken))
+                    {
+                        kept++;
+                    }
                     continue;
                 }
                 ProviderTokenRevocationResult result = await RevokeAsync(
@@ -570,6 +604,10 @@ internal sealed class EfProviderGrantStore<TContext>
                         {
                             deleted++;
                         }
+                        else if (await StillBoundAsync(row, cancellationToken))
+                        {
+                            kept++;
+                        }
                         break;
                     case ProviderTokenRevocationOutcome.Unsupported:
                         if (
@@ -584,6 +622,10 @@ internal sealed class EfProviderGrantStore<TContext>
                         {
                             deleted++;
                             Abandoned("unsupported", row, now);
+                        }
+                        else if (await StillBoundAsync(row, cancellationToken))
+                        {
+                            kept++;
                         }
                         break;
                     default:
@@ -603,6 +645,12 @@ internal sealed class EfProviderGrantStore<TContext>
                                 deleted++;
                                 Abandoned("erasure", row, now);
                             }
+                            else if (
+                                await StillBoundAsync(row, cancellationToken)
+                            )
+                            {
+                                kept++;
+                            }
                             break;
                         }
                         await RecordFailureAsync(row, now, cancellationToken);
@@ -612,7 +660,10 @@ internal sealed class EfProviderGrantStore<TContext>
                             && wait > (rerun ?? TimeSpan.Zero)
                         )
                         {
-                            rerun = wait;
+                            rerun =
+                                wait > MaximumRetryAfter
+                                    ? MaximumRetryAfter
+                                    : wait;
                         }
                         break;
                 }
@@ -719,7 +770,7 @@ internal sealed class EfProviderGrantStore<TContext>
                 TimeSpan delay = Backoff(attempts);
                 if (result.RetryAfter is { } wait && wait > delay)
                 {
-                    delay = wait;
+                    delay = wait > MaximumRetryAfter ? MaximumRetryAfter : wait;
                 }
                 await RetryLaterAsync(
                     row,
@@ -814,6 +865,27 @@ internal sealed class EfProviderGrantStore<TContext>
             ProviderGrantTelemetry.Pending.Add(-1);
         }
         return removed;
+    }
+
+    // After an erasure's delete affected nothing: true when the row is still
+    // the subject's, so a replacement since the read (a new version) is kept
+    // for the rerun instead of being reported as done. A row that is gone was
+    // deleted and audited by the pruner.
+    private async Task<bool> StillBoundAsync(
+        ProviderGrantRecord row,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await _factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        return await context
+            .Set<ProviderGrantRecord>()
+            .AnyAsync(
+                value =>
+                    value.Id == row.Id && value.SubjectKey == row.SubjectKey,
+                cancellationToken
+            );
     }
 
     // One failed attempt of a row that stays: its audit row only.

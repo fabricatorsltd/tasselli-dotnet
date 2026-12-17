@@ -243,6 +243,10 @@ public sealed class ProviderGrantHostedTests
             && descriptor.ImplementationType?.Name
                 == "ProviderGrantHostedService"
         );
+        // The marker the store's start check reads, with the hosted service.
+        Assert.Single(services, descriptor =>
+            descriptor.ServiceType == typeof(ProviderGrantPrunerRegistration)
+        );
         Assert.DoesNotContain(services, descriptor =>
             descriptor.ServiceType == typeof(IProviderGrantStore)
         );
@@ -301,6 +305,7 @@ public sealed class ProviderGrantHostedTests
                 typeof(IProviderTokenRevocation),
                 typeof(IAuthenticationStateProtector),
                 typeof(IStrongAuthenticationAuthority),
+                typeof(ProviderGrantPrunerRegistration),
                 typeof(IDbContextFactory<GrantContext>),
             }
         )
@@ -396,6 +401,10 @@ public sealed class ProviderGrantHostedTests
         if (skip != typeof(IStrongAuthenticationAuthority))
         {
             services.AddScoped<IStrongAuthenticationAuthority>(_ => null!);
+        }
+        if (skip != typeof(ProviderGrantPrunerRegistration))
+        {
+            services.AddSingleton<ProviderGrantPrunerRegistration>();
         }
         services.Configure<StrongAuthenticationOptions>(options =>
             options.Authority = authority

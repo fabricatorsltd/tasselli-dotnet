@@ -1,4 +1,5 @@
 using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Authentication.EntityFrameworkCore;
 
@@ -115,6 +116,125 @@ public sealed partial class ProviderGrantStoreTests
         // Queued once: asking again finds nothing Active to queue.
         await h.Store.QueueRevocationAsync(h.Subject, "apple", default);
         Assert.False(h.Wake.TryTake());
+    }
+
+    [Fact]
+    public async Task ARefreshDuringAPrunerRevocationKeepsTheNewToken()
+    {
+        using var metrics = new GrantMetrics();
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(
+            h.Tokens(refresh: "old-token", bound: h.Subject),
+            default
+        );
+        await h.Store.QueueRevocationAsync(h.Subject, "apple", default);
+        long before = metrics.Pending;
+        TaskCompletionSource release = Hold(h, out Task entered);
+
+        Task<int> pass = h.PassAsync();
+        await entered.WaitAsync(TimeSpan.FromSeconds(30));
+        long lease = h.Now.AddMinutes(15).UtcTicks;
+        await h.Store.ReplaceAsync(
+            h.Account(),
+            Web,
+            "new-token",
+            ProviderTokenType.RefreshToken,
+            default
+        );
+        release.SetResult();
+        Assert.Equal(1, await pass);
+
+        // The delete applied only to the version that was revoked.
+        ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
+        Assert.Equal(1, row.State);
+        Assert.Equal(lease, row.NextAttemptUtcTicks);
+        Assert.False((await h.CodesAsync()).ContainsKey("Revoked"));
+        Assert.Equal(before, metrics.Pending);
+
+        // The lease runs out and the new token is revoked.
+        h.Revocation.Gate = null;
+        Assert.Equal(0, await h.PassAsync());
+        h.F.Clock.Advance(TimeSpan.FromMinutes(16));
+        Assert.Equal(1, await h.PassAsync());
+        Assert.Equal("new-token", h.Revocation.Requests[^1].Token);
+        Assert.Empty(await h.RowsAsync());
+        Assert.Equal(before - 1, metrics.Pending);
+    }
+
+    [Fact]
+    public async Task ARefreshDuringAFailedPrunerRevocationIsNotCountedAsAnAttempt()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(
+            h.Tokens(refresh: "old-token", bound: h.Subject),
+            default
+        );
+        await h.Store.QueueRevocationAsync(h.Subject, "apple", default);
+        h.Revocation.Answer = _ =>
+            new(ProviderTokenRevocationOutcome.Unavailable);
+        TaskCompletionSource release = Hold(h, out Task entered);
+
+        Task<int> pass = h.PassAsync();
+        await entered.WaitAsync(TimeSpan.FromSeconds(30));
+        long lease = h.Now.AddMinutes(15).UtcTicks;
+        await h.Store.ReplaceAsync(
+            h.Account(),
+            Web,
+            "new-token",
+            ProviderTokenType.RefreshToken,
+            default
+        );
+        release.SetResult();
+        Assert.Equal(1, await pass);
+
+        // The failure was of the old token: no attempt, no audit row, and
+        // the row waits for its lease.
+        ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
+        Assert.Equal(0, row.Attempts);
+        Assert.Equal(lease, row.NextAttemptUtcTicks);
+        Assert.False((await h.CodesAsync()).ContainsKey("RevocationFailed"));
+    }
+
+    [Fact]
+    public async Task AProviderRetryAfterIsCappedAtOneDay()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        h.Revocation.Answer = _ =>
+            new(ProviderTokenRevocationOutcome.Unavailable)
+            {
+                RetryAfter = TimeSpan.MaxValue,
+            };
+
+        SubjectErasureStoreReport report = Assert.Single(
+            await Erase(h, h.Subject)
+        );
+        Assert.Equal(TimeSpan.FromDays(1), report.RerunAfter);
+
+        await h.Store.QueueRevocationAsync(h.Subject, "apple", default);
+        Assert.Equal(1, await h.PassAsync());
+        ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
+        Assert.Equal(1, row.Attempts);
+        Assert.Equal(h.Now.AddDays(1).UtcTicks, row.NextAttemptUtcTicks);
+    }
+
+    // Holds every revocation until the returned source is set; entered
+    // completes when the first one arrives.
+    private static TaskCompletionSource Hold(GrantHarness h, out Task entered)
+    {
+        var arrived = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var release = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        h.Revocation.Gate = async _ =>
+        {
+            arrived.TrySetResult();
+            await release.Task;
+        };
+        entered = arrived.Task;
+        return release;
     }
 
     private static async Task UnlinkAsync(bool postgres)

@@ -1,7 +1,7 @@
 {
   "ApiAccess only.": "Solo ApiAccess.",
   "ApiAccess only: the granted scopes, else the requested ones.": "Solo ApiAccess: gli scope concessi, altrimenti quelli richiesti.",
-  "Binds every unbound client row of the account to subject; for registrations finished outside Tasselli identity.": "Associa a subject ogni riga client non associata dell'account; per le registrazioni concluse fuori dall'identità Tasselli.",
+  "Binds every active client row of the account to subject, replacing an earlier binding; for registrations finished outside Tasselli identity.": "Associa a subject ogni riga client attiva dell'account, sostituendo un'associazione precedente; per le registrazioni concluse fuori dall'identità Tasselli.",
   "Both tokens, the access token's expiry and the granted scopes.": "Entrambi i token, la scadenza dell'access token e gli scope concessi.",
   "Called once per completed login or link of a provider with retention. Runs in the request, after the completion returned; an exception is counted and never fails the login. Store tokens encrypted; never log them or return them to a client.": "Chiamata una volta per ogni login o collegamento completato di un provider con retention. Gira nella richiesta, dopo che il completamento è tornato; un'eccezione viene conteggiata e non fa mai fallire il login. Conserva i token cifrati; non registrarli mai nei log e non restituirli a un client.",
   "Counts the replacements of the stored material, so a delete or retry applies only to the token that was read.": "Conta le sostituzioni del materiale conservato, così un'eliminazione o un nuovo tentativo si applica solo al token che è stato letto.",

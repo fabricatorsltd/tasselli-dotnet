@@ -1,7 +1,7 @@
 [
   "ApiAccess only.",
   "ApiAccess only: the granted scopes, else the requested ones.",
-  "Binds every unbound client row of the account to subject; for registrations finished outside Tasselli identity.",
+  "Binds every active client row of the account to subject, replacing an earlier binding; for registrations finished outside Tasselli identity.",
   "Both tokens, the access token's expiry and the granted scopes.",
   "Called once per completed login or link of a provider with retention. Runs in the request, after the completion returned; an exception is counted and never fails the login. Store tokens encrypted; never log them or return them to a client.",
   "Counts the replacements of the stored material, so a delete or retry applies only to the token that was read.",

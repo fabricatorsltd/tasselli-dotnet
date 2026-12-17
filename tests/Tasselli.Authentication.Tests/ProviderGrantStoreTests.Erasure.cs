@@ -156,6 +156,127 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Equal(0, await RowsOfAsync(e));
     }
 
+    [Fact]
+    public async Task ARefreshDuringAnErasureRevocationLeavesARerun()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(
+            h.Tokens(refresh: "old-token", bound: h.Subject),
+            default
+        );
+        TaskCompletionSource release = Hold(h, out Task entered);
+
+        Task<ImmutableArray<SubjectErasureStoreReport>> erasing = Erase(
+            h,
+            h.Subject
+        );
+        await entered.WaitAsync(TimeSpan.FromSeconds(30));
+        await h.Store.ReplaceAsync(
+            h.Account(),
+            Web,
+            "new-token",
+            ProviderTokenType.RefreshToken,
+            default
+        );
+        release.SetResult();
+        SubjectErasureStoreReport report = Assert.Single(await erasing);
+
+        // The new token is still bound to the subject: not done.
+        Assert.Equal(SubjectErasureOutcome.Partial, report.Outcome);
+        Assert.Equal(0, report.Deleted);
+        Assert.Equal(1, report.Pending);
+        Assert.Equal(TimeSpan.FromMinutes(5), report.RerunAfter);
+        Assert.Single(await h.RowsAsync());
+        Assert.False((await h.CodesAsync()).ContainsKey("Revoked"));
+
+        h.Revocation.Gate = null;
+        report = Assert.Single(await Erase(h, h.Subject));
+        Assert.Equal(SubjectErasureOutcome.Done, report.Outcome);
+        Assert.Equal(1, report.Deleted);
+        Assert.Equal("new-token", h.Revocation.Requests[^1].Token);
+        Assert.Empty(await h.RowsAsync());
+    }
+
+    [Fact]
+    public async Task ARegistrationTakesOverARowAnUnfinishedErasureLeftBound()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(
+            h.Tokens(refresh: "first-token", bound: h.Subject),
+            default
+        );
+        h.Revocation.Answer = _ =>
+            new(ProviderTokenRevocationOutcome.Unavailable);
+        Assert.Equal(
+            SubjectErasureOutcome.Partial,
+            Assert.Single(await Erase(h, h.Subject)).Outcome
+        );
+
+        // The same provider account signs in with no subject and registers
+        // as another subject.
+        await h.Store.AcceptAsync(h.Tokens(refresh: "second-token"), default);
+        Assert.Equal(
+            h.SubjectKey,
+            Assert.Single(await h.RowsAsync()).SubjectKey
+        );
+        await h.Store.BindAsync(h.Account(), h.Other, default);
+        Assert.Equal(
+            AuthenticationRules.SubjectKey(h.Other),
+            Assert.Single(await h.RowsAsync()).SubjectKey
+        );
+
+        // The rerun of the first erasure no longer reaches the grant...
+        h.Revocation.Answer = _ => new(ProviderTokenRevocationOutcome.Revoked);
+        int asked = h.Revocation.Requests.Count;
+        SubjectErasureStoreReport rerun = Assert.Single(
+            await Erase(h, h.Subject)
+        );
+        Assert.Equal(SubjectErasureOutcome.Done, rerun.Outcome);
+        Assert.Equal(0, rerun.Deleted);
+        Assert.Equal(asked, h.Revocation.Requests.Count);
+        Assert.Equal(0, Assert.Single(await h.RowsAsync()).State);
+
+        // ...and the new owner's unlink does.
+        await h.Store.QueueRevocationAsync(h.Other, "apple", default);
+        Assert.Equal(1, await h.PassAsync());
+        Assert.Equal("second-token", h.Revocation.Requests[^1].Token);
+        Assert.Empty(await h.RowsAsync());
+    }
+
+    [Fact]
+    public async Task AnErasureReadsPastOneHundredRowsOnce()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        for (int index = 0; index < 205; index++)
+        {
+            await h.Store.AcceptAsync(
+                h.Tokens(subject: "account-" + index, bound: h.Subject),
+                default
+            );
+        }
+        h.Revocation.Answer = _ =>
+            new(ProviderTokenRevocationOutcome.Unavailable);
+
+        // Every kept row is asked once: the cursor moves past it.
+        SubjectErasureStoreReport report = Assert.Single(
+            await Erase(h, h.Subject)
+        );
+        Assert.Equal(205, report.Pending);
+        Assert.Equal(205, h.Revocation.Requests.Count);
+        Assert.Equal(
+            205,
+            h.Revocation.Requests.Select(request => request.Account.Subject)
+                .Distinct()
+                .Count()
+        );
+
+        h.Revocation.Answer = _ => new(ProviderTokenRevocationOutcome.Revoked);
+        report = Assert.Single(await Erase(h, h.Subject));
+        Assert.Equal(SubjectErasureOutcome.Done, report.Outcome);
+        Assert.Equal(205, report.Deleted);
+        Assert.Empty(await h.RowsAsync());
+    }
+
     private static async Task EraseRevokedAsync(bool postgres)
     {
         await using GrantHarness h = await GrantHarness.CreateAsync(postgres);

@@ -18,6 +18,11 @@ internal interface IProviderGrantHostedStore
     );
 }
 
+// Registered by AddTasselliIdentity with the pruner's hosted service, so the
+// start check of AddTasselliProviderGrantStore can tell that the pruner runs:
+// the hosted service type is internal to the AspNetCore package.
+internal sealed class ProviderGrantPrunerRegistration;
+
 // Set when a revocation is queued so the pruner does not wait for its
 // interval; one flag per node.
 internal sealed class ProviderGrantWake

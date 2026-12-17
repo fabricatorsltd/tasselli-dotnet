@@ -131,6 +131,7 @@ public static partial class IdentityEndpoints
                 ProviderGrantHostedService
             >()
         );
+        services.TryAddSingleton<ProviderGrantPrunerRegistration>();
         services.TryAddScoped<
             IStrongAuthenticationAuthority,
             TasselliHttpAuthenticationAuthority

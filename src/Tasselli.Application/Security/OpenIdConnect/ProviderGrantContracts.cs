@@ -31,7 +31,7 @@ public sealed class ProviderGrantStoreOptions
 /// </summary>
 public interface IProviderGrantStore
 {
-    /// <summary>Binds every unbound client row of the account to subject; for registrations finished outside Tasselli identity.</summary>
+    /// <summary>Binds every active client row of the account to subject, replacing an earlier binding; for registrations finished outside Tasselli identity.</summary>
     Task BindAsync(
         ProviderAccountKey account,
         AuthenticationSubject subject,

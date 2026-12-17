@@ -57,6 +57,9 @@ public static class ProviderGrantRegistration
                     )
                     && registered.IsService(
                         typeof(IStrongAuthenticationAuthority)
+                    )
+                    && registered.IsService(
+                        typeof(ProviderGrantPrunerRegistration)
                     ),
                 "AddTasselliProviderGrantStore needs AddTasselliIdentity, an ISecretProtector, an IAuthenticationStateProtector, an IProviderTokenRevocation (AddTasselliOidc or AddTasselliExternalProviders) and an IDbContextFactory of its context."
             )

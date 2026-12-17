@@ -1,3 +1,6 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Authentication;
 using Tasselli.Authentication.EntityFrameworkCore;
@@ -46,11 +49,11 @@ public sealed partial class ProviderGrantStoreTests
         UnboundLinkAsync(postgres: true);
 
     [Fact]
-    public Task SqliteBindingTouchesOnlyTheUnboundActiveRowsOfTheAccount() =>
+    public Task SqliteBindingTouchesOnlyTheActiveRowsOfTheAccount() =>
         BindAsync(postgres: false);
 
     [PostgresFact, Trait("Category", "Postgres")]
-    public Task PostgresBindingTouchesOnlyTheUnboundActiveRowsOfTheAccount() =>
+    public Task PostgresBindingTouchesOnlyTheActiveRowsOfTheAccount() =>
         BindAsync(postgres: true);
 
     [Fact]
@@ -147,6 +150,113 @@ public sealed partial class ProviderGrantStoreTests
 
         Assert.Empty(await h.RowsAsync());
         Assert.Empty(await h.GrantAuditsAsync());
+    }
+
+    [Fact]
+    public async Task AnAccessTokenLoginTakesBackAQueuedRowAndKeepsItsRefreshToken()
+    {
+        using var metrics = new GrantMetrics();
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(
+            h.Tokens(
+                provider: "google",
+                refresh: "google-refresh",
+                bound: h.Subject
+            ),
+            default
+        );
+        await h.Store.QueueRevocationAsync(h.Subject, "google", default);
+        long before = metrics.Pending;
+
+        // A returning Google user arrives with an access token only: the
+        // queued row is the grant this login uses, so it is not revoked.
+        await h.Store.AcceptAsync(
+            h.Tokens(
+                provider: "google",
+                refresh: null,
+                access: "later-access",
+                bound: h.Other
+            ),
+            default
+        );
+        ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
+        Assert.Equal(0, row.State);
+        Assert.Equal(AuthenticationRules.SubjectKey(h.Other), row.SubjectKey);
+        Assert.Equal((int)ProviderTokenType.RefreshToken, row.TokenType);
+        Assert.Equal(before - 1, metrics.Pending);
+        Assert.Equal(0, await h.PassAsync());
+        Assert.Empty(h.Revocation.Requests);
+
+        // With no subject, the row it takes back belongs to no one yet.
+        await h.Store.QueueRevocationAsync(h.Other, "google", default);
+        await h.Store.AcceptAsync(
+            h.Tokens(provider: "google", refresh: null, access: "again"),
+            default
+        );
+        row = Assert.Single(await h.RowsAsync());
+        Assert.Equal(0, row.State);
+        Assert.Null(row.SubjectKey);
+
+        await h.Store.BindAsync(
+            h.Account(provider: "google"),
+            h.Subject,
+            default
+        );
+        await h.Store.QueueRevocationAsync(h.Subject, null, default);
+        Assert.Equal(1, await h.PassAsync());
+        Assert.Equal(
+            "google-refresh",
+            Assert.Single(h.Revocation.Requests).Token
+        );
+    }
+
+    [Fact]
+    public async Task AReplacementOfARowDeletedUnderItLeavesItAlone()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        string payload = Assert.Single(await h.RowsAsync()).ProtectedPayload;
+        var race = new DeleteBeforeSave();
+        var factory = new GrantFactory(
+            new DbContextOptionsBuilder<GrantContext>(h.F.Options)
+                .AddInterceptors(race)
+                .Options
+        );
+        var store = new EfProviderGrantStore<GrantContext>(
+            factory,
+            h.Protector,
+            new EfStrongAuthenticationStore<GrantContext>(
+                factory,
+                h.F.StateProtector,
+                null,
+                Options.Create(h.F.AccessOptions),
+                [],
+                h.F.Clock,
+                null,
+                Options.Create(h.F.ChainOptions)
+            ),
+            "cloud",
+            Options.Create(h.Options),
+            h.F.Clock
+        );
+        race.Armed = true;
+
+        await store.ReplaceAsync(
+            h.Account(),
+            Web,
+            "refreshed",
+            ProviderTokenType.RefreshToken,
+            default
+        );
+
+        // No exception: the save found no row to update. The delete ran in
+        // the replacement's own transaction here, so it rolled back with it.
+        Assert.False(race.Armed);
+        Assert.Equal(
+            payload,
+            Assert.Single(await h.RowsAsync()).ProtectedPayload
+        );
+        Assert.Equal(1, (await h.CodesAsync())["Stored"]);
     }
 
     private static async Task TwoClientsAsync(bool postgres)
@@ -389,8 +499,8 @@ public sealed partial class ProviderGrantStoreTests
         await using GrantHarness h = await GrantHarness.CreateAsync(postgres);
         await h.Store.AcceptAsync(h.Tokens(client: Web), default);
         await h.Store.AcceptAsync(h.Tokens(client: App), default);
-        // Another account stays unbound, and a row bound to someone else
-        // keeps its subject.
+        // Another account stays unbound, and a row of the account bound to
+        // someone else passes to the subject the registration named.
         await h.Store.AcceptAsync(h.Tokens(subject: "stranger"), default);
         await h.Store.AcceptAsync(
             h.Tokens(subject: "claimed", bound: h.Other),
@@ -425,7 +535,7 @@ public sealed partial class ProviderGrantStoreTests
         );
         Assert.Contains(rows, row =>
             row.AccountHash == AccountHash(h, "claimed")
-            && row.SubjectKey == AuthenticationRules.SubjectKey(h.Other)
+            && row.SubjectKey == h.SubjectKey
         );
 
         // A row the pruner queued is not bound afterwards.
@@ -505,6 +615,48 @@ public sealed partial class ProviderGrantStoreTests
             ["app-2", "web-1"],
             h.Revocation.Requests.Select(request => request.Token).Order()
         );
+    }
+
+    // Deletes the grant row a save is about to update, once armed: the pruner
+    // or an erasure deleting it between a read and the save.
+    private sealed class DeleteBeforeSave : SaveChangesInterceptor
+    {
+        public bool Armed { get; set; }
+
+        public override async ValueTask<
+            InterceptionResult<int>
+        > SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (
+                Armed
+                && eventData.Context is { } context
+                && context
+                    .ChangeTracker.Entries<ProviderGrantRecord>()
+                    .FirstOrDefault(entry =>
+                        entry.State == EntityState.Modified
+                    )
+                    is { } entry
+            )
+            {
+                Armed = false;
+                Guid id = entry.Entity.Id;
+                await context
+                    .Set<ProviderGrantRecord>()
+                    .Where(row => row.Id == id)
+                    .ExecuteDeleteAsync(cancellationToken);
+            }
+            return result;
+        }
+    }
+
+    private sealed class GrantFactory(DbContextOptions<GrantContext> options)
+        : IDbContextFactory<GrantContext>
+    {
+        public GrantContext CreateDbContext() => new(options);
     }
 
     private static string AccountHash(GrantHarness h, string subject) =>
