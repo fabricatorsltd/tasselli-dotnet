@@ -659,15 +659,18 @@ public sealed class SecurityDrillTests
     public async Task TheJanitorDeletesStaleDrillRowsAndNothingElse()
     {
         await using DrillWebHost host = await DrillWebHost.StartAsync();
+        DrillJanitor janitor =
+            host.App.Services.GetRequiredService<DrillJanitor>();
+        // The hosted janitor sweeps once at start, at a time of its own; it
+        // stops first so the sweep below is the only one that sees the rows.
+        await janitor.StopAsync(default);
         var stale = Guid.NewGuid();
         await host.SeedAsync(stale, hoursAgo: 3);
         var fresh = Guid.NewGuid();
         await host.SeedAsync(fresh, hoursAgo: 0);
         await host.SeedAsync(null, hoursAgo: 3);
 
-        int deleted = await host
-            .App.Services.GetRequiredService<DrillJanitor>()
-            .SweepOnceAsync();
+        int deleted = await janitor.SweepOnceAsync();
 
         Assert.Equal(3, deleted);
         Assert.Equal(DrillResidue.None, await host.ResidueAsync(stale));
