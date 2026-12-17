@@ -478,7 +478,9 @@ already configure, but Microsoft has no revocation (see
 [Revocation](#revocation)). Google returns one only with the authorization
 parameter `access_type=offline`, which `OidcProvider` cannot send today. A
 Google provider with any retention other than `None` adds
-`access_type=offline` to the authorization request: Google's access token
+`access_type=offline` to the authorization request, except for a
+reauthentication, which sends neither `access_type` nor `prompt=consent`
+since it never captures tokens: Google's access token
 expires within the hour, so only the refresh token can be revoked later
 (Google documents that revoking an access token also revokes its refresh
 token, but that needs a live access token).
@@ -562,7 +564,8 @@ counted `invalid` (the login goes on, since the code is auxiliary).
 5. Call the sinks with `Origin = NativeCode`.
 
 A failure in steps 3 to 5 is counted with its outcome, logged with a code
-and the provider id only, and ends the capture; the completion already
+and the provider id only (a returned ID token that fails any check of step 4
+other than the `iss` and `sub` comparison counts `invalid`), and ends the capture; the completion already
 happened and stays. A mismatching `iss` or `sub` also writes the signal
 `tasselli.provider-token.subject-mismatch`. The redemption uses the
 provider's code once; a second redemption of the same code is refused by the
@@ -613,10 +616,14 @@ secret as another's. A throw is counted `secret-unavailable` and skips the
 capture or answers `Unavailable` for a revocation. A revocation for a fixed
 provider whose stored OAuth client id is neither `provider.ClientId` nor the
 `CodeRedemptionClientId` of one of its native clients answers `Unsupported`
-before any secret is asked for: the client was removed from configuration
-and can never authenticate again, the same structural rule as a changed
-runtime client id. Without it the row would answer `Unavailable` forever and
-keep erasure Incomplete. Existing implementations compile and behave as
+before any secret is asked for, when the revocation authenticates the client
+(Apple, or a keyed adapter): the client was removed from configuration and
+can never authenticate again, the same structural rule as a changed runtime
+client id. Without it the row would answer `Unavailable` forever and keep
+erasure Incomplete. Google takes the token alone, so its revocation is sent
+whatever the stored client id. A fixed provider id that this host does not
+configure answers `Unavailable`: another host, or a later configuration,
+may still revoke it. Existing implementations compile and behave as
 before.
 
 `ConfigurationOidcClientSecretSource` gains a second map,
@@ -653,7 +660,7 @@ public enum ProviderTokenRevocationOutcome
     AlreadyInvalid = 2,  // the provider answered invalid_token: expired, revoked or unknown
     Unsupported = 3,     // the provider cannot revoke by design, or the token's client can no longer authenticate
     Rejected = 4,        // the provider refused the request (client authentication, malformed request)
-    Unavailable = 5,     // network failure, timeout, 5xx, 429, secret unavailable: retry later
+    Unavailable = 5,     // network failure, timeout, 5xx, 429, secret unavailable, provider not configured here, account key mismatch: retry later
 }
 
 public sealed record ProviderTokenRevocationResult(ProviderTokenRevocationOutcome Outcome)
@@ -703,8 +710,9 @@ changed discovery document cannot redirect a token.
 
 The RFC 7009 request is a form POST of `token` and `token_type_hint`
 (`refresh_token` or `access_token`) plus the client authentication, through
-an `ExternalHttpClientFactory` client pinned to the one endpoint. A 200 is
-`Revoked` (RFC 7009 answers 200 for an invalid token too). A 400 with
+an `ExternalHttpClientFactory` client pinned to the one endpoint. Google's
+request carries `token` only: no hint and no client authentication. Any 2xx
+is `Revoked` (RFC 7009 answers 200 for an invalid token too). A 400 with
 `invalid_token` is `AlreadyInvalid`: Google answers an already revoked token
 with 400 `invalid_token` ("Token is not revocable.") and an unknown token
 with 400 `invalid_token`, as recorded in its interop vectors, and an expired
@@ -714,7 +722,8 @@ another client, so treating it as "nothing left" could delete the material
 of a live grant after a client id mix-up. A profile may map it otherwise
 only when its interop vectors show the provider's answer for a revoked
 token and for a wrong client. Any other 400 or 401 with an OAuth error,
-`unsupported_token_type` included, is `Rejected` with that error code; 429,
+`unsupported_token_type` included, is `Rejected` with that error code, and
+any other 4xx, such as 403 or 404, is `Rejected` with no code; 429,
 503 and any other 5xx, a timeout or a network error are `Unavailable`; a
 redirect is refused by the factory and is `Unavailable`. The response body
 is read only for the `error` member, at most 1 MiB, and is never logged.
@@ -751,20 +760,27 @@ was not tried.
 
 Runtime providers resolve their current definition through
 `IExternalProviderSource.GetAsync(new(namespace.TenantId,
-namespace.ProviderId))`. Revocation proceeds only when that definition has
-the namespace's driver id and client namespace, and its `ClientId` equals
-the request's client id; then the secret of the current binding and
+namespace.ProviderId))`. A request whose account key `ProviderId` is not
+the namespace's `LinkProviderId`, or whose `Issuer` is not the definition's
+`Issuer`, answers `Unavailable` and sends nothing: no discovery, secret or
+revocation request. Revocation proceeds only when that definition has the
+namespace's driver id and client namespace, and, when the revocation
+authenticates the client (a keyed adapter, or `RevocationAuthentication`
+other than `None`), its `ClientId` equals the request's client id; then the
+secret of the current binding and
 revision is used, as the code exchange does (`ExternalLoginHandlers.cs:32-54`).
 A rotated secret of the same client still revokes. A missing definition or
 a missing driver answers `Unavailable`: it may be a configuration gap or a
 source outage, and the material must survive until someone looks. A
-definition whose `ClientId` changed answers `Unsupported`: the old client
-can never authenticate again, which makes it structural for that token. A
+definition whose `ClientId` changed answers `Unsupported` when the client
+authenticates: the old client can never authenticate again, which makes it
+structural for that token. A driver with `RevocationAuthentication = None`
+sends the token alone, so a rotated client's token is still revoked. A
 disabled definition still revokes, so disabling a provider does not stop
 clean-up; a source that returns `null` for disabled providers therefore
 gives `Unavailable` (see Unresolved questions). `Unsupported` is kept for
 these structural cases only: Microsoft, a driver with no revocation, a
-changed client id.
+changed or removed client id that would have to authenticate.
 
 The host adapter:
 
@@ -845,6 +861,11 @@ other value answers `Unavailable` and is counted, and the login path never
 fails because of it. Start fails when a driver has retention but neither
 `RevocationEndpoints` nor a keyed adapter, unless
 `AllowUnrevocableRetention` is set, which logs a warning at start instead.
+Fixed providers and drivers share the key space of
+`IProviderTokenRevocationAdapter`, so start also fails when a fixed provider
+id equals a driver id and either keeps tokens or a keyed adapter is
+registered for that id: the adapter of one would receive the tokens and the
+client secret of the other. The check is added only when an id is both.
 
 ### The grant store
 
@@ -1148,7 +1169,8 @@ changelog:
   intact; the `Items` entry removed on success, on failure and in
   `OnRemoteFailure`; `SaveTokens` false and no token in the correlation
   cookie, the state, `AuthenticationProperties` or the ticket (inspected);
-  Google `access_type=offline` with any retention and none without;
+  Google `access_type=offline` with any retention and none without, and
+  neither it nor `prompt=consent` for a reauthentication;
   `prompt=consent` only with `ForceRefreshToken`; a Google returning user
   whose code exchange carries no refresh token counts `no-token`.
 - `ProviderTokenSubject`: set by the Tasselli identity linked path; set by a
@@ -1169,8 +1191,13 @@ changelog:
 - Revocation: each row of the strategy table, with keyed adapters for a
   fixed and a runtime provider and a runtime adapter pinned by origin only;
   a runtime definition with a rotated secret (`Revoked`), a changed client
-  id (`Unsupported`), a disabled definition (revokes), a source returning
-  `null` for it and a missing driver (`Unavailable`); a discovered endpoint
+  id (`Unsupported`, but revoked with `RevocationAuthentication = None`), a
+  disabled definition (revokes), a source returning `null` for it, a
+  missing driver, an account key whose provider id or issuer does not match
+  (`Unavailable`, no request); a fixed provider id the host does not
+  configure (`Unavailable`); Google with a removed client id (revokes);
+  a fixed provider id equal to a driver id with retention or an adapter
+  (start fails); a discovered endpoint
   outside the pinned list (`Unavailable`, login unaffected); a scoped
   secret source resolved from the pruner's scope.
 - Grant store on SQLite, PostgreSQL 16 and SQL Server 2022:
@@ -1187,8 +1214,8 @@ changelog:
     with the same `ErasureId`;
   - a row whose `Unprotect` fails: erasure deletes it and reports it as
     `Deleted` only; the pruner keeps it, counts it and raises the signal;
-  - a revocation for a fixed provider whose stored client id is no longer
-    configured answers `Unsupported` without asking for a secret;
+  - a revocation for an Apple or adapter provider whose stored client id is
+    no longer configured answers `Unsupported` without asking for a secret;
   - `ForceRefreshToken` with retention `None`, and a native client whose
     audiences lack `CodeRedemptionClientId` (counted `audience-missing`);
   - unlink queues without an outbound call, the pruner revokes, the retry
