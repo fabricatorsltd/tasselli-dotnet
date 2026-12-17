@@ -1,0 +1,514 @@
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
+
+namespace Tasselli.Integrations.Tests;
+
+// The provider grant store of RFC 0009 phase two: the table, the sink, the
+// binding and replacement rules. The erasure and the pruner are in the other
+// parts of this class. One class, so the process-wide counters are read by
+// one test at a time.
+public sealed partial class ProviderGrantStoreTests
+{
+    private const string Web = GrantHarness.Web;
+    private const string App = GrantHarness.App;
+
+    [Fact]
+    public Task SqliteOneAccountWithAWebAndANativeLoginHasTwoProtectedRows() =>
+        TwoClientsAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresOneAccountWithAWebAndANativeLoginHasTwoProtectedRows() =>
+        TwoClientsAsync(postgres: true);
+
+    [Fact]
+    public Task SqliteANewLoginReplacesTheMaterialAndKeepsTheBinding() =>
+        ReplaceAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresANewLoginReplacesTheMaterialAndKeepsTheBinding() =>
+        ReplaceAsync(postgres: true);
+
+    [Fact]
+    public Task SqliteOnlyRevocationMaterialIsStored() =>
+        MaterialAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresOnlyRevocationMaterialIsStored() =>
+        MaterialAsync(postgres: true);
+
+    [Fact]
+    public Task SqliteALinkWithoutASubjectIsRefusedAndCounted() =>
+        UnboundLinkAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresALinkWithoutASubjectIsRefusedAndCounted() =>
+        UnboundLinkAsync(postgres: true);
+
+    [Fact]
+    public Task SqliteBindingTouchesOnlyTheUnboundActiveRowsOfTheAccount() =>
+        BindAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresBindingTouchesOnlyTheUnboundActiveRowsOfTheAccount() =>
+        BindAsync(postgres: true);
+
+    [Fact]
+    public Task SqliteConcurrentFirstLoginsOfOneAccountLeaveOneRow() =>
+        ConcurrentAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresConcurrentFirstLoginsOfOneAccountLeaveOneRow() =>
+        ConcurrentAsync(postgres: true);
+
+    [Fact]
+    public Task SqliteAHostThatRefreshesTokensReplacesTheMaterialOfOneClient() =>
+        HostReplaceAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAHostThatRefreshesTokensReplacesTheMaterialOfOneClient() =>
+        HostReplaceAsync(postgres: true);
+
+    [Fact]
+    public async Task ARuntimeAccountKeepsItsNamespaceForTheRevocation()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        var space = new ExternalAccountNamespace(
+            ExternalLoginProtocol.OpenIdConnect,
+            "driver",
+            "tenant",
+            "provider",
+            "client"
+        );
+        string link = space.LinkProviderId;
+        await h.Store.AcceptAsync(
+            h.Tokens(
+                provider: link,
+                issuer: "https://issuer.example.test",
+                subject: "runtime-subject",
+                client: "runtime-client",
+                bound: h.Subject,
+                space: space
+            ),
+            default
+        );
+        await h.Store.QueueRevocationAsync(h.Subject, link, default);
+
+        Assert.Equal(1, await h.PassAsync());
+
+        ProviderTokenRevocationRequest request = Assert.Single(
+            h.Revocation.Requests
+        );
+        Assert.Equal(space, request.Account.ExternalAccount);
+        Assert.Equal(link, request.Account.ProviderId);
+        Assert.Equal("https://issuer.example.test", request.Account.Issuer);
+        Assert.Equal("runtime-subject", request.Account.Subject);
+        Assert.Equal("runtime-client", request.OAuthClientId);
+        Assert.Empty(await h.RowsAsync());
+    }
+
+    [Fact]
+    public async Task AnInvalidOrNonSinkInputWritesNothing()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+
+        await h.Store.AcceptAsync(
+            h.Tokens(refresh: new string('x', 16_385), bound: h.Subject),
+            default
+        );
+        await h.Store.AcceptAsync(
+            h.Tokens(refresh: "has\ncontrol", bound: h.Subject),
+            default
+        );
+        await h.Store.AcceptAsync(
+            h.Tokens(refresh: null, access: null, bound: h.Subject),
+            default
+        );
+        await h.Store.AcceptAsync(
+            h.Tokens(
+                purpose: OidcLoginPurpose.Reauthenticate,
+                bound: h.Subject
+            ),
+            default
+        );
+        await h.Store.AcceptAsync(
+            h.Tokens(client: new string('c', 257), bound: h.Subject),
+            default
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            h.Store.ReplaceAsync(
+                h.Account(),
+                Web,
+                "bad\ntoken",
+                ProviderTokenType.RefreshToken,
+                default
+            )
+        );
+
+        Assert.Empty(await h.RowsAsync());
+        Assert.Empty(await h.GrantAuditsAsync());
+    }
+
+    private static async Task TwoClientsAsync(bool postgres)
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(postgres);
+        await h.Store.AcceptAsync(
+            h.Tokens(
+                client: Web,
+                refresh: "refresh-web-canary",
+                bound: h.Subject
+            ),
+            default
+        );
+        await h.Store.AcceptAsync(
+            h.Tokens(
+                client: App,
+                refresh: "refresh-app-canary",
+                bound: h.Subject
+            ),
+            default
+        );
+
+        List<ProviderGrantRecord> rows = await h.RowsAsync();
+        Assert.Equal(
+            new[] { App, Web },
+            rows.Select(row => row.OAuthClientId).ToArray()
+        );
+        foreach (ProviderGrantRecord row in rows)
+        {
+            Assert.Equal("cloud", row.Authority);
+            Assert.Equal("apple", row.ProviderId);
+            Assert.Equal(h.SubjectKey, row.SubjectKey);
+            Assert.Equal(0, row.State);
+            Assert.Equal((int)ProviderTokenType.RefreshToken, row.TokenType);
+            Assert.Equal((int)OidcLoginPurpose.Login, row.Purpose);
+            Assert.Equal(64, row.AccountHash.Length);
+            // No token, issuer, provider subject or client secret in clear.
+            foreach (
+                string text in new[]
+                {
+                    row.Authority,
+                    row.AccountHash,
+                    row.ProviderId,
+                    row.OAuthClientId,
+                    row.SubjectKey!,
+                    row.ProtectedPayload,
+                }
+            )
+            {
+                Assert.DoesNotContain("canary", text, StringComparison.Ordinal);
+                Assert.DoesNotContain(
+                    "apple-subject-1",
+                    text,
+                    StringComparison.Ordinal
+                );
+                Assert.DoesNotContain(
+                    "appleid.apple.com",
+                    text,
+                    StringComparison.Ordinal
+                );
+            }
+        }
+        Assert.Equal(rows[0].AccountHash, rows[1].AccountHash);
+        // The scope is the authority, the fixed segments and the provider id.
+        Assert.All(h.Protector.Scopes, scope =>
+        {
+            Assert.Equal("cloud", scope.Authority);
+            Assert.Equal<string>(
+                ["tasselli", "provider-grant", "apple"],
+                scope.Purposes
+            );
+        });
+        Assert.Equal(2, (await h.CodesAsync())["Stored"]);
+        // Code-only, subject-keyed and chained like every audit row.
+        foreach (AuthenticationAuditRecord audit in await h.GrantAuditsAsync())
+        {
+            Assert.Equal(h.SubjectKey, audit.AccountKey);
+            Assert.Null(audit.ActorKey);
+            Assert.NotNull(await h.F.ChainAsync(audit.Id));
+        }
+    }
+
+    private static async Task ReplaceAsync(bool postgres)
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(postgres);
+        await h.Store.AcceptAsync(
+            h.Tokens(refresh: "first-token", bound: h.Subject),
+            default
+        );
+        ProviderGrantRecord first = Assert.Single(await h.RowsAsync());
+        h.F.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        // A later login that names no subject keeps the binding.
+        await h.Store.AcceptAsync(h.Tokens(refresh: "second-token"), default);
+
+        ProviderGrantRecord second = Assert.Single(await h.RowsAsync());
+        Assert.Equal(first.Id, second.Id);
+        Assert.Equal(h.SubjectKey, second.SubjectKey);
+        Assert.True(second.ReceivedUtcTicks > first.ReceivedUtcTicks);
+        Assert.NotEqual(first.ProtectedPayload, second.ProtectedPayload);
+        // Replacing never revokes the replaced token.
+        Assert.Empty(h.Revocation.Requests);
+        await h.Store.QueueRevocationAsync(h.Subject, "apple", default);
+        Assert.Equal(1, await h.PassAsync());
+        Assert.Equal(
+            "second-token",
+            Assert.Single(h.Revocation.Requests).Token
+        );
+
+        // A new login after an unlink puts the queued row back to Active: the
+        // old token is not revoked, since the provider would end the new grant
+        // with it.
+        await h.Store.AcceptAsync(
+            h.Tokens(refresh: "third-token", bound: h.Subject),
+            default
+        );
+        await h.Store.QueueRevocationAsync(h.Subject, "apple", default);
+        await h.Store.AcceptAsync(h.Tokens(refresh: "fourth-token"), default);
+        ProviderGrantRecord active = Assert.Single(await h.RowsAsync());
+        Assert.Equal(0, active.State);
+        Assert.Equal(0, active.Attempts);
+        // A login with no subject after the unlink belongs to no one yet.
+        Assert.Null(active.SubjectKey);
+        Assert.Equal(0, await h.PassAsync());
+        Assert.Single(h.Revocation.Requests);
+    }
+
+    private static async Task MaterialAsync(bool postgres)
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(postgres);
+
+        // An access token that expires is no revocation material.
+        await h.Store.AcceptAsync(
+            h.Tokens(
+                refresh: null,
+                access: "short-lived",
+                expires: h.Now.AddHours(1),
+                bound: h.Subject
+            ),
+            default
+        );
+        Assert.Empty(await h.RowsAsync());
+
+        // One that does not expire is.
+        await h.Store.AcceptAsync(
+            h.Tokens(
+                provider: "github",
+                refresh: null,
+                access: "non-expiring",
+                bound: h.Subject
+            ),
+            default
+        );
+        ProviderGrantRecord access = Assert.Single(await h.RowsAsync());
+        Assert.Equal((int)ProviderTokenType.AccessToken, access.TokenType);
+
+        // An access token never displaces a stored refresh token: a returning
+        // Google user's code exchange carries none.
+        await h.Store.AcceptAsync(
+            h.Tokens(
+                provider: "google",
+                refresh: "google-refresh",
+                bound: h.Subject
+            ),
+            default
+        );
+        await h.Store.AcceptAsync(
+            h.Tokens(provider: "google", refresh: null, access: "later-access"),
+            default
+        );
+        // ...but it binds an unbound row.
+        await h.Store.AcceptAsync(
+            h.Tokens(
+                provider: "google",
+                subject: "other",
+                refresh: "unbound-refresh"
+            ),
+            default
+        );
+        await h.Store.AcceptAsync(
+            h.Tokens(
+                provider: "google",
+                subject: "other",
+                refresh: null,
+                access: "later-access",
+                bound: h.Other
+            ),
+            default
+        );
+        await h.Store.QueueRevocationAsync(h.Subject, "google", default);
+        await h.Store.QueueRevocationAsync(h.Other, "google", default);
+        Assert.Equal(2, await h.PassAsync());
+        Assert.Equal<string>(
+            ["google-refresh", "unbound-refresh"],
+            h.Revocation.Requests.Where(request =>
+                    request.Account.ProviderId == "google"
+                )
+                .Select(request => request.Token)
+                .Order()
+        );
+        Assert.All(
+            h.Revocation.Requests.Where(request =>
+                request.Account.ProviderId == "google"
+            ),
+            request =>
+                Assert.Equal(ProviderTokenType.RefreshToken, request.Type)
+        );
+    }
+
+    private static async Task UnboundLinkAsync(bool postgres)
+    {
+        using var metrics = new GrantMetrics();
+        await using GrantHarness h = await GrantHarness.CreateAsync(postgres);
+
+        await h.Store.AcceptAsync(
+            h.Tokens(purpose: OidcLoginPurpose.Link),
+            default
+        );
+        await h.Store.AcceptAsync(
+            h.Tokens(purpose: OidcLoginPurpose.Link, subject: "again"),
+            default
+        );
+
+        Assert.Empty(await h.RowsAsync());
+        Assert.Equal(2, metrics.UnboundLink);
+
+        // A Link that names its subject is stored and bound.
+        await h.Store.AcceptAsync(
+            h.Tokens(purpose: OidcLoginPurpose.Link, bound: h.Subject),
+            default
+        );
+        ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
+        Assert.Equal((int)OidcLoginPurpose.Link, row.Purpose);
+        Assert.Equal(h.SubjectKey, row.SubjectKey);
+        Assert.Equal(2, metrics.UnboundLink);
+    }
+
+    private static async Task BindAsync(bool postgres)
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(postgres);
+        await h.Store.AcceptAsync(h.Tokens(client: Web), default);
+        await h.Store.AcceptAsync(h.Tokens(client: App), default);
+        // Another account stays unbound, and a row bound to someone else
+        // keeps its subject.
+        await h.Store.AcceptAsync(h.Tokens(subject: "stranger"), default);
+        await h.Store.AcceptAsync(
+            h.Tokens(subject: "claimed", bound: h.Other),
+            default
+        );
+        Assert.All(
+            (await h.RowsAsync()).Where(row =>
+                row.AccountHash == AccountHash(h, "apple-subject-1")
+            ),
+            row => Assert.Null(row.SubjectKey)
+        );
+
+        await h.Store.BindAsync(h.Account(), h.Subject, default);
+        await h.Store.BindAsync(
+            h.Account(subject: "claimed"),
+            h.Subject,
+            default
+        );
+
+        List<ProviderGrantRecord> rows = await h.RowsAsync();
+        Assert.Equal(4, rows.Count);
+        Assert.Equal(
+            2,
+            rows.Count(row =>
+                row.AccountHash == AccountHash(h, "apple-subject-1")
+                && row.SubjectKey == h.SubjectKey
+            )
+        );
+        Assert.Contains(rows, row =>
+            row.AccountHash == AccountHash(h, "stranger")
+            && row.SubjectKey is null
+        );
+        Assert.Contains(rows, row =>
+            row.AccountHash == AccountHash(h, "claimed")
+            && row.SubjectKey == AuthenticationRules.SubjectKey(h.Other)
+        );
+
+        // A row the pruner queued is not bound afterwards.
+        await h.Store.AcceptAsync(h.Tokens(subject: "late"), default);
+        h.F.Clock.Advance(TimeSpan.FromHours(2));
+        h.Revocation.Answer = _ =>
+            new(ProviderTokenRevocationOutcome.Unavailable);
+        await h.PassAsync();
+        await h.Store.BindAsync(h.Account(subject: "late"), h.Subject, default);
+        ProviderGrantRecord late = Assert.Single(await h.RowsAsync(), row =>
+            row.AccountHash == AccountHash(h, "late")
+        );
+        Assert.Equal(1, late.State);
+        Assert.Null(late.SubjectKey);
+    }
+
+    private static async Task ConcurrentAsync(bool postgres)
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(postgres);
+        EfProviderGrantStore<GrantContext> other = h.Node();
+
+        await Task.WhenAll(
+            Enumerable
+                .Range(0, 6)
+                .Select(index =>
+                    (index % 2 == 0 ? h.Store : other).AcceptAsync(
+                        h.Tokens(refresh: "token-" + index, bound: h.Subject),
+                        default
+                    )
+                )
+        );
+
+        ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
+        Assert.Equal(h.SubjectKey, row.SubjectKey);
+        Assert.Equal(6, (await h.CodesAsync())["Stored"]);
+    }
+
+    private static async Task HostReplaceAsync(bool postgres)
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(postgres);
+        await h.Store.AcceptAsync(
+            h.Tokens(client: Web, refresh: "web-1", bound: h.Subject),
+            default
+        );
+        await h.Store.AcceptAsync(
+            h.Tokens(client: App, refresh: "app-1", bound: h.Subject),
+            default
+        );
+
+        await h.Store.ReplaceAsync(
+            h.Account(),
+            App,
+            "app-2",
+            ProviderTokenType.RefreshToken,
+            default
+        );
+        // No row, nothing replaced.
+        await h.Store.ReplaceAsync(
+            h.Account(subject: "nobody"),
+            App,
+            "x",
+            ProviderTokenType.RefreshToken,
+            default
+        );
+        await h.Store.ReplaceAsync(
+            h.Account(),
+            "com.example.other",
+            "x",
+            ProviderTokenType.RefreshToken,
+            default
+        );
+
+        Assert.Equal(2, (await h.RowsAsync()).Count);
+        await h.Store.QueueRevocationAsync(h.Subject, null, default);
+        Assert.Equal(2, await h.PassAsync());
+        Assert.Equal<string>(
+            ["app-2", "web-1"],
+            h.Revocation.Requests.Select(request => request.Token).Order()
+        );
+    }
+
+    private static string AccountHash(GrantHarness h, string subject) =>
+        AuthenticationRules.Hash(
+            "apple\0" + GrantHarness.Issuer + "\0" + subject
+        );
+}

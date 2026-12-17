@@ -337,6 +337,63 @@ public sealed class SqlServerStoreTests
     }
 
     [Fact]
+    public void SqlServerMigrationCreatesTheProviderGrantTable()
+    {
+        using var context = new ProviderGrantContext(
+            new DbContextOptionsBuilder<ProviderGrantContext>()
+                .UseSqlServer(
+                    "Server=sqlserver.invalid;Database=tasselli;Encrypt=True"
+                )
+                .Options
+        );
+        IModel model = context.GetService<IDesignTimeModel>().Model;
+        string sql = string.Join(
+            "\n",
+            context
+                .GetService<IMigrationsSqlGenerator>()
+                .Generate(
+                    context
+                        .GetService<IMigrationsModelDiffer>()
+                        .GetDifferences(null, model.GetRelationalModel()),
+                    model
+                )
+                .Select(command => command.CommandText)
+        );
+
+        foreach (
+            string expected in new[]
+            {
+                "CREATE TABLE [security].[provider_grants]",
+                "[Id] uniqueidentifier NOT NULL",
+                "[Authority] nvarchar(128) NOT NULL",
+                "[AccountHash] nvarchar(64) NOT NULL",
+                "[ProviderId] nvarchar(128) NOT NULL",
+                "[OAuthClientId] nvarchar(256) NOT NULL",
+                "[TokenType] int NOT NULL",
+                "[Purpose] int NOT NULL",
+                "[SubjectKey] nvarchar(64) NULL",
+                "[State] int NOT NULL",
+                "[Attempts] int NOT NULL",
+                "[Version] bigint NOT NULL",
+                "[ReceivedUtcTicks] bigint NOT NULL",
+                "[NextAttemptUtcTicks] bigint NOT NULL",
+                "[ProtectedPayload] nvarchar(max) NOT NULL",
+                "CONSTRAINT [PK_provider_grants] PRIMARY KEY ([Id])",
+                "CREATE UNIQUE INDEX [IX_provider_grants_Authority_AccountHash_OAuthClientId] ON [security].[provider_grants] ([Authority], [AccountHash], [OAuthClientId]);",
+                "CREATE INDEX [IX_provider_grants_SubjectKey] ON [security].[provider_grants] ([SubjectKey]);",
+                "CREATE INDEX [IX_provider_grants_State_NextAttemptUtcTicks] ON [security].[provider_grants] ([State], [NextAttemptUtcTicks]);",
+            }
+        )
+        {
+            Assert.Contains(expected, sql, StringComparison.Ordinal);
+        }
+        // The unique key is 896 bytes, under the 1,700 of an index, with no
+        // filter, and the table references no other.
+        Assert.DoesNotContain("WHERE", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("FOREIGN KEY", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task SqlServerStoreOperationsUsePlainParameters()
     {
         var recorder = new SuppressedCommands();
@@ -607,6 +664,16 @@ public sealed class SqlServerStoreTests
         protected override void OnModelCreating(ModelBuilder modelBuilder) =>
             modelBuilder.ApplyConfiguration(
                 new RememberedFactorConfiguration("security")
+            );
+    }
+
+    private sealed class ProviderGrantContext(
+        DbContextOptions<ProviderGrantContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+            modelBuilder.ApplyConfiguration(
+                new ProviderGrantConfiguration("security")
             );
     }
 

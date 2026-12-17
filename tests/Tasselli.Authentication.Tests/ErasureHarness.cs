@@ -95,6 +95,7 @@ internal sealed class ErasureContext(DbContextOptions<ErasureContext> options)
         );
         modelBuilder.ApplyConfiguration(new NetworkZoneConfiguration());
         modelBuilder.ApplyConfiguration(new RememberedFactorConfiguration());
+        modelBuilder.ApplyConfiguration(new ProviderGrantConfiguration());
     }
 }
 
