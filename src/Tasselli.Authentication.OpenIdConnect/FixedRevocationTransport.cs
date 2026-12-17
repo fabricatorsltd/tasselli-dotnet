@@ -23,7 +23,8 @@ internal sealed class FixedRevocationTransport : IDisposable
         ExternalHttpClientPolicy,
         HttpMessageHandler
     > _handler;
-    private readonly ConcurrentDictionary<Uri, HttpClient> _clients = new();
+    private readonly ConcurrentDictionary<Uri, Lazy<HttpClient>> _clients =
+        new();
 
     public FixedRevocationTransport()
         : this(ExternalHttpClientFactory.CreateNetworkHandler) { }
@@ -37,14 +38,21 @@ internal sealed class FixedRevocationTransport : IDisposable
 
     public void Dispose()
     {
-        foreach (HttpClient client in _clients.Values)
+        foreach (Lazy<HttpClient> client in _clients.Values)
         {
-            client.Dispose();
+            if (client.IsValueCreated)
+            {
+                client.Value.Dispose();
+            }
         }
     }
 
+    // Lazy: GetOrAdd may run its factory twice under a race, and the losing
+    // client would never be disposed.
     internal HttpClient Client(Uri endpoint) =>
-        _clients.GetOrAdd(endpoint, Create);
+        _clients
+            .GetOrAdd(endpoint, key => new Lazy<HttpClient>(() => Create(key)))
+            .Value;
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
         "Reliability",

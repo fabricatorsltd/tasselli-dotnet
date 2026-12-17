@@ -1066,6 +1066,29 @@ public sealed class ProviderTokenRevocationTests
         );
     }
 
+    // GetOrAdd may run its factory on two threads at once: one client is
+    // built per endpoint, so none is left undisposed.
+    [Fact]
+    public async Task ConcurrentCallersBuildOneClientPerEndpoint()
+    {
+        int built = 0;
+        using var both = new Barrier(2);
+        using var transport = new FixedRevocationTransport(_ =>
+        {
+            Interlocked.Increment(ref built);
+            both.SignalAndWait(TimeSpan.FromMilliseconds(500));
+            return new RevocationProvider();
+        });
+
+        HttpClient[] clients = await Task.WhenAll(
+            Task.Run(() => transport.Client(FixedRevocationTransport.Google)),
+            Task.Run(() => transport.Client(FixedRevocationTransport.Google))
+        );
+
+        Assert.Equal(1, built);
+        Assert.Same(clients[0], clients[1]);
+    }
+
     [Fact]
     public void TheServiceIsScopedAndOneImplementationServesBothRegistrations()
     {
