@@ -1985,7 +1985,7 @@ sessione nativa arriva poi da uno di questi:
 | --- | --- |
 | Password | Il prodotto la imposta con `PasswordCredentialService.SetPasswordAsync`. Funziona sulle route di questa guida |
 | Link via email | `POST /auth/identity/login/native/email-link` e `.../complete` esistono quando è registrato un `IEmailLinkLoginMailer`. I file di associazione generati non includono né `applinks` né `handle_all_urls`, quindi il link inviato per email apre il browser, non l'app. Il tuo host deve servire quelle voci e l'app deve leggere il token dal link |
-| OIDC | Vedi [scambio OIDC nativo](doc:oidc-login#native-token-exchange-and-authenticated-bffs-0190) |
+| OIDC | Vedi [scambio OIDC nativo](doc:oidc-login#native-token-exchange-and-authenticated-bffs) |
 
 Un percorso mobile tipico è: accesso con password, poi "Attiva lo sblocco
 biometrico" (salva la sessione dietro la biometria), poi facoltativamente la

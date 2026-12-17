@@ -264,7 +264,7 @@ perde salta il controllo.
 ## Revocare i token del provider con un adapter con chiave
 
 Un driver può conservare i token emessi dal suo provider e
-revocarli in seguito: vedi [conservare e revocare i token del provider](doc:oidc-login#keep-and-revoke-provider-tokens-0360)
+revocarli in seguito: vedi [conservare e revocare i token del provider](doc:oidc-login#keep-and-revoke-provider-tokens)
 per la conservazione, il sink e gli esiti. Un driver il cui provider pubblica un
 `revocation_endpoint` RFC 7009 lo elenca in `RevocationEndpoints` e Tasselli lo chiama. Un
 provider con una propria API di revoca richiede un `IProviderTokenRevocationAdapter` con

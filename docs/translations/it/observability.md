@@ -542,7 +542,7 @@ log.
 ### Contatori dei token del provider
 
 Il meter `Tasselli.Authentication` pubblica quattro contatori per
-[conservare e revocare i token del provider](doc:oidc-login#keep-and-revoke-provider-tokens-0360).
+[conservare e revocare i token del provider](doc:oidc-login#keep-and-revoke-provider-tokens).
 I primi due esistono solo in un host che imposta `TokenRetention` su un provider o chiama
 `IProviderTokenRevocation`, gli ultimi due solo in un host che registra
 [lo store dei grant](doc:oidc-login#let-tasselli-keep-and-revoke-the-grants).

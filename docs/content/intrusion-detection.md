@@ -774,7 +774,7 @@ outage, not a rejection, and raises no signal. The matching audit codes and coun
 
 ### Provider token signals
 
-[Keeping and revoking provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens-0360)
+[Keeping and revoking provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens)
 raises three signals through `ISecuritySignalWriter`, when one is registered. All are best
 effort: a broken writer never changes the outcome. The detail text is `provider=` and the
 provider id (the third signal adds ` reason=` and a code), and never a token, a code, a

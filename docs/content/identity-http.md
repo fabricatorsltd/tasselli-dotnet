@@ -94,7 +94,7 @@ denies with 403 `Authentication.AccessDenied`:
 | `Mfa.EnforceFrom` | null | The global and role rules apply when null or once the clock reaches it |
 | `Mfa.RestrictSetupRequiredSessions` | true | Issue SetupRequired sessions to subjects that need a factor and have none |
 | `Mfa.SetupSessionLifetime` | 1 hour | 1 minute to 1 day |
-| `Mfa.AllowedFactors` | Totp, Passkey | Factor kinds that count for compliance and may be newly enrolled; `DeviceKey` is also accepted, see [device keys](doc:strong-authentication#device-keys-0350) |
+| `Mfa.AllowedFactors` | Totp, Passkey | Factor kinds that count for compliance and may be newly enrolled; `DeviceKey` is also accepted, see [device keys](doc:strong-authentication#device-keys) |
 | `LoginMethods` | Password, Passkey | Reported in `/state`; Passkey enables passkey login |
 | `StepUpMethods` | Totp, Passkey, Primary | Each must also be in `StrongAuthenticationOptions.Methods`; `DeviceKey` is added by the host |
 | `ReauthenticationMethods` | Password, ExternalProvider | Sources of a Primary step-up |
@@ -102,7 +102,7 @@ denies with 403 `Authentication.AccessDenied`:
 | `StepUpMaximumAge` | 10 minutes | 30 seconds to 1 day |
 | `ElevationLifetime` | null | 1 to 15 minutes; null disables elevation |
 | `AllowRecoverySessions` | true | |
-| `AllowRecoveryFactorReplacement` | false | A Recovery session may enroll a factor and then remove a lost one; see [replace a lost factor](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session-0290) |
+| `AllowRecoveryFactorReplacement` | false | A Recovery session may enroll a factor and then remove a lost one; see [replace a lost factor](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session) |
 | `AdmissionReads` | PerRequest | `Always` rereads the principal facts at every admission check |
 | `FactorChangeEffect` | Preserve | Session effect of a factor change |
 | `Revocation` | null | Session revocation policy |

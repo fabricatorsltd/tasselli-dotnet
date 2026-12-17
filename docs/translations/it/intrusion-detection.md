@@ -815,7 +815,7 @@ i contatori corrispondenti sono nella
 
 ### Segnali dei token del provider
 
-[Conservare e revocare i token del provider](doc:oidc-login#keep-and-revoke-provider-tokens-0360)
+[Conservare e revocare i token del provider](doc:oidc-login#keep-and-revoke-provider-tokens)
 emette tre segnali tramite `ISecuritySignalWriter`, quando ne è registrato uno. Tutti
 sono best effort: un writer guasto non cambia mai l'esito. Il testo di dettaglio è
 `provider=` seguito dall'id del provider (il terzo segnale aggiunge ` reason=` e un codice),

@@ -1933,7 +1933,7 @@ native session then comes from one of:
 | --- | --- |
 | Password | The product sets it with `PasswordCredentialService.SetPasswordAsync`. Works on the routes in this guide |
 | Email link | `POST /auth/identity/login/native/email-link` and `.../complete` exist when an `IEmailLinkLoginMailer` is registered. The generated association files include neither `applinks` nor `handle_all_urls`, so the emailed link opens the browser, not the app. Your host must serve those entries and the app must read the token from the link |
-| OIDC | See [native OIDC exchange](doc:oidc-login#native-token-exchange-and-authenticated-bffs-0190) |
+| OIDC | See [native OIDC exchange](doc:oidc-login#native-token-exchange-and-authenticated-bffs) |
 
 A typical mobile path is: password sign-in, then "Turn on biometric unlock"
 (store the session behind biometrics), then optionally enroll a passkey or a

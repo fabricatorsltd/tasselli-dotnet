@@ -502,7 +502,7 @@ key id, subject or client id is ever a tag or in a log line.
 ### Provider token counters
 
 The meter `Tasselli.Authentication` publishes four counters for
-[keeping and revoking provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens-0360).
+[keeping and revoking provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens).
 The first two exist only in a host that sets `TokenRetention` on a provider or calls
 `IProviderTokenRevocation`, the last two only in a host that registers
 [the grant store](doc:oidc-login#let-tasselli-keep-and-revoke-the-grants).

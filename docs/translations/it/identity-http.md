@@ -100,7 +100,7 @@ esse nega con 403 `Authentication.AccessDenied`:
 | `Mfa.EnforceFrom` | null | Le regole globali e per ruolo si applicano quando è null o quando l'orologio lo raggiunge |
 | `Mfa.RestrictSetupRequiredSessions` | true | Emette sessioni SetupRequired ai soggetti che richiedono un fattore e non ne hanno |
 | `Mfa.SetupSessionLifetime` | 1 ora | Da 1 minuto a 1 giorno |
-| `Mfa.AllowedFactors` | Totp, Passkey | Tipi di fattore che contano per la conformità e possono essere registrati di nuovo; è accettato anche `DeviceKey`, vedi [chiavi del dispositivo](doc:strong-authentication#device-keys-0350) |
+| `Mfa.AllowedFactors` | Totp, Passkey | Tipi di fattore che contano per la conformità e possono essere registrati di nuovo; è accettato anche `DeviceKey`, vedi [chiavi del dispositivo](doc:strong-authentication#device-keys) |
 | `LoginMethods` | Password, Passkey | Riportati in `/state`; Passkey abilita il login con passkey |
 | `StepUpMethods` | Totp, Passkey, Primary | Ciascuno deve essere anche in `StrongAuthenticationOptions.Methods`; `DeviceKey` lo aggiunge l'host |
 | `ReauthenticationMethods` | Password, ExternalProvider | Fonti di una verifica rafforzata Primary |
@@ -108,7 +108,7 @@ esse nega con 403 `Authentication.AccessDenied`:
 | `StepUpMaximumAge` | 10 minuti | Da 30 secondi a 1 giorno |
 | `ElevationLifetime` | null | Da 1 a 15 minuti; null disattiva l'elevazione |
 | `AllowRecoverySessions` | true | |
-| `AllowRecoveryFactorReplacement` | false | Una sessione di recupero può registrare un fattore e poi rimuoverne uno perso; consulta [sostituisci un fattore perso](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session-0290) |
+| `AllowRecoveryFactorReplacement` | false | Una sessione di recupero può registrare un fattore e poi rimuoverne uno perso; consulta [sostituisci un fattore perso](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session) |
 | `AdmissionReads` | PerRequest | `Always` rilegge i dati del principal a ogni controllo di ammissione |
 | `FactorChangeEffect` | Preserve | Effetto sulle sessioni di una modifica dei fattori |
 | `Revocation` | null | Policy di revoca delle sessioni |

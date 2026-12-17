@@ -288,7 +288,7 @@ a store that drops it skips the recheck.
 ## Revoke provider tokens with a keyed adapter
 
 A driver can keep the tokens its provider issues and revoke
-them later: see [keep and revoke provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens-0360)
+them later: see [keep and revoke provider tokens](doc:oidc-login#keep-and-revoke-provider-tokens)
 for retention, the sink and the outcomes. A driver whose provider publishes an RFC 7009
 `revocation_endpoint` lists it in `RevocationEndpoints` and Tasselli calls it. A provider
 with its own revocation API needs a keyed `IProviderTokenRevocationAdapter`, registered
