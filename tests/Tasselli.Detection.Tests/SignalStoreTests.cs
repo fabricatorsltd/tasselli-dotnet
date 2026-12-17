@@ -14,6 +14,10 @@ namespace Tasselli.Integrations.Tests;
 
 public sealed class SignalStoreTests
 {
+    // The drop counter is process-wide; a listener counts only the drops of
+    // its own test's flow, not those of tests running beside it.
+    private static readonly AsyncLocal<bool> CountsDrops = new();
+
     [Fact]
     public async Task AFlushAttemptThatFailsIsRolledBackAndRunAgain()
     {
@@ -1041,6 +1045,10 @@ public sealed class SignalStoreTests
         listener.SetMeasurementEventCallback<long>(
             (_, value, tags, _) =>
             {
+                if (!CountsDrops.Value)
+                {
+                    return;
+                }
                 foreach (KeyValuePair<string, object?> tag in tags)
                 {
                     if (tag is { Key: "reason", Value: "unencodable" })
@@ -1051,6 +1059,7 @@ public sealed class SignalStoreTests
             }
         );
         listener.Start();
+        CountsDrops.Value = true;
         await using var fixture = new SignalFixture();
 
         await fixture.Store.WriteAsync(
