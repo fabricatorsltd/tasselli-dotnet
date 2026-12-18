@@ -866,54 +866,6 @@ public sealed class AuditChainTests
         Assert.Equal(1, fallback.Opened);
     }
 
-    private static ServiceProvider SealerServices(
-        AuditFixture f,
-        bool require,
-        Func<IServiceProvider, IDbContextFactory<AuditTestContext>>? sealer,
-        WarningLogger<AuditSealer> warnings,
-        IDbContextFactory<AuditTestContext>? application = null,
-        Func<
-            IServiceProvider,
-            IDbContextFactory<AuditTestContext>
-        >? maintenance = null
-    )
-    {
-        var services = new ServiceCollection();
-        services.AddLogging(logging =>
-            logging.AddProvider(new WarningLoggerProvider(warnings))
-        );
-        services.AddSingleton<TimeProvider>(f.Clock);
-        services.AddSingleton<IDbContextFactory<AuditTestContext>>(
-            application ?? f
-        );
-        services.AddTasselliAuditTrail<AuditTestContext>();
-        if (maintenance is null)
-        {
-            services.AddTasselliAuditSealer<AuditTestContext>(
-                options => options.RequireSealerContextFactory = require,
-                sealer
-            );
-        }
-        else
-        {
-            services.AddTasselliAuditSealer<AuditTestContext>(
-                options => options.RequireSealerContextFactory = require,
-                sealer,
-                maintenance
-            );
-        }
-        return services.BuildServiceProvider(validateScopes: true);
-    }
-
-    private sealed class WarningLoggerProvider(
-        WarningLogger<AuditSealer> warnings
-    ) : ILoggerProvider
-    {
-        public ILogger CreateLogger(string categoryName) => warnings;
-
-        public void Dispose() { }
-    }
-
     [Fact]
     public async Task RegisteredServicesSealExportAndVerifyTogether()
     {
@@ -1242,7 +1194,7 @@ public sealed class AuditChainTests
             keys,
             anchor with
             {
-                CreatedUtcTicks = anchor.OpenedUtcTicks + 1,
+                CreatedUtcTicks = anchor.CreatedUtcTicks + 1,
             }
         );
         Assert.Single(forgedAtEnd.Issues, issue =>
@@ -2521,7 +2473,7 @@ public sealed class AuditChainTests
         Assert.Equal(3, last.Sequence);
         f.Clock.Advance(
             TimeSpan.FromTicks(
-                last.OpenedUtcTicks
+                last.CreatedUtcTicks
                     + f.Settings.CheckpointInterval.Ticks
                     - f.Clock.GetUtcNow().UtcTicks
                     - 1
@@ -3005,6 +2957,45 @@ public sealed class AuditChainTests
         );
     }
 
+    private static ServiceProvider SealerServices(
+        AuditFixture f,
+        bool require,
+        Func<IServiceProvider, IDbContextFactory<AuditTestContext>>? sealer,
+        WarningLogger<AuditSealer> warnings,
+        IDbContextFactory<AuditTestContext>? application = null,
+        Func<
+            IServiceProvider,
+            IDbContextFactory<AuditTestContext>
+        >? maintenance = null
+    )
+    {
+        var services = new ServiceCollection();
+        services.AddLogging(logging =>
+            logging.AddProvider(new WarningLoggerProvider(warnings))
+        );
+        services.AddSingleton<TimeProvider>(f.Clock);
+        services.AddSingleton<IDbContextFactory<AuditTestContext>>(
+            application ?? f
+        );
+        services.AddTasselliAuditTrail<AuditTestContext>();
+        if (maintenance is null)
+        {
+            services.AddTasselliAuditSealer<AuditTestContext>(
+                options => options.RequireSealerContextFactory = require,
+                sealer
+            );
+        }
+        else
+        {
+            services.AddTasselliAuditSealer<AuditTestContext>(
+                options => options.RequireSealerContextFactory = require,
+                sealer,
+                maintenance
+            );
+        }
+        return services.BuildServiceProvider(validateScopes: true);
+    }
+
     private static AuditChainItem Item(long sequence, string previous)
     {
         string content = new('0', 64);
@@ -3431,6 +3422,15 @@ public sealed class AuditChainTests
 
     // Counts the reads of sealed entries, the cost of a refused checkpoint.
     // Fails the first save, as when a concurrent requeue or seal won the race.
+    private sealed class WarningLoggerProvider(
+        WarningLogger<AuditSealer> warnings
+    ) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => warnings;
+
+        public void Dispose() { }
+    }
+
     private sealed class LostRace : SaveChangesInterceptor
     {
         private int _saves;

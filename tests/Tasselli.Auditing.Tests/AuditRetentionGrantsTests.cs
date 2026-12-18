@@ -84,6 +84,80 @@ public sealed class AuditRetentionGrantsTests
         }
     }
 
+    [PostgresFact, Trait("Category", "Postgres")]
+    [SuppressMessage(
+        "Security",
+        "CA2100",
+        Justification = "The documented scripts and generated role names; tests may run SQL."
+    )]
+    public async Task PostgresRowLevelSecurityScriptKeepsSealingAndMaintenanceWorking()
+    {
+        // The scripts under test are the PostgreSQL ones.
+        if (TestServer.UsesSqlServer)
+        {
+            return;
+        }
+        string suffix = Guid.NewGuid().ToString("N")[..12];
+        string database = TestServer.NewDatabase("rls");
+        string owner = TestServer.ConnectionString(database, pooling: false);
+        string[] roles =
+        [
+            "audit_app_" + suffix,
+            "audit_sealer_" + suffix,
+            "audit_retention_" + suffix,
+            "audit_maintenance_" + suffix,
+        ];
+        await using (
+            GrantsContext context = new RoleFactory(owner).CreateDbContext()
+        )
+        {
+            await context.Database.EnsureCreatedAsync();
+        }
+        try
+        {
+            string script = (
+                Script()
+                + "\n"
+                + RowLevelSecurityScript(
+                    "PostgreSQL row-level security for the audit tables."
+                )
+            )
+                .Replace("audit_app", roles[0], StringComparison.Ordinal)
+                .Replace("audit_sealer", roles[1], StringComparison.Ordinal)
+                .Replace("audit_retention", roles[2], StringComparison.Ordinal)
+                .Replace(
+                    "audit_maintenance",
+                    roles[3],
+                    StringComparison.Ordinal
+                );
+            await using (var connection = new NpgsqlConnection(owner))
+            {
+                await connection.OpenAsync();
+                await using NpgsqlCommand command = connection.CreateCommand();
+                command.CommandText = script;
+                await command.ExecuteNonQueryAsync();
+            }
+            await SealAndMaintainUnderPoliciesAsync(owner, roles);
+        }
+        finally
+        {
+            await using var cleanup = new NpgsqlConnection(
+                TestServer.ConnectionString("postgres", pooling: false)
+            );
+            await cleanup.OpenAsync();
+            await using NpgsqlCommand drop = cleanup.CreateCommand();
+            drop.CommandText =
+                "DROP DATABASE IF EXISTS \""
+                + database
+                + "\" WITH (FORCE); "
+                + string.Join(
+                    " ",
+                    roles.Select(role => "DROP ROLE IF EXISTS " + role + ";")
+                );
+            await drop.ExecuteNonQueryAsync();
+        }
+    }
+
     private static async Task RetireUnderRolesAsync(
         string owner,
         string[] roles
@@ -348,80 +422,6 @@ public sealed class AuditRetentionGrantsTests
         }
     }
 
-    [PostgresFact, Trait("Category", "Postgres")]
-    [SuppressMessage(
-        "Security",
-        "CA2100",
-        Justification = "The documented scripts and generated role names; tests may run SQL."
-    )]
-    public async Task PostgresRowLevelSecurityScriptKeepsSealingAndMaintenanceWorking()
-    {
-        // The scripts under test are the PostgreSQL ones.
-        if (TestServer.UsesSqlServer)
-        {
-            return;
-        }
-        string suffix = Guid.NewGuid().ToString("N")[..12];
-        string database = TestServer.NewDatabase("rls");
-        string owner = TestServer.ConnectionString(database, pooling: false);
-        string[] roles =
-        [
-            "audit_app_" + suffix,
-            "audit_sealer_" + suffix,
-            "audit_retention_" + suffix,
-            "audit_maintenance_" + suffix,
-        ];
-        await using (
-            GrantsContext context = new RoleFactory(owner).CreateDbContext()
-        )
-        {
-            await context.Database.EnsureCreatedAsync();
-        }
-        try
-        {
-            string script = (
-                Script()
-                + "\n"
-                + RowLevelSecurityScript(
-                    "PostgreSQL row-level security for the audit tables."
-                )
-            )
-                .Replace("audit_app", roles[0], StringComparison.Ordinal)
-                .Replace("audit_sealer", roles[1], StringComparison.Ordinal)
-                .Replace("audit_retention", roles[2], StringComparison.Ordinal)
-                .Replace(
-                    "audit_maintenance",
-                    roles[3],
-                    StringComparison.Ordinal
-                );
-            await using (var connection = new NpgsqlConnection(owner))
-            {
-                await connection.OpenAsync();
-                await using NpgsqlCommand command = connection.CreateCommand();
-                command.CommandText = script;
-                await command.ExecuteNonQueryAsync();
-            }
-            await SealAndMaintainUnderPoliciesAsync(owner, roles);
-        }
-        finally
-        {
-            await using var cleanup = new NpgsqlConnection(
-                TestServer.ConnectionString("postgres", pooling: false)
-            );
-            await cleanup.OpenAsync();
-            await using NpgsqlCommand drop = cleanup.CreateCommand();
-            drop.CommandText =
-                "DROP DATABASE IF EXISTS \""
-                + database
-                + "\" WITH (FORCE); "
-                + string.Join(
-                    " ",
-                    roles.Select(role => "DROP ROLE IF EXISTS " + role + ";")
-                );
-            await drop.ExecuteNonQueryAsync();
-        }
-    }
-
     private static async Task SealAndMaintainUnderPoliciesAsync(
         string owner,
         string[] roles
@@ -468,15 +468,19 @@ public sealed class AuditRetentionGrantsTests
             pending: true
         );
         Assert.Equal(
-            new[] { "Records:acme" },
-            await ChainsAsync(app, "acme", context =>
+            "Records:acme",
+            Assert.Single(
+                await ChainsAsync(app, "acme", context =>
                 context.Set<AuditEntryRecord>().Select(row => row.ChainId)
+            )
             )
         );
         Assert.Equal(
-            new[] { "Records:acme" },
-            await ChainsAsync(app, "acme", context =>
+            "Records:acme",
+            Assert.Single(
+                await ChainsAsync(app, "acme", context =>
                 context.Set<AuditPendingRecord>().Select(row => row.ChainId)
+            )
             )
         );
         await RefusedByPolicy(() =>
@@ -514,9 +518,11 @@ public sealed class AuditRetentionGrantsTests
         await WriteAsync(app, t1, ownClass, clock, pending: true);
         await WriteAsync(app, t2, other, clock, pending: true);
         Assert.Equal(
-            new[] { ownClass },
-            await ChainsAsync(app, t1, context =>
+            ownClass,
+            Assert.Single(
+                await ChainsAsync(app, t1, context =>
                 context.Set<AuditPendingRecord>().Select(row => row.ChainId)
+            )
             )
         );
         await RefusedByPolicy(() =>
