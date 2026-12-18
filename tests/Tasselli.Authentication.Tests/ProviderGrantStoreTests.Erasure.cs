@@ -244,6 +244,41 @@ public sealed partial class ProviderGrantStoreTests
     }
 
     [Fact]
+    public async Task DeleteUnrevokedOnErasureKeepsTheRowsWhileTheKeyCannotBeRead()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(
+            false,
+            options => options.DeleteUnrevokedOnErasure = true
+        );
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        // A node whose key ring cannot unwrap the key row: the payload may
+        // still be revocable by another node, so the option does not apply.
+        h.Protector.BrokenPurpose = "provider-grant-key";
+
+        SubjectErasureStoreReport report = Assert.Single(
+            await new EfProviderGrantErasure<GrantContext>(
+                h.Node(),
+                h.Revocation
+            ).EraseAsync(
+                new SubjectErasureContext(
+                    new SubjectErasureRequest(h.Subject, "staff-1"),
+                    h.Now
+                ),
+                default
+            )
+        );
+
+        Assert.Equal(SubjectErasureOutcome.Partial, report.Outcome);
+        Assert.Equal(0, report.Deleted);
+        Assert.Equal(1, report.Pending);
+        Assert.Equal(TimeSpan.FromHours(6), report.RerunAfter);
+        Assert.Single(await h.RowsAsync());
+        Assert.Empty(h.Revocation.Requests);
+        Assert.False((await h.CodesAsync()).ContainsKey("Abandoned"));
+        Assert.Empty(h.Signals.Written);
+    }
+
+    [Fact]
     public async Task AnErasureReadsPastOneHundredRowsOnce()
     {
         await using GrantHarness h = await GrantHarness.CreateAsync(false);

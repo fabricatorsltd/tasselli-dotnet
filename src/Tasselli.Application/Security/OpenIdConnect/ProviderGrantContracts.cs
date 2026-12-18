@@ -8,7 +8,7 @@ public sealed class ProviderGrantStoreOptions
     /// <summary>How long a Login grant may stay unbound to a subject before the pruner revokes it; 5 minutes to 1 day, default 1 hour. With Tasselli identity external provider logins, at least five minutes longer than TasselliIdentityOptions.OidcRegistrationLifetime.</summary>
     public TimeSpan UnboundLifetime { get; set; } = TimeSpan.FromHours(1);
 
-    /// <summary>When true, a subject erasure deletes the grants a provider did not revoke instead of staying Incomplete; each is audited and signalled as abandoned. Default false.</summary>
+    /// <summary>When true, a subject erasure deletes the grants a provider did not revoke (Rejected or Unavailable) instead of staying Incomplete; each is audited and signalled as abandoned. Rows kept while the account hash key cannot be read stay. Default false.</summary>
     public bool DeleteUnrevokedOnErasure { get; set; }
 
     /// <summary>Revocation attempts of an unlink or an unbound grant before the row is deleted as abandoned; 1 to 100, default 12.</summary>

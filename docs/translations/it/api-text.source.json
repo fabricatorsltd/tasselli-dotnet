@@ -1922,7 +1922,7 @@
   "When the ticket was consumed.",
   "When this factor last completed a sign-in or a step-up; null when never, or not since 0.34.0.",
   "When this key last completed a step-up; null when never.",
-  "When true, a subject erasure deletes the grants a provider did not revoke instead of staying Incomplete; each is audited and signalled as abandoned. Default false.",
+  "When true, a subject erasure deletes the grants a provider did not revoke (Rejected or Unavailable) instead of staying Incomplete; each is audited and signalled as abandoned. Rows kept while the account hash key cannot be read stay. Default false.",
   "Where a resolution comes from. The outbox dispatcher names the item and bounds its wait for the memory budget; a direct send leaves both null and waits at most SourceTimeout.",
   "Where it was planted, at most 200 characters.",
   "Where the access address comes from; must be declared. A request with an original-for header, X-Original-For or the ForwardedHeadersOptions.OriginalForHeaderName set with services.Configure (the gate reads only that setting), has an untrusted peer and every point answers Unavailable; a BFF must strip a client X-Original-For.",

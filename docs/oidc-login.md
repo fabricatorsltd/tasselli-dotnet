@@ -843,7 +843,7 @@ every row bound to the subject, every client of every account:
 | `Unsupported` (Microsoft, a driver without revocation, a client that was removed from configuration) | Deleted, since nothing was revoked | `Authentication.ProviderGrantAbandoned` and the signal below |
 | `Rejected`, `Unavailable` | Kept | `Authentication.ProviderGrantRevocationFailed` |
 | A row whose own payload cannot be read (the Data Protection key that protected it is gone, or the row was altered) while the account hash key can | Deleted, since the subject is going away; reported as `Deleted` only | `Authentication.ProviderGrantAbandoned` and the signal below |
-| Every row of the subject, while the account hash key cannot be read or its row is missing | Kept; the run reports `Partial` with `RerunAfter` of six hours | None |
+| Every row of the subject, while the account hash key cannot be read or its row is missing | Kept, also with `DeleteUnrevokedOnErasure`; the run reports `Partial` with `RerunAfter` of six hours | None |
 
 A run that kept rows reports `Partial` with `Pending` set to the rows kept and
 `RerunAfter` set to the longest `RetryAfter` a provider sent, at least five minutes. The
@@ -851,7 +851,10 @@ participant does not throw for a provider failure, so `StopProductsAfterFailure`
 hold back later product participants for an outage that concerns only this store. The run
 is `Incomplete`: run it again with the same `ErasureId` after the delay. A host that
 prefers a complete run over a provider outage sets `DeleteUnrevokedOnErasure`: the rows
-are then deleted, audited as abandoned, signalled and counted as deleted. Erasing an
+a provider answered `Rejected` or `Unavailable` for are then deleted, audited as
+abandoned, signalled and counted as deleted. It does not reach the rows kept while the
+account hash key cannot be read: their payloads may still be revocable by a node that can
+read it, so they wait for the rerun. Erasing an
 Apple account, like unlinking Apple on one surface, ends the app's Sign in with Apple
 consent on every client grouped under the same primary App ID.
 
