@@ -544,11 +544,11 @@ counted `invalid` (the login goes on, since the code is auxiliary).
      without one in the interop vectors (see
      [Unresolved questions](#unresolved-questions)). No `code_verifier`: the
      platform SDK holds none for a server.
-   - Budget: 10 seconds, through a token source linked to `RequestAborted`.
-     The bridge lets `OperationCanceledException` through today
-     (`OidcNativeBridge.cs:149`); the new step catches a cancellation caused
-     by its own budget, counts it `unavailable` and goes on, and lets one
-     caused by `RequestAborted` through as before.
+   - Budget: 10 seconds, through a token source of its own, not linked to
+     `RequestAborted`: the completion already returned, and a code the
+     provider redeemed is a live grant, so a client that disconnects must
+     not keep its tokens from the sinks. The step catches a cancellation
+     caused by its budget, counts it `unavailable` and goes on.
 4. Validate the returned ID token with the provider's validation parameters
    (signature from the cached discovery keys, issuer, lifetime, RS256, the
    payload rules of `OidcTokenRules.ValidatePayload`), with the valid
@@ -1114,8 +1114,11 @@ body.
 - Revocation: the factory's 15 second timeout and 1 MiB bound per request;
   no retry inside `RevokeAsync`. Retries are the caller's, or the pruner's
   with its backoff.
-- Sinks: called with `RequestAborted`; a slow sink delays the redirect or the
-  native answer, so the guide tells hosts to write and return.
+- Sinks: each called with a 10 second budget of its own, not
+  `RequestAborted`, so a client that disconnects after the completion does
+  not lose a grant the provider already issued; a slow sink delays the
+  redirect or the native answer, so the guide tells hosts to write and
+  return.
 - Grant store: one row per account key and OAuth client; 100 rows per
   pruner pass per node.
 
@@ -1193,8 +1196,8 @@ changelog:
   `CodeRedemptionClientId`; a token whose audiences lack it; a client with
   several audiences; a redemption that succeeds; the provider refusing the
   code; a second use; the 10 second budget expiring (counted `unavailable`,
-  login succeeds) and `RequestAborted` firing (cancellation propagates as
-  today); a returned ID token with another `sub`, another `iss`, a wrong
+  login succeeds) and `RequestAborted` firing (the redemption and the sinks
+  go on and deliver); a returned ID token with another `sub`, another `iss`, a wrong
   audience, a wrong nonce, no nonce, a bad signature, an expired one, none
   at all; no `redirect_uri` sent to Apple or Google; a Google returning
   user without a refresh token (`no-token`); the secret source default

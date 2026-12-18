@@ -466,8 +466,8 @@ Tasselli redeems the code after the login, in this order:
 3. It posts `grant_type=authorization_code`, the code, the bundle id as `client_id` and its
    secret to Apple's token endpoint, a pinned constant that is not read from discovery.
    There is no `redirect_uri` and no `code_verifier`. The whole redemption has a 10 second
-   budget, linked to `RequestAborted`: the budget ends it as `unavailable`, and a canceled
-   request propagates as for any native call.
+   budget of its own: the budget ends it as `unavailable`. It does not stop when the app
+   disconnects, because the provider may already have issued the grant.
 4. It validates the returned ID token (signature, issuer, lifetime, audience equal to the
    bundle id). Apple repeats the nonce of the authorization request, so the nonce is
    required and must equal the expected one. The issuer and subject must equal the ones of
@@ -478,10 +478,11 @@ Each failure after step 1 ends the capture, is counted and logged by code with t
 provider id only, and never fails the login: the person sees no difference and your sink
 gets no tokens for that login.
 
-The redemption and the sinks run on `RequestAborted`. When the app disconnects while
-they run, the code is spent at the provider, the grant it created stays live, and no
-sink receives its tokens, so nothing on your side can revoke that grant. It is not
-counted. The person can still end it from their Apple or Google account settings.
+The redemption and each sink run on a 10 second budget of their own, not on
+`RequestAborted`. When the app disconnects after your completion returned, the
+redemption and the sinks still finish, so the grant the code created reaches your sink
+and can be revoked later. A sink that runs past its budget sees its cancellation token
+fire.
 
 | Counter outcome | Cause |
 | --- | --- |

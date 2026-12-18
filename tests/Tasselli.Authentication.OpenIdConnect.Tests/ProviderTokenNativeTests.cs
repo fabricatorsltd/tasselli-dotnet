@@ -431,13 +431,15 @@ public sealed class ProviderTokenNativeTests
     }
 
     [Fact]
-    public async Task ARequestAbortedDuringTheRedemptionPropagatesAndCountsNothing()
+    public async Task ARequestAbortedDuringTheRedemptionStillDeliversTheTokens()
     {
         using var metrics = new CaptureMetrics();
         var sink = new RecordingTokenSink();
         await using Rig rig = await Rig.StartAsync(sink);
         using var abort = new CancellationTokenSource();
-        rig.Endpoint.Wait = true;
+        // The client goes away while the provider answers: the grant exists
+        // at the provider, so the sinks must still receive it.
+        rig.Endpoint.Hold = TimeSpan.FromMilliseconds(500);
         rig.Endpoint.OnWait = abort.Cancel;
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
@@ -445,9 +447,10 @@ public sealed class ProviderTokenNativeTests
         );
 
         await rig.Exchanged.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.Empty(sink.Received);
-        Assert.Equal(0, metrics.Count("native-code", "unavailable"));
-        Assert.Equal(0, metrics.Total());
+        Assert.Single(sink.Received);
+        Assert.False(sink.Canceled);
+        Assert.Equal(1, metrics.Count("native-code", "delivered"));
+        Assert.Equal(1, metrics.Total());
     }
 
     [Fact]
@@ -766,7 +769,7 @@ public sealed class ProviderTokenNativeTests
     }
 
     [Fact]
-    public async Task ARequestAbortedDuringAGoogleRedemptionPropagatesAndCountsNothing()
+    public async Task ARequestAbortedDuringAGoogleRedemptionStillDeliversTheTokens()
     {
         using var metrics = new CaptureMetrics();
         var sink = new RecordingTokenSink();
@@ -775,7 +778,7 @@ public sealed class ProviderTokenNativeTests
             profile: OidcProviderProfile.Google
         );
         using var abort = new CancellationTokenSource();
-        rig.Endpoint.Wait = true;
+        rig.Endpoint.Hold = TimeSpan.FromMilliseconds(500);
         rig.Endpoint.OnWait = abort.Cancel;
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
@@ -783,8 +786,10 @@ public sealed class ProviderTokenNativeTests
         );
 
         await rig.Exchanged.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.Empty(sink.Received);
-        Assert.Equal(0, metrics.Total());
+        Assert.Single(sink.Received);
+        Assert.False(sink.Canceled);
+        Assert.Equal(1, metrics.Count("native-code", "delivered"));
+        Assert.Equal(1, metrics.Total());
     }
 
     [Fact]
@@ -1030,6 +1035,7 @@ public sealed class ProviderTokenNativeTests
         public Func<SeenRequest, HttpResponseMessage>? Answer { get; set; }
         public Exception? Failure { get; set; }
         public bool Wait { get; set; }
+        public TimeSpan? Hold { get; set; }
         public Action? OnWait { get; set; }
         public Func<OidcNativeChallenge>? Challenge { get; set; }
         public Func<
@@ -1054,6 +1060,11 @@ public sealed class ProviderTokenNativeTests
             {
                 OnWait?.Invoke();
                 await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            if (Hold is { } hold)
+            {
+                OnWait?.Invoke();
+                await Task.Delay(hold, cancellationToken);
             }
             return Failure is null
                 ? Answer?.Invoke(seen) ?? Default!(Challenge!())

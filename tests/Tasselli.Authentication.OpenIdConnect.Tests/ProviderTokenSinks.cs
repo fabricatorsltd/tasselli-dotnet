@@ -13,11 +13,15 @@ internal sealed class RecordingTokenSink : IProviderTokenSink
     public Exception? Failure { get; set; }
     public Action<ProviderTokens>? OnAccept { get; set; }
 
+    // True when any call was given a token that was already canceled.
+    public bool Canceled { get; private set; }
+
     public Task AcceptAsync(
         ProviderTokens tokens,
         CancellationToken cancellationToken
     )
     {
+        Canceled |= cancellationToken.IsCancellationRequested;
         OnAccept?.Invoke(tokens);
         _received.Enqueue(tokens);
         return Failure is null

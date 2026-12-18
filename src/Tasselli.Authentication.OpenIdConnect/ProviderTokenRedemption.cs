@@ -19,8 +19,10 @@ internal static partial class ProviderTokenCapture
         10
     );
 
-    // Call after the completion returned for the native login. Throws only
-    // when RequestAborted fired, as the bridge does today.
+    // Call after the completion returned for the native login. Never throws.
+    // The redemption runs on its own budget, not on RequestAborted: once the
+    // provider issued a grant for a completed login, a client that went away
+    // must not keep its tokens from the sinks.
     internal static async Task RedeemAsync(
         HttpContext http,
         TimeProvider clock,
@@ -70,10 +72,6 @@ internal static partial class ProviderTokenCapture
                 RedemptionBudget,
                 clock
             );
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(
-                http.RequestAborted,
-                timeout.Token
-            );
             redeemed = await RedeemCodeAsync(
                 http,
                 provider,
@@ -82,13 +80,8 @@ internal static partial class ProviderTokenCapture
                 code,
                 exchange.Nonce,
                 identity,
-                linked.Token
+                timeout.Token
             );
-        }
-        catch (OperationCanceledException)
-            when (http.RequestAborted.IsCancellationRequested)
-        {
-            throw;
         }
         catch (Exception)
         {

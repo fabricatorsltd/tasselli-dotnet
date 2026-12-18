@@ -34,6 +34,10 @@ internal static partial class ProviderTokenCapture
     private const int MaximumScopes = 64;
     private const long MaximumExpiresIn = 315_360_000;
 
+    // Each sink runs on its own budget, not on RequestAborted: the tokens of
+    // a completed login are delivered even when the client went away.
+    private static readonly TimeSpan SinkBudget = TimeSpan.FromSeconds(10);
+
     private static readonly Meter Telemetry = new("Tasselli.Authentication");
 
     private static readonly Counter<long> Captures =
@@ -280,7 +284,11 @@ internal static partial class ProviderTokenCapture
                 called++;
                 try
                 {
-                    await sink.AcceptAsync(tokens, http.RequestAborted);
+                    using var budget = new CancellationTokenSource(
+                        SinkBudget,
+                        clock
+                    );
+                    await sink.AcceptAsync(tokens, budget.Token);
                 }
                 catch (Exception)
                 {

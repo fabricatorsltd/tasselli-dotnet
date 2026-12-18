@@ -550,8 +550,10 @@ handling, once per completed login or link, in the request:
 with Tasselli identity the session is issued later by the finish route, possibly after a
 second factor, and an unlinked identity first goes through registration. A response with
 nothing to deliver calls no sink. An exception in a sink is counted `sink-failed` and
-never fails the login. A slow sink delays the redirect or the native answer, so write
-and return.
+never fails the login. Each sink gets a cancellation token with a 10 second budget of
+its own, not the request's: a client that disconnects after the completion returned
+does not stop the delivery. A slow sink delays the redirect or the native answer, so
+write and return.
 
 `ProviderTokens` has these members:
 
