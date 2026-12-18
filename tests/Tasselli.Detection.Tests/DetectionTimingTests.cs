@@ -526,6 +526,32 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         return text;
     }
 
+    // The fixtures' SQLite files without the flush to disk at each commit
+    // (synchronous OFF). A padded request commits three or four times
+    // (limiter windows, the intent); flushed to the drive (F_FULLFSYNC on a
+    // Mac SSD: 12-18 ms a commit), the commits alone came to the 50 ms
+    // padding, and in some runs an arm overran in half its requests. The
+    // same queries and transactions still run; only the durability of a
+    // test database goes.
+    private static ContextFactory<TContext> Unflushed<TContext>(
+        IDbContextFactory<TContext> fixture,
+        Func<DbContextOptions<TContext>, TContext> create
+    )
+        where TContext : DbContext
+    {
+        string connection;
+        using (TContext context = fixture.CreateDbContext())
+        {
+            connection = context.Database.GetConnectionString()!;
+        }
+        DbContextOptions<TContext> options =
+            new DbContextOptionsBuilder<TContext>()
+                .UseSqlite(connection)
+                .AddInterceptors(new NoFlush())
+                .Options;
+        return new ContextFactory<TContext>(() => create(options));
+    }
+
     // The requests of a round while dana is a decoy (On) and while she is
     // not (Off), each decoy arm with the real arm it must match, and the
     // control arm split by the same coin.
@@ -1340,32 +1366,6 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             DateTimeOffset now,
             CancellationToken cancellationToken
         ) => Task.FromResult(false);
-    }
-
-    // The fixtures' SQLite files without the flush to disk at each commit
-    // (synchronous OFF). A padded request commits three or four times
-    // (limiter windows, the intent); flushed to the drive (F_FULLFSYNC on a
-    // Mac SSD: 12-18 ms a commit), the commits alone came to the 50 ms
-    // padding, and in some runs an arm overran in half its requests. The
-    // same queries and transactions still run; only the durability of a
-    // test database goes.
-    private static ContextFactory<TContext> Unflushed<TContext>(
-        IDbContextFactory<TContext> fixture,
-        Func<DbContextOptions<TContext>, TContext> create
-    )
-        where TContext : DbContext
-    {
-        string connection;
-        using (TContext context = fixture.CreateDbContext())
-        {
-            connection = context.Database.GetConnectionString()!;
-        }
-        DbContextOptions<TContext> options =
-            new DbContextOptionsBuilder<TContext>()
-                .UseSqlite(connection)
-                .AddInterceptors(new NoFlush())
-                .Options;
-        return new ContextFactory<TContext>(() => create(options));
     }
 
     private sealed class ContextFactory<TContext>(Func<TContext> create)
