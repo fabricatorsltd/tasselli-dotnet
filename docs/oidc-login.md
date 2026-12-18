@@ -595,7 +595,9 @@ public sealed class ProductLoginCompletion(
 different one; from then on `ProviderTokens.Subject` is `null` for that request, so
 neither subject owns the tokens. When Tasselli identity resolves a subject other than
 the one your code named earlier in the request, it logs a warning and the login goes on
-with no subject for the tokens. Without a call, `ProviderTokens.Subject` is `null`:
+with no subject for the tokens. With the grant store and no earlier row for the account,
+the tokens are then stored unbound and the pruner revokes them after `UnboundLifetime`;
+for Google that ends the user's whole authorization of that client. Without a call, `ProviderTokens.Subject` is `null`:
 correlate by `ContextId` or key the row by the account key until the registration
 finishes.
 
