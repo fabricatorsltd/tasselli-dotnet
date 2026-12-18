@@ -34,6 +34,45 @@ public sealed class RememberedFactorHttpTests
     ];
 
     [Fact]
+    public async Task ARememberedSessionNeedsAnAccountChangeProofInFreshFactorMode()
+    {
+        AccessPeer peer = new() { Address = Inside };
+        await using LoginHost host = await StartAsync(peer, identity: options =>
+            options.AccountChange.Mode = AccountChangeMode.FreshFactor
+        );
+        string totp = await host.SeedFactorsAsync();
+        LoginClient issuing = await host.ClientAsync(SessionProfile.Native);
+        (_, HttpResponseMessage first, string body) =
+            await LoginRememberingAsync(host, issuing, totp);
+        first.Dispose();
+        using var json = JsonDocument.Parse(body);
+        LoginClient client = await host.ClientAsync(SessionProfile.Native);
+        client.Headers[Header] = json
+            .RootElement.GetProperty("value")
+            .GetProperty("rememberedFactor")
+            .GetProperty("token")
+            .GetString()!;
+        client.Remember(await LoginHost.ValueAsync(await client.LoginAsync()));
+        client.Headers.Remove(Header);
+
+        // A session a remembered factor admitted never stands in for one.
+        Assert.Equal(
+            "Authentication.AccountChangeProofRequired",
+            (
+                await LoginHost.ErrorAsync(
+                    await client.PostAsync(
+                        Identity + "/factors/recovery-codes",
+                        new { }
+                    ),
+                    HttpStatusCode.Unauthorized
+                )
+            )
+                .GetProperty("code")
+                .GetString()
+        );
+    }
+
+    [Fact]
     public async Task TheBrowserProfileGetsAStrictHttpOnlyCookieAndNoSecretInTheBody()
     {
         AccessPeer peer = new() { Address = Inside };

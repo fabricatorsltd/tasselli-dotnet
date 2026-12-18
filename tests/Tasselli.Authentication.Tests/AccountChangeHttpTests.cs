@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -1710,6 +1711,378 @@ public sealed partial class SessionHttpTests
         Assert.Equal([("enroll", "allowed")], counted);
     }
 
+    [Fact]
+    public async Task TwoRequestsWithOneProofMakeOneChangeAndOneConflict()
+    {
+        await using var host = new HttpFixture();
+        var policies = new AccountChangePolicies();
+        SpendRace race = new();
+        await StartAccountChangeAsync(host, policies, after: services =>
+        {
+            services.RemoveAll<IStrongAuthenticationStore>();
+            services.AddSingleton(
+                SpendRaceStore.Create(host.State.Base.Store, race)
+            );
+        });
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string secret = await EnrollTotpAsync(caller, host);
+        policies.AccountChange = new(
+            AccountChangeMode.FreshFactor,
+            AccountChangeRemovalLevel.MatchRemoved
+        );
+        host.State.Base.Clock.Advance();
+        string proof = await ChangeProofAsync(caller, host, secret);
+
+        // The second request runs whole while the first is about to spend
+        // the proof: both read it unspent, one commit wins.
+        HttpResponseMessage? second = null;
+        race.Interleave = async () =>
+            second = await caller.SendAsync(
+                Identity + "/factors/recovery-codes",
+                new { },
+                (StepUpHeader, proof)
+            );
+        Assert.Equal(
+            "Authentication.Conflict",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/factors/recovery-codes",
+                    new { },
+                    (StepUpHeader, proof)
+                ),
+                HttpStatusCode.Conflict
+            )
+        );
+        Assert.NotNull(second);
+        Assert.Equal(
+            10,
+            (await ValueAsync(second)).GetProperty("codes").GetArrayLength()
+        );
+    }
+
+    [Fact]
+    public async Task AnAccountChangeProofIsRefusedUnspentByActionVerification()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        await StartProjectsAsync(host, projects, identity: options =>
+            options.AccountChange.Mode = AccountChangeMode.FreshFactor
+        );
+        Guid id = projects.Add("Billing API");
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string secret = await EnrollTotpAsync(caller, host);
+        host.State.Base.Clock.Advance();
+        string proof = await ChangeProofAsync(caller, host, secret);
+
+        JsonElement challenge = await ChallengeAsync(
+            await caller.SendAsync("/projects/" + id + "/delete", new { })
+        );
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Verify,
+                    new
+                    {
+                        challengeId = challenge
+                            .GetProperty("challengeId")
+                            .GetString(),
+                        phrase = "Billing API",
+                    },
+                    (StepUpHeader, proof)
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+        await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/recovery-codes",
+                new { },
+                (StepUpHeader, proof)
+            )
+        );
+    }
+
+    [Fact]
+    public async Task AnAccountChangeProofIsRefusedUnspentUnderAStepUpAccessRule()
+    {
+        AccessPeer peer = new() { Address = ZoneInside };
+        await using var host = new HttpFixture();
+        var policies = new AccountChangePolicies();
+        await StartAccountChangeAsync(
+            host,
+            policies,
+            more: ZoneServices(
+                host,
+                peer,
+                ZoneRule(AccessOutcome.RequireMultiFactor, AccessPoint.StepUp)
+            )
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string secret = await EnrollTotpAsync(caller, host);
+        policies.AccountChange = new(
+            AccountChangeMode.FreshFactor,
+            AccountChangeRemovalLevel.MatchRemoved
+        );
+        host.State.Base.Clock.Advance();
+        string proof = await ChangeProofAsync(caller, host, secret);
+
+        // The StepUp point raises a MultiFactor floor outside the zone; the
+        // proof meets it, but only its own change may spend it.
+        peer.Address = ZoneOutside;
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    "/account-change-test/accept",
+                    new { },
+                    (StepUpHeader, proof)
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+        Assert.NotEmpty(await ZoneRowsAsync(host));
+        await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/recovery-codes",
+                new { },
+                (StepUpHeader, proof)
+            )
+        );
+    }
+
+    [Fact]
+    public async Task SessionModeStoresNoneOfTheNewMembers()
+    {
+        await using var host = new HttpFixture();
+        await StartAccountChangeAsync(host, new AccountChangePolicies());
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string secret = await EnrollTotpAsync(caller, host);
+
+        // New codes, a completion left unspent and an enrollment challenge.
+        host.State.Base.Clock.Advance();
+        await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/recovery-codes",
+                new { },
+                (StepUpHeader, await TotpStepUpAsync(caller, host, secret))
+            )
+        );
+        host.State.Base.Clock.Advance();
+        await TotpStepUpAsync(caller, host, secret);
+        host.State.Base.Clock.Advance();
+        string challengeId = (
+            await ValueAsync(
+                await caller.SendAsync(
+                    Identity + "/factors/passkeys/enrollment",
+                    new { },
+                    (StepUpHeader, await TotpStepUpAsync(caller, host, secret))
+                )
+            )
+        )
+            .GetProperty("challengeId")
+            .GetString()!;
+
+        AuthenticationAccount account = await AccountAsync(host);
+        Assert.NotEmpty(account.Completions);
+        AuthenticationChallenge? challenge =
+            await host.State.Base.Store.ReadChallengeAsync(
+                challengeId,
+                default
+            );
+        Assert.NotNull(challenge);
+        string stored =
+            JsonSerializer.Serialize(account)
+            + JsonSerializer.Serialize(challenge);
+        foreach (
+            string member in new[]
+            {
+                "EnrollmentAssurance",
+                "CooldownStartsAt",
+                "RecoveryIssuedAt",
+                "RecoveryIssueAssurance",
+                "RecoveryCooldownStartsAt",
+                "AccountChange",
+                "FactorId",
+            }
+        )
+        {
+            Assert.DoesNotContain(
+                "\"" + member + "\":",
+                stored,
+                StringComparison.Ordinal
+            );
+        }
+        await using StrongAuthenticationTests.AuthenticationContext read =
+            host.State.Base.Factory.CreateDbContext();
+        Assert.False(
+            await read.Set<AuthenticationAuditRecord>()
+                .AnyAsync(row =>
+                    row.EventCode.StartsWith(
+                        "Authentication.AccountChangeProof"
+                    )
+                )
+        );
+    }
+
+    [Fact]
+    public async Task ADeviceKeyProofWaitsForItsCooldownAndNamesNoAction()
+    {
+        await using var host = new HttpFixture();
+        var policies = new AccountChangePolicies
+        {
+            AllowedFactors =
+                new MfaPolicy().AllowedFactors
+                | StrongAuthenticationMethods.DeviceKey,
+        };
+        await StartAccountChangeAsync(
+            host,
+            policies,
+            identity: DeviceKeyIdentity(null),
+            more: DeviceKeyServices
+        );
+        using ECDsa key = NewDeviceKey();
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        policies.AccountChange = new(
+            AccountChangeMode.FreshFactor,
+            AccountChangeRemovalLevel.MatchRemoved
+        );
+        // A first factor on the Primary session: its cooldown starts now at
+        // Primary. A TOTP from before is written past the service.
+        string keyId = await EnrollDeviceKeyAsync(caller, key);
+        AuthenticationAccount account = await AccountAsync(host);
+        Assert.True(
+            await host.State.Base.Store.TryCommitAsync(
+                new(
+                    account with
+                    {
+                        Totp = new(
+                            "totp",
+                            "Authenticator",
+                            Totp.CreateSecret(),
+                            0,
+                            host.State.Base.Clock.GetUtcNow().AddDays(-30)
+                        ),
+                    },
+                    account.Version,
+                    null,
+                    host.State.Base.Clock.GetUtcNow(),
+                    1,
+                    "Test.Seeded"
+                ),
+                default
+            )
+        );
+
+        // An account change proof names no action.
+        Assert.Equal(
+            "Authentication.InvalidInput",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    DeviceKeyStepUp,
+                    new
+                    {
+                        keyId,
+                        actionChallengeId = "action",
+                        purpose = AccountChangePurpose,
+                    }
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+
+        // Its proof reaches MultiFactor, but the key came in at Primary: it
+        // cannot remove the TOTP within the cooldown.
+        host.State.Base.Clock.Advance();
+        JsonElement begun = await ValueAsync(
+            await caller.SendAsync(
+                DeviceKeyStepUp,
+                new { keyId, purpose = AccountChangePurpose }
+            )
+        );
+        string proof = await ProofOfAsync(
+            await caller.SendAsync(
+                DeviceKeyStepUp + "/complete",
+                new
+                {
+                    challengeId = begun.GetProperty("challengeId").GetString(),
+                    signature = DeviceKeyHarness.Sign(key, MessageOf(begun)),
+                }
+            )
+        );
+        JsonElement waiting = await ErrorBodyAsync(
+            await caller.DeleteAsync(
+                Identity + "/factors/totp",
+                (StepUpHeader, proof)
+            ),
+            HttpStatusCode.Conflict
+        );
+        Assert.Equal(
+            "Authentication.RecentFactorCooldown",
+            waiting.GetProperty("code").GetString()
+        );
+    }
+
+    [Fact]
+    public async Task APasswordChangeRequiredSessionOnDeviceKeyStepUpGetsTheSchemesRefusal()
+    {
+        await using var host = new HttpFixture();
+        var policies = new AccountChangePolicies
+        {
+            AllowedFactors =
+                new MfaPolicy().AllowedFactors
+                | StrongAuthenticationMethods.DeviceKey,
+        };
+        IdentityFactsSource facts = Admitted(host);
+        facts.Principals[host.State.Base.Subject] = new(
+            host.State.Base.Subject,
+            []
+        )
+        {
+            Restriction = new(
+                SessionRestrictionKind.PasswordChangeRequired,
+                TimeSpan.FromHours(1)
+            ),
+        };
+        await StartAccountChangeAsync(
+            host,
+            policies,
+            facts,
+            identity: DeviceKeyIdentity(null),
+            more: DeviceKeyServices
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        // Session mode with the purpose, FreshFactor mode without it, and
+        // completions of challenges that are not account change ones.
+        object complete = new { challengeId = "none", signature = "AAAA" };
+        (string Path, object Session, object Fresh)[] requests =
+        [
+            (
+                DeviceKeyStepUp,
+                new { keyId = "none", purpose = AccountChangePurpose },
+                new { keyId = "none" }
+            ),
+            (DeviceKeyStepUp + "/complete", complete, complete),
+        ];
+        foreach (AccountChangeMode mode in Enum.GetValues<AccountChangeMode>())
+        {
+            policies.AccountChange = new(
+                mode,
+                AccountChangeRemovalLevel.MatchRemoved
+            );
+            foreach ((string path, object session, object fresh) in requests)
+            {
+                await AssertSchemeRefusalAsync(
+                    await caller.SendAsync(
+                        path,
+                        mode == AccountChangeMode.FreshFactor ? fresh : session
+                    )
+                );
+            }
+        }
+    }
+
     // New recovery codes through a TOTP account change proof; returns them.
     private static async Task<string[]> RegenerateWithTotpAsync(
         LoginHost host,
@@ -2353,6 +2726,72 @@ public sealed partial class SessionHttpTests
         }
     }
 
+    // Forwards every call to the store; while armed, the first spend of an
+    // account change proof runs the interleaved request before it commits.
+    // Not sealed: DispatchProxy derives from it.
+    public class SpendRaceStore : DispatchProxy
+    {
+        private IStrongAuthenticationStore _inner = null!;
+        private SpendRace _race = null!;
+
+        public static IStrongAuthenticationStore Create(
+            IStrongAuthenticationStore inner,
+            object race
+        )
+        {
+            IStrongAuthenticationStore proxy = Create<
+                IStrongAuthenticationStore,
+                SpendRaceStore
+            >();
+            var self = (SpendRaceStore)(object)proxy;
+            self._inner = inner;
+            self._race = (SpendRace)race;
+            return proxy;
+        }
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if (
+                method?.Name
+                    == nameof(IStrongAuthenticationStore.TryCommitAsync)
+                && _race.Interleave is { } interleave
+                && args?[0] is AuthenticationCommit commit
+                && commit.EventCode.StartsWith(
+                    "Authentication.AccountChangeProof",
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                _race.Interleave = null;
+                return InterleaveAsync(interleave, method, args);
+            }
+            return Forward(method!, args);
+        }
+
+        private async Task<bool> InterleaveAsync(
+            Func<Task> interleave,
+            MethodInfo method,
+            object?[] args
+        )
+        {
+            await interleave();
+            return await (Task<bool>)Forward(method, args)!;
+        }
+
+        private object? Forward(MethodInfo method, object?[]? args)
+        {
+            try
+            {
+                return method.Invoke(_inner, args);
+            }
+            catch (TargetInvocationException error)
+                when (error.InnerException is not null)
+            {
+                throw error.InnerException;
+            }
+        }
+    }
+
     // A product policy whose account change rule the test sets between
     // requests; null keeps the host options.
     // A host's own authority: the same actor and policy, another type.
@@ -2371,9 +2810,16 @@ public sealed partial class SessionHttpTests
         ) => inner.AuthorizeAsync(actor, subject, operation, cancellationToken);
     }
 
+    private sealed class SpendRace
+    {
+        public Func<Task>? Interleave { get; set; }
+    }
+
     private sealed class AccountChangePolicies : IIdentityPolicyProvider
     {
         public AccountChangePolicy? AccountChange { get; set; }
+
+        public StrongAuthenticationMethods? AllowedFactors { get; set; }
 
         public ValueTask<PasswordPolicy> GetPasswordPolicyAsync(
             IdentityPolicyContext context,
@@ -2385,7 +2831,13 @@ public sealed partial class SessionHttpTests
             CancellationToken cancellationToken
         ) =>
             ValueTask.FromResult(
-                new MfaPolicy { AccountChange = AccountChange }
+                AllowedFactors is { } allowed
+                    ? new MfaPolicy
+                    {
+                        AccountChange = AccountChange,
+                        AllowedFactors = allowed,
+                    }
+                    : new MfaPolicy { AccountChange = AccountChange }
             );
     }
 }
