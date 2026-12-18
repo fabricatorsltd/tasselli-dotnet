@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 
 namespace Tasselli.Authentication.AspNetCore;
 
@@ -216,9 +217,26 @@ internal static class AccountChangeAccess
                 );
     }
 
-    // The session scheme's own refusal of a restricted session, unchanged.
+    // The refusal a route that does not admit the kind gives: the denial
+    // envelope on a route marked WithTasselliDenials, else the session
+    // scheme's flat body.
     private static async Task<object?> RejectAsync(HttpContext http)
     {
+        if (
+            http.GetEndpoint()?.Metadata.GetMetadata<TasselliDenialMetadata>()
+            is not null
+        )
+        {
+            await TasselliDenials.WriteAsync(
+                http,
+                Error.Forbidden(
+                    "Authentication.SessionRestricted",
+                    "The session is restricted."
+                ),
+                StatusCodes.Status403Forbidden
+            );
+            return Results.Empty;
+        }
         http.Response.StatusCode = StatusCodes.Status403Forbidden;
         http.Response.Headers.CacheControl = "no-store";
         await http.Response.WriteAsJsonAsync(

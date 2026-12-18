@@ -88,6 +88,7 @@ public sealed class InteractiveSessionHandler(
             if (
                 identity.Session.Restriction is { } restriction
                 && !Admits(restriction.Kind)
+                && !await AdmitsAccountChangeAsync(restriction.Kind, identity)
             )
             {
                 Context.Items[RestrictedKey] = true;
@@ -223,24 +224,37 @@ public sealed class InteractiveSessionHandler(
 
     // Restricted sessions are rejected unless the routed endpoint opts in;
     // no endpoint (authentication before routing) also rejects, and so does
-    // an empty configured set (RefuseRestrictedSessionMetadata). A step-up
-    // route of RFC 0010 also admits PasswordChangeRequired, which its filter
-    // holds to an account change proof.
+    // an empty configured set (RefuseRestrictedSessionMetadata).
     private bool Admits(SessionRestrictionKind kind) =>
         Context
             .GetEndpoint()
             ?.Metadata.GetMetadata<IAllowRestrictedSessionMetadata>()
             is { } allowed
                 and not RefuseRestrictedSessionMetadata
-        && (
-            allowed.Kinds.Count == 0
-            || allowed.Kinds.Contains(kind)
-            || kind == SessionRestrictionKind.PasswordChangeRequired
-                && Context
-                    .GetEndpoint()
-                    ?.Metadata.GetMetadata<AccountChangeStepUpMetadata>()
-                    is not null
-        );
+        && (allowed.Kinds.Count == 0 || allowed.Kinds.Contains(kind));
+
+    // RFC 0010: a step-up route lets a PasswordChangeRequired session through
+    // only for a subject whose rule is FreshFactor, and its filter holds it
+    // to an account change proof. Any other subject is refused here, as the
+    // route refuses that kind in Session mode.
+    private async Task<bool> AdmitsAccountChangeAsync(
+        SessionRestrictionKind kind,
+        SessionIdentity identity
+    ) =>
+        kind == SessionRestrictionKind.PasswordChangeRequired
+        // An impersonation session never steps up; it is refused here, as before.
+        && identity.Session.Actor is null
+        && Context
+            .GetEndpoint()
+            ?.Metadata.GetMetadata<AccountChangeStepUpMetadata>()
+            is not null
+        && await TasselliAssurance
+            .Service(Context.RequestServices, null)
+            .AccountChangeRuleAsync(
+                identity.Session.Authentication.Subject,
+                Context.RequestAborted
+            )
+            is { FreshFactor: true };
 
     private Task RejectAsync(
         int status,
