@@ -329,6 +329,47 @@ public sealed class ProviderGrantHostedTests
                     .Value
             );
         }
+        // An unbound Login grant must outlive the registration of its login.
+        await using (
+            ServiceProvider registering = Registered(
+                h,
+                options => options.UnboundLifetime = TimeSpan.FromMinutes(34),
+                identity: ExternalLogins(TimeSpan.FromMinutes(30))
+            )
+        )
+        {
+            Assert.Throws<OptionsValidationException>(() =>
+                registering
+                    .GetRequiredService<IOptions<ProviderGrantStoreOptions>>()
+                    .Value
+            );
+        }
+        await using (
+            ServiceProvider outlives = Registered(
+                h,
+                options => options.UnboundLifetime = TimeSpan.FromMinutes(35),
+                identity: ExternalLogins(TimeSpan.FromMinutes(30))
+            )
+        )
+        {
+            _ = outlives
+                .GetRequiredService<IOptions<ProviderGrantStoreOptions>>()
+                .Value;
+        }
+        // Without external provider logins there is no registration handle.
+        await using (
+            ServiceProvider noExternal = Registered(
+                h,
+                options => options.UnboundLifetime = TimeSpan.FromMinutes(5),
+                identity: options =>
+                    options.OidcRegistrationLifetime = TimeSpan.FromMinutes(30)
+            )
+        )
+        {
+            _ = noExternal
+                .GetRequiredService<IOptions<ProviderGrantStoreOptions>>()
+                .Value;
+        }
         await using (ServiceProvider authority = Registered(h, authority: " "))
         {
             Assert.Throws<OptionsValidationException>(() =>
@@ -368,19 +409,34 @@ public sealed class ProviderGrantHostedTests
         GrantHarness h,
         Action<ProviderGrantStoreOptions>? configure = null,
         Type? skip = null,
-        string authority = "cloud"
-    ) => Registered<GrantContext>(h, h.F, configure, skip, authority);
+        string authority = "cloud",
+        Action<TasselliIdentityOptions>? identity = null
+    ) => Registered<GrantContext>(h, h.F, configure, skip, authority, identity);
+
+    private static Action<TasselliIdentityOptions> ExternalLogins(
+        TimeSpan registration
+    ) =>
+        options =>
+        {
+            options.LoginMethods |= LoginMethods.ExternalProvider;
+            options.OidcRegistrationLifetime = registration;
+        };
 
     private static ServiceProvider Registered<TContext>(
         GrantHarness h,
         IDbContextFactory<TContext> factory,
         Action<ProviderGrantStoreOptions>? configure = null,
         Type? skip = null,
-        string authority = "cloud"
+        string authority = "cloud",
+        Action<TasselliIdentityOptions>? identity = null
     )
         where TContext : DbContext
     {
         var services = new ServiceCollection();
+        if (identity is not null)
+        {
+            services.Configure(identity);
+        }
         services.AddLogging();
         if (skip != typeof(IDbContextFactory<TContext>))
         {

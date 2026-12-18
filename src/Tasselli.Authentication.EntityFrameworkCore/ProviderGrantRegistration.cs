@@ -15,6 +15,10 @@ namespace Tasselli.Authentication.EntityFrameworkCore;
 /// <summary>Registers the provider grant store of RFC 0009.</summary>
 public static class ProviderGrantRegistration
 {
+    private static readonly TimeSpan RegistrationMargin = TimeSpan.FromMinutes(
+        5
+    );
+
     /// <summary>
     /// Since 0.36.0: keeps the revocation material of each external account
     /// and OAuth client in provider_grants over TContext, encrypted with the
@@ -30,8 +34,10 @@ public static class ProviderGrantRegistration
     /// Start fails without AddTasselliIdentity, an ISecretProtector, an
     /// IAuthenticationStateProtector, an IProviderTokenRevocation (AddTasselliOidc or
     /// AddTasselliExternalProviders), an IDbContextFactory of TContext that
-    /// maps the table and the authentication audit, or with an invalid
-    /// StrongAuthenticationOptions.Authority.
+    /// maps the table and the authentication audit, with an invalid
+    /// StrongAuthenticationOptions.Authority, or, when Tasselli identity
+    /// signs in with an external provider, with an UnboundLifetime less than
+    /// five minutes longer than its OidcRegistrationLifetime.
     /// </summary>
     public static IServiceCollection AddTasselliProviderGrantStore<TContext>(
         this IServiceCollection services,
@@ -66,6 +72,11 @@ public static class ProviderGrantRegistration
             .Validate<IOptions<StrongAuthenticationOptions>>(
                 (_, identity) => ValidAuthority(identity.Value.Authority),
                 "AddTasselliProviderGrantStore needs a valid StrongAuthenticationOptions.Authority."
+            )
+            .Validate<IOptions<TasselliIdentityOptions>>(
+                (options, identity) =>
+                    OutlivesRegistration(options, identity.Value),
+                "ProviderGrantStoreOptions.UnboundLifetime must be at least five minutes longer than TasselliIdentityOptions.OidcRegistrationLifetime."
             )
             .Validate<IServiceProvider>(
                 (_, provider) => Mapped<TContext>(provider),
@@ -127,6 +138,17 @@ public static class ProviderGrantRegistration
         );
         return services;
     }
+
+    // An unbound Login grant must outlive the registration handle of its
+    // login, with time to finish the registration, or the pruner revokes the
+    // grant of a person who is still registering.
+    private static bool OutlivesRegistration(
+        ProviderGrantStoreOptions options,
+        TasselliIdentityOptions identity
+    ) =>
+        (identity.LoginMethods & LoginMethods.ExternalProvider) == 0
+        || options.UnboundLifetime
+            >= identity.OidcRegistrationLifetime + RegistrationMargin;
 
     private static bool ValidAuthority(string authority) =>
         !string.IsNullOrWhiteSpace(authority)

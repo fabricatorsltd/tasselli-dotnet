@@ -5,7 +5,7 @@ namespace Tasselli.Application.Security.OpenIdConnect;
 /// <summary>Since 0.36.0: bounds of the provider grant store of AddTasselliProviderGrantStore.</summary>
 public sealed class ProviderGrantStoreOptions
 {
-    /// <summary>How long a Login grant may stay unbound to a subject before the pruner revokes it; 5 minutes to 1 day, default 1 hour.</summary>
+    /// <summary>How long a Login grant may stay unbound to a subject before the pruner revokes it; 5 minutes to 1 day, default 1 hour. With Tasselli identity external provider logins, at least five minutes longer than TasselliIdentityOptions.OidcRegistrationLifetime.</summary>
     public TimeSpan UnboundLifetime { get; set; } = TimeSpan.FromHours(1);
 
     /// <summary>When true, a subject erasure deletes the grants a provider did not revoke instead of staying Incomplete; each is audited and signalled as abandoned. Default false.</summary>

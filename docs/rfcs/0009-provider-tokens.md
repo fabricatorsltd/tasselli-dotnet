@@ -1043,7 +1043,11 @@ Start fails when:
 - a revocation list or endpoint is invalid, or `RevocationEndpoints` is
   empty while no keyed adapter is registered for a driver that lists only
   origins;
-- `AddTasselliProviderGrantStore` is called without its dependencies.
+- `AddTasselliProviderGrantStore` is called without its dependencies, or,
+  when Tasselli identity signs in with an external provider, with an
+  `UnboundLifetime` less than five minutes longer than
+  `TasselliIdentityOptions.OidcRegistrationLifetime`: an unbound Login grant
+  must outlive the registration handle that can still bind it.
 
 ### Wire changes
 

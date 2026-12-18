@@ -800,7 +800,10 @@ Tasselli ships none. Start fails without `AddTasselliIdentity` and a valid
 `IAuthenticationStateProtector`, an `IProviderTokenRevocation` (registered by
 `AddTasselliOidc` and `AddTasselliExternalProviders`), an `IDbContextFactory` of the
 context, a context that maps `provider_grants` and the authentication audit, or with
-options outside their bounds. The store is itself an `IProviderTokenSink`, so it also
+options outside their bounds. When Tasselli identity signs in with an external provider,
+start also fails unless `UnboundLifetime` is at least five minutes longer than
+`TasselliIdentityOptions.OidcRegistrationLifetime`, so the grant of a person who is still
+registering is not revoked before the registration can bind it. The store is itself an `IProviderTokenSink`, so it also
 satisfies the start check of a provider with retention, and it composes with a sink of
 your own: both are called, in registration order.
 
