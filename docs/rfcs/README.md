@@ -95,5 +95,5 @@ Proposed until a change accepts it.
 | [0007](0007-search-and-usage-memory.md) | Search and usage memory | Proposed | Not scheduled |
 | [0008](0008-app-attested-passkeys.md) | App-attested passkeys | Proposed | Not scheduled |
 | [0009](0009-provider-tokens.md) | Provider token retention and revocation | Accepted | 0.36.0 |
-| [0010](0010-fresh-factor-for-account-changes.md) | Fresh factor for password change and factor management | Proposed | Not scheduled |
+| [0010](0010-fresh-factor-for-account-changes.md) | Fresh factor for password change and factor management | Accepted | 0.36.0 |
 | [0011](0011-device-key-qr-approval.md) | QR approval with the device key | Proposed | Not scheduled |

@@ -1,7 +1,7 @@
 # RFC 0010: Fresh factor for password change and factor management
 
-- Status: Proposed
-- Target version: Not scheduled
+- Status: Accepted
+- Target version: 0.36.0
 - Created: 2026-12-17
 - Discussion: [#17](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/17)
 - Tracking issue: None
@@ -583,24 +583,19 @@ must pair `FreshFactor` with a Kit that speaks it, as for RFC 0006.
 
 ## Unresolved questions
 
-- **Making `FreshFactor` the default.** This is the maintainer's decision.
-  Tasselli features are opt-in: a host that registers nothing sees no
-  change. Flipping the default would break every product UI that changes
-  the password or factors without a proof. If it is ever done, it needs a
-  startup warning in `Session` mode for one minor, a deprecation note, and
-  a changelog entry as a breaking change. Recommendation: keep it opt-in
-  and recommend it in the guides.
-- **`MatchRemoved` or `MultiFactor` as the removal default.**
-  Recommendation: `MatchRemoved`.
-- **Cooldown value.** 24 hours lets a person react to a notification, and
-  it delays a legitimate lost-phone cleanup by a day. Shorter values weaken
-  the chain defence; longer ones annoy. Recommendation: 24 hours, with a
-  per-tenant override.
-- **Renaming a factor.** Recommendation: not an account change; it moves no
-  access.
-- **One proof for several changes in one screen** (for example, enroll a
-  passkey and then remove the old one). Recommendation: no; ask twice.
-- **Revoke-all and revoke-others.** Recommendation: unchanged, unproofed (see
+None. The questions raised while the RFC was Proposed were settled at
+acceptance:
+
+- **Making `FreshFactor` the default:** no. It stays opt-in, like every
+  Tasselli feature, and the guides recommend it to every host that has
+  factors.
+- **Removal level:** `MatchRemoved` is the default; `MultiFactor` stays
+  available through `RemovalLevel`.
+- **Cooldown value:** 24 hours, with a per-tenant override.
+- **Renaming a factor:** not an account change; it moves no access.
+- **One proof for several changes in one screen:** no; each change asks for
+  its own proof.
+- **Revoke-all and revoke-others:** unchanged and unproofed (see
   [Security considerations](#security-considerations)).
 
 ## Future possibilities
