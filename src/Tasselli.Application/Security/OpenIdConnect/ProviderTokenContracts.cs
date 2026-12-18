@@ -4,7 +4,7 @@ using Tasselli.Application.Security.StrongAuthentication;
 namespace Tasselli.Application.Security.OpenIdConnect;
 
 /// <summary>
-/// Since 0.36.0: which provider tokens a provider hands to the host's
+/// Which provider tokens a provider hands to the host's
 /// IProviderTokenSink after a completed login or link.
 /// </summary>
 public enum ProviderTokenRetention

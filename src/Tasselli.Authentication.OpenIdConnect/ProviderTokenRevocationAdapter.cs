@@ -4,7 +4,7 @@ using Tasselli.Application.Security.OpenIdConnect;
 namespace Tasselli.Authentication.OpenIdConnect;
 
 /// <summary>
-/// Since 0.36.0: revokes the tokens of a provider that has no RFC 7009
+/// Revokes the tokens of a provider that has no RFC 7009
 /// endpoint, such as a GitHub driver. Register it as a keyed service, keyed by
 /// the fixed provider id or the runtime driver id. Trusted startup code; an
 /// exception is an Unavailable outcome.

@@ -12,7 +12,7 @@ public sealed class OidcClientSecretOptions
     public Dictionary<string, string> ClientSecrets { get; } =
         new(StringComparer.Ordinal);
 
-    /// <summary>Since 0.36.0: secrets of the OAuth clients of a provider other than its ClientId, such as an Apple bundle id: provider id, then OAuth client id.</summary>
+    /// <summary>Secrets of the OAuth clients of a provider other than its ClientId, such as an Apple bundle id: provider id, then OAuth client id.</summary>
     public Dictionary<
         string,
         Dictionary<string, string>

@@ -2,7 +2,7 @@ using Tasselli.Application.Security.StrongAuthentication;
 
 namespace Tasselli.Application.Security.OpenIdConnect;
 
-/// <summary>Since 0.36.0: bounds of the provider grant store of AddTasselliProviderGrantStore.</summary>
+/// <summary>Bounds of the provider grant store of AddTasselliProviderGrantStore.</summary>
 public sealed class ProviderGrantStoreOptions
 {
     /// <summary>How long a Login grant may stay unbound to a subject before the pruner revokes it; 5 minutes to 1 day, default 1 hour. With Tasselli identity external provider logins, at least five minutes longer than TasselliIdentityOptions.OidcRegistrationLifetime.</summary>
@@ -25,7 +25,7 @@ public sealed class ProviderGrantStoreOptions
 }
 
 /// <summary>
-/// Since 0.36.0: the Tasselli-owned store of provider revocation material,
+/// The Tasselli-owned store of provider revocation material,
 /// one row per account and OAuth client, registered by
 /// AddTasselliProviderGrantStore. It is also an IProviderTokenSink.
 /// </summary>

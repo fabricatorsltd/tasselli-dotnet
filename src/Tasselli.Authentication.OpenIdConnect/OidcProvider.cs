@@ -29,7 +29,7 @@ public sealed record OidcProvider(
     public bool SupportsReauthentication { get; init; }
 
     /// <summary>
-    /// Since 0.33.2. FreshLogin (default) requires a provider authentication
+    /// FreshLogin (default) requires a provider authentication
     /// after the reauthentication began and asks for prompt=login and
     /// max_age=0. RecentSession accepts a provider session that authenticated
     /// within ReauthenticationMaximumSessionAge, for providers that cannot
@@ -37,24 +37,24 @@ public sealed record OidcProvider(
     /// </summary>
     public OidcReauthenticationFreshness ReauthenticationFreshness { get; init; }
 
-    /// <summary>Since 0.33.2: required with RecentSession and only then, 1 minute to 1 day. AddTasselliIdentityOidcReauthentication with the default catalog also fails start above StepUpMaximumAge; the callback always applies the lower of the two.</summary>
+    /// <summary>Required with RecentSession and only then, 1 minute to 1 day. AddTasselliIdentityOidcReauthentication with the default catalog also fails start above StepUpMaximumAge; the callback always applies the lower of the two.</summary>
     public TimeSpan? ReauthenticationMaximumSessionAge { get; init; }
 
     /// <summary>Explicit native client/audience/nonce profiles; disabled by default.</summary>
     public ImmutableArray<OidcNativeClient> NativeClients { get; init; } = [];
 
     /// <summary>
-    /// Since 0.36.0: which provider tokens the registered IProviderTokenSinks
+    /// Which provider tokens the registered IProviderTokenSinks
     /// receive after a completed login or link. None (default) discards them.
     /// Any other value needs at least one IProviderTokenSink. A Google
     /// provider with retention asks for offline access.
     /// </summary>
     public ProviderTokenRetention TokenRetention { get; init; }
 
-    /// <summary>Since 0.36.0: Microsoft has no per-grant revocation, so Revocation retention on a Microsoft provider is refused at start unless this is set.</summary>
+    /// <summary>Microsoft has no per-grant revocation, so Revocation retention on a Microsoft provider is refused at start unless this is set.</summary>
     public bool AllowUnrevocableRetention { get; init; }
 
-    /// <summary>Since 0.36.0: Google only, and only with retention. Adds prompt=consent to the sign-in request, which shows Google's consent screen at every login so that Google issues a refresh token again.</summary>
+    /// <summary>Google only, and only with retention. Adds prompt=consent to the sign-in request, which shows Google's consent screen at every login so that Google issues a refresh token again.</summary>
     public bool ForceRefreshToken { get; init; }
 
     /// <summary>Public BFF prefix, already removed from Request.Path by the proxy.</summary>

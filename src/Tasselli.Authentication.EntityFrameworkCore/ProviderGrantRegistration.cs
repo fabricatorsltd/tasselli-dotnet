@@ -20,7 +20,7 @@ public static class ProviderGrantRegistration
     );
 
     /// <summary>
-    /// Since 0.36.0: keeps the revocation material of each external account
+    /// Keeps the revocation material of each external account
     /// and OAuth client in provider_grants over TContext, encrypted with the
     /// host's ISecretProtector, bound to the local subject. Registers
     /// IProviderGrantStore, an IProviderTokenSink that stores the refresh
