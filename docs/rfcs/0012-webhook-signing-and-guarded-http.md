@@ -1,10 +1,10 @@
 # RFC 0012: Webhook signing and a guarded outbound HTTP client
 
-- Status: Proposed
-- Target version: Not scheduled
+- Status: Accepted
+- Target version: 0.36.0
 - Created: 2026-12-18
 - Discussion: [#20](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/20)
-- Tracking issue: None
+- Tracking issue: [#23](https://github.com/fabricatorsltd/tasselli-dotnet/issues/23)
 - Supersedes: None
 - Superseded by: None
 
@@ -521,18 +521,19 @@ endpoint.
 
 ## Unresolved questions
 
-1. **Kernel or a new package.** Recommendation: `Tasselli.Kernel`, since
-   neither consumer gains a dependency; move the network code out if the
-   kernel grows more of it.
-2. **NAT64.** Refuse 64:ff9b::/96 always, or admit it when the embedded
-   IPv4 address is public. Recommendation: refuse now; add an option that
-   checks the embedded address when an IPv6-only host asks.
-3. **Egress proxy.** A mode where a proxy enforces the rule.
-   Recommendation: not in this RFC; document that the guarded client
-   never uses a proxy.
-4. **Detection sink on the guarded client.** Recommendation: no. Its
-   endpoint is the operator's own configuration, and a private collector
-   is legitimate there.
+None. The questions raised while the RFC was Proposed were settled at
+acceptance:
+
+- **Kernel or a new package:** `Tasselli.Kernel`, since neither consumer
+  gains a dependency. The network code moves out if the kernel grows more
+  of it.
+- **NAT64:** 64:ff9b::/96 is refused. An option that checks the embedded
+  IPv4 address can follow when an IPv6-only host asks for it.
+- **Egress proxy:** not in this RFC. The guide says the guarded client
+  never uses a proxy.
+- **Detection sink on the guarded client:** no. Its endpoint is the
+  operator's own configuration, and a private collector is legitimate
+  there.
 
 ## Future possibilities
 

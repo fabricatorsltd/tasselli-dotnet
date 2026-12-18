@@ -97,6 +97,6 @@ Proposed until a change accepts it.
 | [0009](0009-provider-tokens.md) | Provider token retention and revocation | Accepted | 0.36.0 |
 | [0010](0010-fresh-factor-for-account-changes.md) | Fresh factor for password change and factor management | Accepted | 0.36.0 |
 | [0011](0011-device-key-qr-approval.md) | QR approval with the device key | Proposed | Not scheduled |
-| [0012](0012-webhook-signing-and-guarded-http.md) | Webhook signing and a guarded outbound HTTP client | Proposed | Not scheduled |
+| [0012](0012-webhook-signing-and-guarded-http.md) | Webhook signing and a guarded outbound HTTP client | Accepted | 0.36.0 |
 | [0013](0013-outbound-webhooks.md) | Outbound webhooks | Proposed | Not scheduled |
 | [0014](0014-inbound-webhook-verification.md) | Inbound webhook verification | Proposed | Not scheduled |
