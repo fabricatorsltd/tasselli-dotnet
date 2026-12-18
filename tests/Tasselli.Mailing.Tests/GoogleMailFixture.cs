@@ -92,7 +92,7 @@ internal sealed class GoogleServer : IAsyncDisposable
             ClientEmail = ClientEmail,
             PrivateKeyPem = PrivateKeyPem,
             PrivateKeyId = KeyId,
-            // The widest limit, so a loaded machine never times out a token
+            // A wide limit, so a loaded machine never times out a token
             // request in a test that is not about timeouts.
             TimeoutMilliseconds = 60000,
         };

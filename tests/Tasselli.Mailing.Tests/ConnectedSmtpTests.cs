@@ -213,7 +213,7 @@ public sealed class ConnectedSmtpTests
             Port = port,
             Security = SmtpSecurity.UnencryptedLoopback,
             AllowCredentialsOverUnencryptedConnection = true,
-            // The widest limit, so a loaded machine never times out a test
+            // A wide limit, so a loaded machine never times out a test
             // that is not about timeouts.
             TimeoutMilliseconds = 60_000,
             Username =

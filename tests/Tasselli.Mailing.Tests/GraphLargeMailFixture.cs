@@ -49,6 +49,8 @@ internal sealed class LargeGraphServer : IAsyncDisposable
     private int _drafts;
 
     public ConcurrentQueue<GraphCall> Calls { get; } = new();
+    public TaskCompletionSource Held { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
     public List<string> Leftovers { get; } = [];
     public bool InSentItems { get; set; }
     public string? InternetMessageId { get; set; }
@@ -167,6 +169,7 @@ internal sealed class LargeGraphServer : IAsyncDisposable
         }
         if (reply.Hold)
         {
+            Held.TrySetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, context.RequestAborted);
         }
         context.Response.StatusCode = reply.Status;

@@ -216,7 +216,7 @@ public sealed class GoogleServiceAccountTokenTests
         [
             .. Enumerable.Range(0, 20).Select(_ => source.GetAsync()),
         ];
-        await server.TokenArrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await server.TokenArrived.Task.WaitAsync(TimeSpan.FromSeconds(60));
         server.TokenHold.SetResult();
         GoogleServiceAccountToken[] tokens = await Task.WhenAll(callers);
         Assert.All(tokens, token => Assert.Same(tokens[0], token));
@@ -237,7 +237,7 @@ public sealed class GoogleServiceAccountTokenTests
         [
             .. Enumerable.Range(0, 20).Select(_ => source.GetAsync()),
         ];
-        await server.TokenArrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await server.TokenArrived.Task.WaitAsync(TimeSpan.FromSeconds(60));
         server.TokenHold.SetResult();
         foreach (Task<GoogleServiceAccountToken> caller in callers)
         {
@@ -265,7 +265,7 @@ public sealed class GoogleServiceAccountTokenTests
         Task<GoogleServiceAccountToken> cancelled = source.GetAsync(
             cancel.Token
         );
-        await server.TokenArrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await server.TokenArrived.Task.WaitAsync(TimeSpan.FromSeconds(60));
         await cancel.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             cancelled

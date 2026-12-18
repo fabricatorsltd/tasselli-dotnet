@@ -150,7 +150,7 @@ public sealed class GraphApplicationTokenTests
         [
             .. Enumerable.Range(0, 20).Select(_ => source.GetAsync()),
         ];
-        await server.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await server.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(60));
         server.Hold.SetResult();
         GraphApplicationToken[] tokens = await Task.WhenAll(callers);
         Assert.All(tokens, token => Assert.Same(tokens[0], token));
@@ -332,7 +332,7 @@ public sealed class GraphApplicationTokenTests
         [
             .. Enumerable.Range(0, 20).Select(_ => source.GetAsync()),
         ];
-        await server.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await server.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(60));
         server.Hold.SetResult();
         foreach (Task<GraphApplicationToken> caller in callers)
         {
@@ -357,7 +357,7 @@ public sealed class GraphApplicationTokenTests
         );
         using var cancel = new CancellationTokenSource();
         Task<GraphApplicationToken> cancelled = source.GetAsync(cancel.Token);
-        await server.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await server.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(60));
         await cancel.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             cancelled
@@ -686,7 +686,7 @@ internal sealed class TokenServer : IAsyncDisposable
             ClientSecret = certificate is null
                 ? GraphApplicationTokenTests.Secret
                 : null,
-            // The widest limit, so a loaded machine never times out a token
+            // A wide limit, so a loaded machine never times out a token
             // request in a test that is not about timeouts.
             TimeoutMilliseconds = 60000,
         };

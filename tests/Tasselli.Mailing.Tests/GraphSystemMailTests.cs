@@ -301,6 +301,32 @@ public sealed class GraphSystemMailTests
     }
 
     [Fact]
+    public async Task TimeoutAfterSubmissionHasUnknownOutcomeWithoutResend()
+    {
+        await using TokenServer tokens = await TokenServer.StartAsync();
+        await using GraphServer graph = await GraphServer.StartAsync();
+        graph.Hold = true;
+        using GraphApplicationTokenSource source = new(
+            tokens.Options(),
+            TimeProvider.System
+        );
+        using GraphSystemMailTransport transport = Transport(
+            graph,
+            tokens,
+            source,
+            timeoutMilliseconds: 1000
+        );
+        MailSubmissionException error =
+            await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                transport.SubmitAsync(Message())
+            );
+        Assert.Equal(MailFailure.UnknownOutcome, error.Failure);
+        // A loaded machine can time out before the mail arrives; either way
+        // the outcome is unknown and the mail is not sent again.
+        Assert.True(graph.Requests.Count <= 1);
+    }
+
+    [Fact]
     public async Task CancellationAfterSubmissionHasUnknownOutcomeWithoutResend()
     {
         await using TokenServer tokens = await TokenServer.StartAsync();

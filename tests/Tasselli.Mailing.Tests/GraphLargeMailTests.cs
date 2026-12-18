@@ -485,15 +485,10 @@ public sealed class GraphLargeMailTests
             call.Step == step
                 ? new GraphReply(500) { Hold = hold, Abort = !hold }
                 : null;
-        MailSubmissionException error =
-            await Assert.ThrowsAsync<MailSubmissionException>(() =>
-                SendAsync(
-                    server,
-                    Ceiling,
-                    Mail(Medium(), Small(), Large()),
-                    timeoutMilliseconds: 1000
-                )
-            );
+        MailSubmissionException error = await HeldUntilCancelledAsync(
+            server,
+            hold
+        );
         Assert.Equal(expected, error.Failure);
         Assert.Equal(
             draftDeleted,
@@ -522,15 +517,10 @@ public sealed class GraphLargeMailTests
                     Abort = !hold,
                 }
                 : null;
-        MailSubmissionException error =
-            await Assert.ThrowsAsync<MailSubmissionException>(() =>
-                SendAsync(
-                    server,
-                    Ceiling,
-                    Mail(Medium(), Small(), Large()),
-                    timeoutMilliseconds: 1000
-                )
-            );
+        MailSubmissionException error = await HeldUntilCancelledAsync(
+            server,
+            hold
+        );
         Assert.Equal(MailFailure.Unavailable, error.Failure);
         Assert.Null(error.ProviderErrorCode);
         Assert.DoesNotContain(server.Calls, call => call.Step == "send");
@@ -923,7 +913,8 @@ public sealed class GraphLargeMailTests
         LargeGraphServer server,
         long requestBytes,
         OutgoingMail mail,
-        int timeoutMilliseconds = 10000
+        int timeoutMilliseconds = 10000,
+        CancellationToken cancellationToken = default
     )
     {
         (MailAuthority authority, GraphMailTransport transport) = Transport(
@@ -933,8 +924,37 @@ public sealed class GraphLargeMailTests
         );
         using (transport)
         {
-            return await transport.SubmitAsync(authority.Connection, mail);
+            return await transport.SubmitAsync(
+                authority.Connection,
+                mail,
+                cancellationToken
+            );
         }
+    }
+
+    // The caller's cancellation once the server holds a reply, in place of a
+    // short timeout that a loaded machine could reach at an earlier step;
+    // every step maps a timeout and a cancellation to the same outcome.
+    private static async Task<MailSubmissionException> HeldUntilCancelledAsync(
+        LargeGraphServer server,
+        bool hold
+    )
+    {
+        using var stop = new CancellationTokenSource();
+        Task<MailSubmission> submission = SendAsync(
+            server,
+            Ceiling,
+            Mail(Medium(), Small(), Large()),
+            cancellationToken: stop.Token
+        );
+        if (hold)
+        {
+            await Task.WhenAny(server.Held.Task, submission);
+            await stop.CancelAsync();
+        }
+        return await Assert.ThrowsAsync<MailSubmissionException>(() =>
+            submission
+        );
     }
 
     private static (MailAuthority, GraphMailTransport) Transport(

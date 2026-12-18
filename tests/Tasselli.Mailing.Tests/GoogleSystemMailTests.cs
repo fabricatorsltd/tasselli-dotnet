@@ -363,6 +363,27 @@ public sealed class GoogleSystemMailTests
     }
 
     [Fact]
+    public async Task TimeoutAfterSubmissionHasUnknownOutcomeWithoutResend()
+    {
+        await using GoogleServer server = await GoogleServer.StartAsync();
+        server.SendHold = true;
+        using GoogleServiceAccountTokenSource source = server.Source();
+        using GoogleSystemMailTransport transport = Transport(
+            server,
+            source,
+            timeoutMilliseconds: 1000
+        );
+        MailSubmissionException error =
+            await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                transport.SubmitAsync(Message())
+            );
+        Assert.Equal(MailFailure.UnknownOutcome, error.Failure);
+        // A loaded machine can time out before the upload arrives; either
+        // way the outcome is unknown and the mail is not sent again.
+        Assert.True(server.Uploads.Count <= 1);
+    }
+
+    [Fact]
     public async Task CancellationAfterSubmissionHasUnknownOutcomeWithoutResend()
     {
         await using GoogleServer server = await GoogleServer.StartAsync();
