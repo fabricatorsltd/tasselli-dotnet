@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -1344,6 +1345,62 @@ public sealed partial class SessionHttpTests
         Assert.Empty(await ZoneRowsAsync(host));
     }
 
+    [Fact]
+    public async Task AServiceUnderTheHostsOwnAuthorityAppliesFreshFactorMode()
+    {
+        await using var host = new HttpFixture();
+        var policies = new AccountChangePolicies();
+        await StartAccountChangeAsync(host, policies, after: services =>
+        {
+            services.RemoveAll<IStrongAuthenticationAuthority>();
+            services.AddScoped<IStrongAuthenticationAuthority>(
+                provider => new HostAuthority(
+                    new TasselliHttpAuthenticationAuthority(
+                        provider.GetRequiredService<IHttpContextAccessor>(),
+                        provider.GetRequiredService<TasselliAuthenticationPolicy>()
+                    )
+                )
+            );
+        });
+        Assert.Null(
+            host.App.Services.GetService<IDeviceKeyAttestationRunner>()
+        );
+        using var device = new PasskeyTests.SoftwareAuthenticator(
+            "https://example.test"
+        );
+        await EnrollPasskeyAsync(
+            await Caller.LoginAsync(host, SessionProfile.Native),
+            device
+        );
+        Caller caller = await Caller.PasskeyLoginAsync(
+            host,
+            SessionProfile.Native,
+            device
+        );
+        Assert.Equal(
+            "regenerated",
+            await TextAsync(
+                await caller.SendAsync(
+                    "/account-change-test/regenerate",
+                    new { }
+                )
+            )
+        );
+        policies.AccountChange = new(
+            AccountChangeMode.FreshFactor,
+            AccountChangeRemovalLevel.MatchRemoved
+        );
+        Assert.Equal(
+            "Authentication.AccountChangeProofRequired",
+            await TextAsync(
+                await caller.SendAsync(
+                    "/account-change-test/regenerate",
+                    new { }
+                )
+            )
+        );
+    }
+
     // New recovery codes through a TOTP account change proof; returns them.
     private static async Task<string[]> RegenerateWithTotpAsync(
         LoginHost host,
@@ -1626,7 +1683,8 @@ public sealed partial class SessionHttpTests
         AccountChangePolicies policies,
         IdentityFactsSource? facts = null,
         Action<TasselliIdentityOptions>? identity = null,
-        Action<IServiceCollection>? more = null
+        Action<IServiceCollection>? more = null,
+        Action<IServiceCollection>? after = null
     )
     {
         var passwords = new MemoryPasswords();
@@ -1641,6 +1699,7 @@ public sealed partial class SessionHttpTests
                 services.AddSingleton<IIdentityPolicyProvider>(policies);
                 more?.Invoke(services);
             },
+            after: after,
             map: app =>
             {
                 app.MapTasselliPasswordRoutes();
@@ -1922,6 +1981,22 @@ public sealed partial class SessionHttpTests
 
     // A product policy whose account change rule the test sets between
     // requests; null keeps the host options.
+    // A host's own authority: the same actor and policy, another type.
+    private sealed class HostAuthority(IStrongAuthenticationAuthority inner)
+        : IStrongAuthenticationAuthority
+    {
+        public Task<AuthenticationActor> GetActorAsync(
+            CancellationToken cancellationToken
+        ) => inner.GetActorAsync(cancellationToken);
+
+        public Task<AuthenticationPolicy> AuthorizeAsync(
+            AuthenticationActor actor,
+            AuthenticationSubject? subject,
+            AuthenticationOperation operation,
+            CancellationToken cancellationToken
+        ) => inner.AuthorizeAsync(actor, subject, operation, cancellationToken);
+    }
+
     private sealed class AccountChangePolicies : IIdentityPolicyProvider
     {
         public AccountChangePolicy? AccountChange { get; set; }

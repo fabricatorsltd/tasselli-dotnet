@@ -11,10 +11,12 @@ public sealed partial class StrongAuthenticationService
     // Tasselli identity, where every account change keeps the session rule.
     internal AccountChangeSupport? AccountChanges { get; set; }
 
-    // The rule source set by Tasselli, or the one of Tasselli's session
-    // authority for a service the host resolved from the container.
+    // The rule source set by Tasselli, or for a service the host resolved
+    // from the container the one of the request's actor scope, which
+    // Tasselli identity registers, or of Tasselli's session authority.
     private AccountChangeSupport? ChangeSupport =>
         AccountChanges
+        ?? _actorScope?.ChangeRules?.Value
         ?? (authority as IAccountChangeAuthority)?.AccountChanges;
 
     // The subject's rule; null keeps the session rule.

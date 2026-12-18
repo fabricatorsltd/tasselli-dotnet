@@ -42,6 +42,11 @@ public sealed class AuthenticationActorScope
     // when the subject has a factor to give.
     internal AssuranceRequirement? Floor { get; private set; }
 
+    // The account change rule source of Tasselli identity (RFC 0010), set
+    // where identity registers this scope, so every StrongAuthenticationService
+    // of the request applies FreshFactor whatever the host authority.
+    internal Lazy<AccountChangeSupport?>? ChangeRules { get; init; }
+
     // The account change proof redeemed for this request on an account change
     // route in FreshFactor mode (RFC 0010). It raises no actor: only the
     // account change checks read it.
