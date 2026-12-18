@@ -1,0 +1,198 @@
+# Call customer URLs with the guarded client
+
+When a tenant or a customer chooses the URL your product calls (a webhook
+endpoint, an integration callback, a feed to import), an ordinary `HttpClient`
+lets them aim your server at its own network: a cloud metadata endpoint, an
+admin port on loopback, a database on a private address. This is server-side
+request forgery (SSRF).
+
+`GuardedHttpClientFactory` in `Tasselli.Kernel` (namespace
+`Tasselli.Kernel.Net`) creates a client that refuses every address that is not
+public, checks the addresses it actually connects to, never follows a redirect
+and never uses a proxy. It has no registration; a host that does not call it
+sees no change.
+
+## Any public destination
+
+```csharp
+HttpClient client = GuardedHttpClientFactory.Create(new GuardedHttpOptions
+{
+    Destinations = GuardedDestinations.AnyPublic,
+});
+```
+
+Create one client per set of options and keep it for the life of the host, as
+you would any `HttpClient`. Send with the asynchronous methods; a synchronous
+`Send` throws `NotSupportedException`, because it would skip the checks.
+
+## Only registered endpoints
+
+A sandbox environment that may reach only the endpoints its tenant registered
+answers each request in `AllowAsync`:
+
+```csharp
+HttpClient client = GuardedHttpClientFactory.Create(new GuardedHttpOptions
+{
+    Destinations = GuardedDestinations.AllowList,
+    AllowAsync = (request, ct) => registry.IsRegisteredAsync(
+        request.Options.TryGetValue(SandboxKey, out string? sandbox) ? sandbox : null,
+        request.RequestUri!, ct),
+});
+```
+
+The callback runs for every request, before any name is resolved. `false` or an
+exception refuses the request. The address rule still applies to the endpoints
+it admits. `AllowList` without `AllowAsync`, or `AllowAsync` in `AnyPublic`
+mode, fails `Create`.
+
+## What a request goes through
+
+1. **Before the network.** The URL is absolute, at most 2048 characters,
+   without user info or fragment, `https` (unless `RequireHttps` is off) and on
+   an allowed port. The host is at most 253 characters, not a single label
+   (`intranet`), and does not end in `.localhost`, `.local`, `.internal` or `.home.arpa`. The request sets
+   no `Host` header, asks HTTP/2 at most and never `RequestVersionOrHigher`. An
+   IP literal host must pass the address rule. In `AllowList` mode,
+   `AllowAsync` answers.
+2. **Connect.** The name is resolved once. When **any** answer fails the
+   address rule, the request is refused, so a name that mixes a public and a
+   private address cannot be used. At most `MaximumCandidates` addresses of the
+   chosen families are tried in order, each with its own
+   `ConnectTimeoutPerCandidate`, and the socket connects to the address that
+   was checked. A second resolution cannot swap it, which is the defense
+   against DNS rebinding. TLS still validates the certificate against the host
+   name.
+3. **Response.** A `3xx` is returned to you as it is and never followed. At most
+   `MaximumResponseBytes` of the body are read. With `Truncate` the rest is
+   dropped and the connection closed; with `Fail` a longer body is refused.
+   A truncated body is the raw bytes with the original content headers,
+   `Content-Encoding` included, so a compressed or multi-byte body cut short
+   may not decode.
+
+The client never uses a proxy, whatever `HTTPS_PROXY` or
+`HttpClient.DefaultProxy` say: the address check runs in the connect callback,
+which a proxy would bypass. Hosts behind a mandatory egress proxy cannot use it.
+
+## Options
+
+| Option | Default | Range |
+| --- | --- | --- |
+| `Destinations` | `AnyPublic` | `AnyPublic`, `AllowList` |
+| `AllowAsync` | none | Required in `AllowList`, refused in `AnyPublic` |
+| `RequireHttps` | `true` | `false` also accepts `http` |
+| `AllowedPorts` | 443, 8443 | Ports 1 to 65535; empty accepts every port |
+| `AddressFamilies` | `Any` | `Any`, `IPv4Only`, `IPv6Only` |
+| `PrivateNetwork` | `Refuse` | `Refuse`, `AllowPrivate` |
+| `MaximumCandidates` | 4 | 1 to 16 |
+| `ConnectTimeoutPerCandidate` | 3 seconds | 100 milliseconds to 30 seconds |
+| `Timeout` | 15 seconds | 1 to 120 seconds, for the whole request |
+| `MaximumResponseBytes` | 64 KiB | 0 to 16 MiB |
+| `ResponseOverflow` | `Truncate` | `Truncate`, `Fail` |
+| `MaximumResponseHeadersKilobytes` | 32 | 1 to 256 |
+| `PooledConnectionLifetime` | 2 minutes | Zero to 1 hour |
+| `PooledConnectionIdleTimeout` | 30 seconds | Zero to 1 hour |
+| `MaxConnectionsPerServer` | 4 | 1 to 256 |
+
+`Create` copies and checks the options and throws `ArgumentException` for a
+value out of range. Changing the options object afterwards does not change the
+client.
+
+Keep the ports at 443 and 8443 unless a customer really needs another one: an
+open port list lets a tenant use your server to probe arbitrary ports of third
+parties.
+
+## Refusals
+
+Every refusal throws `GuardedDestinationException`, an `HttpRequestException`,
+with one fixed message. `Reason` tells your code what happened:
+
+| `Reason` | When |
+| --- | --- |
+| `Url` | The URL, the `Host` header, the HTTP version or an IP literal host was refused before the network |
+| `NotAllowed` | `AllowAsync` answered `false` or threw |
+| `NonPublicAddress` | The name resolved to at least one address the rule refuses |
+| `NoAddress` | The name did not resolve, or no address of the chosen families was left |
+| `Unreachable` | No candidate accepted a connection in time |
+| `Overflow` | The body was longer than the limit with `ResponseOverflow = Fail` |
+
+Use `Reason` for your logs and detection signals only. Never show it to a
+tenant, in an error message, a delivery log or a status page: telling
+`NonPublicAddress` from `NoAddress` tells the tenant which internal names
+exist, and the client becomes a map of your network. Show the tenant that the
+call failed, nothing more.
+
+## Private networks
+
+`PrivateNetwork = AllowPrivate` makes 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12,
+192.168.0.0/16 and fc00::/7 reachable, for hosts that call services on an
+isolated network. 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, ::/128, ::1/128,
+fe80::/10 and every other block of the table stay refused. Prefer `AllowList`
+with the exact endpoints, so a tenant cannot reach every private service.
+
+## Address rule
+
+`GuardedHttpClientFactory.IsPublicAddress` applies the rule on its own. An
+IPv4-mapped IPv6 address is read as IPv4. The rule refuses every block of the
+IANA special-purpose registries, multicast and the reserved range, including
+the blocks IANA marks globally reachable (the AS112, AMT and anycast
+assignments, ORCHIDv2, 64:ff9b::/96): no ordinary HTTPS endpoint lives there.
+
+IPv4, as of the IANA IPv4 Special-Purpose Address Registry update of
+2026-12-08:
+
+| Block | Purpose | `AllowPrivate` |
+| --- | --- | --- |
+| 0.0.0.0/8 | This network | Refused |
+| 10.0.0.0/8 | Private use | Reachable |
+| 100.64.0.0/10 | Shared address space | Reachable |
+| 127.0.0.0/8 | Loopback | Refused |
+| 169.254.0.0/16 | Link local, cloud metadata | Refused |
+| 172.16.0.0/12 | Private use | Reachable |
+| 192.0.0.0/24 | IETF protocol assignments | Refused |
+| 192.0.2.0/24 | Documentation (TEST-NET-1) | Refused |
+| 192.31.196.0/24 | AS112-v4 | Refused |
+| 192.52.193.0/24 | AMT | Refused |
+| 192.88.99.0/24 | Deprecated 6to4 relay anycast | Refused |
+| 192.168.0.0/16 | Private use | Reachable |
+| 192.175.48.0/24 | Direct delegation AS112 service | Refused |
+| 198.18.0.0/15 | Benchmarking | Refused |
+| 198.51.100.0/24 | Documentation (TEST-NET-2) | Refused |
+| 203.0.113.0/24 | Documentation (TEST-NET-3) | Refused |
+| 224.0.0.0/4 | Multicast | Refused |
+| 240.0.0.0/4 | Reserved | Refused |
+| 255.255.255.255/32 | Limited broadcast | Refused |
+
+IPv6, as of the IANA IPv6 Special-Purpose Address Registry update of
+2025-10-09. Every address outside 2000::/3 is refused, which covers the
+registry blocks below it; inside 2000::/3 the listed blocks are refused.
+
+| Block | Purpose | `AllowPrivate` |
+| --- | --- | --- |
+| Outside 2000::/3 | Not global unicast | Refused, except fc00::/7 |
+| ::/128 | Unspecified | Refused |
+| ::1/128 | Loopback | Refused |
+| 64:ff9b::/96 | IPv4/IPv6 translation (NAT64) | Refused |
+| 64:ff9b:1::/48 | Local IPv4/IPv6 translation | Refused |
+| 100::/64 | Discard only | Refused |
+| 100:0:0:1::/64 | Dummy prefix | Refused |
+| 5f00::/16 | Segment routing (SRv6) SIDs | Refused |
+| fc00::/7 | Unique local | Reachable |
+| fe80::/10 | Link local | Refused |
+| ff00::/8 | Multicast | Refused |
+| 2001::/23 | IETF protocol assignments: Teredo, anycast, benchmarking, AMT, AS112, ORCHID, drone entity tags | Refused |
+| 2001:db8::/32 | Documentation | Refused |
+| 2002::/16 | 6to4 | Refused |
+| 2620:4f:8000::/48 | Direct delegation AS112 service | Refused |
+| 3fff::/20 | Documentation | Refused |
+
+NAT64 (64:ff9b::/96) is refused, so an IPv6-only host that reaches IPv4 through
+NAT64 cannot use the client yet.
+
+## Deployment
+
+- Run these calls from a dedicated egress address, so the receivers' allow
+  lists and your own firewall can tell them from the rest of your traffic.
+- A network egress filter that refuses private destinations is a useful second
+  layer; the client does not need it.
+- Log `Reason`, the tenant and the host name, never the full URL when it may
+  carry a token.

@@ -1,6 +1,6 @@
 # RFC 0009: Provider token retention and revocation
 
-- Status: Accepted
+- Status: Implemented
 - Target version: 0.36.0
 - Created: 2026-12-16
 - Discussion: [#14](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/14)

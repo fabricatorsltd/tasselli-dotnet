@@ -1,6 +1,6 @@
 # RFC 0012: Webhook signing and a guarded outbound HTTP client
 
-- Status: Accepted
+- Status: Implemented
 - Target version: 0.36.0
 - Created: 2026-12-18
 - Discussion: [#20](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/20)

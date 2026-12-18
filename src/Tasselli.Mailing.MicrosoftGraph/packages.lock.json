@@ -84,7 +84,7 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.35.0, )"
+          "Tasselli.Kernel": "[0.36.0, )"
         }
       },
       "tasselli.kernel": {
@@ -96,7 +96,7 @@
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.15, )",
           "MimeKit": "[5.0.0, )",
-          "Tasselli.Application": "[0.35.0, )"
+          "Tasselli.Application": "[0.36.0, )"
         }
       },
       "Microsoft.Extensions.DependencyInjection.Abstractions": {

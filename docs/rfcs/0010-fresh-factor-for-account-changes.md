@@ -1,6 +1,6 @@
 # RFC 0010: Fresh factor for password change and factor management
 
-- Status: Accepted
+- Status: Implemented
 - Target version: 0.36.0
 - Created: 2026-12-17
 - Discussion: [#17](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/17)
