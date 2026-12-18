@@ -654,6 +654,11 @@ has the HTTP client's 15 second timeout and 1 MiB body bound; retries belong to 
 | `Rejected` | The provider refused the request: 400 or 401 with another OAuth error (`ProviderError` holds the code), or another 4xx such as 403 or 404 (no code). `invalid_grant` is `Rejected`, because RFC 6749 also uses it for a grant issued to another client. | Keep the token and look at `ProviderError`. |
 | `Unavailable` | A network failure, timeout, 429, 503 or other 5xx (`RetryAfter` is set from `Retry-After` on 429 and 503, at most one day), a refused redirect, a secret that could not be read, a fixed provider this host does not configure, a runtime definition or driver that could not be resolved, an account key whose `ProviderId` is not its `ExternalAccount.LinkProviderId` or whose `Issuer` is not the definition's (nothing is sent), or an adapter that threw. | Keep the token and retry later. |
 
+A client id that leaves the configuration is final for its tokens: revoke them before
+you remove a native client's `CodeRedemptionClientId` or change a runtime definition's
+`ClientId`. With the grant store, each of their rows is deleted as abandoned the next time
+it is revoked, without the retries an `Unavailable` answer gets.
+
 `Revoked` means that the provider accepted the request. For Apple that is not proof that
 a grant ended, as the next section shows.
 
