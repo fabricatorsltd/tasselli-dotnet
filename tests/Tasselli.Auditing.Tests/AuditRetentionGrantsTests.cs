@@ -655,13 +655,25 @@ public sealed class AuditRetentionGrantsTests
                 ),
                 clock
             ),
-            _ =>
-                accessSealer.SealAsync(
-                    accessForSealer,
-                    "Access:default",
-                    "access-sealer",
-                    default
+            // Audit.Retired of a company chain lands in that company's
+            // access chain: seal whichever chain has it pending.
+            async _ =>
+            {
+                foreach (
+                    string accessChain in await accessForSealer.ListPendingChainsAsync(
+                        100,
+                        default
+                    )
                 )
+                {
+                    await accessSealer.SealAsync(
+                        accessForSealer,
+                        accessChain,
+                        "access-sealer",
+                        default
+                    );
+                }
+            }
         );
         using var retentionService = new AuditRetention(
             Microsoft.Extensions.Options.Options.Create(
