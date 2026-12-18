@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.36.0 (2026-12-18)
+## 0.36.0 (2026-12-19)
 
 - Conservazione e revoca dei token dei provider (RFC 0009), spente per
   impostazione predefinita. `OidcProvider.TokenRetention` e

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.36.0 (2026-12-18)
+## 0.36.0 (2026-12-19)
 
 - Provider token retention and revocation (RFC 0009), off by default.
   `OidcProvider.TokenRetention` and `ExternalProviderDriver.TokenRetention`
