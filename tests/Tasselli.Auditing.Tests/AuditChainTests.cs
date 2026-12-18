@@ -834,18 +834,18 @@ public sealed class AuditChainTests
                 >();
             Assert.Equal(1, await trail.CountOrphansAsync(default));
             Assert.Equal(1, await trail.RequeueOrphansAsync());
-            Assert.Equal(0, application.Created);
-            Assert.Equal(0, sealer.Created);
-            Assert.Equal(2, maintenance.Created);
+            Assert.Equal(0, application.Opened);
+            Assert.Equal(0, sealer.Opened);
+            Assert.Equal(2, maintenance.Opened);
 
             // The pending cleanup stays on the sealer factory, also inside
             // MaintainAsync, whose orphan count uses the maintenance one.
             Assert.Equal(0, await trail.CleanupPendingAsync());
-            Assert.Equal(1, sealer.Created);
+            Assert.Equal(1, sealer.Opened);
             await trail.MaintainAsync(default);
-            Assert.Equal(2, sealer.Created);
-            Assert.Equal(3, maintenance.Created);
-            Assert.Equal(0, application.Created);
+            Assert.Equal(2, sealer.Opened);
+            Assert.Equal(3, maintenance.Opened);
+            Assert.Equal(0, application.Opened);
         }
 
         // Without it the application factory counts, as before.
@@ -863,7 +863,7 @@ public sealed class AuditChainTests
                 .GetRequiredService<AuditTrailMaintenance<AuditTestContext>>()
                 .CountOrphansAsync(default)
         );
-        Assert.Equal(1, fallback.Created);
+        Assert.Equal(1, fallback.Opened);
     }
 
     private static ServiceProvider SealerServices(
@@ -903,21 +903,6 @@ public sealed class AuditChainTests
             );
         }
         return services.BuildServiceProvider(validateScopes: true);
-    }
-
-    private sealed class CountingFactory(
-        IDbContextFactory<AuditTestContext> inner
-    ) : IDbContextFactory<AuditTestContext>
-    {
-        private int _created;
-
-        public int Created => _created;
-
-        public AuditTestContext CreateDbContext()
-        {
-            Interlocked.Increment(ref _created);
-            return inner.CreateDbContext();
-        }
     }
 
     private sealed class WarningLoggerProvider(
@@ -1257,7 +1242,7 @@ public sealed class AuditChainTests
             keys,
             anchor with
             {
-                CreatedUtcTicks = anchor.CreatedUtcTicks + 1,
+                CreatedUtcTicks = anchor.OpenedUtcTicks + 1,
             }
         );
         Assert.Single(forgedAtEnd.Issues, issue =>
@@ -2536,7 +2521,7 @@ public sealed class AuditChainTests
         Assert.Equal(3, last.Sequence);
         f.Clock.Advance(
             TimeSpan.FromTicks(
-                last.CreatedUtcTicks
+                last.OpenedUtcTicks
                     + f.Settings.CheckpointInterval.Ticks
                     - f.Clock.GetUtcNow().UtcTicks
                     - 1
