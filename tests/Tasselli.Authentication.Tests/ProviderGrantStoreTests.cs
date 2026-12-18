@@ -213,6 +213,40 @@ public sealed partial class ProviderGrantStoreTests
     }
 
     [Fact]
+    public async Task EachBindingThatChangesARowIsAuditedForItsNewSubject()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        string otherKey = AuthenticationRules.SubjectKey(h.Other);
+        await h.Store.AcceptAsync(h.Tokens(client: Web), default);
+        await h.Store.AcceptAsync(
+            h.Tokens(client: App, bound: h.Other),
+            default
+        );
+        Assert.Equal(0, await StoredForAsync(h, h.SubjectKey));
+        Assert.Equal(1, await StoredForAsync(h, otherKey));
+
+        // The unbound row and the row of an earlier owner pass to the
+        // subject; a second binding changes nothing and audits nothing.
+        await h.Store.BindAsync(h.Account(), h.Subject, default);
+        await h.Store.BindAsync(h.Account(), h.Subject, default);
+        Assert.Equal(2, await StoredForAsync(h, h.SubjectKey));
+        Assert.Equal(1, await StoredForAsync(h, otherKey));
+
+        // A login that brings only an access token keeps the refresh token
+        // but still moves the binding, and says so.
+        await h.Store.AcceptAsync(
+            h.Tokens(
+                client: Web,
+                refresh: null,
+                access: "access-only",
+                bound: h.Other
+            ),
+            default
+        );
+        Assert.Equal(2, await StoredForAsync(h, otherKey));
+    }
+
+    [Fact]
     public async Task AReplacementOfARowDeletedUnderItLeavesItAlone()
     {
         await using GrantHarness h = await GrantHarness.CreateAsync(false);
@@ -297,7 +331,8 @@ public sealed partial class ProviderGrantStoreTests
         ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
         Assert.Equal(other, row.SubjectKey);
         Assert.Equal(read.Version + 2, row.Version);
-        Assert.Equal(2, (await h.CodesAsync())["Stored"]);
+        // The first login, the binding to the other subject and the replacement.
+        Assert.Equal(3, (await h.CodesAsync())["Stored"]);
         await h.Store.QueueRevocationAsync(h.Other, null, default);
         Assert.Equal(1, await h.PassAsync());
         Assert.Equal("refreshed", Assert.Single(h.Revocation.Requests).Token);
@@ -759,6 +794,15 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Equal(0, await h.PassAsync());
         Assert.Equal(1, await h.KeyRowsAsync());
     }
+
+    private static async Task<int> StoredForAsync(
+        GrantHarness h,
+        string subjectKey
+    ) =>
+        (await h.GrantAuditsAsync()).Count(row =>
+            row.EventCode == "Authentication.ProviderGrantStored"
+            && row.AccountKey == subjectKey
+        );
 
     private static bool KeyUnreadable(string line) =>
         line.Contains(

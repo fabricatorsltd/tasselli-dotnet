@@ -1081,6 +1081,8 @@ the subject when bound: `Authentication.ProviderGrantStored`,
 `Authentication.ProviderGrantRevoked`,
 `Authentication.ProviderGrantRevocationFailed` (each failed attempt of an
 erasure or unlink revocation) and `Authentication.ProviderGrantAbandoned`.
+A binding that passes a row to a subject writes
+`Authentication.ProviderGrantStored` keyed to the new subject.
 
 Signals, under the reserved prefix, written through `ISecuritySignalWriter`
 when one is registered:

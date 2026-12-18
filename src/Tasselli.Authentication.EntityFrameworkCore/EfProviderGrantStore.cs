@@ -252,6 +252,11 @@ internal sealed class EfProviderGrantStore<TContext>
                                 == (int)ProviderTokenType.RefreshToken
                         )
                         {
+                            // A binding that changes is audited as the
+                            // replacement below would be.
+                            bool rebound =
+                                subjectKey is not null
+                                && row.SubjectKey != subjectKey;
                             if (pending)
                             {
                                 row.SubjectKey = subjectKey;
@@ -266,7 +271,21 @@ internal sealed class EfProviderGrantStore<TContext>
                                 row.SubjectKey = subjectKey;
                                 row.Version++;
                             }
-                            await context.SaveChangesAsync(cancellationToken);
+                            if (rebound)
+                            {
+                                await Stored(
+                                    context,
+                                    subjectKey,
+                                    tokens.ReceivedAt,
+                                    cancellationToken
+                                );
+                            }
+                            else
+                            {
+                                await context.SaveChangesAsync(
+                                    cancellationToken
+                                );
+                            }
                             return pending;
                         }
                         row.TokenType = (int)type;
@@ -317,31 +336,51 @@ internal sealed class EfProviderGrantStore<TContext>
             await HashKeyAsync(cancellationToken),
             account
         );
-        await using TContext context = await _factory.CreateDbContextAsync(
+        DateTimeOffset now = _time.GetUtcNow();
+        // Every Active row of the account not bound to the subject yet, bound
+        // to no one or to someone else: the registration made the provider
+        // account the subject's, and links are keyed by the same account, so a
+        // row still bound to an earlier owner (an erasure that could not
+        // revoke, a link removed outside the unlink route) is stale. A row the
+        // pruner queued stays queued. Each row bound writes its Stored audit
+        // row for the subject, in the same transaction.
+        await _audit.ProviderGrantTransactionAsync(
+            async context =>
+            {
+                int bound = await context
+                    .Set<ProviderGrantRecord>()
+                    .Where(row =>
+                        row.Authority == _authority
+                        && row.AccountHash == hash
+                        && row.State == Active
+                        && (row.SubjectKey == null || row.SubjectKey != key)
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update
+                                .SetProperty(row => row.SubjectKey, key)
+                                .SetProperty(
+                                    row => row.Version,
+                                    row => row.Version + 1
+                                ),
+                        cancellationToken
+                    );
+                for (int written = 0; written < bound; written++)
+                {
+                    await _audit.AddProviderGrantAuditAsync(
+                        context,
+                        _authority,
+                        key,
+                        EfStrongAuthenticationStore<TContext>.ProviderGrantStored,
+                        now,
+                        cancellationToken
+                    );
+                }
+                await context.SaveChangesAsync(cancellationToken);
+                return bound;
+            },
             cancellationToken
         );
-        // Every Active row of the account, bound or not: the registration made
-        // the provider account the subject's, and links are keyed by the same
-        // account, so a row still bound to an earlier owner (an erasure that
-        // could not revoke, a link removed outside the unlink route) is stale.
-        // A row the pruner queued stays queued.
-        await context
-            .Set<ProviderGrantRecord>()
-            .Where(row =>
-                row.Authority == _authority
-                && row.AccountHash == hash
-                && row.State == Active
-            )
-            .ExecuteUpdateAsync(
-                update =>
-                    update
-                        .SetProperty(row => row.SubjectKey, key)
-                        .SetProperty(
-                            row => row.Version,
-                            row => row.Version + 1
-                        ),
-                cancellationToken
-            );
     }
 
     public async Task QueueRevocationAsync(

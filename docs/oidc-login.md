@@ -888,7 +888,9 @@ deletes the row.
 `authentication_audit` row, chained like the others, with the subject when the row is
 bound: `Authentication.ProviderGrantStored`, `Authentication.ProviderGrantRevoked`,
 `Authentication.ProviderGrantRevocationFailed` (each failed attempt of an erasure or
-unlink revocation) and `Authentication.ProviderGrantAbandoned`. A row deleted without a
+unlink revocation) and `Authentication.ProviderGrantAbandoned`. A binding that passes a
+row to a subject, by `BindAsync` or by a login that names another subject, writes
+`Authentication.ProviderGrantStored` keyed to the new subject. A row deleted without a
 revocation also raises
 [the signal](doc:intrusion-detection#provider-token-signals)
 `tasselli.provider-token.abandoned`. The counters
