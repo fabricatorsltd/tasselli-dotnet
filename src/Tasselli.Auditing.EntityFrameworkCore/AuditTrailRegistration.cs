@@ -164,6 +164,50 @@ public static class AuditTrailRegistration
             IDbContextFactory<TContext>
         >? sealerContextFactory = null
     )
+        where TContext : DbContext =>
+        AddSealer(services, configure, sealerContextFactory, null);
+
+    /// <summary>
+    /// AddTasselliAuditSealer with a maintenanceContextFactory for the orphan
+    /// count and requeue of AuditTrailMaintenance, which otherwise run on the
+    /// application factory. Under row-level security it should connect as a
+    /// principal that sees every chain and may insert into audit_pending.
+    /// </summary>
+    public static IServiceCollection AddTasselliAuditSealer<TContext>(
+        this IServiceCollection services,
+        Action<AuditSealerOptions> configure,
+        Func<
+            IServiceProvider,
+            IDbContextFactory<TContext>
+        >? sealerContextFactory,
+        Func<
+            IServiceProvider,
+            IDbContextFactory<TContext>
+        > maintenanceContextFactory
+    )
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(maintenanceContextFactory);
+        return AddSealer(
+            services,
+            configure,
+            sealerContextFactory,
+            maintenanceContextFactory
+        );
+    }
+
+    private static IServiceCollection AddSealer<TContext>(
+        IServiceCollection services,
+        Action<AuditSealerOptions> configure,
+        Func<
+            IServiceProvider,
+            IDbContextFactory<TContext>
+        >? sealerContextFactory,
+        Func<
+            IServiceProvider,
+            IDbContextFactory<TContext>
+        >? maintenanceContextFactory
+    )
         where TContext : DbContext
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -243,7 +287,28 @@ public static class AuditTrailRegistration
                     .Factory
             )
         ));
-        services.TryAddSingleton<AuditTrailMaintenance<TContext>>();
+        if (maintenanceContextFactory is null)
+        {
+            services.TryAddSingleton<AuditTrailMaintenance<TContext>>();
+        }
+        else
+        {
+            services.TryAddSingleton(
+                provider => new AuditTrailMaintenance<TContext>(
+                    provider.GetRequiredService<
+                        AuditSealerContextFactory<TContext>
+                    >(),
+                    maintenanceContextFactory(provider),
+                    provider.GetRequiredService<
+                        IOptions<AuditSealerOptions>
+                    >(),
+                    provider.GetRequiredService<TimeProvider>(),
+                    provider.GetRequiredService<
+                        ILogger<AuditTrailMaintenance<TContext>>
+                    >()
+                )
+            );
+        }
         services.AddSingleton<IAuditMaintenance>(provider =>
             provider.GetRequiredService<AuditTrailMaintenance<TContext>>()
         );

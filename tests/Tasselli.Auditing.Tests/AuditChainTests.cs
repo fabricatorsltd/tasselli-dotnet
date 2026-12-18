@@ -802,11 +802,69 @@ public sealed class AuditChainTests
         );
     }
 
+    [Fact]
+    public async Task MaintenanceRunsOnItsOwnFactoryWhenOneIsGiven()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a");
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            await db.Set<AuditPendingRecord>().ExecuteDeleteAsync();
+        }
+        f.Clock.Advance(TimeSpan.FromHours(2));
+
+        var application = new CountingFactory(f);
+        var maintenance = new CountingFactory(f);
+        await using (
+            ServiceProvider provider = SealerServices(
+                f,
+                false,
+                null,
+                new WarningLogger<AuditSealer>(),
+                application,
+                _ => maintenance
+            )
+        )
+        {
+            AuditTrailMaintenance<AuditTestContext> trail =
+                provider.GetRequiredService<
+                    AuditTrailMaintenance<AuditTestContext>
+                >();
+            Assert.Equal(1, await trail.CountOrphansAsync(default));
+            Assert.Equal(1, await trail.RequeueOrphansAsync());
+            Assert.Equal(0, application.Created);
+            Assert.True(maintenance.Created >= 2);
+        }
+
+        // Without it the application factory counts, as before.
+        var fallback = new CountingFactory(f);
+        await using ServiceProvider before = SealerServices(
+            f,
+            false,
+            null,
+            new WarningLogger<AuditSealer>(),
+            fallback
+        );
+        Assert.Equal(
+            0,
+            await before
+                .GetRequiredService<AuditTrailMaintenance<AuditTestContext>>()
+                .CountOrphansAsync(default)
+        );
+        Assert.Equal(1, fallback.Created);
+    }
+
     private static ServiceProvider SealerServices(
         AuditFixture f,
         bool require,
         Func<IServiceProvider, IDbContextFactory<AuditTestContext>>? sealer,
-        WarningLogger<AuditSealer> warnings
+        WarningLogger<AuditSealer> warnings,
+        IDbContextFactory<AuditTestContext>? application = null,
+        Func<
+            IServiceProvider,
+            IDbContextFactory<AuditTestContext>
+        >? maintenance = null
     )
     {
         var services = new ServiceCollection();
@@ -814,12 +872,25 @@ public sealed class AuditChainTests
             logging.AddProvider(new WarningLoggerProvider(warnings))
         );
         services.AddSingleton<TimeProvider>(f.Clock);
-        services.AddSingleton<IDbContextFactory<AuditTestContext>>(f);
-        services.AddTasselliAuditTrail<AuditTestContext>();
-        services.AddTasselliAuditSealer<AuditTestContext>(
-            options => options.RequireSealerContextFactory = require,
-            sealer
+        services.AddSingleton<IDbContextFactory<AuditTestContext>>(
+            application ?? f
         );
+        services.AddTasselliAuditTrail<AuditTestContext>();
+        if (maintenance is null)
+        {
+            services.AddTasselliAuditSealer<AuditTestContext>(
+                options => options.RequireSealerContextFactory = require,
+                sealer
+            );
+        }
+        else
+        {
+            services.AddTasselliAuditSealer<AuditTestContext>(
+                options => options.RequireSealerContextFactory = require,
+                sealer,
+                maintenance
+            );
+        }
         return services.BuildServiceProvider(validateScopes: true);
     }
 

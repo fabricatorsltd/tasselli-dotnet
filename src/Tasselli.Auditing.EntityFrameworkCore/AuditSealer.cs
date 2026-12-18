@@ -226,8 +226,9 @@ public sealed class AuditSealer(
 
 /// <summary>
 /// Orphan detection, requeue and cleanup of rejected pending rows for the
-/// Records stream. The cleanup runs on the sealer factory; the requeue on the
-/// application factory, whose principal holds INSERT on audit_pending.
+/// Records stream. The cleanup runs on the sealer factory; the orphan count
+/// and requeue on the maintenance factory given to AddTasselliAuditSealer, or
+/// else the application factory, whose principal holds INSERT on audit_pending.
 /// </summary>
 public sealed class AuditTrailMaintenance<TContext>(
     AuditSealerContextFactory<TContext> sealer,
