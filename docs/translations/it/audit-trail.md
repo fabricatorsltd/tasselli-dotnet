@@ -2410,23 +2410,31 @@ principal di retention mancante. Prova i ruoli da te: aprili uno per uno e prova
 ### Row-level security
 
 Con uno schema condiviso e una colonna del tenant, la row-level security può
-impedire al principal dell'applicazione di leggere o scrivere le righe di audit
-di un altro tenant. Una transazione del prodotto inserisce soltanto in
-`audit_entries` e `audit_pending`, quindi il principal dell'applicazione può
-girare sotto una policy che ammette le chain del proprio tenant. Gli altri
-principal no:
+limitare il principal dell'applicazione alle chain del proprio tenant in ogni
+tabella di audit. Il principal dell'applicazione inserisce soltanto in
+`audit_entries` e `audit_pending` e legge soltanto le altre tabelle di audit,
+quindi gli basta una policy che ammette le chain del tenant della transazione.
+Gli altri principal lavorano su tutti i tenant:
 
 | Principal | Legge e scrive | Sotto row-level security |
 | --- | --- | --- |
-| Applicazione | Le voci e le righe pending del suo tenant | Una policy per tenant |
+| Applicazione | Le voci e le righe pending del suo tenant; legge i sigilli, le teste, i checkpoint e i ritiri del suo tenant | Una policy per tenant |
 | Sealer | Ogni chain con voci pending | Deve vedere ogni chain |
 | Retention | Ogni chain che ritira | Deve vedere ogni chain |
 | Manutenzione | Gli orfani di ogni chain, che rimette in coda in `audit_pending` | Deve vedere ogni chain e inserire in `audit_pending` |
 
-Passa tutte e tre le factory e imposta `RequireSealerContextFactory`, così
-niente ricade sul principal dell'applicazione:
+Dai a ciascuno dei tre una factory propria e imposta
+`RequireSealerContextFactory`, così niente ricade sul principal
+dell'applicazione. Le factory del sealer e della manutenzione vanno ad
+`AddTasselliAuditSealer`; quella della retention va ad
+`AddTasselliSingleTenantDatabase` (o all'accesso `Retention` del tuo router),
+come descrive "Ritirare le voci vecchie":
 
 ```csharp
+builder.Services.AddTasselliSingleTenantDatabase<AppDbContext>(
+    sealerContextFactory: provider => sealerFactory,
+    retentionContextFactory: provider => retentionFactory
+);
 builder.Services.AddTasselliAuditSealer<AppDbContext>(
     options =>
     {
@@ -2438,16 +2446,20 @@ builder.Services.AddTasselliAuditSealer<AppDbContext>(
 );
 ```
 
-Senza `maintenanceContextFactory` il conteggio degli orfani e la rimessa in
-coda girano come principal dell'applicazione, che allora vede solo il tenant
-della sua transazione, o nessuno: il conteggio risulta troppo basso e nessun
-errore lo segnala.
+L'overload con `maintenanceContextFactory` richiede anche
+`sealerContextFactory`; passa `sealerContextFactory: null` quando vuoi solo la
+factory di manutenzione. Un `AuditTrailMaintenance<TContext>` registrato prima
+di `AddTasselliAuditSealer` prevale su entrambe. Senza
+`maintenanceContextFactory` il conteggio degli orfani e la rimessa in coda
+girano come principal dell'applicazione, che allora vede solo il tenant della
+sua transazione, o nessuno: il conteggio risulta troppo basso e nessun errore
+lo segnala.
 
-Scrivi la policy su `ChainId`. Una chain Records è `Records:` seguito dalla
-partizione, quindi con un resolver che risponde con la chiave del tenant la
-policy ammette `Records:{tenant}` e le chain delle classi di retention
-`Records:{tenant}.{classe}`. Un record che il tuo resolver manda a `default`
-finisce in `Records:default`, che una policy per tenant rifiuta: o non
+Scrivi la policy su `ChainId`, come corrispondenza esatta. Una chain Records è
+`Records:` seguito dalla partizione, quindi con l'impostazione del tenant
+`acme` la policy ammette `Records:acme` e nient'altro: né `Records:acme.eu`, che
+è un'altra partizione, né `Records:acmex`. Un record che il tuo resolver manda a
+`default` finisce in `Records:default`, che una policy per tenant rifiuta: o non
 rispondere mai `default` per i dati di un tenant, o ammetti `Records:default`
 per il principal che lo scrive.
 
@@ -2458,8 +2470,9 @@ Un'impostazione locale alla transazione finisce con la transazione, quindi ogni
 `SaveChanges` che scrive righe di audit deve girare dentro una transazione che
 l'ha impostata prima. Le letture di Tasselli, come l'esportazione, il lettore
 del registro delle modifiche e la verifica, aprono contesti propri: eseguile
-come un principal con una policy aperta, oppure imposta tu il tenant per loro.
-Tasselli non testa questa parte.
+come un principal con una policy aperta, oppure imposta tu il tenant per loro,
+per esempio con un interceptor delle transazioni. Tasselli non testa questa
+parte.
 
 Come lo scope di partizione incontra una policy `WITH CHECK`:
 
@@ -2474,18 +2487,20 @@ Come lo scope di partizione incontra una policy `WITH CHECK`:
   come un principal la cui policy ammette i tenant coinvolti, oppure salva una
   volta per tenant.
 
-La scelta consigliata è una policy aperta per ruolo: `USING (true)` limitata con
-`TO` ai ruoli del sealer, della retention e della manutenzione. Ogni ruolo vede
-così ogni riga di audit e niente di più, e le policy delle tabelle del prodotto
-non cambiano. L'alternativa è `ALTER ROLE ... BYPASSRLS` per quei ruoli. È più
-breve, ma scavalca ogni policy di ogni tabella del database, comprese quelle del
-prodotto, e solo un superuser può concederla.
+La scelta consigliata è una policy aperta per ruolo: `USING (true)` e
+`WITH CHECK (true)` limitate con `TO` ai ruoli del sealer, della retention e
+della manutenzione. Ogni ruolo vede così ogni riga di audit, i suoi grant
+decidono ancora cosa può farne, e le policy delle tabelle del prodotto non
+cambiano. L'alternativa è `ALTER ROLE ... BYPASSRLS` per quei ruoli. È più
+breve, ma un attributo di ruolo vale per tutto il server: il ruolo scavalca ogni
+policy di ogni tabella in ogni database, comprese quelle del prodotto.
 
 Row-level security di PostgreSQL per le tabelle di audit. Eseguila dopo lo
 script dei permessi; aggiunge un ruolo di manutenzione, usa `app.tenant` come
-nome dell'impostazione e mette il principal dell'applicazione sotto
+nome dell'impostazione e mette ogni tabella di audit sotto
 `FORCE ROW LEVEL SECURITY`. I test PostgreSQL di Tasselli la eseguono, poi
-scrivono, sigillano, cercano gli orfani e li rimettono in coda con questi ruoli:
+scrivono, sigillano, cercano gli orfani, li rimettono in coda e ritirano con
+questi ruoli:
 
 ```sql
 CREATE ROLE audit_maintenance LOGIN;
@@ -2493,65 +2508,116 @@ GRANT USAGE ON SCHEMA audit TO audit_maintenance;
 GRANT SELECT ON audit.audit_entries, audit.audit_seals TO audit_maintenance;
 GRANT SELECT, INSERT ON audit.audit_pending TO audit_maintenance;
 
+-- True for the chain of the transaction's tenant; false while none is set.
+CREATE FUNCTION audit.tenant_chain(chain text) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$ SELECT coalesce(
+        chain = 'Records:' || NULLIF(current_setting('app.tenant', true), ''),
+        false) $$;
+
 ALTER TABLE audit.audit_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit.audit_entries FORCE ROW LEVEL SECURITY;
 ALTER TABLE audit.audit_pending ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit.audit_pending FORCE ROW LEVEL SECURITY;
+ALTER TABLE audit.audit_seals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit.audit_seals FORCE ROW LEVEL SECURITY;
+ALTER TABLE audit.audit_chain_heads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit.audit_chain_heads FORCE ROW LEVEL SECURITY;
+ALTER TABLE audit.audit_checkpoints ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit.audit_checkpoints FORCE ROW LEVEL SECURITY;
+ALTER TABLE audit.audit_retirements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit.audit_retirements FORCE ROW LEVEL SECURITY;
 
--- The tenant of the transaction; no row while none is set.
-CREATE POLICY tenant_entries ON audit.audit_entries TO audit_app
-    USING ("ChainId" = 'Records:' || NULLIF(current_setting('app.tenant', true), '')
-        OR starts_with("ChainId",
-            'Records:' || NULLIF(current_setting('app.tenant', true), '') || '.'))
-    WITH CHECK ("ChainId" = 'Records:' || NULLIF(current_setting('app.tenant', true), '')
-        OR starts_with("ChainId",
-            'Records:' || NULLIF(current_setting('app.tenant', true), '') || '.'));
-CREATE POLICY tenant_pending ON audit.audit_pending TO audit_app
-    USING ("ChainId" = 'Records:' || NULLIF(current_setting('app.tenant', true), '')
-        OR starts_with("ChainId",
-            'Records:' || NULLIF(current_setting('app.tenant', true), '') || '.'))
-    WITH CHECK ("ChainId" = 'Records:' || NULLIF(current_setting('app.tenant', true), '')
-        OR starts_with("ChainId",
-            'Records:' || NULLIF(current_setting('app.tenant', true), '') || '.'));
+-- The application: its tenant's chains only.
+CREATE POLICY tenant_rows ON audit.audit_entries TO audit_app
+    USING (audit.tenant_chain("ChainId")) WITH CHECK (audit.tenant_chain("ChainId"));
+CREATE POLICY tenant_rows ON audit.audit_pending TO audit_app
+    USING (audit.tenant_chain("ChainId")) WITH CHECK (audit.tenant_chain("ChainId"));
+CREATE POLICY tenant_rows ON audit.audit_seals FOR SELECT TO audit_app
+    USING (audit.tenant_chain("ChainId"));
+CREATE POLICY tenant_rows ON audit.audit_chain_heads FOR SELECT TO audit_app
+    USING (audit.tenant_chain("ChainId"));
+CREATE POLICY tenant_rows ON audit.audit_checkpoints FOR SELECT TO audit_app
+    USING (audit.tenant_chain("ChainId"));
+CREATE POLICY tenant_rows ON audit.audit_retirements FOR SELECT TO audit_app
+    USING (audit.tenant_chain("ChainId"));
 
--- Every chain for the principals that work across tenants.
-CREATE POLICY every_chain_entries ON audit.audit_entries
-    TO audit_sealer, audit_retention, audit_maintenance USING (true);
-CREATE POLICY every_chain_pending ON audit.audit_pending
-    TO audit_sealer, audit_retention, audit_maintenance USING (true);
+-- Every chain for the principals that work across tenants; their grants
+-- still limit what they may do.
+CREATE POLICY every_chain ON audit.audit_entries
+    TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+CREATE POLICY every_chain ON audit.audit_pending
+    TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+CREATE POLICY every_chain ON audit.audit_seals
+    TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+CREATE POLICY every_chain ON audit.audit_chain_heads
+    TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+CREATE POLICY every_chain ON audit.audit_checkpoints
+    TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+CREATE POLICY every_chain ON audit.audit_retirements
+    TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
 ```
 
-In ogni transazione che scrive righe di audit, prima di `SaveChanges`:
+La variante per le classi di retention. Una partizione di azienda costruita con
+`AuditPartitions.Company(index, companyKey)` è `s0.c-acme`, e le chain delle sue
+classi di retention aggiungono la classe dopo un altro punto:
+`Records:s0.c-acme` e `Records:s0.c-acme.r2`. Una chiave di azienda non può
+contenere un punto, quindi quando l'impostazione del tenant è sempre una
+partizione di azienda intera come `s0.c-acme`, una chain che inizia con
+`Records:s0.c-acme.` può essere solo una delle classi di quell'azienda. Solo
+allora sostituisci la funzione perché le policy ammettano anche quelle chain:
+
+```sql
+CREATE OR REPLACE FUNCTION audit.tenant_chain(chain text) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$ SELECT coalesce(
+        chain = 'Records:' || NULLIF(current_setting('app.tenant', true), '')
+        OR starts_with(chain,
+            'Records:' || NULLIF(current_setting('app.tenant', true), '') || '.'),
+        false) $$;
+```
+
+Non usarla mai con chiavi di tenant senza prefisso: con l'impostazione `acme`
+ammetterebbe `Records:acme.eu`, la partizione di un altro tenant.
+
+In ogni transazione che scrive righe di audit, prima di `SaveChanges`. La
+strategia di esecuzione serve perché una strategia con nuovi tentativi
+(`EnableRetryOnFailure`) rifiuta una transazione che l'applicazione apre fuori
+da essa:
 
 ```csharp
-await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
-await context.Database.ExecuteSqlAsync(
-    $"SELECT set_config('app.tenant', {tenantKey}, true)", cancellationToken);
-await context.SaveChangesAsync(cancellationToken);
-await transaction.CommitAsync(cancellationToken);
+IExecutionStrategy strategy = context.Database.CreateExecutionStrategy();
+await strategy.ExecuteAsync(async () =>
+{
+    await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+    await context.Database.ExecuteSqlAsync(
+        $"SELECT set_config('app.tenant', {tenantKey}, true)", cancellationToken);
+    await context.SaveChangesAsync(cancellationToken);
+    await transaction.CommitAsync(cancellationToken);
+});
 ```
+
+Un `DbTransactionInterceptor` che esegue lo stesso `set_config` all'avvio di una
+transazione fa lo stesso per ogni transazione del contesto.
 
 `FORCE` mette sotto le policy anche il proprietario della tabella. Il
 proprietario delle migrazioni esegue DDL, su cui le policy non agiscono; dagli
 una policy propria o `BYPASSRLS` solo se le tue migrazioni spostano righe di
-audit. Le altre tabelle di audit (`audit_seals`, `audit_chain_heads`,
-`audit_checkpoints`, `audit_retirements`) e le tabelle della chain degli accessi
-restano qui senza policy: il principal dell'applicazione non può scriverle, e
-quando abiliti la row-level security su una di esse ogni principal che la legge
-ha bisogno di una policy.
+audit. Le tabelle della chain degli accessi nello schema `security` restano qui
+senza policy.
 
 SQL Server. **Non verificato su un SQL Server reale.** Crea una security policy
 con un predicato `FILTER` e un predicato `BLOCK` `AFTER INSERT` su
-`audit_entries` e `audit_pending`. Entrambi chiamano una funzione inline con
-valori di tabella che confronta `ChainId` con il tenant letto da
-`SESSION_CONTEXT`, e ammettono i ruoli del sealer, della retention e della
-manutenzione dentro il predicato stesso, per esempio con
-`IS_MEMBER('audit_sealer') = 1`, perché SQL Server non ha policy per ruolo.
-Imposta il tenant con `sp_set_session_context` all'inizio di ogni transazione,
-e non fare mai affidamento su un valore lasciato da un uso precedente di una
-connessione in pool. Tieni `READ_COMMITTED_SNAPSHOT ON`: il predicato aggiunge
-letture a ogni query, e senza di esso il sealer aspetta gli inserimenti non
-confermati del prodotto come descritto sopra.
+`audit_entries` e `audit_pending`, e un predicato `FILTER` sulle altre tabelle
+di audit. Ognuno chiama una funzione inline con valori di tabella che confronta
+`ChainId` con il tenant letto da `SESSION_CONTEXT`, e ammette i ruoli del
+sealer, della retention e della manutenzione dentro il predicato stesso, per
+esempio con `IS_MEMBER('audit_sealer') = 1`, perché SQL Server non ha policy per
+ruolo. Imposta il tenant con `sp_set_session_context` all'inizio di ogni
+transazione, e non fare mai affidamento su un valore lasciato da un uso
+precedente di una connessione in pool. Tieni `READ_COMMITTED_SNAPSHOT ON`: il
+predicato aggiunge letture a ogni query, e senza di esso il sealer aspetta gli
+inserimenti non confermati del prodotto come descritto sopra.
 
 ## Errori e metriche
 

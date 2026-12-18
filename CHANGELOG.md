@@ -148,11 +148,14 @@
   count and requeue of `AuditTrailMaintenance<TContext>`, hosted maintenance included;
   without it they run on the application factory as before, and under a tenant policy
   they undercount without an error. The audit guide gains a "Row-level security"
-  section: the sealer, retention and maintenance principals must see every chain, a
-  PostgreSQL policy on `ChainId` with the tenant set per transaction through
-  `set_config(..., true)`, how `BeginPartition` and cross-partition scopes meet a
-  `WITH CHECK` policy, open policies per role in place of `BYPASSRLS`, and an
-  unverified SQL Server note. Tasselli's PostgreSQL tests run its script. The
+  section: the sealer, retention and maintenance principals must see every chain; a
+  PostgreSQL script that forces row-level security on the six audit tables with an
+  exact-match tenant policy on `ChainId` (and a retention class variant for company
+  partitions only), the tenant set per transaction through `set_config(..., true)`;
+  how `BeginPartition` and cross-partition scopes meet a `WITH CHECK` policy; open
+  policies per role in place of `BYPASSRLS`; and an unverified SQL Server note.
+  Tasselli's PostgreSQL tests run the script, then write, seal, requeue and retire
+  under it. The
   existing overload keeps its signature, so nothing needs a recompile.
 - Fixed: `EfStrongAuthenticationStore.PruneSessionsAsync` also deletes expired
   strong-authentication challenges, consumed or not, up to `batchSize` per

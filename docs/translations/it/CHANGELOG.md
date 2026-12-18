@@ -163,11 +163,15 @@
   senza, girano sulla factory dell'applicazione come prima, e sotto una policy per
   tenant contano meno orfani senza alcun errore. La guida dell'audit acquisisce una
   sezione "Row-level security": i principal del sealer, della retention e della
-  manutenzione devono vedere ogni chain, una policy PostgreSQL su `ChainId` con il
-  tenant impostato per transazione tramite `set_config(..., true)`, come
-  `BeginPartition` e gli scope cross-partition incontrano una policy `WITH CHECK`, le
-  policy aperte per ruolo al posto di `BYPASSRLS`, e una nota non verificata per SQL
-  Server. I test PostgreSQL di Tasselli eseguono il suo script. L'overload esistente
+  manutenzione devono vedere ogni chain; uno script PostgreSQL che forza la row-level
+  security sulle sei tabelle di audit con una policy per tenant a corrispondenza
+  esatta su `ChainId` (e una variante per le classi di retention solo per le
+  partizioni di azienda), con il tenant impostato per transazione tramite
+  `set_config(..., true)`; come `BeginPartition` e gli scope cross-partition
+  incontrano una policy `WITH CHECK`; le policy aperte per ruolo al posto di
+  `BYPASSRLS`; e una nota non verificata per SQL Server. I test PostgreSQL di
+  Tasselli eseguono lo script, poi scrivono, sigillano, rimettono in coda e ritirano
+  con esso. L'overload esistente
   mantiene la sua firma, quindi non serve ricompilare nulla.
 - Corretto: `EfStrongAuthenticationStore.PruneSessionsAsync` elimina anche le
   challenge di autenticazione forte scadute, consumate o no, fino a `batchSize`
