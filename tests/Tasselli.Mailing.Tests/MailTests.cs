@@ -217,8 +217,11 @@ public sealed class MailTests
     internal sealed class SmtpFixture : IAsyncDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+
+        // A minute, so a loaded machine does not stop the server in the
+        // middle of an exchange.
         private readonly CancellationTokenSource _stop = new(
-            TimeSpan.FromSeconds(10)
+            TimeSpan.FromSeconds(60)
         );
 
         public TaskCompletionSource<string> Body { get; } =

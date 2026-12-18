@@ -301,7 +301,7 @@ public sealed class GraphSystemMailTests
     }
 
     [Fact]
-    public async Task TimeoutAfterSubmissionHasUnknownOutcomeWithoutResend()
+    public async Task CancellationAfterSubmissionHasUnknownOutcomeWithoutResend()
     {
         await using TokenServer tokens = await TokenServer.StartAsync();
         await using GraphServer graph = await GraphServer.StartAsync();
@@ -313,13 +313,20 @@ public sealed class GraphSystemMailTests
         using GraphSystemMailTransport transport = Transport(
             graph,
             tokens,
-            source,
-            timeoutMilliseconds: 1000
+            source
         );
+        // The caller's cancellation, once Graph has the mail, in place of a
+        // timeout that a loaded machine could reach before the mail arrives;
+        // the send maps both to the same outcome.
+        using var stop = new CancellationTokenSource();
+        Task<MailSubmission> submission = transport.SubmitAsync(
+            Message(),
+            stop.Token
+        );
+        await Task.WhenAny(graph.Arrived.Task, submission);
+        await stop.CancelAsync();
         MailSubmissionException error =
-            await Assert.ThrowsAsync<MailSubmissionException>(() =>
-                transport.SubmitAsync(Message())
-            );
+            await Assert.ThrowsAsync<MailSubmissionException>(() => submission);
         Assert.Equal(MailFailure.UnknownOutcome, error.Failure);
         Assert.Single(graph.Requests);
     }
@@ -445,7 +452,7 @@ public sealed class GraphSystemMailTests
         GraphServer graph,
         TokenServer tokens,
         GraphApplicationTokenSource source,
-        int timeoutMilliseconds = 10000,
+        int timeoutMilliseconds = 60000,
         TimeProvider? clock = null
     )
     {

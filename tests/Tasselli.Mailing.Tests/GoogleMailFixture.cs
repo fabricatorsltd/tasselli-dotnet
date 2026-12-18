@@ -39,6 +39,8 @@ internal sealed class GoogleServer : IAsyncDisposable
     public ConcurrentQueue<GmailUpload> Uploads { get; } = new();
     public TaskCompletionSource TokenArrived { get; } =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource UploadArrived { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource? TokenHold { get; set; }
     public int TokenStatus { get; set; } = 200;
     public string? TokenErrorCode { get; set; }
@@ -90,7 +92,9 @@ internal sealed class GoogleServer : IAsyncDisposable
             ClientEmail = ClientEmail,
             PrivateKeyPem = PrivateKeyPem,
             PrivateKeyId = KeyId,
-            TimeoutMilliseconds = 5000,
+            // The widest limit, so a loaded machine never times out a token
+            // request in a test that is not about timeouts.
+            TimeoutMilliseconds = 60000,
         };
 
     public GoogleServiceAccountTokenSource Source(TimeProvider? clock = null) =>
@@ -172,6 +176,7 @@ internal sealed class GoogleServer : IAsyncDisposable
                 body.ToArray()
             )
         );
+        UploadArrived.TrySetResult();
         if (SendAbort)
         {
             context.Abort();

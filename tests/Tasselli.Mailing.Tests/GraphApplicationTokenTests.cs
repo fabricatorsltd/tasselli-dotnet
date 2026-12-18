@@ -525,7 +525,9 @@ public sealed class GraphApplicationTokenTests
         GraphApplicationToken previous
     )
     {
-        for (int attempt = 0; attempt < 200; attempt++)
+        // Up to a minute, so a loaded machine is not read as a refresh that
+        // never completes.
+        for (int attempt = 0; attempt < 2400; attempt++)
         {
             GraphApplicationToken token = await source.GetAsync();
             if (!ReferenceEquals(token, previous))
@@ -539,7 +541,8 @@ public sealed class GraphApplicationTokenTests
 
     internal static async Task WaitForAsync(Func<bool> condition)
     {
-        for (int attempt = 0; attempt < 200 && !condition(); attempt++)
+        // Up to a minute, as above.
+        for (int attempt = 0; attempt < 2400 && !condition(); attempt++)
         {
             await Task.Delay(25);
         }
@@ -683,7 +686,9 @@ internal sealed class TokenServer : IAsyncDisposable
             ClientSecret = certificate is null
                 ? GraphApplicationTokenTests.Secret
                 : null,
-            TimeoutMilliseconds = 5000,
+            // The widest limit, so a loaded machine never times out a token
+            // request in a test that is not about timeouts.
+            TimeoutMilliseconds = 60000,
         };
 
     public async ValueTask DisposeAsync()

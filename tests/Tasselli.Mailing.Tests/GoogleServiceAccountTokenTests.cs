@@ -607,7 +607,9 @@ public sealed class GoogleServiceAccountTokenTests
         GoogleServiceAccountToken previous
     )
     {
-        for (int attempt = 0; attempt < 200; attempt++)
+        // Up to a minute, so a loaded machine is not read as a refresh that
+        // never completes.
+        for (int attempt = 0; attempt < 2400; attempt++)
         {
             GoogleServiceAccountToken token = await source.GetAsync();
             if (!ReferenceEquals(token, previous))

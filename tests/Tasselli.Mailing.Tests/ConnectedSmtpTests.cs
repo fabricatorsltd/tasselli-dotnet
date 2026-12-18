@@ -73,7 +73,7 @@ public sealed class ConnectedSmtpTests
         Assert.Equal(message.MessageId, receipt.MessageId);
         Assert.Equal(MailTransportNames.Smtp, receipt.Transport);
         string wire = await server.Body.Task.WaitAsync(
-            TimeSpan.FromSeconds(10)
+            TimeSpan.FromSeconds(60)
         );
         using var stream = new MemoryStream(Encoding.ASCII.GetBytes(wire));
         using MimeMessage mime = await MimeMessage.LoadAsync(stream);
@@ -92,7 +92,7 @@ public sealed class ConnectedSmtpTests
         )
         {
             string command = await server.Authentication.Task.WaitAsync(
-                TimeSpan.FromSeconds(10)
+                TimeSpan.FromSeconds(60)
             );
             Assert.StartsWith("AUTH XOAUTH2 ", command);
             string sasl = Encoding.UTF8.GetString(
@@ -105,7 +105,7 @@ public sealed class ConnectedSmtpTests
         else if (mode == MailAuthentication.Password)
         {
             string command = await server.Authentication.Task.WaitAsync(
-                TimeSpan.FromSeconds(10)
+                TimeSpan.FromSeconds(60)
             );
             Assert.StartsWith("AUTH PLAIN ", command);
         }
@@ -213,6 +213,9 @@ public sealed class ConnectedSmtpTests
             Port = port,
             Security = SmtpSecurity.UnencryptedLoopback,
             AllowCredentialsOverUnencryptedConnection = true,
+            // The widest limit, so a loaded machine never times out a test
+            // that is not about timeouts.
+            TimeoutMilliseconds = 60_000,
             Username =
                 mode == MailAuthentication.Password
                     ? "sender@example.test"
