@@ -119,6 +119,8 @@ public sealed partial class StrongAuthenticationTests
             .Totp!
             .Id;
 
+        FreshFactor(fixture);
+
         fixture.Clock.Advance();
         AuthenticationOptions begun =
             await fixture.Service.BeginAccountChangeAsync(
@@ -230,5 +232,76 @@ public sealed partial class StrongAuthenticationTests
                 )
             ).Code
         );
+    }
+
+    [Fact]
+    public async Task AnActorWithoutASessionHoldsNoAccountChangeProof()
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        TotpEnrollment enrollment = await fixture.EnrollTotpAsync();
+        FreshFactor(fixture);
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            SessionId = null,
+        };
+
+        fixture.Clock.Advance();
+        AuthenticationOptions begun =
+            await fixture.Service.BeginAccountChangeAsync(
+                StrongAuthenticationMethods.Totp,
+                default
+            );
+        AuthenticationTicket change =
+            await fixture.Service.CompleteVerificationAsync(
+                begun.ChallengeId,
+                fixture.Code(enrollment.SharedSecret)
+            );
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    fixture.Service.RedeemAccountChangeAsync(
+                        change.Token,
+                        fixture.Subject,
+                        default
+                    )
+                )
+            ).Code
+        );
+    }
+
+    // FreshFactor for the fixture's subject, whose actor holds a session.
+    private static void FreshFactor(AuthenticationFixture fixture)
+    {
+        var facts = new IdentityFactsSource();
+        facts.Principals[fixture.Subject] = new(fixture.Subject, []);
+        var identity = new TasselliIdentityOptions();
+        identity.AccountChange.Mode = AccountChangeMode.FreshFactor;
+        fixture.Service.AccountChanges = new(
+            new AuthenticationPolicyEvaluator(
+                facts,
+                fixture.Store,
+                Microsoft.Extensions.Options.Options.Create(identity),
+                Microsoft.Extensions.Options.Options.Create(
+                    new StrongAuthenticationOptions
+                    {
+                        Authority = fixture.Subject.Authority,
+                        Issuer = "Test product",
+                        Methods =
+                            StrongAuthenticationMethods.Totp
+                            | StrongAuthenticationMethods.Recovery,
+                    }
+                ),
+                Microsoft.Extensions.Options.Options.Create(
+                    new InteractiveSessionOptions()
+                ),
+                fixture.Clock
+            )
+        );
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            SessionId = Guid.NewGuid(),
+        };
     }
 }

@@ -84,6 +84,7 @@ public sealed partial class StrongAuthenticationService
             );
         if (
             completion is not { AccountChange: true, ActionChallengeId: null }
+            || actor.SessionId is null
             || completion.SessionId != actor.SessionId
             || actor.SecurityVersion != account.SecurityVersion
         )
@@ -177,12 +178,14 @@ public sealed partial class StrongAuthenticationService
     }
 
     // The account change proof redeemed for this request, when it belongs to
-    // this actor's subject and session at the account's versions.
+    // this actor's subject and session at the account's versions; an actor
+    // without a session holds none.
     private ChallengeStepUp? CurrentProof(
         AuthenticationActor actor,
         AuthenticationAccount account
     ) =>
         _actorScope?.AccountChange is { } redeemed
+        && actor.SessionId is not null
         && redeemed.Subject == actor.Subject
         && redeemed.Proof.SessionId == actor.SessionId
         && redeemed.Proof.SecurityVersion == account.SecurityVersion

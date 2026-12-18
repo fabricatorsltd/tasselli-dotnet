@@ -2297,6 +2297,7 @@ public sealed partial class StrongAuthenticationService(
             );
             if (
                 carried is { AccountChange: true }
+                && actor.SessionId is not null
                 && carried.SessionId == actor.SessionId
             )
             {
