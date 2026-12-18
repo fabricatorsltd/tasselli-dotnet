@@ -364,6 +364,29 @@ public sealed class ProviderTokenCaptureTests
     }
 
     [Fact]
+    public async Task ASinkPastItsBudgetIsCanceledAndCountedAndTheLoginGoesOn()
+    {
+        using var metrics = new CaptureMetrics();
+        var sink = new RecordingTokenSink { Hang = true };
+        await using OidcFixture f = await StartAsync(
+            OidcProviderProfile.Google,
+            ProviderTokenRetention.Revocation,
+            sink
+        );
+        f.Clock.CompressRedemptionBudget = true;
+
+        using HttpResponseMessage response = await LoginAsync(f)
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.True(response.StatusCode == HttpStatusCode.Redirect, f.Failure);
+        Assert.Equal("/done", response.Headers.Location!.OriginalString);
+        Assert.Single(sink.Received);
+        Assert.False(sink.Canceled);
+        Assert.Equal(1, metrics.Count("redirect", "sink-failed"));
+        Assert.Equal(0, metrics.Count("redirect", "delivered"));
+    }
+
+    [Fact]
     public async Task ASinkThatThrowsSynchronouslyIsIsolatedToo()
     {
         var sink = new RecordingTokenSink();

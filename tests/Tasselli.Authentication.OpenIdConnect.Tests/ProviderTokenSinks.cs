@@ -16,6 +16,9 @@ internal sealed class RecordingTokenSink : IProviderTokenSink
     // True when any call was given a token that was already canceled.
     public bool Canceled { get; private set; }
 
+    // Waits until its cancellation token fires, as a sink past its budget.
+    public bool Hang { get; set; }
+
     public Task AcceptAsync(
         ProviderTokens tokens,
         CancellationToken cancellationToken
@@ -24,6 +27,10 @@ internal sealed class RecordingTokenSink : IProviderTokenSink
         Canceled |= cancellationToken.IsCancellationRequested;
         OnAccept?.Invoke(tokens);
         _received.Enqueue(tokens);
+        if (Hang)
+        {
+            return Task.Delay(Timeout.Infinite, cancellationToken);
+        }
         return Failure is null
             ? Task.CompletedTask
             : Task.FromException(Failure);

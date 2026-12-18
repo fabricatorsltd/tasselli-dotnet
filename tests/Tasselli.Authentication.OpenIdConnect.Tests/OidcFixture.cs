@@ -656,7 +656,7 @@ internal sealed class OidcClock : TimeProvider
 {
     public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
 
-    /// <summary>Runs the 10 second native code redemption budget in 50 ms.</summary>
+    /// <summary>Runs the 10 second budgets of the native code redemption and of each provider token sink in 50 ms.</summary>
     public bool CompressRedemptionBudget { get; set; }
 
     public override DateTimeOffset GetUtcNow() => Now;
