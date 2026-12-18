@@ -468,11 +468,15 @@ public sealed class AuditRetentionGrantsTests
         );
         Assert.Equal(
             new[] { "Records:acme" },
-            await ChainsAsync(app, "acme", context => context.Set<AuditEntryRecord>().Select(row => row.ChainId))
+            await ChainsAsync(app, "acme", context =>
+                context.Set<AuditEntryRecord>().Select(row => row.ChainId)
+            )
         );
         Assert.Equal(
             new[] { "Records:acme" },
-            await ChainsAsync(app, "acme", context => context.Set<AuditPendingRecord>().Select(row => row.ChainId))
+            await ChainsAsync(app, "acme", context =>
+                context.Set<AuditPendingRecord>().Select(row => row.ChainId)
+            )
         );
         await RefusedByPolicy(() =>
             WriteAsync(app, "acme", "Records:acme.eu", clock, pending: true)
@@ -483,17 +487,24 @@ public sealed class AuditRetentionGrantsTests
 
         // No tenant set: nothing visible and nothing written.
         Assert.Empty(
-            await ChainsAsync(app, null, context => context.Set<AuditEntryRecord>().Select(row => row.ChainId))
+            await ChainsAsync(app, null, context =>
+                context.Set<AuditEntryRecord>().Select(row => row.ChainId)
+            )
         );
         Assert.Empty(
-            await ChainsAsync(app, null, context => context.Set<AuditPendingRecord>().Select(row => row.ChainId))
+            await ChainsAsync(app, null, context =>
+                context.Set<AuditPendingRecord>().Select(row => row.ChainId)
+            )
         );
         await RefusedByPolicy(() =>
             WriteAsync(app, null, "Records:acme", clock, pending: true)
         );
 
         // The retention class variant, with company partitions as tenants.
-        await RunAsync(owner, RowLevelSecurityScript("The retention class variant."));
+        await RunAsync(
+            owner,
+            RowLevelSecurityScript("The retention class variant.")
+        );
         const string t1 = "s0.c-acme";
         const string t2 = "s0.c-beta";
         string own = "Records:" + t1;
@@ -503,7 +514,9 @@ public sealed class AuditRetentionGrantsTests
         await WriteAsync(app, t2, other, clock, pending: true);
         Assert.Equal(
             new[] { ownClass },
-            await ChainsAsync(app, t1, context => context.Set<AuditPendingRecord>().Select(row => row.ChainId))
+            await ChainsAsync(app, t1, context =>
+                context.Set<AuditPendingRecord>().Select(row => row.ChainId)
+            )
         );
         await RefusedByPolicy(() =>
             WriteAsync(app, t1, other, clock, pending: true)
@@ -549,11 +562,23 @@ public sealed class AuditRetentionGrantsTests
         string[] ownChains = [own, ownClass];
         Assert.Equal(
             ownChains.Order(StringComparer.Ordinal),
-            (await ChainsAsync(app, t1, context => context.Set<AuditSealRecord>().Select(row => row.ChainId))).Distinct().Order(StringComparer.Ordinal)
+            (
+                await ChainsAsync(app, t1, context =>
+                    context.Set<AuditSealRecord>().Select(row => row.ChainId)
+                )
+            )
+                .Distinct()
+                .Order(StringComparer.Ordinal)
         );
         Assert.Equal(
             ownChains.Order(StringComparer.Ordinal),
-            (await ChainsAsync(app, t1, context => context.Set<AuditChainHeadRecord>().Select(row => row.ChainId))).Order(StringComparer.Ordinal)
+            (
+                await ChainsAsync(app, t1, context =>
+                    context
+                        .Set<AuditChainHeadRecord>()
+                        .Select(row => row.ChainId)
+                )
+            ).Order(StringComparer.Ordinal)
         );
 
         // Entries without a pending row in both tenants: the orphan scan on

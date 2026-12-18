@@ -299,9 +299,7 @@ public static class AuditTrailRegistration
                         AuditSealerContextFactory<TContext>
                     >(),
                     maintenanceContextFactory(provider),
-                    provider.GetRequiredService<
-                        IOptions<AuditSealerOptions>
-                    >(),
+                    provider.GetRequiredService<IOptions<AuditSealerOptions>>(),
                     provider.GetRequiredService<TimeProvider>(),
                     provider.GetRequiredService<
                         ILogger<AuditTrailMaintenance<TContext>>

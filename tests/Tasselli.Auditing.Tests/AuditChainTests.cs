@@ -745,13 +745,11 @@ public sealed class AuditChainTests
                     >()
                     .Shared
             );
-            Assert.Contains(
-                warnings.Warnings,
-                warning =>
-                    warning.Contains(
-                        "shares the application context factory",
-                        StringComparison.Ordinal
-                    )
+            Assert.Contains(warnings.Warnings, warning =>
+                warning.Contains(
+                    "shares the application context factory",
+                    StringComparison.Ordinal
+                )
             );
         }
 
@@ -793,12 +791,14 @@ public sealed class AuditChainTests
             new WarningLogger<AuditSealer>()
         );
         Assert.True(
-            own.GetRequiredService<IOptions<AuditSealerOptions>>()
-                .Value.RequireSealerContextFactory
+            own.GetRequiredService<
+                IOptions<AuditSealerOptions>
+            >().Value.RequireSealerContextFactory
         );
         Assert.False(
-            own.GetRequiredService<AuditSealerContextFactory<AuditTestContext>>()
-                .Shared
+            own.GetRequiredService<
+                AuditSealerContextFactory<AuditTestContext>
+            >().Shared
         );
     }
 
