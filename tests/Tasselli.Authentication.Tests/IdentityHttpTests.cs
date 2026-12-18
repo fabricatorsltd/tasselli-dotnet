@@ -1764,6 +1764,12 @@ public sealed partial class SessionHttpTests
         );
     }
 
+    [Fact]
+    public async Task StateListsNoProvidersWithoutTheLoginProviderLinksPort()
+    {
+        Assert.Empty(await StateProvidersAsync(true));
+    }
+
     [Theory]
     [InlineData(SessionProfile.Browser)]
     [InlineData(SessionProfile.Native)]
