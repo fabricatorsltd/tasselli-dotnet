@@ -65,7 +65,10 @@ public static class ExternalHttpClientFactory
                 && !(bytes[0] == 172 && bytes[1] is >= 16 and <= 31)
                 && !(bytes[0] == 192 && bytes[1] == 168)
                 && !(bytes[0] == 100 && bytes[1] is >= 64 and <= 127)
-                && !(bytes[0] == 198 && bytes[1] is 18 or 19);
+                && !(bytes[0] == 198 && bytes[1] is 18 or 19)
+                && !(bytes[0] == 192 && bytes[1] == 0 && bytes[2] is 0 or 2)
+                && !(bytes[0] == 198 && bytes[1] == 51 && bytes[2] == 100)
+                && !(bytes[0] == 203 && bytes[1] == 0 && bytes[2] == 113);
         }
 
         return bytes[0] is >= 0x20 and <= 0x3f
@@ -75,7 +78,14 @@ public static class ExternalHttpClientFactory
                 && bytes[1] == 0x01
                 && bytes[2] == 0
                 && bytes[3] == 0
-            );
+            )
+            && !(
+                bytes[0] == 0x20
+                && bytes[1] == 0x01
+                && bytes[2] == 0x0d
+                && bytes[3] == 0xb8
+            )
+            && !(bytes[0] == 0x3f && bytes[1] == 0xff && bytes[2] < 0x10);
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(

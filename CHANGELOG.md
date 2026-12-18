@@ -147,6 +147,10 @@
   map the challenges prunes sessions only. A host that uses strong
   authentication without interactive sessions never calls `PruneSessionsAsync`,
   so its challenge table still grows.
+- Fixed: `ExternalHttpClientFactory.IsPublicAddress` also refuses the IETF protocol
+  assignments `192.0.0.0/24` and the documentation ranges `192.0.2.0/24`,
+  `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32` and `3fff::/20`, so the OpenID Connect
+  client no longer connects to them.
 - Removed: `ConfirmationMode` and `RequireAuthConfirmationError`, obsolete since
   0.34.0; nothing in Tasselli issued or checked them, and `Error` no longer declares
   `RequireAuthConfirmationError` as a derived type. `ErrorType.RequireAuthConfirmation`

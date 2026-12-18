@@ -131,6 +131,18 @@ public sealed class ExternalHttpClientPolicyTests
     [InlineData("2001:4860:4860::8888", true)]
     [InlineData("3f00::1", true)]
     [InlineData("4000::1", false)]
+    [InlineData("192.0.0.1", false)]
+    [InlineData("192.0.1.1", true)]
+    [InlineData("192.0.2.1", false)]
+    [InlineData("192.0.3.1", true)]
+    [InlineData("198.51.100.1", false)]
+    [InlineData("198.51.101.1", true)]
+    [InlineData("203.0.113.1", false)]
+    [InlineData("203.0.114.1", true)]
+    [InlineData("2001:db8::1", false)]
+    [InlineData("2001:db9::1", true)]
+    [InlineData("3fff:fff::1", false)]
+    [InlineData("3fff:1000::1", true)]
     public void PrivateAndGlobalRangesEndAtTheirExactBounds(
         string address,
         bool expected

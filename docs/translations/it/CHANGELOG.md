@@ -161,6 +161,10 @@
   usa l'autenticazione forte senza sessioni interattive non chiama mai
   `PruneSessionsAsync`, quindi la sua tabella delle challenge continua a
   crescere.
+- Corretto: `ExternalHttpClientFactory.IsPublicAddress` rifiuta anche gli
+  assegnamenti di protocollo IETF `192.0.0.0/24` e gli intervalli di
+  documentazione `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`,
+  `2001:db8::/32` e `3fff::/20`, quindi il client OpenID Connect non vi si connette più.
 - Rimossi: `ConfirmationMode` e `RequireAuthConfirmationError`, obsoleti dalla
   0.34.0; in Tasselli nulla li emetteva o li controllava, e `Error` non dichiara più
   `RequireAuthConfirmationError` come tipo derivato. `ErrorType.RequireAuthConfirmation`
