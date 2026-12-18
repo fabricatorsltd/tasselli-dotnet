@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -724,7 +725,7 @@ public sealed class AuditRetentionGrantsTests
     )
     {
         await using GrantsContext context = role.CreateDbContext();
-        await using var transaction =
+        await using IDbContextTransaction transaction =
             await context.Database.BeginTransactionAsync();
         await SetTenantAsync(context, tenant);
         var entry = new AuditEntryRecord
@@ -767,7 +768,7 @@ public sealed class AuditRetentionGrantsTests
     )
     {
         await using GrantsContext context = role.CreateDbContext();
-        await using var transaction =
+        await using IDbContextTransaction transaction =
             await context.Database.BeginTransactionAsync();
         await SetTenantAsync(context, tenant);
         return await query(context).ToListAsync();

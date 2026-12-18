@@ -196,129 +196,6 @@ public static class AuditTrailRegistration
         );
     }
 
-    private static IServiceCollection AddSealer<TContext>(
-        IServiceCollection services,
-        Action<AuditSealerOptions> configure,
-        Func<
-            IServiceProvider,
-            IDbContextFactory<TContext>
-        >? sealerContextFactory,
-        Func<
-            IServiceProvider,
-            IDbContextFactory<TContext>
-        >? maintenanceContextFactory
-    )
-        where TContext : DbContext
-    {
-        ArgumentNullException.ThrowIfNull(services);
-        ArgumentNullException.ThrowIfNull(configure);
-        services
-            .AddOptions<AuditSealerOptions>()
-            .Configure(configure)
-            .Validate(
-                options => options.IsValid(),
-                "Invalid audit sealer configuration."
-            )
-            .Validate<TimeProvider>(
-                (options, clock) =>
-                    options.Signing.Keys.IsDefaultOrEmpty
-                    || options.Signing.Keys.Any(key =>
-                        PemAuditCheckpointSigner.IsValidAt(
-                            key,
-                            clock.GetUtcNow()
-                        )
-                    ),
-                "No audit checkpoint signing key is valid now."
-            )
-            // One database's sealer under a router of the host's own would
-            // seal chains its prefixes place in other databases.
-            .Validate<IServiceProvider>(
-                (_, provider) =>
-                    provider.GetService<ITenantDatabaseRouter>()
-                        is null
-                            or ISingleTenantDatabaseRouter,
-                "AddTasselliAuditSealer seals one database; with a host ITenantDatabaseRouter use AddTasselliAuditTenantSealer."
-            )
-            .Validate<IServiceProvider>(
-                (options, provider) =>
-                    !options.RequireSealerContextFactory
-                    || !provider
-                        .GetRequiredService<
-                            AuditSealerContextFactory<TContext>
-                        >()
-                        .Shared,
-                "AuditSealerOptions.RequireSealerContextFactory needs a sealerContextFactory."
-            )
-            .ValidateOnStart();
-        services.TryAddSingleton(TimeProvider.System);
-        services.TryAddSingleton(provider =>
-        {
-            IDbContextFactory<TContext>? own = sealerContextFactory?.Invoke(
-                provider
-            );
-            if (own is null)
-            {
-                provider
-                    .GetRequiredService<ILoggerFactory>()
-                    .CreateLogger<AuditSealer>()
-                    .LogWarning(
-                        "The audit sealer shares the application context factory; seal tables are not protected from the application principal."
-                    );
-            }
-            return new AuditSealerContextFactory<TContext>(
-                own
-                    ?? provider.GetRequiredService<
-                        IDbContextFactory<TContext>
-                    >(),
-                own is null
-            );
-        });
-        services.TryAddSingleton<IAuditCheckpointSigner>(
-            provider => new PemAuditCheckpointSigner(
-                provider
-                    .GetRequiredService<IOptions<AuditSealerOptions>>()
-                    .Value.Signing
-            )
-        );
-        services.AddSingleton(provider => new AuditSealingTarget(
-            new EfRecordsChainSource<TContext>(
-                provider
-                    .GetRequiredService<AuditSealerContextFactory<TContext>>()
-                    .Factory
-            )
-        ));
-        if (maintenanceContextFactory is null)
-        {
-            services.TryAddSingleton<AuditTrailMaintenance<TContext>>();
-        }
-        else
-        {
-            services.TryAddSingleton(
-                provider => new AuditTrailMaintenance<TContext>(
-                    provider.GetRequiredService<
-                        AuditSealerContextFactory<TContext>
-                    >(),
-                    maintenanceContextFactory(provider),
-                    provider.GetRequiredService<IOptions<AuditSealerOptions>>(),
-                    provider.GetRequiredService<TimeProvider>(),
-                    provider.GetRequiredService<
-                        ILogger<AuditTrailMaintenance<TContext>>
-                    >()
-                )
-            );
-        }
-        services.AddSingleton<IAuditMaintenance>(provider =>
-            provider.GetRequiredService<AuditTrailMaintenance<TContext>>()
-        );
-        services.TryAddSingleton<AuditSealer>();
-        services.TryAddEnumerable(
-            ServiceDescriptor.Singleton<IHostedService, AuditSealer>(provider =>
-                provider.GetRequiredService<AuditSealer>()
-            )
-        );
-        return services;
-    }
-
     /// <summary>
     /// Registers AuditTenantSealer for a host with a database per tenant: the
     /// hosted driver over every database of the registered
@@ -516,6 +393,129 @@ public static class AuditTrailRegistration
                 "AuditPartitionOptions.PrefixedPartitionsOnly needs an ITenantDatabaseRouter."
             )
             .ValidateOnStart();
+    }
+
+    private static IServiceCollection AddSealer<TContext>(
+        IServiceCollection services,
+        Action<AuditSealerOptions> configure,
+        Func<
+            IServiceProvider,
+            IDbContextFactory<TContext>
+        >? sealerContextFactory,
+        Func<
+            IServiceProvider,
+            IDbContextFactory<TContext>
+        >? maintenanceContextFactory
+    )
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
+        services
+            .AddOptions<AuditSealerOptions>()
+            .Configure(configure)
+            .Validate(
+                options => options.IsValid(),
+                "Invalid audit sealer configuration."
+            )
+            .Validate<TimeProvider>(
+                (options, clock) =>
+                    options.Signing.Keys.IsDefaultOrEmpty
+                    || options.Signing.Keys.Any(key =>
+                        PemAuditCheckpointSigner.IsValidAt(
+                            key,
+                            clock.GetUtcNow()
+                        )
+                    ),
+                "No audit checkpoint signing key is valid now."
+            )
+            // One database's sealer under a router of the host's own would
+            // seal chains its prefixes place in other databases.
+            .Validate<IServiceProvider>(
+                (_, provider) =>
+                    provider.GetService<ITenantDatabaseRouter>()
+                        is null
+                            or ISingleTenantDatabaseRouter,
+                "AddTasselliAuditSealer seals one database; with a host ITenantDatabaseRouter use AddTasselliAuditTenantSealer."
+            )
+            .Validate<IServiceProvider>(
+                (options, provider) =>
+                    !options.RequireSealerContextFactory
+                    || !provider
+                        .GetRequiredService<
+                            AuditSealerContextFactory<TContext>
+                        >()
+                        .Shared,
+                "AuditSealerOptions.RequireSealerContextFactory needs a sealerContextFactory."
+            )
+            .ValidateOnStart();
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton(provider =>
+        {
+            IDbContextFactory<TContext>? own = sealerContextFactory?.Invoke(
+                provider
+            );
+            if (own is null)
+            {
+                provider
+                    .GetRequiredService<ILoggerFactory>()
+                    .CreateLogger<AuditSealer>()
+                    .LogWarning(
+                        "The audit sealer shares the application context factory; seal tables are not protected from the application principal."
+                    );
+            }
+            return new AuditSealerContextFactory<TContext>(
+                own
+                    ?? provider.GetRequiredService<
+                        IDbContextFactory<TContext>
+                    >(),
+                own is null
+            );
+        });
+        services.TryAddSingleton<IAuditCheckpointSigner>(
+            provider => new PemAuditCheckpointSigner(
+                provider
+                    .GetRequiredService<IOptions<AuditSealerOptions>>()
+                    .Value.Signing
+            )
+        );
+        services.AddSingleton(provider => new AuditSealingTarget(
+            new EfRecordsChainSource<TContext>(
+                provider
+                    .GetRequiredService<AuditSealerContextFactory<TContext>>()
+                    .Factory
+            )
+        ));
+        if (maintenanceContextFactory is null)
+        {
+            services.TryAddSingleton<AuditTrailMaintenance<TContext>>();
+        }
+        else
+        {
+            services.TryAddSingleton(
+                provider => new AuditTrailMaintenance<TContext>(
+                    provider.GetRequiredService<
+                        AuditSealerContextFactory<TContext>
+                    >(),
+                    maintenanceContextFactory(provider),
+                    provider.GetRequiredService<IOptions<AuditSealerOptions>>(),
+                    provider.GetRequiredService<TimeProvider>(),
+                    provider.GetRequiredService<
+                        ILogger<AuditTrailMaintenance<TContext>>
+                    >()
+                )
+            );
+        }
+        services.AddSingleton<IAuditMaintenance>(provider =>
+            provider.GetRequiredService<AuditTrailMaintenance<TContext>>()
+        );
+        services.TryAddSingleton<AuditSealer>();
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IHostedService, AuditSealer>(provider =>
+                provider.GetRequiredService<AuditSealer>()
+            )
+        );
+        return services;
     }
 
     private sealed class AuditPartitionOptionsMarker;
