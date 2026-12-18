@@ -471,16 +471,16 @@ public sealed class AuditRetentionGrantsTests
             "Records:acme",
             Assert.Single(
                 await ChainsAsync(app, "acme", context =>
-                context.Set<AuditEntryRecord>().Select(row => row.ChainId)
-            )
+                    context.Set<AuditEntryRecord>().Select(row => row.ChainId)
+                )
             )
         );
         Assert.Equal(
             "Records:acme",
             Assert.Single(
                 await ChainsAsync(app, "acme", context =>
-                context.Set<AuditPendingRecord>().Select(row => row.ChainId)
-            )
+                    context.Set<AuditPendingRecord>().Select(row => row.ChainId)
+                )
             )
         );
         await RefusedByPolicy(() =>
@@ -521,8 +521,8 @@ public sealed class AuditRetentionGrantsTests
             ownClass,
             Assert.Single(
                 await ChainsAsync(app, t1, context =>
-                context.Set<AuditPendingRecord>().Select(row => row.ChainId)
-            )
+                    context.Set<AuditPendingRecord>().Select(row => row.ChainId)
+                )
             )
         );
         await RefusedByPolicy(() =>
