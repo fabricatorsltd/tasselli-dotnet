@@ -1256,13 +1256,13 @@ public sealed partial class SessionHttpTests
         host.F.Clock.Advance(TimeSpan.FromMinutes(1));
         await RecoveryTotpAsync(host, recovery);
         Assert.Equal(
-            "Authentication.StepUpRequired",
+            "Authentication.SessionRestricted",
             (
                 await LoginHost.ErrorAsync(
                     await recovery.DeleteAsync(
                         Identity + "/factors/victim-key"
                     ),
-                    HttpStatusCode.Unauthorized
+                    HttpStatusCode.Forbidden
                 )
             )
                 .GetProperty("code")

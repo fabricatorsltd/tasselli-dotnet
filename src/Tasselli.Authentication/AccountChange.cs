@@ -329,7 +329,9 @@ public sealed partial class StrongAuthenticationService
             && context.Actor.AuthenticatedAt < issued
         )
         {
-            throw Error("Authentication.StepUpRequired");
+            // Terminal: no step-up or reauthentication makes its code current
+            // again; a new Recovery login with a current code does.
+            throw Error("Authentication.SessionRestricted");
         }
         if (rule.Cooldown <= TimeSpan.Zero)
         {
