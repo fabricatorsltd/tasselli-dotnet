@@ -415,6 +415,43 @@ public static class SessionEndpoints
             ?? throw new BadHttpRequestException("JSON required.");
     }
 
+    // An account change proof belongs to its change (RFC 0010): /elevate
+    // refuses it unspent before the session store is asked, whatever that
+    // store does with the completion.
+    private static async Task RefuseAccountChangeProofAsync(
+        HttpContext http,
+        string? proof
+    )
+    {
+        if (
+            string.IsNullOrEmpty(proof)
+            || proof.Length > 128
+            || http.Features.Get<SessionHttpIdentityFeature>()
+                is not { } feature
+            || http.RequestServices.GetService<IStrongAuthenticationStore>()
+                is not { } store
+        )
+        {
+            return;
+        }
+        string hash = AuthenticationRules.Hash(proof);
+        AuthenticationAccount? account = await store.ReadAsync(
+            feature.Identity.Session.Authentication.Subject,
+            http.RequestAborted
+        );
+        if (
+            account is not null
+            && account.Completions.Any(completion =>
+                completion.TokenHash == hash && completion.AccountChange
+            )
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidProof"
+            );
+        }
+    }
+
     // The Login point of the session /login, judged once the proof is spent.
     // A host with access always judges it: a LoginAccess that is missing or
     // not active on the route fails closed instead of skipping.
@@ -614,6 +651,10 @@ public static class SessionEndpoints
                             >? access = SessionAccess.ElevateCheck(http);
                             ElevateInput input = await ReadAsync<ElevateInput>(
                                 http
+                            );
+                            await RefuseAccountChangeProofAsync(
+                                http,
+                                input.Proof
                             );
                             SessionState state = await sessions.ElevateAsync(
                                 transport.AccessToken(http, client),

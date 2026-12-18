@@ -611,7 +611,7 @@ public interface IInteractiveSessionStore
             "The store must implement session context selection."
         );
 
-    /// <summary>Consumes the matching step-up completion and stores the elevation in one transaction. A retry with the consumed proof returns the current state without writing.</summary>
+    /// <summary>Consumes the matching step-up completion and stores the elevation in one transaction. A retry with the consumed proof returns the current state without writing. A completion whose AccountChange is set is an account change proof and is never consumed here.</summary>
     Task<SessionState> ElevateSessionAsync(
         SessionElevationRequest request,
         CancellationToken cancellationToken

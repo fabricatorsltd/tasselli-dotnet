@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using System.Net;
+using System.Reflection;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -1495,6 +1496,58 @@ public sealed partial class SessionHttpTests
         );
     }
 
+    [Fact]
+    public async Task ElevateRefusesAnAccountChangeProofBeforeTheSessionStore()
+    {
+        await using var host = new HttpFixture();
+        var policies = new AccountChangePolicies();
+        var elevations = new List<string>();
+        await StartAccountChangeAsync(
+            host,
+            policies,
+            identity: options =>
+                options.ElevationLifetime = TimeSpan.FromMinutes(5),
+            after: services =>
+            {
+                services.RemoveAll<IInteractiveSessionStore>();
+                services.AddSingleton(
+                    ElevationRecorder.Create(
+                        (IInteractiveSessionStore)host.State.Base.Store,
+                        elevations
+                    )
+                );
+            }
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string secret = await EnrollTotpAsync(caller, host);
+        policies.AccountChange = new(
+            AccountChangeMode.FreshFactor,
+            AccountChangeRemovalLevel.MatchRemoved
+        );
+
+        // A store that would consume it never sees it, and it stays unspent.
+        host.State.Base.Clock.Advance();
+        string proof = await ChangeProofAsync(caller, host, secret);
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await SessionCodeAsync(
+                await caller.SendAsync(
+                    "/auth/session/" + caller.Path + "/elevate",
+                    new { proof }
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+        Assert.Empty(elevations);
+        await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/recovery-codes",
+                new { },
+                (StepUpHeader, proof)
+            )
+        );
+    }
+
     // New recovery codes through a TOTP account change proof; returns them.
     private static async Task<string[]> RegenerateWithTotpAsync(
         LoginHost host,
@@ -2049,6 +2102,27 @@ public sealed partial class SessionHttpTests
         }
     }
 
+    // The error code of a session route, flat or in the result envelope.
+    private static async Task<string> SessionCodeAsync(
+        HttpResponseMessage response,
+        HttpStatusCode status
+    )
+    {
+        using (response)
+        {
+            string body = await response.Content.ReadAsStringAsync();
+            Assert.True(response.StatusCode == status, body);
+            using var json = JsonDocument.Parse(body);
+            JsonElement root = json.RootElement;
+            return (
+                root.TryGetProperty("error", out JsonElement error)
+                && error.ValueKind == JsonValueKind.Object
+                    ? error.GetProperty("code")
+                    : root.GetProperty("code")
+            ).GetString()!;
+        }
+    }
+
     private static async Task<JsonElement> ErrorBodyAsync(
         HttpResponseMessage response,
         HttpStatusCode status
@@ -2070,6 +2144,50 @@ public sealed partial class SessionHttpTests
             string body = await response.Content.ReadAsStringAsync();
             Assert.True(response.IsSuccessStatusCode, body);
             return body;
+        }
+    }
+
+    // Forwards every call to the session store and records each elevation
+    // it is asked for. Not sealed: DispatchProxy derives from it.
+    public class ElevationRecorder : DispatchProxy
+    {
+        private IInteractiveSessionStore _inner = null!;
+        private List<string> _elevations = null!;
+
+        public static IInteractiveSessionStore Create(
+            IInteractiveSessionStore inner,
+            List<string> elevations
+        )
+        {
+            IInteractiveSessionStore proxy = Create<
+                IInteractiveSessionStore,
+                ElevationRecorder
+            >();
+            var self = (ElevationRecorder)(object)proxy;
+            self._inner = inner;
+            self._elevations = elevations;
+            return proxy;
+        }
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if (
+                method?.Name
+                    == nameof(IInteractiveSessionStore.ElevateSessionAsync)
+                && args?[0] is SessionElevationRequest request
+            )
+            {
+                _elevations.Add(request.ProofHash);
+            }
+            try
+            {
+                return method!.Invoke(_inner, args);
+            }
+            catch (TargetInvocationException error)
+                when (error.InnerException is not null)
+            {
+                throw error.InnerException;
+            }
         }
     }
 
