@@ -1171,9 +1171,11 @@ public sealed partial class ProviderGrantStoreTests
         await using GrantHarness h = await GrantHarness.CreateAsync(postgres);
         EfProviderGrantStore<GrantContext> other = h.Node();
 
+        // More logins than the store retries a lost write: each must wait
+        // for the row, not race the others for it.
         await Task.WhenAll(
             Enumerable
-                .Range(0, 6)
+                .Range(0, 12)
                 .Select(index =>
                     (index % 2 == 0 ? h.Store : other).AcceptAsync(
                         h.Tokens(refresh: "token-" + index, bound: h.Subject),
@@ -1184,7 +1186,7 @@ public sealed partial class ProviderGrantStoreTests
 
         ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
         Assert.Equal(h.SubjectKey, row.SubjectKey);
-        Assert.Equal(6, (await h.CodesAsync())["Stored"]);
+        Assert.Equal(12, (await h.CodesAsync())["Stored"]);
         // Both nodes made or read the one account hash key.
         Assert.Equal(1, await h.KeyRowsAsync());
     }

@@ -207,6 +207,12 @@ internal sealed class EfProviderGrantStore<TContext>
                     async context =>
                     {
                         moved = false;
+                        await LockRowAsync(
+                            context,
+                            hash,
+                            client,
+                            cancellationToken
+                        );
                         ProviderGrantRecord? row = await context
                             .Set<ProviderGrantRecord>()
                             .SingleOrDefaultAsync(
@@ -479,6 +485,12 @@ internal sealed class EfProviderGrantStore<TContext>
                 await _audit.ProviderGrantTransactionAsync(
                     async context =>
                     {
+                        await LockRowAsync(
+                            context,
+                            hash,
+                            oauthClientId,
+                            cancellationToken
+                        );
                         ProviderGrantRecord? row = await context
                             .Set<ProviderGrantRecord>()
                             .SingleOrDefaultAsync(
@@ -1116,6 +1128,33 @@ internal sealed class EfProviderGrantStore<TContext>
             cancellationToken
         );
     }
+
+    // A no-op update of the row of one account and client locks it until the
+    // commit, so concurrent writers of the row run one after the other and
+    // each reads what the last one wrote instead of losing the version check
+    // to it. A row that does not exist yet locks nothing: the loser of the
+    // first insert goes round again and finds it.
+    private Task<int> LockRowAsync(
+        TContext context,
+        string hash,
+        string client,
+        CancellationToken cancellationToken
+    ) =>
+        context
+            .Set<ProviderGrantRecord>()
+            .Where(value =>
+                value.Authority == _authority
+                && value.AccountHash == hash
+                && value.OAuthClientId == client
+            )
+            .ExecuteUpdateAsync(
+                update =>
+                    update.SetProperty(
+                        value => value.Version,
+                        value => value.Version
+                    ),
+                cancellationToken
+            );
 
     // The Stored audit row of a write, saved with it.
     private async Task Stored(
