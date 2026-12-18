@@ -116,11 +116,13 @@ public static class GuardedHttpClientFactory
             }
         );
         SocketsHttpHandler network = GuardedConnector.CreateHandler(settings);
-        // An HTTP/1.1 connect the request gave up on is not left running.
+        // An HTTP/1.1 connect the request gave up on is not left running. One
+        // candidate timeout more than the candidates can take, so the last
+        // candidate's own timeout ends first and the caller gets Unreachable.
         network.ConnectTimeout = TimeSpan.FromTicks(
             Math.Min(
                 snapshot.ConnectTimeoutPerCandidate.Ticks
-                    * snapshot.MaximumCandidates,
+                    * (snapshot.MaximumCandidates + 1),
                 snapshot.Timeout.Ticks
             )
         );

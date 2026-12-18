@@ -802,6 +802,36 @@ public sealed class GuardedHttpClientTests
     }
 
     [Fact]
+    public async Task Candidates_that_all_hang_are_unreachable()
+    {
+        IPAddress blackhole = IPAddress.Parse("192.0.2.1");
+        var network = new Network(blackhole, blackhole)
+        {
+            Admit = _ => true,
+            Hang = blackhole,
+        };
+        // Both candidates never answer. The handler's connect timeout ends
+        // one candidate timeout after the last one's, so the guarded refusal
+        // reaches the caller and not the handler's own timeout.
+        using HttpClient client = network.Create(
+            Local(options =>
+            {
+                options.MaximumCandidates = 2;
+                options.ConnectTimeoutPerCandidate = TimeSpan.FromSeconds(5);
+                options.Timeout = TimeSpan.FromSeconds(60);
+            })
+        );
+
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                client.GetAsync(new Uri("http://service.example.test/"))
+            ),
+            GuardedRefusal.Unreachable
+        );
+        Assert.Equal(new[] { blackhole, blackhole }, network.Connects);
+    }
+
+    [Fact]
     public async Task A_redirect_is_returned_and_never_followed()
     {
         int requests = 0;
