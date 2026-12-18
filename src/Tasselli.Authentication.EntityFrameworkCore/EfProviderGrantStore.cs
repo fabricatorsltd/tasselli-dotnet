@@ -102,8 +102,9 @@ internal sealed class EfProviderGrantStore<TContext>
     private readonly Func<ISecuritySignalWriter?> _signals;
     private readonly ILogger _logger;
 
-    // One entry per provider id the host configured, so it stays as small as
-    // the provider list.
+    // The last time each rate-limited log line was written: a few entries per
+    // provider id the host configured, so it stays as small as the provider
+    // list.
     private readonly ConcurrentDictionary<string, DateTimeOffset> _logged =
         new();
     private byte[]? _hashKey;
@@ -180,10 +181,20 @@ internal sealed class EfProviderGrantStore<TContext>
         string? subjectKey = tokens.Subject is { } subject
             ? AuthenticationRules.SubjectKey(subject)
             : null;
-        string hash = AccountHash(
-            await HashKeyAsync(cancellationToken),
-            account
-        );
+        byte[]? hashKey = await LoadHashKeyAsync(true, cancellationToken);
+        if (hashKey is null)
+        {
+            // The capture counts the throw; the log says why, once an hour.
+            if (FirstInWindow("key-write"))
+            {
+                _logger.LogWarning(
+                    "The provider grant account hash key cannot be read, so a provider token of {ProviderId} was not stored; check the data protection key ring, or restore a missing key row from a backup.",
+                    account.ProviderId
+                );
+            }
+            throw KeyUnreadableError();
+        }
+        string hash = AccountHash(hashKey, account);
         string client = tokens.OAuthClientId;
         string payload = Protect(account, token);
         long received = tokens.ReceivedAt.UtcTicks;
@@ -1160,7 +1171,10 @@ internal sealed class EfProviderGrantStore<TContext>
         CancellationToken cancellationToken
     ) =>
         await LoadHashKeyAsync(true, cancellationToken)
-        ?? throw new InvalidOperationException(
+        ?? throw KeyUnreadableError();
+
+    private static InvalidOperationException KeyUnreadableError() =>
+        new(
             "The provider grant account hash key cannot be read; check the data protection key ring, or restore a missing key row from a backup."
         );
 
@@ -1325,10 +1339,23 @@ internal sealed class EfProviderGrantStore<TContext>
     private void RefuseUnboundLink(string providerId)
     {
         ProviderGrantTelemetry.UnboundLink.Add(1);
+        if (FirstInWindow("unbound-link " + providerId))
+        {
+            _logger.LogWarning(
+                "A Link of provider {ProviderId} named no subject, so its provider token was not stored; call ProviderTokenSubject.Set in the Link completion.",
+                providerId
+            );
+        }
+    }
+
+    // True for the first call with this key in each LogWindow, so a line
+    // that every pass or row would repeat is written once an hour.
+    private bool FirstInWindow(string key)
+    {
         DateTimeOffset now = _time.GetUtcNow();
         bool first = false;
         _logged.AddOrUpdate(
-            providerId,
+            key,
             _ =>
             {
                 first = true;
@@ -1344,13 +1371,7 @@ internal sealed class EfProviderGrantStore<TContext>
                 return previous;
             }
         );
-        if (first)
-        {
-            _logger.LogWarning(
-                "A Link of provider {ProviderId} named no subject, so its provider token was not stored; call ProviderTokenSubject.Set in the Link completion.",
-                providerId
-            );
-        }
+        return first;
     }
 
     private void Outcome(
@@ -1372,16 +1393,29 @@ internal sealed class EfProviderGrantStore<TContext>
         }
     }
 
-    private void Unreadable(string providerId) =>
-        _logger.LogError(
-            "A provider grant row of {ProviderId} cannot be read, so it is kept; check the data protection key ring.",
-            providerId
-        );
+    // Once per provider and hour: a lost key ring makes every row of the
+    // provider unreadable.
+    private void Unreadable(string providerId)
+    {
+        if (FirstInWindow("unreadable " + providerId))
+        {
+            _logger.LogError(
+                "A provider grant row of {ProviderId} cannot be read, so it is kept; check the data protection key ring.",
+                providerId
+            );
+        }
+    }
 
-    private void KeyUnreadable() =>
-        _logger.LogError(
-            "The provider grant account hash key cannot be read, so no grant was revoked or deleted; check the data protection key ring, or restore a missing key row from a backup."
-        );
+    // Once an hour: every pruner pass and erasure meets the same key.
+    private void KeyUnreadable()
+    {
+        if (FirstInWindow("key"))
+        {
+            _logger.LogError(
+                "The provider grant account hash key cannot be read, so no grant was revoked or deleted; check the data protection key ring, or restore a missing key row from a backup."
+            );
+        }
+    }
 
     private void Abandoned(
         string reason,

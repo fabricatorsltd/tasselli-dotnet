@@ -647,6 +647,66 @@ public sealed partial class ProviderGrantStoreTests
     }
 
     [Fact]
+    public async Task AKeyRowThatCannotBeReadIsLoggedOnceAnHour()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        h.Protector.BrokenPurpose = "provider-grant-key";
+        EfProviderGrantStore<GrantContext> node = h.Node();
+
+        // Every five minute pass and every erasure meets the same key.
+        for (int pass = 0; pass < 3; pass++)
+        {
+            await node.PassAsync(h.Revocation, 100, CancellationToken.None);
+            h.F.Clock.Advance(TimeSpan.FromMinutes(5));
+        }
+        _ = await new EfProviderGrantErasure<GrantContext>(
+            node,
+            h.Revocation
+        ).EraseAsync(
+            new SubjectErasureContext(
+                new SubjectErasureRequest(h.Subject, "staff-1"),
+                h.Now
+            ),
+            default
+        );
+        Assert.Single(h.Log.Lines, KeyUnreadable);
+
+        h.F.Clock.Advance(TimeSpan.FromHours(1));
+        await node.PassAsync(h.Revocation, 100, CancellationToken.None);
+        Assert.Equal(2, h.Log.Lines.Count(KeyUnreadable));
+    }
+
+    [Fact]
+    public async Task ASinkThatCannotReadTheKeyWarnsOnceAnHourAndStillThrows()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        h.Protector.BrokenPurpose = "provider-grant-key";
+        EfProviderGrantStore<GrantContext> node = h.Node();
+
+        // The capture counts the throw as sink-failed; the store says why.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            node.AcceptAsync(h.Tokens(client: App, bound: h.Subject), default)
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            node.AcceptAsync(h.Tokens(client: App, bound: h.Subject), default)
+        );
+
+        string line = Assert.Single(h.Log.Lines, line =>
+            line.Contains("was not stored", StringComparison.Ordinal)
+        );
+        Assert.StartsWith("Warning ", line, StringComparison.Ordinal);
+        Assert.Contains(
+            "a provider token of apple was not stored",
+            line,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain("canary", line, StringComparison.Ordinal);
+        Assert.Single(await h.RowsAsync());
+    }
+
+    [Fact]
     public async Task EachProcessWrapsTheKeyRowAgainWithTheCurrentKey()
     {
         await using GrantHarness h = await GrantHarness.CreateAsync(false);
@@ -699,6 +759,12 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Equal(0, await h.PassAsync());
         Assert.Equal(1, await h.KeyRowsAsync());
     }
+
+    private static bool KeyUnreadable(string line) =>
+        line.Contains(
+            "so no grant was revoked or deleted",
+            StringComparison.Ordinal
+        );
 
     private static async Task KeyRaceAsync(bool postgres)
     {

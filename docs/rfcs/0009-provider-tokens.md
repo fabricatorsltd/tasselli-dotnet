@@ -1351,7 +1351,10 @@ Implementation notes for phase two, where the code reads this document one way:
   at one day, as the built-in revocation service caps it.
 - A null `AccessTokenExpiresAt` under `ApiAccess` is treated as a token that does not
   expire; the worst case is a dead token that later revokes as `AlreadyInvalid`.
-- Logs use direct `ILogger` calls, as the sibling Entity Framework stores do.
+- Logs use direct `ILogger` calls, as the sibling Entity Framework stores do. The lines
+  for a row that cannot be read are written once per provider and hour; the line for an
+  account hash key that cannot be read, and the warning of a sink call that cannot store
+  for that reason, once an hour. A lost key ring does not repeat them on every pass.
 - The account hash key is 32 random bytes made by the first node that writes, wrapped with
   `ISecretProtector` under `(authority, ["tasselli", "provider-grant-key"])` and kept in a key
   row of `provider_grants` itself (state 2, no subject, never due), so it needs no new host

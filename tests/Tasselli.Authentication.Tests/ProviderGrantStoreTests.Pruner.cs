@@ -57,6 +57,30 @@ public sealed partial class ProviderGrantStoreTests
         LeaseAsync(postgres: true);
 
     [Fact]
+    public async Task UnreadableRowsOfOneProviderAreLoggedOnceAnHourAndEachSignalled()
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(false);
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        await h.Store.AcceptAsync(
+            h.Tokens(subject: "apple-subject-2", bound: h.Subject),
+            default
+        );
+        await h.Store.QueueRevocationAsync(h.Subject, "apple", default);
+        h.Protector.Broken = true;
+
+        Assert.Equal(2, await h.PassAsync());
+
+        // A lost key ring makes every row unreadable: one line per provider
+        // and hour, while each row keeps its own signal.
+        Assert.Single(h.Log.Lines, UnreadableRow);
+        Assert.Equal(2, h.Signals.Written.Count);
+        h.F.Clock.Advance(TimeSpan.FromHours(6));
+        Assert.Equal(2, await h.PassAsync());
+        Assert.Equal(2, h.Log.Lines.Count(UnreadableRow));
+        Assert.Equal(4, h.Signals.Written.Count);
+    }
+
+    [Fact]
     public async Task AnUnsupportedProviderOfAQueuedRowIsDeletedAsAbandoned()
     {
         await using GrantHarness h = await GrantHarness.CreateAsync(false);
@@ -220,6 +244,12 @@ public sealed partial class ProviderGrantStoreTests
 
     // Holds every revocation until the returned source is set; entered
     // completes when the first one arrives.
+    private static bool UnreadableRow(string line) =>
+        line.Contains(
+            "A provider grant row of apple cannot be read",
+            StringComparison.Ordinal
+        );
+
     private static TaskCompletionSource Hold(GrantHarness h, out Task entered)
     {
         var arrived = new TaskCompletionSource(

@@ -873,7 +873,12 @@ two nodes do not revoke one row in one pass. A failed attempt is retried after o
 doubling to six hours, or after the provider's `RetryAfter` when that is longer, up to
 `MaximumUnlinkAttempts`; the last failure deletes the row as abandoned. A row it cannot
 read is never deleted: it is signalled, kept and tried again after six hours, so a node
-with a wrong key ring cannot destroy what another node can still read. A login that
+with a wrong key ring cannot destroy what another node can still read. Its error line is
+written once per provider and hour, and the line for an account hash key the node cannot
+read once an hour, so a lost key ring does not repeat them on every pass; the signal is
+still raised for each row. A login whose tokens cannot be stored for the same reason logs
+a warning with the provider id, once an hour, and the capture counts it `sink-failed`. A
+login that
 arrives while the pruner is revoking the same row keeps the row with its new token, but the
 revocation already sent can end the grant at the provider (Google ends the whole grant), so
 the stored token may already be dead: its later revocation answers `AlreadyInvalid` and
