@@ -55,10 +55,11 @@ registered first over the same context. It throws
 a context that holds no signals would report `Done` while the subject's
 signals stay.
 
-`AddTasselliProviderGrantStore<TContext>` ([the grant
-store](doc:oidc-login#let-tasselli-keep-and-revoke-the-grants)) registers its own
-participant, `tasselli.provider-grants`, at the `Product` stage with the store
-`provider_grants`, so you do not register another. It revokes the subject's provider
+`AddTasselliProviderGrantStore<TContext>`
+([the grant store](doc:oidc-login#let-tasselli-keep-and-revoke-the-grants))
+registers its own participant, `tasselli.provider-grants`, at the `Product` stage
+with the store `provider_grants`, so you do not register another. It revokes the
+subject's provider
 grants at the providers and deletes the rows. A grant the provider rejected or could not
 be reached for is kept and reported `Partial` with `Pending` and `RerunAfter`, never
 thrown, so `StopProductsAfterFailure` does not hold back later participants: run again
