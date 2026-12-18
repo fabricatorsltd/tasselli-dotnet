@@ -49,8 +49,8 @@ mode, fails `Create`.
 
 1. **Before the network.** The URL is absolute, at most 2048 characters,
    without user info or fragment, `https` (unless `RequireHttps` is off) and on
-   an allowed port. The host is not a single label (`intranet`) and does not
-   end in `.localhost`, `.local`, `.internal` or `.home.arpa`. The request sets
+   an allowed port. The host is at most 253 characters, not a single label
+   (`intranet`), and does not end in `.localhost`, `.local`, `.internal` or `.home.arpa`. The request sets
    no `Host` header, asks HTTP/2 at most and never `RequestVersionOrHigher`. An
    IP literal host must pass the address rule. In `AllowList` mode,
    `AllowAsync` answers.
@@ -65,6 +65,9 @@ mode, fails `Create`.
 3. **Response.** A `3xx` is returned to you as it is and never followed. At most
    `MaximumResponseBytes` of the body are read. With `Truncate` the rest is
    dropped and the connection closed; with `Fail` a longer body is refused.
+   A truncated body is the raw bytes with the original content headers,
+   `Content-Encoding` included, so a compressed or multi-byte body cut short
+   may not decode.
 
 The client never uses a proxy, whatever `HTTPS_PROXY` or
 `HttpClient.DefaultProxy` say: the address check runs in the connect callback,

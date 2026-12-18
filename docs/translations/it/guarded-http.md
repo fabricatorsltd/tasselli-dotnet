@@ -50,8 +50,8 @@ comunque per gli endpoint che ammette. `AllowList` senza `AllowAsync`, o
 
 1. **Prima della rete.** L'URL è assoluto, al massimo di 2048 caratteri, senza
    informazioni utente né frammento, `https` (salvo che `RequireHttps` sia
-   spento) e su una porta ammessa. L'host non è un'etichetta singola
-   (`intranet`) e non termina in `.localhost`, `.local`, `.internal` o
+   spento) e su una porta ammessa. L'host è al massimo di 253 caratteri,
+   non è un'etichetta singola (`intranet`) e non termina in `.localhost`, `.local`, `.internal` o
    `.home.arpa`. La richiesta non imposta un header `Host`, chiede al massimo
    HTTP/2 e mai `RequestVersionOrHigher`. Un host IP letterale deve superare la
    regola degli indirizzi. In modalità `AllowList` risponde `AllowAsync`.
@@ -67,7 +67,9 @@ comunque per gli endpoint che ammette. `AllowList` senza `AllowAsync`, o
 3. **Risposta.** Un `3xx` ti viene restituito così com'è e non viene mai
    seguito. Del corpo vengono letti al massimo `MaximumResponseBytes` byte. Con
    `Truncate` il resto viene scartato e la connessione chiusa; con `Fail` un
-   corpo più lungo è rifiutato.
+   corpo più lungo è rifiutato. Un corpo troncato è fatto dei byte grezzi con
+   gli header del contenuto originali, `Content-Encoding` compreso, quindi un
+   corpo compresso o multibyte tagliato potrebbe non decodificarsi.
 
 Il client non usa mai un proxy, qualunque cosa dicano `HTTPS_PROXY` o
 `HttpClient.DefaultProxy`: il controllo degli indirizzi avviene nel callback di

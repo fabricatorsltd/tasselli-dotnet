@@ -38,7 +38,7 @@ public enum GuardedPrivateNetwork
 /// <summary>What happens to a response body longer than GuardedHttpOptions.MaximumResponseBytes.</summary>
 public enum GuardedOverflow
 {
-    /// <summary>The first MaximumResponseBytes bytes are kept, the rest is dropped and the connection closed.</summary>
+    /// <summary>The first MaximumResponseBytes bytes are kept, the rest is dropped and the connection closed. The bytes are raw, with the original content headers, Content-Encoding included, so a truncated compressed or multi-byte body may not decode.</summary>
     Truncate = 0,
 
     /// <summary>The request throws GuardedDestinationException with the reason Overflow.</summary>

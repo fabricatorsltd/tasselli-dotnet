@@ -75,7 +75,10 @@ internal static class GuardedConnector
                 cancellationToken
             );
         }
-        catch (SocketException) when (settings.RefuseDnsErrors)
+        catch (Exception error)
+            when (settings.RefuseDnsErrors
+                && error is not OperationCanceledException
+            )
         {
             throw settings.Refuse(GuardedRefusal.NoAddress);
         }
@@ -101,8 +104,13 @@ internal static class GuardedConnector
             throw settings.Refuse(GuardedRefusal.NoAddress);
         }
 
-        foreach (IPAddress address in candidates)
+        foreach (IPAddress candidate in candidates)
         {
+            IPAddress address =
+                settings.AddressFamilies == GuardedAddressFamilies.IPv4Only
+                && candidate.IsIPv4MappedToIPv6
+                    ? candidate.MapToIPv4()
+                    : candidate;
             var socket = new Socket(
                 address.AddressFamily,
                 SocketType.Stream,

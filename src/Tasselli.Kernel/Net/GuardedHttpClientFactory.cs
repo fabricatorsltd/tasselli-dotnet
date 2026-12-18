@@ -11,6 +11,7 @@ namespace Tasselli.Kernel.Net;
 public static class GuardedHttpClientFactory
 {
     private const int MaximumUriLength = 2048;
+    private const int MaximumHostLength = 253;
     private const int MaximumBodyLimit = 16 * 1024 * 1024;
 
     // The IANA IPv4 Special-Purpose Address Registry as of its update of
@@ -115,6 +116,14 @@ public static class GuardedHttpClientFactory
             }
         );
         SocketsHttpHandler network = GuardedConnector.CreateHandler(settings);
+        // An HTTP/1.1 connect the request gave up on is not left running.
+        network.ConnectTimeout = TimeSpan.FromTicks(
+            Math.Min(
+                snapshot.ConnectTimeoutPerCandidate.Ticks
+                    * snapshot.MaximumCandidates,
+                snapshot.Timeout.Ticks
+            )
+        );
         network.PooledConnectionLifetime = snapshot.PooledConnectionLifetime;
         network.PooledConnectionIdleTimeout =
             snapshot.PooledConnectionIdleTimeout;
@@ -389,7 +398,8 @@ public static class GuardedHttpClientFactory
         private static bool NameAcceptable(string host)
         {
             string name = host.TrimEnd('.');
-            return name.Contains('.', StringComparison.Ordinal)
+            return name.Length <= MaximumHostLength
+                && name.Contains('.', StringComparison.Ordinal)
                 && !LocalSuffixes.Any(suffix =>
                     name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
                     || name.Equals(

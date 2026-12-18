@@ -10,7 +10,7 @@
   "The full address rule: every special-purpose block is refused.",
   "The private-use, shared and unique-local blocks (10/8, 100.64/10, 172.16/12, 192.168/16, fc00::/7) become reachable; unspecified, loopback, link-local and every other special-purpose block stay refused. Prefer AllowList with the exact endpoints.",
   "What happens to a response body longer than GuardedHttpOptions.MaximumResponseBytes.",
-  "The first MaximumResponseBytes bytes are kept, the rest is dropped and the connection closed.",
+  "The first MaximumResponseBytes bytes are kept, the rest is dropped and the connection closed. The bytes are raw, with the original content headers, Content-Encoding included, so a truncated compressed or multi-byte body may not decode.",
   "The request throws GuardedDestinationException with the reason Overflow.",
   "Why a guarded client refused a request. For the caller's code and logs only; never show it to a tenant.",
   "The URL, its scheme, port or host, a Host header, the HTTP version or an IP literal host was refused before the network.",

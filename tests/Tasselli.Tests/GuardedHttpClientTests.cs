@@ -162,7 +162,7 @@ public sealed class GuardedHttpClientTests
     [InlineData("64:ff9b::808:808", false)]
     [InlineData("1.1.1.1", true)]
     [InlineData("2606:4700:4700::1111", true)]
-    public void Mapped_and_transition_forms_are_read_as_their_target(
+    public void Mapped_forms_are_read_as_ipv4_and_transition_forms_are_refused(
         string address,
         bool expected
     ) =>
@@ -505,6 +505,118 @@ public sealed class GuardedHttpClientTests
     }
 
     [Fact]
+    public async Task Any_resolver_failure_has_no_address()
+    {
+        var network = new Network
+        {
+            Failure = new ArgumentOutOfRangeException("hostName"),
+        };
+        using HttpClient client = network.Create(new GuardedHttpOptions());
+
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                client.GetAsync(new Uri("https://service.example.test/"))
+            ),
+            GuardedRefusal.NoAddress
+        );
+    }
+
+    [Fact]
+    public async Task A_host_over_253_characters_is_refused_before_the_network()
+    {
+        // Labels of 49 characters and a dot, ending in ".test".
+        string Host(int length) =>
+            string.Concat(Enumerable.Repeat(new string('a', 49) + ".", 6))[
+                ..(length - 5)
+            ] + ".test";
+        Assert.Equal(253, Host(253).Length);
+        var network = new Network();
+        using HttpClient client = network.Create(new GuardedHttpOptions());
+
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                client.GetAsync(new Uri("https://" + Host(254) + "/"))
+            ),
+            GuardedRefusal.Url
+        );
+        Assert.Equal(0, network.Resolutions);
+
+        // The longest name passes the checks and reaches the resolver.
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                client.GetAsync(new Uri("https://" + Host(253) + "/"))
+            ),
+            GuardedRefusal.NoAddress
+        );
+        Assert.Equal(1, network.Resolutions);
+    }
+
+    [Fact]
+    public async Task AllowList_cancellation_follows_the_caller_token()
+    {
+        var network = new Network(IPAddress.Loopback) { Admit = _ => true };
+        using HttpClient waiting = network.Create(
+            Local(options =>
+            {
+                options.Destinations = GuardedDestinations.AllowList;
+                options.AllowAsync = async (_, cancellationToken) =>
+                {
+                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                    return true;
+                };
+            })
+        );
+        using var cancelled = new CancellationTokenSource(
+            TimeSpan.FromMilliseconds(100)
+        );
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            waiting.GetAsync(
+                new Uri("http://service.example.test:8080/"),
+                cancelled.Token
+            )
+        );
+
+        // A cancellation the caller did not ask for refuses the request.
+        using HttpClient throwing = network.Create(
+            Local(options =>
+            {
+                options.Destinations = GuardedDestinations.AllowList;
+                options.AllowAsync = (_, _) =>
+                    throw new OperationCanceledException();
+            })
+        );
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                throwing.GetAsync(new Uri("http://service.example.test:8080/"))
+            ),
+            GuardedRefusal.NotAllowed
+        );
+        Assert.Equal(0, network.Resolutions);
+    }
+
+    [Fact]
+    public async Task IPv4Only_connects_to_a_mapped_answer_as_ipv4()
+    {
+        using var server = new LocalServer(_ => Ok("mapped"));
+        var network = new Network(IPAddress.Loopback.MapToIPv6())
+        {
+            Admit = _ => true,
+        };
+        using HttpClient client = network.Create(
+            Local(options =>
+                options.AddressFamilies = GuardedAddressFamilies.IPv4Only
+            )
+        );
+
+        using HttpResponseMessage response = await client.GetAsync(
+            server.Uri("/")
+        );
+
+        Assert.Equal("mapped", await response.Content.ReadAsStringAsync());
+        Assert.Equal(new[] { IPAddress.Loopback }, network.Connects);
+    }
+
+    [Fact]
     public async Task AllowList_asks_the_callback_for_every_request()
     {
         using var server = new LocalServer(_ => Ok("allowed"));
@@ -713,16 +825,18 @@ public sealed class GuardedHttpClientTests
     }
 
     [Theory]
-    [InlineData(GuardedOverflow.Truncate, 10, "0123456789")]
-    [InlineData(GuardedOverflow.Fail, 11, "0123456789a")]
-    [InlineData(GuardedOverflow.Truncate, 0, "")]
-    public async Task A_body_within_the_limit_is_returned(
+    [InlineData(GuardedOverflow.Truncate, 11)]
+    [InlineData(GuardedOverflow.Fail, 11)]
+    [InlineData(GuardedOverflow.Truncate, 64)]
+    public async Task A_body_within_the_limit_is_returned_whole(
         GuardedOverflow overflow,
-        int limit,
-        string expected
+        int limit
     )
     {
-        using var server = new LocalServer(_ => Ok("0123456789a"));
+        using var server = new LocalServer(_ => KeepAliveOk("0123456789a"))
+        {
+            KeepAlive = true,
+        };
         var network = new Network(IPAddress.Loopback) { Admit = _ => true };
         using HttpClient client = network.Create(
             Local(options =>
@@ -732,16 +846,65 @@ public sealed class GuardedHttpClientTests
             })
         );
 
-        using HttpResponseMessage response = await client.GetAsync(
-            server.Uri("/")
+        for (int request = 0; request < 2; request++)
+        {
+            using HttpResponseMessage response = await client.GetAsync(
+                server.Uri("/")
+            );
+            Assert.Equal(
+                "0123456789a",
+                await response.Content.ReadAsStringAsync()
+            );
+            Assert.Equal(11, response.Content.Headers.ContentLength);
+            Assert.Equal(
+                "text/plain",
+                response.Content.Headers.ContentType?.MediaType
+            );
+        }
+        // A body read to its end leaves the connection in the pool.
+        Assert.Equal(1, server.Connections);
+    }
+
+    [Theory]
+    [InlineData(10)]
+    [InlineData(0)]
+    public async Task A_longer_body_is_truncated_and_its_connection_closed(
+        int limit
+    )
+    {
+        // Larger than the handler buffers, so part of it is still unread.
+        string body = new('x', 256 * 1024);
+        using var server = new LocalServer(_ => KeepAliveOk(body))
+        {
+            KeepAlive = true,
+        };
+        var network = new Network(IPAddress.Loopback) { Admit = _ => true };
+        using HttpClient client = network.Create(
+            Local(options =>
+            {
+                options.MaximumResponseBytes = limit;
+                options.ResponseOverflow = GuardedOverflow.Truncate;
+            })
         );
 
-        Assert.Equal(expected, await response.Content.ReadAsStringAsync());
-        Assert.Equal(limit, response.Content.Headers.ContentLength);
-        Assert.Equal(
-            "text/plain",
-            response.Content.Headers.ContentType?.MediaType
-        );
+        for (int request = 1; request <= 2; request++)
+        {
+            using HttpResponseMessage response = await client.GetAsync(
+                server.Uri("/")
+            );
+            Assert.Equal(
+                body[..limit],
+                await response.Content.ReadAsStringAsync()
+            );
+            Assert.Equal(limit, response.Content.Headers.ContentLength);
+            Assert.Equal(
+                "text/plain",
+                response.Content.Headers.ContentType?.MediaType
+            );
+            // The rest of the body is dropped with the connection, so the
+            // next request opens a new one.
+            Assert.Equal(request, server.Connections);
+        }
     }
 
     [Fact]
@@ -784,6 +947,12 @@ public sealed class GuardedHttpClientTests
         configure?.Invoke(options);
         return options;
     }
+
+    private static string KeepAliveOk(string body) =>
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: "
+        + Encoding.ASCII.GetByteCount(body)
+        + "\r\n\r\n"
+        + body;
 
     private static string Ok(string body) =>
         "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: "
@@ -876,6 +1045,8 @@ public sealed class GuardedHttpClientTests
 
         public int Connections => Volatile.Read(ref _connections);
 
+        public bool KeepAlive { get; init; }
+
         public LocalServer(Func<int, string> respond)
         {
             _listener.Start();
@@ -928,31 +1099,41 @@ public sealed class GuardedHttpClientTests
             }
         }
 
+        // Answers every request of a connection while KeepAlive is set,
+        // else only the first.
         private async Task AnswerAsync(
             TcpClient accepted,
             Func<int, string> respond
         )
         {
             NetworkStream stream = accepted.GetStream();
-            var request = new StringBuilder();
+            string pending = "";
             byte[] buffer = new byte[4096];
-            while (
-                !request
-                    .ToString()
-                    .Contains("\r\n\r\n", StringComparison.Ordinal)
-            )
+            do
             {
-                int read = await stream.ReadAsync(buffer, _stop.Token);
-                if (read == 0)
+                int end;
+                while (
+                    (
+                        end = pending.IndexOf(
+                            "\r\n\r\n",
+                            StringComparison.Ordinal
+                        )
+                    ) < 0
+                )
                 {
-                    break;
+                    int read = await stream.ReadAsync(buffer, _stop.Token);
+                    if (read == 0)
+                    {
+                        return;
+                    }
+                    pending += Encoding.ASCII.GetString(buffer, 0, read);
                 }
-                request.Append(Encoding.ASCII.GetString(buffer, 0, read));
-            }
-            await stream.WriteAsync(
-                Encoding.ASCII.GetBytes(respond(Port)),
-                _stop.Token
-            );
+                pending = pending[(end + 4)..];
+                await stream.WriteAsync(
+                    Encoding.ASCII.GetBytes(respond(Port)),
+                    _stop.Token
+                );
+            } while (KeepAlive);
         }
     }
 }
