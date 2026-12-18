@@ -146,11 +146,13 @@ Not implemented. Line references are to `main` at `37a0a967`.
 public static class StandardWebhookSigner
 {
     public const string SecretPrefix = "whsec_";
-    public const int MinimumSecretBytes = 32;
+    public const int MinimumSecretBytes = 24;
+    public const int MaximumSecretBytes = 64;
+    public const int GeneratedSecretBytes = 32;
     public const int MaximumSecrets = 3;
     public static readonly TimeSpan DefaultTolerance = TimeSpan.FromMinutes(5);
 
-    /// <summary>The key of a "whsec_" secret: the base64 of at least 32 bytes.</summary>
+    /// <summary>The key of a "whsec_" secret: the base64 of 24 to 64 bytes.</summary>
     public static bool TryParseSecret(string? secret, out byte[] key);
 
     /// <summary>A new "whsec_" secret of 32 random bytes.</summary>
@@ -184,9 +186,14 @@ public enum WebhookVerification
 
 Rules:
 
-- `TryParseSecret` and `Sign` keep the behavior of `WebhookSigning`
-  (`:18-48`). `SignatureHeader` refuses an empty key list or more than 3
-  keys.
+- `Sign` keeps the behavior of `WebhookSigning` (`:43-48`).
+  `TryParseSecret` keeps its parsing (`:18-39`) but accepts keys of 24 to
+  64 bytes, the range of the Standard Webhooks specification ("Between 24
+  bytes (192 bits) and 64 bytes (512 bits)"), instead of at least 32;
+  `GenerateSecret` still makes 32 bytes. The detection sink keeps its own
+  32 byte minimum and now refuses a key over 64 bytes. This was settled
+  after acceptance (see [Unresolved questions](#unresolved-questions)).
+  `SignatureHeader` refuses an empty key list or more than 3 keys.
 - `Verify`:
   1. checks presence and shape. The timestamp is parsed with
      `long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture)`,
@@ -534,6 +541,13 @@ acceptance:
 - **Detection sink on the guarded client:** no. Its endpoint is the
   operator's own configuration, and a private collector is legitimate
   there.
+
+Settled after acceptance, during implementation:
+
+- **Secret length:** `TryParseSecret` accepts 24 to 64 bytes, as the
+  specification allows, so a receiver can read a compliant sender's
+  secret, such as the 24 byte secret of the reference vectors.
+  `GenerateSecret` keeps 32 bytes. The RFC first said at least 32.
 
 ## Future possibilities
 

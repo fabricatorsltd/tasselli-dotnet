@@ -210,7 +210,7 @@ Standard Webhooks.
 | Opzione | Predefinito | Significato |
 | --- | --- | --- |
 | `Endpoint` | nessuno | Un URL `https` assoluto senza credenziali né frammento |
-| `Secrets` | nessuno | Da 1 a 3 segreti, ciascuno `whsec_` e il base64 di almeno 32 byte |
+| `Secrets` | nessuno | Da 1 a 3 segreti, ciascuno `whsec_` e il base64 di 32-64 byte |
 | `Timeout` | 10 secondi | Sopra zero e al massimo **50 secondi** |
 | `IncludeSourceAddress` | `true` | Inserisce l'indirizzo del client nel payload |
 

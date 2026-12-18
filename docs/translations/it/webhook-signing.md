@@ -13,7 +13,9 @@ non vede nessun cambiamento.
 Un segreto è `whsec_` e il base64 della chiave. `GenerateSecret()` restituisce
 un nuovo segreto di 32 byte casuali; mostralo al ricevente una sola volta e
 conservalo nel tuo archivio dei segreti. `TryParseSecret` legge la chiave di un
-segreto e rifiuta tutto ciò che non è `whsec_` e il base64 di almeno 32 byte.
+segreto e rifiuta tutto ciò che non è `whsec_` e il base64 di 24-64 byte,
+l'intervallo indicato dalla specifica, quindi legge il segreto di qualsiasi
+mittente conforme.
 
 ```csharp
 string secret = StandardWebhookSigner.GenerateSecret();

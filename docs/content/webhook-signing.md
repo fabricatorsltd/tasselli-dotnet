@@ -13,7 +13,8 @@ that does not call it sees no change.
 A secret is `whsec_` and the base64 of the key. `GenerateSecret()` returns a
 new secret of 32 random bytes; show it to the receiver once and keep it in your
 secret store. `TryParseSecret` reads the key of a secret and refuses anything
-that is not `whsec_` and the base64 of at least 32 bytes.
+that is not `whsec_` and the base64 of 24 to 64 bytes, the range the
+specification gives, so it reads the secret of any compliant sender.
 
 ```csharp
 string secret = StandardWebhookSigner.GenerateSecret();

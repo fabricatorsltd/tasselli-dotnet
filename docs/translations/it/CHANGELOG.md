@@ -175,14 +175,15 @@
   ricompilare nulla.
 - `StandardWebhookSigner` e `WebhookVerification` in `Tasselli.Kernel`
   (namespace `Tasselli.Kernel.Webhooks`) firmano e verificano i messaggi Standard
-  Webhooks `v1`: `GenerateSecret`, `TryParseSecret`, `Sign`, `SignatureHeader` per
-  da 1 a 3 chiavi, e `Verify`, che confronta il MAC in tempo costante prima di
+  Webhooks `v1`: `GenerateSecret` (32 byte), `TryParseSecret` (da 24 a 64 byte,
+  l'intervallo della specifica), `Sign`, `SignatureHeader` per da 1 a 3 chiavi, e `Verify`, che confronta il MAC in tempo costante prima di
   giudicare il timestamp, così `OutsideTolerance` indica un messaggio autenticato.
   `Valid`, `MissingHeader`, `Malformed` (un id oltre i 256 caratteri, un timestamp
   che non è fatto di sole cifre, un header oltre 8 KiB o con più di 16 voci),
   `NoMatch` e `OutsideTolerance`; la tolleranza va da 1 secondo a 1 ora. Il sink
-  webhook del rilevamento ora firma con esso e invia gli stessi byte di prima. Un
-  host che non lo chiama non vede nessun cambiamento (RFC 0012).
+  webhook del rilevamento ora firma con esso e invia gli stessi byte di prima;
+  mantiene il suo minimo di 32 byte e ora rifiuta un segreto oltre i 64 byte alla
+  registrazione. Un host che non lo chiama non vede nessun cambiamento (RFC 0012).
 - `GuardedHttpClientFactory.Create(GuardedHttpOptions)` in `Tasselli.Kernel` (namespace
   `Tasselli.Kernel.Net`) crea un `HttpClient` per URL scelti da tenant o clienti.
   Rifiuta ogni indirizzo dei registri IANA a uso speciale, il multicast e l'intervallo

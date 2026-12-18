@@ -459,6 +459,14 @@ public sealed class WebhookSinkTests
         Reject(o =>
             o.Secrets = ["whsec_" + Convert.ToBase64String(new byte[31])]
         );
+        Reject(o =>
+            o.Secrets = ["whsec_" + Convert.ToBase64String(new byte[65])]
+        );
+        WebhookSinkSettings.From(
+            Options(o =>
+                o.Secrets = ["whsec_" + Convert.ToBase64String(new byte[64])]
+            )
+        );
         Reject(o => o.Secrets = [Convert.ToBase64String(new byte[32])]);
         Reject(o => o.Secrets = ["whsec_!!not base64!!"]);
         Assert.Throws<ArgumentOutOfRangeException>(() =>

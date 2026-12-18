@@ -205,7 +205,7 @@ Webhooks layout.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `Endpoint` | none | An absolute `https` URL without credentials or fragment |
-| `Secrets` | none | 1 to 3 secrets, each `whsec_` and the base64 of at least 32 bytes |
+| `Secrets` | none | 1 to 3 secrets, each `whsec_` and the base64 of 32 to 64 bytes |
 | `Timeout` | 10 seconds | Above zero and at most **50 seconds** |
 | `IncludeSourceAddress` | `true` | Puts the client address in the payload |
 

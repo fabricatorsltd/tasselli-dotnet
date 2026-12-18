@@ -33,8 +33,14 @@ public static class StandardWebhookSigner
     /// <summary>The prefix of a secret: "whsec_" and the base64 of the key.</summary>
     public const string SecretPrefix = "whsec_";
 
-    /// <summary>The shortest key TryParseSecret accepts, in bytes.</summary>
-    public const int MinimumSecretBytes = 32;
+    /// <summary>The shortest key TryParseSecret accepts, in bytes: 24, the Standard Webhooks minimum.</summary>
+    public const int MinimumSecretBytes = 24;
+
+    /// <summary>The longest key TryParseSecret accepts, in bytes: 64, the Standard Webhooks maximum.</summary>
+    public const int MaximumSecretBytes = 64;
+
+    /// <summary>The key length GenerateSecret uses, in bytes.</summary>
+    public const int GeneratedSecretBytes = 32;
 
     /// <summary>The most keys that sign one message, so a secret can be rotated without a gap.</summary>
     public const int MaximumSecrets = 3;
@@ -49,7 +55,7 @@ public static class StandardWebhookSigner
     private static readonly TimeSpan MinimumTolerance = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan MaximumTolerance = TimeSpan.FromHours(1);
 
-    /// <summary>Reads the key of a "whsec_" secret: the base64 of at least 32 bytes. Returns false, with an empty key, for anything else.</summary>
+    /// <summary>Reads the key of a "whsec_" secret: the base64 of 24 to 64 bytes, the range the Standard Webhooks specification gives. Returns false, with an empty key, for anything else.</summary>
     /// <param name="secret">The secret, "whsec_" and base64.</param>
     /// <param name="key">The decoded key, or an empty array when the secret is refused.</param>
     /// <returns>Whether the secret is well formed and long enough.</returns>
@@ -67,7 +73,7 @@ public static class StandardWebhookSigner
         byte[] buffer = new byte[encoded.Length];
         if (
             !Convert.TryFromBase64Chars(encoded, buffer, out int written)
-            || written < MinimumSecretBytes
+            || written is < MinimumSecretBytes or > MaximumSecretBytes
         )
         {
             return false;
@@ -81,10 +87,10 @@ public static class StandardWebhookSigner
     public static string GenerateSecret() =>
         SecretPrefix
         + Convert.ToBase64String(
-            RandomNumberGenerator.GetBytes(MinimumSecretBytes)
+            RandomNumberGenerator.GetBytes(GeneratedSecretBytes)
         );
 
-    /// <summary>"v1," and the base64 HMAC-SHA256 of id, ".", timestamp, "." and body under one key. Any key length works here; TryParseSecret enforces the 32 byte minimum.</summary>
+    /// <summary>"v1," and the base64 HMAC-SHA256 of id, ".", timestamp, "." and body under one key. Any key length works here; TryParseSecret enforces 24 to 64 bytes.</summary>
     /// <param name="key">The signing key.</param>
     /// <param name="id">The webhook-id value.</param>
     /// <param name="timestamp">The webhook-timestamp value, unix seconds.</param>

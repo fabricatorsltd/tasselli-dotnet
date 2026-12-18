@@ -8,7 +8,7 @@ public sealed class WebhookSinkOptions
     /// <summary>The HTTPS endpoint.</summary>
     public Uri? Endpoint { get; set; }
 
-    /// <summary>1 to 3 signing secrets, each "whsec_" and the base64 of at least 32 bytes; one signature per secret.</summary>
+    /// <summary>1 to 3 signing secrets, each "whsec_" and the base64 of 32 to 64 bytes; one signature per secret.</summary>
     public ImmutableArray<string> Secrets { get; set; } = [];
 
     /// <summary>The request timeout.</summary>

@@ -12,8 +12,7 @@ public sealed class StandardWebhookSignerTests
     // https://github.com/standard-webhooks/standard-webhooks at
     // d897a9ffdcbb694d8b7fcfbbe18aba43fe0dbddf:
     // libraries/csharp/StandardWebhooks.Tests/WebhookTest.cs and
-    // libraries/go/webhook_test.go. The vector secret holds 24 bytes, below the
-    // 32 TryParseSecret asks, so the tests decode it directly.
+    // libraries/go/webhook_test.go. The vector secret holds 24 bytes.
     private const string VectorSecret = "MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
     private const string VectorId = "msg_p5jXN8AQM9LWM0D4loKWxJek";
     private const long VectorTimestamp = 1614265330;
@@ -382,24 +381,60 @@ public sealed class StandardWebhookSignerTests
     }
 
     [Fact]
-    public void Secrets_are_whsec_and_at_least_32_bytes()
+    public void Generated_secrets_are_whsec_and_32_bytes()
     {
         string secret = StandardWebhookSigner.GenerateSecret();
         Assert.StartsWith("whsec_", secret, StringComparison.Ordinal);
         Assert.True(
             StandardWebhookSigner.TryParseSecret(secret, out byte[] key)
         );
+        Assert.Equal(StandardWebhookSigner.GeneratedSecretBytes, key.Length);
         Assert.Equal(32, key.Length);
         Assert.NotEqual(secret, StandardWebhookSigner.GenerateSecret());
+    }
 
-        Assert.False(
+    // The specification: "Random. Between 24 bytes (192 bits) and 64 bytes
+    // (512 bits)", spec/standard-webhooks.md at the commit cited above.
+    [Theory]
+    [InlineData(23, false)]
+    [InlineData(24, true)]
+    [InlineData(32, true)]
+    [InlineData(64, true)]
+    [InlineData(65, false)]
+    public void Secrets_hold_24_to_64_bytes(int length, bool accepted)
+    {
+        byte[] bytes = Key(7)[..Math.Min(length, 32)];
+        bytes = [.. bytes, .. new byte[length - bytes.Length]];
+        Assert.Equal(
+            accepted,
             StandardWebhookSigner.TryParseSecret(
-                "whsec_" + VectorSecret,
-                out byte[] refused
+                "whsec_" + Convert.ToBase64String(bytes),
+                out byte[] key
             )
         );
+        Assert.Equal(accepted ? bytes : Array.Empty<byte>(), key);
+    }
+
+    [Fact]
+    public void The_reference_secret_parses_and_other_shapes_are_refused()
+    {
+        Assert.True(
+            StandardWebhookSigner.TryParseSecret(
+                "whsec_" + VectorSecret,
+                out byte[] key
+            )
+        );
+        Assert.Equal(VectorKey, key);
+        Assert.Equal(
+            VectorSignature,
+            StandardWebhookSigner.Sign(key, VectorId, VectorTimestamp, Body)
+        );
+
+        string secret = StandardWebhookSigner.GenerateSecret();
+        Assert.False(
+            StandardWebhookSigner.TryParseSecret(null, out byte[] refused)
+        );
         Assert.Empty(refused);
-        Assert.False(StandardWebhookSigner.TryParseSecret(null, out _));
         Assert.False(
             StandardWebhookSigner.TryParseSecret(
                 secret["whsec_".Length..],
