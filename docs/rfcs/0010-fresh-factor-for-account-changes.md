@@ -4,7 +4,7 @@
 - Target version: 0.36.0
 - Created: 2026-12-17
 - Discussion: [#17](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/17)
-- Tracking issue: None
+- Tracking issue: [#18](https://github.com/fabricatorsltd/tasselli-dotnet/issues/18)
 - Supersedes: None
 - Superseded by: None
 
