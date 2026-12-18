@@ -2323,8 +2323,14 @@ public sealed partial class StrongAuthenticationService(
                 AuthenticationOperation.RegenerateRecovery => "recovery_codes",
                 _ => "enroll",
             },
-            // A removal checks the removed factor's level after.
-            operation != AuthenticationOperation.RemoveFactor,
+            // A removal checks the removed factor's level after; an
+            // enrollment counts its pass once, at the completion.
+            operation switch
+            {
+                AuthenticationOperation.RemoveFactor => false,
+                AuthenticationOperation.RegenerateRecovery => true,
+                _ => completing is not null,
+            },
             token
         );
         return new(

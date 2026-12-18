@@ -1682,6 +1682,34 @@ public sealed partial class SessionHttpTests
         );
     }
 
+    [Fact]
+    public async Task AnEnrollmentIsCountedOnce()
+    {
+        await using var host = new HttpFixture();
+        var policies = new AccountChangePolicies();
+        await StartAccountChangeAsync(host, policies);
+        using var device = new PasskeyTests.SoftwareAuthenticator(
+            "https://example.test"
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string secret = await EnrollTotpAsync(caller, host);
+        policies.AccountChange = new(
+            AccountChangeMode.FreshFactor,
+            AccountChangeRemovalLevel.MatchRemoved
+        );
+        var counted = new ConcurrentQueue<(string, string)>();
+        using MeterListener listener = ListenChecks(counted);
+
+        // Begin and completion check the same proof; the pass counts once.
+        host.State.Base.Clock.Advance();
+        await EnrollPasskeyAsync(
+            caller,
+            device,
+            await ChangeProofAsync(caller, host, secret)
+        );
+        Assert.Equal([("enroll", "allowed")], counted);
+    }
+
     // New recovery codes through a TOTP account change proof; returns them.
     private static async Task<string[]> RegenerateWithTotpAsync(
         LoginHost host,
