@@ -360,16 +360,19 @@ public static class TasselliIdentityRegistration
                 _ => AccountResolverCheck.Registered(services),
                 AccountResolverCheck.StartMessage
             )
+            .Validate(
+                options => AccountChangeRegistration.Kept(options, services),
+                AccountChangeRegistration.StartMessage
+            )
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         // The scope carries the account change rules, so a service the host
         // resolves applies FreshFactor whatever its authority (RFC 0010). No
         // dependency to validate, so a factory loses nothing at build.
         services.Replace(
-            ServiceDescriptor.Scoped(provider => new AuthenticationActorScope
-            {
-                ChangeRules = new(() => AccountChangeSupport.From(provider)),
-            })
+            ServiceDescriptor.Scoped<AuthenticationActorScope>(
+                AccountChangeRegistration.Scope
+            )
         );
         // The hour each subject last raised tasselli.account-change.refused.
         services.TryAddSingleton<DeviceKeySignalState>();

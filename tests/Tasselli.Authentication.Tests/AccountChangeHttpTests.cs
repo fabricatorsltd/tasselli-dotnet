@@ -2077,6 +2077,45 @@ public sealed partial class SessionHttpTests
         }
     }
 
+    [Theory]
+    [InlineData(AccountChangeMode.Session)]
+    [InlineData(AccountChangeMode.FreshFactor)]
+    public async Task AHostScopeRegisteredAfterIdentityFailsStartOnlyInFreshFactorMode(
+        AccountChangeMode mode
+    )
+    {
+        await using var host = new HttpFixture();
+        Task start = StartAccountChangeAsync(
+            host,
+            new AccountChangePolicies(),
+            identity: options => options.AccountChange.Mode = mode,
+            after: services =>
+            {
+                services.AddScoped<AuthenticationActorScope>();
+                services.RemoveAll<IStrongAuthenticationAuthority>();
+                services.AddScoped<IStrongAuthenticationAuthority>(
+                    provider => new HostAuthority(
+                        new TasselliHttpAuthenticationAuthority(
+                            provider.GetRequiredService<IHttpContextAccessor>(),
+                            provider.GetRequiredService<TasselliAuthenticationPolicy>()
+                        )
+                    )
+                );
+            }
+        );
+        if (mode == AccountChangeMode.Session)
+        {
+            await start;
+            return;
+        }
+        Exception error = await Assert.ThrowsAnyAsync<Exception>(() => start);
+        Assert.Contains(
+            "AuthenticationActorScope",
+            error.ToString(),
+            StringComparison.Ordinal
+        );
+    }
+
     // New recovery codes through a TOTP account change proof; returns them.
     private static async Task<string[]> RegenerateWithTotpAsync(
         LoginHost host,

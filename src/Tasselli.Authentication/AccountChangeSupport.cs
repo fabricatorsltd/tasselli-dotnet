@@ -114,3 +114,45 @@ internal static class AccountChangeTelemetry
             new KeyValuePair<string, object?>("outcome", outcome)
         );
 }
+
+// The actor scope Tasselli identity registers carries the account change
+// rules. A host that registers its own scope afterwards drops them, and a
+// service it resolves under its own authority then keeps the session rule:
+// with FreshFactor in the host options, start fails instead.
+internal static class AccountChangeRegistration
+{
+    internal const string StartMessage =
+        "TasselliIdentityOptions.AccountChange.Mode is FreshFactor, but an AuthenticationActorScope registered after AddTasselliIdentity replaces the one that carries the account change rules, and the IStrongAuthenticationAuthority does not supply them. Register your scope before AddTasselliIdentity, or keep Tasselli's.";
+
+    internal static AuthenticationActorScope Scope(IServiceProvider provider) =>
+        new() { ChangeRules = new(() => AccountChangeSupport.From(provider)) };
+
+    internal static bool Kept(
+        TasselliIdentityOptions options,
+        IServiceCollection services
+    )
+    {
+        if (options.AccountChange.Mode != AccountChangeMode.FreshFactor)
+        {
+            return true;
+        }
+        ServiceDescriptor? scope = services.LastOrDefault(descriptor =>
+            descriptor.ServiceType == typeof(AuthenticationActorScope)
+            && !descriptor.IsKeyedService
+        );
+        ServiceDescriptor? authority = services.LastOrDefault(descriptor =>
+            descriptor.ServiceType == typeof(IStrongAuthenticationAuthority)
+            && !descriptor.IsKeyedService
+        );
+        return scope?.ImplementationFactory?.Method
+                == (
+                    (Func<IServiceProvider, AuthenticationActorScope>)Scope
+                ).Method
+            || (
+                authority?.ImplementationType
+                ?? authority?.ImplementationInstance?.GetType()
+            )
+                is { } type
+                && typeof(IAccountChangeAuthority).IsAssignableFrom(type);
+    }
+}
