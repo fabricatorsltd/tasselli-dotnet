@@ -22,6 +22,13 @@ public sealed class WebhookSinkTests
     private const string VectorSignature =
         "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=";
 
+    // HMAC-SHA256 computed outside .NET for the published vector under the
+    // vector key, Secret(1) and Secret(2), in that order.
+    private const string GoldenHeader =
+        "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE= "
+        + "v1,frM35V2Z51bxs4v81I6TpLnscXkhXtKLP/7WPYVyj3A= "
+        + "v1,kGpG/yuwCeZYF+Ppcyms3mkVMojn+L+mC4p/VTLOQiA=";
+
     private static readonly Guid AlertId = Guid.Parse(
         "6f1c1f0e-5b1c-4a52-9a3f-0d3c2a9b7e11"
     );
@@ -136,6 +143,51 @@ public sealed class WebhookSinkTests
                 now,
                 TimeSpan.FromMinutes(5)
             )
+        );
+    }
+
+    [Fact]
+    public void TheSignatureHeaderKeepsItsWireBytes() =>
+        Assert.Equal(
+            GoldenHeader,
+            WebhookSigning.Header(
+                [Key(VectorSecret), Key(Secret(1)), Key(Secret(2))],
+                VectorId,
+                VectorTimestamp,
+                Encoding.UTF8.GetBytes(VectorBody)
+            )
+        );
+
+    [Fact]
+    public async Task TheSinkSignsTheBytesItSends()
+    {
+        using Harness sink = Build(options =>
+            options.Secrets = [Secret(1), Secret(2)]
+        );
+        await sink.Sink.DeliverAsync(Alert(), default);
+
+        Captured request = Assert.Single(sink.Handler.Requests);
+        byte[] content =
+        [
+            .. Encoding.UTF8.GetBytes(
+                request.Headers["webhook-id"]
+                    + "."
+                    + request.Headers["webhook-timestamp"]
+                    + "."
+            ),
+            .. request.Body,
+        ];
+        Assert.Equal(
+            string.Join(
+                ' ',
+                new[] { Secret(1), Secret(2) }.Select(secret =>
+                    "v1,"
+                    + Convert.ToBase64String(
+                        HMACSHA256.HashData(Key(secret), content)
+                    )
+                )
+            ),
+            request.Headers["webhook-signature"]
         );
     }
 
