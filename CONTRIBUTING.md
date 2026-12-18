@@ -44,6 +44,20 @@ tradeoff cannot be read from the diff. The types and scopes this repository uses
 Never list an AI tool, agent or bot as `Co-authored-by` in a commit, including commits made by this
 project's own automation. Co-author credit is for people.
 
+When a commit belongs to an issue, end its subject with the issue number:
+
+```text
+feat: add the account change contracts (#18)
+```
+
+Close the issue by hand once all of its work is on `main`.
+
+## Issues and milestones
+
+An issue that ships in a release belongs to the milestone named after that version, such as `0.36.0`.
+Keep versions out of issue titles. When the target release changes, move the issue to the other milestone.
+The milestone is closed when its version is tagged.
+
 ## Licensing and provenance
 
 Submit only work you have the right to contribute. By submitting it, you agree that it is licensed under
