@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Data.Common;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Globalization;
@@ -12,6 +13,8 @@ using Isopoh.Cryptography.Argon2;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Tasselli.Application.Security;
@@ -803,6 +806,22 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
                         services.AddSingleton<IEmailLinkLoginMailer>(
                             host.EmailLinks
                         );
+                        services.AddSingleton<
+                            IDbContextFactory<PasswordContext>
+                        >(
+                            Unflushed(
+                                host.Login.F.Factory,
+                                options => new PasswordContext(options)
+                            )
+                        );
+                        services.AddSingleton<
+                            IDbContextFactory<PrimitivesContext>
+                        >(
+                            Unflushed(
+                                host.Login.R.Intents,
+                                options => new PrimitivesContext(options)
+                            )
+                        );
                     }
                 );
                 await host.BuildAsync(catalog, attempts, planted);
@@ -1304,6 +1323,63 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             DateTimeOffset now,
             CancellationToken cancellationToken
         ) => Task.FromResult(false);
+    }
+
+    // The fixtures' SQLite files without the flush to disk at each commit
+    // (synchronous OFF). A padded request commits three or four times
+    // (limiter windows, the intent); flushed to the drive (F_FULLFSYNC on a
+    // Mac SSD: 12-18 ms a commit), the commits alone came to the 50 ms
+    // padding, and in some runs an arm overran in half its requests. The
+    // same queries and transactions still run; only the durability of a
+    // test database goes.
+    private static ContextFactory<TContext> Unflushed<TContext>(
+        IDbContextFactory<TContext> fixture,
+        Func<DbContextOptions<TContext>, TContext> create
+    )
+        where TContext : DbContext
+    {
+        string connection;
+        using (TContext context = fixture.CreateDbContext())
+        {
+            connection = context.Database.GetConnectionString()!;
+        }
+        DbContextOptions<TContext> options =
+            new DbContextOptionsBuilder<TContext>()
+                .UseSqlite(connection)
+                .AddInterceptors(new NoFlush())
+                .Options;
+        return new ContextFactory<TContext>(() => create(options));
+    }
+
+    private sealed class ContextFactory<TContext>(Func<TContext> create)
+        : IDbContextFactory<TContext>
+        where TContext : DbContext
+    {
+        public TContext CreateDbContext() => create();
+    }
+
+    private sealed class NoFlush : DbConnectionInterceptor
+    {
+        public override void ConnectionOpened(
+            DbConnection connection,
+            ConnectionEndEventData eventData
+        )
+        {
+            using DbCommand command = connection.CreateCommand();
+            command.CommandText = "PRAGMA synchronous = OFF";
+            command.ExecuteNonQuery();
+        }
+
+        public override async Task ConnectionOpenedAsync(
+            DbConnection connection,
+            ConnectionEndEventData eventData,
+            CancellationToken cancellationToken = default
+        )
+        {
+            await using DbCommand command = connection.CreateCommand();
+            command.CommandText = "PRAGMA synchronous = OFF";
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
     }
 
     // Argon2id at test parameters (m=4096, t=1, p=1): the verification
