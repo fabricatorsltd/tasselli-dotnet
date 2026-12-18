@@ -1281,6 +1281,66 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task APasswordChangeRequiredSessionIsRefusedAsBeforeWhenItsRuleCannotBeRead()
+    {
+        await using var host = new HttpFixture();
+        var policies = new AccountChangePolicies();
+        IdentityFactsSource facts = Admitted(host);
+        facts.Principals[host.State.Base.Subject] = new(
+            host.State.Base.Subject,
+            []
+        )
+        {
+            Restriction = new(
+                SessionRestrictionKind.PasswordChangeRequired,
+                TimeSpan.FromHours(1)
+            ),
+        };
+        // A host principal source that reads no MFA policy, so the session
+        // scheme's rule read is the first one to reach the provider.
+        var last = new PrincipalMemo();
+        await StartAccountChangeAsync(host, policies, facts, after: services =>
+        {
+            services.RemoveAll<ISessionPrincipalSource>();
+            services.AddScoped<ISessionPrincipalSource>(
+                provider => new HostPrincipals(
+                    ActivatorUtilities.CreateInstance<TasselliSessionPrincipalSource>(
+                        provider
+                    ),
+                    policies,
+                    last
+                )
+            );
+        });
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string restricted = await RestrictedShapeAsync(caller);
+
+        // A failing policy provider neither signs the session out nor
+        // answers 500: the step-up route refuses the kind as before.
+        foreach (
+            Exception failure in new Exception[]
+            {
+                new StrongAuthenticationException(
+                    "Authentication.PolicyUnavailable"
+                ),
+                new InvalidOperationException("policy store down"),
+            }
+        )
+        {
+            policies.Failure = failure;
+            Assert.Equal(
+                restricted,
+                await ShapeAsync(
+                    await caller.SendAsync(
+                        Identity + "/step-up/totp",
+                        new { purpose = AccountChangePurpose }
+                    )
+                )
+            );
+        }
+    }
+
+    [Fact]
     public async Task APasswordChangeRequiredSessionOnStepUpIsRefusedAsBeforeAndBeforeAnyAccessCheck()
     {
         AccessPeer peer = new() { Address = ZoneInside };
@@ -2868,11 +2928,53 @@ public sealed partial class SessionHttpTests
         public Func<Task>? Interleave { get; set; }
     }
 
+    private sealed class PrincipalMemo
+    {
+        public SessionPrincipal? Principal { get; set; }
+    }
+
+    // Tasselli's source until the provider fails, then the principal it
+    // last resolved.
+    private sealed class HostPrincipals(
+        ISessionPrincipalSource inner,
+        AccountChangePolicies policies,
+        PrincipalMemo last
+    ) : ISessionPrincipalSource
+    {
+        public Task<SessionPrincipal?> ResolveAsync(
+            AuthenticationSubject subject,
+            string applicationId,
+            CancellationToken cancellationToken
+        ) => ResolveAsync(subject, applicationId, null, cancellationToken);
+
+        public async Task<SessionPrincipal?> ResolveAsync(
+            AuthenticationSubject subject,
+            string applicationId,
+            string? clientId,
+            CancellationToken cancellationToken
+        )
+        {
+            if (policies.Failure is not null)
+            {
+                return last.Principal;
+            }
+            last.Principal = await inner.ResolveAsync(
+                subject,
+                applicationId,
+                clientId,
+                cancellationToken
+            );
+            return last.Principal;
+        }
+    }
+
     private sealed class AccountChangePolicies : IIdentityPolicyProvider
     {
         public AccountChangePolicy? AccountChange { get; set; }
 
         public StrongAuthenticationMethods? AllowedFactors { get; set; }
+
+        public Exception? Failure { get; set; }
 
         public ValueTask<PasswordPolicy> GetPasswordPolicyAsync(
             IdentityPolicyContext context,
@@ -2883,14 +2985,16 @@ public sealed partial class SessionHttpTests
             IdentityPolicyContext context,
             CancellationToken cancellationToken
         ) =>
-            ValueTask.FromResult(
-                AllowedFactors is { } allowed
-                    ? new MfaPolicy
-                    {
-                        AccountChange = AccountChange,
-                        AllowedFactors = allowed,
-                    }
-                    : new MfaPolicy { AccountChange = AccountChange }
-            );
+            Failure is { } failure
+                ? ValueTask.FromException<MfaPolicy>(failure)
+                : ValueTask.FromResult(
+                    AllowedFactors is { } allowed
+                        ? new MfaPolicy
+                        {
+                            AccountChange = AccountChange,
+                            AllowedFactors = allowed,
+                        }
+                        : new MfaPolicy { AccountChange = AccountChange }
+                );
     }
 }

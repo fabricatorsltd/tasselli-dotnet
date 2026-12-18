@@ -248,13 +248,25 @@ public sealed class InteractiveSessionHandler(
             .GetEndpoint()
             ?.Metadata.GetMetadata<AccountChangeStepUpMetadata>()
             is not null
-        && await TasselliAssurance
-            .Service(Context.RequestServices, null)
-            .AccountChangeRuleAsync(
-                identity.Session.Authentication.Subject,
-                Context.RequestAborted
-            )
-            is { FreshFactor: true };
+        && await FreshFactorAsync(identity.Session.Authentication.Subject);
+
+    // A rule that cannot be read admits nothing: the session is refused as
+    // the route refuses its kind, not signed out.
+    private async Task<bool> FreshFactorAsync(AuthenticationSubject subject)
+    {
+        try
+        {
+            return await TasselliAssurance
+                .Service(Context.RequestServices, null)
+                .AccountChangeRuleAsync(subject, Context.RequestAborted)
+                is { FreshFactor: true };
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            InteractiveSessionLog.AccountChangeRuleUnavailable(Logger, error);
+            return false;
+        }
+    }
 
     private Task RejectAsync(
         int status,
@@ -274,3 +286,15 @@ public sealed class InteractiveSessionHandler(
 // written by this scheme is unchanged.
 internal sealed record SessionFailure(string Scheme, string Code, int Status)
     : ITasselliAuthenticationFailureFeature;
+
+internal static partial class InteractiveSessionLog
+{
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "The account change rule could not be read; the restricted session is refused on the step-up route."
+    )]
+    internal static partial void AccountChangeRuleUnavailable(
+        ILogger logger,
+        Exception error
+    );
+}
