@@ -132,6 +132,20 @@ internal static partial class ProviderTokenCapture
         CancellationToken cancellationToken
     )
     {
+        // Only Apple and Google start with a CodeRedemptionClientId; their
+        // token endpoints are constants, discovery is never read. Neither
+        // takes a redirect_uri for a native code. Any other profile sends
+        // nothing and asks for no secret.
+        Uri? endpoint = provider.Profile switch
+        {
+            OidcProviderProfile.Google => FixedRevocationTransport.GoogleToken,
+            OidcProviderProfile.Apple => FixedRevocationTransport.AppleToken,
+            _ => null,
+        };
+        if (endpoint is null)
+        {
+            return new("unavailable", null);
+        }
         string secret;
         try
         {
@@ -147,13 +161,6 @@ internal static partial class ProviderTokenCapture
         {
             return new("secret-unavailable", null);
         }
-        // Only Apple and Google start with a CodeRedemptionClientId; their
-        // token endpoints are constants, discovery is never read. Neither
-        // takes a redirect_uri for a native code.
-        Uri endpoint =
-            provider.Profile == OidcProviderProfile.Google
-                ? FixedRevocationTransport.GoogleToken
-                : FixedRevocationTransport.AppleToken;
         string body;
         try
         {

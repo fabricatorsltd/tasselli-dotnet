@@ -1,5 +1,7 @@
 using System.Net;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Tasselli.Application.Security.Detection;
@@ -783,6 +785,59 @@ public sealed class ProviderTokenNativeTests
         await rig.Exchanged.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Empty(sink.Received);
         Assert.Equal(0, metrics.Total());
+    }
+
+    [Fact]
+    public async Task AProfileWithoutAPinnedTokenEndpointSendsNothingAndAsksForNoSecret()
+    {
+        using var metrics = new CaptureMetrics();
+        var sink = new RecordingTokenSink();
+        await using Rig rig = await Rig.StartAsync(sink);
+        rig.Endpoint.Answer = _ => new HttpResponseMessage(
+            HttpStatusCode.BadRequest
+        );
+        // Start refuses a CodeRedemptionClientId on any profile but Apple and
+        // Google; the redemption must not fall back to Apple's endpoint.
+        OidcProvider provider = rig.F.Provider with
+        {
+            Profile = OidcProviderProfile.Microsoft,
+        };
+        var secrets = new PerClientSecretSource();
+        await using ServiceProvider services = new ServiceCollection()
+            .AddSingleton<IProviderTokenSink>(sink)
+            .AddSingleton<IOidcClientSecretSource>(secrets)
+            .AddSingleton(_ => new FixedRevocationTransport(_ => rig.Endpoint))
+            .BuildServiceProvider();
+
+        await ProviderTokenCapture.RedeemAsync(
+            new DefaultHttpContext { RequestServices = services },
+            TimeProvider.System,
+            provider,
+            provider.NativeClients[0],
+            new OidcNativeTokenExchange("challenge", "nonce", "id-token")
+            {
+                AuthorizationCode = Code,
+            },
+            new ClaimsPrincipal(
+                new ClaimsIdentity([new Claim("aud", "native-client")])
+            ),
+            new OidcExternalIdentity(
+                provider.Id,
+                "https://login.microsoftonline.com/tenant/v2.0",
+                "external-subject",
+                null,
+                false,
+                DateTimeOffset.UnixEpoch,
+                null
+            ),
+            new("trusted-product-intent", OidcLoginPurpose.Login, "/done")
+        );
+
+        Assert.Empty(rig.Endpoint.Seen);
+        Assert.Empty(secrets.Calls);
+        Assert.Empty(sink.Received);
+        Assert.Equal(1, metrics.Count("native-code", "unavailable"));
+        Assert.Equal(1, metrics.Total());
     }
 
     private sealed class Rig : IAsyncDisposable
