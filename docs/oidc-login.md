@@ -184,10 +184,7 @@ returns an `AccountResolution` (null when not linked, `Blocked` with a reason fo
 a blocked link) and may still provision on a first login; the
 product can instead register the account through the handle described below.
 `UnlinkAsync` serves the
-[unlink route](doc:identity-http#unlink-a-login-provider). Tasselli resolves
-`ILoginProviderLinks` first and falls back to the obsolete `IExternalAccountLinks`
-at request time, so a host that registers only the obsolete port keeps its `/state`
-output and keeps starting.
+[unlink route](doc:identity-http#unlink-a-login-provider).
 
 ### Register an identity that is not linked
 
@@ -317,7 +314,7 @@ default and controlled issuer tests do not certify any live provider profile.
 `IReauthenticationProviderCatalog` with the IDs of the providers whose
 `SupportsReauthentication` is true. Only the
 [authentication state](doc:identity-http#read-the-authentication-state) reads
-it, together with the product's `ILoginProviderLinks` (or the obsolete `IExternalAccountLinks`) to list the providers a user can reauthenticate with.
+it, together with the product's `ILoginProviderLinks` to list the providers a user can reauthenticate with.
 
 Controlled HTTPS issuer fixtures exercise real discovery/JWKS retrieval, signed
 token exchange, PKCE, Apple's form POST, invalid signatures/issuer/audience/nonce,

@@ -13,20 +13,7 @@ public interface IReauthenticationProviderCatalog
     ImmutableDictionary<string, TimeSpan> RecentSessionMaximumAges => [];
 }
 
-/// <summary>Product port: the external providers a subject has linked.</summary>
-[Obsolete("Use ILoginProviderLinks; removed in 0.28.")]
-public interface IExternalAccountLinks
-{
-    Task<ImmutableArray<string>> ListLinkedProvidersAsync(
-        AuthenticationSubject subject,
-        CancellationToken cancellationToken
-    );
-}
-
-/// <summary>
-/// Product port: the external login providers a subject has linked. Replaces IExternalAccountLinks; when both are
-/// registered Tasselli uses this one.
-/// </summary>
+/// <summary>Product port: the external login providers a subject has linked.</summary>
 public interface ILoginProviderLinks
 {
     Task<ImmutableArray<string>> ListLinkedProvidersAsync(

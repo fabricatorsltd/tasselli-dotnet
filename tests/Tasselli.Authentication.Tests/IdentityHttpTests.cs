@@ -1611,11 +1611,9 @@ public sealed partial class SessionHttpTests
             services.AddSingleton<IReauthenticationProviderCatalog>(
                 new Catalog(["corp", "other"])
             );
-#pragma warning disable CS0618 // the 0.25 port stays supported until 0.28
-            services.AddSingleton<IExternalAccountLinks>(
-                new Links(["legacy", "corp"])
+            services.AddSingleton<ILoginProviderLinks>(
+                new LoginLinks(["legacy", "corp"])
             );
-#pragma warning restore CS0618
         });
         Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
 
@@ -1754,44 +1752,15 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
-    public async Task StateListsProvidersFromTheOldPortRegisteredBeforeOrAfterIdentity()
+    public async Task StateListsProvidersFromTheLoginProviderLinksPortRegisteredAfterIdentity()
     {
-#pragma warning disable CS0618 // the 0.25 port stays supported until 0.28
-        Assert.Equal(
-            ["corp"],
-            await StateProvidersAsync(true, before: services =>
-                services.AddSingleton<IExternalAccountLinks>(
-                    new Links(["legacy", "corp"])
-                )
-            )
-        );
         Assert.Equal(
             ["corp"],
             await StateProvidersAsync(true, after: services =>
-                services.AddSingleton<IExternalAccountLinks>(
-                    new Links(["legacy", "corp"])
+                services.AddSingleton<ILoginProviderLinks>(
+                    new LoginLinks(["legacy", "corp"])
                 )
             )
-        );
-#pragma warning restore CS0618
-    }
-
-    [Fact]
-    public async Task StateUsesTheLoginProviderLinksPortWhenBothPortsAreRegistered()
-    {
-        Assert.Equal(
-            ["other"],
-            await StateProvidersAsync(true, before: services =>
-            {
-#pragma warning disable CS0618 // the 0.25 port stays supported until 0.28
-                services.AddSingleton<IExternalAccountLinks>(
-                    new Links(["corp"])
-                );
-#pragma warning restore CS0618
-                services.AddSingleton<ILoginProviderLinks>(
-                    new LoginLinks(["other"])
-                );
-            })
         );
     }
 
@@ -1967,42 +1936,16 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
-    public async Task MapTasselliLoginProvidersNeedsTheNewPort()
+    public async Task MapTasselliLoginProvidersNeedsTheLoginProviderLinksPort()
     {
         await using var host = new HttpFixture();
         InvalidOperationException error =
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                StartIdentityAsync(
-                    host,
-                    Admitted(host),
-                    more: services =>
-                    {
-#pragma warning disable CS0618 // the 0.25 port stays supported until 0.28
-                        services.AddSingleton<IExternalAccountLinks>(
-                            new Links(["corp"])
-                        );
-#pragma warning restore CS0618
-                    },
-                    map: app => app.MapTasselliLoginProviders()
+                StartIdentityAsync(host, Admitted(host), map: app =>
+                    app.MapTasselliLoginProviders()
                 )
             );
         Assert.Contains("ILoginProviderLinks", error.Message);
-    }
-
-    [Fact]
-    public void TheZeroTwentyFiveStateServiceConstructorStillExists()
-    {
-#pragma warning disable CS0618 // the 0.25 port stays supported until 0.28
-        Assert.NotNull(
-            typeof(AuthenticationStateService).GetConstructor([
-                typeof(IAuthenticationFactsSource),
-                typeof(AuthenticationPolicyEvaluator),
-                typeof(PasswordCredentialService),
-                typeof(IReauthenticationProviderCatalog),
-                typeof(IExternalAccountLinks),
-            ])
-        );
-#pragma warning restore CS0618
     }
 
     [Fact]
@@ -3034,17 +2977,6 @@ public sealed partial class SessionHttpTests
     {
         public ImmutableArray<string> ProviderIds { get; } = ids;
     }
-
-#pragma warning disable CS0618 // the 0.25 port stays supported until 0.28
-    private sealed class Links(ImmutableArray<string> linked)
-        : IExternalAccountLinks
-    {
-        public Task<ImmutableArray<string>> ListLinkedProvidersAsync(
-            AuthenticationSubject subject,
-            CancellationToken cancellationToken
-        ) => Task.FromResult(linked);
-    }
-#pragma warning restore CS0618
 
     private sealed class LoginLinks(ImmutableArray<string> linked)
         : ILoginProviderLinks

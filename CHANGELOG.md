@@ -102,6 +102,12 @@
   longer compiles: declare `RequireTasselliActionConfirmation` on the endpoint and move
   clients that retried with `X-Auth-Confirmation` and the `actionToken` and `mode`
   members to the action confirmation challenge.
+- Removed: `IExternalAccountLinks`, obsolete since 0.26.0, and the
+  `AuthenticationStateService` constructor that took it; the remaining constructor
+  no longer has a `links` parameter. A host that still implements it no longer
+  compiles: implement and register `ILoginProviderLinks`, whose
+  `ListLinkedProvidersAsync` has the same shape. A host that registered only the old
+  port gets an empty `reauthentication.providers` in `/state` until it does.
 - Upgrade notes: nothing changes while `TokenRetention` is `None` and no grant store is
   registered; the
   fingerprint of a runtime provider stays as in 0.35.0 while the new

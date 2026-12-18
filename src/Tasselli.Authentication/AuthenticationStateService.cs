@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -167,28 +166,12 @@ public sealed class AuthenticationStateService(
     AuthenticationPolicyEvaluator evaluator,
     PasswordCredentialService? passwords = null,
     IReauthenticationProviderCatalog? providers = null,
-#pragma warning disable CS0618 // IExternalAccountLinks stays as the fallback until 0.28.
-    IExternalAccountLinks? links = null,
-#pragma warning restore CS0618
     ILoginProviderLinks? loginProviderLinks = null,
     PasswordPolicyChecker? passwordPolicy = null
 )
 {
     private const int MaximumTenants = 100;
     private const int MaximumProductBytes = 16 * 1024;
-
-    /// <summary>Kept for binary compatibility; the container uses the one with ILoginProviderLinks.</summary>
-    [OverloadResolutionPriority(-1)]
-    public AuthenticationStateService(
-        IAuthenticationFactsSource facts,
-        AuthenticationPolicyEvaluator evaluator,
-        PasswordCredentialService? passwords = null,
-        IReauthenticationProviderCatalog? providers = null,
-#pragma warning disable CS0618 // IExternalAccountLinks stays as the fallback until 0.28.
-        IExternalAccountLinks? links = null
-#pragma warning restore CS0618
-    )
-        : this(facts, evaluator, passwords, providers, links, null, null) { }
 
     public async Task<AuthenticationStateV2> ReadAsync(
         SessionIdentity session,
@@ -477,7 +460,7 @@ public sealed class AuthenticationStateService(
     {
         if (
             providers is null
-            || links is null && loginProviderLinks is null
+            || loginProviderLinks is null
             || providers.ProviderIds.IsDefaultOrEmpty
             || (
                 evaluator.Options.ReauthenticationMethods
@@ -492,12 +475,11 @@ public sealed class AuthenticationStateService(
         {
             return [];
         }
-        ImmutableArray<string> linked = loginProviderLinks is not null
-            ? await loginProviderLinks.ListLinkedProvidersAsync(
+        ImmutableArray<string> linked =
+            await loginProviderLinks.ListLinkedProvidersAsync(
                 subject,
                 cancellationToken
-            )
-            : await links!.ListLinkedProvidersAsync(subject, cancellationToken);
+            );
         return linked.IsDefaultOrEmpty
             ? []
             :

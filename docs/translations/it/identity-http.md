@@ -1275,10 +1275,8 @@ riautenticazione con password è abilitata, il soggetto ha una password, la
 verifica rafforzata richiede solo Primary e la sessione non è una sessione di
 recupero. `providers` elenca i provider di riautenticazione configurati che il
 soggetto ha collegato, da `IReauthenticationProviderCatalog` (registrato da
-`AddTasselliOidc`) e da `IExternalAccountLinks` del prodotto; è vuoto senza
-entrambi; i provider collegati provengono da
-`ILoginProviderLinks` quando è registrato e dall'obsoleto
-`IExternalAccountLinks` altrimenti. Con `?tenantId=`, `tenants` contiene solo
+`AddTasselliOidc`) e da `ILoginProviderLinks` del prodotto; è vuoto senza
+entrambi. Con `?tenantId=`, `tenants` contiene solo
 quel tenant, letto tramite `GetTenantAsync`. `userId` e `actor.userId` sono il
 testo `"D"` minuscolo dell'[id utente](doc:strong-authentication#user-ids). Alla
 versione 2 possono essere aggiunti nuovi membri; una modifica incompatibile

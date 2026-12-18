@@ -1195,10 +1195,8 @@ session. `reauthentication.password` is true when password reauthentication is
 enabled, the subject has a password, step-up needs only Primary and the session
 is not a recovery session. `providers` lists the configured reauthentication
 providers the subject has linked, from `IReauthenticationProviderCatalog`
-(registered by `AddTasselliOidc`) and the product's `IExternalAccountLinks`;
-it is empty without both; the linked providers come from
-`ILoginProviderLinks` when it is registered and from the obsolete
-`IExternalAccountLinks` otherwise. With `?tenantId=`, `tenants` holds that tenant only,
+(registered by `AddTasselliOidc`) and the product's `ILoginProviderLinks`;
+it is empty without both. With `?tenantId=`, `tenants` holds that tenant only,
 read through `GetTenantAsync`. `userId` and `actor.userId` are the lowercase
 `"D"` text of the [user id](doc:strong-authentication#user-ids). New members may
 be added to version 2; a breaking change becomes version 3.
