@@ -198,6 +198,7 @@ internal sealed class EfProviderGrantStore<TContext>
         string client = tokens.OAuthClientId;
         string payload = Protect(account, token);
         long received = tokens.ReceivedAt.UtcTicks;
+        bool moved = false;
         for (int attempt = 0; ; attempt++)
         {
             try
@@ -205,6 +206,7 @@ internal sealed class EfProviderGrantStore<TContext>
                 bool wasPending = await _audit.ProviderGrantTransactionAsync(
                     async context =>
                     {
+                        moved = false;
                         ProviderGrantRecord? row = await context
                             .Set<ProviderGrantRecord>()
                             .SingleOrDefaultAsync(
@@ -241,6 +243,10 @@ internal sealed class EfProviderGrantStore<TContext>
                             return false;
                         }
                         bool pending = row.State == Pending;
+                        moved =
+                            subjectKey is not null
+                            && row.SubjectKey is not null
+                            && row.SubjectKey != subjectKey;
                         // An access token never displaces a refresh token: a
                         // returning Google user arrives without one. The login
                         // still binds the row and takes a queued one back, as a
@@ -314,6 +320,10 @@ internal sealed class EfProviderGrantStore<TContext>
                 {
                     ProviderGrantTelemetry.Pending.Add(-1);
                 }
+                if (moved)
+                {
+                    Moved(account.ProviderId, 1);
+                }
                 return;
             }
             // A concurrent first login for the same account and client wins
@@ -344,9 +354,22 @@ internal sealed class EfProviderGrantStore<TContext>
         // revoke, a link removed outside the unlink route) is stale. A row the
         // pruner queued stays queued. Each row bound writes its Stored audit
         // row for the subject, in the same transaction.
+        int moved = 0;
         await _audit.ProviderGrantTransactionAsync(
             async context =>
             {
+                // Rows taken from an earlier owner, for the log line below.
+                moved = await context
+                    .Set<ProviderGrantRecord>()
+                    .CountAsync(
+                        row =>
+                            row.Authority == _authority
+                            && row.AccountHash == hash
+                            && row.State == Active
+                            && row.SubjectKey != null
+                            && row.SubjectKey != key,
+                        cancellationToken
+                    );
                 int bound = await context
                     .Set<ProviderGrantRecord>()
                     .Where(row =>
@@ -381,6 +404,10 @@ internal sealed class EfProviderGrantStore<TContext>
             },
             cancellationToken
         );
+        if (moved > 0)
+        {
+            Moved(account.ProviderId, moved);
+        }
     }
 
     public async Task QueueRevocationAsync(
@@ -1414,6 +1441,21 @@ internal sealed class EfProviderGrantStore<TContext>
             }
         );
         return first;
+    }
+
+    // A grant passed from one local subject to another: the new owner's
+    // Stored audit row records it; the earlier owner has no code of its own,
+    // so the log says that it happened, with no subject.
+    private void Moved(string providerId, int rows)
+    {
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            _logger.LogInformation(
+                "{Rows} provider grant row(s) of {ProviderId} passed from an earlier local subject to another one.",
+                rows,
+                providerId
+            );
+        }
     }
 
     private void Outcome(

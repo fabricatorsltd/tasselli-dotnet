@@ -231,6 +231,9 @@ public sealed partial class ProviderGrantStoreTests
         await h.Store.BindAsync(h.Account(), h.Subject, default);
         Assert.Equal(2, await StoredForAsync(h, h.SubjectKey));
         Assert.Equal(1, await StoredForAsync(h, otherKey));
+        // The earlier owner has no audit code of its own: the log says it.
+        string moved = Assert.Single(h.Log.Lines, Moved);
+        Assert.Contains("1 provider grant row(s) of apple", moved, StringComparison.Ordinal);
 
         // A login that brings only an access token keeps the refresh token
         // but still moves the binding, and says so.
@@ -244,6 +247,7 @@ public sealed partial class ProviderGrantStoreTests
             default
         );
         Assert.Equal(2, await StoredForAsync(h, otherKey));
+        Assert.Equal(2, h.Log.Lines.Count(Moved));
     }
 
     [Fact]
@@ -802,6 +806,12 @@ public sealed partial class ProviderGrantStoreTests
         (await h.GrantAuditsAsync()).Count(row =>
             row.EventCode == "Authentication.ProviderGrantStored"
             && row.AccountKey == subjectKey
+        );
+
+    private static bool Moved(string line) =>
+        line.Contains(
+            "passed from an earlier local subject",
+            StringComparison.Ordinal
         );
 
     private static bool KeyUnreadable(string line) =>
