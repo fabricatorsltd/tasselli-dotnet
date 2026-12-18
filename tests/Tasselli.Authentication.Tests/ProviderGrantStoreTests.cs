@@ -67,6 +67,14 @@ public sealed partial class ProviderGrantStoreTests
         ConcurrentAsync(postgres: true);
 
     [Fact]
+    public Task SqliteConcurrentReplacementsOfOneGrantAllLand() =>
+        ConcurrentReplaceAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresConcurrentReplacementsOfOneGrantAllLand() =>
+        ConcurrentReplaceAsync(postgres: true);
+
+    [Fact]
     public Task SqliteAHostThatRefreshesTokensReplacesTheMaterialOfOneClient() =>
         HostReplaceAsync(postgres: false);
 
@@ -1189,6 +1197,34 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Equal(12, (await h.CodesAsync())["Stored"]);
         // Both nodes made or read the one account hash key.
         Assert.Equal(1, await h.KeyRowsAsync());
+    }
+
+    private static async Task ConcurrentReplaceAsync(bool postgres)
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(postgres);
+        EfProviderGrantStore<GrantContext> other = h.Node();
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+
+        // More refreshes than the store retries a lost write: each waits for
+        // the row and lands.
+        await Task.WhenAll(
+            Enumerable
+                .Range(0, 12)
+                .Select(index =>
+                    (index % 2 == 0 ? h.Store : other).ReplaceAsync(
+                        h.Account(),
+                        Web,
+                        "token-" + index,
+                        ProviderTokenType.RefreshToken,
+                        default
+                    )
+                )
+        );
+
+        ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
+        Assert.Equal(h.SubjectKey, row.SubjectKey);
+        Assert.Equal(12, row.Version);
+        Assert.Equal(13, (await h.CodesAsync())["Stored"]);
     }
 
     private static async Task HostReplaceAsync(bool postgres)
