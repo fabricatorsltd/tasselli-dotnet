@@ -285,14 +285,28 @@ public sealed partial class StrongAuthenticationService
     // A removal of factorId at level: a proof from another factor still
     // within its cooldown must have been enrolled at level at least, and a
     // Recovery replacement session is held to the recovery codes' provenance
-    // the same way.
+    // the same way. A Recovery session signed in before the current codes
+    // were issued used a code of a set that is gone: the provenance it would
+    // be held to is not its own, so it removes nothing.
     private void RequireOutsideCooldown(
         ManagementContext context,
         string factorId,
         AuthenticationAssurance level
     )
     {
-        if (context.Rule is not { } rule || rule.Cooldown <= TimeSpan.Zero)
+        if (context.Rule is not { FreshFactor: true } rule)
+        {
+            return;
+        }
+        if (
+            Replacing(context)
+            && context.Account.RecoveryIssuedAt is { } issued
+            && context.Actor.AuthenticatedAt < issued
+        )
+        {
+            throw Error("Authentication.StepUpRequired");
+        }
+        if (rule.Cooldown <= TimeSpan.Zero)
         {
             return;
         }

@@ -1157,6 +1157,111 @@ public sealed partial class SessionHttpTests
         Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
     }
 
+    [Fact]
+    public async Task ARecoverySessionFromCodesTheVictimReplacedRemovesNothing()
+    {
+        await using LoginHost host = await StartRecoveryAsync(
+            AccountChangeRemovalLevel.MatchRemoved
+        );
+        string seeded = await host.SeedFactorsAsync();
+        await SeedRecoveryAsync(host, "victim-key");
+
+        // A relayed TOTP proof regenerates the codes, and one of them opens
+        // a Recovery session.
+        host.F.Clock.Advance();
+        string[] relayed = await RegenerateWithTotpAsync(
+            host,
+            await TotpLoginAsync(host, seeded),
+            seeded
+        );
+        LoginClient recovery = await RecoveryLoginAsync(host, relayed[0]);
+
+        // The victim regenerates them with a passkey proof: the new set is
+        // PhishingResistant, which LoginHost stands for by rewriting the
+        // level a TOTP proof recorded.
+        host.F.Clock.Advance(TimeSpan.FromMinutes(1));
+        await RegenerateWithTotpAsync(
+            host,
+            await TotpLoginAsync(host, seeded),
+            seeded
+        );
+        AuthenticationAccount account = await host.F.AccountAsync();
+        Assert.True(
+            await host.F.Store.TryCommitAsync(
+                new(
+                    account with
+                    {
+                        RecoveryIssueAssurance =
+                            AuthenticationAssurance.PhishingResistant,
+                    },
+                    account.Version,
+                    null,
+                    host.F.Clock.GetUtcNow(),
+                    1,
+                    "Test.Seeded"
+                ),
+                default
+            )
+        );
+
+        // The Recovery session of the old set still enrolls a replacement,
+        // but the new set's level is not its own: it removes nothing.
+        host.F.Clock.Advance(TimeSpan.FromMinutes(1));
+        await RecoveryTotpAsync(host, recovery);
+        Assert.Equal(
+            "Authentication.StepUpRequired",
+            (
+                await LoginHost.ErrorAsync(
+                    await recovery.DeleteAsync(
+                        Identity + "/factors/victim-key"
+                    ),
+                    HttpStatusCode.Unauthorized
+                )
+            )
+                .GetProperty("code")
+                .GetString()
+        );
+        Assert.Contains((await host.F.AccountAsync()).Passkeys, key =>
+            key.Id == "victim-key"
+        );
+    }
+
+    // New recovery codes through a TOTP account change proof; returns them.
+    private static async Task<string[]> RegenerateWithTotpAsync(
+        LoginHost host,
+        LoginClient client,
+        string secret
+    )
+    {
+        host.F.Clock.Advance();
+        client.Headers[StepUpHeader] = await LoginChangeProofAsync(
+            host,
+            client,
+            secret
+        );
+        try
+        {
+            return
+            [
+                .. (
+                    await LoginHost.ValueAsync(
+                        await client.PostAsync(
+                            Identity + "/factors/recovery-codes",
+                            new { }
+                        )
+                    )
+                )
+                    .GetProperty("codes")
+                    .EnumerateArray()
+                    .Select(code => code.GetString()!),
+            ];
+        }
+        finally
+        {
+            client.Headers.Remove(StepUpHeader);
+        }
+    }
+
     private static Task<LoginHost> StartRecoveryAsync(
         AccountChangeRemovalLevel removal
     ) =>
