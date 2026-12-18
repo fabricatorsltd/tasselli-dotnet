@@ -233,7 +233,11 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Equal(1, await StoredForAsync(h, otherKey));
         // The earlier owner has no audit code of its own: the log says it.
         string moved = Assert.Single(h.Log.Lines, Moved);
-        Assert.Contains("1 provider grant row(s) of apple", moved, StringComparison.Ordinal);
+        Assert.Contains(
+            "1 provider grant row(s) of apple",
+            moved,
+            StringComparison.Ordinal
+        );
 
         // A login that brings only an access token keeps the refresh token
         // but still moves the binding, and says so.
@@ -339,7 +343,10 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Equal(3, (await h.CodesAsync())["Stored"]);
         await h.Store.QueueRevocationAsync(h.Other, null, default);
         Assert.Equal(1, await h.PassAsync());
-        Assert.Equal("refreshed", Assert.Single(h.Revocation.Requests).RevealToken());
+        Assert.Equal(
+            "refreshed",
+            Assert.Single(h.Revocation.Requests).RevealToken()
+        );
     }
 
     [Fact]
@@ -1222,7 +1229,8 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Equal(2, await h.PassAsync());
         Assert.Equal<string>(
             ["app-2", "web-1"],
-            h.Revocation.Requests.Select(request => request.RevealToken()).Order()
+            h.Revocation.Requests.Select(request => request.RevealToken())
+                .Order()
         );
     }
 

@@ -61,20 +61,13 @@ public sealed class ProviderTokenContractTests
             Type type = carrier.GetType();
             BindingFlags visible = BindingFlags.Public | BindingFlags.Instance;
             // No string member named like a token, whatever it holds.
-            Assert.DoesNotContain(
-                type.GetProperties(visible),
-                property =>
-                    property.PropertyType == typeof(string)
-                    && property.Name.EndsWith(
-                        "Token",
-                        StringComparison.Ordinal
-                    )
+            Assert.DoesNotContain(type.GetProperties(visible), property =>
+                property.PropertyType == typeof(string)
+                && property.Name.EndsWith("Token", StringComparison.Ordinal)
             );
-            Assert.DoesNotContain(
-                type.GetFields(visible),
-                field =>
-                    field.FieldType == typeof(string)
-                    && field.Name.EndsWith("Token", StringComparison.Ordinal)
+            Assert.DoesNotContain(type.GetFields(visible), field =>
+                field.FieldType == typeof(string)
+                && field.Name.EndsWith("Token", StringComparison.Ordinal)
             );
             IEnumerable<object?> values =
             [
