@@ -29,16 +29,16 @@ public sealed record LoginStart(SessionClient Client, string RequestId)
 
     public SessionLoginInformation? LoginInformation { get; init; }
 
-    /// <summary>Since 0.34.0: the remembered factor secret the client presented on a primary step, from the browser cookie or the X-Tasselli-Remembered-Factor header; null for none. It counts only when the access policy of AddTasselliAccess has RememberedFactor on and every condition of RFC 0002 holds, and any other value is the same as none.</summary>
+    /// <summary>The remembered factor secret the client presented on a primary step, from the browser cookie or the X-Tasselli-Remembered-Factor header; null for none. It counts only when the access policy of AddTasselliAccess has RememberedFactor on and every condition of RFC 0002 holds, and any other value is the same as none.</summary>
     public string? RememberedFactor { get; init; }
 
-    /// <summary>Since 0.34.0: false when the client does not want a presented remembered factor used on this login, for example the one that follows an Authentication.MfaLoginRequired a remembered session got. Default true.</summary>
+    /// <summary>False when the client does not want a presented remembered factor used on this login, for example the one that follows an Authentication.MfaLoginRequired a remembered session got. Default true.</summary>
     public bool UseRememberedFactor { get; init; } = true;
 
-    /// <summary>Since 0.34.0: on a TOTP or passkey second factor, the client asks to remember this device. It issues a grant only when the step before it offered one (LoginStep.RememberFactorOffered), the folded access outcome is Allow and the subject has no excluded role, and never after a recovery code; a refused issue answers as an accepted one without the secret.</summary>
+    /// <summary>On a TOTP or passkey second factor, the client asks to remember this device. It issues a grant only when the step before it offered one (LoginStep.RememberFactorOffered), the folded access outcome is Allow and the subject has no excluded role, and never after a recovery code; a refused issue answers as an accepted one without the secret.</summary>
     public bool RememberFactor { get; init; }
 
-    /// <summary>Since 0.35.0: on a native password login, the key id the device holds. Only after the password verified, and only when DeviceKeyOptions.AllowLoginSecondFactor is on and the subject has that key on this client, the login asks for it as a second factor; otherwise it is ignored.</summary>
+    /// <summary>On a native password login, the key id the device holds. Only after the password verified, and only when DeviceKeyOptions.AllowLoginSecondFactor is on and the subject has that key on this client, the login asks for it as a second factor; otherwise it is ignored.</summary>
     public string? DeviceKey { get; init; }
 
     public override string ToString() => "[login start]";
@@ -76,13 +76,13 @@ public sealed record LoginStep(
     /// <summary>SecondFactorRequired: Totp, Passkey, DeviceKey (a native client only) and Recovery as offered.</summary>
     public StrongAuthenticationMethods Methods { get; init; }
 
-    /// <summary>Since 0.34.0, SecondFactorRequired: the client may ask to remember this device on a TOTP or passkey (RememberFactor on the completion). Set only after a valid primary, whenever the address is inside a listed zone or RememberedFactor.AnyNetwork is on, whatever the access outcome and the subject's roles: the grant itself is issued only when they allow it.</summary>
+    /// <summary>SecondFactorRequired: the client may ask to remember this device on a TOTP or passkey (RememberFactor on the completion). Set only after a valid primary, whenever the address is inside a listed zone or RememberedFactor.AnyNetwork is on, whatever the access outcome and the subject's roles: the grant itself is issued only when they allow it.</summary>
     public bool RememberFactorOffered => RememberFactorScope is not null;
 
-    /// <summary>Since 0.34.0, SecondFactorRequired: what a grant of this login would cover when RememberFactorOffered: "zone" (honored only inside the listed zone it is issued in) or "anyNetwork" (honored from any address; RememberedFactor.AnyNetwork); null when none is offered.</summary>
+    /// <summary>SecondFactorRequired: what a grant of this login would cover when RememberFactorOffered: "zone" (honored only inside the listed zone it is issued in) or "anyNetwork" (honored from any address; RememberedFactor.AnyNetwork); null when none is offered.</summary>
     public string? RememberFactorScope { get; init; }
 
-    /// <summary>Since 0.34.0, SignedIn: the grant this login issued, whose secret is shown here once; null when none was asked for, allowed or stored.</summary>
+    /// <summary>SignedIn: the grant this login issued, whose secret is shown here once; null when none was asked for, allowed or stored.</summary>
     public RememberedFactorIssued? RememberedFactor { get; init; }
 
     public override string ToString() => "[login step]";
@@ -545,7 +545,7 @@ public sealed class LoginFlowService
         }
     }
 
-    /// <summary>Since 0.35.0: begins the device key second factor of a native client's continuation (the factor must be among the methods offered). The attempt is reserved here and the completion must name this challenge. A key id the subject has not enrolled on this client is Authentication.MethodUnavailable.</summary>
+    /// <summary>Begins the device key second factor of a native client's continuation (the factor must be among the methods offered). The attempt is reserved here and the completion must name this challenge. A key id the subject has not enrolled on this client is Authentication.MethodUnavailable.</summary>
     public async Task<DeviceKeyChallenge> BeginDeviceKeySecondFactorAsync(
         string continuation,
         SessionClient client,
@@ -591,7 +591,7 @@ public sealed class LoginFlowService
         return challenge;
     }
 
-    /// <summary>Since 0.35.0: completes the device key second factor with the base64url ASN.1 DER signature of the message. A device key never offers a remembered factor: LoginStart.RememberFactor is Authentication.InvalidInput.</summary>
+    /// <summary>Completes the device key second factor with the base64url ASN.1 DER signature of the message. A device key never offers a remembered factor: LoginStart.RememberFactor is Authentication.InvalidInput.</summary>
     public async Task<LoginStep> CompleteDeviceKeySecondFactorAsync(
         string continuation,
         string challengeId,

@@ -436,7 +436,7 @@ public sealed record PasswordResetLink(
     /// <summary>The longest value of a reset mail context, in UTF-16 code units; values are 0 to 256 long.</summary>
     public const int MaximumContextValueLength = 256;
 
-    /// <summary>Who asked for the link. SelfService unless a staff member issued it (since 0.27.0).</summary>
+    /// <summary>Who asked for the link. SelfService unless a staff member issued it.</summary>
     public PasswordResetIssuer Issuer
     {
         get;
@@ -445,7 +445,7 @@ public sealed record PasswordResetLink(
 
     /// <summary>
     /// Product data for the mail, as the caller of RequestAsync or IssueForSubjectAsync passed it; null when it
-    /// passed none (since 0.27.0). A read-only copy, never stored, never put in the token and never logged.
+    /// passed none. A read-only copy, never stored, never put in the token and never logged.
     /// </summary>
     public IReadOnlyDictionary<string, string>? Context { get; init; }
 

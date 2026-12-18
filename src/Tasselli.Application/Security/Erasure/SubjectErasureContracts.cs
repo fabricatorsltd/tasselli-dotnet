@@ -308,7 +308,7 @@ public enum SubjectErasureClaimState
 }
 
 /// <summary>
-/// Erases the rows a subject left under its pre-0.29 user id text after the
+/// Erases the rows a subject left under its legacy user id text after the
 /// product re-enrolled it under a Guid. Product migration code only; no route.
 /// </summary>
 public interface ILegacySubjectEraser

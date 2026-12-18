@@ -67,7 +67,7 @@ public sealed record AuditActor(string SubjectKey, AuditActorKind Kind)
     /// <summary>Name snapshot at the time of the change, stored plain so it can never be shredded.</summary>
     public string? DisplayName { get; init; }
 
-    /// <summary>The actor's selected context (0.26 session context); the partition context match reads it.</summary>
+    /// <summary>The actor's selected context (session context); the partition context match reads it.</summary>
     public string? ContextKey { get; init; }
 
     public override string ToString() => "[audit actor]";

@@ -16,7 +16,7 @@ public interface IStrongAuthenticationAuthority
 
 public interface IStrongAuthenticationStore
 {
-    /// <summary>Since 0.29.0: TryCommitAsync honors AuthenticationCommit.KeepSessionId. Without it a Recovery-level factor replacement bumps the security version instead, which ends every session.</summary>
+    /// <summary>TryCommitAsync honors AuthenticationCommit.KeepSessionId. Without it a Recovery-level factor replacement bumps the security version instead, which ends every session.</summary>
     bool SupportsRevokeOthers => false;
 
     Task<AuthenticationAccount?> ReadAsync(
@@ -61,7 +61,7 @@ public interface IStrongAuthenticationStore
         CancellationToken cancellationToken
     );
 
-    /// <summary>Since 0.35.0: whether any account of the authority holds a device key with this id, on any client. Only the foreign device key signal reads it. The default is false, so a store that does not index device keys across accounts never raises that signal for another subject's key.</summary>
+    /// <summary>Whether any account of the authority holds a device key with this id, on any client. Only the foreign device key signal reads it. The default is false, so a store that does not index device keys across accounts never raises that signal for another subject's key.</summary>
     Task<bool> HoldsDeviceKeyAsync(
         string authority,
         string keyId,

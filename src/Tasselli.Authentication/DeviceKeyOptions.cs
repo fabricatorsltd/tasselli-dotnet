@@ -16,7 +16,7 @@ public enum DeviceKeyAttestationMode
     Required = 2,
 }
 
-/// <summary>Since 0.35.0: the device key factor of native clients, registered with AddTasselliDeviceKeys.</summary>
+/// <summary>The device key factor of native clients, registered with AddTasselliDeviceKeys.</summary>
 public sealed class DeviceKeyOptions
 {
     /// <summary>The native client ids whose sessions may enroll and use a device key, 1 to 20; each must be listed in the session HTTP native clients.</summary>

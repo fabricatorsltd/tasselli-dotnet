@@ -230,7 +230,7 @@ public sealed class PasswordResetService
         _observers = [.. observers ?? []];
     }
 
-    /// <summary>The 0.26 method, kept for binary compatibility; see the overload with context.</summary>
+    /// <summary>Kept for binary compatibility; see the overload with context.</summary>
     [OverloadResolutionPriority(-1)]
     public Task RequestAsync(
         string login,
@@ -343,7 +343,7 @@ public sealed class PasswordResetService
         }
     }
 
-    /// <summary>The 0.26 method, kept for binary compatibility; see the overload with context.</summary>
+    /// <summary>Kept for binary compatibility; see the overload with context.</summary>
     [OverloadResolutionPriority(-1)]
     public Task IssueForSubjectAsync(
         AuthenticationSubject subject,

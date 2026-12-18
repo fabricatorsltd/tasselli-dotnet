@@ -59,11 +59,11 @@ public sealed record AuthenticationAccessStateV2(
     string? Reason
 )
 {
-    /// <summary>Since 0.34.0: present only when RememberedFactor is configured. Active is true when this session was admitted by a remembered factor or the request presents a valid grant of this subject; ExpiresAt is that grant's expiry. The secret and the zone of the grant are never present.</summary>
+    /// <summary>Present only when RememberedFactor is configured. Active is true when this session was admitted by a remembered factor or the request presents a valid grant of this subject; ExpiresAt is that grant's expiry. The secret and the zone of the grant are never present.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AuthenticationRememberedFactorStateV2? RememberedFactor { get; init; }
 
-    /// <summary>Since 0.34.0: present only when a relaxation is configured. The relaxations that would apply to this session at this address now, after a host outcome of Allow and, when the state is read with a tenant, that tenant's opt-in: rememberedFactor, zoneStepUp. Empty when none applies.</summary>
+    /// <summary>Present only when a relaxation is configured. The relaxations that would apply to this session at this address now, after a host outcome of Allow and, when the state is read with a tenant, that tenant's opt-in: rememberedFactor, zoneStepUp. Empty when none applies.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableArray<string>? Relaxations { get; init; }
 }
@@ -74,7 +74,7 @@ public sealed record AuthenticationRememberedFactorStateV2(
     DateTimeOffset? ExpiresAt
 )
 {
-    /// <summary>Since 0.34.0: what the grant covers, "zone" or "anyNetwork"; omitted while no grant is in effect.</summary>
+    /// <summary>What the grant covers, "zone" or "anyNetwork"; omitted while no grant is in effect.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Scope { get; init; }
 }
@@ -122,7 +122,7 @@ public sealed record AuthenticationMfaStateV2(
     /// <summary>The factor kinds that count for compliance and may be newly enrolled.</summary>
     public ImmutableArray<string> AllowedFactors { get; init; } = [];
 
-    /// <summary>Since 0.35.0: written only when true, for a SetupRequired session: the subject's factor is a device key of another native client, so enrolling one here cannot succeed. Names no client, device or key.</summary>
+    /// <summary>Written only when true, for a SetupRequired session: the subject's factor is a device key of another native client, so enrolling one here cannot succeed. Names no client, device or key.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool FactorElsewhere { get; init; }
 }
@@ -177,7 +177,7 @@ public sealed class AuthenticationStateService(
     private const int MaximumTenants = 100;
     private const int MaximumProductBytes = 16 * 1024;
 
-    /// <summary>The 0.25 constructor, kept for binary compatibility; the container uses the one with ILoginProviderLinks.</summary>
+    /// <summary>Kept for binary compatibility; the container uses the one with ILoginProviderLinks.</summary>
     [OverloadResolutionPriority(-1)]
     public AuthenticationStateService(
         IAuthenticationFactsSource facts,

@@ -13,7 +13,7 @@ namespace Tasselli.Authentication;
 public sealed partial class StrongAuthenticationService
 {
     /// <summary>
-    /// Since 0.35.0: starts the enrollment of a device key from a native
+    /// Starts the enrollment of a device key from a native
     /// session of a listed client. Factor management applies as for a
     /// passkey, with device keys counted on every client, so a subject with
     /// no factor at all enrolls under a fresh Primary session when the
@@ -118,7 +118,7 @@ public sealed partial class StrongAuthenticationService
     }
 
     /// <summary>
-    /// Since 0.35.0: completes the enrollment with the public key (base64url
+    /// Completes the enrollment with the public key (base64url
     /// SubjectPublicKeyInfo of 91 bytes) and the ES256 signature of the
     /// enroll message (base64url ASN.1 DER). A malformed key or evidence is
     /// Authentication.InvalidInput; a bad signature spends an attempt. The
@@ -156,7 +156,7 @@ public sealed partial class StrongAuthenticationService
     }
 
     /// <summary>
-    /// Since 0.35.0: starts a step-up with a device key of the session's
+    /// Starts a step-up with a device key of the session's
     /// client. With actionChallengeId (an RFC 0001 action challenge of this
     /// subject and session that is still open) the message names that action
     /// and the proof is accepted only by the verification of that challenge.
@@ -258,7 +258,7 @@ public sealed partial class StrongAuthenticationService
     }
 
     /// <summary>
-    /// Since 0.35.0: verifies the signature of the message of a step-up
+    /// Verifies the signature of the message of a step-up
     /// challenge and mints a one-use MultiFactor proof, as a TOTP code does.
     /// A proof of an action challenge carries it and is redeemed only by that
     /// action's verification.

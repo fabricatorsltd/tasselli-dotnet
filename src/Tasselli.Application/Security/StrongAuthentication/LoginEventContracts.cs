@@ -32,7 +32,7 @@ public sealed record PostLoginContext(SessionState Session, LoginMethods Method)
 /// Best effort and at most once per session: an exception is counted and does
 /// not fail the login. At most once holds only with a session store that sets
 /// SessionGrant.Replayed when it answers a retried login from its receipt (the
-/// EF store does); with a store written against 0.25 the hook runs again on a
+/// EF store does); with a store that does not set SessionGrant.Replayed the hook runs again on a
 /// replay. Make it idempotent by Session.Id; put durable work in an outbox
 /// write.
 /// </summary>
@@ -107,7 +107,7 @@ public enum SecurityEventKind
     /// </summary>
     ImpersonationEnded,
 
-    /// <summary>Since 0.32.0: a factor enrollment raised its Primary session to MultiFactor. Method is the enrolled factor.</summary>
+    /// <summary>A factor enrollment raised its Primary session to MultiFactor. Method is the enrolled factor.</summary>
     SessionAssuranceRaised,
 }
 
@@ -125,10 +125,10 @@ public sealed record SecurityEvent(
     /// <summary>Factor events.</summary>
     public StrongAuthenticationMethods Method { get; init; }
 
-    /// <summary>Since 0.29.0, factor events: the change was made by a Recovery-assurance actor under a Recovery requirement, from MfaPolicy.AllowRecoveryFactorReplacement or a host authority that answers Recovery.</summary>
+    /// <summary>Factor events: the change was made by a Recovery-assurance actor under a Recovery requirement, from MfaPolicy.AllowRecoveryFactorReplacement or a host authority that answers Recovery.</summary>
     public bool RecoveryReplacement { get; init; }
 
-    /// <summary>Since 0.36.0, LoginProviderUnlinked: the id of the provider the subject unlinked, as the link store keys it. Lets a product that keeps its own provider tokens revoke from an observer.</summary>
+    /// <summary>LoginProviderUnlinked: the id of the provider the subject unlinked, as the link store keys it. Lets a product that keeps its own provider tokens revoke from an observer.</summary>
     public string? ProviderId { get; init; }
 }
 

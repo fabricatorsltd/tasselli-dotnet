@@ -14,7 +14,7 @@ public sealed class RememberedFactorOptions
     /// <summary>Must be true: a remembered device then logs in with the password alone, with no second factor, inside the listed zones (and anywhere with AnyNetwork). Start fails when it is false.</summary>
     public bool AcknowledgeWeakerLogin { get; set; }
 
-    /// <summary>Since 0.34.0: also remember a device outside every listed zone ("trust this browser"). A login inside a listed zone still gets a zone-bound grant; any other login, when this is on, gets a grant that is honored on any address. Off by default. Needs AcknowledgeAnyNetworkLogin; Zones may then be empty.</summary>
+    /// <summary>Also remember a device outside every listed zone ("trust this browser"). A login inside a listed zone still gets a zone-bound grant; any other login, when this is on, gets a grant that is honored on any address. Off by default. Needs AcknowledgeAnyNetworkLogin; Zones may then be empty.</summary>
     public bool AnyNetwork { get; set; }
 
     /// <summary>Must be true with AnyNetwork: a stolen device secret then logs in from anywhere until it expires or is revoked. Start fails when it is false.</summary>

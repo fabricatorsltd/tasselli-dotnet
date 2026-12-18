@@ -176,7 +176,7 @@ public interface IOidcClientSecretSource
     );
 
     /// <summary>
-    /// Since 0.36.0: the secret of oauthClientId, an OAuth client of providerId
+    /// The secret of oauthClientId, an OAuth client of providerId
     /// other than OidcProvider.ClientId (an Apple bundle id). The default
     /// throws NotSupportedException, so no source silently returns the web
     /// client's secret for another client.

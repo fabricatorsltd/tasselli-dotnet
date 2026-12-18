@@ -16,7 +16,7 @@ public sealed record OidcReauthenticationContext(
     public override string ToString() => "[OIDC reauthentication context]";
 }
 
-/// <summary>What a provider reauthentication proves about the provider's auth_time. Since 0.33.2.</summary>
+/// <summary>What a provider reauthentication proves about the provider's auth_time.</summary>
 public enum OidcReauthenticationFreshness
 {
     /// <summary>The provider authenticated the user after the reauthentication began: a fresh login.</summary>
@@ -39,7 +39,7 @@ public sealed record ValidatedOidcReauthentication(
     DateTimeOffset AuthenticatedAt
 )
 {
-    /// <summary>The rule the provider's auth_time passed; FreshLogin unless the provider opted in to RecentSession. Since 0.33.2.</summary>
+    /// <summary>The rule the provider's auth_time passed; FreshLogin unless the provider opted in to RecentSession.</summary>
     public OidcReauthenticationFreshness Freshness { get; init; }
 
     public override string ToString() => "[validated OIDC reauthentication]";

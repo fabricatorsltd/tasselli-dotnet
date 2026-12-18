@@ -150,15 +150,15 @@ public static class SecurityRules
     public const string DeviceKeyAttestationUnavailable =
         "tasselli.device-key.attestation-unavailable";
 
-    /// <summary>Since 0.36.0: a provider refused the client authentication of a provider token revocation (invalid_client). Medium; once per provider and hour.</summary>
+    /// <summary>A provider refused the client authentication of a provider token revocation (invalid_client). Medium; once per provider and hour.</summary>
     public const string ProviderTokenRevocationRejected =
         "tasselli.provider-token.revocation-rejected";
 
-    /// <summary>Since 0.36.0: a native authorization code redeemed to an ID token whose issuer or subject differs from the validated native one, a code injected from another account. High; written for each occurrence.</summary>
+    /// <summary>A native authorization code redeemed to an ID token whose issuer or subject differs from the validated native one, a code injected from another account. High; written for each occurrence.</summary>
     public const string ProviderTokenSubjectMismatch =
         "tasselli.provider-token.subject-mismatch";
 
-    /// <summary>Since 0.36.0: the provider grant store deleted a grant it did not revoke (Unsupported, unreadable in an erasure, unlink attempts exhausted, or DeleteUnrevokedOnErasure), or the pruner found a row it cannot read. Medium.</summary>
+    /// <summary>The provider grant store deleted a grant it did not revoke (Unsupported, unreadable in an erasure, unlink attempts exhausted, or DeleteUnrevokedOnErasure), or the pruner found a row it cannot read. Medium.</summary>
     public const string ProviderTokenAbandoned =
         "tasselli.provider-token.abandoned";
 

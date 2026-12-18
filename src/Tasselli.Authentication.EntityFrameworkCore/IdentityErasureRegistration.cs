@@ -30,7 +30,7 @@ public static class IdentityErasureRegistration
 
     /// <summary>
     /// Registers ILegacySubjectEraser over TContext for product migration
-    /// code: it erases rows a re-enrolled subject left under its pre-0.29
+    /// code: it erases rows a re-enrolled subject left under its legacy
     /// user id text. Separate from the subject erasure; startup fails
     /// without an ILegacySubjectErasureAuthorizer. No route.
     /// </summary>

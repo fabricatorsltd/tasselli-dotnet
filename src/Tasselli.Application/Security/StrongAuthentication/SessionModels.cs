@@ -56,7 +56,7 @@ public enum SessionRestrictionKind
     SetupRequired = 1,
     EnrollmentOnly = 2,
 
-    /// <summary>The password no longer meets the policy under PasswordPolicyEnforcement.RequireChangeAtLogin; 0.25 nodes reject sessions with this kind.</summary>
+    /// <summary>The password no longer meets the policy under PasswordPolicyEnforcement.RequireChangeAtLogin.</summary>
     PasswordChangeRequired = 3,
 }
 
@@ -98,7 +98,7 @@ public interface ISessionPrincipalSource
         CancellationToken cancellationToken
     );
 
-    /// <summary>Since 0.35.0: the lookup for a session of the native client clientId (null for a browser session), which the session service calls. A device key counts for MFA only on the client that owns it, so a source that judges it overrides this; the default ignores the client.</summary>
+    /// <summary>The lookup for a session of the native client clientId (null for a browser session), which the session service calls. A device key counts for MFA only on the client that owns it, so a source that judges it overrides this; the default ignores the client.</summary>
     Task<SessionPrincipal?> ResolveAsync(
         AuthenticationSubject subject,
         string applicationId,
@@ -116,19 +116,19 @@ public sealed record SessionAuthentication(
     long SessionVersion
 )
 {
-    /// <summary>Since 0.34.0 (RFC 0002): the id of the remembered factor that admitted this login without a second factor; null for every other session. The session then reports MultiFactor with Method set to the remembered factor kind, and AuthenticatedAt is the older of the primary time and the instant the factor was verified. Refresh, tenant MFA and /state read it; it is stored inside the protected authentication, so no column exists for it.</summary>
+    /// <summary>RFC 0002: the id of the remembered factor that admitted this login without a second factor; null for every other session. The session then reports MultiFactor with Method set to the remembered factor kind, and AuthenticatedAt is the older of the primary time and the instant the factor was verified. Refresh, tenant MFA and /state read it; it is stored inside the protected authentication, so no column exists for it.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? RememberedFactorId { get; init; }
 
-    /// <summary>Since 0.34.0: the host zone the remembered factor was granted in. Set exactly when RememberedFactorId is.</summary>
+    /// <summary>The host zone the remembered factor was granted in. Set exactly when RememberedFactorId is.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RememberedFactorZoneId { get; init; }
 
-    /// <summary>Since 0.34.0: the fingerprint of the networks of that zone when the grant was issued; a refresh that finds another one ends the session.</summary>
+    /// <summary>The fingerprint of the networks of that zone when the grant was issued; a refresh that finds another one ends the session.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RememberedFactorZoneFingerprint { get; init; }
 
-    /// <summary>Since 0.34.0 (RFC 0002): the host zone listed in ZoneStepUp.Zones that every step of the login was inside, recorded so a later step-up inside the same zone may use the longer age. Null when the login was outside every listed zone, its steps disagreed, no listed zone exists, or a remembered factor or a recovery code admitted it.</summary>
+    /// <summary>RFC 0002: the host zone listed in ZoneStepUp.Zones that every step of the login was inside, recorded so a later step-up inside the same zone may use the longer age. Null when the login was outside every listed zone, its steps disagreed, no listed zone exists, or a remembered factor or a recovery code admitted it.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? StepUpZoneId { get; init; }
 }
@@ -144,7 +144,7 @@ public sealed record SessionElevation(
     long CredentialVersion
 )
 {
-    /// <summary>Since 0.34.0 (RFC 0002): the host zone listed in ZoneStepUp.Zones the request that opened this window was inside; null when it was outside every listed zone or no zone is listed.</summary>
+    /// <summary>RFC 0002: the host zone listed in ZoneStepUp.Zones the request that opened this window was inside; null when it was outside every listed zone or no zone is listed.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ZoneId { get; init; }
 }
@@ -172,7 +172,7 @@ public sealed record SessionState(
     /// <summary>Current elevation window; null when none is open, the session is restricted or the policy disables elevation.</summary>
     public SessionElevation? Elevation { get; init; }
 
-    /// <summary>False for a "do not remember me" login: browser cookies are written without Expires. Sessions stored by 0.25 read as true.</summary>
+    /// <summary>False for a "do not remember me" login: browser cookies are written without Expires. Sessions stored without the flag read as true.</summary>
     public bool Persistent { get; init; } = true;
 
     /// <summary>The selected product context (team) id; a selection, never proof of membership.</summary>
@@ -307,7 +307,7 @@ public sealed record SessionStart(
     /// <summary>Stored with the session; the service has already capped AbsoluteLifetime for a transient login.</summary>
     public bool Persistent { get; init; } = true;
 
-    /// <summary>Since 0.34.0: the ZoneStepUp zone the login was inside, recorded on SessionAuthentication.StepUpZoneId. The store drops it for a login a remembered factor or a recovery code admitted.</summary>
+    /// <summary>The ZoneStepUp zone the login was inside, recorded on SessionAuthentication.StepUpZoneId. The store drops it for a login a remembered factor or a recovery code admitted.</summary>
     public string? StepUpZoneId { get; init; }
 }
 
@@ -337,7 +337,7 @@ public sealed record SessionElevationRequest(
     DateTimeOffset Now
 )
 {
-    /// <summary>Since 0.34.0: the ZoneStepUp zone the request was inside, recorded on SessionElevation.ZoneId.</summary>
+    /// <summary>The ZoneStepUp zone the request was inside, recorded on SessionElevation.ZoneId.</summary>
     public string? StepUpZoneId { get; init; }
 
     public override string ToString() => "[session elevation request]";
@@ -442,8 +442,7 @@ public interface IInteractiveSessionStore
     /// <summary>
     /// InvalidateSubjectAsync (the actor-keyed overload when actorKey is not
     /// null) that returns the impersonation sessions it ended, of the subject
-    /// as target or started by it as staff; none for a replayed eventId. The
-    /// default calls the 0.26 member and returns none.
+    /// as target or started by it as staff; none for a replayed eventId. The default calls InvalidateSubjectAsync and returns none.
     /// </summary>
     async Task<
         IReadOnlyList<EndedImpersonation>

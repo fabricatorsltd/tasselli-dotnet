@@ -20,7 +20,7 @@ public sealed record OidcNativeTokenExchange(
     string IdToken
 )
 {
-    /// <summary>Since 0.36.0: optional single-use authorization code from the platform SDK, redeemed when the native client has a CodeRedemptionClientId and its provider keeps tokens. Never logged.</summary>
+    /// <summary>Optional single-use authorization code from the platform SDK, redeemed when the native client has a CodeRedemptionClientId and its provider keeps tokens. Never logged.</summary>
     public string? AuthorizationCode { get; init; }
 
     public override string ToString() => "[native OIDC token exchange]";

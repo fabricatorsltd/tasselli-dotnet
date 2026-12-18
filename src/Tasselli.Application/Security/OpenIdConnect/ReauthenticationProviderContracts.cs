@@ -9,7 +9,7 @@ public interface IReauthenticationProviderCatalog
 {
     ImmutableArray<string> ProviderIds { get; }
 
-    /// <summary>Since 0.33.2: the ReauthenticationMaximumSessionAge of each provider with the RecentSession freshness, checked at start against StepUpMaximumAge.</summary>
+    /// <summary>The ReauthenticationMaximumSessionAge of each provider with the RecentSession freshness, checked at start against StepUpMaximumAge.</summary>
     ImmutableDictionary<string, TimeSpan> RecentSessionMaximumAges => [];
 }
 

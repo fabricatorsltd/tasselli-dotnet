@@ -26,14 +26,14 @@ public enum DecoyKind
 /// <summary>Which domains decoy logins use.</summary>
 public enum DecoyDomainMode
 {
-    /// <summary>A domain the tenant verified with the product; needs every node on 0.28.</summary>
+    /// <summary>A domain the tenant verified with the product.</summary>
     TenantDomain = 1,
 
     /// <summary>One of the operator's own domains (default).</summary>
     OperatorDomains = 2,
 }
 
-/// <summary>Reserved: the decoy-environment uses a placement opts into. Inert in 0.28.</summary>
+/// <summary>Reserved: the decoy-environment uses a placement opts into. Inert.</summary>
 [Flags]
 public enum DecoyEnvironmentUse
 {
@@ -91,10 +91,10 @@ public sealed record DecoyEntry(
     /// <summary>True for the drill's own decoys.</summary>
     public bool Drill { get; init; }
 
-    /// <summary>Reserved; None in 0.28.</summary>
+    /// <summary>Reserved; always None.</summary>
     public DecoyEnvironmentUse Environment { get; init; }
 
-    /// <summary>Reserved; false in 0.28.</summary>
+    /// <summary>Reserved; always false.</summary>
     public bool EnvironmentRetired { get; init; }
 
     /// <summary>Redacted.</summary>
@@ -334,7 +334,7 @@ public interface IDecoyPersonaSource
     /// </summary>
     DecoyDomainMode? ModeFor(string placementKey) => null;
 
-    /// <summary>Reserved: decoy-environment uses of a placement. None in 0.28.</summary>
+    /// <summary>Reserved: decoy-environment uses of a placement. Always None.</summary>
     DecoyEnvironmentUse EnvironmentFor(string placementKey) =>
         DecoyEnvironmentUse.None;
 }

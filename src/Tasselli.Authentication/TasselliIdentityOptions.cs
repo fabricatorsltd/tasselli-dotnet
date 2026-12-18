@@ -53,7 +53,7 @@ public sealed class TasselliMfaOptions
 
 public sealed class TasselliImpersonationOptions
 {
-    /// <summary>Lets MapTasselliImpersonation map the start route. Enable only once every node runs 0.26: older nodes ignore the actor columns.</summary>
+    /// <summary>Lets MapTasselliImpersonation map the start route.</summary>
     public bool Enabled { get; set; }
 
     /// <summary>Upper bound on an impersonation session's absolute lifetime, 5 minutes to 8 hours.</summary>
@@ -152,7 +152,7 @@ public sealed class TasselliIdentityOptions
     /// <summary>Freshness of step-up, login and factor-management proofs, 30 seconds to 1 day.</summary>
     public TimeSpan StepUpMaximumAge { get; set; } = TimeSpan.FromMinutes(10);
 
-    /// <summary>1 to 15 minutes; null disables elevation. Enable it only once every node runs 0.25.</summary>
+    /// <summary>1 to 15 minutes; null disables elevation.</summary>
     public TimeSpan? ElevationLifetime { get; set; }
 
     public bool AllowRecoverySessions { get; set; } = true;

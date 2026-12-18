@@ -124,7 +124,7 @@ public sealed class SessionHttpTransport(
     public const string BindingHeader = "X-Session-Binding";
     public const string CsrfHeader = "X-Session-CSRF";
 
-    /// <summary>Since 0.34.0 (RFC 0002): the header that presents the remembered factor secret on a primary login on any profile; a native client keeps the secret next to its refresh token and the Kit BFF keeps it in a cookie of its own and never gives it to the browser script.</summary>
+    /// <summary>RFC 0002: the header that presents the remembered factor secret on a primary login on any profile; a native client keeps the secret next to its refresh token and the Kit BFF keeps it in a cookie of its own and never gives it to the browser script.</summary>
     public const string RememberedFactorHeader = "X-Tasselli-Remembered-Factor";
     private readonly SessionHttpOptions _options = settings.Value.IsValid()
         ? settings.Value
@@ -139,7 +139,7 @@ public sealed class SessionHttpTransport(
     /// <summary>The Tasselli OIDC login outcome between the provider callback and the finish route.</summary>
     public string ContinuationCookie => _options.CookiePrefix + "continuation";
 
-    /// <summary>Since 0.34.0: the remembered factor secret of the browser profile, set only with RememberedFactor. HttpOnly, Secure and SameSite=Strict, host-only through the prefix, with a Max-Age equal to what is left of the grant; it outlives a sign-out on purpose.</summary>
+    /// <summary>The remembered factor secret of the browser profile, set only with RememberedFactor. HttpOnly, Secure and SameSite=Strict, host-only through the prefix, with a Max-Age equal to what is left of the grant; it outlives a sign-out on purpose.</summary>
     public string RememberedFactorCookie => _options.CookiePrefix + "rf";
 
     /// <summary>The session assertion; written only with AddTasselliSessionAssertions.</summary>

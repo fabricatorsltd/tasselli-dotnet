@@ -19,7 +19,7 @@ public enum ClientAddressSource
     BffAuthenticated = 2,
 }
 
-/// <summary>The options of AddTasselliAccess (RFC 0002, the 0.34.0 members). Invalid values fail at start.</summary>
+/// <summary>The options of AddTasselliAccess (RFC 0002). Invalid values fail at start.</summary>
 public sealed class TasselliAccessOptions
 {
     /// <summary>Where the access address comes from; must be declared. A request with an original-for header, X-Original-For or the ForwardedHeadersOptions.OriginalForHeaderName set with services.Configure (the gate reads only that setting), has an untrusted peer and every point answers Unavailable; a BFF must strip a client X-Original-For.</summary>

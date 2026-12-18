@@ -14,7 +14,7 @@ public enum StrongAuthenticationMethods
     Recovery = 4,
     Primary = 8,
 
-    /// <summary>Since 0.35.0: a P-256 key the native app holds in secure hardware; MultiFactor, on its owning client only.</summary>
+    /// <summary>A P-256 key the native app holds in secure hardware; MultiFactor, on its owning client only.</summary>
     DeviceKey = 16,
 }
 
@@ -69,7 +69,7 @@ public enum FactorResetScope
     Passkeys = 2,
     Recovery = 4,
 
-    /// <summary>Since 0.35.0.</summary>
+    /// <summary>The device key factor.</summary>
     DeviceKeys = 8,
     All = Totp | Passkeys | Recovery | DeviceKeys,
 }
@@ -98,13 +98,13 @@ public sealed record AuthenticationActor(
     /// <summary>The staff actor of an impersonation session, copied by the host from the session; step-up and factor management are then refused.</summary>
     public SessionActor? Impersonator { get; init; }
 
-    /// <summary>Since 0.35.0: the native client id of the session, copied by the host from the request; null for the browser profile. Device keys count only on the client that owns them.</summary>
+    /// <summary>The native client id of the session, copied by the host from the request; null for the browser profile. Device keys count only on the client that owns them.</summary>
     public string? ClientId { get; init; }
 
     /// <summary>The endpoint carries AllowImpersonation(): assurance checks run normally in an impersonation session instead of answering Impersonation.ActorRefused.</summary>
     public bool ImpersonationAllowed { get; init; }
 
-    /// <summary>Since 0.29.0: the id of the session the host validated, copied from it. A Recovery-level factor replacement keeps this session and revokes the subject's others; without it every session ends.</summary>
+    /// <summary>The id of the session the host validated, copied from it. A Recovery-level factor replacement keeps this session and revokes the subject's others; without it every session ends.</summary>
     public Guid? SessionId { get; init; }
 
     public override string ToString() => "[authentication actor]";
@@ -144,7 +144,7 @@ public sealed record PasskeyCredential(
     string ClientDataJson
 )
 {
-    /// <summary>When this factor last completed a sign-in or a step-up; null when never, or not since 0.34.0.</summary>
+    /// <summary>When this factor last completed a sign-in or a step-up; null when never.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public DateTimeOffset? LastUsedAt { get; init; }
 }
@@ -157,14 +157,14 @@ public sealed record TotpCredential(
     DateTimeOffset CreatedAt
 )
 {
-    /// <summary>When this factor last completed a sign-in or a step-up; null when never, or not since 0.34.0.</summary>
+    /// <summary>When this factor last completed a sign-in or a step-up; null when never.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public DateTimeOffset? LastUsedAt { get; init; }
 
     public override string ToString() => "[TOTP credential]";
 }
 
-/// <summary>Since 0.35.0: a P-256 key registered from a native client; PublicKey is the base64url SubjectPublicKeyInfo DER and Id its SHA-256, 43 characters.</summary>
+/// <summary>A P-256 key registered from a native client; PublicKey is the base64url SubjectPublicKeyInfo DER and Id its SHA-256, 43 characters.</summary>
 public sealed record DeviceKeyCredential(
     string Id,
     string Name,
@@ -205,30 +205,30 @@ public sealed record AuthenticationCompletion(
     long SessionVersion = 0
 )
 {
-    /// <summary>The session of the actor the proof was minted for, when the actor named one; null on completions written before 0.32.0.</summary>
+    /// <summary>The session of the actor the proof was minted for, when the actor named one; null otherwise.</summary>
     public Guid? SessionId { get; init; }
 
-    /// <summary>Since 0.33.2: a Primary proof from a provider reauthentication that accepted a recent provider session (RecentSession) instead of a fresh login.</summary>
+    /// <summary>A Primary proof from a provider reauthentication that accepted a recent provider session (RecentSession) instead of a fresh login.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool RecentProviderSession { get; init; }
 
-    /// <summary>Since 0.34.0: a login proof minted from a remembered factor; the session start copies it into SessionAuthentication.RememberedFactorId.</summary>
+    /// <summary>A login proof minted from a remembered factor; the session start copies it into SessionAuthentication.RememberedFactorId.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? RememberedFactorId { get; init; }
 
-    /// <summary>Since 0.34.0: the host zone of the remembered factor; set exactly when RememberedFactorId is.</summary>
+    /// <summary>The host zone of the remembered factor; set exactly when RememberedFactorId is.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RememberedFactorZoneId { get; init; }
 
-    /// <summary>Since 0.34.0: the fingerprint of that zone's networks at issue.</summary>
+    /// <summary>The fingerprint of that zone's networks at issue.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RememberedFactorZoneFingerprint { get; init; }
 
-    /// <summary>Since 0.34.0: the expiry of the remembered factor; the session it starts never outlives it.</summary>
+    /// <summary>The expiry of the remembered factor; the session it starts never outlives it.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? RememberedFactorExpiresAt { get; init; }
 
-    /// <summary>Since 0.35.0: the action challenge a device key proof was signed for; the proof is accepted only by the verification of that challenge.</summary>
+    /// <summary>The action challenge a device key proof was signed for; the proof is accepted only by the verification of that challenge.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ActionChallengeId { get; init; }
 
@@ -248,7 +248,7 @@ public sealed record AuthenticationAccount(
 {
     public long CredentialVersion { get; init; }
 
-    /// <summary>Since 0.35.0; a payload written before it reads as empty.</summary>
+    /// <summary>A payload written without device keys reads as empty.</summary>
     public ImmutableArray<DeviceKeyCredential> DeviceKeys { get; init; } = [];
 
     public override string ToString() => "[authentication account]";
@@ -288,10 +288,10 @@ public sealed record ChallengeStepUp(
     long SessionVersion
 )
 {
-    /// <summary>The method of the recorded proof; None on challenges begun before 0.32.0.</summary>
+    /// <summary>The method of the recorded proof; None when the challenge recorded none.</summary>
     public StrongAuthenticationMethods Method { get; init; }
 
-    /// <summary>The session the recorded proof was minted for; null when its actor named none or before 0.32.0.</summary>
+    /// <summary>The session the recorded proof was minted for; null when its actor named none.</summary>
     public Guid? SessionId { get; init; }
 }
 
@@ -307,10 +307,10 @@ public sealed record AuthenticationCommit(
     /// <summary>Opaque key of the trusted operator or service that triggered the change, never an email or name.</summary>
     public string? ActorKey { get; init; }
 
-    /// <summary>Since 0.29.0: set only for a store with SupportsRevokeOthers. The commit revokes every other session of the subject in its transaction and keeps this one.</summary>
+    /// <summary>Set only for a store with SupportsRevokeOthers. The commit revokes every other session of the subject in its transaction and keeps this one.</summary>
     public Guid? KeepSessionId { get; init; }
 
-    /// <summary>Since 0.35.0: further event codes the commit also records, one audit row each in the same transaction after EventCode's, in this order.</summary>
+    /// <summary>Further event codes the commit also records, one audit row each in the same transaction after EventCode's, in this order.</summary>
     public ImmutableArray<string> FollowedBy { get; init; } = [];
 }
 
@@ -347,13 +347,13 @@ public sealed record VerifiedAuthentication(
     long SecurityVersion
 )
 {
-    /// <summary>The method of the redeemed proof: Primary for a password reauthentication or CompletePrimaryStepUpAsync. None when built by code before 0.32.0.</summary>
+    /// <summary>The method of the redeemed proof: Primary for a password reauthentication or CompletePrimaryStepUpAsync. None when built by code that does not set it.</summary>
     public StrongAuthenticationMethods Method { get; init; }
 
-    /// <summary>The session the redeemed proof was minted for; null when its actor named none or before 0.32.0.</summary>
+    /// <summary>The session the redeemed proof was minted for; null when its actor named none.</summary>
     public Guid? SessionId { get; init; }
 
-    /// <summary>Since 0.33.2: the redeemed proof came from a provider reauthentication that accepted a recent provider session instead of a fresh login.</summary>
+    /// <summary>The redeemed proof came from a provider reauthentication that accepted a recent provider session instead of a fresh login.</summary>
     public bool RecentProviderSession { get; init; }
 }
 
@@ -424,13 +424,13 @@ public sealed record AuthenticationFactor(
     DateTimeOffset CreatedAt
 )
 {
-    /// <summary>When this factor last completed a sign-in or a step-up; null when never, or not since 0.34.0.</summary>
+    /// <summary>When this factor last completed a sign-in or a step-up; null when never.</summary>
     public DateTimeOffset? LastUsedAt { get; init; }
 
-    /// <summary>Since 0.35.0, device keys only: the owning native client.</summary>
+    /// <summary>Device keys only: the owning native client.</summary>
     public string? ClientId { get; init; }
 
-    /// <summary>Since 0.35.0, device keys only: the attestation verdict; null when none was presented.</summary>
+    /// <summary>Device keys only: the attestation verdict; null when none was presented.</summary>
     public string? Attestation { get; init; }
 }
 
@@ -448,7 +448,7 @@ public sealed record AuthenticationFactorSummary(
     /// <summary>A password login found the password below a RequireChangeAtLogin policy; cleared by the next set, reset or changing import.</summary>
     public bool PasswordChangeRequired { get; init; }
 
-    /// <summary>Since 0.35.0: the device keys of the account, on every client; never a factor for compliance, which is client scoped.</summary>
+    /// <summary>The device keys of the account, on every client; never a factor for compliance, which is client scoped.</summary>
     public int DeviceKeyCount { get; init; }
 }
 

@@ -28,7 +28,7 @@ public sealed partial class StrongAuthenticationService
         );
 
     /// <summary>
-    /// Since 0.33.2: CompletePrimaryStepUpAsync for a provider reauthentication.
+    /// CompletePrimaryStepUpAsync for a provider reauthentication.
     /// recentProviderSession marks a proof that accepted a recent provider
     /// session instead of a fresh login: the completion and the redeemed
     /// VerifiedAuthentication carry RecentProviderSession, and the audit row is

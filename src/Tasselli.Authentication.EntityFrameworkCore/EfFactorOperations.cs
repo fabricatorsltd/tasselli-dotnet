@@ -339,7 +339,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         return new(keys.Length, failed);
     }
 
-    /// <summary>Empties the factor summary columns of the next batchSize rows after afterKey, in key order, so the backfill recomputes them, including summaries a 0.21.x node left stale; returns the last key of the batch to pass as afterKey next, or null when no row remains. Run it from a null key until it returns null, once, after the last 0.21.x node stops; reads decrypt the emptied rows until they are filled again. Each batch first decrypts its rows and throws InvalidOperationException, clearing nothing, when any of them fails, so a wrong key ring cannot empty summaries the backfill cannot recompute.</summary>
+    /// <summary>Empties the factor summary columns of the next batchSize rows after afterKey, in key order, so the backfill recomputes them, including stale summaries; returns the last key of the batch to pass as afterKey next, or null when no row remains. Run it from a null key until it returns null, once; reads decrypt the emptied rows until they are filled again. Each batch first decrypts its rows and throws InvalidOperationException, clearing nothing, when any of them fails, so a wrong key ring cannot empty summaries the backfill cannot recompute.</summary>
     public async Task<string?> ClearFactorSummariesAsync(
         string? afterKey,
         int batchSize,
@@ -394,7 +394,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         return keys[^1];
     }
 
-    /// <summary>Counts rows with an empty factor summary column, such as rows a 0.21.x node inserted after a backfill batch; zero means no row lacks a summary, not that every summary is current.</summary>
+    /// <summary>Counts rows with an empty factor summary column, such as rows inserted after a backfill batch; zero means no row lacks a summary, not that every summary is current.</summary>
     public async Task<int> CountPendingFactorSummariesAsync(
         CancellationToken cancellationToken
     )
