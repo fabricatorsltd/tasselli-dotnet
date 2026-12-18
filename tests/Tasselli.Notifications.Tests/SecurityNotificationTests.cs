@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -656,6 +657,11 @@ public sealed class SecurityNotificationTests
         );
         ISecurityEventObserver observer = Observer(fixture);
 
+        int saturated = 0;
+        using MeterListener listener = SaturationListener(() =>
+            Interlocked.Increment(ref saturated)
+        );
+
         // Every publication is abandoned at the budget while its store
         // still holds; the one beyond the cap never reaches the store.
         await Task.WhenAll(
@@ -672,12 +678,34 @@ public sealed class SecurityNotificationTests
                     )
                 )
         );
+        // The publications run off the calling thread, so the last ones may
+        // reach the store after their callers returned: wait for them.
+        var reaching = Stopwatch.StartNew();
+        while (
+            gated.Calls < SecurityNotificationPublisher.MaximumPending
+            && reaching.Elapsed < TimeSpan.FromSeconds(30)
+        )
+        {
+            await Task.Delay(10);
+        }
         Assert.Equal(SecurityNotificationPublisher.MaximumPending, gated.Calls);
+        Assert.Equal(1, Volatile.Read(ref saturated));
+
+        // Abandoned at the budget, they still hold their slots: one more is
+        // dropped and never reaches the store.
+        await observer.OnEventAsync(
+            new(SecurityEventKind.RecoveryCodesRegenerated, Subject(1), At),
+            default
+        );
+        Assert.Equal(SecurityNotificationPublisher.MaximumPending, gated.Calls);
+        Assert.Equal(2, Volatile.Read(ref saturated));
 
         gated.Open();
         var watch = Stopwatch.StartNew();
         while (
-            (await Rows<NotificationRecord>(fixture)).Length == 0
+            !(await Rows<NotificationRecord>(fixture)).Any(row =>
+                row.Type == SecurityNotificationTypes.FactorsReset
+            )
             && watch.Elapsed < TimeSpan.FromSeconds(10)
         )
         {
@@ -686,8 +714,15 @@ public sealed class SecurityNotificationTests
                 default
             );
         }
-        // The slots come back once the stores return.
-        Assert.Single(await Rows<NotificationRecord>(fixture));
+        // The slots come back once the stores return; the abandoned
+        // publications may store too, the dropped one never does.
+        NotificationRecord[] stored = await Rows<NotificationRecord>(fixture);
+        Assert.Contains(stored, row =>
+            row.Type == SecurityNotificationTypes.FactorsReset
+        );
+        Assert.DoesNotContain(stored, row =>
+            row.Type == SecurityNotificationTypes.RecoveryCodesRegenerated
+        );
     }
 
     [Fact]
@@ -1020,6 +1055,39 @@ public sealed class SecurityNotificationTests
             }
         }
         throw new InvalidOperationException("The dispatcher never went idle.");
+    }
+
+    // Counts the security notifications dropped because every slot was taken.
+    private static MeterListener SaturationListener(Action dropped)
+    {
+        var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, meter) =>
+            {
+                if (
+                    instrument.Meter.Name == "Tasselli.Notifications"
+                    && instrument.Name
+                        == "tasselli.notifications.security.failed"
+                )
+                {
+                    meter.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, _, tags, _) =>
+            {
+                foreach (KeyValuePair<string, object?> tag in tags)
+                {
+                    if (tag.Key == "error" && Equals(tag.Value, "Saturated"))
+                    {
+                        dropped();
+                    }
+                }
+            }
+        );
+        listener.Start();
+        return listener;
     }
 
     // Holds every call, ignoring its token, until opened.
