@@ -247,7 +247,10 @@ and `webhook-signature`: a space-separated list of `v1,` and the base64
 HMAC-SHA256 of `id.timestamp.body` under each active secret. Verify as the
 [Standard Webhooks](https://www.standardwebhooks.com) specification describes:
 reject a timestamp more than 5 minutes away, and remember ids for 10 minutes. A
-retry of the same message reuses the id with a new timestamp and signature.
+.NET receiver can call `StandardWebhookSigner.Verify` from `Tasselli.Kernel`
+([Sign and verify Standard Webhooks](doc:webhook-signing)), which is the code
+the sink signs with. A retry of the same message reuses the id with a new
+timestamp and signature.
 
 Rotate a secret by adding the new one (up to three are active and all of them
 sign), updating the receiver, then removing the old one.

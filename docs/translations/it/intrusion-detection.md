@@ -253,8 +253,11 @@ e lo stesso `alertId` dell'avviso che aggiorna. Gli header portano `webhook-id`,
 e dell'HMAC-SHA256 in base64 di `id.timestamp.body` sotto ogni segreto attivo.
 Verifica come descrive la specifica
 [Standard Webhooks](https://www.standardwebhooks.com): rifiuta un timestamp
-distante più di 5 minuti e ricorda gli id per 10 minuti. Un nuovo tentativo
-dello stesso messaggio riusa l'id con un nuovo timestamp e una nuova firma.
+distante più di 5 minuti e ricorda gli id per 10 minuti. Un ricevente .NET può
+chiamare `StandardWebhookSigner.Verify` di `Tasselli.Kernel`
+([Firmare e verificare Standard Webhooks](doc:webhook-signing)), lo stesso
+codice con cui firma il sink. Un nuovo tentativo dello stesso messaggio riusa
+l'id con un nuovo timestamp e una nuova firma.
 
 Ruota un segreto aggiungendo il nuovo (fino a tre sono attivi e tutti
 firmano), aggiornando il ricevente e poi rimuovendo il vecchio.

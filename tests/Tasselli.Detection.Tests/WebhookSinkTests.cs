@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Detection;
 using Tasselli.Detection.AspNetCore;
+using Tasselli.Kernel.Webhooks;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -40,7 +41,7 @@ public sealed class WebhookSinkTests
         byte[] body = Encoding.UTF8.GetBytes(VectorBody);
         Assert.Equal(
             VectorSignature,
-            WebhookSigning.Sign(key, VectorId, VectorTimestamp, body)
+            StandardWebhookSigner.Sign(key, VectorId, VectorTimestamp, body)
         );
         Assert.True(
             WebhookVerifier.Verify(
@@ -62,7 +63,7 @@ public sealed class WebhookSinkTests
     {
         byte[] key = Key(Secret(9));
         byte[] body = Encoding.UTF8.GetBytes(VectorBody);
-        string header = WebhookSigning.Sign(
+        string header = StandardWebhookSigner.Sign(
             key,
             VectorId,
             VectorTimestamp,
@@ -125,7 +126,12 @@ public sealed class WebhookSinkTests
     {
         byte[] key = Key(Secret(3));
         byte[] body = Encoding.UTF8.GetBytes(VectorBody);
-        string good = WebhookSigning.Sign(key, VectorId, VectorTimestamp, body);
+        string good = StandardWebhookSigner.Sign(
+            key,
+            VectorId,
+            VectorTimestamp,
+            body
+        );
         var now = DateTimeOffset.FromUnixTimeSeconds(VectorTimestamp);
         string mixed = "v2,AAAA v1,not-base64!! v1,AAAA " + good;
         Assert.True(Verify(key, VectorId, VectorTimestamp, body, mixed, now));
@@ -150,7 +156,7 @@ public sealed class WebhookSinkTests
     public void TheSignatureHeaderKeepsItsWireBytes() =>
         Assert.Equal(
             GoldenHeader,
-            WebhookSigning.Header(
+            StandardWebhookSigner.SignatureHeader(
                 [Key(VectorSecret), Key(Secret(1)), Key(Secret(2))],
                 VectorId,
                 VectorTimestamp,
@@ -979,7 +985,9 @@ internal static class WebhookVerifier
         foreach (byte[] key in keys)
         {
             byte[] mac = Convert.FromBase64String(
-                WebhookSigning.Sign(key, id, timestamp, body)["v1,".Length..]
+                StandardWebhookSigner.Sign(key, id, timestamp, body)[
+                    "v1,".Length..
+                ]
             );
             foreach (byte[] candidate in candidates)
             {

@@ -411,6 +411,22 @@
       ]
     },
     {
+      "id": "webhook-signing",
+      "title": "Sign and verify Standard Webhooks",
+      "summary": "Generate whsec_ secrets, sign outbound messages and verify inbound ones with constant-time compare and a timestamp tolerance.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/webhook-signing.md",
+      "keywords": [
+        "webhook",
+        "Standard Webhooks",
+        "signature",
+        "HMAC",
+        "whsec"
+      ]
+    },
+    {
       "id": "mobile-authentication",
       "title": "Integrate browser and Capacitor sessions",
       "summary": "Configure login, protected requests, atomic refresh, revocation and native associations.",

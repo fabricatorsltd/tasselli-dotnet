@@ -157,6 +157,16 @@
   Tasselli's PostgreSQL tests run the script, then write, seal, requeue and retire
   under it. The existing overload keeps its signature, so nothing needs a
   recompile.
+- `StandardWebhookSigner` and `WebhookVerification` in `Tasselli.Kernel`
+  (namespace `Tasselli.Kernel.Webhooks`) sign and verify Standard Webhooks `v1`
+  messages: `GenerateSecret`, `TryParseSecret`, `Sign`, `SignatureHeader` for 1 to 3
+  keys, and `Verify`, which compares the MAC in constant time before it judges the
+  timestamp, so `OutsideTolerance` marks an authenticated message. `Valid`,
+  `MissingHeader`, `Malformed` (an id over 256 characters, a timestamp that is not
+  plain digits, a header over 8 KiB or with more than 16 entries), `NoMatch` and
+  `OutsideTolerance`; the tolerance is 1 second to 1 hour. The detection webhook sink
+  now signs with it and sends the same bytes as before. A host that does not call it
+  sees no change (RFC 0012).
 - Fixed: `EfStrongAuthenticationStore.PruneSessionsAsync` also deletes expired
   strong-authentication challenges, consumed or not, up to `batchSize` per
   call, so `authentication_challenges` no longer grows without bound. Hosts that

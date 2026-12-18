@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Tasselli.Application.Security.Detection;
+using Tasselli.Kernel.Webhooks;
 
 namespace Tasselli.Detection.AspNetCore;
 
@@ -42,7 +43,7 @@ internal sealed record WebhookSinkSettings(
         }
         if (
             options.Secrets.IsDefaultOrEmpty
-            || options.Secrets.Length > WebhookSigning.MaximumSecrets
+            || options.Secrets.Length > StandardWebhookSigner.MaximumSecrets
         )
         {
             throw new ArgumentException(
@@ -53,7 +54,7 @@ internal sealed record WebhookSinkSettings(
         List<byte[]> keys = [];
         foreach (string secret in options.Secrets)
         {
-            if (!WebhookSigning.TryParseSecret(secret, out byte[] key))
+            if (!StandardWebhookSigner.TryParseSecret(secret, out byte[] key))
             {
                 throw new ArgumentException(
                     "A webhook secret is 'whsec_' and the base64 of at least 32 bytes.",
@@ -139,7 +140,12 @@ internal sealed class WebhookAlertSink : ISecurityAlertSink, IDisposable
         );
         request.Headers.TryAddWithoutValidation(
             "webhook-signature",
-            WebhookSigning.Header(_settings.Keys, id, timestamp, body)
+            StandardWebhookSigner.SignatureHeader(
+                _settings.Keys,
+                id,
+                timestamp,
+                body
+            )
         );
         request.Headers.UserAgent.ParseAdd(
             "Tasselli-Detection/" + TasselliVersion
