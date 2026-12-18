@@ -171,8 +171,8 @@
   incontrano una policy `WITH CHECK`; le policy aperte per ruolo al posto di
   `BYPASSRLS`; e una nota non verificata per SQL Server. I test PostgreSQL di
   Tasselli eseguono lo script, poi scrivono, sigillano, rimettono in coda e ritirano
-  con esso. L'overload esistente
-  mantiene la sua firma, quindi non serve ricompilare nulla.
+  con esso. L'overload esistente mantiene la sua firma, quindi non serve
+  ricompilare nulla.
 - Corretto: `EfStrongAuthenticationStore.PruneSessionsAsync` elimina anche le
   challenge di autenticazione forte scadute, consumate o no, fino a `batchSize`
   per chiamata, così `authentication_challenges` non cresce più senza limite.

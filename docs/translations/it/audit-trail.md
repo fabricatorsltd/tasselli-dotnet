@@ -2514,6 +2514,8 @@ CREATE FUNCTION audit.tenant_chain(chain text) RETURNS boolean
     AS $$ SELECT coalesce(
         chain = 'Records:' || NULLIF(current_setting('app.tenant', true), ''),
         false) $$;
+REVOKE ALL ON FUNCTION audit.tenant_chain(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION audit.tenant_chain(text) TO audit_app;
 
 ALTER TABLE audit.audit_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit.audit_entries FORCE ROW LEVEL SECURITY;
@@ -2604,7 +2606,9 @@ transazione fa lo stesso per ogni transazione del contesto.
 proprietario delle migrazioni esegue DDL, su cui le policy non agiscono; dagli
 una policy propria o `BYPASSRLS` solo se le tue migrazioni spostano righe di
 audit. Le tabelle della chain degli accessi nello schema `security` restano qui
-senza policy.
+senza policy, quindi restano leggibili tra i tenant per ogni principal che ha i
+grant su di esse, comprese le attestazioni `Audit.Retired` che la retention
+scrive nella chain `Access:{company}` di ogni azienda.
 
 SQL Server. **Non verificato su un SQL Server reale.** Crea una security policy
 con un predicato `FILTER` e un predicato `BLOCK` `AFTER INSERT` su

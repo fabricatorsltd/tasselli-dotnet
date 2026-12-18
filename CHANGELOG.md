@@ -155,8 +155,8 @@
   how `BeginPartition` and cross-partition scopes meet a `WITH CHECK` policy; open
   policies per role in place of `BYPASSRLS`; and an unverified SQL Server note.
   Tasselli's PostgreSQL tests run the script, then write, seal, requeue and retire
-  under it. The
-  existing overload keeps its signature, so nothing needs a recompile.
+  under it. The existing overload keeps its signature, so nothing needs a
+  recompile.
 - Fixed: `EfStrongAuthenticationStore.PruneSessionsAsync` also deletes expired
   strong-authentication challenges, consumed or not, up to `batchSize` per
   call, so `authentication_challenges` no longer grows without bound. Hosts that

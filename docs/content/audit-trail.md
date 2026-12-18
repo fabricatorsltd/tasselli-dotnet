@@ -2370,6 +2370,8 @@ CREATE FUNCTION audit.tenant_chain(chain text) RETURNS boolean
     AS $$ SELECT coalesce(
         chain = 'Records:' || NULLIF(current_setting('app.tenant', true), ''),
         false) $$;
+REVOKE ALL ON FUNCTION audit.tenant_chain(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION audit.tenant_chain(text) TO audit_app;
 
 ALTER TABLE audit.audit_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit.audit_entries FORCE ROW LEVEL SECURITY;
@@ -2457,7 +2459,10 @@ transaction starts does the same for every transaction of the context.
 `FORCE` also puts the table owner under the policies. The migration owner runs
 DDL, which policies do not affect; give it a policy of its own or `BYPASSRLS`
 only if your migrations move audit rows. The access chain tables in the
-`security` schema are left without policies here.
+`security` schema are left without policies here, so they stay readable across
+tenants to every principal granted them, including the `Audit.Retired`
+attestations that retention writes into each company's `Access:{company}`
+chain.
 
 SQL Server. **Not verified against a live SQL Server.** Create a security
 policy with a `FILTER` predicate and a `BLOCK` predicate `AFTER INSERT` on
