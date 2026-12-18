@@ -165,8 +165,8 @@
   `MissingHeader`, `Malformed` (an id over 256 characters, a timestamp that is not
   plain digits, a header over 8 KiB or with more than 16 entries), `NoMatch` and
   `OutsideTolerance`; the tolerance is 1 second to 1 hour. The detection webhook sink
-  now signs with it and sends the same bytes as before; it keeps its 32 byte minimum and
-  now refuses a secret over 64 bytes at registration. A host that does not call it
+  now signs with it, keeps its own rule (at least 32 bytes, no maximum) and sends the
+  same bytes as before. A host that does not call it
   sees no change (RFC 0012).
 - `GuardedHttpClientFactory.Create(GuardedHttpOptions)` in `Tasselli.Kernel` (namespace
   `Tasselli.Kernel.Net`) creates an `HttpClient` for URLs that tenants or customers

@@ -143,7 +143,7 @@
   "1 minute to 1 day.",
   "1 minute to 90 days.",
   "1 to 15 minutes; null disables elevation.",
-  "1 to 3 signing secrets, each \"whsec_\" and the base64 of 32 to 64 bytes; one signature per secret.",
+  "1 to 3 signing secrets, each \"whsec_\" and the base64 of at least 32 bytes; one signature per secret.",
   "1 to 32 of [a-z0-9.-].",
   "16 KB or less, passed through to the authentication state.",
   "16 to 64 of [A-Za-z0-9_-].",

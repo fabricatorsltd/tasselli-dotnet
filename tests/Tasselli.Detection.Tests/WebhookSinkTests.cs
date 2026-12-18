@@ -167,8 +167,14 @@ public sealed class WebhookSinkTests
     [Fact]
     public async Task TheSinkSignsTheBytesItSends()
     {
+        // A secret over the 64 bytes of the specification is still accepted.
+        string longer =
+            "whsec_"
+            + Convert.ToBase64String(
+                Enumerable.Range(0, 100).Select(i => (byte)i).ToArray()
+            );
         using Harness sink = Build(options =>
-            options.Secrets = [Secret(1), Secret(2)]
+            options.Secrets = [Secret(1), longer]
         );
         await sink.Sink.DeliverAsync(Alert(), default);
 
@@ -186,7 +192,7 @@ public sealed class WebhookSinkTests
         Assert.Equal(
             string.Join(
                 ' ',
-                new[] { Secret(1), Secret(2) }.Select(secret =>
+                new[] { Secret(1), longer }.Select(secret =>
                     "v1,"
                     + Convert.ToBase64String(
                         HMACSHA256.HashData(Key(secret), content)
@@ -458,14 +464,6 @@ public sealed class WebhookSinkTests
         Reject(o => o.Secrets = [Secret(1), Secret(2), Secret(3), Secret(4)]);
         Reject(o =>
             o.Secrets = ["whsec_" + Convert.ToBase64String(new byte[31])]
-        );
-        Reject(o =>
-            o.Secrets = ["whsec_" + Convert.ToBase64String(new byte[65])]
-        );
-        WebhookSinkSettings.From(
-            Options(o =>
-                o.Secrets = ["whsec_" + Convert.ToBase64String(new byte[64])]
-            )
         );
         Reject(o => o.Secrets = [Convert.ToBase64String(new byte[32])]);
         Reject(o => o.Secrets = ["whsec_!!not base64!!"]);

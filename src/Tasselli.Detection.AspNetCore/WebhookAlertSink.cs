@@ -54,15 +54,18 @@ internal sealed record WebhookSinkSettings(
         List<byte[]> keys = [];
         foreach (string secret in options.Secrets)
         {
-            // The sink keeps its 32 byte minimum above the 24 the
-            // specification allows.
+            // The sink keeps its own range: at least 32 bytes, no maximum.
             if (
-                !StandardWebhookSigner.TryParseSecret(secret, out byte[] key)
-                || key.Length < 32
+                !StandardWebhookSigner.TryParseSecret(
+                    secret,
+                    32,
+                    int.MaxValue,
+                    out byte[] key
+                )
             )
             {
                 throw new ArgumentException(
-                    "A webhook secret is 'whsec_' and the base64 of 32 to 64 bytes.",
+                    "A webhook secret is 'whsec_' and the base64 of at least 32 bytes.",
                     nameof(options)
                 );
             }

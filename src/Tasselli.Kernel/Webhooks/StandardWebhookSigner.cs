@@ -59,7 +59,16 @@ public static class StandardWebhookSigner
     /// <param name="secret">The secret, "whsec_" and base64.</param>
     /// <param name="key">The decoded key, or an empty array when the secret is refused.</param>
     /// <returns>Whether the secret is well formed and long enough.</returns>
-    public static bool TryParseSecret(string? secret, out byte[] key)
+    public static bool TryParseSecret(string? secret, out byte[] key) =>
+        TryParseSecret(secret, MinimumSecretBytes, MaximumSecretBytes, out key);
+
+    // The detection sink keeps its own range: at least 32 bytes, no maximum.
+    internal static bool TryParseSecret(
+        string? secret,
+        int minimumBytes,
+        int maximumBytes,
+        out byte[] key
+    )
     {
         key = [];
         if (
@@ -73,7 +82,8 @@ public static class StandardWebhookSigner
         byte[] buffer = new byte[encoded.Length];
         if (
             !Convert.TryFromBase64Chars(encoded, buffer, out int written)
-            || written is < MinimumSecretBytes or > MaximumSecretBytes
+            || written < minimumBytes
+            || written > maximumBytes
         )
         {
             return false;

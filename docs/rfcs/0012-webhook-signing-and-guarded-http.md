@@ -191,7 +191,7 @@ Rules:
   64 bytes, the range of the Standard Webhooks specification ("Between 24
   bytes (192 bits) and 64 bytes (512 bits)"), instead of at least 32;
   `GenerateSecret` still makes 32 bytes. The detection sink keeps its own
-  32 byte minimum and now refuses a key over 64 bytes. This was settled
+  rule, at least 32 bytes with no maximum. This was settled
   after acceptance (see [Unresolved questions](#unresolved-questions)).
   `SignatureHeader` refuses an empty key list or more than 3 keys.
 - `Verify`:
