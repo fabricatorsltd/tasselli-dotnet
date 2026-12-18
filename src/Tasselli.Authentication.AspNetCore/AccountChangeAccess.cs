@@ -23,8 +23,10 @@ internal static class AccountChangeAccess
     internal const string Purpose = "accountChange";
 
     // POST /password: in FreshFactor mode the step-up header holds the
-    // account change proof of the change; in Session mode the header is left
-    // alone, as before.
+    // account change proof of the change, refused as the assurance wrapper
+    // refuses it on the other account change routes (more than one header
+    // value is InvalidInput); in Session mode the header is left alone, as
+    // before.
     internal static async Task RedeemAsync(
         HttpContext http,
         SessionHttpIdentityFeature feature
@@ -69,17 +71,29 @@ internal static class AccountChangeAccess
             );
         }
         scope.StepUpHeaderRedeemed = true;
-        scope.SetAccountChange(
-            await scope.RunAsAsync(
-                TasselliAssurance.SessionActor(feature, http),
-                () =>
-                    authentication.RedeemAccountChangeAsync(
-                        values[0]!,
-                        subject,
-                        http.RequestAborted
-                    )
-            )
-        );
+        try
+        {
+            scope.SetAccountChange(
+                await scope.RunAsAsync(
+                    TasselliAssurance.SessionActor(feature, http),
+                    () =>
+                        authentication.RedeemAccountChangeAsync(
+                            values[0]!,
+                            subject,
+                            http.RequestAborted
+                        )
+                )
+            );
+        }
+        // As the assurance wrapper answers on the other account change
+        // routes: a proof of a method the policy no longer allows is invalid.
+        catch (StrongAuthenticationException error)
+            when (error.Code == "Authentication.MethodUnavailable")
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidProof"
+            );
+        }
     }
 
     // The purpose of a step-up or reauthentication: null, or accountChange

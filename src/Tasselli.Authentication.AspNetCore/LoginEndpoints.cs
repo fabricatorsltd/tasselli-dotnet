@@ -259,7 +259,8 @@ public static partial class IdentityEndpoints
             .MapPost("/password", ChangePasswordAsync)
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.Password)
-            .AllowRestrictedSessionKinds(routes.RepairKinds);
+            .AllowRestrictedSessionKinds(routes.RepairKinds)
+            .WithMetadata(AccountChangeRouteMetadata.Instance);
         if (
             endpoints
                 .ServiceProvider.GetRequiredService<

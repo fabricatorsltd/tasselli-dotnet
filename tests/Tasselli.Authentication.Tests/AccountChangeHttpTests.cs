@@ -1548,6 +1548,140 @@ public sealed partial class SessionHttpTests
         );
     }
 
+    [Fact]
+    public async Task AFreshFactorPasswordChangeTakesOnlyThisSessionsAccountChangeProof()
+    {
+        await using var host = new HttpFixture();
+        var policies = new AccountChangePolicies
+        {
+            AccountChange = new(
+                AccountChangeMode.FreshFactor,
+                AccountChangeRemovalLevel.MatchRemoved
+            ),
+        };
+        await StartAccountChangeAsync(host, policies);
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        Caller other = await Caller.LoginAsync(host, SessionProfile.Native);
+        object change = new
+        {
+            currentPassword = StoredPassword,
+            newPassword = "a fresh horse battery",
+        };
+
+        // A Primary account change proof minted while the subject had no
+        // factor; the TOTP is written past the service, so it survives.
+        string primary = await ProofOfAsync(
+            await caller.SendAsync(
+                Identity + "/reauthentication/password",
+                new
+                {
+                    password = StoredPassword,
+                    purpose = AccountChangePurpose,
+                }
+            )
+        );
+        string secret = Totp.CreateSecret();
+        AuthenticationAccount account = await AccountAsync(host);
+        Assert.True(
+            await host.State.Base.Store.TryCommitAsync(
+                new(
+                    account with
+                    {
+                        Totp = new(
+                            "totp",
+                            "Authenticator",
+                            secret,
+                            0,
+                            host.State.Base.Clock.GetUtcNow()
+                        ),
+                    },
+                    account.Version,
+                    null,
+                    host.State.Base.Clock.GetUtcNow(),
+                    1,
+                    "Test.Seeded"
+                ),
+                default
+            )
+        );
+
+        // Primary is no longer a step-up method of this subject: invalid,
+        // as the assurance wrapper answers on the other routes.
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/password",
+                    change,
+                    (StepUpHeader, primary)
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+
+        // A plain proof: refused, unspent.
+        host.State.Base.Clock.Advance();
+        string plain = await TotpStepUpAsync(caller, host, secret);
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/password",
+                    change,
+                    (StepUpHeader, plain)
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+        Assert.Equal(
+            "true",
+            await TextAsync(
+                await caller.SendAsync(
+                    "/account-change-test/accept",
+                    new { },
+                    (StepUpHeader, plain)
+                )
+            )
+        );
+
+        // Another session's proof, and more than one header value.
+        host.State.Base.Clock.Advance();
+        string theirs = await ChangeProofAsync(other, host, secret);
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/password",
+                    change,
+                    (StepUpHeader, theirs)
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+        Assert.Equal(
+            "Authentication.InvalidInput",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/password",
+                    change,
+                    (StepUpHeader, theirs),
+                    (StepUpHeader, theirs)
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+
+        // This session's own proof changes it.
+        host.State.Base.Clock.Advance();
+        await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/password",
+                change,
+                (StepUpHeader, await ChangeProofAsync(caller, host, secret))
+            )
+        );
+    }
+
     // New recovery codes through a TOTP account change proof; returns them.
     private static async Task<string[]> RegenerateWithTotpAsync(
         LoginHost host,
