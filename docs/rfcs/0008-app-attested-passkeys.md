@@ -3,7 +3,7 @@
 - Status: Proposed
 - Target version: Not scheduled
 - Created: 2026-12-17
-- Discussion: [#13](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/13)
+- Discussion: [#16](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/16)
 - Tracking issue: None
 - Supersedes: None
 - Superseded by: None
