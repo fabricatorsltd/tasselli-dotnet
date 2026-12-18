@@ -267,6 +267,12 @@ public static partial class IdentityEndpoints
                                 await SessionEndpoints.ReadAsync<PasswordInput>(
                                     http
                                 );
+                            bool accountChange =
+                                await AccountChangeAccess.RequestedAsync(
+                                    http,
+                                    Feature(http),
+                                    input.Purpose
+                                );
                             AuthenticationTicket proof = await Scope(http)
                                 .RunAsAsync(
                                     TasselliAssurance.SessionActor(
@@ -277,9 +283,7 @@ public static partial class IdentityEndpoints
                                         passwords.ReauthenticateAsync(
                                             input.Password,
                                             http.GetClientIpPartition(),
-                                            AccountChangeAccess.Requested(
-                                                input.Purpose
-                                            ),
+                                            accountChange,
                                             http.RequestAborted
                                         )
                                 );
@@ -531,7 +535,11 @@ public static partial class IdentityEndpoints
                                     input.IdToken
                                 ),
                                 Passkeys(http),
-                                AccountChangeAccess.Requested(input.Purpose)
+                                await AccountChangeAccess.RequestedAsync(
+                                    http,
+                                    feature,
+                                    input.Purpose
+                                )
                             );
                         return Ok(Proof(proof));
                     })
@@ -556,7 +564,11 @@ public static partial class IdentityEndpoints
                                     http,
                                     feature,
                                     Passkeys(http),
-                                    AccountChangeAccess.Requested(input.Purpose)
+                                    await AccountChangeAccess.RequestedAsync(
+                                        http,
+                                        feature,
+                                        input.Purpose
+                                    )
                                 );
                             return Ok(Proof(proof));
                         }))
@@ -855,11 +867,8 @@ public static partial class IdentityEndpoints
         TasselliIdentityRouteOptions routes
     )
     {
-        // RFC 0010: a PasswordChangeRequired session steps up here only
-        // for an account change proof.
-        SessionRestrictionKind[] kinds = AccountChangeAccess.StepUpKinds(
-            routes
-        );
+        // RFC 0010: a PasswordChangeRequired session steps up here only for
+        // an account change proof of a FreshFactor subject.
         group
             .MapPost(
                 "/step-up/totp",
@@ -868,15 +877,12 @@ public static partial class IdentityEndpoints
                     {
                         StepUpInput input =
                             await SessionEndpoints.ReadAsync<StepUpInput>(http);
-                        bool accountChange = AccountChangeAccess.Requested(
-                            input.Purpose
-                        );
-                        await AccountChangeAccess.RequireRestrictedPurposeAsync(
-                            http,
-                            feature,
-                            routes,
-                            () => Task.FromResult(accountChange)
-                        );
+                        bool accountChange =
+                            await AccountChangeAccess.RequestedAsync(
+                                http,
+                                feature,
+                                input.Purpose
+                            );
                         AuthenticationOptions challenge = accountChange
                             ? await service.BeginAccountChangeAsync(
                                 StrongAuthenticationMethods.Totp,
@@ -895,7 +901,8 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.StepUp)
-            .AllowRestrictedSessionKinds(kinds);
+            .AllowRestrictedSessionKinds(routes.SetupKinds)
+            .AdmitAccountChangeStepUp(routes, false);
         group
             .MapPost(
                 "/step-up/totp/complete",
@@ -905,16 +912,6 @@ public static partial class IdentityEndpoints
                         await StepUpAccess.RequireMintAsync(http, feature);
                         CodeInput input =
                             await SessionEndpoints.ReadAsync<CodeInput>(http);
-                        await AccountChangeAccess.RequireRestrictedPurposeAsync(
-                            http,
-                            feature,
-                            routes,
-                            () =>
-                                service.AccountChangeChallengeAsync(
-                                    input.ChallengeId,
-                                    http.RequestAborted
-                                )
-                        );
                         return Ok(
                             Proof(
                                 await service.CompleteVerificationAsync(
@@ -930,7 +927,8 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.StepUp)
-            .AllowRestrictedSessionKinds(kinds);
+            .AllowRestrictedSessionKinds(routes.SetupKinds)
+            .AdmitAccountChangeStepUp(routes, true);
         group
             .MapPost(
                 "/step-up/passkey",
@@ -939,15 +937,12 @@ public static partial class IdentityEndpoints
                     {
                         StepUpInput input =
                             await SessionEndpoints.ReadAsync<StepUpInput>(http);
-                        bool accountChange = AccountChangeAccess.Requested(
-                            input.Purpose
-                        );
-                        await AccountChangeAccess.RequireRestrictedPurposeAsync(
-                            http,
-                            feature,
-                            routes,
-                            () => Task.FromResult(accountChange)
-                        );
+                        bool accountChange =
+                            await AccountChangeAccess.RequestedAsync(
+                                http,
+                                feature,
+                                input.Purpose
+                            );
                         return Ok(
                             Options(
                                 accountChange
@@ -968,7 +963,8 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.StepUp)
-            .AllowRestrictedSessionKinds(kinds);
+            .AllowRestrictedSessionKinds(routes.SetupKinds)
+            .AdmitAccountChangeStepUp(routes, false);
         group
             .MapPost(
                 "/step-up/passkey/complete",
@@ -981,16 +977,6 @@ public static partial class IdentityEndpoints
                                 http,
                                 PasskeyBodyBytes
                             );
-                        await AccountChangeAccess.RequireRestrictedPurposeAsync(
-                            http,
-                            feature,
-                            routes,
-                            () =>
-                                service.AccountChangeChallengeAsync(
-                                    input.ChallengeId,
-                                    http.RequestAborted
-                                )
-                        );
                         return Ok(
                             Proof(
                                 await service.CompletePasskeyStepUpAsync(
@@ -1006,7 +992,8 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.StepUp)
-            .AllowRestrictedSessionKinds(kinds);
+            .AllowRestrictedSessionKinds(routes.SetupKinds)
+            .AdmitAccountChangeStepUp(routes, true, PasskeyBodyBytes);
     }
 
     private static void MapPasskeyLogin(

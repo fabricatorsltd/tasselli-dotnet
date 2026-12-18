@@ -1,8 +1,11 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.AspNetCore;
 
 namespace Tasselli.Authentication.AspNetCore;
 
@@ -79,74 +82,158 @@ internal static class AccountChangeAccess
         );
     }
 
-    // The purpose of a step-up or reauthentication: null or accountChange;
-    // anything else is Authentication.InvalidInput.
-    internal static bool Requested(string? purpose) =>
-        purpose switch
-        {
-            null => false,
-            Purpose => true,
-            _ => throw new StrongAuthenticationException(
-                "Authentication.InvalidInput"
-            ),
-        };
-
-    // A PasswordChangeRequired session reaches the step-up routes only for an
-    // account change proof in FreshFactor mode (decision 5); anything else is
-    // Authentication.SessionRestricted (403). Other sessions, and a kind the
-    // host admits there itself, pass.
-    internal static async Task RequireRestrictedPurposeAsync(
+    // The purpose of a step-up or reauthentication: null, or accountChange
+    // for a subject whose rule is FreshFactor; anything else is
+    // Authentication.InvalidInput, as the member was before RFC 0010.
+    internal static async Task<bool> RequestedAsync(
         HttpContext http,
         SessionHttpIdentityFeature feature,
+        string? purpose
+    )
+    {
+        if (purpose is null)
+        {
+            return false;
+        }
+        if (purpose != Purpose || !await FreshFactorAsync(http, feature))
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidInput"
+            );
+        }
+        return true;
+    }
+
+    // A step-up route admits PasswordChangeRequired sessions for an account
+    // change proof when the identity routes let them repair and the route
+    // admits restricted sessions at all (decision 5). The kinds metadata is
+    // left as configured; the session scheme reads AccountChangeStepUpMetadata.
+    internal static RouteHandlerBuilder AdmitAccountChangeStepUp(
+        this RouteHandlerBuilder builder,
         TasselliIdentityRouteOptions routes,
-        Func<Task<bool>> accountChange
+        bool complete,
+        int maximumBytes = 8192
     )
     {
         if (
-            feature.Identity.Session.Restriction
-                is not { Kind: SessionRestrictionKind.PasswordChangeRequired }
+            routes.SetupKinds.Count == 0
+            || !routes.RepairKinds.Contains(
+                SessionRestrictionKind.PasswordChangeRequired
+            )
             || routes.SetupKinds.Contains(
                 SessionRestrictionKind.PasswordChangeRequired
             )
         )
         {
-            return;
+            return builder;
         }
-        if (
-            !await accountChange()
-            || await TasselliAssurance
-                .Service(http.RequestServices, null)
-                .AccountChangeRuleAsync(
-                    feature.Identity.Session.Authentication.Subject,
-                    http.RequestAborted
-                )
-                is not { FreshFactor: true }
-        )
-        {
-            throw new StrongAuthenticationException(
-                "Authentication.SessionRestricted"
+        return builder
+            .WithMetadata(AccountChangeStepUpMetadata.Instance)
+            .AddEndpointFilter(
+                async (context, next) =>
+                    await AdmitsAsync(
+                        context.HttpContext,
+                        complete,
+                        maximumBytes
+                    )
+                        ? await next(context)
+                        : await RejectAsync(context.HttpContext)
             );
-        }
     }
 
-    // The kinds a step-up route admits: the configured ones and, when the
-    // identity routes let PasswordChangeRequired sessions repair, that kind,
-    // which RequireRestrictedPurposeAsync holds to the account change purpose.
-    // An empty configured set still admits no restricted session.
-    internal static SessionRestrictionKind[] StepUpKinds(
-        TasselliIdentityRouteOptions routes
+    // Whether the request may go on: any session but a PasswordChangeRequired
+    // one, or that one for an accountChange begin or the completion of an
+    // accountChange challenge of a FreshFactor subject. Read before the
+    // handler, so a refusal reads nothing else, spends nothing and writes
+    // no audit row.
+    private static async Task<bool> AdmitsAsync(
+        HttpContext http,
+        bool complete,
+        int maximumBytes
+    )
+    {
+        if (
+            http.Features.Get<SessionHttpIdentityFeature>() is not { } feature
+            || feature.Identity.Session.Restriction
+                is not { Kind: SessionRestrictionKind.PasswordChangeRequired }
+        )
+        {
+            return true;
+        }
+        if (!await FreshFactorAsync(http, feature))
+        {
+            return false;
+        }
+        http.Request.EnableBuffering();
+        JsonElement body;
+        try
+        {
+            body = await SessionEndpoints.ReadAsync<JsonElement>(
+                http,
+                maximumBytes
+            );
+        }
+        catch (Exception error)
+            when (error is JsonException or BadHttpRequestException)
+        {
+            return false;
+        }
+        finally
+        {
+            http.Request.Body.Position = 0;
+        }
+        if (body.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+        if (!complete)
+        {
+            return body.TryGetProperty("purpose", out JsonElement purpose)
+                && purpose.ValueKind == JsonValueKind.String
+                && purpose.GetString() == Purpose;
+        }
+        return body.TryGetProperty("challengeId", out JsonElement challenge)
+            && challenge.ValueKind == JsonValueKind.String
+            && await TasselliAssurance
+                .Service(http.RequestServices, null)
+                .AccountChangeChallengeAsync(
+                    challenge.GetString()!,
+                    http.RequestAborted
+                );
+    }
+
+    // The session scheme's own refusal of a restricted session, unchanged.
+    private static async Task<object?> RejectAsync(HttpContext http)
+    {
+        http.Response.StatusCode = StatusCodes.Status403Forbidden;
+        http.Response.Headers.CacheControl = "no-store";
+        await http.Response.WriteAsJsonAsync(
+            new
+            {
+                code = "Authentication.SessionRestricted",
+                traceId = TasselliTraceId.Get(http),
+            },
+            http.RequestAborted
+        );
+        return Results.Empty;
+    }
+
+    private static async Task<bool> FreshFactorAsync(
+        HttpContext http,
+        SessionHttpIdentityFeature feature
     ) =>
-        routes.SetupKinds.Count > 0
-        && routes.RepairKinds.Contains(
-            SessionRestrictionKind.PasswordChangeRequired
-        )
-        && !routes.SetupKinds.Contains(
-            SessionRestrictionKind.PasswordChangeRequired
-        )
-            ?
-            [
-                .. routes.SetupKinds,
-                SessionRestrictionKind.PasswordChangeRequired,
-            ]
-            : [.. routes.SetupKinds];
+        await TasselliAssurance
+            .Service(http.RequestServices, null)
+            .AccountChangeRuleAsync(
+                feature.Identity.Session.Authentication.Subject,
+                http.RequestAborted
+            )
+            is { FreshFactor: true };
+}
+
+// Set on a step-up route that admits PasswordChangeRequired sessions for an
+// account change proof; AccountChangeAccess refuses every other use.
+internal sealed class AccountChangeStepUpMetadata
+{
+    internal static AccountChangeStepUpMetadata Instance { get; } = new();
 }

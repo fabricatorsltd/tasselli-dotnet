@@ -1207,6 +1207,10 @@ public sealed partial class StrongAuthenticationService(
         AuthenticationSubject subject = RequireSubject(actor);
         CheckVerificationPurpose(purpose);
         RefuseImpersonation(actor, purpose);
+        if (accountChange)
+        {
+            await RequireAccountChangePurposeAsync(subject, cancellationToken);
+        }
         AuthenticationPolicy policy = await PolicyAsync(
             actor,
             subject,

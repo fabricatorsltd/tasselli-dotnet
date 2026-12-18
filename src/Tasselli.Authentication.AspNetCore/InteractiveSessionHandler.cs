@@ -223,14 +223,24 @@ public sealed class InteractiveSessionHandler(
 
     // Restricted sessions are rejected unless the routed endpoint opts in;
     // no endpoint (authentication before routing) also rejects, and so does
-    // an empty configured set (RefuseRestrictedSessionMetadata).
+    // an empty configured set (RefuseRestrictedSessionMetadata). A step-up
+    // route of RFC 0010 also admits PasswordChangeRequired, which its filter
+    // holds to an account change proof.
     private bool Admits(SessionRestrictionKind kind) =>
         Context
             .GetEndpoint()
             ?.Metadata.GetMetadata<IAllowRestrictedSessionMetadata>()
             is { } allowed
                 and not RefuseRestrictedSessionMetadata
-        && (allowed.Kinds.Count == 0 || allowed.Kinds.Contains(kind));
+        && (
+            allowed.Kinds.Count == 0
+            || allowed.Kinds.Contains(kind)
+            || kind == SessionRestrictionKind.PasswordChangeRequired
+                && Context
+                    .GetEndpoint()
+                    ?.Metadata.GetMetadata<AccountChangeStepUpMetadata>()
+                    is not null
+        );
 
     private Task RejectAsync(
         int status,

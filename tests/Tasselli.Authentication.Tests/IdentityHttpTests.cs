@@ -2288,10 +2288,8 @@ public sealed partial class SessionHttpTests
                     .Select(route => route.RoutePattern.RawText!)
                     .Order(StringComparer.Ordinal)
             );
-            // Only /state admits every kind; the credential-repair routes
-            // admit the setup kinds and PasswordChangeRequired, and so do the
-            // step-up routes, which hold PasswordChangeRequired to the
-            // account change purpose.
+            // Only /state admits every kind; step-up admits the setup kinds
+            // and the credential-repair routes also PasswordChangeRequired.
             Assert.All(
                 routes.Where(route =>
                     route.Metadata.GetMetadata<IAllowRestrictedSessionMetadata>()
@@ -2300,11 +2298,21 @@ public sealed partial class SessionHttpTests
                 ),
                 route =>
                     Assert.Equal(
-                        [
-                            SessionRestrictionKind.SetupRequired,
-                            SessionRestrictionKind.EnrollmentOnly,
-                            SessionRestrictionKind.PasswordChangeRequired,
-                        ],
+                        route.RoutePattern.RawText!.StartsWith(
+                            Identity + "/step-up/",
+                            StringComparison.Ordinal
+                        )
+                            ?
+                            [
+                                SessionRestrictionKind.SetupRequired,
+                                SessionRestrictionKind.EnrollmentOnly,
+                            ]
+                            :
+                            [
+                                SessionRestrictionKind.SetupRequired,
+                                SessionRestrictionKind.EnrollmentOnly,
+                                SessionRestrictionKind.PasswordChangeRequired,
+                            ],
                         route
                             .Metadata.GetMetadata<IAllowRestrictedSessionMetadata>()!
                             .Kinds

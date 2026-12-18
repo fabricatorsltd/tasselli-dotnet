@@ -26,6 +26,23 @@ public sealed partial class StrongAuthenticationService
             ? await support.Policies.AccountChangeAsync(subject, token)
             : null;
 
+    // The accountChange purpose exists only for a subject whose rule is
+    // FreshFactor; elsewhere it is Authentication.InvalidInput and nothing
+    // is minted or stored, so Session mode stays as it was.
+    internal async Task RequireAccountChangePurposeAsync(
+        AuthenticationSubject subject,
+        CancellationToken token
+    )
+    {
+        if (
+            await AccountChangeRuleAsync(subject, token)
+            is not { FreshFactor: true }
+        )
+        {
+            throw Error("Authentication.InvalidInput");
+        }
+    }
+
     // For an account change route in FreshFactor mode: the step-up header
     // must hold an account change proof of this session at the account's
     // versions, which is spent here whatever its level and age, so a weak or

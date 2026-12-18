@@ -10,6 +10,7 @@ using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.Access;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Authentication.EntityFrameworkCore;
 
@@ -153,31 +154,64 @@ public sealed partial class SessionHttpTests
             }
         }
 
-        // An account change proof: refused unspent in Session mode, where
-        // only plain proofs reach these routes; one change in FreshFactor.
+        // The accountChange purpose: unknown in Session mode, as the member
+        // was before, and nothing is minted; one change in FreshFactor.
         host.State.Base.Clock.Advance();
-        string proof = await ChangeProofAsync(caller, host, secret);
-        using (
-            HttpResponseMessage response = await caller.SendAsync(
-                Identity + "/factors/recovery-codes",
-                new { },
-                (StepUpHeader, proof)
-            )
-        )
+        string proof = "";
+        if (fresh)
         {
-            if (fresh)
+            proof = await ChangeProofAsync(caller, host, secret);
+            Assert.Equal(
+                10,
+                (
+                    await ValueAsync(
+                        await caller.SendAsync(
+                            Identity + "/factors/recovery-codes",
+                            new { },
+                            (StepUpHeader, proof)
+                        )
+                    )
+                )
+                    .GetProperty("codes")
+                    .GetArrayLength()
+            );
+        }
+        else
+        {
+            (string Path, object Body)[] purposes =
+            [
+                (
+                    Identity + "/step-up/totp",
+                    new { purpose = AccountChangePurpose }
+                ),
+                (
+                    Identity + "/step-up/passkey",
+                    new { purpose = AccountChangePurpose }
+                ),
+                (
+                    Identity + "/reauthentication/password",
+                    new
+                    {
+                        password = StoredPassword,
+                        purpose = AccountChangePurpose,
+                    }
+                ),
+            ];
+            int completions = (await AccountAsync(host)).Completions.Length;
+            foreach ((string path, object body) in purposes)
             {
                 Assert.Equal(
-                    10,
-                    (await ValueAsync(response))
-                        .GetProperty("codes")
-                        .GetArrayLength()
+                    "Authentication.InvalidInput",
+                    await EnvelopeAsync(
+                        await caller.SendAsync(path, body),
+                        HttpStatusCode.BadRequest
+                    )
                 );
             }
-            else
-            {
-                await ErrorBodyAsync(response, HttpStatusCode.BadRequest);
-            }
+            Assert.Equal(
+                completions,
+                (await AccountAsync(host)).Completions.Length
+            );
         }
 
         // The removal of the TOTP, with the session alone or with a proof.
@@ -743,15 +777,12 @@ public sealed partial class SessionHttpTests
         Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
         string secret = await EnrollTotpAsync(caller, host);
 
-        // Session mode: the step-up routes stay closed to it.
-        Assert.Equal(
-            "Authentication.SessionRestricted",
-            await EnvelopeAsync(
-                await caller.SendAsync(
-                    Identity + "/step-up/totp",
-                    new { purpose = AccountChangePurpose }
-                ),
-                HttpStatusCode.Forbidden
+        // Session mode: the step-up routes stay closed to it, with the
+        // session scheme's own refusal.
+        await AssertSchemeRefusalAsync(
+            await caller.SendAsync(
+                Identity + "/step-up/totp",
+                new { purpose = AccountChangePurpose }
             )
         );
 
@@ -759,12 +790,8 @@ public sealed partial class SessionHttpTests
             AccountChangeMode.FreshFactor,
             AccountChangeRemovalLevel.MatchRemoved
         );
-        Assert.Equal(
-            "Authentication.SessionRestricted",
-            await EnvelopeAsync(
-                await caller.SendAsync(Identity + "/step-up/totp", new { }),
-                HttpStatusCode.Forbidden
-            )
+        await AssertSchemeRefusalAsync(
+            await caller.SendAsync(Identity + "/step-up/totp", new { })
         );
         Assert.Equal(
             "Authentication.AccountChangeProofRequired",
@@ -1224,6 +1251,97 @@ public sealed partial class SessionHttpTests
         Assert.Contains((await host.F.AccountAsync()).Passkeys, key =>
             key.Id == "victim-key"
         );
+    }
+
+    [Fact]
+    public async Task APasswordChangeRequiredSessionOnStepUpGetsTheSchemesRefusalBeforeAnyAccessCheck()
+    {
+        AccessPeer peer = new() { Address = ZoneInside };
+        await using var host = new HttpFixture();
+        var policies = new AccountChangePolicies();
+        IdentityFactsSource facts = Admitted(host);
+        facts.Principals[host.State.Base.Subject] = new(
+            host.State.Base.Subject,
+            []
+        )
+        {
+            Restriction = new(
+                SessionRestrictionKind.PasswordChangeRequired,
+                TimeSpan.FromHours(1)
+            ),
+        };
+        await StartAccountChangeAsync(
+            host,
+            policies,
+            facts,
+            more: ZoneServices(
+                host,
+                peer,
+                ZoneRule(AccessOutcome.Deny, AccessPoint.StepUp)
+            )
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        peer.Address = ZoneOutside;
+
+        // The reference: a route that admits no restricted session, refused
+        // by the session scheme as every step-up route was before RFC 0010.
+        HttpResponseMessage reference = await caller.SendAsync(
+            "/auth/session/" + caller.Path + "/elevate",
+            new { proof = "none" }
+        );
+        string? cacheControl = reference.Headers.CacheControl?.ToString();
+        string? contentType = reference.Content.Headers.ContentType?.ToString();
+        JsonElement expected = await AssertSchemeRefusalAsync(reference);
+        // Session mode with the purpose, FreshFactor mode without it, and
+        // completions of challenges that are not account change ones.
+        object begin = new { purpose = AccountChangePurpose };
+        (string Path, object Session, object Fresh)[] requests =
+        [
+            (Identity + "/step-up/totp", begin, new { }),
+            (
+                Identity + "/step-up/totp/complete",
+                new { challengeId = "none", code = "000000" },
+                new { challengeId = "none", code = "000000" }
+            ),
+            (Identity + "/step-up/passkey", begin, new { }),
+            (
+                Identity + "/step-up/passkey/complete",
+                new { challengeId = "none", credential = new { } },
+                new { challengeId = "none", credential = new { } }
+            ),
+        ];
+        foreach (AccountChangeMode mode in Enum.GetValues<AccountChangeMode>())
+        {
+            policies.AccountChange = new(
+                mode,
+                AccountChangeRemovalLevel.MatchRemoved
+            );
+            foreach ((string path, object session, object fresh) in requests)
+            {
+                object sent =
+                    mode == AccountChangeMode.FreshFactor ? fresh : session;
+                HttpResponseMessage response = await caller.SendAsync(
+                    path,
+                    sent
+                );
+                Assert.Equal(
+                    cacheControl,
+                    response.Headers.CacheControl?.ToString()
+                );
+                Assert.Equal(
+                    contentType,
+                    response.Content.Headers.ContentType?.ToString()
+                );
+                JsonElement refused = await AssertSchemeRefusalAsync(response);
+                Assert.Equal(
+                    expected.EnumerateObject().Select(member => member.Name),
+                    refused.EnumerateObject().Select(member => member.Name)
+                );
+            }
+        }
+
+        // No access check ran: the Deny rule wrote no row.
+        Assert.Empty(await ZoneRowsAsync(host));
     }
 
     // New recovery codes through a TOTP account change proof; returns them.
@@ -1752,6 +1870,30 @@ public sealed partial class SessionHttpTests
                 .ServiceProvider.GetRequiredService<IStrongAuthenticationStore>()
                 .ReadAsync(host.State.Base.Subject, default)
         )!;
+    }
+
+    // The session scheme's flat refusal of a restricted session: 403,
+    // no-store, {code, traceId}, no result envelope.
+    private static async Task<JsonElement> AssertSchemeRefusalAsync(
+        HttpResponseMessage response
+    )
+    {
+        using (response)
+        {
+            string body = await response.Content.ReadAsStringAsync();
+            Assert.True(response.StatusCode == HttpStatusCode.Forbidden, body);
+            Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+            using var json = JsonDocument.Parse(body);
+            Assert.Equal(
+                ["code", "traceId"],
+                json.RootElement.EnumerateObject().Select(member => member.Name)
+            );
+            Assert.Equal(
+                "Authentication.SessionRestricted",
+                json.RootElement.GetProperty("code").GetString()
+            );
+            return json.RootElement.Clone();
+        }
     }
 
     private static async Task<JsonElement> ErrorBodyAsync(
