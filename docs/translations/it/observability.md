@@ -550,7 +550,8 @@ dell'account di un soggetto con un fattore.
 | --- | --- |
 | `tasselli.account_change.checks` | `operation`: `password`, `enroll`, `remove`, `recovery_codes`; `outcome`: `allowed`, `proof_required`, `cooldown` |
 
-Una registrazione conta al suo avvio e al suo completamento. `proof_required` è
+Una registrazione conta il suo esito positivo una sola volta, al completamento,
+e un rifiuto dove avviene, all'avvio o al completamento. `proof_required` è
 una modifica senza una prova che soddisfi il livello e l'età, e `cooldown` una
 rimozione rifiutata dal periodo di attesa dei fattori recenti. La modalità
 `Session`, la regola di bootstrap e una registrazione di sostituzione Recovery

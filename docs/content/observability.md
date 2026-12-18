@@ -510,7 +510,8 @@ subject with a factor.
 | --- | --- |
 | `tasselli.account_change.checks` | `operation`: `password`, `enroll`, `remove`, `recovery_codes`; `outcome`: `allowed`, `proof_required`, `cooldown` |
 
-An enrollment counts at its begin and at its completion. `proof_required` is a
+An enrollment counts its pass once, at the completion, and a refusal where it
+happens, at the begin or the completion. `proof_required` is a
 change without a proof that meets the level and age, and `cooldown` a removal
 refused by the recent factor cooldown. `Session` mode, the bootstrap rule and
 a Recovery replacement enrollment count nothing. No subject or factor id is

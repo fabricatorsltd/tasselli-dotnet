@@ -343,7 +343,11 @@ builder.Services.AddTasselliIdentity(options =>
 });
 ```
 
-Un host che non imposta nulla non vede alcun cambiamento. Attivala in ogni
+Un host che non imposta nulla non vede alcun cambiamento nelle risposte o nei
+dati salvati: lo scopo `accountChange` resta un membro sconosciuto (400), una
+sessione `PasswordChangeRequired` riceve sulle route di verifica rafforzata il
+403 dello schema di sessione stesso, e non viene scritto nulla di nuovo.
+Attivala in ogni
 host i cui utenti hanno fattori, e abbinala a client che inviano la prova: un
 client che non la invia riceve un rifiuto a ogni modifica. Un
 `IIdentityPolicyProvider` può impostare `Mode`, `RemovalLevel` e
@@ -375,7 +379,11 @@ Il client la invia nell'header di verifica rafforzata della modifica. Regole:
 - Una modifica rifiutata risponde 401
   `Authentication.AccountChangeProofRequired` con `level` e `methods`, i metodi
   di verifica rafforzata che raggiungono quel livello su questo client, così il
-  client sa quale verifica avviare.
+  client sa quale verifica avviare. Una passkey compare solo se ne esiste una
+  con verifica dell'utente, e una chiave del dispositivo solo sul suo client,
+  quindi una sessione browser di un soggetto il cui unico fattore è una chiave
+  del dispositivo riceve `methods: []` e deve modificare l'account da quel
+  dispositivo.
 
 Il livello che la prova deve raggiungere:
 
@@ -399,8 +407,9 @@ staff mantengono le loro regole. Una sessione `PasswordChangeRequired` può usar
 le route di verifica rafforzata solo per lo scopo `accountChange`, così il
 cambio di password forzato può ottenere la sua prova.
 
-Uno `StrongAuthenticationService` che l'host risolve da sé, con
-`TasselliHttpAuthenticationAuthority`, applica la stessa modalità. Una route
+Uno `StrongAuthenticationService` che l'host risolve da sé applica la stessa
+modalità qualunque sia la sua autorità, perché Tasselli identity registra le
+regole con l'`AuthenticationActorScope` della richiesta. Una route
 dell'host non può passargli una prova di modifica dell'account, quindi in
 modalità `FreshFactor` rifiuta le modifiche di un soggetto con un fattore: usa
 le route di Tasselli per farle.
@@ -422,6 +431,10 @@ passkey rimuove quella della vittima. La rimozione risponde 409
 - Una registrazione di bootstrap registra il livello della sessione; una
   sostituzione Recovery registra Recovery, quindi anche una prova della
   sostituzione attende.
+- Una sessione Recovery entrata prima dell'emissione dei codici di recupero
+  attuali, con un codice di un set che la persona ha poi sostituito, non
+  rimuove alcun fattore (401 `Authentication.StepUpRequired`); può ancora
+  registrare una sostituzione, che registra Recovery.
 - I nuovi codici di recupero registrano la stessa provenienza. Una sessione
   Recovery entrata con codici ancora nel loro periodo di attesa può registrare
   una sostituzione ma non può rimuovere un fattore sopra il livello che li ha

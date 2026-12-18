@@ -392,9 +392,12 @@ ammette ogni route. Gli overload senza `configure` usano i valori predefiniti:
 | `SetupKinds` | le quattro route di verifica rafforzata | SetupRequired, EnrollmentOnly |
 
 Quando `RepairKinds` ammette PasswordChangeRequired e `SetupKinds` non è vuota,
-le route di verifica rafforzata ammettono anche PasswordChangeRequired, solo per
-una prova di modifica dell'account (vedi
-[verifica rafforzata e registrazione di un fattore](doc:identity-http#step-up-and-enroll-a-factor)).
+lo schema di sessione lascia arrivare una sessione PasswordChangeRequired alle
+route di verifica rafforzata, il cui filtro la limita a una prova di modifica
+dell'account di un soggetto `FreshFactor` (vedi
+[verifica rafforzata e registrazione di un fattore](doc:identity-http#step-up-and-enroll-a-factor));
+ogni altro uso riceve il 403 dello schema stesso. I tipi dichiarati da quelle
+route non cambiano.
 
 ```csharp
 app.MapTasselliIdentity(routes =>
@@ -480,7 +483,9 @@ accettano solo una prova di modifica dell'account, e la sessione non conta mai:
   `/reauthentication/password` (`{"password", "purpose"}`) e le route di
   completamento della riautenticazione esterna accettano lo stesso membro ed
   emettono una prova di modifica dell'account Primary, che serve solo a un
-  soggetto senza un fattore. Ogni altro valore è 400
+  soggetto senza un fattore. In modalità `Session` il membro è 400
+  `Authentication.InvalidInput`, come prima, e non viene emesso nulla; ogni
+  altro valore è 400
   `Authentication.InvalidInput`.
 - Invia la prova nell'header di verifica rafforzata della modifica. Copre solo
   quella modifica, e l'avvio di una registrazione la registra per il
@@ -495,7 +500,11 @@ accettano solo una prova di modifica dell'account, e la sessione non conta mai:
   `Authentication.RecentFactorCooldown` con `availableAt`.
 - Una sessione PasswordChangeRequired può avviare e completare una verifica
   rafforzata solo con questo scopo, in modalità `FreshFactor`; ogni altra
-  verifica da quella sessione risponde 403 `Authentication.SessionRestricted`.
+  verifica da quella sessione riceve il 403 piatto `{code, traceId}` dello
+  schema di sessione con `Authentication.SessionRestricted`, prima che il corpo
+  venga usato o che una regola di accesso venga valutata, come prima.
+- `/elevate` rifiuta una prova di modifica dell'account con 400
+  `Authentication.InvalidProof` prima che lo store delle sessioni la veda.
 
 ### Route delle chiavi del dispositivo
 

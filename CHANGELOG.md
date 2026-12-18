@@ -107,12 +107,19 @@
   and the account change routes refuse a proof without the purpose the same way.
   `POST /password` reads the step-up header only in this mode.
   `/reauthentication/password` and the external reauthentication completion routes
-  take the same `purpose` and mint a Primary account change proof. A
-  `PasswordChangeRequired` session may use the step-up routes for this purpose only, so
-  those routes now admit that kind when `RepairKinds` does and `SetupKinds` is not
-  empty. `/state` gains `accountChange: {mode, removalLevel, maximumAgeSeconds}` in this
-  mode. A host that resolves `StrongAuthenticationService` itself applies the mode
-  under `TasselliHttpAuthenticationAuthority`.
+  take the same `purpose` and mint a Primary account change proof; for a subject in
+  `Session` mode the member is 400 `Authentication.InvalidInput`, as before. A
+  `PasswordChangeRequired` session may use the step-up routes for this purpose only:
+  when `RepairKinds` admits that kind and `SetupKinds` is not empty, the session scheme
+  lets it through to them and their filter answers every other use with the scheme's
+  own 403, before the body or an access rule; the kinds the routes declare do not
+  change. `/state` gains `accountChange: {mode, removalLevel, maximumAgeSeconds}` in this
+  mode. A `StrongAuthenticationService` the host resolves itself applies the mode
+  whatever its authority: `AddTasselliIdentityPolicy` now registers
+  `AuthenticationActorScope` with the account change rules, replacing an earlier
+  registration. A Recovery session that signed in before the current recovery codes
+  were issued removes no factor, and removing the last factor clears the codes'
+  provenance with them.
 - Recent factor cooldown (RFC 0010): for `RecentFactorCooldown` (24 hours; 1 hour to 7
   days, or Zero to turn it off) a proof from a factor enrolled through a weaker proof
   cannot remove a stronger factor. A chain of enrollments keeps the first link's level
@@ -156,7 +163,10 @@
   external login driver id and either keeps tokens or has a keyed revocation
   adapter. Turning retention on for an existing Google provider captures no
   refresh token for people who consented before, until they consent again.
-  RFC 0010 changes nothing in `Session` mode, the default, and needs no migration:
+  RFC 0010 changes no answer and no stored data in `Session` mode, the default; a
+  `PasswordChangeRequired` session now reaches the step-up endpoints, where a filter
+  gives it the session scheme's 403, so middleware between authentication and the
+  endpoint sees that request. It needs no migration:
   the new members live in the protected payloads, and a credential, a recovery code
   set or a completion written without them has no provenance and counts as old. A
   custom `IStrongAuthenticationStore` that does not keep the whole account and

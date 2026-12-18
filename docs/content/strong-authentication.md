@@ -301,7 +301,10 @@ builder.Services.AddTasselliIdentity(options =>
 });
 ```
 
-A host that sets nothing sees no change. Turn it on for every host whose
+A host that sets nothing sees no change in its answers or its stored data:
+the `accountChange` purpose stays an unknown member (400), a
+`PasswordChangeRequired` session gets the session scheme's own 403 on the
+step-up routes, and nothing new is written. Turn it on for every host whose
 users have factors, and pair it with clients that send the proof: a client
 without it gets refusals on every change. An `IIdentityPolicyProvider` may set
 `Mode`, `RemovalLevel` and `RecentFactorCooldown` per subject or tenant with
@@ -330,7 +333,10 @@ The client sends it in the step-up header of the change. Rules:
   `MaximumAge`.
 - A refused change answers 401 `Authentication.AccountChangeProofRequired`
   with `level` and `methods`, the step-up methods that reach that level on
-  this client, so the client knows which step-up to begin.
+  this client, so the client knows which step-up to begin. A passkey is
+  named only when one is user-verified, and a device key only on its own
+  client, so a browser session of a subject whose only factor is a device
+  key gets `methods: []` and must change the account from that device.
 
 The level the proof must reach:
 
@@ -353,11 +359,11 @@ and the staff reset keep their rules. A `PasswordChangeRequired` session may
 use the step-up routes for the `accountChange` purpose only, so the forced
 password change can get its proof.
 
-A `StrongAuthenticationService` the host resolves itself, under
-`TasselliHttpAuthenticationAuthority`, applies the same mode. A host route
-cannot carry an account change proof to it, so in `FreshFactor` mode it
-refuses the changes of a subject with a factor: use the Tasselli routes for
-them.
+A `StrongAuthenticationService` the host resolves itself applies the same
+mode whatever its authority, as Tasselli identity registers the rules with the
+request's `AuthenticationActorScope`. A host route cannot carry an account
+change proof to it, so in `FreshFactor` mode it refuses the changes of a
+subject with a factor: use the Tasselli routes for them.
 
 ### Recent factor cooldown
 
@@ -374,6 +380,10 @@ PhishingResistant proof removes the victim's. The removal answers 409
   resets nor extends the window.
 - A bootstrap enrollment records the session's level; a Recovery replacement
   records Recovery, so a proof from the replacement also waits.
+- A Recovery session that signed in before the current recovery codes were
+  issued, with a code of a set the person has since replaced, removes no
+  factor (401 `Authentication.StepUpRequired`); it can still enroll a
+  replacement, which records Recovery.
 - New recovery codes record the same provenance. A Recovery session signed in
   with codes still within their cooldown can enroll a replacement but cannot
   remove a factor above the level that issued them.

@@ -365,9 +365,12 @@ admits. The overloads without `configure` use the defaults:
 | `SetupKinds` | the four step-up routes | SetupRequired, EnrollmentOnly |
 
 When `RepairKinds` admits PasswordChangeRequired and `SetupKinds` is not
-empty, the step-up routes also admit PasswordChangeRequired, for an account
-change proof only (see
-[step up and enroll a factor](doc:identity-http#step-up-and-enroll-a-factor)).
+empty, the session scheme lets a PasswordChangeRequired session reach the
+step-up routes, whose filter keeps it to an account change proof of a
+`FreshFactor` subject (see
+[step up and enroll a factor](doc:identity-http#step-up-and-enroll-a-factor));
+every other use gets the scheme's own 403. The kinds those routes declare are
+unchanged.
 
 ```csharp
 app.MapTasselliIdentity(routes =>
@@ -443,7 +446,9 @@ account change proof only, and the session never counts:
   without `actionChallengeId`. `/reauthentication/password`
   (`{"password", "purpose"}`) and the external reauthentication completion
   routes take the same member and mint a Primary account change proof, which
-  serves only a subject without a factor. Any other value is 400
+  serves only a subject without a factor. In `Session` mode the member is
+  400 `Authentication.InvalidInput`, as before, and nothing is minted; any
+  other value is 400
   `Authentication.InvalidInput`.
 - Send the proof in the step-up header of the change. It covers that change
   only, and an enrollment's begin records it for the completion, while it is
@@ -457,8 +462,12 @@ account change proof only, and the session never counts:
   within its cooldown answers 409 `Authentication.RecentFactorCooldown` with
   `availableAt`.
 - A PasswordChangeRequired session may begin and complete a step-up with this
-  purpose only, in `FreshFactor` mode; any other step-up from it answers 403
-  `Authentication.SessionRestricted`.
+  purpose only, in `FreshFactor` mode; any other step-up from it gets the
+  session scheme's flat 403 `{code, traceId}` with
+  `Authentication.SessionRestricted`, before the body is used or an access
+  rule is checked, as before.
+- `/elevate` refuses an account change proof with 400
+  `Authentication.InvalidProof` before the session store sees it.
 
 ### Device key routes
 
