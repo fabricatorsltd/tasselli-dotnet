@@ -1393,6 +1393,8 @@ internal sealed class EfProviderGrantStore<TContext>
     {
         DateTimeOffset now = _time.GetUtcNow();
         bool first = false;
+        // AddOrUpdate may run a factory more than once under contention:
+        // only the last run decides.
         _logged.AddOrUpdate(
             key,
             _ =>
@@ -1402,6 +1404,7 @@ internal sealed class EfProviderGrantStore<TContext>
             },
             (_, previous) =>
             {
+                first = false;
                 if (now - previous >= LogWindow || now < previous)
                 {
                     first = true;
