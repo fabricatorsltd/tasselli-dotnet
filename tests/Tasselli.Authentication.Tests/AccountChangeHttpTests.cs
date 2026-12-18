@@ -859,8 +859,20 @@ public sealed partial class SessionHttpTests
             account.Totp.CooldownStartsAt
         );
 
+        // New codes record the proof that issued them.
+        host.State.Base.Clock.Advance();
+        await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/recovery-codes",
+                new { },
+                (StepUpHeader, await ChangeProofAsync(caller, host, secret))
+            )
+        );
+        Assert.NotNull((await AccountAsync(host)).RecoveryIssuedAt);
+
         // Its own proof removes it although it is within its cooldown: the
-        // cooldown is about another factor.
+        // cooldown is about another factor. The codes go with the last
+        // factor, and their provenance with them.
         host.State.Base.Clock.Advance();
         string totpId = await FactorIdAsync(caller, "totp");
         using HttpResponseMessage removed = await caller.DeleteAsync(
@@ -868,6 +880,11 @@ public sealed partial class SessionHttpTests
             (StepUpHeader, await ChangeProofAsync(caller, host, secret))
         );
         Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        account = await AccountAsync(host);
+        Assert.Empty(account.RecoveryHashes);
+        Assert.Null(account.RecoveryIssuedAt);
+        Assert.Null(account.RecoveryIssueAssurance);
+        Assert.Null(account.RecoveryCooldownStartsAt);
     }
 
     [Fact]

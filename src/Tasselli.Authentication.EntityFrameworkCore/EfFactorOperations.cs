@@ -106,6 +106,16 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 {
                     changed = changed with { RecoveryHashes = [] };
                 }
+                if (changed.RecoveryHashes.IsEmpty)
+                {
+                    // No codes, no provenance (RFC 0010).
+                    changed = changed with
+                    {
+                        RecoveryIssuedAt = null,
+                        RecoveryIssueAssurance = null,
+                        RecoveryCooldownStartsAt = null,
+                    };
+                }
                 WriteAccount(row, changed);
                 await SynchronizeIndexAsync(
                     context,

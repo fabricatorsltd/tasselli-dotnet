@@ -822,7 +822,14 @@ public sealed partial class StrongAuthenticationService(
         }
         if (!HoldsFactor(changed))
         {
-            changed = changed with { RecoveryHashes = [] };
+            // The codes go, and their provenance (RFC 0010) with them.
+            changed = changed with
+            {
+                RecoveryHashes = [],
+                RecoveryIssuedAt = null,
+                RecoveryIssueAssurance = null,
+                RecoveryCooldownStartsAt = null,
+            };
         }
         (Guid? keep, bool bump) = replacing
             ? EndOthers(context)
