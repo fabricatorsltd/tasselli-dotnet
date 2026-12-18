@@ -199,6 +199,12 @@
   messaggio; il suo `Reason` è per i log, mai per un tenant. Un `Send` sincrono lancia
   `NotSupportedException`. Un host che non lo chiama non vede nessun cambiamento
   (RFC 0012).
+- Il client OpenID Connect (`ExternalHttpClientFactory`) si connette tramite il nucleo
+  di connessione del client protetto, con le stesse eccezioni, messaggi, errori DNS e
+  tempi, e `ExternalHttpClientFactory.IsPublicAddress` ora applica
+  `GuardedHttpClientFactory.IsPublicAddress`. Un endpoint di provider in
+  192.31.196.0/24, 192.52.193.0/24, 192.88.99.0/24, 192.175.48.0/24, 2001::/23 (oltre a
+  2001::/32, già rifiutato) o 2620:4f:8000::/48 ora è rifiutato (RFC 0012).
 - Corretto: `EfStrongAuthenticationStore.PruneSessionsAsync` elimina anche le
   challenge di autenticazione forte scadute, consumate o no, fino a `batchSize`
   per chiamata, così `authentication_challenges` non cresce più senza limite.

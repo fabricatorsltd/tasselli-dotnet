@@ -181,6 +181,12 @@
   blocks only. Every refusal throws `GuardedDestinationException` with one message;
   its `Reason` is for logs, never for a tenant. A synchronous `Send` throws
   `NotSupportedException`. A host that does not call it sees no change (RFC 0012).
+- The OpenID Connect client (`ExternalHttpClientFactory`) connects through the guarded
+  client's connect core, with the same exceptions, messages, DNS errors and timings, and
+  `ExternalHttpClientFactory.IsPublicAddress` now applies
+  `GuardedHttpClientFactory.IsPublicAddress`. A provider endpoint in 192.31.196.0/24,
+  192.52.193.0/24, 192.88.99.0/24, 192.175.48.0/24, 2001::/23 (beyond 2001::/32, already
+  refused) or 2620:4f:8000::/48 is now refused (RFC 0012).
 - Fixed: `EfStrongAuthenticationStore.PruneSessionsAsync` also deletes expired
   strong-authentication challenges, consumed or not, up to `batchSize` per
   call, so `authentication_challenges` no longer grows without bound. Hosts that

@@ -345,6 +345,9 @@ HTTPS e origini approvate per ruolo sono obbligatori. Redirect e proxy automatic
 sono disabilitati; l'IP risolto viene verificato e usato nella connessione reale.
 Un server interno richiede `AllowPrivateNetwork` nella policy dell'host, mantenendo
 la verifica del certificato. Risposte: massimo 1 MiB; richieste: 15 secondi.
+Per URL scelti da tenant o clienti, senza un elenco fisso di origini, usa invece il
+[client protetto](doc:guarded-http); entrambi condividono il nucleo di connessione e
+la regola degli indirizzi.
 La cache dei soli metadata/chiavi pubbliche ha 128 elementi, cinque minuti di
 scadenza scorrevole e quindici assoluta, separati per binding. Non si accumulano
 schemi globali per ogni tenant.

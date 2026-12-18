@@ -152,6 +152,40 @@ public sealed class ExternalHttpClientPolicyTests
             ExternalHttpClientFactory.IsPublicAddress(IPAddress.Parse(address))
         );
 
+    [Theory]
+    [InlineData("192.31.196.1")]
+    [InlineData("192.52.193.1")]
+    [InlineData("192.88.99.1")]
+    [InlineData("192.175.48.1")]
+    [InlineData("2001:2::1")]
+    [InlineData("2001:20::1")]
+    [InlineData("2001:1ff::1")]
+    [InlineData("2620:4f:8000::1")]
+    public void TheSharedRuleRefusesTheSpecialPurposeBlocksAddedToIt(
+        string address
+    ) =>
+        Assert.False(
+            ExternalHttpClientFactory.IsPublicAddress(IPAddress.Parse(address))
+        );
+
+    [Fact]
+    public async Task ADnsFailureSurfacesAsTheResolverSocketException()
+    {
+        using HttpClient client = ExternalHttpClientFactory.Create(
+            new ExternalHttpClientPolicy
+            {
+                AllowedOrigins = [new Uri("https://missing.invalid")],
+            }
+        );
+
+        HttpRequestException error =
+            await Assert.ThrowsAsync<HttpRequestException>(() =>
+                client.GetAsync(new Uri("https://missing.invalid/keys"))
+            );
+
+        Assert.IsType<SocketException>(error.InnerException);
+    }
+
     [Fact]
     public void PolicyListsAndUrisAreBoundedInclusively()
     {

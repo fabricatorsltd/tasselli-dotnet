@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 using System.Net;
-using System.Net.Sockets;
+using Tasselli.Kernel.Net;
 
 namespace Tasselli.Authentication.OpenIdConnect;
 
@@ -48,45 +48,8 @@ public static class ExternalHttpClientFactory
     /// Indicates whether an address is eligible for an outbound public request.
     /// IPv4-mapped addresses are evaluated as IPv4; transition ranges are rejected.
     /// </summary>
-    public static bool IsPublicAddress(IPAddress address)
-    {
-        ArgumentNullException.ThrowIfNull(address);
-        if (address.IsIPv4MappedToIPv6)
-        {
-            address = address.MapToIPv4();
-        }
-
-        byte[] bytes = address.GetAddressBytes();
-        if (address.AddressFamily == AddressFamily.InterNetwork)
-        {
-            return bytes[0] is not (0 or 10 or 127)
-                && bytes[0] < 224
-                && !(bytes[0] == 169 && bytes[1] == 254)
-                && !(bytes[0] == 172 && bytes[1] is >= 16 and <= 31)
-                && !(bytes[0] == 192 && bytes[1] == 168)
-                && !(bytes[0] == 100 && bytes[1] is >= 64 and <= 127)
-                && !(bytes[0] == 198 && bytes[1] is 18 or 19)
-                && !(bytes[0] == 192 && bytes[1] == 0 && bytes[2] is 0 or 2)
-                && !(bytes[0] == 198 && bytes[1] == 51 && bytes[2] == 100)
-                && !(bytes[0] == 203 && bytes[1] == 0 && bytes[2] == 113);
-        }
-
-        return bytes[0] is >= 0x20 and <= 0x3f
-            && !(bytes[0] == 0x20 && bytes[1] == 0x02)
-            && !(
-                bytes[0] == 0x20
-                && bytes[1] == 0x01
-                && bytes[2] == 0
-                && bytes[3] == 0
-            )
-            && !(
-                bytes[0] == 0x20
-                && bytes[1] == 0x01
-                && bytes[2] == 0x0d
-                && bytes[3] == 0xb8
-            )
-            && !(bytes[0] == 0x3f && bytes[1] == 0xff && bytes[2] < 0x10);
-    }
+    public static bool IsPublicAddress(IPAddress address) =>
+        GuardedHttpClientFactory.IsPublicAddress(address);
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
         "Reliability",
@@ -164,66 +127,28 @@ public static class ExternalHttpClientFactory
         endpoints.IsEmpty
         || endpoints.Any(endpoint => endpoint.AbsoluteUri == uri.AbsoluteUri);
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage(
-        "Reliability",
-        "CA2000:Dispose objects before losing scope",
-        Justification = "HttpClient owns and disposes the handler chain."
-    )]
+    // The shared connect core with the settings this client always had: every
+    // resolved address in turn, 10 seconds for the whole connect, the
+    // resolver's SocketException unchanged and InvalidOperationException for
+    // every refusal.
     private static SocketsHttpHandler CreateHandler(
         ExternalHttpClientPolicy policy
-    ) =>
-        new()
-        {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            UseProxy = false,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-            MaxResponseHeadersLength = 32,
-            ConnectTimeout = TimeSpan.FromSeconds(10),
-            ConnectCallback = async (context, cancellationToken) =>
+    )
+    {
+        SocketsHttpHandler handler = GuardedConnector.CreateHandler(
+            new GuardedConnectSettings
             {
-                IPAddress[] addresses = await Dns.GetHostAddressesAsync(
-                    context.DnsEndPoint.Host,
-                    cancellationToken
-                );
-                if (
-                    addresses.Length == 0
-                    || !policy.AllowPrivateNetwork
-                        && addresses.Any(address => !IsPublicAddress(address))
-                )
-                {
-                    throw Rejected();
-                }
-
-                foreach (IPAddress address in addresses)
-                {
-                    var socket = new Socket(
-                        address.AddressFamily,
-                        SocketType.Stream,
-                        ProtocolType.Tcp
-                    );
-                    try
-                    {
-                        await socket.ConnectAsync(
-                            new IPEndPoint(address, context.DnsEndPoint.Port),
-                            cancellationToken
-                        );
-                        return new NetworkStream(socket, ownsSocket: true);
-                    }
-                    catch (SocketException)
-                    {
-                        socket.Dispose();
-                    }
-                    catch
-                    {
-                        socket.Dispose();
-                        throw;
-                    }
-                }
-
-                throw Rejected();
-            },
-        };
+                Admit = policy.AllowPrivateNetwork
+                    ? null
+                    : GuardedHttpClientFactory.IsPublicAddress,
+                Refuse = _ => Rejected(),
+            }
+        );
+        handler.PooledConnectionLifetime = TimeSpan.FromMinutes(5);
+        handler.MaxResponseHeadersLength = 32;
+        handler.ConnectTimeout = TimeSpan.FromSeconds(10);
+        return handler;
+    }
 
     private static InvalidOperationException Rejected() =>
         new("External HTTP request rejected.");

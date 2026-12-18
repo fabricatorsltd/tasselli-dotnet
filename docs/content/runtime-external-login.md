@@ -375,6 +375,9 @@ proxy and cookie restrictions, TLS validation, and the same response/time budget
 Policies belong to trusted host configuration. Host/SNI overrides, HTTP/3 and
 protocol-upgrade policies are rejected so requests cannot bypass the approved
 origin or TCP connection guard. HTTP/1.1 and HTTP/2 remain supported.
+For URLs that tenants or customers choose, with no fixed origin list, use the
+[guarded client](doc:guarded-http) instead; both share the connect core and the address
+rule.
 Runtime OAuth requests use this same HTTP layer. Initial self-profile selection
 stays pinned in the provider definition; extra API reads from a trusted adapter
 retain their origin policy and may run in the adapter's required order.
