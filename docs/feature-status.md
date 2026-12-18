@@ -1,9 +1,8 @@
 # Tasselli capability status
 
 This page lists each Tasselli capability with its status, the guide that documents it
-and its known limits, and records how the releases were verified. Consumer upgrades
-and product deployment remain explicit operations; a package version alone does not
-establish either. Release contents, breaking changes and schema changes are in
+and its known limits. Consumer upgrades and product deployment remain explicit
+operations; a package version alone does not establish either. Release contents, breaking changes and schema changes are in
 [the changelog](../CHANGELOG.md).
 
 ## SQL Server verification
@@ -48,42 +47,6 @@ Other editions, case-sensitive collations and Azure SQL are not verified.
 CI status: the `sqlserver` job is configured but has not run. It runs on
 pushes to `main`, pull requests and manual dispatch, so a branch push alone
 does not start it; confirmation is the first successful run of that job.
-
-## Verification history
-
-Local release verification, one row per release. Counts describe the run recorded
-for that release, not the current build.
-
-| Release | SDK-only tests | PostgreSQL tests | Note |
-| --- | --- | --- | --- |
-| 0.32.0 | 1038 unit | not recorded | |
-| 0.31.0 | 255 unit, 2984 integration (123 skipped) | 116 | |
-| 0.30.0 | 255 unit, 2984 integration (123 skipped) | 116 on PostgreSQL 16 and on SQL Server 2022 | SQL Server 2022 verified locally as described above |
-| 0.29.1 | 255 unit, 2860 integration (114 skipped) | 107 | |
-| 0.29.0 | 255 unit, 2854 integration (114 skipped) | 107 | |
-| 0.28.0 | 2881 (251 unit, 2630 of 2727 integration, 97 skipped) | 89 on PostgreSQL 16, 20 new | |
-| 0.27.0 | 2193 | 69 on PostgreSQL 16, 12 new | 2 attack tests skipped as recorded open findings |
-| 0.26.0 | 1988 | 57 on PostgreSQL 16, 9 new | 2 attack tests skipped as recorded open findings |
-| 0.25.0 | 1672 | 48 on PostgreSQL 16, 6 new | 2 attack tests skipped as recorded open findings |
-| 0.24.0 | 1563 | 42 (1607 distinct) | 2 attack tests skipped as recorded open findings |
-| 0.23.0 | 1478 | 28 (1508 distinct) | 2 attack tests skipped as recorded open findings |
-| 0.22.1 | 1403 | 28 (1433 distinct) | 2 attack tests skipped as recorded open findings |
-| 0.22.0 | 1393 | 27 (1422 distinct) | 2 attack tests skipped as recorded open findings |
-| 0.21.4 | 1107 | 20 (1129 distinct) | 2 attack tests skipped as recorded open findings |
-| 0.21.3 | 925 | 20 (945 distinct) | |
-| 0.21.2 | 920 | 19 (939 distinct), skipped without a local database | |
-| 0.21.1 | 880 | 19 (899 distinct) | |
-| 0.21.0 | 838 | 19 (857 distinct) | 58 new runtime-provider, transport and durable-intent cases |
-| 0.20.0 | 781 | 18 (799 distinct) | 30 independent NuGet consumers and tools, 61-page documentation export |
-| 0.19.0 | 750 | 18 (768 distinct) | 30 independent package consumers and tools, 54-page documentation export |
-| 0.18.0 | 707 | 17 (724 distinct) | |
-| 0.17.0 | 683 | 16 (699 distinct) | |
-| 0.16.0 | 662 | 16 (678 distinct) | |
-| 0.15.0 (2026-11-17) | 636 | 16 (652 distinct) | 54-page documentation export; it-IT/Europe-Rome, en-US/Los-Angeles and tr-TR/Auckland serialization checked in separate processes |
-| 0.9.0 | 399 | 11 (410 distinct) | 28 package archives, 22 new OIDC and Apple signing tests |
-| 0.8.0 | 377 | 11 (388 distinct) | 27 package archives |
-| 0.7.1 | 343 | 11 (354 distinct) | PostgreSQL 16 covered the populated earlier-schema upgrade and DDL rollback; 25 package archives |
-| 0.7.0 | 329 | 4 | Locally and in CI |
 
 ## Verification limits
 
