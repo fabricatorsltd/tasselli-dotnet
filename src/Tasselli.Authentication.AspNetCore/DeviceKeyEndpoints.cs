@@ -49,7 +49,8 @@ public static partial class IdentityEndpoints
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.FactorManagement)
             .AllowRestrictedSessionKinds(routes.RepairKinds)
-            .AcceptTasselliStepUp();
+            .AcceptTasselliStepUp()
+            .WithMetadata(AccountChangeRouteMetadata.Instance);
         group
             .MapPost(
                 "/factors/device-keys/enrollment/complete",
@@ -115,7 +116,8 @@ public static partial class IdentityEndpoints
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.FactorManagement)
             .AllowRestrictedSessionKinds(routes.RepairKinds)
-            .AcceptTasselliStepUp();
+            .AcceptTasselliStepUp()
+            .WithMetadata(AccountChangeRouteMetadata.Instance);
         group
             .MapPost(
                 "/step-up/device-key",
@@ -128,11 +130,21 @@ public static partial class IdentityEndpoints
                                 http,
                                 DeviceKeyBodyBytes
                             );
+                        bool accountChange = AccountChangeAccess.Requested(
+                            input.Purpose
+                        );
+                        await AccountChangeAccess.RequireRestrictedPurposeAsync(
+                            http,
+                            feature,
+                            routes,
+                            () => Task.FromResult(accountChange)
+                        );
                         return Ok(
                             DeviceKeyChallengeAnswer(
                                 await service.BeginDeviceKeyStepUpAsync(
                                     input.KeyId,
                                     input.ActionChallengeId,
+                                    accountChange,
                                     http.RequestAborted
                                 )
                             )
@@ -142,7 +154,9 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.StepUp)
-            .AllowRestrictedSessionKinds(routes.SetupKinds);
+            .AllowRestrictedSessionKinds(
+                AccountChangeAccess.StepUpKinds(routes)
+            );
         group
             .MapPost(
                 "/step-up/device-key/complete",
@@ -156,6 +170,16 @@ public static partial class IdentityEndpoints
                                 http,
                                 DeviceKeyBodyBytes
                             );
+                        await AccountChangeAccess.RequireRestrictedPurposeAsync(
+                            http,
+                            feature,
+                            routes,
+                            () =>
+                                service.AccountChangeChallengeAsync(
+                                    input.ChallengeId,
+                                    http.RequestAborted
+                                )
+                        );
                         return Ok(
                             Proof(
                                 await service.CompleteDeviceKeyStepUpAsync(
@@ -170,7 +194,9 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.StepUp)
-            .AllowRestrictedSessionKinds(routes.SetupKinds);
+            .AllowRestrictedSessionKinds(
+                AccountChangeAccess.StepUpKinds(routes)
+            );
     }
 
     // Every device key route needs a session of a listed native client; a
@@ -248,7 +274,8 @@ public static partial class IdentityEndpoints
 
     private sealed record DeviceKeyStepUpInput(
         string KeyId,
-        string? ActionChallengeId = null
+        string? ActionChallengeId = null,
+        string? Purpose = null
     );
 
     private sealed record DeviceKeyStepUpCompleteInput(

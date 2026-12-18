@@ -610,21 +610,49 @@ public static class TasselliAssurance
         CancellationToken cancellationToken = context.RequestAborted;
         if (token is { } proof)
         {
-            VerifiedAuthentication? verified;
+            VerifiedAuthentication? verified = null;
             scope.StepUpHeaderRedeemed = true;
             try
             {
-                // Accept-only endpoints hold the proof to the host policy and
-                // to the floor a StepUp access rule raised.
-                verified = await scope.RunAsAsync(actor, () =>
-                    authentication.RedeemStepUpAsync(
-                        proof,
+                // An account change route in FreshFactor mode (RFC 0010)
+                // takes only an account change proof, which raises no actor;
+                // its checks read it from the scope.
+                if (
+                    context
+                        .GetEndpoint()
+                        ?.Metadata.GetMetadata<AccountChangeRouteMetadata>()
+                        is not null
+                    && await authentication.AccountChangeRuleAsync(
                         login.Subject,
-                        requirement,
-                        login.Assurance,
                         cancellationToken
                     )
-                );
+                        is { FreshFactor: true }
+                )
+                {
+                    scope.SetAccountChange(
+                        await scope.RunAsAsync(actor, () =>
+                            authentication.RedeemAccountChangeAsync(
+                                proof,
+                                login.Subject,
+                                cancellationToken
+                            )
+                        )
+                    );
+                }
+                else
+                {
+                    // Accept-only endpoints hold the proof to the host policy
+                    // and to the floor a StepUp access rule raised.
+                    verified = await scope.RunAsAsync(actor, () =>
+                        authentication.RedeemStepUpAsync(
+                            proof,
+                            login.Subject,
+                            requirement,
+                            login.Assurance,
+                            cancellationToken
+                        )
+                    );
+                }
             }
             catch (StrongAuthenticationException error)
                 when (error.Code == "Authentication.AccessDenied")

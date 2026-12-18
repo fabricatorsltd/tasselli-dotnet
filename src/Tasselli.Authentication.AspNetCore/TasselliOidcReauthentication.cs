@@ -306,7 +306,8 @@ internal static partial class TasselliOidcReauthentication
         string providerId,
         string clientId,
         OidcNativeTokenExchange exchange,
-        StrongAuthenticationService proofs
+        StrongAuthenticationService proofs,
+        bool accountChange
     )
     {
         OidcNativeReauthenticationComplete complete =
@@ -349,7 +350,13 @@ internal static partial class TasselliOidcReauthentication
         {
             http.Items.Remove(typeof(NativeHandoffSink));
         }
-        return await RedeemAsync(http, feature, proofs, sink.Handoff);
+        return await RedeemAsync(
+            http,
+            feature,
+            proofs,
+            sink.Handoff,
+            accountChange
+        );
     }
 
     // At begin through the bridge and again at the callback: the session's
@@ -501,14 +508,15 @@ internal static partial class TasselliOidcReauthentication
     internal static Task<AuthenticationTicket> RedeemAsync(
         HttpContext http,
         SessionHttpIdentityFeature feature,
-        StrongAuthenticationService proofs
+        StrongAuthenticationService proofs,
+        bool accountChange
     )
     {
         SessionHttpTransport transport =
             http.RequestServices.GetRequiredService<SessionHttpTransport>();
         ReauthenticationHandoff? handoff = transport.ReadReauthentication(http);
         transport.ClearReauthentication(http);
-        return RedeemAsync(http, feature, proofs, handoff);
+        return RedeemAsync(http, feature, proofs, handoff, accountChange);
     }
 
     internal static StrongAuthenticationException Refused(string code) =>
@@ -644,12 +652,13 @@ internal static partial class TasselliOidcReauthentication
 
     // The handoff of this session and client, consumed once, becomes a
     // Primary step-up proof whose authentication time is the provider's
-    // auth_time.
+    // auth_time; with accountChange, a Primary account change proof.
     private static async Task<AuthenticationTicket> RedeemAsync(
         HttpContext http,
         SessionHttpIdentityFeature feature,
         StrongAuthenticationService proofs,
-        ReauthenticationHandoff? handoff
+        ReauthenticationHandoff? handoff,
+        bool accountChange
     )
     {
         IServiceProvider services = http.RequestServices;
@@ -709,6 +718,7 @@ internal static partial class TasselliOidcReauthentication
                         handoff.CredentialVersion,
                         handoff.SessionVersion,
                         handoff.RecentProviderSession,
+                        accountChange,
                         http.RequestAborted
                     )
             );

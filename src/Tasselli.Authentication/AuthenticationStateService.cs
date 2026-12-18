@@ -45,7 +45,18 @@ public sealed record AuthenticationStateV2(
     /// <summary>What the access policy says about this request; omitted unless AddTasselliAccess is registered. Set by the identity routes, never by ReadAsync.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AuthenticationAccessStateV2? Access { get; init; }
+
+    /// <summary>The account change rule of this subject, written only in FreshFactor mode, so a client asks for the proof before the first refusal.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AuthenticationAccountChangeStateV2? AccountChange { get; init; }
 }
+
+/// <summary>Mode is freshFactor; RemovalLevel is matchRemoved or multiFactor; MaximumAgeSeconds is the oldest account change proof accepted.</summary>
+public sealed record AuthenticationAccountChangeStateV2(
+    string Mode,
+    string RemovalLevel,
+    int MaximumAgeSeconds
+);
 
 public sealed record AuthenticationActorStateV2(Guid UserId);
 
@@ -371,6 +382,17 @@ public sealed class AuthenticationStateService(
                 factors,
                 cancellationToken
             ),
+            AccountChange = await evaluator.AccountChangeAsync(
+                subject,
+                cancellationToken
+            )
+                is { FreshFactor: true } change
+                ? new(
+                    Name(change.Mode),
+                    Name(change.RemovalLevel),
+                    (int)change.MaximumAge.TotalSeconds
+                )
+                : null,
         };
     }
 
