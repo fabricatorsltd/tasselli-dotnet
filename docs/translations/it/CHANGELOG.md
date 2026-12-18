@@ -336,7 +336,9 @@
   per accodare fuori da una richiesta di tenant. L'avvio fallisce quando è registrato anche
   `AddTasselliMailOutboxDispatcher`. `MailOutboxEntry.DatabaseIndex`, `MailFailureContext.DatabaseIndex` e
   `MailDispatchContext.DatabaseIndex` danno a renderer, risolutore di locale, classificatore e
-  observer il database dell'elemento. (RFC 0004)
+  observer il database dell'elemento. Nessuna modifica a tabelle o colonne: applica
+  `MailOutboxConfiguration` e `MailOutboxMarkerConfiguration` al contesto del tenant che il
+  dispatcher apre. (RFC 0004)
 - Cancellazione della posta per tenant: `AddTasselliTenantMailErasure()` esegue la fase di
   posta della cancellazione del soggetto su ogni database del router e riporta una voce per
   database, `mail:<index>`, sotto il partecipante `tasselli.mail`; un database che fallisce
@@ -547,6 +549,12 @@
   con gli avvisi come errori, quindi un host che li usa e fa lo stesso non compila finché
   non migra a `RequireTasselliActionConfirmation` o non sopprime CS0618.
   `ErrorType.RequireAuthConfirmation` (5) resta e porta la nuova challenge.
+- Migrazione da `RequireAuthConfirmationError`: dichiara l'azione con
+  `RequireTasselliActionConfirmation` e smetti di restituire il vecchio errore. Un client
+  che decide in base a `error.type` continua a funzionare, ma il codice passa da
+  `Auth.ConfirmationRequired` a `Authentication.ActionConfirmationRequired`, e i membri
+  `actionToken`, `expiresInSeconds` e `mode` lasciano il posto ai membri della challenge
+  di `ActionConfirmationRequiredError`.
 - Accesso condizionale: `AddTasselliAccess` registra una policy di accesso che aggiunge
   passaggi in più in base a dove arriva una richiesta, e `AddTasselliAccessStore<TContext>`
   registra il suo store Entity Framework. Dichiari `TasselliAccessOptions.AddressSource`
@@ -1524,8 +1532,8 @@
   dell'azienda (un interruttore richiede un'autorità; le righe illeggibili,
   datate avanti, alterate o "off" senza registrazioni sono ignorate e contate
   su `tasselli.audit.capture_switches_ignored`; in cache vanno solo le
-  risposte "on"). `Tasselli.Auditing.EntityFrameworkCore` ora referenzia
-  `Tasselli.Tenancy.EntityFrameworkCore`.
+  risposte "on"). `Tasselli.Auditing.EntityFrameworkCore` e `Tasselli.Infrastructure`
+  ora referenziano `Tasselli.Tenancy.EntityFrameworkCore`.
 - Aggiunti `AddTasselliAuditTenantSealer<TContext>()` e `AuditTenantSealer`,
   che sigillano le chain di audit di ogni database di un
   `ITenantDatabaseRouter` tramite il suo ruolo `Sealer`, con manutenzione per
@@ -1574,7 +1582,10 @@
   `AuditInspection.Database` e `AccessInspectionDetails.Database` (inclusi nel
   digest dell'ispezione e nel JSON dell'evento solo quando valorizzati, salvati
   come `{chainId}@{indice}` nella colonna della chain esistente, senza
-  migrazione), e un'etichetta `database` nel manifest dell'export. Ispezioni e
+  migrazione), e un'etichetta `database` nel manifest dell'export. Una riga di
+  ispezione scritta a mano prima della 0.32 la cui colonna della chain finisce
+  con `@<cifre>` dopo un id di chain valido ora si legge come se nominasse un
+  database. Ispezioni e
   bundle senza database restano identici byte per byte a prima. Un'ispezione
   con un database lo aggiunge al digest sottoposto a hash, quindi lo strumento
   0.31 dichiara BROKEN (`ContentMismatch`) un bundle della chain degli accessi
@@ -1682,13 +1693,27 @@
 - Applica i nuovi grant: `SELECT` su `audit_retirements` per i principal
   dell'applicazione e del sealer, il principal di retention se ritiri voci, e
   `SELECT` su `authentication_audit_inspection` per il principal del sealer.
-- Gli host con un database per tenant seguono i passi in ordine di
-  `docs/translations/it/audit-trail.md` ("Aggiornare dalla 0.31.0"): prima
-  esportano le partizioni con prefisso fuori dalla grammatica delle aziende
-  (come `s1.legacy`), poi, in un'unica distribuzione, registrano il router,
-  portano ogni partizione a `s{Index}.c-{company}` e sostituiscono
-  `AddTasselliAuditSealer` con `AddTasselliAuditTenantSealer`.
-  `AddTasselliAuditSealer` rifiuta di avviarsi accanto a un router dell'host.
+- Gli host con un database per tenant procedono in quest'ordine. Prima, sulla
+  0.32.0 e prima di registrare un proprio router o di impostare
+  `PrefixedPartitionsOnly`, esportano ogni partizione con prefisso fuori dalla
+  grammatica delle aziende (come `s1.legacy`): dopo, export e verifica non la
+  raggiungono e il sealer per tenant non la sigilla mai, quindi smettono di
+  scriverci. Poi, in un'unica distribuzione, perché ogni parte senza le altre
+  rompe l'host: registrano un `ITenantDatabaseRouter` il cui `AllAsync` elenca
+  ogni database dei tenant e l'`AccountDatabase` e il cui `ForIndexAsync`
+  risponde per ogni indice elencato, altrimenti l'host non si avvia; portano
+  ogni partizione a `s{Index}.c-{company}`, perché una scrittura in `default` o
+  in un'altra partizione senza prefisso ora fallisce con
+  `Audit.InvalidPartition` e annulla la sua modifica di business; sostituiscono
+  `AddTasselliAuditSealer` con `AddTasselliAuditTenantSealer`
+  (`AddTasselliAuditSealer` rifiuta di avviarsi accanto a un router dell'host) e
+  impostano `PrefixedPartitionsOnly`, tramite `AuditPartitionOptions` anche su
+  ogni nodo che legge il change log o esporta senza sigillare. Il sealer per
+  tenant poi sigilla e chiude le vecchie chain senza prefisso quando sono ferme
+  da `OrphanAge`; le voci scritte in una di esse dopo la chiusura non vengono
+  mai sigillate, e il parametro `database` le raggiunge. Aggiungono per ultimi
+  l'host di retention, le sue chiavi e il suo principal, dopo che le chain sono
+  verificate sulla 0.32.0.
 - Gli host con un solo database che scrivono record di audit in una partizione
   `s{cifre}.x` fuori dalla grammatica delle aziende scrivono i nuovi record in
   una partizione senza prefisso o in `s0.c-{companyKey}` nello stesso rilascio:
@@ -2257,11 +2282,19 @@
   `UserSessionCounters` e le righe aperte di `one_time_intents` prima
   dell'aggiornamento, aspettati che quegli utenti accedano di nuovo e
   registrino di nuovo i fattori, e cancella le righe con le vecchie chiavi con
-  `ILegacySubjectEraser` da un job di migrazione.
+  `ILegacySubjectEraser` da un job di migrazione. Finché quelle righe non sono
+  cancellate, `ProbeKeyRingAsync` conta ogni riga di account di questo tipo come
+  fallita, e `BackfillFactorSummariesAsync` e `ClearFactorSummariesAsync`
+  generano un'eccezione su ogni batch che ne contiene una.
 - Ritira i decoy creati con un id utente che non è un Guid prima
   dell'aggiornamento.
 - Aggiorna insieme tutti i nodi di rilevamento; non eseguire cancellazioni
-  mentre gira un nodo 0.28. Il ritorno alla 0.28 non è supportato.
+  mentre gira un nodo 0.28. Il ritorno alla 0.28 non è supportato. Il
+  cancellatore di un nodo 0.28 non vede i segnali salvati dai nodi 0.29, e il
+  suo sweep rimette in coda quei tentativi come recuperati: un segnale
+  recuperato non ha sorgente, quindi la sua chiave di deduplicazione è diversa
+  da quella del segnale originale e genera un secondo avviso High per esca e
+  per ora.
 - I client che leggono lo stato di autenticazione devono accettare la versione
   2.
 - Valuta i limiti di posta per account, le anteprime mascherate e il 409 su una
@@ -2367,6 +2400,14 @@
   `fabricators.authentication.decoy_revoke_failures` al meter
   `Fabricators.Authentication`. Nessun tag di metrica contiene una sorgente, un
   login, un soggetto o il nome di una regola esca.
+- Flotte miste: un nodo 0.27 non conosce le esche, quindi durante un rilascio
+  progressivo invia una vera mail di reset o di login a un indirizzo esca e
+  concede una sessione a un'esca la cui password è stata violata. Il
+  comportamento predefinito (`Crackable = false`,
+  `DecoyDomainMode.OperatorDomains`) è sicuro in una flotta mista; `Crackable` e
+  `DecoyDomainMode.TenantDomain` rifiutano di avviarsi finché
+  `DecoyOptions.AllNodesConfirmed` non dichiara che ogni nodo esegue la 0.28 con
+  le esche registrate. Impostarlo a torto riapre quel varco.
 
 ## 0.27.0 (2026-11-23)
 
@@ -2885,6 +2926,8 @@
   membro predefinito `IStrongAuthenticationStore.RecordLoginBlockedAsync`, che
   lo store EF implementa, quindi non serve alcun `IPasswordCredentialStore`. Un
   host il cui resolver non segnala mai `Blocked` non vede alcun cambiamento.
+- Distribuzione: le asserzioni di sessione e la scelta del contesto sono sicure
+  mentre girano ancora nodi 0.25.
 
 ## 0.25.0 (2026-11-22)
 
@@ -3407,8 +3450,7 @@
   imposti nel proprio commit. La chiave ha 1-128 caratteri tra lettere e cifre
   ASCII, `.`, `_`, `:` o `-`; le chiavi con `@` o spazi, come gli indirizzi
   email, vengono rifiutate. Modifica dello schema: genera una migrazione per la
-  nuova colonna nullable (vedi la guida all'autenticazione forte,
-  "Aggiornamento dalla 0.21.x").
+  nuova colonna nullable (vedi "Aggiornamento alla 0.22.0" più sotto).
 - Aggiunti `StrongAuthenticationService.ResetFactorsAsync(subject, eventId,
   scope, actorKey)` e `IStrongAuthenticationStore.ResetFactorsAsync` per reset
   attendibili da parte di un operatore, senza sessione dell'attore. Un solo
@@ -3640,6 +3682,12 @@
   - la tabella `one_time_intents` da `OneTimeIntentConfiguration`, la tabella
     `action_limits` da `ActionLimitConfiguration` e la tabella `mail_templates`
     da `MailTemplateConfiguration`, per gli host che adottano queste funzioni.
+- Distribuzione: un nodo 0.21.x ancora attivo riscrive i payload degli account
+  senza le colonne di riepilogo, quindi i riepiloghi possono essere superati
+  finché un nodo aggiornato non riscrive quell'account; completa la
+  distribuzione prima di farci affidamento. Le sessioni create dalla 0.21.x si
+  leggono come non ristrette, e un nodo precedente ignora la restrizione: emetti
+  sessioni ristrette solo quando tutti i nodi eseguono la 0.22.0.
 - Contesto di traccia: il `traceparent` in ingresso viene scartato per
   impostazione predefinita (`IncomingTraceContext = None`). In una
   configurazione in cui un BFF come SvelteKit genera il proprio
@@ -3657,8 +3705,8 @@
   `AddFoundationGraphSystemMail` e `AddFoundationGoogleSystemMail`. Quando sposti
   la posta di sistema su Microsoft 365 o Google Workspace, rimuovi
   `AddFabricatorsMail`; una seconda registrazione ora genera un'eccezione.
-- Guide: `docs/translations/it/strong-authentication.md` ("Aggiornamento dalla
-  0.21.x"), `docs/translations/it/observability.md` ("Fidarsi del contesto di
+- Guide: `docs/translations/it/strong-authentication.md`,
+  `docs/translations/it/observability.md` ("Fidarsi del contesto di
   traccia in ingresso"), `docs/translations/it/transactional-mail.md`,
   `docs/translations/it/connected-mail.md`,
   `docs/translations/it/one-time-intents.md`,
@@ -3980,6 +4028,13 @@
   con consenso e non verificate. Nessuna raccolta predefinita né prova d'identità.
 - Mapping nullable aggiuntivo con test di upgrade/rollback EF su schema 0.7.0
   popolato. Le sessioni esistenti restano utilizzabili dopo la migrazione.
+- Aggiornamento dalla 0.7.0: genera nel contesto che le usa una migrazione per
+  una sola colonna stringa nullable, `ProtectedLoginInformation` su
+  `interactive_sessions` (lunghezza massima 16384), e applicala prima di
+  distribuire il nuovo mapping; non serve riscrivere sessioni o token né
+  riempire dati. `CredentialVersion` sta nel JSON protetto dell'account e vale
+  zero per i payload precedenti. Costruttori e forme di decostruzione esistenti
+  non cambiano; i nuovi dati opzionali usano proprietà init.
 
 ## 0.7.0 (2026-11-15)
 
@@ -4040,8 +4095,9 @@
   validazione all'avvio, rimozione dell'header di prova e nessuna fiducia implicita
   negli header Cloudflare o X-Forwarded-For.
 - Rate limiting API key basato sullo stesso IP risolto e partizioni IPv6 /64.
-  L'overload booleano legacy resta compatibile nei sorgenti ma non considera
-  più affidabili gli header Cloudflare grezzi.
+  L'overload booleano legacy `ResolveClientKey(context, behindCloudflare)` resta
+  compatibile nei sorgenti ma ignora il flag e non considera più affidabili gli
+  header Cloudflare grezzi.
 - Input Email limitato a 320 caratteri e regex generata senza backtracking per
   evitare blocchi della validazione su input patologici.
 - Documentati ordine dei middleware, obblighi del BFF e adozione incrementale.

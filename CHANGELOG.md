@@ -311,7 +311,9 @@
   `ITenantMailOutbox.For(TenantDatabase)` for enqueuing outside a tenant request. The start
   fails when `AddTasselliMailOutboxDispatcher` is registered as well. `MailOutboxEntry.DatabaseIndex`,
   `MailFailureContext.DatabaseIndex` and `MailDispatchContext.DatabaseIndex` give a
-  renderer, locale resolver, classifier and observer the database of the item. (RFC 0004)
+  renderer, locale resolver, classifier and observer the database of the item. No table or
+  column changes: apply `MailOutboxConfiguration` and `MailOutboxMarkerConfiguration` to the
+  tenant context the dispatcher opens. (RFC 0004)
 - Tenant mail erasure: `AddTasselliTenantMailErasure()` runs the mail stage of the subject
   erasure on every database of the router and reports one entry per database, `mail:<index>`,
   under the participant `tasselli.mail`; a database that fails is reported `Failed` and the next
@@ -504,6 +506,12 @@
   warnings as errors, so a host that uses them and does the same fails to build until
   it migrates to `RequireTasselliActionConfirmation` or suppresses CS0618.
   `ErrorType.RequireAuthConfirmation` (5) stays and carries the new challenge.
+- Migration from `RequireAuthConfirmationError`: declare the action with
+  `RequireTasselliActionConfirmation` and stop returning the old error. A client that
+  branches on `error.type` keeps working, but the code changes from
+  `Auth.ConfirmationRequired` to `Authentication.ActionConfirmationRequired`, and the
+  `actionToken`, `expiresInSeconds` and `mode` members give way to the challenge
+  members of `ActionConfirmationRequiredError`.
 - Conditional access: `AddTasselliAccess` registers an access policy that adds friction
   by where a request comes from, and `AddTasselliAccessStore<TContext>` registers its
   Entity Framework store. You declare `TasselliAccessOptions.AddressSource`
@@ -1386,8 +1394,8 @@
   writes into the company's chain (a switch needs an authority; rows that are
   unreadable, dated ahead, altered, or "off" without bookkeeping are ignored
   and counted on `tasselli.audit.capture_switches_ignored`; only "on" answers
-  are cached). `Tasselli.Auditing.EntityFrameworkCore`
-  now references `Tasselli.Tenancy.EntityFrameworkCore`.
+  are cached). `Tasselli.Auditing.EntityFrameworkCore` and `Tasselli.Infrastructure`
+  now reference `Tasselli.Tenancy.EntityFrameworkCore`.
 - Add `AddTasselliAuditTenantSealer<TContext>()` and `AuditTenantSealer`,
   which seal the audit chains of every database of an `ITenantDatabaseRouter`
   through its `Sealer` role, with per-database maintenance and a work hint on
@@ -1431,7 +1439,8 @@
   and `AccessInspectionDetails.Database` (committed into the inspection digest
   and the event JSON only when set, stored as `{chainId}@{index}` in the
   existing chain column, no migration), and a `database` label in the export
-  manifest. Inspections and bundles without a database are byte-identical to
+  manifest. An inspection row written by hand before 0.32 whose chain column
+  ends in `@<digits>` after a valid chain id now reads as naming a database. Inspections and bundles without a database are byte-identical to
   before. An inspection with a database adds it to the hashed digest, so the
   0.31 tool reports an access chain bundle that holds one as BROKEN
   (`ContentMismatch`): verify such bundles with the 0.32 tool, and do not roll
@@ -1528,13 +1537,25 @@
 - Apply the new grants: `SELECT` on `audit_retirements` for the application and
   sealer principals, the retention principal when retiring, and `SELECT` on
   `authentication_audit_inspection` for the sealer principal.
-- Hosts with a database per tenant follow the ordered steps in
-  `docs/content/audit-trail.md` ("Upgrade from 0.31.0"): first export the
-  prefixed partitions outside the company grammar (such as `s1.legacy`), then,
-  in one deploy, register the router, move every partition to
-  `s{Index}.c-{company}` and replace `AddTasselliAuditSealer` with
-  `AddTasselliAuditTenantSealer`. `AddTasselliAuditSealer` refuses to start
-  next to a host router.
+- Hosts with a database per tenant work in this order. First, on 0.32.0 and
+  before registering a router of their own or setting `PrefixedPartitionsOnly`,
+  export every prefixed partition outside the company grammar (such as
+  `s1.legacy`): afterwards export and verify cannot reach it and the tenant
+  sealer never seals it, so stop writing to it. Then, in one deploy, because
+  each part breaks the host without the others: register an
+  `ITenantDatabaseRouter` whose `AllAsync` lists every tenant database and the
+  `AccountDatabase` and whose `ForIndexAsync` answers each listed index, or the
+  host refuses to start; move every partition to `s{Index}.c-{company}`, since
+  a write to `default` or any other unprefixed partition now fails with
+  `Audit.InvalidPartition` and rolls back its business change; replace
+  `AddTasselliAuditSealer` with `AddTasselliAuditTenantSealer`
+  (`AddTasselliAuditSealer` refuses to start next to a host router) and set
+  `PrefixedPartitionsOnly`, through `AuditPartitionOptions` also on every node
+  that reads the change log or exports without sealing. The tenant sealer then
+  seals and closes the old unprefixed chains once they have been quiet for
+  `OrphanAge`; entries written to one after it closed are never sealed, and the
+  `database` parameter reaches them. Add the retention host, its keys and its
+  principal last, after the chains verify on 0.32.0.
 - Single-database hosts that write audit records to a partition named
   `s{digits}.x` outside the company grammar write new records to an unprefixed
   partition or to `s0.c-{companyKey}` in the same deploy: such writes now fail.
@@ -2041,10 +2062,17 @@
   delete the legacy `RefreshSessions`, `UserSessionCounters` and open
   `one_time_intents` rows before upgrading, expect those users to sign in again
   and enroll their factors again, and erase the rows under their old keys with
-  `ILegacySubjectEraser` from a migration job.
+  `ILegacySubjectEraser` from a migration job. Until those rows are erased,
+  `ProbeKeyRingAsync` counts each such account row as failed, and
+  `BackfillFactorSummariesAsync` and `ClearFactorSummariesAsync` throw on every
+  batch that holds one.
 - Retire decoys created with a non-Guid user id before upgrading.
 - Upgrade every detection node together; do not run an erasure while a 0.28
-  node runs. A rollback to 0.28 is not supported.
+  node runs. A rollback to 0.28 is not supported. A 0.28 node's eraser misses
+  the signals 0.29 nodes store, and its sweep queues those attempts again as
+  recovered: a recovered signal has no source, so its deduplication key
+  differs from the live signal's and it raises a second High alert per decoy
+  and hour.
 - Clients that read the authentication state must accept version 2.
 - Review the per-account mail limits, the masked previews and the 409 on a
   refused password write; each is on by default or changes an answer.
@@ -2138,6 +2166,13 @@
   `fabricators.authentication.decoy_revoke_failures` to the
   `Fabricators.Authentication` meter. No metric tag carries a source, login,
   subject or decoy rule name.
+- Mixed fleets: a 0.27 node does not know decoys, so during a rolling deploy it
+  sends a real reset or login mail to a decoy address and grants a session for
+  a decoy whose password was cracked. The default (`Crackable = false`,
+  `DecoyDomainMode.OperatorDomains`) is safe in a mixed fleet; `Crackable` and
+  `DecoyDomainMode.TenantDomain` refuse to start until
+  `DecoyOptions.AllNodesConfirmed` states that every node runs 0.28 with decoys
+  registered. Setting it wrongly reopens that gap.
 
 ## 0.27.0 (2026-11-23)
 
@@ -2605,6 +2640,8 @@
   `IStrongAuthenticationStore.RecordLoginBlockedAsync`, which the EF store
   implements, so no `IPasswordCredentialStore` is needed. A host whose resolver
   never reports `Blocked` sees no change.
+- Rollout: session assertions and context selection are safe while 0.25 nodes
+  still run.
 
 ## 0.25.0 (2026-11-22)
 
@@ -3072,7 +3109,7 @@
   host sets it on its own commit. The key is 1 to 128 ASCII letters, digits,
   `.`, `_`, `:` or `-`; keys with `@` or spaces, such as email addresses, are
   rejected. Schema change: generate a migration for the new nullable column (see
-  the strong authentication guide, "Upgrade from 0.21.x").
+  "Upgrade to 0.22.0" below).
 - Add `StrongAuthenticationService.ResetFactorsAsync(subject, eventId, scope,
   actorKey)` and `IStrongAuthenticationStore.ResetFactorsAsync` for trusted
   operator resets without an actor session. One CAS commit removes the scoped
@@ -3283,6 +3320,11 @@
     `action_limits` table from `ActionLimitConfiguration` and the
     `mail_templates` table from `MailTemplateConfiguration`, for hosts that
     adopt those features.
+- Rollout: a 0.21.x node still running rewrites account payloads without the
+  summary columns, so summaries can be stale until an upgraded node writes that
+  account again; finish the rollout before relying on them. Sessions created by
+  0.21.x read as unrestricted, and an older node ignores the restriction: issue
+  restricted sessions only once every node runs 0.22.0.
 - Trace context: incoming `traceparent` is dropped by default
   (`IncomingTraceContext = None`). In a setup where a BFF such as
   SvelteKit mints its own `traceparent` in front of the API, trust the BFF:
@@ -3298,7 +3340,7 @@
   `AddFoundationGraphSystemMail` or `AddFoundationGoogleSystemMail`. When moving
   system mail to Microsoft 365 or Google Workspace, remove `AddFabricatorsMail`;
   a second registration now throws.
-- Guides: `docs/content/strong-authentication.md` ("Upgrade from 0.21.x"),
+- Guides: `docs/content/strong-authentication.md`,
   `docs/content/observability.md` ("Trust incoming trace context"),
   `docs/content/transactional-mail.md`, `docs/connected-mail.md`,
   `docs/content/one-time-intents.md`, `docs/content/action-limits.md` and
@@ -3591,6 +3633,13 @@
   No capture is enabled by default and none of these fields establish identity.
 - Add an additive nullable metadata mapping with EF-generated populated 0.7.0
   upgrade/rollback tests. Existing live sessions remain usable after migration.
+- Upgrade from 0.7.0: generate a migration in the consuming context for one
+  nullable string column, `ProtectedLoginInformation` on `interactive_sessions`
+  (maximum length 16384), and apply it before deploying the new mapping; no
+  session or token rewrite or data backfill is needed. `CredentialVersion` lives
+  inside the protected account JSON and defaults to zero for older payloads.
+  Existing constructors and deconstruction shapes are unchanged; new optional
+  data uses init properties.
 
 ## 0.7.0 (2026-11-15)
 
@@ -3647,7 +3696,8 @@
 - Add authenticated BFF visitor-IP resolution with configurable protocol headers, startup validation,
   proof-header removal and no implicit trust in Cloudflare or X-Forwarded-For headers.
 - Make API-key rate limiting use the same resolved address and IPv6 /64 partitioning.
-  The legacy boolean overload remains source-compatible but no longer trusts raw Cloudflare headers.
+  The legacy boolean overload `ResolveClientKey(context, behindCloudflare)` remains source-compatible
+  but ignores the flag and no longer trusts raw Cloudflare headers.
 - Cap `Email` input at 320 characters and match it with a non-backtracking generated regex,
   so pathological input can no longer stall validation.
 - Document consumer middleware order, BFF obligations and incremental adoption.
