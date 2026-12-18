@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -52,4 +53,64 @@ internal sealed record AccountChangeSupport(
                     ?? new(),
             }
             : null;
+
+    // An account change attempted without any proof, the stolen session
+    // pattern: once per subject and clock hour, only from SignalAfter on.
+    // Best effort: a broken writer never changes the answer.
+    internal void Refused(
+        AuthenticationSubject subject,
+        AccountChangeRule rule,
+        DateTimeOffset now
+    )
+    {
+        if (Signals is null || rule.SignalAfter is not { } after || now < after)
+        {
+            return;
+        }
+        string key = AuthenticationRules.SubjectKey(subject);
+        if (!SignalState.TryClaim(key, SecurityRules.AccountChangeRefused, now))
+        {
+            return;
+        }
+        try
+        {
+            Signals.TryWrite(
+                new SecuritySignal(
+                    Guid.NewGuid(),
+                    SecurityRules.AccountChangeRefused,
+                    SecuritySeverity.Low,
+                    now
+                )
+                {
+                    SubjectKey = key,
+                    Detail =
+                        "An account change came without an account change proof.",
+                }
+            );
+        }
+#pragma warning disable CA1031 // A broken writer never changes the answer; the writer counts what it refuses.
+        catch (Exception)
+#pragma warning restore CA1031
+        { }
+    }
+}
+
+// The account change checks of FreshFactor mode on the Authentication meter.
+// Tags are fixed names; never a subject or a factor id.
+internal static class AccountChangeTelemetry
+{
+    private static readonly Meter Telemetry = new("Tasselli.Authentication");
+
+    private static readonly Counter<long> Checks =
+        Telemetry.CreateCounter<long>(
+            "tasselli.account_change.checks",
+            description: "Account change checks in FreshFactor mode by operation (password, enroll, remove, recovery_codes) and outcome: allowed, proof_required or cooldown."
+        );
+
+    internal static void Checked(string operation, string outcome) =>
+        Checks.Add(
+            1,
+            new KeyValuePair<string, object?>("operation", operation),
+            new KeyValuePair<string, object?>("outcome", outcome)
+        );
 }

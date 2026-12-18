@@ -5,6 +5,7 @@
   "A step-up challenge begun with the accountChange purpose; its proof is an account change proof.",
   "A step-up proof begun with the accountChange purpose: only an account change route redeems it, and every other consumer refuses it unspent.",
   "A subject's or tenant's account change rule. RecentFactorCooldown is Zero or 1 hour to 7 days; null keeps the host's.",
+  "An account change came without an account change proof in FreshFactor mode, the stolen session pattern; off until TasselliAccountChangeOptions.SignalAfter, at most one per subject and hour. Low.",
   "An account change refused until the person proves a factor for it: a 401 that names the level the proof must reach and the step-up methods that can give one on this client, so a client knows which step-up to begin with the accountChange purpose.",
   "ApiAccess only.",
   "ApiAccess only: the granted scopes, else the requested ones.",

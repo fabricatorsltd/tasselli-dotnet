@@ -93,6 +93,54 @@
   quelli per righe illeggibili una volta per provider e ora, e un login i cui token non
   si possono conservare per questo motivo registra un avviso.
   Un host che non la chiama non vede alcun cambiamento.
+- Fattore recente per le modifiche dell'account (RFC 0010), spento per
+  impostazione predefinita. `TasselliIdentityOptions.AccountChange`
+  (`TasselliAccountChangeOptions`: `Mode`, `RemovalLevel`, `MaximumAge`,
+  `RecentFactorCooldown`, `SignalAfter`), e `MfaPolicy.AccountChange` per soggetto o
+  tenant. In `AccountChangeMode.FreshFactor` un cambio di password, la registrazione
+  o la rimozione di un fattore e nuovi codici di recupero di un soggetto con un
+  fattore richiedono una prova di modifica dell'account: una verifica rafforzata
+  avviata con `purpose: "accountChange"` su `/step-up/totp`, `/step-up/passkey` o
+  `/step-up/device-key`, inviata nell'header di verifica rafforzata e consumata da
+  quell'unica modifica, entro `MaximumAge` (5 minuti, mai più di `StepUpMaximumAge`).
+  La sessione, una finestra di elevazione e una sessione ricordata non contano mai, e
+  l'avvio di una registrazione registra la prova per il suo completamento. Con
+  `AccountChangeRemovalLevel.MatchRemoved`, il valore predefinito, rimuovere una
+  passkey con verifica dell'utente richiede la prova di una passkey. Una modifica
+  rifiutata risponde 401 `Authentication.AccountChangeProofRequired`
+  (`AccountChangeProofRequiredError`, con `level` e `methods`). Ogni altro
+  consumatore (`AcceptTasselliStepUp`, `RequireTasselliAssurance`, `/elevate`, la
+  verifica delle azioni e il punto di verifica rafforzata dell'accesso) rifiuta una
+  prova di modifica dell'account senza consumarla con 400
+  `Authentication.InvalidProof`, e le route di modifica dell'account rifiutano allo
+  stesso modo una prova senza lo scopo. `POST /password` legge l'header di verifica
+  rafforzata solo in questa modalità. `/reauthentication/password` e le route di
+  completamento della riautenticazione esterna accettano lo stesso `purpose` ed
+  emettono una prova di modifica dell'account Primary. Una sessione
+  `PasswordChangeRequired` può usare le route di verifica rafforzata solo per questo
+  scopo, quindi quelle route ora ammettono quel tipo quando lo ammette `RepairKinds` e
+  `SetupKinds` non è vuota. `/state` acquisisce `accountChange: {mode, removalLevel,
+  maximumAgeSeconds}` in questa modalità. Un host che risolve da sé
+  `StrongAuthenticationService` applica la modalità con
+  `TasselliHttpAuthenticationAuthority`.
+- Periodo di attesa dei fattori recenti (RFC 0010): per `RecentFactorCooldown` (24
+  ore; da 1 ora a 7 giorni, oppure Zero per disattivarlo) la prova di un fattore
+  registrato tramite una prova più debole non può rimuovere un fattore più forte. Una
+  catena di registrazioni mantiene il livello e l'inizio del primo anello, e i nuovi
+  codici di recupero portano la provenienza della prova che li ha emessi; la
+  rimozione risponde 409 `Authentication.RecentFactorCooldown`
+  (`RecentFactorCooldownError`, con `availableAt`). Nuovi: `EnrollmentAssurance` e
+  `CooldownStartsAt` su `TotpCredential`, `PasskeyCredential` e `DeviceKeyCredential`;
+  `AuthenticationAccount.RecoveryIssuedAt`, `RecoveryIssueAssurance` e
+  `RecoveryCooldownStartsAt`; `AuthenticationCompletion.AccountChange` e `FactorId`;
+  `AuthenticationChallenge.AccountChange`; `ChallengeStepUp.AccountChange` e
+  `FactorId`. Il riscatto di una prova di modifica dell'account scrive il codice di
+  audit `Authentication.AccountChangeProofTotp`, `...Passkey`, `...DeviceKey`,
+  `...Primary` o `...Recovery`; il segnale `tasselli.account-change.refused` (Low, una
+  volta per soggetto e ora) segnala una modifica senza alcuna prova quando
+  `SignalAfter` è raggiunto; il contatore
+  `tasselli.account_change.checks{operation,outcome}` è sul meter
+  `Tasselli.Authentication`.
 - Corretto: `EfStrongAuthenticationStore.PruneSessionsAsync` elimina anche le
   challenge di autenticazione forte scadute, consumate o no, fino a `batchSize`
   per chiamata, così `authentication_challenges` non cresce più senza limite.
@@ -123,6 +171,16 @@
   Attivare la conservazione su un provider Google esistente non cattura
   alcun refresh token per chi aveva già dato il consenso, finché non lo dà
   di nuovo.
+  La RFC 0010 non cambia nulla in modalità `Session`, quella predefinita, e non
+  richiede migrazioni: i nuovi membri vivono nei payload protetti, e una
+  credenziale, un set di codici di recupero o un completamento scritti senza di essi
+  non hanno provenienza e contano come vecchi. Un `IStrongAuthenticationStore`
+  personalizzato che non conserva interi i record di account e challenge deve
+  salvare i nuovi membri; un `IInteractiveSessionStore` personalizzato che
+  implementa `ElevateSessionAsync` deve ignorare un completamento con `AccountChange`
+  impostato. In modalità `FreshFactor` ogni client che cambia la password o i
+  fattori deve inviare una prova di modifica dell'account, quindi abbina la modalità
+  a un Kit che lo fa.
 
 ## 0.35.0 (2026-12-15)
 

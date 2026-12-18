@@ -169,7 +169,7 @@ public sealed class DetectionContractTests
                 .Where(field => field.IsLiteral)
                 .Select(field => (string)field.GetRawConstantValue()!),
         ];
-        Assert.Equal(47, rules.Length);
+        Assert.Equal(48, rules.Length);
         Assert.Equal(rules.Length, rules.Distinct().Count());
         foreach (string rule in rules)
         {
@@ -240,6 +240,13 @@ public sealed class DetectionContractTests
             ]
         );
     }
+
+    [Fact]
+    public void AccountChangeRuleNameIsFrozen() =>
+        Assert.Equal(
+            "tasselli.account-change.refused",
+            SecurityRules.AccountChangeRefused
+        );
 
     [Fact]
     public void ProviderTokenRuleNamesAreFrozen()

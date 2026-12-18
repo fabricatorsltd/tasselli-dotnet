@@ -391,6 +391,11 @@ ammette ogni route. Gli overload senza `configure` usano i valori predefiniti:
 | `RepairKinds` | riautenticazione con password, POST `/password`, elenco dei fattori, registrazione dei fattori, codici di recupero | SetupRequired, EnrollmentOnly, PasswordChangeRequired |
 | `SetupKinds` | le quattro route di verifica rafforzata | SetupRequired, EnrollmentOnly |
 
+Quando `RepairKinds` ammette PasswordChangeRequired e `SetupKinds` non è vuota,
+le route di verifica rafforzata ammettono anche PasswordChangeRequired, solo per
+una prova di modifica dell'account (vedi
+[verifica rafforzata e registrazione di un fattore](doc:identity-http#step-up-and-enroll-a-factor)).
+
 ```csharp
 app.MapTasselliIdentity(routes =>
     routes.RepairKinds =
@@ -463,6 +468,34 @@ Senza la prova registrata, un completamento risponde come prima. I codici di
 recupero e la rimozione di un fattore richiedono una prova per ogni richiesta.
 Una route dell'host che chiama i servizi di registrazione dietro
 `AcceptTasselliStepUp()` si comporta allo stesso modo.
+
+Con `AccountChange.Mode = FreshFactor` (vedi
+[richiedi un fattore recente per le modifiche dell'account](doc:strong-authentication#require-a-fresh-factor-for-account-changes)),
+le route di registrazione, rimozione e codici di recupero e POST `/password`
+accettano solo una prova di modifica dell'account, e la sessione non conta mai:
+
+- Avvia la verifica rafforzata con `{"purpose": "accountChange"}` su
+  `/step-up/totp` e `/step-up/passkey`, o `{"keyId", "purpose"}` su
+  `/step-up/device-key`, senza `actionChallengeId`.
+  `/reauthentication/password` (`{"password", "purpose"}`) e le route di
+  completamento della riautenticazione esterna accettano lo stesso membro ed
+  emettono una prova di modifica dell'account Primary, che serve solo a un
+  soggetto senza un fattore. Ogni altro valore è 400
+  `Authentication.InvalidInput`.
+- Invia la prova nell'header di verifica rafforzata della modifica. Copre solo
+  quella modifica, e l'avvio di una registrazione la registra per il
+  completamento, finché è entro `MaximumAge`.
+- Una prova senza lo scopo risponde 400 `Authentication.InvalidProof` su queste
+  route e resta non consumata. Una prova di modifica dell'account risponde allo
+  stesso modo su ogni altro endpoint, e su queste route in modalità `Session`.
+- Una modifica senza una prova sufficiente risponde 401
+  `Authentication.AccountChangeProofRequired` con `level` e `methods`; avvia una
+  verifica con uno dei metodi e riprova. Una rimozione da parte di un fattore
+  ancora nel suo periodo di attesa risponde 409
+  `Authentication.RecentFactorCooldown` con `availableAt`.
+- Una sessione PasswordChangeRequired può avviare e completare una verifica
+  rafforzata solo con questo scopo, in modalità `FreshFactor`; ogni altra
+  verifica da quella sessione risponde 403 `Authentication.SessionRestricted`.
 
 ### Route delle chiavi del dispositivo
 
@@ -1186,7 +1219,7 @@ registrazione dell'app prima di attivare `SupportsReauthentication`.
 | Metodo e percorso | Chi | Valore |
 | --- | --- | --- |
 | GET `/password-policy` | anonimo | `{minimumLength, maximumLength, minimumCharacterClasses, minimumLengthWithSecondFactor}`  |
-| POST `/password` | sessione; ammette `RepairKinds` | `{restrictionLifted, otherSessionsRevoked}` |
+| POST `/password` | sessione; ammette `RepairKinds`; in modalità `FreshFactor`, una prova di modifica dell'account nell'header di verifica rafforzata per un soggetto con un fattore | `{restrictionLifted, otherSessionsRevoked}` |
 | POST `/password-reset/{profile}/request` | anonimo, con `ResetEnabled` | 202 `{}` |
 | POST `/password-reset/{profile}/complete` | anonimo, con `ResetEnabled` | 200 `{}` |
 
@@ -1304,6 +1337,12 @@ pipeline; altrimenti è omesso: un client che invia una scrittura prima che la p
 confermi lo controlla prima (vedi
 [proteggi i client confermabili](doc:action-confirmation#guard-confirmable-clients)).
 
+`accountChange`, `{ "mode": "freshFactor", "removalLevel": "matchRemoved",
+"maximumAgeSeconds": 300 }`, compare solo quando la modalità di modifica
+dell'account del soggetto è `FreshFactor`, così un client chiede una prova di
+modifica dell'account prima del primo rifiuto; `removalLevel` è `matchRemoved`
+o `multiFactor`.
+
 Lo stato porta altri tre membri. `password` compare solo quando i servizi
 per le password sono registrati: `changeRequired` è true finché il marcatore di
 `RequireChangeAtLogin` è impostato, e `policy` è la policy di questo soggetto.
@@ -1383,6 +1422,8 @@ Tasselli legge l'header di verifica rafforzata: `AcceptTasselliStepUp`,
 | 401 `Authentication.StepUpRequired` | Sì, quando ne è stata inviata e riscattata una, anche una sotto il livello | Esegui la verifica rafforzata con un metodo di `stepUp.methods` e riprova con l'header, oppure usa `/elevate` quando l'endpoint ammette l'elevazione |
 | 401 `Authentication.ReauthenticationRequired` | Come sopra | Nessuna verifica rafforzata può risolverla: riautenticati con una password o un provider e riprova con quella prova, oppure accedi di nuovo; un endpoint che chiede più di Primary richiede prima la registrazione di un fattore |
 | 401 `Authentication.MfaLoginRequired` | Sì, quando ne è stata inviata una: `RequireTasselliTenantMfaAsync` viene eseguito nell'endpoint, dopo il riscatto | Accedi di nuovo con un secondo fattore |
+| 401 `Authentication.AccountChangeProofRequired` | Sì, quando è stata inviata una prova di modifica dell'account | Avvia una verifica rafforzata con `purpose: "accountChange"` e un metodo di `methods`, al livello `level`, e riprova con la nuova prova |
+| 409 `Authentication.RecentFactorCooldown` | Sì | Il fattore della prova è troppo recente per rimuovere questo fattore; riprova dopo `availableAt`, o con la prova di un fattore più vecchio |
 | 401 `Authentication.InvalidSession` o `Authentication.Unauthorized` | No | Rinnova la sessione o accedi |
 | 403 `Authentication.SessionRestricted` | No | Vai alla configurazione o alla registrazione |
 | 403 `Authentication.MfaSetupRequired` | Sì, quando ne è stata inviata una, come per `MfaLoginRequired` | Vai alla configurazione o alla registrazione |

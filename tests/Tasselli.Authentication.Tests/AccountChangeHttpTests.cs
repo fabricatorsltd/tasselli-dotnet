@@ -1,12 +1,17 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -943,6 +948,95 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task TheRefusalSignalWaitsForSignalAfterAndEveryCheckIsCountedAndAudited()
+    {
+        await using var host = new HttpFixture();
+        var signals = new RecordingSignals();
+        DateTimeOffset after = host.State.Base.Clock.GetUtcNow().AddHours(1);
+        await StartAccountChangeAsync(
+            host,
+            new AccountChangePolicies(),
+            identity: options =>
+            {
+                options.AccountChange.Mode = AccountChangeMode.FreshFactor;
+                options.AccountChange.SignalAfter = after;
+            },
+            more: services =>
+                services.AddSingleton<ISecuritySignalWriter>(signals)
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string secret = await EnrollTotpAsync(caller, host);
+        var counted = new ConcurrentQueue<(string, string)>();
+        using MeterListener listener = ListenChecks(counted);
+
+        // Before SignalAfter: refused and counted, no signal.
+        await AssertProofRequiredAsync(caller);
+        Assert.Empty(signals.Written);
+
+        // After it: one signal per subject and hour.
+        host.State.Base.Clock.Advance(TimeSpan.FromHours(1));
+        await caller.RefreshAsync();
+        await AssertProofRequiredAsync(caller);
+        await AssertProofRequiredAsync(caller);
+        SecuritySignal signal = Assert.Single(signals.Written);
+        Assert.Equal(SecurityRules.AccountChangeRefused, signal.Rule);
+        Assert.Equal(SecuritySeverity.Low, signal.Severity);
+
+        // A proof passes, and the redemption row names its method.
+        host.State.Base.Clock.Advance();
+        await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/password",
+                new
+                {
+                    currentPassword = StoredPassword,
+                    newPassword = "a fresh horse battery",
+                },
+                (StepUpHeader, await ChangeProofAsync(caller, host, secret))
+            )
+        );
+        Assert.Equal(
+            [
+                ("recovery_codes", "proof_required"),
+                ("recovery_codes", "proof_required"),
+                ("recovery_codes", "proof_required"),
+                ("password", "allowed"),
+            ],
+            counted
+        );
+        await using StrongAuthenticationTests.AuthenticationContext read =
+            host.State.Base.Factory.CreateDbContext();
+        string[] codes = await read.Set<AuthenticationAuditRecord>()
+            .Where(row =>
+                row.EventCode.StartsWith("Authentication.AccountChangeProof")
+            )
+            .Select(row => row.EventCode)
+            .ToArrayAsync();
+        Assert.Equal(["Authentication.AccountChangeProofTotp"], codes);
+    }
+
+    [Fact]
+    public async Task WithoutSignalAfterARefusalRaisesNoSignal()
+    {
+        await using var host = new HttpFixture();
+        var signals = new RecordingSignals();
+        await StartAccountChangeAsync(
+            host,
+            new AccountChangePolicies(),
+            identity: options =>
+                options.AccountChange.Mode = AccountChangeMode.FreshFactor,
+            more: services =>
+                services.AddSingleton<ISecuritySignalWriter>(signals)
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        await EnrollTotpAsync(caller, host);
+        host.State.Base.Clock.Advance(TimeSpan.FromDays(1));
+        await caller.RefreshAsync();
+        await AssertProofRequiredAsync(caller);
+        Assert.Empty(signals.Written);
+    }
+
+    [Fact]
     public async Task ARecoverySessionWithOldCodesReplacesAtOnceAndItsReplacementWaits()
     {
         await using LoginHost host = await StartRecoveryAsync(
@@ -1244,6 +1338,60 @@ public sealed partial class SessionHttpTests
         {
             client.Headers.Remove(StepUpHeader);
         }
+    }
+
+    private static async Task AssertProofRequiredAsync(Caller caller) =>
+        Assert.Equal(
+            "Authentication.AccountChangeProofRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/factors/recovery-codes",
+                    new { }
+                ),
+                HttpStatusCode.Unauthorized
+            )
+        );
+
+    // The account change checks; only the tests of this class make them,
+    // and a class runs its tests one at a time.
+    private static MeterListener ListenChecks(
+        ConcurrentQueue<(string, string)> counted
+    )
+    {
+        var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, source) =>
+            {
+                if (
+                    instrument.Meter.Name == "Tasselli.Authentication"
+                    && instrument.Name == "tasselli.account_change.checks"
+                )
+                {
+                    source.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, _, tags, _) =>
+            {
+                string operation = "";
+                string outcome = "";
+                foreach (KeyValuePair<string, object?> tag in tags)
+                {
+                    if (tag.Key == "operation")
+                    {
+                        operation = (string)tag.Value!;
+                    }
+                    else if (tag.Key == "outcome")
+                    {
+                        outcome = (string)tag.Value!;
+                    }
+                }
+                counted.Enqueue((operation, outcome));
+            }
+        );
+        listener.Start();
+        return listener;
     }
 
     // The identity and password routes with a stored password, a policy

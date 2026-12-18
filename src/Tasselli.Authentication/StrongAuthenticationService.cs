@@ -779,10 +779,13 @@ public sealed partial class StrongAuthenticationService(
                     context.Actor,
                     context.Account,
                     rule,
+                    "remove",
+                    false,
                     cancellationToken
                 );
             }
             RequireOutsideCooldown(context, factorId, level);
+            AccountChangeTelemetry.Checked("remove", "allowed");
         }
         AuthenticationAccount changed = ChangedCredentials(
             context.Account,
@@ -2127,6 +2130,7 @@ public sealed partial class StrongAuthenticationService(
         )
         {
             return await AccountChangeAsync(
+                operation,
                 actor,
                 policy,
                 account,
@@ -2254,6 +2258,7 @@ public sealed partial class StrongAuthenticationService(
     // completion, the one its begin recorded, at MultiFactor or the host's
     // stricter level. A removal checks the removed factor's level after.
     private async Task<ManagementContext> AccountChangeAsync(
+        AuthenticationOperation operation,
         AuthenticationActor actor,
         AuthenticationPolicy policy,
         AuthenticationAccount account,
@@ -2300,6 +2305,14 @@ public sealed partial class StrongAuthenticationService(
             actor,
             account,
             rule,
+            operation switch
+            {
+                AuthenticationOperation.RemoveFactor => "remove",
+                AuthenticationOperation.RegenerateRecovery => "recovery_codes",
+                _ => "enroll",
+            },
+            // A removal checks the removed factor's level after.
+            operation != AuthenticationOperation.RemoveFactor,
             token
         );
         return new(

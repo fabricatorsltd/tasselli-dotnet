@@ -745,6 +745,7 @@ stessi limiti.
 | Id di una chiave del dispositivo di un altro soggetto o client in verifica rafforzata o al login | 403 `Authentication.MethodUnavailable` | `tasselli.device-key.foreign` | High |
 | Evidenza di attestazione della chiave del dispositivo mancante con `Required`, o rifiutata | 400 `Authentication.AttestationRejected` | `tasselli.device-key.attestation` | Medium |
 | Il verificatore di attestazione della chiave del dispositivo lancia un'eccezione, supera il suo tempo massimo o restituisce un verdetto non valido | 503 `Authentication.AttestationUnavailable` | `tasselli.device-key.attestation-unavailable` | Low |
+| Modifica dell'account senza alcuna prova di modifica dell'account in modalità `FreshFactor`, da `SignalAfter` in poi | 401 `Authentication.AccountChangeProofRequired` | `tasselli.account-change.refused` | Low |
 | Codice di autorizzazione nativo riscattato in un ID token di un altro emittente o soggetto | Il login già completato resta; i token vengono scartati | `tasselli.provider-token.subject-mismatch` | High |
 | Un provider rifiuta l'autenticazione del client di una revoca di token del provider | Un risultato `Rejected` con `ProviderError` `invalid_client` | `tasselli.provider-token.revocation-rejected` | Medium |
 | Lo store dei grant del provider elimina un grant che non ha revocato, o trova una riga che non riesce a leggere | La cancellazione, lo scollegamento o la pulizia proseguono; la riga viene eliminata o conservata come descritto | `tasselli.provider-token.abandoned` | Medium |
@@ -812,6 +813,21 @@ possiede. Un id di chiave che nessuno possiede non è estraneo: risponde 403
 scade è un'interruzione, non un rifiuto, e non emette alcun segnale. I codici di audit e
 i contatori corrispondenti sono nella
 [guida all'app nativa](doc:native-app#read-what-the-server-records).
+
+### Segnale delle modifiche dell'account
+
+In modalità `FreshFactor` (vedi
+[richiedi un fattore recente per le modifiche dell'account](doc:strong-authentication#require-a-fresh-factor-for-account-changes)),
+`tasselli.account-change.refused` (Low) viene generato quando un cambio di
+password, una registrazione, una rimozione o nuovi codici di recupero arrivano
+per un soggetto con un fattore senza alcuna prova di modifica dell'account: lo
+schema di un cookie di sessione rubato. Una prova debole o vecchia non lo
+genera. Viene generato al massimo una volta per soggetto in un'ora di
+orologio, per processo, tramite `ISecuritySignalWriter` quando ne è registrato
+uno, con la chiave del soggetto e un testo di dettaglio fisso. Resta spento
+finché `TasselliAccountChangeOptions.SignalAfter` è null ed è soppresso prima di
+quell'istante: impostalo quando ogni client invia la prova, altrimenti ogni
+client non ancora aggiornato lo genera a ogni modifica.
 
 ### Segnali dei token del provider
 

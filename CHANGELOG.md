@@ -88,6 +88,47 @@
   rows once per provider and hour, and a login whose tokens cannot be stored for that
   reason logs a warning.
   A host that does not call it sees no change.
+- Fresh factor for account changes (RFC 0010), off by default.
+  `TasselliIdentityOptions.AccountChange` (`TasselliAccountChangeOptions`: `Mode`,
+  `RemovalLevel`, `MaximumAge`, `RecentFactorCooldown`, `SignalAfter`), and
+  `MfaPolicy.AccountChange` per subject or tenant. In `AccountChangeMode.FreshFactor`
+  a password change, a factor enrollment, a factor removal and new recovery codes of a
+  subject with a factor need an account change proof: a step-up begun with
+  `purpose: "accountChange"` on `/step-up/totp`, `/step-up/passkey` or
+  `/step-up/device-key`, sent in the step-up header and spent by that one change,
+  within `MaximumAge` (5 minutes, never more than `StepUpMaximumAge`). The session, an
+  elevation window and a remembered session never count, and an enrollment's begin
+  records the proof for its completion. Under `AccountChangeRemovalLevel.MatchRemoved`,
+  the default, removing a user-verified passkey asks a passkey proof. A refused change
+  answers 401 `Authentication.AccountChangeProofRequired` (`AccountChangeProofRequiredError`,
+  with `level` and `methods`). Every other consumer (`AcceptTasselliStepUp`,
+  `RequireTasselliAssurance`, `/elevate`, action verification and the access step-up
+  point) refuses an account change proof unspent with 400 `Authentication.InvalidProof`,
+  and the account change routes refuse a proof without the purpose the same way.
+  `POST /password` reads the step-up header only in this mode.
+  `/reauthentication/password` and the external reauthentication completion routes
+  take the same `purpose` and mint a Primary account change proof. A
+  `PasswordChangeRequired` session may use the step-up routes for this purpose only, so
+  those routes now admit that kind when `RepairKinds` does and `SetupKinds` is not
+  empty. `/state` gains `accountChange: {mode, removalLevel, maximumAgeSeconds}` in this
+  mode. A host that resolves `StrongAuthenticationService` itself applies the mode
+  under `TasselliHttpAuthenticationAuthority`.
+- Recent factor cooldown (RFC 0010): for `RecentFactorCooldown` (24 hours; 1 hour to 7
+  days, or Zero to turn it off) a proof from a factor enrolled through a weaker proof
+  cannot remove a stronger factor. A chain of enrollments keeps the first link's level
+  and start, and new recovery codes carry the provenance of the proof that issued them;
+  the removal answers 409 `Authentication.RecentFactorCooldown`
+  (`RecentFactorCooldownError`, with `availableAt`). New: `EnrollmentAssurance` and
+  `CooldownStartsAt` on `TotpCredential`, `PasskeyCredential` and `DeviceKeyCredential`;
+  `AuthenticationAccount.RecoveryIssuedAt`, `RecoveryIssueAssurance` and
+  `RecoveryCooldownStartsAt`; `AuthenticationCompletion.AccountChange` and `FactorId`;
+  `AuthenticationChallenge.AccountChange`; `ChallengeStepUp.AccountChange` and
+  `FactorId`. The redemption of an account change proof writes the audit code
+  `Authentication.AccountChangeProofTotp`, `...Passkey`, `...DeviceKey`, `...Primary` or
+  `...Recovery`; the signal `tasselli.account-change.refused` (Low, once per subject and
+  hour) marks a change without any proof once `SignalAfter` is reached; the counter
+  `tasselli.account_change.checks{operation,outcome}` is on the
+  `Tasselli.Authentication` meter.
 - Fixed: `EfStrongAuthenticationStore.PruneSessionsAsync` also deletes expired
   strong-authentication challenges, consumed or not, up to `batchSize` per
   call, so `authentication_challenges` no longer grows without bound. Hosts that
@@ -115,6 +156,14 @@
   external login driver id and either keeps tokens or has a keyed revocation
   adapter. Turning retention on for an existing Google provider captures no
   refresh token for people who consented before, until they consent again.
+  RFC 0010 changes nothing in `Session` mode, the default, and needs no migration:
+  the new members live in the protected payloads, and a credential, a recovery code
+  set or a completion written without them has no provenance and counts as old. A
+  custom `IStrongAuthenticationStore` that does not keep the whole account and
+  challenge records must store the new members; a custom `IInteractiveSessionStore`
+  that implements `ElevateSessionAsync` must skip a completion whose `AccountChange`
+  is set. In `FreshFactor` mode every client that changes the password or factors
+  must send an account change proof, so pair the mode with a Kit that does.
 
 ## 0.35.0 (2026-12-15)
 

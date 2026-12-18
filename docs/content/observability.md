@@ -499,6 +499,23 @@ before its challenge is read counts as `step-up`; `unavailable` is a method the 
 and `invalid` is any other refusal, a failed signature included. A begin is not counted. No
 key id, subject or client id is ever a tag or in a log line.
 
+### Account change counter
+
+In `FreshFactor` mode (see
+[require a fresh factor for account changes](doc:strong-authentication#require-a-fresh-factor-for-account-changes))
+the meter `Tasselli.Authentication` counts each account change check of a
+subject with a factor.
+
+| Instrument | Tags and values |
+| --- | --- |
+| `tasselli.account_change.checks` | `operation`: `password`, `enroll`, `remove`, `recovery_codes`; `outcome`: `allowed`, `proof_required`, `cooldown` |
+
+An enrollment counts at its begin and at its completion. `proof_required` is a
+change without a proof that meets the level and age, and `cooldown` a removal
+refused by the recent factor cooldown. `Session` mode, the bootstrap rule and
+a Recovery replacement enrollment count nothing. No subject or factor id is
+ever a tag.
+
 ### Provider token counters
 
 The meter `Tasselli.Authentication` publishes four counters for

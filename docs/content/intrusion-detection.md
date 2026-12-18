@@ -712,6 +712,7 @@ status, body and limits.
 | Device key id of another subject or client at step-up or login | 403 `Authentication.MethodUnavailable` | `tasselli.device-key.foreign` | High |
 | Device key attestation evidence missing under `Required`, or rejected | 400 `Authentication.AttestationRejected` | `tasselli.device-key.attestation` | Medium |
 | Device key attestation verifier throws, runs over its budget or returns an invalid verdict | 503 `Authentication.AttestationUnavailable` | `tasselli.device-key.attestation-unavailable` | Low |
+| Account change without any account change proof in `FreshFactor` mode, from `SignalAfter` on | 401 `Authentication.AccountChangeProofRequired` | `tasselli.account-change.refused` | Low |
 | Native authorization code redeemed to an ID token of another issuer or subject | The login already completed and stays; the tokens are dropped | `tasselli.provider-token.subject-mismatch` | High |
 | A provider refuses the client authentication of a provider token revocation | A `Rejected` result with `ProviderError` `invalid_client` | `tasselli.provider-token.revocation-rejected` | Medium |
 | The provider grant store deletes a grant it did not revoke, or finds a row it cannot read | The erasure, unlink or prune goes on; the row is deleted or kept as described | `tasselli.provider-token.abandoned` | Medium |
@@ -771,6 +772,20 @@ a key id it does not own. A key id that nobody holds is not foreign: it answers 
 `Authentication.MethodUnavailable` with no signal. A verifier that fails or times out is an
 outage, not a rejection, and raises no signal. The matching audit codes and counters are in
 [the native app guide](doc:native-app#read-what-the-server-records).
+
+### Account change signal
+
+In `FreshFactor` mode (see
+[require a fresh factor for account changes](doc:strong-authentication#require-a-fresh-factor-for-account-changes)),
+`tasselli.account-change.refused` (Low) is raised when a password change, an
+enrollment, a removal or new recovery codes come for a subject with a factor
+without any account change proof: the pattern of a stolen session cookie. A
+weak or old proof does not raise it. It is raised at most once per subject in
+a clock hour, per process, through `ISecuritySignalWriter` when one is
+registered, with the subject key and a fixed detail text. It stays off while
+`TasselliAccountChangeOptions.SignalAfter` is null and is suppressed before
+that instant: set it once every client sends the proof, or each client that
+is not yet updated raises it on every change.
 
 ### Provider token signals
 

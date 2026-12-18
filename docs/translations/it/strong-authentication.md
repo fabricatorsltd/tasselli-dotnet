@@ -319,6 +319,149 @@ fattore completo. Un'autorità host che
 risponde Recovery per la gestione dei fattori riceve la stessa regola del nuovo
 fattore e gli stessi codici di audit.
 
+## Richiedi un fattore recente per le modifiche dell'account
+
+Una modifica dell'account è un cambio di password (`POST /password`), la
+registrazione di un fattore (TOTP, passkey o chiave del dispositivo), la
+rimozione di un fattore o nuovi codici di recupero. Rinominare un fattore non
+lo è. Per impostazione predefinita una sessione recente del livello giusto
+autorizza la gestione dei fattori e il cambio di password richiede solo la
+password attuale, quindi un login MultiFactor inoltrato da un proxy, o un
+cookie di sessione rubato insieme a una password salvata, può prendere
+l'account. La modalità `FreshFactor` lo impedisce: solo una prova di verifica
+rafforzata fatta per la modifica pochi istanti prima la autorizza, e
+l'autenticazione della sessione, una finestra di elevazione e una sessione
+ricordata non contano mai.
+
+```csharp
+builder.Services.AddTasselliIdentity(options =>
+{
+    options.AccountChange.Mode = AccountChangeMode.FreshFactor; // default: Session
+    // options.AccountChange.MaximumAge = TimeSpan.FromMinutes(5);
+    // options.AccountChange.RemovalLevel = AccountChangeRemovalLevel.MatchRemoved;
+    // options.AccountChange.RecentFactorCooldown = TimeSpan.FromHours(24);
+});
+```
+
+Un host che non imposta nulla non vede alcun cambiamento. Attivala in ogni
+host i cui utenti hanno fattori, e abbinala a client che inviano la prova: un
+client che non la invia riceve un rifiuto a ogni modifica. Un
+`IIdentityPolicyProvider` può impostare `Mode`, `RemovalLevel` e
+`RecentFactorCooldown` per soggetto o tenant con `MfaPolicy.AccountChange`;
+null mantiene le opzioni.
+
+La prova è una prova di modifica dell'account: una verifica rafforzata avviata
+con `{"purpose": "accountChange"}` su `/step-up/totp`, `/step-up/passkey` o
+`/step-up/device-key`, oppure una Primary da `/reauthentication/password` o dal
+completamento della riautenticazione esterna con lo stesso scopo (vedi
+[verifica rafforzata e registrazione di un fattore](doc:identity-http#step-up-and-enroll-a-factor)).
+Il client la invia nell'header di verifica rafforzata della modifica. Regole:
+
+- Deve avere meno di `MaximumAge` (da 1 a 10 minuti, 5 per impostazione
+  predefinita, mai più di `StepUpMaximumAge`), emessa per questa sessione alle
+  versioni attuali dell'account.
+- Copre una sola modifica: la route la consuma quando la riscatta, qualunque
+  sia il suo livello e la sua età, e poi rifiuta la modifica quando non basta.
+  Una seconda modifica chiede una nuova prova.
+- Ogni altro consumatore la rifiuta senza consumarla con 400
+  `Authentication.InvalidProof`: `AcceptTasselliStepUp` e
+  `RequireTasselliAssurance` sugli endpoint dell'host, `/elevate`, la verifica
+  delle azioni e il punto di verifica rafforzata dell'accesso. Una route di
+  modifica dell'account rifiuta allo stesso modo una prova avviata senza lo
+  scopo.
+- Una registrazione la riceve all'avvio e la registra sulla challenge; il
+  completamento non richiede una seconda prova finché la prova registrata è
+  entro `MaximumAge`.
+- Una modifica rifiutata risponde 401
+  `Authentication.AccountChangeProofRequired` con `level` e `methods`, i metodi
+  di verifica rafforzata che raggiungono quel livello su questo client, così il
+  client sa quale verifica avviare.
+
+Il livello che la prova deve raggiungere:
+
+| Modifica | Soggetto senza un fattore | Soggetto con un fattore |
+| --- | --- | --- |
+| Registrare un fattore | la regola di bootstrap: una sessione Primary recente o una prova di modifica dell'account Primary | MultiFactor |
+| Nuovi codici di recupero | (nessuno da rigenerare) | MultiFactor |
+| Cambiare la password | la password attuale | MultiFactor |
+| Rimuovere un fattore | (nessuno da rimuovere) | il livello del fattore rimosso |
+
+Rimuovere una passkey con verifica dell'utente che conta per il soggetto
+richiede PhishingResistant, quindi un codice TOTP non può rimuovere una
+passkey; rimuovere un TOTP, una chiave del dispositivo o una passkey che non
+conta richiede MultiFactor. `RemovalLevel = AccountChangeRemovalLevel.MultiFactor`
+richiede MultiFactor per ogni rimozione. La registrazione non richiede mai più
+di MultiFactor, quindi chi ha perso il telefono con la passkey ne registra una
+nuova con un codice TOTP. Un'autorità host che richiede PhishingResistant per la
+gestione dei fattori lo ottiene ancora. Una sessione di sostituzione Recovery
+(vedi la sezione precedente), il controllo dell'ultimo fattore e il reset dello
+staff mantengono le loro regole. Una sessione `PasswordChangeRequired` può usare
+le route di verifica rafforzata solo per lo scopo `accountChange`, così il
+cambio di password forzato può ottenere la sua prova.
+
+Uno `StrongAuthenticationService` che l'host risolve da sé, con
+`TasselliHttpAuthenticationAuthority`, applica la stessa modalità. Una route
+dell'host non può passargli una prova di modifica dell'account, quindi in
+modalità `FreshFactor` rifiuta le modifiche di un soggetto con un fattore: usa
+le route di Tasselli per farle.
+
+### Periodo di attesa dei fattori recenti
+
+Un fattore registrato tramite una prova si può usare subito per l'accesso, la
+verifica rafforzata e le azioni, ma per `RecentFactorCooldown` (24 ore per
+impostazione predefinita) una sua prova non può rimuovere un fattore più forte
+della prova che lo ha registrato. Senza questo, un codice TOTP inoltrato
+registra la passkey dell'attaccante, e la prova PhishingResistant di quella
+passkey rimuove quella della vittima. La rimozione risponde 409
+`Authentication.RecentFactorCooldown` con `availableAt`.
+
+- Ogni credenziale registra `EnrollmentAssurance` e `CooldownStartsAt`. Una
+  registrazione tramite un fattore ancora nel suo periodo di attesa prende il
+  più basso dei due livelli e l'orario di inizio di quel fattore, quindi una
+  catena di registrazioni non azzera né allunga la finestra.
+- Una registrazione di bootstrap registra il livello della sessione; una
+  sostituzione Recovery registra Recovery, quindi anche una prova della
+  sostituzione attende.
+- I nuovi codici di recupero registrano la stessa provenienza. Una sessione
+  Recovery entrata con codici ancora nel loro periodo di attesa può registrare
+  una sostituzione ma non può rimuovere un fattore sopra il livello che li ha
+  emessi.
+- Un fattore rimuove se stesso subito, e lo stesso vale per un fattore
+  registrato tramite la prova di un fattore fuori dal suo periodo di attesa.
+- Le credenziali e i codici scritti prima che la modalità fosse attiva, e i
+  codici emessi con una prima chiave del dispositivo, non hanno provenienza e
+  contano come fuori da ogni periodo di attesa.
+- `TimeSpan.Zero` disattiva il controllo e riapre la catena descritta sopra.
+  Notifica ogni evento `FactorEnrolled` via mail o push: l'avviso raggiunge la
+  persona entro la finestra.
+
+### Persistenza, audit e rilevamento
+
+Lo schema non cambia. `AccountChange` e `FactorId` del completamento,
+`EnrollmentAssurance` e `CooldownStartsAt` delle credenziali e
+`RecoveryIssuedAt`, `RecoveryIssueAssurance` e `RecoveryCooldownStartsAt`
+dell'account vivono nei payload protetti; un payload scritto senza di essi si
+legge come privo di provenienza.
+
+Il riscatto di una prova di modifica dell'account scrive la riga di audit
+`Authentication.AccountChangeProofTotp`, `...Passkey`, `...DeviceKey`,
+`...Primary` o `...Recovery`, così la traccia nomina il metodo prima della riga
+della modifica. Il segnale `tasselli.account-change.refused` (Low, una volta per
+soggetto e ora) viene generato quando una modifica arriva senza alcuna prova,
+lo schema di una sessione rubata. Resta spento finché
+`AccountChange.SignalAfter` è null ed è soppresso fino a quell'istante:
+impostalo quando i tuoi client inviano la prova, altrimenti ogni client non
+ancora aggiornato lo genera. Il contatore
+`tasselli.account_change.checks{operation,outcome}` conta i controlli di questa
+modalità (vedi [osservabilità](doc:observability#account-change-counter)).
+
+Cosa non impedisce: una persona che inoltra un secondo codice per una modifica
+che richiede solo MultiFactor (un cambio di password, una registrazione, nuovi
+codici di recupero), e una sessione rubata di un soggetto senza un fattore, il
+cui livello di modifica è la password. La revoca di tutte le sessioni e delle
+altre resta senza prova, così una vittima può sempre chiudere le altre
+sessioni.
+
 ## Chiavi del dispositivo
 
 Una chiave del dispositivo è il fattore `deviceKey`, valore 16 di

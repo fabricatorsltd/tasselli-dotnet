@@ -364,6 +364,11 @@ admits. The overloads without `configure` use the defaults:
 | `RepairKinds` | password reauthentication, POST `/password`, factor listing, factor enrollment, recovery codes | SetupRequired, EnrollmentOnly, PasswordChangeRequired |
 | `SetupKinds` | the four step-up routes | SetupRequired, EnrollmentOnly |
 
+When `RepairKinds` admits PasswordChangeRequired and `SetupKinds` is not
+empty, the step-up routes also admit PasswordChangeRequired, for an account
+change proof only (see
+[step up and enroll a factor](doc:identity-http#step-up-and-enroll-a-factor)).
+
 ```csharp
 app.MapTasselliIdentity(routes =>
     routes.RepairKinds =
@@ -427,6 +432,33 @@ and one with a new but weaker proof falls back to the recorded proof. Without
 the recorded proof, a completion answers as before. Recovery codes and factor
 removal need a proof per request. A host route that calls the enrollment
 services behind `AcceptTasselliStepUp()` behaves the same way.
+
+With `AccountChange.Mode = FreshFactor` (see
+[require a fresh factor for account changes](doc:strong-authentication#require-a-fresh-factor-for-account-changes)),
+the enrollment, removal and recovery code routes and POST `/password` take an
+account change proof only, and the session never counts:
+
+- Begin the step-up with `{"purpose": "accountChange"}` on `/step-up/totp`
+  and `/step-up/passkey`, or `{"keyId", "purpose"}` on `/step-up/device-key`,
+  without `actionChallengeId`. `/reauthentication/password`
+  (`{"password", "purpose"}`) and the external reauthentication completion
+  routes take the same member and mint a Primary account change proof, which
+  serves only a subject without a factor. Any other value is 400
+  `Authentication.InvalidInput`.
+- Send the proof in the step-up header of the change. It covers that change
+  only, and an enrollment's begin records it for the completion, while it is
+  within `MaximumAge`.
+- A proof without the purpose answers 400 `Authentication.InvalidProof` on
+  these routes and stays unspent. An account change proof answers the same on
+  every other endpoint, and on these routes in `Session` mode.
+- A change without a sufficient proof answers 401
+  `Authentication.AccountChangeProofRequired` with `level` and `methods`; begin
+  a step-up with one of the methods and retry. A removal by a factor still
+  within its cooldown answers 409 `Authentication.RecentFactorCooldown` with
+  `availableAt`.
+- A PasswordChangeRequired session may begin and complete a step-up with this
+  purpose only, in `FreshFactor` mode; any other step-up from it answers 403
+  `Authentication.SessionRestricted`.
 
 ### Device key routes
 
@@ -1109,7 +1141,7 @@ before you turn `SupportsReauthentication` on.
 | Method and path | Who | Value |
 | --- | --- | --- |
 | GET `/password-policy` | anonymous | `{minimumLength, maximumLength, minimumCharacterClasses, minimumLengthWithSecondFactor}` |
-| POST `/password` | session; admits `RepairKinds` | `{restrictionLifted, otherSessionsRevoked}` |
+| POST `/password` | session; admits `RepairKinds`; in `FreshFactor` mode, an account change proof in the step-up header for a subject with a factor | `{restrictionLifted, otherSessionsRevoked}` |
 | POST `/password-reset/{profile}/request` | anonymous, with `ResetEnabled` | 202 `{}` |
 | POST `/password-reset/{profile}/complete` | anonymous, with `ResetEnabled` | 200 `{}` |
 
@@ -1221,6 +1253,11 @@ With `RememberedFactor` or `ZoneStepUp`, `access` also carries
 `rememberedFactor: { active, expiresAt, scope }` and `relaxations`, a list of
 `rememberedFactor` and `zoneStepUp`; the guide describes when each shows.
 
+`accountChange`, `{ "mode": "freshFactor", "removalLevel": "matchRemoved",
+"maximumAgeSeconds": 300 }`, appears only when the subject's account change
+mode is `FreshFactor`, so a client asks for an account change proof before the
+first refusal; `removalLevel` is `matchRemoved` or `multiFactor`.
+
 The state carries three more members. `password` appears only when the password
 services are registered: `changeRequired` is true while the
 `RequireChangeAtLogin` marker is set, and `policy` is the policy of this subject.
@@ -1292,6 +1329,8 @@ same holds wherever Tasselli reads the step-up header: `AcceptTasselliStepUp`,
 | 401 `Authentication.StepUpRequired` | Yes, when one was sent and redeemed, also one below the level | Step up with a method of `stepUp.methods` and retry with the header, or use `/elevate` when the endpoint allows elevation |
 | 401 `Authentication.ReauthenticationRequired` | As above | No step-up can resolve it: reauthenticate with a password or provider and retry with that proof, or sign in again; an endpoint that asks for more than Primary needs a factor enrolled first |
 | 401 `Authentication.MfaLoginRequired` | Yes, when one was sent: `RequireTasselliTenantMfaAsync` runs in the endpoint, after the redemption | Sign in again with a second factor |
+| 401 `Authentication.AccountChangeProofRequired` | Yes, when an account change proof was sent | Begin a step-up with `purpose: "accountChange"` and a method of `methods`, at `level`, and retry with the new proof |
+| 409 `Authentication.RecentFactorCooldown` | Yes | The proving factor is too recent to remove this factor; retry after `availableAt`, or with a proof from an older factor |
 | 401 `Authentication.InvalidSession` or `Authentication.Unauthorized` | No | Refresh or sign in |
 | 403 `Authentication.SessionRestricted` | No | Go to setup or enrollment |
 | 403 `Authentication.MfaSetupRequired` | Yes, when one was sent, as for `MfaLoginRequired` | Go to setup or enrollment |

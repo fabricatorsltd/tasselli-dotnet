@@ -80,7 +80,19 @@ public sealed partial class StrongAuthenticationService
             account.Version,
             account.SecurityVersion,
             null,
-            "Authentication.ProofRedeemed",
+            // Audit rows are code-only, so the method is in the code.
+            completion.Method switch
+            {
+                StrongAuthenticationMethods.Totp =>
+                    "Authentication.AccountChangeProofTotp",
+                StrongAuthenticationMethods.Passkey =>
+                    "Authentication.AccountChangeProofPasskey",
+                StrongAuthenticationMethods.DeviceKey =>
+                    "Authentication.AccountChangeProofDeviceKey",
+                StrongAuthenticationMethods.Recovery =>
+                    "Authentication.AccountChangeProofRecovery",
+                _ => "Authentication.AccountChangeProofPrimary",
+            },
             cancellationToken
         );
         return new(
@@ -139,6 +151,8 @@ public sealed partial class StrongAuthenticationService
             actor,
             account,
             rule,
+            "password",
+            true,
             token
         );
     }
@@ -160,13 +174,16 @@ public sealed partial class StrongAuthenticationService
 
     // The proof must meet level and the floor a StepUp access rule raised,
     // within the rule's age; otherwise AccountChangeProofRequired names the
-    // level and the methods that can reach it here.
+    // level and the methods that can reach it here. A pass is counted when
+    // final, as no later check of the operation can refuse it.
     private async Task RequireChangeProofAsync(
         ChallengeStepUp? proof,
         AuthenticationAssurance level,
         AuthenticationActor actor,
         AuthenticationAccount account,
         AccountChangeRule rule,
+        string operation,
+        bool final,
         CancellationToken token
     )
     {
@@ -187,7 +204,16 @@ public sealed partial class StrongAuthenticationService
             && AuthenticationRules.Meets(proof.Assurance, level)
         )
         {
+            if (final)
+            {
+                AccountChangeTelemetry.Checked(operation, "allowed");
+            }
             return;
+        }
+        AccountChangeTelemetry.Checked(operation, "proof_required");
+        if (proof is null)
+        {
+            ChangeSupport?.Refused(account.Subject, rule, now);
         }
         throw StrongAuthenticationException.AccountChangeProofRequired(
             Name(level),
@@ -288,6 +314,7 @@ public sealed partial class StrongAuthenticationService
             )
         )
         {
+            AccountChangeTelemetry.Checked("remove", "cooldown");
             throw StrongAuthenticationException.RecentFactorCooldown(
                 from + rule.Cooldown
             );

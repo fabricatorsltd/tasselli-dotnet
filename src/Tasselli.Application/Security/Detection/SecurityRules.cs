@@ -162,6 +162,10 @@ public static class SecurityRules
     public const string ProviderTokenAbandoned =
         "tasselli.provider-token.abandoned";
 
+    /// <summary>An account change came without an account change proof in FreshFactor mode, the stolen session pattern; off until TasselliAccountChangeOptions.SignalAfter, at most one per subject and hour. Low.</summary>
+    public const string AccountChangeRefused =
+        "tasselli.account-change.refused";
+
     /// <summary>True for [a-z0-9]+(\.[a-z0-9-]+)+ of at most 64 characters.</summary>
     public static bool IsValid(string rule)
     {

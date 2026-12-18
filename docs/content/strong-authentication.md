@@ -279,6 +279,137 @@ Turn the option on only when a recovery code is guarded like a full second
 factor. A host authority that answers Recovery for
 factor management gets the same new-factor rule and audit codes.
 
+## Require a fresh factor for account changes
+
+An account change is a password change (`POST /password`), a factor
+enrollment (TOTP, passkey or device key), a factor removal or new recovery
+codes. Renaming a factor is not one. By default a fresh session of the right
+level authorizes factor management and the password change needs only the
+current password, so a relayed MultiFactor login, or a stolen session cookie
+with a saved password, can take the account over. `FreshFactor` mode closes
+that: only a step-up proof made for the change moments before authorizes it,
+and the session's own authentication, an elevation window and a remembered
+session never do.
+
+```csharp
+builder.Services.AddTasselliIdentity(options =>
+{
+    options.AccountChange.Mode = AccountChangeMode.FreshFactor; // default: Session
+    // options.AccountChange.MaximumAge = TimeSpan.FromMinutes(5);
+    // options.AccountChange.RemovalLevel = AccountChangeRemovalLevel.MatchRemoved;
+    // options.AccountChange.RecentFactorCooldown = TimeSpan.FromHours(24);
+});
+```
+
+A host that sets nothing sees no change. Turn it on for every host whose
+users have factors, and pair it with clients that send the proof: a client
+without it gets refusals on every change. An `IIdentityPolicyProvider` may set
+`Mode`, `RemovalLevel` and `RecentFactorCooldown` per subject or tenant with
+`MfaPolicy.AccountChange`; null keeps the options.
+
+The proof is an account change proof: a step-up begun with
+`{"purpose": "accountChange"}` on `/step-up/totp`, `/step-up/passkey` or
+`/step-up/device-key`, or a Primary one from `/reauthentication/password` or the
+external reauthentication completion with the same purpose (see
+[step up and enroll a factor](doc:identity-http#step-up-and-enroll-a-factor)).
+The client sends it in the step-up header of the change. Rules:
+
+- It must be younger than `MaximumAge` (1 to 10 minutes, 5 by default, never
+  more than `StepUpMaximumAge`), minted for this session at the account's
+  current versions.
+- It covers one change: the route spends it when it redeems it, whatever its
+  level and age, and refuses the change afterwards when it falls short. A
+  second change asks for a new proof.
+- Every other consumer refuses it unspent with 400
+  `Authentication.InvalidProof`: `AcceptTasselliStepUp` and
+  `RequireTasselliAssurance` on host endpoints, `/elevate`, action
+  verification and the access step-up point. An account change route refuses
+  a proof begun without the purpose the same way.
+- An enrollment takes it at begin and records it on the challenge; the
+  completion needs no second proof while the recorded proof is within
+  `MaximumAge`.
+- A refused change answers 401 `Authentication.AccountChangeProofRequired`
+  with `level` and `methods`, the step-up methods that reach that level on
+  this client, so the client knows which step-up to begin.
+
+The level the proof must reach:
+
+| Change | Subject without a factor | Subject with a factor |
+| --- | --- | --- |
+| Enroll a factor | the bootstrap rule: a fresh Primary session or a Primary account change proof | MultiFactor |
+| New recovery codes | (none to regenerate) | MultiFactor |
+| Change the password | the current password | MultiFactor |
+| Remove a factor | (none to remove) | the removed factor's level |
+
+Removing a user-verified passkey that counts for the subject asks
+PhishingResistant, so a TOTP code cannot remove a passkey; removing a TOTP, a
+device key or a passkey that does not count asks MultiFactor.
+`RemovalLevel = AccountChangeRemovalLevel.MultiFactor` asks MultiFactor for
+every removal. Enrollment never asks more than MultiFactor, so a person who
+lost the phone holding the passkey enrolls a new one with a TOTP code. A host
+authority that asks PhishingResistant for factor management still gets it. A
+Recovery replacement session (see the section above), the last-factor guard
+and the staff reset keep their rules. A `PasswordChangeRequired` session may
+use the step-up routes for the `accountChange` purpose only, so the forced
+password change can get its proof.
+
+A `StrongAuthenticationService` the host resolves itself, under
+`TasselliHttpAuthenticationAuthority`, applies the same mode. A host route
+cannot carry an account change proof to it, so in `FreshFactor` mode it
+refuses the changes of a subject with a factor: use the Tasselli routes for
+them.
+
+### Recent factor cooldown
+
+A factor enrolled through a proof can be used at once for sign-in, step-up
+and actions, but for `RecentFactorCooldown` (24 hours by default) a proof from
+it cannot remove a factor stronger than the proof that enrolled it. Without
+this, a relayed TOTP code enrolls the attacker's passkey, and that passkey's
+PhishingResistant proof removes the victim's. The removal answers 409
+`Authentication.RecentFactorCooldown` with `availableAt`.
+
+- Each credential records `EnrollmentAssurance` and `CooldownStartsAt`. An
+  enrollment through a factor still within its cooldown takes the lower of the
+  two levels and that factor's start time, so a chain of enrollments neither
+  resets nor extends the window.
+- A bootstrap enrollment records the session's level; a Recovery replacement
+  records Recovery, so a proof from the replacement also waits.
+- New recovery codes record the same provenance. A Recovery session signed in
+  with codes still within their cooldown can enroll a replacement but cannot
+  remove a factor above the level that issued them.
+- A factor removes itself at once, and so does a factor enrolled through a
+  proof from a factor outside its cooldown.
+- Credentials and codes written before the mode was on, and codes issued with
+  a first device key, have no provenance and count as outside any cooldown.
+- `TimeSpan.Zero` turns the check off and reopens the chain above. Notify
+  every `FactorEnrolled` event by mail or push: the notice reaches the person
+  inside the window.
+
+### Persistence, audit and detection
+
+Nothing changes in the schema. The completion's `AccountChange` and
+`FactorId`, the credentials' `EnrollmentAssurance` and `CooldownStartsAt`, and
+the account's `RecoveryIssuedAt`, `RecoveryIssueAssurance` and
+`RecoveryCooldownStartsAt` live in the protected payloads; a payload written
+without them reads as no provenance.
+
+The redemption of an account change proof writes the audit row
+`Authentication.AccountChangeProofTotp`, `...Passkey`, `...DeviceKey`,
+`...Primary` or `...Recovery`, so the trail names the method before the change
+row. The signal `tasselli.account-change.refused` (Low, once per subject and
+hour) is raised when a change comes without any proof, the stolen session
+pattern. It is off while `AccountChange.SignalAfter` is null and suppressed
+until that instant: set it once your clients send the proof, or every client
+that is not yet updated raises it. The counter
+`tasselli.account_change.checks{operation,outcome}` counts the checks of this
+mode (see [observability](doc:observability#account-change-counter)).
+
+What this does not stop: a person who relays a second code for a change that
+needs only MultiFactor (a password change, an enrollment, new recovery
+codes), and a stolen session of a subject without a factor, whose change
+level is the password. Revoke-all and revoke-others stay without a proof, so a
+victim can always end the other sessions.
+
 ## Device keys
 
 A device key is the factor `deviceKey`, value 16 of `StrongAuthenticationMethods`: a

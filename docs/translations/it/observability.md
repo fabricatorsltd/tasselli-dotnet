@@ -539,6 +539,23 @@ può usare e `invalid` è ogni altro rifiuto, compresa una firma che fallisce. U
 viene contato. Nessun id di chiave, soggetto o client è mai un tag o compare in una riga di
 log.
 
+### Contatore delle modifiche dell'account
+
+In modalità `FreshFactor` (vedi
+[richiedi un fattore recente per le modifiche dell'account](doc:strong-authentication#require-a-fresh-factor-for-account-changes))
+il meter `Tasselli.Authentication` conta ogni controllo di modifica
+dell'account di un soggetto con un fattore.
+
+| Strumento | Tag e valori |
+| --- | --- |
+| `tasselli.account_change.checks` | `operation`: `password`, `enroll`, `remove`, `recovery_codes`; `outcome`: `allowed`, `proof_required`, `cooldown` |
+
+Una registrazione conta al suo avvio e al suo completamento. `proof_required` è
+una modifica senza una prova che soddisfi il livello e l'età, e `cooldown` una
+rimozione rifiutata dal periodo di attesa dei fattori recenti. La modalità
+`Session`, la regola di bootstrap e una registrazione di sostituzione Recovery
+non contano nulla. Nessun id di soggetto o di fattore è mai un tag.
+
 ### Contatori dei token del provider
 
 Il meter `Tasselli.Authentication` pubblica quattro contatori per

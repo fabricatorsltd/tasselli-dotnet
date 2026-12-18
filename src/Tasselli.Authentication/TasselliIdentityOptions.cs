@@ -363,6 +363,8 @@ public static class TasselliIdentityRegistration
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<AuthenticationActorScope>();
+        // The hour each subject last raised tasselli.account-change.refused.
+        services.TryAddSingleton<DeviceKeySignalState>();
         IdentityPolicyRegistration.Add(services);
         // A factory, so the evaluator also knows which tenants accept
         // remembered factors when access policy is registered.
