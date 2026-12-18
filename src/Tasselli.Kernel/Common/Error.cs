@@ -12,9 +12,6 @@ namespace Tasselli.Kernel.Common;
 // registered at runtime through ErrorPolymorphism.Register so a product never
 // has to edit this package to add one (ADR-003).
 [JsonDerivedType(typeof(ValidationError))]
-#pragma warning disable CS0618 // Obsolete until 0.36.0; kept so old clients still get its members.
-[JsonDerivedType(typeof(RequireAuthConfirmationError))]
-#pragma warning restore CS0618
 [JsonDerivedType(typeof(FieldValidationError))]
 [JsonDerivedType(typeof(RetryAfterError))]
 [JsonDerivedType(typeof(LimitExceededError))]

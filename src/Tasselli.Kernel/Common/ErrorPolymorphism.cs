@@ -7,7 +7,7 @@ namespace Tasselli.Kernel.Common;
 /// <summary>
 /// Runtime registration of product-defined <see cref="Error"/> subtypes for
 /// serialization. The kernel's own subtypes (<see cref="ValidationError"/>,
-/// <see cref="RequireAuthConfirmationError"/>, <see cref="FieldValidationError"/>,
+/// <see cref="FieldValidationError"/>,
 /// <see cref="RetryAfterError"/>, <see cref="LimitExceededError"/>,
 /// <see cref="ImpersonationRefusedError"/>, <see cref="ActionConfirmationRequiredError"/>,
 /// <see cref="ActionPhraseMismatchError"/>, <see cref="ActionAlreadyCompletedError"/>, <see cref="AccessPolicyUnavailableError"/>, <see cref="MfaSetupRequiredError"/>) are declared with

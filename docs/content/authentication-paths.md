@@ -57,8 +57,7 @@ sessions. Choose a revocation policy explicitly; expose revoke-other-sessions wh
 needed. Confirming a resource name is intent confirmation, not an identity factor.
 [Action confirmation](doc:action-confirmation) supplies the generic
 workflow: a typed phrase, fresh authentication and a one-use ticket per operation.
-Declare it on the endpoint; do not build it from the obsolete
-`RequireAuthConfirmationError`.
+Declare it on the endpoint.
 
 ## Validate the boundaries
 
