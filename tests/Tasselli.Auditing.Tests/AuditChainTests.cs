@@ -815,12 +815,13 @@ public sealed class AuditChainTests
         f.Clock.Advance(TimeSpan.FromHours(2));
 
         var application = new CountingFactory(f);
+        var sealer = new CountingFactory(f);
         var maintenance = new CountingFactory(f);
         await using (
             ServiceProvider provider = SealerServices(
                 f,
                 false,
-                null,
+                _ => sealer,
                 new WarningLogger<AuditSealer>(),
                 application,
                 _ => maintenance
@@ -834,7 +835,17 @@ public sealed class AuditChainTests
             Assert.Equal(1, await trail.CountOrphansAsync(default));
             Assert.Equal(1, await trail.RequeueOrphansAsync());
             Assert.Equal(0, application.Created);
-            Assert.True(maintenance.Created >= 2);
+            Assert.Equal(0, sealer.Created);
+            Assert.Equal(2, maintenance.Created);
+
+            // The pending cleanup stays on the sealer factory, also inside
+            // MaintainAsync, whose orphan count uses the maintenance one.
+            Assert.Equal(0, await trail.CleanupPendingAsync());
+            Assert.Equal(1, sealer.Created);
+            await trail.MaintainAsync(default);
+            Assert.Equal(2, sealer.Created);
+            Assert.Equal(3, maintenance.Created);
+            Assert.Equal(0, application.Created);
         }
 
         // Without it the application factory counts, as before.
