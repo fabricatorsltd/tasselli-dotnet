@@ -167,6 +167,20 @@
   `OutsideTolerance`; the tolerance is 1 second to 1 hour. The detection webhook sink
   now signs with it and sends the same bytes as before. A host that does not call it
   sees no change (RFC 0012).
+- `GuardedHttpClientFactory.Create(GuardedHttpOptions)` in `Tasselli.Kernel` (namespace
+  `Tasselli.Kernel.Net`) creates an `HttpClient` for URLs that tenants or customers
+  choose. It refuses every address of the IANA special-purpose registries, multicast and
+  the reserved range (`GuardedHttpClientFactory.IsPublicAddress`), for IP literals before
+  the network and for every resolved address at connect, and connects to the address it
+  checked; a name with any refused answer is refused. It never follows a redirect (a
+  `3xx` is returned), never uses a proxy, accepts `https` on ports 443 and 8443 by
+  default, tries at most `MaximumCandidates` addresses with a connect timeout each, and
+  reads at most `MaximumResponseBytes` of a body (`Truncate` or `Fail`).
+  `GuardedDestinations.AllowList` asks `AllowAsync` for every request, and
+  `GuardedPrivateNetwork.AllowPrivate` opens the private-use, shared and unique-local
+  blocks only. Every refusal throws `GuardedDestinationException` with one message;
+  its `Reason` is for logs, never for a tenant. A synchronous `Send` throws
+  `NotSupportedException`. A host that does not call it sees no change (RFC 0012).
 - Fixed: `EfStrongAuthenticationStore.PruneSessionsAsync` also deletes expired
   strong-authentication challenges, consumed or not, up to `batchSize` per
   call, so `authentication_challenges` no longer grows without bound. Hosts that

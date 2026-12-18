@@ -1,0 +1,507 @@
+using System.Collections.Immutable;
+using System.Net;
+
+namespace Tasselli.Kernel.Net;
+
+/// <summary>
+/// Creates HTTP clients for destinations chosen by tenants or customers. A client refuses every address that
+/// is not public, checks the addresses it actually connects to, never follows a redirect and never uses a
+/// proxy. Every refusal throws GuardedDestinationException with one message.
+/// </summary>
+public static class GuardedHttpClientFactory
+{
+    private const int MaximumUriLength = 2048;
+    private const int MaximumBodyLimit = 16 * 1024 * 1024;
+
+    // The IANA IPv4 Special-Purpose Address Registry as of its update of
+    // 2026-12-08 and the IPv6 one as of its update of 2025-10-09, with the
+    // multicast and reserved ranges. Every IPv6 address outside 2000::/3 is
+    // refused as well. Private marks the blocks AllowPrivate opens. The guide
+    // copies this table.
+    private static readonly Block[] Blocks =
+    [
+        new("0.0.0.0/8"),
+        new("10.0.0.0/8", isPrivate: true),
+        new("100.64.0.0/10", isPrivate: true),
+        new("127.0.0.0/8"),
+        new("169.254.0.0/16"),
+        new("172.16.0.0/12", isPrivate: true),
+        new("192.0.0.0/24"),
+        new("192.0.2.0/24"),
+        new("192.31.196.0/24"),
+        new("192.52.193.0/24"),
+        new("192.88.99.0/24"),
+        new("192.168.0.0/16", isPrivate: true),
+        new("192.175.48.0/24"),
+        new("198.18.0.0/15"),
+        new("198.51.100.0/24"),
+        new("203.0.113.0/24"),
+        new("224.0.0.0/4"),
+        new("240.0.0.0/4"),
+        new("255.255.255.255/32"),
+        new("::/128"),
+        new("::1/128"),
+        new("64:ff9b::/96"),
+        new("64:ff9b:1::/48"),
+        new("100::/64"),
+        new("100:0:0:1::/64"),
+        new("5f00::/16"),
+        new("fc00::/7", isPrivate: true),
+        new("fe80::/10"),
+        new("ff00::/8"),
+        new("2001::/23"),
+        new("2001:db8::/32"),
+        new("2002::/16"),
+        new("2620:4f:8000::/48"),
+        new("3fff::/20"),
+    ];
+
+    private static readonly Block GlobalUnicast = new("2000::/3");
+
+    private static readonly string[] LocalSuffixes =
+    [
+        ".localhost",
+        ".local",
+        ".internal",
+        ".home.arpa",
+    ];
+
+    /// <summary>
+    /// A new client for the options, which are copied and checked: ArgumentException for a value out of range,
+    /// for AllowList without AllowAsync or for AllowAsync in AnyPublic mode. The caller owns and disposes the
+    /// client; keep one per options for the life of the host. Send asynchronously: a synchronous Send throws
+    /// NotSupportedException.
+    /// </summary>
+    /// <param name="options">The destinations, limits and timeouts.</param>
+    /// <returns>The client.</returns>
+    public static HttpClient Create(GuardedHttpOptions options) =>
+        Create(options, settings => settings);
+
+    /// <summary>
+    /// Whether the address rule admits an address: an IPv4-mapped IPv6 address is read as IPv4, and every
+    /// block of the IANA special-purpose registries, multicast, the reserved range and every IPv6 address
+    /// outside 2000::/3 is refused.
+    /// </summary>
+    /// <param name="address">The address to check.</param>
+    /// <returns>True for a public address.</returns>
+    public static bool IsPublicAddress(IPAddress address)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        return IsAllowed(address, GuardedPrivateNetwork.Refuse);
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Reliability",
+        "CA2000:Dispose objects before losing scope",
+        Justification = "HttpClient owns and disposes the handler chain."
+    )]
+    internal static HttpClient Create(
+        GuardedHttpOptions options,
+        Func<GuardedConnectSettings, GuardedConnectSettings> adjust
+    )
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var snapshot = Snapshot.From(options);
+        GuardedConnectSettings settings = adjust(
+            new GuardedConnectSettings
+            {
+                Admit = address => IsAllowed(address, snapshot.PrivateNetwork),
+                AddressFamilies = snapshot.AddressFamilies,
+                MaximumCandidates = snapshot.MaximumCandidates,
+                ConnectTimeoutPerCandidate =
+                    snapshot.ConnectTimeoutPerCandidate,
+                RefuseDnsErrors = true,
+                Refuse = reason => new GuardedDestinationException(reason),
+            }
+        );
+        SocketsHttpHandler network = GuardedConnector.CreateHandler(settings);
+        network.PooledConnectionLifetime = snapshot.PooledConnectionLifetime;
+        network.PooledConnectionIdleTimeout =
+            snapshot.PooledConnectionIdleTimeout;
+        network.MaxConnectionsPerServer = snapshot.MaxConnectionsPerServer;
+        network.MaxResponseHeadersLength =
+            snapshot.MaximumResponseHeadersKilobytes;
+        // A body left unread closes the connection instead of being drained.
+        network.MaxResponseDrainSize = 0;
+        return new HttpClient(
+            new GuardHandler(snapshot, settings.Admit, network)
+        )
+        {
+            Timeout = snapshot.Timeout,
+        };
+    }
+
+    internal static bool IsAllowed(
+        IPAddress address,
+        GuardedPrivateNetwork privateNetwork
+    )
+    {
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+        byte[] bytes = address.GetAddressBytes();
+        foreach (Block block in Blocks)
+        {
+            if (block.Contains(bytes))
+            {
+                return block.Private
+                    && privateNetwork == GuardedPrivateNetwork.AllowPrivate;
+            }
+        }
+        return bytes.Length == 4 || GlobalUnicast.Contains(bytes);
+    }
+
+    private static GuardedDestinationException Refused(GuardedRefusal reason) =>
+        new(reason);
+
+    private sealed class Block
+    {
+        public byte[] Prefix { get; }
+
+        public int Length { get; }
+
+        public bool Private { get; }
+
+        public Block(string block, bool isPrivate = false)
+        {
+            string[] parts = block.Split('/');
+            Prefix = IPAddress.Parse(parts[0]).GetAddressBytes();
+            Length = int.Parse(
+                parts[1],
+                System.Globalization.CultureInfo.InvariantCulture
+            );
+            Private = isPrivate;
+        }
+
+        public bool Contains(byte[] address)
+        {
+            if (address.Length != Prefix.Length)
+            {
+                return false;
+            }
+            int whole = Length / 8;
+            for (int index = 0; index < whole; index++)
+            {
+                if (address[index] != Prefix[index])
+                {
+                    return false;
+                }
+            }
+            int rest = Length % 8;
+            if (rest == 0)
+            {
+                return true;
+            }
+            int mask = 0xff << (8 - rest) & 0xff;
+            return (address[whole] & mask) == (Prefix[whole] & mask);
+        }
+    }
+
+    // A checked copy of the options, so changing them later changes no client.
+    private sealed record Snapshot(
+        Func<
+            HttpRequestMessage,
+            CancellationToken,
+            ValueTask<bool>
+        >? AllowAsync,
+        bool RequireHttps,
+        ImmutableArray<int> AllowedPorts,
+        GuardedAddressFamilies AddressFamilies,
+        GuardedPrivateNetwork PrivateNetwork,
+        int MaximumCandidates,
+        TimeSpan ConnectTimeoutPerCandidate,
+        TimeSpan Timeout,
+        int MaximumResponseBytes,
+        GuardedOverflow ResponseOverflow,
+        int MaximumResponseHeadersKilobytes,
+        TimeSpan PooledConnectionLifetime,
+        TimeSpan PooledConnectionIdleTimeout,
+        int MaxConnectionsPerServer
+    )
+    {
+        public static Snapshot From(GuardedHttpOptions options)
+        {
+            GuardedDestinations destinations = options.Destinations;
+            var snapshot = new Snapshot(
+                options.AllowAsync,
+                options.RequireHttps,
+                options.AllowedPorts,
+                options.AddressFamilies,
+                options.PrivateNetwork,
+                options.MaximumCandidates,
+                options.ConnectTimeoutPerCandidate,
+                options.Timeout,
+                options.MaximumResponseBytes,
+                options.ResponseOverflow,
+                options.MaximumResponseHeadersKilobytes,
+                options.PooledConnectionLifetime,
+                options.PooledConnectionIdleTimeout,
+                options.MaxConnectionsPerServer
+            );
+            Check(
+                Enum.IsDefined(destinations),
+                "Destinations is AnyPublic or AllowList."
+            );
+            Check(
+                destinations == GuardedDestinations.AllowList
+                    ? snapshot.AllowAsync is not null
+                    : snapshot.AllowAsync is null,
+                "AllowAsync is required in AllowList mode and refused in AnyPublic mode."
+            );
+            Check(
+                !snapshot.AllowedPorts.IsDefault
+                    && snapshot.AllowedPorts.All(port =>
+                        port is >= 1 and <= 65535
+                    ),
+                "AllowedPorts holds ports from 1 to 65535, or nothing for every port."
+            );
+            Check(
+                Enum.IsDefined(snapshot.AddressFamilies)
+                    && Enum.IsDefined(snapshot.PrivateNetwork)
+                    && Enum.IsDefined(snapshot.ResponseOverflow),
+                "AddressFamilies, PrivateNetwork and ResponseOverflow take a defined value."
+            );
+            Check(
+                snapshot.MaximumCandidates is >= 1 and <= 16,
+                "MaximumCandidates is 1 to 16."
+            );
+            Check(
+                snapshot.ConnectTimeoutPerCandidate
+                    >= TimeSpan.FromMilliseconds(100)
+                    && snapshot.ConnectTimeoutPerCandidate
+                        <= TimeSpan.FromSeconds(30),
+                "ConnectTimeoutPerCandidate is 100 milliseconds to 30 seconds."
+            );
+            Check(
+                snapshot.Timeout >= TimeSpan.FromSeconds(1)
+                    && snapshot.Timeout <= TimeSpan.FromSeconds(120),
+                "Timeout is 1 to 120 seconds."
+            );
+            Check(
+                snapshot.MaximumResponseBytes is >= 0 and <= MaximumBodyLimit,
+                "MaximumResponseBytes is 0 to 16 MiB."
+            );
+            Check(
+                snapshot.MaximumResponseHeadersKilobytes is >= 1 and <= 256,
+                "MaximumResponseHeadersKilobytes is 1 to 256."
+            );
+            Check(
+                snapshot.PooledConnectionLifetime >= TimeSpan.Zero
+                    && snapshot.PooledConnectionLifetime
+                        <= TimeSpan.FromHours(1)
+                    && snapshot.PooledConnectionIdleTimeout >= TimeSpan.Zero
+                    && snapshot.PooledConnectionIdleTimeout
+                        <= TimeSpan.FromHours(1),
+                "PooledConnectionLifetime and PooledConnectionIdleTimeout are zero to 1 hour."
+            );
+            Check(
+                snapshot.MaxConnectionsPerServer is >= 1 and <= 256,
+                "MaxConnectionsPerServer is 1 to 256."
+            );
+            return snapshot;
+        }
+
+        private static void Check(bool condition, string message)
+        {
+            if (!condition)
+            {
+                throw new ArgumentException(message);
+            }
+        }
+    }
+
+    private sealed class GuardHandler(
+        Snapshot snapshot,
+        Func<IPAddress, bool>? admit,
+        HttpMessageHandler inner
+    ) : DelegatingHandler(inner)
+    {
+        // A synchronous send would skip the checks below.
+        protected override HttpResponseMessage Send(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException("Use SendAsync.");
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            if (!Acceptable(request))
+            {
+                throw Refused(GuardedRefusal.Url);
+            }
+            if (
+                snapshot.AllowAsync is { } allow
+                && !await AllowedAsync(allow, request, cancellationToken)
+            )
+            {
+                throw Refused(GuardedRefusal.NotAllowed);
+            }
+
+            HttpResponseMessage response;
+            try
+            {
+                response = await base.SendAsync(request, cancellationToken);
+            }
+            catch (HttpRequestException error)
+                when (error.InnerException
+                        is GuardedDestinationException refused
+                )
+            {
+                // The handler wraps what the connect callback throws.
+                throw Refused(refused.Reason);
+            }
+            try
+            {
+                await LimitAsync(response, cancellationToken);
+                return response;
+            }
+            catch
+            {
+                response.Dispose();
+                throw;
+            }
+        }
+
+        private static async ValueTask<bool> AllowedAsync(
+            Func<HttpRequestMessage, CancellationToken, ValueTask<bool>> allow,
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            try
+            {
+                return await allow(request, cancellationToken);
+            }
+            catch (OperationCanceledException)
+                when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private static bool NameAcceptable(string host)
+        {
+            string name = host.TrimEnd('.');
+            return name.Contains('.', StringComparison.Ordinal)
+                && !LocalSuffixes.Any(suffix =>
+                    name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+                    || name.Equals(
+                        suffix[1..],
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                );
+        }
+
+        private bool Acceptable(HttpRequestMessage request)
+        {
+            if (
+                request.RequestUri is not { IsAbsoluteUri: true } uri
+                || uri.OriginalString.Length > MaximumUriLength
+                || uri.UserInfo.Length > 0
+                || uri.Fragment.Length > 0
+                || !(
+                    uri.Scheme == Uri.UriSchemeHttps
+                    || !snapshot.RequireHttps && uri.Scheme == Uri.UriSchemeHttp
+                )
+                || !snapshot.AllowedPorts.IsEmpty
+                    && !snapshot.AllowedPorts.Contains(uri.Port)
+                || request.Headers.Host is not null
+                || request.Version.Major > 2
+                || request.VersionPolicy
+                    == HttpVersionPolicy.RequestVersionOrHigher
+            )
+            {
+                return false;
+            }
+            string host = uri.Host;
+            return uri.HostNameType switch
+            {
+                UriHostNameType.IPv4 or UriHostNameType.IPv6 =>
+                    IPAddress.TryParse(
+                        host.Trim('[', ']'),
+                        out IPAddress? literal
+                    ) && (admit is null || admit(literal)),
+                UriHostNameType.Dns => NameAcceptable(uri.IdnHost),
+                _ => false,
+            };
+        }
+
+        // At most MaximumResponseBytes of the body are read; the rest is
+        // dropped with the connection, or fails the request.
+        private async Task LimitAsync(
+            HttpResponseMessage response,
+            CancellationToken cancellationToken
+        )
+        {
+            int limit = snapshot.MaximumResponseBytes;
+            HttpContent original = response.Content;
+            using var copy = new MemoryStream();
+            await using (
+                Stream stream = await original.ReadAsStreamAsync(
+                    cancellationToken
+                )
+            )
+            {
+                byte[] chunk = new byte[8192];
+                while (copy.Length <= limit)
+                {
+                    int wanted = (int)
+                        Math.Min(chunk.Length, limit + 1 - copy.Length);
+                    int read = await stream.ReadAsync(
+                        chunk.AsMemory(0, wanted),
+                        cancellationToken
+                    );
+                    if (read == 0)
+                    {
+                        break;
+                    }
+                    await copy.WriteAsync(
+                        chunk.AsMemory(0, read),
+                        cancellationToken
+                    );
+                }
+            }
+            if (
+                copy.Length > limit
+                && snapshot.ResponseOverflow == GuardedOverflow.Fail
+            )
+            {
+                throw Refused(GuardedRefusal.Overflow);
+            }
+            var content = new ByteArrayContent(
+                copy.GetBuffer(),
+                0,
+                (int)Math.Min(copy.Length, limit)
+            );
+            foreach (
+                KeyValuePair<
+                    string,
+                    IEnumerable<string>
+                > header in original.Headers
+            )
+            {
+                if (
+                    !header.Key.Equals(
+                        "Content-Length",
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
+                {
+                    content.Headers.TryAddWithoutValidation(
+                        header.Key,
+                        header.Value
+                    );
+                }
+            }
+            response.Content = content;
+            original.Dispose();
+        }
+    }
+}

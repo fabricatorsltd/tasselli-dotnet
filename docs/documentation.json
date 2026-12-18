@@ -427,6 +427,23 @@
       ]
     },
     {
+      "id": "guarded-http",
+      "title": "Call customer URLs with the guarded client",
+      "summary": "Call URLs that tenants choose without reaching your own network: the address rule, allow lists, DNS rebinding, redirects, response limits and refusal reasons.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/guarded-http.md",
+      "keywords": [
+        "SSRF",
+        "outbound HTTP",
+        "webhook",
+        "allow list",
+        "DNS rebinding",
+        "egress"
+      ]
+    },
+    {
       "id": "mobile-authentication",
       "title": "Integrate browser and Capacitor sessions",
       "summary": "Configure login, protected requests, atomic refresh, revocation and native associations.",

@@ -1,0 +1,175 @@
+using System.Net;
+using System.Net.Sockets;
+
+namespace Tasselli.Kernel.Net;
+
+// The connect rules of the guarded client, shared with the OpenID Connect
+// client, which keeps its own exceptions and timings through these settings.
+internal sealed record GuardedConnectSettings
+{
+    // Null admits every address.
+    public Func<IPAddress, bool>? Admit { get; init; }
+
+    public GuardedAddressFamilies AddressFamilies { get; init; }
+
+    public int MaximumCandidates { get; init; } = int.MaxValue;
+
+    // Null leaves the whole connect to the handler's ConnectTimeout.
+    public TimeSpan? ConnectTimeoutPerCandidate { get; init; }
+
+    // False lets the resolver's SocketException through unchanged.
+    public bool RefuseDnsErrors { get; init; }
+
+    public required Func<GuardedRefusal, Exception> Refuse { get; init; }
+
+    public Func<
+        string,
+        CancellationToken,
+        Task<IPAddress[]>
+    > Resolve { get; init; } = Dns.GetHostAddressesAsync;
+
+    public Func<
+        Socket,
+        IPEndPoint,
+        CancellationToken,
+        ValueTask
+    > Connect { get; init; } =
+        (socket, endpoint, cancellationToken) =>
+            socket.ConnectAsync(endpoint, cancellationToken);
+}
+
+internal static class GuardedConnector
+{
+    // No proxy (the address check runs in the connect callback, which a proxy
+    // would bypass), no redirects and no cookies.
+    public static SocketsHttpHandler CreateHandler(
+        GuardedConnectSettings settings
+    ) =>
+        new()
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            UseProxy = false,
+            ConnectCallback = (context, cancellationToken) =>
+                ConnectAsync(settings, context.DnsEndPoint, cancellationToken),
+        };
+
+    // The name is resolved once; the socket connects to an address that was
+    // checked, so a second resolution cannot swap it.
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Reliability",
+        "CA2000:Dispose objects before losing scope",
+        Justification = "The returned stream owns the socket; every failure disposes it."
+    )]
+    public static async ValueTask<Stream> ConnectAsync(
+        GuardedConnectSettings settings,
+        DnsEndPoint endpoint,
+        CancellationToken cancellationToken
+    )
+    {
+        IPAddress[] addresses;
+        try
+        {
+            addresses = await settings.Resolve(
+                endpoint.Host,
+                cancellationToken
+            );
+        }
+        catch (SocketException) when (settings.RefuseDnsErrors)
+        {
+            throw settings.Refuse(GuardedRefusal.NoAddress);
+        }
+        if (addresses.Length == 0)
+        {
+            throw settings.Refuse(GuardedRefusal.NoAddress);
+        }
+        if (
+            settings.Admit is { } admit
+            && addresses.Any(address => !admit(address))
+        )
+        {
+            throw settings.Refuse(GuardedRefusal.NonPublicAddress);
+        }
+        IPAddress[] candidates =
+        [
+            .. addresses
+                .Where(address => Family(address, settings.AddressFamilies))
+                .Take(settings.MaximumCandidates),
+        ];
+        if (candidates.Length == 0)
+        {
+            throw settings.Refuse(GuardedRefusal.NoAddress);
+        }
+
+        foreach (IPAddress address in candidates)
+        {
+            var socket = new Socket(
+                address.AddressFamily,
+                SocketType.Stream,
+                ProtocolType.Tcp
+            );
+            try
+            {
+                await ConnectCandidateAsync(
+                    settings,
+                    socket,
+                    new IPEndPoint(address, endpoint.Port),
+                    cancellationToken
+                );
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (SocketException)
+            {
+                socket.Dispose();
+            }
+            catch (OperationCanceledException)
+                when (settings.ConnectTimeoutPerCandidate is not null
+                    && !cancellationToken.IsCancellationRequested
+                )
+            {
+                socket.Dispose();
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        }
+
+        throw settings.Refuse(GuardedRefusal.Unreachable);
+    }
+
+    private static async ValueTask ConnectCandidateAsync(
+        GuardedConnectSettings settings,
+        Socket socket,
+        IPEndPoint endpoint,
+        CancellationToken cancellationToken
+    )
+    {
+        if (settings.ConnectTimeoutPerCandidate is not { } timeout)
+        {
+            await settings.Connect(socket, endpoint, cancellationToken);
+            return;
+        }
+        using var candidate = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken
+        );
+        candidate.CancelAfter(timeout);
+        await settings.Connect(socket, endpoint, candidate.Token);
+    }
+
+    private static bool Family(
+        IPAddress address,
+        GuardedAddressFamilies families
+    ) =>
+        families switch
+        {
+            GuardedAddressFamilies.IPv4Only => address.AddressFamily
+                == AddressFamily.InterNetwork
+                || address.IsIPv4MappedToIPv6,
+            GuardedAddressFamilies.IPv6Only => address.AddressFamily
+                == AddressFamily.InterNetworkV6
+                && !address.IsIPv4MappedToIPv6,
+            _ => true,
+        };
+}
