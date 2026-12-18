@@ -1133,20 +1133,33 @@ internal sealed class EfProviderGrantStore<TContext>
     // commit, so concurrent writers of the row run one after the other and
     // each reads what the last one wrote instead of losing the version check
     // to it. A row that does not exist yet locks nothing: the loser of the
-    // first insert goes round again and finds it.
-    private Task<int> LockRowAsync(
+    // first insert goes round again and finds it. The lock is taken by
+    // primary key, the order a delete by id takes its locks in, so a login
+    // that meets the pruner or an erasure on SQL Server waits instead of
+    // deadlocking.
+    private async Task LockRowAsync(
         TContext context,
         string hash,
         string client,
         CancellationToken cancellationToken
-    ) =>
-        context
+    )
+    {
+        Guid? id = await context
             .Set<ProviderGrantRecord>()
             .Where(value =>
                 value.Authority == _authority
                 && value.AccountHash == hash
                 && value.OAuthClientId == client
             )
+            .Select(value => (Guid?)value.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (id is not { } key)
+        {
+            return;
+        }
+        await context
+            .Set<ProviderGrantRecord>()
+            .Where(value => value.Id == key)
             .ExecuteUpdateAsync(
                 update =>
                     update.SetProperty(
@@ -1155,6 +1168,7 @@ internal sealed class EfProviderGrantStore<TContext>
                     ),
                 cancellationToken
             );
+    }
 
     // The Stored audit row of a write, saved with it.
     private async Task Stored(

@@ -57,6 +57,14 @@ public sealed partial class ProviderGrantStoreTests
         LeaseAsync(postgres: true);
 
     [Fact]
+    public Task SqliteLoginsAndRefreshesRacingThePrunerDeleteLeaveOneActiveRow() =>
+        RaceDeleteAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresLoginsAndRefreshesRacingThePrunerDeleteLeaveOneActiveRow() =>
+        RaceDeleteAsync(postgres: true);
+
+    [Fact]
     public async Task UnreadableRowsOfOneProviderAreLoggedOnceAnHourAndEachSignalled()
     {
         await using GrantHarness h = await GrantHarness.CreateAsync(false);
@@ -481,6 +489,52 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Single(h.Revocation.Requests);
         Assert.Empty(await h.RowsAsync());
         Assert.Equal(1, (await h.CodesAsync())["Revoked"]);
+    }
+
+    private static async Task RaceDeleteAsync(bool postgres)
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(postgres);
+        EfProviderGrantStore<GrantContext> other = h.Node();
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        await h.Store.QueueRevocationAsync(h.Subject, "apple", default);
+        TaskCompletionSource release = Hold(h, out Task entered);
+
+        Task<int> pass = h.PassAsync();
+        await entered.WaitAsync(TimeSpan.FromSeconds(30));
+        // The pruner deletes the row it revoked while logins and refreshes
+        // of the same row arrive: whichever commits first, none throws.
+        release.SetResult();
+        await Task.WhenAll(
+            Enumerable
+                .Range(0, 8)
+                .Select(index =>
+                {
+                    EfProviderGrantStore<GrantContext> node =
+                        index % 2 == 0 ? h.Store : other;
+                    return index % 4 < 2
+                        ? node.AcceptAsync(
+                            h.Tokens(
+                                refresh: "token-" + index,
+                                bound: h.Subject
+                            ),
+                            default
+                        )
+                        : node.ReplaceAsync(
+                            h.Account(),
+                            Web,
+                            "token-" + index,
+                            ProviderTokenType.RefreshToken,
+                            default
+                        );
+                })
+                .Append(pass)
+        );
+
+        // A login after the delete stores the row again; one before it takes
+        // the queued row back, and the delete misses its version.
+        ProviderGrantRecord row = Assert.Single(await h.RowsAsync());
+        Assert.Equal(0, row.State);
+        Assert.Equal(h.SubjectKey, row.SubjectKey);
     }
 
     private static async Task LeaseAsync(bool postgres)
