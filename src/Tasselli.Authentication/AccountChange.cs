@@ -241,7 +241,10 @@ public sealed partial class StrongAuthenticationService
     }
 
     // The step-up methods this account holds that the service and the
-    // step-up policy accept and that can reach level on this client.
+    // step-up policy accept and that can reach level on this client: a
+    // passkey only when one is user-verified, a device key only on its own
+    // client, so a subject whose only factor is a device key gets none on a
+    // browser.
     private async Task<IReadOnlyList<string>> ChangeMethodsAsync(
         AuthenticationAssurance level,
         AuthenticationActor actor,
@@ -271,7 +274,7 @@ public sealed partial class StrongAuthenticationService
         }
         if (
             (allowed & StrongAuthenticationMethods.Passkey) != 0
-            && account.Passkeys.Any(key => multiFactor || key.IsUserVerified)
+            && account.Passkeys.Any(key => key.IsUserVerified)
         )
         {
             methods.Add("passkey");

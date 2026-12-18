@@ -1401,6 +1401,83 @@ public sealed partial class SessionHttpTests
         );
     }
 
+    [Fact]
+    public async Task AProofRequiredListsAPasskeyOnlyWhenOneIsUserVerified()
+    {
+        await using var host = new HttpFixture();
+        var policies = new AccountChangePolicies();
+        await StartAccountChangeAsync(host, policies);
+        using var device = new PasskeyTests.SoftwareAuthenticator(
+            "https://example.test"
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string secret = await EnrollTotpAsync(caller, host);
+        // A passkey without user verification, written past the service.
+        AuthenticationAccount account = await AccountAsync(host);
+        Assert.True(
+            await host.State.Base.Store.TryCommitAsync(
+                new(
+                    account with
+                    {
+                        Passkeys = account.Passkeys.Add(
+                            new PasskeyCredential(
+                                "bm8tdXY",
+                                "Old key",
+                                "AAAA",
+                                host.State.Base.Clock.GetUtcNow(),
+                                0,
+                                [],
+                                false,
+                                false,
+                                false,
+                                "",
+                                ""
+                            )
+                        ),
+                    },
+                    account.Version,
+                    null,
+                    host.State.Base.Clock.GetUtcNow(),
+                    1,
+                    "Test.Seeded"
+                ),
+                default
+            )
+        );
+        policies.AccountChange = new(
+            AccountChangeMode.FreshFactor,
+            AccountChangeRemovalLevel.MatchRemoved
+        );
+
+        // It steps up at Primary only.
+        JsonElement refused = await ErrorBodyAsync(
+            await caller.SendAsync(
+                Identity + "/factors/recovery-codes",
+                new { }
+            ),
+            HttpStatusCode.Unauthorized
+        );
+        Assert.Equal(["totp"], Strings(refused.GetProperty("methods")));
+
+        host.State.Base.Clock.Advance();
+        await EnrollPasskeyAsync(
+            caller,
+            device,
+            await ChangeProofAsync(caller, host, secret)
+        );
+        refused = await ErrorBodyAsync(
+            await caller.SendAsync(
+                Identity + "/factors/recovery-codes",
+                new { }
+            ),
+            HttpStatusCode.Unauthorized
+        );
+        Assert.Equal(
+            ["totp", "passkey"],
+            Strings(refused.GetProperty("methods"))
+        );
+    }
+
     // New recovery codes through a TOTP account change proof; returns them.
     private static async Task<string[]> RegenerateWithTotpAsync(
         LoginHost host,
