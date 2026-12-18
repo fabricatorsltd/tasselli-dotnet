@@ -647,6 +647,7 @@ public sealed class AuditRetentionGrantsTests
             clock
         );
         var accessForSealer = new EfAccessChainSource<GrantsContext>(sealer);
+        var accessSealed = new List<string>();
         var recorder = new SealingRecorder(
             new EfAuditInspectionRecorder<GrantsContext>(
                 app,
@@ -666,6 +667,7 @@ public sealed class AuditRetentionGrantsTests
                     )
                 )
                 {
+                    accessSealed.Add(accessChain);
                     await accessSealer.SealAsync(
                         accessForSealer,
                         accessChain,
@@ -706,6 +708,31 @@ public sealed class AuditRetentionGrantsTests
         );
         Assert.NotNull(retired);
         Assert.Equal(4, retired.ThroughSequence);
+        Assert.Contains("Access:" + t1, accessSealed);
+
+        // The application with t1 set reads t1's checkpoints and retirements
+        // only, while other tenants have checkpoints too.
+        Assert.Contains(
+            other,
+            await ChainsAsync(sealer, null, context =>
+                context.Set<AuditCheckpointRecord>().Select(row => row.ChainId)
+            )
+        );
+        List<string> checkpoints = await ChainsAsync(app, t1, context =>
+            context.Set<AuditCheckpointRecord>().Select(row => row.ChainId)
+        );
+        Assert.Contains(own, checkpoints);
+        Assert.All(checkpoints, chain => Assert.Contains(chain, ownChains));
+        Assert.Equal(
+            own,
+            Assert.Single(
+                await ChainsAsync(app, t1, context =>
+                    context
+                        .Set<AuditRetirementRecord>()
+                        .Select(row => row.ChainId)
+                )
+            )
+        );
 
         // The maintenance role writes no seal and cannot change or delete
         // entries.
