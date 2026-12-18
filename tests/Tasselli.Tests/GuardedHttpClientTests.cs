@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -782,16 +781,16 @@ public sealed class GuardedHttpClientTests
             Admit = _ => true,
             Hang = blackhole,
         };
+        // The first candidate never answers. Its own timeout ends it and the
+        // second is tried; without one, the request waits for Timeout and
+        // fails.
         using HttpClient client = network.Create(
             Local(options =>
             {
-                options.ConnectTimeoutPerCandidate = TimeSpan.FromMilliseconds(
-                    200
-                );
-                options.Timeout = TimeSpan.FromSeconds(5);
+                options.ConnectTimeoutPerCandidate = TimeSpan.FromSeconds(5);
+                options.Timeout = TimeSpan.FromSeconds(60);
             })
         );
-        var watch = Stopwatch.StartNew();
 
         using HttpResponseMessage response = await client.GetAsync(
             server.Uri("/")
@@ -799,7 +798,7 @@ public sealed class GuardedHttpClientTests
 
         Assert.Equal("second", await response.Content.ReadAsStringAsync());
         Assert.Equal(new[] { blackhole, IPAddress.Loopback }, network.Connects);
-        Assert.True(watch.Elapsed >= TimeSpan.FromMilliseconds(150));
+        Assert.True(network.HangCancelled);
     }
 
     [Fact]
@@ -942,7 +941,10 @@ public sealed class GuardedHttpClientTests
         {
             RequireHttps = false,
             AllowedPorts = [],
-            Timeout = TimeSpan.FromSeconds(10),
+            // The widest limits, so a loaded machine never times out a
+            // test that is not about timeouts.
+            ConnectTimeoutPerCandidate = TimeSpan.FromSeconds(30),
+            Timeout = TimeSpan.FromSeconds(120),
         };
         configure?.Invoke(options);
         return options;
@@ -985,6 +987,8 @@ public sealed class GuardedHttpClientTests
 
         public List<IPAddress> Connects { get; } = [];
 
+        public bool HangCancelled { get; private set; }
+
         public int Resolutions => Volatile.Read(ref _resolutions);
 
         public HttpClient Create(GuardedHttpOptions options) =>
@@ -1022,7 +1026,15 @@ public sealed class GuardedHttpClientTests
             }
             if (endpoint.Address.Equals(Hang))
             {
-                await Task.Delay(Timeout.Infinite, cancellationToken);
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    HangCancelled = true;
+                    throw;
+                }
             }
             if (Admit is null)
             {

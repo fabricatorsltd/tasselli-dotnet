@@ -35,6 +35,8 @@ public sealed class GuardedHttpClientProxyTests
                 {
                     RequireHttps = false,
                     AllowedPorts = [],
+                    ConnectTimeoutPerCandidate = TimeSpan.FromSeconds(30),
+                    Timeout = TimeSpan.FromSeconds(120),
                 }
             );
 
