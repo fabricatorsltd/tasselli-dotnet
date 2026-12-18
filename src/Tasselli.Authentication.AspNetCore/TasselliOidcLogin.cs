@@ -238,7 +238,21 @@ public static class TasselliOidcLogin
                 ct
             );
         // Names the subject for the provider token sinks of this request.
-        services.GetService<ProviderTokenSubject>()?.Set(resolution.Subject);
+        // Another subject named earlier in the request leaves the tokens
+        // with none and never fails the login.
+        if (
+            services.GetService<ProviderTokenSubject>() is { } tokenSubject
+            && !tokenSubject.TrySet(resolution.Subject)
+        )
+        {
+            services
+                .GetService<ILoggerFactory>()
+                ?.CreateLogger("Tasselli.Authentication.ProviderGrants")
+                .LogWarning(
+                    "The login of provider {ProviderId} resolved a subject other than the one this request named for its provider tokens, so they name no subject.",
+                    identity.ProviderId
+                );
+        }
         DateTimeOffset now = services
             .GetRequiredService<TimeProvider>()
             .GetUtcNow();

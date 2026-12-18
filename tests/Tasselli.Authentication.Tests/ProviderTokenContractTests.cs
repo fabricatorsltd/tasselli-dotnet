@@ -185,11 +185,25 @@ public sealed class ProviderTokenContractTests
         Assert.Equal(subject, holder.Subject);
         Assert.Equal("[provider token subject]", holder.ToString());
 
+        Assert.Throws<ArgumentNullException>(() => holder.Set(null!));
+        Assert.Equal(subject, holder.Subject);
+    }
+
+    [Fact]
+    public void TwoSubjectsInOneRequestLeaveTheTokensWithNone()
+    {
+        var holder = new ProviderTokenSubject();
+        var subject = new AuthenticationSubject("product", Guid.NewGuid());
+        holder.Set(subject);
+
         Assert.Throws<InvalidOperationException>(() =>
             holder.Set(new("product", Guid.NewGuid()))
         );
-        Assert.Equal(subject, holder.Subject);
-        Assert.Throws<ArgumentNullException>(() => holder.Set(null!));
+        // Neither subject may own the tokens, even when the caller swallows
+        // the exception or names the first one again.
+        Assert.Null(holder.Subject);
+        Assert.Throws<InvalidOperationException>(() => holder.Set(subject));
+        Assert.Null(holder.Subject);
     }
 
     private static ProviderTokens Tokens(ImmutableArray<string> scopes) =>

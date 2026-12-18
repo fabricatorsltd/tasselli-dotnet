@@ -592,8 +592,12 @@ public sealed class ProductLoginCompletion(
 ```
 
 `Set` accepts the same value twice and throws `InvalidOperationException` for a
-different one. Without it, `ProviderTokens.Subject` is `null`: correlate by `ContextId`
-or key the row by the account key until the registration finishes.
+different one; from then on `ProviderTokens.Subject` is `null` for that request, so
+neither subject owns the tokens. When Tasselli identity resolves a subject other than
+the one your code named earlier in the request, it logs a warning and the login goes on
+with no subject for the tokens. Without a call, `ProviderTokens.Subject` is `null`:
+correlate by `ContextId` or key the row by the account key until the registration
+finishes.
 
 ### Keep an existing refresh token
 

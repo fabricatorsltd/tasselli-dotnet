@@ -142,31 +142,46 @@ public sealed class ProviderTokenSubject
 {
     private readonly Lock _gate = new();
     private AuthenticationSubject? _subject;
+    private bool _conflict;
 
+    // Null once two different subjects were named: the tokens of this
+    // request then belong to neither.
     internal AuthenticationSubject? Subject
     {
         get
         {
             lock (_gate)
             {
-                return _subject;
+                return _conflict ? null : _subject;
             }
         }
     }
 
-    /// <summary>Once per request: the same value again is accepted, a different one throws.</summary>
+    /// <summary>Once per request: the same value again is accepted; a different one throws, and the tokens of the request then name no subject.</summary>
     public void Set(AuthenticationSubject subject)
+    {
+        if (!TrySet(subject))
+        {
+            throw new InvalidOperationException(
+                "The provider token subject is already set to another subject."
+            );
+        }
+    }
+
+    // False when another subject was named in this request; from then on
+    // the request names none.
+    internal bool TrySet(AuthenticationSubject subject)
     {
         ArgumentNullException.ThrowIfNull(subject);
         lock (_gate)
         {
-            if (_subject is not null && _subject != subject)
+            if (_conflict || _subject is not null && _subject != subject)
             {
-                throw new InvalidOperationException(
-                    "The provider token subject is already set to another subject."
-                );
+                _conflict = true;
+                return false;
             }
             _subject = subject;
+            return true;
         }
     }
 

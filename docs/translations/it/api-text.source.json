@@ -15,7 +15,7 @@
   "Maps provider_grants.",
   "Network failure, timeout, 5xx, 429, an unavailable secret, a provider this host does not configure, or an account key that does not match its provider: retry later.",
   "OidcLoginContext.ContextId of the completed login.",
-  "Once per request: the same value again is accepted, a different one throws.",
+  "Once per request: the same value again is accepted; a different one throws, and the tokens of the request then name no subject.",
   "One provider grant (RFC 0009): the revocation material of one external account and OAuth client, one row per authority, account and client. The token, the issuer, the provider subject and the runtime account namespace live only in ProtectedPayload, protected with the provider's scope; the account hash is an HMAC-SHA256 of the provider id, issuer and subject under a random key of the authority, so no provider subject is stored in clear or can be recomputed from a public id. SubjectKey is the local account key the grant is bound to, null while unbound. State is 0 for Active and 1 for PendingRevocation; NextAttemptUtcTicks is the due time of a pending row and the lease of the node that claimed it. State 2 marks the one key row per authority, which holds that key wrapped with ISecretProtector and is never a grant: never delete it.",
   "One provider token to revoke, with the account and OAuth client it was issued to.",
   "Only what revocation needs: the refresh token, or the access token when there is none and it does not expire.",

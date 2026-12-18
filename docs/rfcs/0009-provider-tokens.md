@@ -370,7 +370,7 @@ public sealed class ProviderTokens
 /// </summary>
 public sealed class ProviderTokenSubject
 {
-    public void Set(AuthenticationSubject subject);  // once per request; a different second value throws
+    public void Set(AuthenticationSubject subject);  // once per request; a different second value throws and leaves no subject
 }
 
 /// <summary>
@@ -1191,7 +1191,8 @@ changelog:
   whose code exchange carries no refresh token counts `no-token`.
 - `ProviderTokenSubject`: set by the Tasselli identity linked path; set by a
   product Login and a product Link completion; a second different value
-  throws; absent when nothing sets it.
+  throws and leaves the request with no subject, and the Tasselli identity
+  path logs it and completes the login; absent when nothing sets it.
 - Native: no code; an invalid code; a code with retention `None`; no
   `CodeRedemptionClientId`; a token whose audiences lack it; a client with
   several audiences; a redemption that succeeds; the provider refusing the

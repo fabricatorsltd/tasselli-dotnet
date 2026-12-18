@@ -148,6 +148,51 @@ public sealed class OidcTasselliLoginTests
     }
 
     [Fact]
+    public async Task ALinkedLoginWhoseRequestNamedAnotherSubjectSignsInAndNamesNone()
+    {
+        var sink = new RecordingTokenSink();
+        var other = new AuthenticationSubject(
+            "cloud",
+            TestUserIds.Of("someone-else")
+        );
+        await using Harness h = await Harness.StartAsync(
+            extra: services =>
+            {
+                services.AddSingleton<IProviderTokenSink>(sink);
+                // A host step earlier in the request named another subject.
+                services.AddScoped(_ =>
+                {
+                    var named = new ProviderTokenSubject();
+                    named.Set(other);
+                    return named;
+                });
+            },
+            retention: ProviderTokenRetention.Revocation
+        );
+        OidcBrowser browser = await h.BrowserAsync();
+
+        using (
+            HttpResponseMessage callback = await h.SignInAtProviderAsync(
+                browser
+            )
+        )
+        {
+            Assert.True(
+                callback.StatusCode == HttpStatusCode.Redirect,
+                h.Oidc.Failure
+            );
+            Assert.Equal("/done", callback.Headers.Location!.OriginalString);
+        }
+
+        ProviderTokens tokens = Assert.Single(sink.Received);
+        Assert.Null(tokens.Subject);
+        JsonElement signedIn = await LoginHost.ValueAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId())
+        );
+        Assert.Equal("signedIn", signedIn.GetProperty("status").GetString());
+    }
+
+    [Fact]
     public async Task AnUnlinkedLoginGivesTheProviderTokenSinkNoSubject()
     {
         var sink = new RecordingTokenSink();
