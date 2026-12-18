@@ -42,6 +42,11 @@ public sealed class AuthenticationActorScope
     // when the subject has a factor to give.
     internal AssuranceRequirement? Floor { get; private set; }
 
+    // The account change proof redeemed for this request on an account change
+    // route in FreshFactor mode (RFC 0010). It raises no actor: only the
+    // account change checks read it.
+    internal AccountChangeProof? AccountChange { get; private set; }
+
     /// <summary>
     /// Trusted host seam; nests and restores the previous actor when body
     /// ends. Build the actor only from server-verified state, never from
@@ -76,6 +81,18 @@ public sealed class AuthenticationActorScope
         });
     }
 
+    internal void SetAccountChange(AccountChangeProof proof)
+    {
+        ArgumentNullException.ThrowIfNull(proof);
+        if (AccountChange is not null || StepUp is not null)
+        {
+            throw new InvalidOperationException(
+                "A step-up proof was already redeemed for this request."
+            );
+        }
+        AccountChange = proof;
+    }
+
     internal void CountAsPrimary(Guid sessionId) => _primarySession = sessionId;
 
     internal bool CountsAsPrimary(Guid sessionId) =>
@@ -95,7 +112,7 @@ public sealed class AuthenticationActorScope
     {
         ArgumentNullException.ThrowIfNull(verified);
         ArgumentException.ThrowIfNullOrEmpty(binding);
-        if (StepUp is not null)
+        if (StepUp is not null || AccountChange is not null)
         {
             throw new InvalidOperationException(
                 "A step-up proof was already redeemed for this request."

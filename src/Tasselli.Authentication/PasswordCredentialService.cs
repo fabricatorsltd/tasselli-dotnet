@@ -73,6 +73,20 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
     // The native clients a device key counts on (DeviceKeySupport).
     internal ImmutableArray<string> DeviceKeyClients { get; init; } = [];
 
+    // The account change rule of the password change (RFC 0010) and the
+    // device keys it counts as factors; null keeps the session rule.
+    internal AccountChangeSupport? AccountChanges
+    {
+        get => _proofs.AccountChanges;
+        init => _proofs.AccountChanges = value;
+    }
+
+    internal DeviceKeySupport? ProofDeviceKeys
+    {
+        get => _proofs.DeviceKeys;
+        init => _proofs.DeviceKeys = value;
+    }
+
     internal PasswordCredentialService(
         PasswordVerifier verifier,
         IPasswordCredentialStore passwords,
@@ -252,6 +266,9 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         {
             throw Error("Authentication.AccessDenied");
         }
+        // FreshFactor (RFC 0010): before an attempt is spent or the current
+        // password is read.
+        await _proofs.RequirePasswordChangeAsync(actor, cancellationToken);
         string? network = Network(networkPartition);
         List<ActionLimitKey> keys =
         [
@@ -371,132 +388,17 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
     /// returns a Primary StepUp proof. No password, a wrong password and an
     /// unreadable hash all answer Authentication.InvalidCredentials.
     /// </summary>
-    public async Task<AuthenticationTicket> ReauthenticateAsync(
+    public Task<AuthenticationTicket> ReauthenticateAsync(
         string password,
         string? networkPartition,
         CancellationToken cancellationToken = default
-    )
-    {
-        if (
-            string.IsNullOrEmpty(password)
-            || password.Length > PasswordCredentialOptions.VerifyMaximumLength
-        )
-        {
-            throw Error("Authentication.InvalidInput");
-        }
-        DateTimeOffset now = _clock.GetUtcNow();
-        AuthenticationActor actor = _actorScope.Actor
-            ?? await _authority.GetActorAsync(cancellationToken);
-        if (actor.Impersonator is not null)
-        {
-            throw StrongAuthenticationException.ImpersonationRefused(
-                ImpersonationActions.Password
-            );
-        }
-        AuthenticationSubject subject = actor.Subject
-            ?? throw Error("Authentication.AccessDenied");
-        if (actor.Assurance == AuthenticationAssurance.Recovery)
-        {
-            throw Error("Authentication.MethodUnavailable");
-        }
-        if (
-            !AuthenticationRules.Meets(
-                actor.Assurance,
-                AuthenticationAssurance.Primary
-            )
-        )
-        {
-            throw Error("Authentication.PrimaryRequired");
-        }
-        await RequireReauthenticationAsync(actor, subject, cancellationToken);
-        string? network = Network(networkPartition);
-        List<ActionLimitKey> keys =
-        [
-            .. _options.ReauthSubjectLimits.Select(limit =>
-                Key(
-                    "password.reauth",
-                    AuthenticationRules.SubjectKey(subject),
-                    limit
-                )
-            ),
-        ];
-        if (network is not null)
-        {
-            keys.Add(
-                Key(
-                    "password.network",
-                    AuthenticationRules.Hash(network),
-                    _options.NetworkLimit
-                )
-            );
-        }
-        Result admitted = await _limiter.TryAcquireAsync(
-            keys,
-            now,
-            cancellationToken
-        );
-        if (admitted.IsFailure)
-        {
-            throw new StrongAuthenticationException(
-                "Authentication.AttemptsExceeded"
-            )
-            {
-                RetryAfterSeconds = RetryAfter(admitted.Error),
-            };
-        }
-
-        // Captured before the hash is read, so a change during the flow
-        // fails the proof instead of riding on it.
-        AuthenticationAccount account = await _accounts.ReadAsync(
-            subject,
-            cancellationToken
-        ) ?? AuthenticationRules.Empty(subject);
-        PasswordCredential? credential = await _passwords.ReadAsync(
-            subject,
-            cancellationToken
-        );
-        PasswordVerification verified = await _verifier.VerifyAsync(
+    ) =>
+        ReauthenticateAsync(
             password,
-            credential?.Hash,
-            cancellationToken
-        )
-            ?? throw new StrongAuthenticationException(
-                "Authentication.AttemptsExceeded"
-            )
-            {
-                RetryAfterSeconds = 1,
-            };
-        if (verified == PasswordVerification.Failed || credential is null)
-        {
-            await _passwords.RecordRejectionAsync(
-                _strong.Authority,
-                subject,
-                now,
-                cancellationToken
-            );
-            throw Error("Authentication.InvalidCredentials");
-        }
-        await RehashAsync(
-            credential,
-            password,
-            verified,
-            now,
+            networkPartition,
+            false,
             cancellationToken
         );
-        return await _actorScope.RunAsAsync(
-            actor with
-            {
-                Assurance = AuthenticationAssurance.Primary,
-                AuthenticatedAt = now,
-            },
-            () =>
-                _proofs.CompletePrimaryStepUpAsync(
-                    account.CredentialVersion,
-                    account.SessionVersion,
-                    cancellationToken
-                )
-        );
-    }
 
     /// <summary>
     /// Trusted set by the host: checks the subject's password policy
@@ -650,6 +552,137 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             PasswordWriteStatus.Present => PasswordImportStatus.Skipped,
             _ => throw Error("Authentication.Conflict"),
         };
+    }
+
+    // accountChange mints a Primary account change proof (RFC 0010).
+    internal async Task<AuthenticationTicket> ReauthenticateAsync(
+        string password,
+        string? networkPartition,
+        bool accountChange,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            string.IsNullOrEmpty(password)
+            || password.Length > PasswordCredentialOptions.VerifyMaximumLength
+        )
+        {
+            throw Error("Authentication.InvalidInput");
+        }
+        DateTimeOffset now = _clock.GetUtcNow();
+        AuthenticationActor actor = _actorScope.Actor
+            ?? await _authority.GetActorAsync(cancellationToken);
+        if (actor.Impersonator is not null)
+        {
+            throw StrongAuthenticationException.ImpersonationRefused(
+                ImpersonationActions.Password
+            );
+        }
+        AuthenticationSubject subject = actor.Subject
+            ?? throw Error("Authentication.AccessDenied");
+        if (actor.Assurance == AuthenticationAssurance.Recovery)
+        {
+            throw Error("Authentication.MethodUnavailable");
+        }
+        if (
+            !AuthenticationRules.Meets(
+                actor.Assurance,
+                AuthenticationAssurance.Primary
+            )
+        )
+        {
+            throw Error("Authentication.PrimaryRequired");
+        }
+        await RequireReauthenticationAsync(actor, subject, cancellationToken);
+        string? network = Network(networkPartition);
+        List<ActionLimitKey> keys =
+        [
+            .. _options.ReauthSubjectLimits.Select(limit =>
+                Key(
+                    "password.reauth",
+                    AuthenticationRules.SubjectKey(subject),
+                    limit
+                )
+            ),
+        ];
+        if (network is not null)
+        {
+            keys.Add(
+                Key(
+                    "password.network",
+                    AuthenticationRules.Hash(network),
+                    _options.NetworkLimit
+                )
+            );
+        }
+        Result admitted = await _limiter.TryAcquireAsync(
+            keys,
+            now,
+            cancellationToken
+        );
+        if (admitted.IsFailure)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.AttemptsExceeded"
+            )
+            {
+                RetryAfterSeconds = RetryAfter(admitted.Error),
+            };
+        }
+
+        // Captured before the hash is read, so a change during the flow
+        // fails the proof instead of riding on it.
+        AuthenticationAccount account = await _accounts.ReadAsync(
+            subject,
+            cancellationToken
+        ) ?? AuthenticationRules.Empty(subject);
+        PasswordCredential? credential = await _passwords.ReadAsync(
+            subject,
+            cancellationToken
+        );
+        PasswordVerification verified = await _verifier.VerifyAsync(
+            password,
+            credential?.Hash,
+            cancellationToken
+        )
+            ?? throw new StrongAuthenticationException(
+                "Authentication.AttemptsExceeded"
+            )
+            {
+                RetryAfterSeconds = 1,
+            };
+        if (verified == PasswordVerification.Failed || credential is null)
+        {
+            await _passwords.RecordRejectionAsync(
+                _strong.Authority,
+                subject,
+                now,
+                cancellationToken
+            );
+            throw Error("Authentication.InvalidCredentials");
+        }
+        await RehashAsync(
+            credential,
+            password,
+            verified,
+            now,
+            cancellationToken
+        );
+        return await _actorScope.RunAsAsync(
+            actor with
+            {
+                Assurance = AuthenticationAssurance.Primary,
+                AuthenticatedAt = now,
+            },
+            () =>
+                _proofs.CompletePrimaryStepUpAsync(
+                    account.CredentialVersion,
+                    account.SessionVersion,
+                    false,
+                    accountChange,
+                    cancellationToken
+                )
+        );
     }
 
     /// <summary>

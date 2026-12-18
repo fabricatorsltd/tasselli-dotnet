@@ -34,11 +34,28 @@ public sealed partial class StrongAuthenticationService
     /// VerifiedAuthentication carry RecentProviderSession, and the audit row is
     /// Authentication.VerifiedRecentSession instead of Authentication.Verified.
     /// </summary>
-    public async Task<AuthenticationTicket> CompletePrimaryStepUpAsync(
+    public Task<AuthenticationTicket> CompletePrimaryStepUpAsync(
         long expectedCredentialVersion,
         long expectedSessionVersion,
         bool recentProviderSession,
         CancellationToken cancellationToken = default
+    ) =>
+        CompletePrimaryStepUpAsync(
+            expectedCredentialVersion,
+            expectedSessionVersion,
+            recentProviderSession,
+            false,
+            cancellationToken
+        );
+
+    // accountChange mints a Primary account change proof (RFC 0010), which
+    // meets only the Primary change level of a subject without a factor.
+    internal async Task<AuthenticationTicket> CompletePrimaryStepUpAsync(
+        long expectedCredentialVersion,
+        long expectedSessionVersion,
+        bool recentProviderSession,
+        bool accountChange,
+        CancellationToken cancellationToken
     )
     {
         using Activity? activity = StartStepUp("primary");
@@ -48,6 +65,7 @@ public sealed partial class StrongAuthenticationService
                 expectedCredentialVersion,
                 expectedSessionVersion,
                 recentProviderSession,
+                accountChange,
                 cancellationToken
             );
         }
@@ -62,6 +80,7 @@ public sealed partial class StrongAuthenticationService
         long expectedCredentialVersion,
         long expectedSessionVersion,
         bool recentProviderSession,
+        bool accountChange,
         CancellationToken cancellationToken
     )
     {
@@ -102,7 +121,10 @@ public sealed partial class StrongAuthenticationService
             "",
             _options.CompletionLifetime,
             account.CredentialVersion
-        );
+        ) with
+        {
+            AccountChange = accountChange,
+        };
         return await TicketAsync(
             account,
             account.Version,

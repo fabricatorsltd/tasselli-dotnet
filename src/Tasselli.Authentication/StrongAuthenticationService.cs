@@ -318,13 +318,20 @@ public sealed partial class StrongAuthenticationService(
         {
             await FailedAsync(challenge, cancellationToken);
         }
+        (AuthenticationAssurance? level, DateTimeOffset? start) = Enrolled(
+            context
+        );
         TotpCredential enrolled = new(
             AuthenticationRules.Token(),
             setup.Name,
             setup.Secret,
             step!.Value,
             clock.GetUtcNow()
-        );
+        )
+        {
+            EnrollmentAssurance = level,
+            CooldownStartsAt = start,
+        };
         await CommitRetryingAsync(
             context.Account,
             challenge,
@@ -448,10 +455,15 @@ public sealed partial class StrongAuthenticationService(
         }
         // Stamped with the service clock, as TOTP is, so a Recovery-level
         // removal can compare it with the actor's authentication time.
+        (AuthenticationAssurance? level, DateTimeOffset? start) = Enrolled(
+            context
+        );
         PasskeyCredential named = credential with
         {
             Name = name,
             CreatedAt = clock.GetUtcNow(),
+            EnrollmentAssurance = level,
+            CooldownStartsAt = start,
         };
         await CommitRetryingAsync(
             context.Account,
@@ -595,12 +607,20 @@ public sealed partial class StrongAuthenticationService(
             throw Error("Authentication.FactorRequired");
         }
         ImmutableArray<string> codes = NewRecoveryCodes();
+        // In FreshFactor mode the codes carry the provenance of the proof
+        // that issued them; otherwise none, and they count as old.
+        (AuthenticationAssurance? level, DateTimeOffset? start) = Enrolled(
+            context
+        );
         AuthenticationAccount changed = ChangedCredentials(
             context.Account,
             context.Policy
         ) with
         {
             RecoveryHashes = [.. codes.Select(AuthenticationRules.Hash)],
+            RecoveryIssuedAt = level is null ? null : clock.GetUtcNow(),
+            RecoveryIssueAssurance = level,
+            RecoveryCooldownStartsAt = start,
         };
         await CommitAsync(
             changed,
@@ -741,6 +761,28 @@ public sealed partial class StrongAuthenticationService(
         )
         {
             throw Error("Authentication.FactorUnavailable");
+        }
+        // FreshFactor (RFC 0010): the removed factor's level, then the
+        // recent factor cooldown of the proving factor or recovery codes.
+        if (context.Rule is { FreshFactor: true } rule)
+        {
+            AuthenticationAssurance level = RemovalLevel(
+                context.Account,
+                factorId,
+                rule
+            );
+            if (context.Proof is not null)
+            {
+                await RequireChangeProofAsync(
+                    context.Proof,
+                    level,
+                    context.Actor,
+                    context.Account,
+                    rule,
+                    cancellationToken
+                );
+            }
+            RequireOutsideCooldown(context, factorId, level);
         }
         AuthenticationAccount changed = ChangedCredentials(
             context.Account,
@@ -1118,11 +1160,43 @@ public sealed partial class StrongAuthenticationService(
     /// must still be at epoch, else Authentication.InvalidProof. A policy, when
     /// given, replaces the authority's (a blocked subject's continuation).
     /// </summary>
+    internal Task<AuthenticationOptions> BeginVerificationAsync(
+        StrongAuthenticationMethods method,
+        AuthenticationPurpose purpose,
+        LoginEpoch? epoch,
+        AuthenticationPolicy? policyOverride,
+        CancellationToken cancellationToken
+    ) =>
+        BeginVerificationAsync(
+            method,
+            purpose,
+            epoch,
+            policyOverride,
+            false,
+            cancellationToken
+        );
+
+    // A step-up begun with the accountChange purpose (RFC 0010): its proof
+    // is an account change proof.
+    internal Task<AuthenticationOptions> BeginAccountChangeAsync(
+        StrongAuthenticationMethods method,
+        CancellationToken cancellationToken
+    ) =>
+        BeginVerificationAsync(
+            method,
+            AuthenticationPurpose.StepUp,
+            null,
+            null,
+            true,
+            cancellationToken
+        );
+
     internal async Task<AuthenticationOptions> BeginVerificationAsync(
         StrongAuthenticationMethods method,
         AuthenticationPurpose purpose,
         LoginEpoch? epoch,
         AuthenticationPolicy? policyOverride,
+        bool accountChange,
         CancellationToken cancellationToken
     )
     {
@@ -1190,7 +1264,10 @@ public sealed partial class StrongAuthenticationService(
             state,
             _options.VerificationLifetime,
             account.CredentialVersion
-        );
+        ) with
+        {
+            AccountChange = accountChange,
+        };
         await store.CreateChallengeAsync(challenge, cancellationToken);
         return new(challenge.Id, json, challenge.ExpiresAt);
     }
@@ -1430,7 +1507,10 @@ public sealed partial class StrongAuthenticationService(
             challenge,
             achieved,
             apply,
-            cancellationToken
+            cancellationToken,
+            factorId: challenge.Method == StrongAuthenticationMethods.Totp
+                ? account.Totp?.Id
+                : null
         );
     }
 
@@ -1501,6 +1581,9 @@ public sealed partial class StrongAuthenticationService(
             );
         if (
             completion is null
+            // An account change proof belongs to an account change route
+            // alone (RFC 0010): refused here, still unspent.
+            || completion.AccountChange
             || !currentActor && !Meets(completion.Assurance, policy, minimum)
             // The session was authenticated before a security change the
             // proof already carries; redeeming would ride the old session.
@@ -1759,6 +1842,8 @@ public sealed partial class StrongAuthenticationService(
                             {
                                 Name = key.Name,
                                 LastUsedAt = mint ? usedAt : key.LastUsedAt,
+                                EnrollmentAssurance = key.EnrollmentAssurance,
+                                CooldownStartsAt = key.CooldownStartsAt,
                             }
                             : key
                     ),
@@ -1794,7 +1879,8 @@ public sealed partial class StrongAuthenticationService(
             challenge,
             achieved,
             Apply,
-            token
+            token,
+            factorId: asserted.Id
         );
     }
 
@@ -1815,7 +1901,8 @@ public sealed partial class StrongAuthenticationService(
         bool recentProviderSession = false,
         RememberedFactorGrant? remembered = null,
         string? actionChallengeId = null,
-        string? eventCode = null
+        string? eventCode = null,
+        string? factorId = null
     )
     {
         AuthenticationAccount read = account;
@@ -1846,6 +1933,8 @@ public sealed partial class StrongAuthenticationService(
                 RememberedFactorZoneFingerprint = remembered?.ZoneFingerprint,
                 RememberedFactorExpiresAt = remembered?.ExpiresAt,
                 ActionChallengeId = actionChallengeId,
+                AccountChange = challenge.AccountChange,
+                FactorId = challenge.AccountChange ? factorId : null,
             };
             ImmutableArray<AuthenticationCompletion> current =
             [
@@ -2024,6 +2113,64 @@ public sealed partial class StrongAuthenticationService(
         AuthenticationAccount account = await AccountAsync(subject, token);
         bool bootstrap =
             !HoldsFactor(account) && policy.AllowBootstrapEnrollment;
+        AccountChangeRule? rule = await AccountChangeRuleAsync(subject, token);
+        // FreshFactor (RFC 0010): the session never counts, only an account
+        // change proof does. The bootstrap rule and a Recovery replacement
+        // keep the session rule.
+        if (
+            rule is { FreshFactor: true }
+            && !bootstrap
+            && !(
+                policy.RequiredAssurance == AuthenticationAssurance.Recovery
+                && actor.Assurance == AuthenticationAssurance.Recovery
+            )
+        )
+        {
+            return await AccountChangeAsync(
+                actor,
+                policy,
+                account,
+                rule,
+                completing,
+                token
+            );
+        }
+        // A bootstrap in FreshFactor mode: the account change proof of this
+        // request, at Primary or above, stands in for the session's freshness.
+        ChallengeStepUp? change =
+            rule is { FreshFactor: true } && bootstrap
+                ? CurrentProof(actor, account)
+                : null;
+        if (
+            change is not null
+            && Fresh(
+                actor with
+                {
+                    AuthenticatedAt = change.AuthenticatedAt,
+                },
+                rule!.MaximumAge
+            )
+            && AuthenticationRules.Meets(
+                change.Assurance,
+                AuthenticationAssurance.Primary
+            )
+        )
+        {
+            actor = actor with
+            {
+                Assurance = AuthenticationRules.Meets(
+                    change.Assurance,
+                    actor.Assurance
+                )
+                    ? change.Assurance
+                    : actor.Assurance,
+                AuthenticatedAt = change.AuthenticatedAt,
+            };
+        }
+        else
+        {
+            change = null;
+        }
         AuthenticationAssurance required =
             bootstrap ? AuthenticationAssurance.Primary
             : policy.RequiredAssurance
@@ -2081,6 +2228,7 @@ public sealed partial class StrongAuthenticationService(
         // completion can accept it.
         ChallengeStepUp? stepUp =
             completing is not null ? carried
+            : change is not null ? change
             : _actorScope?.StepUp is { } proof
             && proof.Subject == subject
             && proof.Assurance == actor.Assurance
@@ -2098,7 +2246,72 @@ public sealed partial class StrongAuthenticationService(
                     SessionId = proof.SessionId,
                 }
             : null;
-        return new(actor, policy, account, stepUp);
+        return new(actor, policy, account, stepUp) { Rule = rule };
+    }
+
+    // Factor management in FreshFactor mode for a subject with a factor: the
+    // account change proof redeemed for this request or, on an enrollment
+    // completion, the one its begin recorded, at MultiFactor or the host's
+    // stricter level. A removal checks the removed factor's level after.
+    private async Task<ManagementContext> AccountChangeAsync(
+        AuthenticationActor actor,
+        AuthenticationPolicy policy,
+        AuthenticationAccount account,
+        AccountChangeRule rule,
+        (
+            string Id,
+            AuthenticationPurpose Purpose,
+            StrongAuthenticationMethods Method
+        )? completing,
+        CancellationToken token
+    )
+    {
+        ChallengeStepUp? proof = CurrentProof(actor, account);
+        ChallengeStepUp? carried = null;
+        if (proof is null && completing is { } begun)
+        {
+            carried = await CarriedAsync(
+                begun.Id,
+                begun.Purpose,
+                begun.Method,
+                actor,
+                policy,
+                account,
+                token
+            );
+            if (
+                carried is { AccountChange: true }
+                && carried.SessionId == actor.SessionId
+            )
+            {
+                proof = carried;
+            }
+            else
+            {
+                carried = null;
+            }
+        }
+        await RequireChangeProofAsync(
+            proof,
+            policy.RequiredAssurance
+            == AuthenticationAssurance.PhishingResistant
+                ? AuthenticationAssurance.PhishingResistant
+                : AuthenticationAssurance.MultiFactor,
+            actor,
+            account,
+            rule,
+            token
+        );
+        return new(
+            actor,
+            policy,
+            account,
+            completing is not null ? carried : proof
+        )
+        {
+            Rule = rule,
+            Proof = proof,
+        };
     }
 
     // Whether actor passes the freshness, assurance and security version
@@ -2847,7 +3060,15 @@ public sealed partial class StrongAuthenticationService(
         AuthenticationPolicy Policy,
         AuthenticationAccount Account,
         ChallengeStepUp? StepUp
-    );
+    )
+    {
+        // The subject's account change rule; null keeps the session rule.
+        public AccountChangeRule? Rule { get; init; }
+
+        // The account change proof that authorized a FreshFactor change of a
+        // subject with a factor; null otherwise.
+        public ChallengeStepUp? Proof { get; init; }
+    }
 
     // Replaces: the TOTP a Recovery-level swap replaces at completion.
     private sealed record TotpSetup(string Name, string Secret)

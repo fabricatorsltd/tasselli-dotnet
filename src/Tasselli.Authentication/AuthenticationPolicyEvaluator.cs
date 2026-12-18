@@ -348,6 +348,28 @@ public sealed class AuthenticationPolicyEvaluator
         CancellationToken cancellationToken = default
     ) => MfaPolicyAsync(subject, null, cancellationToken);
 
+    // The account change rule of subject: its MfaPolicy.AccountChange over
+    // the host options, the proof age held to StepUpMaximumAge.
+    internal async Task<AccountChangeRule> AccountChangeAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    )
+    {
+        MfaPolicy mfa = await MfaPolicyAsync(subject, cancellationToken);
+        TasselliAccountChangeOptions host = Options.AccountChange;
+        AccountChangePolicy? own = mfa.AccountChange;
+        return new(
+            own?.Mode ?? host.Mode,
+            own?.RemovalLevel ?? host.RemovalLevel,
+            host.MaximumAge < Options.StepUpMaximumAge
+                ? host.MaximumAge
+                : Options.StepUpMaximumAge,
+            own?.RecentFactorCooldown ?? host.RecentFactorCooldown,
+            host.SignalAfter,
+            mfa.AllowedFactors
+        );
+    }
+
     /// <summary>RequireTenantMfaAsync, returning the tenant facts it read so the access check of the same request reads them once.</summary>
     internal async Task<AuthenticationTenantFacts> RequireTenantFactsAsync(
         SessionIdentity session,

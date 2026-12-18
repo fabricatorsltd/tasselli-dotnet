@@ -121,6 +121,7 @@ public static class DeviceKeyRegistration
                 )
                 {
                     DeviceKeys = DeviceKeySupport.From(provider),
+                    AccountChanges = AccountChangeSupport.From(provider),
                 }
             )
         );

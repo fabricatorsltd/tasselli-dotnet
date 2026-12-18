@@ -162,12 +162,72 @@ public sealed partial class StrongAuthenticationService
     /// and the proof is accepted only by the verification of that challenge.
     /// It needs no biometric and changes nothing on the account.
     /// </summary>
-    public async Task<DeviceKeyChallenge> BeginDeviceKeyStepUpAsync(
+    public Task<DeviceKeyChallenge> BeginDeviceKeyStepUpAsync(
         string keyId,
         string? actionChallengeId = null,
         CancellationToken cancellationToken = default
+    ) =>
+        BeginDeviceKeyStepUpAsync(
+            keyId,
+            actionChallengeId,
+            false,
+            cancellationToken
+        );
+
+    /// <summary>
+    /// Verifies the signature of the message of a step-up
+    /// challenge and mints a one-use MultiFactor proof, as a TOTP code does.
+    /// A proof of an action challenge carries it and is redeemed only by that
+    /// action's verification.
+    /// </summary>
+    public async Task<AuthenticationTicket> CompleteDeviceKeyStepUpAsync(
+        string challengeId,
+        string signature,
+        CancellationToken cancellationToken = default
     )
     {
+        using Activity? activity = StartStepUp("device-key");
+        string purpose = "step-up";
+        try
+        {
+            AuthenticationTicket ticket =
+                await CompleteDeviceKeyStepUpCoreAsync(
+                    challengeId,
+                    signature,
+                    value => purpose = value,
+                    cancellationToken
+                );
+            DeviceKeyTelemetry.Verified(purpose, "verified");
+            return ticket;
+        }
+        catch (Exception error)
+            when (AuthenticationActivities.Fail(activity, error))
+        {
+            throw;
+        }
+        catch (StrongAuthenticationException error)
+        {
+            DeviceKeyTelemetry.Verified(
+                purpose,
+                DeviceKeyTelemetry.VerificationOutcome(error)
+            );
+            throw;
+        }
+    }
+
+    // accountChange begins an account change proof (RFC 0010); the message
+    // keeps purpose:step-up, and an action cannot be named with it.
+    internal async Task<DeviceKeyChallenge> BeginDeviceKeyStepUpAsync(
+        string keyId,
+        string? actionChallengeId,
+        bool accountChange,
+        CancellationToken cancellationToken
+    )
+    {
+        if (accountChange && actionChallengeId is not null)
+        {
+            throw Error("Authentication.InvalidInput");
+        }
         DeviceKeySupport support = Support();
         AuthenticationActor actor = await ActorAsync(cancellationToken);
         AuthenticationSubject subject = RequireSubject(actor);
@@ -248,6 +308,7 @@ public sealed partial class StrongAuthenticationService
                     ActionChallengeId = actionChallengeId,
                 }
             ),
+            AccountChange = accountChange,
         };
         await store.CreateChallengeAsync(challenge, cancellationToken);
         return new(
@@ -255,47 +316,6 @@ public sealed partial class StrongAuthenticationService
             Base64Url.EncodeToString(message),
             challenge.ExpiresAt
         );
-    }
-
-    /// <summary>
-    /// Verifies the signature of the message of a step-up
-    /// challenge and mints a one-use MultiFactor proof, as a TOTP code does.
-    /// A proof of an action challenge carries it and is redeemed only by that
-    /// action's verification.
-    /// </summary>
-    public async Task<AuthenticationTicket> CompleteDeviceKeyStepUpAsync(
-        string challengeId,
-        string signature,
-        CancellationToken cancellationToken = default
-    )
-    {
-        using Activity? activity = StartStepUp("device-key");
-        string purpose = "step-up";
-        try
-        {
-            AuthenticationTicket ticket =
-                await CompleteDeviceKeyStepUpCoreAsync(
-                    challengeId,
-                    signature,
-                    value => purpose = value,
-                    cancellationToken
-                );
-            DeviceKeyTelemetry.Verified(purpose, "verified");
-            return ticket;
-        }
-        catch (Exception error)
-            when (AuthenticationActivities.Fail(activity, error))
-        {
-            throw;
-        }
-        catch (StrongAuthenticationException error)
-        {
-            DeviceKeyTelemetry.Verified(
-                purpose,
-                DeviceKeyTelemetry.VerificationOutcome(error)
-            );
-            throw;
-        }
     }
 
     /// <summary>The login flow's second factor: begins a sign-in signature with a device key of the continuation's client. The account read that stamps the challenge must still be at epoch; a policy, when given, replaces the authority's.</summary>
@@ -599,6 +619,9 @@ public sealed partial class StrongAuthenticationService
             replaces is not null && replacing
                 ? EndOthers(context)
                 : (null, false);
+        (AuthenticationAssurance? level, DateTimeOffset? start) = Enrolled(
+            context
+        );
         DeviceKeyCredential enrolled = new(
             keyId,
             state.Name!,
@@ -609,6 +632,8 @@ public sealed partial class StrongAuthenticationService
         )
         {
             Attestation = verdict,
+            EnrollmentAssurance = level,
+            CooldownStartsAt = start,
         };
         ImmutableArray<string> codes = [];
         await CommitRetryingAsync(
@@ -647,7 +672,7 @@ public sealed partial class StrongAuthenticationService
                     codes = NewRecoveryCodes();
                     hashes = [.. codes.Select(AuthenticationRules.Hash)];
                 }
-                return Bumped(
+                AuthenticationAccount changed = Bumped(
                     ChangedCredentials(fresh, context.Policy),
                     bump
                 ) with
@@ -655,6 +680,15 @@ public sealed partial class StrongAuthenticationService
                     DeviceKeys = kept.Add(enrolled),
                     RecoveryHashes = hashes,
                 };
+                // Codes of a first-factor commit count as old (RFC 0010).
+                return codes.IsEmpty
+                    ? changed
+                    : changed with
+                    {
+                        RecoveryIssuedAt = null,
+                        RecoveryIssueAssurance = null,
+                        RecoveryCooldownStartsAt = null,
+                    };
             },
             cancellationToken,
             keep,
@@ -776,7 +810,8 @@ public sealed partial class StrongAuthenticationService
             Apply,
             cancellationToken,
             actionChallengeId: state.ActionChallengeId,
-            eventCode: "Authentication.DeviceKeyVerified"
+            eventCode: "Authentication.DeviceKeyVerified",
+            factorId: key.Id
         );
     }
 

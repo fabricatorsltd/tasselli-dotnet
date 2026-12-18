@@ -1032,8 +1032,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                                 or StrongAuthenticationMethods.Primary
                                 or StrongAuthenticationMethods.DeviceKey
                         // A device key proof signed for an action belongs to
-                        // that action's verification, not to an elevation.
+                        // that action's verification, not to an elevation,
+                        // and an account change proof to its change.
                         && value.ActionChallengeId == null
+                        && !value.AccountChange
                         && (request.Policy.Methods & value.Method)
                             == value.Method
                         && value.Assurance

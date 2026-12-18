@@ -305,6 +305,7 @@ public static class TasselliAssurance
         )
         {
             DeviceKeys = DeviceKeySupport.From(services),
+            AccountChanges = AccountChangeSupport.From(services),
         };
 
     internal static (AssuranceRequirement?, bool) Fold(
