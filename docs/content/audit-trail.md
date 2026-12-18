@@ -701,7 +701,9 @@ builder.Services.AddTasselliAuditSealer<AppDbContext>(
   whose last checkpoint is oldest, so busy partitions cannot starve the others.
 - `sealerContextFactory` should connect as the sealer database principal. Without
   it the sealer uses the application factory and logs a warning at start,
-  because then the application principal can also write seals.
+  because then the application principal can also write seals. Set
+  `RequireSealerContextFactory` to refuse start instead, as you should when the
+  application principal cannot read every chain (see "Row-level security").
 - A checkpoint is signed with ES256 (P-256, SHA-256). The default signer reads
   PEM keys from `Signing.Keys`; read them from your secret store, never from
   configuration in source control. The first key valid at the time of a
@@ -721,7 +723,10 @@ builder.Services.AddTasselliAuditSealer<AppDbContext>(
   it reports orphaned entries (`tasselli.audit.orphan_entries`) and removes
   pending rows that match no entry (`tasselli.audit.pending_rejected`). After
   a pending row was deleted by hand, call
-  `AuditTrailMaintenance<TContext>.RequeueOrphansAsync` to re-insert it.
+  `AuditTrailMaintenance<TContext>.RequeueOrphansAsync` to re-insert it. The
+  orphan count and the requeue run on the application factory, or on the
+  `maintenanceContextFactory` passed to `AddTasselliAuditSealer`; the cleanup
+  runs on the sealer factory.
 - To drive sealing yourself, resolve `AuditSealer` and call `SealPendingAsync`.
 
 What the chain detects: an edited entry, a deleted entry (a gap), an inserted
@@ -2227,8 +2232,9 @@ nothing stops the application from writing seals. Treat SQLite as integrity by
 detection only, suitable for tests and single-node installs. Prefer WAL mode.
 PostgreSQL needs no further setting.
 
-Optional database features such as SQL Server ledger tables, PostgreSQL
-row-level security and write-once backups are your choice and are not required.
+Optional database features such as SQL Server ledger tables and write-once
+backups are your choice and are not required. Row-level security is optional
+too; "Row-level security" below describes the setup Tasselli tests.
 
 #### Grants with a database per tenant
 
@@ -2262,6 +2268,145 @@ describe, and Tasselli does not detect it (see
 [tenant databases](doc:tenant-databases)). Only the built-in router refuses a
 missing retention principal at start. Test the roles yourself: open each one
 and try an `UPDATE` of `audit_entries`, which every principal must be refused.
+
+### Row-level security
+
+With a shared schema and a tenant column, row-level security can stop the
+application principal from reading or writing another tenant's audit rows. A
+product transaction only inserts into `audit_entries` and `audit_pending`, so
+the application principal can run under a policy that admits its own tenant's
+chains. The other principals cannot:
+
+| Principal | Reads and writes | Under row-level security |
+| --- | --- | --- |
+| Application | Its tenant's entries and pending rows | A tenant policy |
+| Sealer | Every chain with pending entries | Must see every chain |
+| Retention | Every chain it retires | Must see every chain |
+| Maintenance | Orphans across every chain, and requeues them into `audit_pending` | Must see every chain, and insert into `audit_pending` |
+
+Pass all three factories, and set `RequireSealerContextFactory`, so nothing
+falls back to the application principal:
+
+```csharp
+builder.Services.AddTasselliAuditSealer<AppDbContext>(
+    options =>
+    {
+        options.Signing.Keys = [new AuditSigningKey("2026-11", pemFromVault)];
+        options.RequireSealerContextFactory = true;
+    },
+    sealerContextFactory: provider => sealerFactory,
+    maintenanceContextFactory: provider => maintenanceFactory
+);
+```
+
+Without `maintenanceContextFactory` the orphan count and the requeue run as the
+application principal, which then sees only the tenant of its transaction, or
+none: the count is too low and no error says so.
+
+Write the policy on `ChainId`. A Records chain is `Records:` followed by the
+partition, so with a resolver that answers the tenant key the policy admits
+`Records:{tenant}` and the retention class chains `Records:{tenant}.{class}`.
+A record your resolver sends to `default` lands in `Records:default`, which a
+tenant policy refuses: either never answer `default` for tenant data, or admit
+`Records:default` for the principal that writes it.
+
+Set the tenant once per transaction with `set_config(..., true)`. Connections
+are pooled, so a session-wide setting would carry one tenant's value into the
+next request that reuses the connection. A transaction-local setting ends with
+the transaction, so every `SaveChanges` that writes audit rows must run inside
+a transaction that set it first. Tasselli's own reads, such as export, the
+change log reader and verification, open their own contexts: run them as a
+principal with an open policy, or set the tenant for them yourself. Tasselli
+does not test that part.
+
+How the partition scope meets a `WITH CHECK` policy:
+
+- `BeginPartition` sends every entry of the flow to the scope's partition. The
+  tenant of the transaction must be the one that partition names, or the
+  insert is refused and the whole `SaveChanges` rolls back, product rows
+  included.
+- A cross-partition scope (`Begin(..., crossPartition: true)`, or a nested
+  `BeginPartition` under it) writes entries into several tenants' chains in
+  one `SaveChanges`, which is one transaction. A policy that admits one tenant
+  refuses it as a whole. Run those staff flows as a principal whose policy
+  admits the tenants involved, or save once per tenant.
+
+The recommended choice is an open policy per role: `USING (true)` limited with
+`TO` to the sealer, retention and maintenance roles. Each role then sees every
+audit row and nothing more, and the policies of your product tables do not
+change. The alternative is `ALTER ROLE ... BYPASSRLS` for those roles. It is
+shorter, but it bypasses every policy of every table in the database, product
+tables included, and only a superuser can grant it.
+
+PostgreSQL row-level security for the audit tables. Run it after the grants
+script; it adds a maintenance role, keeps `app.tenant` as the setting name and
+puts the application principal under `FORCE ROW LEVEL SECURITY`. Tasselli's
+PostgreSQL tests run it, then write, seal, scan for orphans and requeue under
+these roles:
+
+```sql
+CREATE ROLE audit_maintenance LOGIN;
+GRANT USAGE ON SCHEMA audit TO audit_maintenance;
+GRANT SELECT ON audit.audit_entries, audit.audit_seals TO audit_maintenance;
+GRANT SELECT, INSERT ON audit.audit_pending TO audit_maintenance;
+
+ALTER TABLE audit.audit_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit.audit_entries FORCE ROW LEVEL SECURITY;
+ALTER TABLE audit.audit_pending ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit.audit_pending FORCE ROW LEVEL SECURITY;
+
+-- The tenant of the transaction; no row while none is set.
+CREATE POLICY tenant_entries ON audit.audit_entries TO audit_app
+    USING ("ChainId" = 'Records:' || NULLIF(current_setting('app.tenant', true), '')
+        OR starts_with("ChainId",
+            'Records:' || NULLIF(current_setting('app.tenant', true), '') || '.'))
+    WITH CHECK ("ChainId" = 'Records:' || NULLIF(current_setting('app.tenant', true), '')
+        OR starts_with("ChainId",
+            'Records:' || NULLIF(current_setting('app.tenant', true), '') || '.'));
+CREATE POLICY tenant_pending ON audit.audit_pending TO audit_app
+    USING ("ChainId" = 'Records:' || NULLIF(current_setting('app.tenant', true), '')
+        OR starts_with("ChainId",
+            'Records:' || NULLIF(current_setting('app.tenant', true), '') || '.'))
+    WITH CHECK ("ChainId" = 'Records:' || NULLIF(current_setting('app.tenant', true), '')
+        OR starts_with("ChainId",
+            'Records:' || NULLIF(current_setting('app.tenant', true), '') || '.'));
+
+-- Every chain for the principals that work across tenants.
+CREATE POLICY every_chain_entries ON audit.audit_entries
+    TO audit_sealer, audit_retention, audit_maintenance USING (true);
+CREATE POLICY every_chain_pending ON audit.audit_pending
+    TO audit_sealer, audit_retention, audit_maintenance USING (true);
+```
+
+In each transaction that writes audit rows, before `SaveChanges`:
+
+```csharp
+await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+await context.Database.ExecuteSqlAsync(
+    $"SELECT set_config('app.tenant', {tenantKey}, true)", cancellationToken);
+await context.SaveChangesAsync(cancellationToken);
+await transaction.CommitAsync(cancellationToken);
+```
+
+`FORCE` also puts the table owner under the policies. The migration owner runs
+DDL, which policies do not affect; give it a policy of its own or `BYPASSRLS`
+only if your migrations move audit rows. The other audit tables (`audit_seals`,
+`audit_chain_heads`, `audit_checkpoints`, `audit_retirements`) and the access
+chain tables are left without policies here: the application principal cannot
+write them, and once you enable row-level security on one, every principal that
+reads it needs a policy.
+
+SQL Server. **Not verified against a live SQL Server.** Create a security
+policy with a `FILTER` predicate and a `BLOCK` predicate `AFTER INSERT` on
+`audit_entries` and `audit_pending`. Both call an inline table-valued function
+that compares `ChainId` with the tenant read from `SESSION_CONTEXT`, and admits
+the sealer, retention and maintenance roles inside the predicate itself, for
+example with `IS_MEMBER('audit_sealer') = 1`, because SQL Server has no
+per-role policy. Set the tenant with `sp_set_session_context` at the start of
+each transaction, and never rely on a value that an earlier use of a pooled
+connection left behind. Keep `READ_COMMITTED_SNAPSHOT ON`: the
+predicate adds reads to every query, and without it the sealer waits for
+uncommitted product inserts as described above.
 
 ## Errors and metrics
 

@@ -153,6 +153,22 @@
   `SignalAfter` è raggiunto; il contatore
   `tasselli.account_change.checks{operation,outcome}` è sul meter
   `Tasselli.Authentication`.
+- Audit trail sotto row-level security forzata (#19), spento per impostazione
+  predefinita. `AuditSealerOptions.RequireSealerContextFactory` fa fallire l'avvio
+  quando `AddTasselliAuditSealer` non ha ricevuto una `sealerContextFactory`, o ne ha
+  ricevuta una che restituisce null, invece di sigillare con la factory
+  dell'applicazione e un warning. Un nuovo overload di `AddTasselliAuditSealer`
+  accetta una `maintenanceContextFactory` per il conteggio degli orfani e la rimessa
+  in coda di `AuditTrailMaintenance<TContext>`, compresa la manutenzione ospitata;
+  senza, girano sulla factory dell'applicazione come prima, e sotto una policy per
+  tenant contano meno orfani senza alcun errore. La guida dell'audit acquisisce una
+  sezione "Row-level security": i principal del sealer, della retention e della
+  manutenzione devono vedere ogni chain, una policy PostgreSQL su `ChainId` con il
+  tenant impostato per transazione tramite `set_config(..., true)`, come
+  `BeginPartition` e gli scope cross-partition incontrano una policy `WITH CHECK`, le
+  policy aperte per ruolo al posto di `BYPASSRLS`, e una nota non verificata per SQL
+  Server. I test PostgreSQL di Tasselli eseguono il suo script. L'overload esistente
+  mantiene la sua firma, quindi non serve ricompilare nulla.
 - Corretto: `EfStrongAuthenticationStore.PruneSessionsAsync` elimina anche le
   challenge di autenticazione forte scadute, consumate o no, fino a `batchSize`
   per chiamata, così `authentication_challenges` non cresce più senza limite.

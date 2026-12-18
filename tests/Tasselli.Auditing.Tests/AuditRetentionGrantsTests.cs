@@ -2,7 +2,9 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using Tasselli.Application.Auditing;
 using Tasselli.Auditing;
@@ -345,6 +347,257 @@ public sealed class AuditRetentionGrantsTests
         }
     }
 
+    [PostgresFact, Trait("Category", "Postgres")]
+    [SuppressMessage(
+        "Security",
+        "CA2100",
+        Justification = "The documented scripts and generated role names; tests may run SQL."
+    )]
+    public async Task PostgresRowLevelSecurityScriptKeepsSealingAndMaintenanceWorking()
+    {
+        // The scripts under test are the PostgreSQL ones.
+        if (TestServer.UsesSqlServer)
+        {
+            return;
+        }
+        string suffix = Guid.NewGuid().ToString("N")[..12];
+        string database = TestServer.NewDatabase("rls");
+        string owner = TestServer.ConnectionString(database, pooling: false);
+        string[] roles =
+        [
+            "audit_app_" + suffix,
+            "audit_sealer_" + suffix,
+            "audit_retention_" + suffix,
+            "audit_maintenance_" + suffix,
+        ];
+        await using (
+            GrantsContext context = new RoleFactory(owner).CreateDbContext()
+        )
+        {
+            await context.Database.EnsureCreatedAsync();
+        }
+        try
+        {
+            string script = (Script() + "\n" + RowLevelSecurityScript())
+                .Replace("audit_app", roles[0], StringComparison.Ordinal)
+                .Replace("audit_sealer", roles[1], StringComparison.Ordinal)
+                .Replace("audit_retention", roles[2], StringComparison.Ordinal)
+                .Replace(
+                    "audit_maintenance",
+                    roles[3],
+                    StringComparison.Ordinal
+                );
+            await using (var connection = new NpgsqlConnection(owner))
+            {
+                await connection.OpenAsync();
+                await using NpgsqlCommand command = connection.CreateCommand();
+                command.CommandText = script;
+                await command.ExecuteNonQueryAsync();
+            }
+            await SealAndMaintainUnderPoliciesAsync(owner, roles);
+        }
+        finally
+        {
+            await using var cleanup = new NpgsqlConnection(
+                TestServer.ConnectionString("postgres", pooling: false)
+            );
+            await cleanup.OpenAsync();
+            await using NpgsqlCommand drop = cleanup.CreateCommand();
+            drop.CommandText =
+                "DROP DATABASE IF EXISTS \""
+                + database
+                + "\" WITH (FORCE); "
+                + string.Join(
+                    " ",
+                    roles.Select(role => "DROP ROLE IF EXISTS " + role + ";")
+                );
+            await drop.ExecuteNonQueryAsync();
+        }
+    }
+
+    private static async Task SealAndMaintainUnderPoliciesAsync(
+        string owner,
+        string[] roles
+    )
+    {
+        RoleFactory As(string role) =>
+            new(
+                new NpgsqlConnectionStringBuilder(owner)
+                {
+                    Options = "-c role=" + role,
+                }.ConnectionString
+            );
+        RoleFactory app = As(roles[0]);
+        RoleFactory sealer = As(roles[1]);
+        RoleFactory maintenance = As(roles[3]);
+        var clock = new TestClock(AuditFixture.Start);
+        using var signer = new PemAuditCheckpointSigner(
+            new AuditCheckpointSigningOptions
+            {
+                Keys = [new("k1", AuditFixture.Pem())],
+            }
+        );
+        var records = new AuditChainSealer(
+            new AuditSealerSettings(),
+            signer,
+            [],
+            clock
+        );
+        var sealerSource = new EfRecordsChainSource<GrantsContext>(sealer);
+        string[] chains = ["Records:t1", "Records:t2.long"];
+
+        // Audited saves: each tenant writes its own chain in a transaction
+        // that set the tenant.
+        await WriteAsync(app, "t1", chains[0], clock, pending: true);
+        await WriteAsync(app, "t2", chains[1], clock, pending: true);
+
+        // The application sees its tenant's rows only, and none without one.
+        await using (GrantsContext context = app.CreateDbContext())
+        {
+            Assert.Equal(0, await context.Set<AuditEntryRecord>().CountAsync());
+            await using var transaction =
+                await context.Database.BeginTransactionAsync();
+            await SetTenantAsync(context, "t1");
+            Assert.Equal(
+                new[] { chains[0] },
+                await context
+                    .Set<AuditEntryRecord>()
+                    .Select(entry => entry.ChainId)
+                    .ToListAsync()
+            );
+        }
+
+        // WITH CHECK refuses an entry for another tenant's chain.
+        DbUpdateException refused = await Assert.ThrowsAnyAsync<DbUpdateException>(
+            () => WriteAsync(app, "t1", chains[1], clock, pending: true)
+        );
+        PostgresException check = Assert.IsType<PostgresException>(
+            refused.InnerException
+        );
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, check.SqlState);
+        Assert.Contains(
+            "row-level security",
+            check.MessageText,
+            StringComparison.Ordinal
+        );
+
+        // The sealer sees and seals every tenant's chain.
+        Assert.Equal(
+            chains.Order(StringComparer.Ordinal),
+            (await sealerSource.ListPendingChainsAsync(100, default)).Order(
+                StringComparer.Ordinal
+            )
+        );
+        foreach (string chain in chains)
+        {
+            Assert.Equal(
+                1,
+                await records.SealAsync(sealerSource, chain, "sealer", default)
+            );
+        }
+
+        // Entries without a pending row in both tenants: the orphan scan on
+        // the maintenance factory sees both, the application's sees none.
+        await WriteAsync(app, "t1", chains[0], clock, pending: false);
+        await WriteAsync(app, "t2", chains[1], clock, pending: false);
+        clock.Advance(TimeSpan.FromHours(2));
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddSingleton<IDbContextFactory<GrantsContext>>(app);
+        services.AddTasselliAuditTrail<GrantsContext>();
+        services.AddTasselliAuditSealer<GrantsContext>(
+            options => options.RequireSealerContextFactory = true,
+            _ => sealer,
+            _ => maintenance
+        );
+        await using ServiceProvider provider = services.BuildServiceProvider(
+            validateScopes: true
+        );
+        Assert.True(
+            provider
+                .GetRequiredService<IOptions<AuditSealerOptions>>()
+                .Value.RequireSealerContextFactory
+        );
+        AuditTrailMaintenance<GrantsContext> trail =
+            provider.GetRequiredService<AuditTrailMaintenance<GrantsContext>>();
+        var applicationOnly = new AuditTrailMaintenance<GrantsContext>(
+            new AuditSealerContextFactory<GrantsContext>(sealer, false),
+            app,
+            Microsoft.Extensions.Options.Options.Create(
+                new AuditSealerOptions()
+            ),
+            clock,
+            NullLogger<AuditTrailMaintenance<GrantsContext>>.Instance
+        );
+        Assert.Equal(0, await applicationOnly.CountOrphansAsync(default));
+        Assert.Equal(2, await trail.CountOrphansAsync(default));
+        Assert.Equal(2, await trail.RequeueOrphansAsync());
+        Assert.Equal(0, await trail.CountOrphansAsync(default));
+        foreach (string chain in chains)
+        {
+            Assert.Equal(
+                1,
+                await records.SealAsync(sealerSource, chain, "sealer", default)
+            );
+        }
+
+        // The maintenance role writes no seal.
+        await Denied(maintenance, context =>
+            context.Set<AuditSealRecord>().ExecuteDeleteAsync()
+        );
+    }
+
+    private static async Task WriteAsync(
+        RoleFactory role,
+        string tenant,
+        string chain,
+        TestClock clock,
+        bool pending
+    )
+    {
+        await using GrantsContext context = role.CreateDbContext();
+        await using var transaction =
+            await context.Database.BeginTransactionAsync();
+        await SetTenantAsync(context, tenant);
+        var entry = new AuditEntryRecord
+        {
+            Id = Guid.CreateVersion7(),
+            ChainId = chain,
+            RecordedUtcTicks = clock.GetUtcNow().UtcTicks,
+            Stream = AuditStream.Records,
+            Action = AuditAction.Created,
+            EntityType = "batch",
+            EntityKey = "[\"b-" + Guid.NewGuid().ToString("N") + "\"]",
+            PerformedByKey = "staff-1",
+            ActorKind = AuditActorKind.User,
+            TransactionId = Guid.NewGuid(),
+            PayloadVersion = 1,
+            Payload = "[]",
+        };
+        entry.ContentHash = entry.ToContent().ComputeHash();
+        context.Add(entry);
+        if (pending)
+        {
+            context.Add(
+                new AuditPendingRecord
+                {
+                    EntryId = entry.Id,
+                    ChainId = chain,
+                    RecordedUtcTicks = entry.RecordedUtcTicks,
+                }
+            );
+        }
+        await context.SaveChangesAsync();
+        await transaction.CommitAsync();
+    }
+
+    // As the guide shows: transaction-local, because connections are pooled.
+    private static Task SetTenantAsync(GrantsContext context, string tenant) =>
+        context.Database.ExecuteSqlAsync(
+            $"SELECT set_config('app.tenant', {tenant}, true)"
+        );
+
     private static Task<int> Insert(GrantsContext context, object row)
     {
         context.Add(row);
@@ -379,6 +632,25 @@ public sealed class AuditRetentionGrantsTests
         Assert.True(
             section >= 0,
             "The PostgreSQL grants paragraph is missing."
+        );
+        int start = text.IndexOf("```sql\n", section, StringComparison.Ordinal);
+        int end = text.IndexOf("\n```", start + 7, StringComparison.Ordinal);
+        return text[(start + 7)..end];
+    }
+
+    // The fenced sql block after the PostgreSQL paragraph of the row-level
+    // security section.
+    private static string RowLevelSecurityScript()
+    {
+        string path = Path.Combine(Root(), "docs", "content", "audit-trail.md");
+        string text = File.ReadAllText(path);
+        int section = text.IndexOf(
+            "PostgreSQL row-level security for the audit tables.",
+            StringComparison.Ordinal
+        );
+        Assert.True(
+            section >= 0,
+            "The PostgreSQL row-level security paragraph is missing."
         );
         int start = text.IndexOf("```sql\n", section, StringComparison.Ordinal);
         int end = text.IndexOf("\n```", start + 7, StringComparison.Ordinal);
