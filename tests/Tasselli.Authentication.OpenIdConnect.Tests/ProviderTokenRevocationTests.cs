@@ -901,7 +901,7 @@ public sealed class ProviderTokenRevocationTests
         Assert.Equal(ProviderTokenRevocationOutcome.Revoked, result.Outcome);
         Assert.Empty(rig.Provider.Seen);
         Assert.NotNull(seen);
-        Assert.Equal(Token, seen.Request.Token);
+        Assert.Equal(Token, seen.Request.RevealToken());
         Assert.Null(seen.Definition);
         Assert.Equal("host-secret", secret);
         Assert.Throws<InvalidOperationException>(() => seen.Client);

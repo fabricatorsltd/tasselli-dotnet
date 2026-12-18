@@ -33,7 +33,7 @@ public sealed class ProviderTokenContractTests
     }
 
     // Log destructuring (Serilog's @) and serializers that ignore the
-    // System.Text.Json attributes read every public property.
+    // System.Text.Json attributes read every public property and field.
     [Fact]
     public void NoPublicPropertyOfTheTokenCarriersReturnsAToken()
     {
@@ -48,18 +48,45 @@ public sealed class ProviderTokenContractTests
                 "email",
                 ["email"]
             ),
+            new ProviderTokenRevocationRequest(
+                new("apple", "https://appleid.apple.com", "subject"),
+                "com.example.app",
+                Refresh,
+                ProviderTokenType.RefreshToken
+            ),
         ];
 
         foreach (object carrier in carriers)
         {
-            foreach (
-                PropertyInfo property in carrier
-                    .GetType()
-                    .GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            )
+            Type type = carrier.GetType();
+            BindingFlags visible = BindingFlags.Public | BindingFlags.Instance;
+            // No string member named like a token, whatever it holds.
+            Assert.DoesNotContain(
+                type.GetProperties(visible),
+                property =>
+                    property.PropertyType == typeof(string)
+                    && property.Name.EndsWith(
+                        "Token",
+                        StringComparison.Ordinal
+                    )
+            );
+            Assert.DoesNotContain(
+                type.GetFields(visible),
+                field =>
+                    field.FieldType == typeof(string)
+                    && field.Name.EndsWith("Token", StringComparison.Ordinal)
+            );
+            IEnumerable<object?> values =
+            [
+                .. type.GetProperties(visible)
+                    .Select(property => property.GetValue(carrier)),
+                .. type.GetFields(visible)
+                    .Select(field => field.GetValue(carrier)),
+            ];
+            foreach (object? value in values)
             {
                 string text = Convert.ToString(
-                    property.GetValue(carrier),
+                    value,
                     CultureInfo.InvariantCulture
                 ) ?? "";
                 Assert.DoesNotContain(Refresh, text, StringComparison.Ordinal);
@@ -91,7 +118,7 @@ public sealed class ProviderTokenContractTests
         string json = JsonSerializer.Serialize(request);
         Assert.DoesNotContain(Refresh, json, StringComparison.Ordinal);
         Assert.Contains("com.example.app", json, StringComparison.Ordinal);
-        Assert.Equal(Refresh, request.Token);
+        Assert.Equal(Refresh, request.RevealToken());
         Assert.Equal("[provider account key]", request.Account.ToString());
     }
 

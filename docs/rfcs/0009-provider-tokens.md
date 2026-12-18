@@ -654,8 +654,8 @@ public sealed class ProviderTokenRevocationRequest
         ProviderTokenType type);
     public ProviderAccountKey Account { get; }
     public string OAuthClientId { get; }
-    [JsonIgnore] public string Token { get; }
     public ProviderTokenType Type { get; }
+    public string RevealToken();
     public override string ToString() => "[provider token revocation request]";
 }
 
@@ -1384,7 +1384,7 @@ Implementation notes for phase two, where the code reads this document one way:
 | Threat | Scenario | Control |
 | --- | --- | --- |
 | Token leak through state | Tokens end up in the auth cookie, ticket, correlation state or a redirect | `SaveTokens` stays false; tokens are kept only in a request item removed in `finally`; tests inspect every cookie and the ticket. |
-| Token leak through logs and errors | An exception or log line quotes a token or a provider response | Capture and revocation catch every exception and log a code; no exception text is logged; types redact `ToString` and ignore tokens in JSON; tags hold no identifiers. |
+| Token leak through logs and errors | An exception or log line quotes a token or a provider response | Capture and revocation catch every exception and log a code; no exception text is logged; types redact `ToString` and expose tokens only through methods, never properties, so no serializer or log destructuring reads them; tags hold no identifiers. |
 | Token leak to clients | A product returns `ProviderTokens` in a DTO | No Tasselli route returns tokens; `ProviderTokens` exposes them only through methods; the guide says so. Products own their sinks. |
 | Code injection (native) | An attacker sends a victim's or their own authorization code with a valid ID token of another account, to bind foreign tokens | The redeemed ID token must validate and name the same issuer and subject as the validated one; a mismatch drops the tokens and raises a High signal. |
 | Code replay (native) | A captured request body is sent again | The challenge is consumed before redemption; a replay fails at consumption as today. The provider also refuses a second use of the code. |

@@ -208,7 +208,7 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Equal(1, await h.PassAsync());
         Assert.Equal(
             "google-refresh",
-            Assert.Single(h.Revocation.Requests).Token
+            Assert.Single(h.Revocation.Requests).RevealToken()
         );
     }
 
@@ -335,7 +335,7 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Equal(3, (await h.CodesAsync())["Stored"]);
         await h.Store.QueueRevocationAsync(h.Other, null, default);
         Assert.Equal(1, await h.PassAsync());
-        Assert.Equal("refreshed", Assert.Single(h.Revocation.Requests).Token);
+        Assert.Equal("refreshed", Assert.Single(h.Revocation.Requests).RevealToken());
     }
 
     [Fact]
@@ -959,7 +959,7 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Equal(1, await h.PassAsync());
         Assert.Equal(
             "second-token",
-            Assert.Single(h.Revocation.Requests).Token
+            Assert.Single(h.Revocation.Requests).RevealToken()
         );
 
         // A new login after an unlink puts the queued row back to Active: the
@@ -1050,7 +1050,7 @@ public sealed partial class ProviderGrantStoreTests
             h.Revocation.Requests.Where(request =>
                     request.Account.ProviderId == "google"
                 )
-                .Select(request => request.Token)
+                .Select(request => request.RevealToken())
                 .Order()
         );
         Assert.All(
@@ -1212,7 +1212,7 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Equal(2, await h.PassAsync());
         Assert.Equal<string>(
             ["app-2", "web-1"],
-            h.Revocation.Requests.Select(request => request.Token).Order()
+            h.Revocation.Requests.Select(request => request.RevealToken()).Order()
         );
     }
 

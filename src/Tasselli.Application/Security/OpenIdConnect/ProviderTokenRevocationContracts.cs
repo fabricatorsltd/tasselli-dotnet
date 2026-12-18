@@ -1,15 +1,12 @@
-using System.Text.Json.Serialization;
-
 namespace Tasselli.Application.Security.OpenIdConnect;
 
-/// <summary>One provider token to revoke, with the account and OAuth client it was issued to.</summary>
+/// <summary>One provider token to revoke, with the account and OAuth client it was issued to. ToString is redacted, and the token is a method, not a property, so no serializer or log destructuring reads it.</summary>
 public sealed class ProviderTokenRevocationRequest
 {
+    private readonly string _token;
+
     public ProviderAccountKey Account { get; }
     public string OAuthClientId { get; }
-
-    [JsonIgnore]
-    public string Token { get; }
 
     public ProviderTokenType Type { get; }
 
@@ -33,9 +30,12 @@ public sealed class ProviderTokenRevocationRequest
         }
         Account = account;
         OAuthClientId = oauthClientId;
-        Token = token;
+        _token = token;
         Type = type;
     }
+
+    /// <summary>The token to revoke.</summary>
+    public string RevealToken() => _token;
 
     public override string ToString() => "[provider token revocation request]";
 

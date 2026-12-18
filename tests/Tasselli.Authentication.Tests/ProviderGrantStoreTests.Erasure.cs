@@ -193,7 +193,7 @@ public sealed partial class ProviderGrantStoreTests
         report = Assert.Single(await Erase(h, h.Subject));
         Assert.Equal(SubjectErasureOutcome.Done, report.Outcome);
         Assert.Equal(1, report.Deleted);
-        Assert.Equal("new-token", h.Revocation.Requests[^1].Token);
+        Assert.Equal("new-token", h.Revocation.Requests[^1].RevealToken());
         Assert.Empty(await h.RowsAsync());
     }
 
@@ -239,7 +239,7 @@ public sealed partial class ProviderGrantStoreTests
         // ...and the new owner's unlink does.
         await h.Store.QueueRevocationAsync(h.Other, "apple", default);
         Assert.Equal(1, await h.PassAsync());
-        Assert.Equal("second-token", h.Revocation.Requests[^1].Token);
+        Assert.Equal("second-token", h.Revocation.Requests[^1].RevealToken());
         Assert.Empty(await h.RowsAsync());
     }
 

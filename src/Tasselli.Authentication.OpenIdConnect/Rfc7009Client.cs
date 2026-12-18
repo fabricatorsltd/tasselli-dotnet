@@ -24,7 +24,7 @@ internal static class Rfc7009Client
     {
         var form = new List<KeyValuePair<string, string>>
         {
-            new("token", request.Token),
+            new("token", request.RevealToken()),
         };
         if (sendHint)
         {

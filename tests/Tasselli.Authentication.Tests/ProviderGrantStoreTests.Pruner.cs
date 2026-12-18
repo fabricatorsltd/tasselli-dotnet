@@ -180,7 +180,7 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Equal(0, await h.PassAsync());
         h.F.Clock.Advance(TimeSpan.FromMinutes(16));
         Assert.Equal(1, await h.PassAsync());
-        Assert.Equal("new-token", h.Revocation.Requests[^1].Token);
+        Assert.Equal("new-token", h.Revocation.Requests[^1].RevealToken());
         Assert.Empty(await h.RowsAsync());
         Assert.Equal(before - 1, metrics.Pending);
     }

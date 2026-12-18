@@ -312,7 +312,7 @@ public sealed class GitHubRevocation : IProviderTokenRevocationAdapter
             new Uri("https://api.github.com/applications/"
                 + Uri.EscapeDataString(request.OAuthClientId) + "/grant"))
         {
-            Content = JsonContent.Create(new { access_token = request.Token }),
+            Content = JsonContent.Create(new { access_token = request.RevealToken() }),
         };
         message.Headers.Authorization = new AuthenticationHeaderValue(
             "Basic",
