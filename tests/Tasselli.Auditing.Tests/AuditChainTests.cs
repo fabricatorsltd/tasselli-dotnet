@@ -11,6 +11,8 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
 using Tasselli.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
@@ -717,6 +719,132 @@ public sealed class AuditChainTests
                 await f.Source.LastCheckpointAsync("Records:default", default)
             )!.Sequence
         );
+    }
+
+    [Fact]
+    public async Task SealerStartRequiresItsOwnFactoryOnlyWhenAsked()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+
+        // Off: the sealer shares the application factory with a warning.
+        var warnings = new WarningLogger<AuditSealer>();
+        await using (
+            ServiceProvider shared = SealerServices(f, false, null, warnings)
+        )
+        {
+            Assert.False(
+                shared
+                    .GetRequiredService<IOptions<AuditSealerOptions>>()
+                    .Value.RequireSealerContextFactory
+            );
+            Assert.True(
+                shared
+                    .GetRequiredService<
+                        AuditSealerContextFactory<AuditTestContext>
+                    >()
+                    .Shared
+            );
+            Assert.Contains(
+                warnings.Warnings,
+                warning =>
+                    warning.Contains(
+                        "shares the application context factory",
+                        StringComparison.Ordinal
+                    )
+            );
+        }
+
+        // On without a factory, or with one that returns none: start fails.
+        foreach (
+            Func<
+                IServiceProvider,
+                IDbContextFactory<AuditTestContext>
+            >? missing in new Func<
+                IServiceProvider,
+                IDbContextFactory<AuditTestContext>
+            >?[]
+            {
+                null,
+                _ => null!,
+            }
+        )
+        {
+            await using ServiceProvider refused = SealerServices(
+                f,
+                true,
+                missing,
+                new WarningLogger<AuditSealer>()
+            );
+            OptionsValidationException error =
+                Assert.Throws<OptionsValidationException>(() =>
+                    refused
+                        .GetRequiredService<IOptions<AuditSealerOptions>>()
+                        .Value
+                );
+            Assert.Contains("RequireSealerContextFactory", error.Message);
+        }
+
+        // On with its own factory: start succeeds.
+        await using ServiceProvider own = SealerServices(
+            f,
+            true,
+            _ => new CountingFactory(f),
+            new WarningLogger<AuditSealer>()
+        );
+        Assert.True(
+            own.GetRequiredService<IOptions<AuditSealerOptions>>()
+                .Value.RequireSealerContextFactory
+        );
+        Assert.False(
+            own.GetRequiredService<AuditSealerContextFactory<AuditTestContext>>()
+                .Shared
+        );
+    }
+
+    private static ServiceProvider SealerServices(
+        AuditFixture f,
+        bool require,
+        Func<IServiceProvider, IDbContextFactory<AuditTestContext>>? sealer,
+        WarningLogger<AuditSealer> warnings
+    )
+    {
+        var services = new ServiceCollection();
+        services.AddLogging(logging =>
+            logging.AddProvider(new WarningLoggerProvider(warnings))
+        );
+        services.AddSingleton<TimeProvider>(f.Clock);
+        services.AddSingleton<IDbContextFactory<AuditTestContext>>(f);
+        services.AddTasselliAuditTrail<AuditTestContext>();
+        services.AddTasselliAuditSealer<AuditTestContext>(
+            options => options.RequireSealerContextFactory = require,
+            sealer
+        );
+        return services.BuildServiceProvider(validateScopes: true);
+    }
+
+    private sealed class CountingFactory(
+        IDbContextFactory<AuditTestContext> inner
+    ) : IDbContextFactory<AuditTestContext>
+    {
+        private int _created;
+
+        public int Created => _created;
+
+        public AuditTestContext CreateDbContext()
+        {
+            Interlocked.Increment(ref _created);
+            return inner.CreateDbContext();
+        }
+    }
+
+    private sealed class WarningLoggerProvider(
+        WarningLogger<AuditSealer> warnings
+    ) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => warnings;
+
+        public void Dispose() { }
     }
 
     [Fact]

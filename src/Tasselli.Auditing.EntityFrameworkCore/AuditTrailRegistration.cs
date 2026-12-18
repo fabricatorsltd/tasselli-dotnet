@@ -151,7 +151,8 @@ public static class AuditTrailRegistration
     /// AuditSealerOptions.Signing) unless the host registered its own
     /// IAuditCheckpointSigner. sealerContextFactory should connect as the
     /// sealer database principal; without it the application factory is used
-    /// and a warning is logged at start. A host with its own
+    /// and a warning is logged at start, or start fails with
+    /// AuditSealerOptions.RequireSealerContextFactory. A host with its own
     /// ITenantDatabaseRouter refuses to start with it: its partitions name
     /// databases, which AddTasselliAuditTenantSealer seals.
     /// </summary>
@@ -193,6 +194,16 @@ public static class AuditTrailRegistration
                         is null
                             or ISingleTenantDatabaseRouter,
                 "AddTasselliAuditSealer seals one database; with a host ITenantDatabaseRouter use AddTasselliAuditTenantSealer."
+            )
+            .Validate<IServiceProvider>(
+                (options, provider) =>
+                    !options.RequireSealerContextFactory
+                    || !provider
+                        .GetRequiredService<
+                            AuditSealerContextFactory<TContext>
+                        >()
+                        .Shared,
+                "AuditSealerOptions.RequireSealerContextFactory needs a sealerContextFactory."
             )
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);

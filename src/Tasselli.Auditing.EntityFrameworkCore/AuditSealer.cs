@@ -30,6 +30,14 @@ public sealed class AuditSealerOptions
     /// <summary>Chains sealed per pass.</summary>
     public int ChainsPerPass { get; set; } = 100;
 
+    /// <summary>
+    /// Refuses start when no sealerContextFactory gave the sealer a factory of
+    /// its own, instead of sealing through the application factory with a
+    /// warning. Set it when the application principal cannot write seals, such
+    /// as an insert-only role under row-level security.
+    /// </summary>
+    public bool RequireSealerContextFactory { get; set; }
+
     /// <summary>PEM keys for the default signer; unused when the host registers an IAuditCheckpointSigner.</summary>
     public AuditCheckpointSigningOptions Signing { get; set; } = new();
 
