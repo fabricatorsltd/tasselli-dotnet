@@ -71,8 +71,12 @@ if (result != WebhookVerification.Valid) return Results.Unauthorized();
   venire da chiunque.
 - Le voci di un'altra versione, come `v1a`, vengono saltate; un header senza una
   firma `v1` che corrisponde è `NoMatch`.
-- La tolleranza va da 1 secondo a 1 ora; `DefaultTolerance` è di 5 minuti, come
-  raccomanda la specifica. Vale in entrambe le direzioni.
+- La tolleranza va da 1 secondo a 1 ora, contata in secondi interi;
+  `DefaultTolerance` è di 5 minuti, come raccomanda la specifica. Vale in
+  entrambe le direzioni.
+- Ogni chiave deve contenere almeno un byte; una chiave vuota lancia
+  `ArgumentException`. Controlla la risposta di `TryParseSecret`, che dà una
+  chiave vuota quando rifiuta un segreto.
 - `Verify` calcola l'hash di tutto il corpo che riceve. Limita la dimensione del
   corpo della richiesta prima di leggerlo in memoria.
 - La tolleranza non ferma una ripetizione dentro la finestra. Ricorda gli id

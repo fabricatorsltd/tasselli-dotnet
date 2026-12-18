@@ -259,6 +259,50 @@ public sealed class StandardWebhookSignerTests
         );
     }
 
+    // TryParseSecret answers an empty key when it fails; a receiver that
+    // ignores the answer must not verify anything.
+    [Fact]
+    public void An_empty_key_is_refused()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            StandardWebhookSigner.Sign([], VectorId, VectorTimestamp, Body)
+        );
+        Assert.Throws<ArgumentException>(() =>
+            StandardWebhookSigner.SignatureHeader(
+                [VectorKey, []],
+                VectorId,
+                VectorTimestamp,
+                Body
+            )
+        );
+        Assert.Throws<ArgumentException>(() =>
+            Verify(
+                VectorSignature,
+                keys:
+                [
+                    [],
+                ]
+            )
+        );
+        Assert.Throws<ArgumentException>(() =>
+            Verify(VectorSignature, keys: [VectorKey, []])
+        );
+        Assert.False(
+            StandardWebhookSigner.TryParseSecret(null, out byte[] key)
+        );
+        Assert.Throws<ArgumentException>(() =>
+            Verify(
+                StandardWebhookSigner.Sign(
+                    VectorKey,
+                    VectorId,
+                    VectorTimestamp,
+                    Body
+                ),
+                keys: [key]
+            )
+        );
+    }
+
     [Fact]
     public void Sixteen_entries_are_read_and_seventeen_are_malformed()
     {
@@ -289,7 +333,10 @@ public sealed class StandardWebhookSignerTests
         Assert.Equal(WebhookVerification.Valid, Verify(header));
         Assert.Equal(WebhookVerification.Malformed, Verify("A" + header));
         // UTF-8 bytes count, not characters.
-        Assert.Equal(WebhookVerification.Malformed, Verify("é" + header[1..]));
+        Assert.Equal(
+            WebhookVerification.Malformed,
+            Verify("\u00e9" + header[1..])
+        );
     }
 
     [Theory]

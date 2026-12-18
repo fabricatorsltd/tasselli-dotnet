@@ -69,8 +69,12 @@ if (result != WebhookVerification.Valid) return Results.Unauthorized();
   anyone.
 - Entries of another version, such as `v1a`, are skipped; a header without a
   `v1` signature that matches is `NoMatch`.
-- The tolerance is 1 second to 1 hour; `DefaultTolerance` is 5 minutes, as the
-  specification recommends. It applies in both directions.
+- The tolerance is 1 second to 1 hour, counted in whole seconds;
+  `DefaultTolerance` is 5 minutes, as the specification recommends. It applies
+  in both directions.
+- Every key must hold at least one byte; an empty key throws
+  `ArgumentException`. Check the answer of `TryParseSecret`, which gives an
+  empty key when it refuses a secret.
 - `Verify` hashes the whole body it is given. Bound the request body size
   before you read it into memory.
 - The tolerance does not stop a replay inside the window. Remember the ids you

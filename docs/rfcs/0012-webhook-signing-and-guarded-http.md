@@ -72,7 +72,8 @@ either of them.
 
 ```csharp
 string secret = StandardWebhookSigner.GenerateSecret();       // "whsec_..." for the receiver, shown once
-StandardWebhookSigner.TryParseSecret(secret, out byte[] key);
+if (!StandardWebhookSigner.TryParseSecret(secret, out byte[] key))
+    throw new InvalidOperationException("Invalid webhook secret.");
 
 long timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 string header = StandardWebhookSigner.SignatureHeader([key], messageId, timestamp, body);
@@ -427,8 +428,10 @@ publishes endpoints there.
     a fourth key refused by `SignatureHeader`;
   - 16 entries accepted, 17 `Malformed`; a header of 8 KiB and one byte
     more;
-  - timestamps `+1`, ` 1`, `1e3`, `0x10`, an empty string and a value over
-    `long.MaxValue`, each `Malformed`;
+  - timestamps `+1`, ` 1`, `1e3`, `0x10` and a value over
+    `long.MaxValue`, each `Malformed`; an empty timestamp is
+    `MissingHeader`, as the enum says;
+  - an empty key refused by `Sign`, `SignatureHeader` and `Verify`;
   - a valid signature just inside and just outside the tolerance, in both
     directions; a stale timestamp with a wrong signature is `NoMatch`, not
     `OutsideTolerance`;

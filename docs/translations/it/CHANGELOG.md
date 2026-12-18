@@ -180,7 +180,8 @@
   giudicare il timestamp, così `OutsideTolerance` indica un messaggio autenticato.
   `Valid`, `MissingHeader`, `Malformed` (un id oltre i 256 caratteri, un timestamp
   che non è fatto di sole cifre, un header oltre 8 KiB o con più di 16 voci),
-  `NoMatch` e `OutsideTolerance`; la tolleranza va da 1 secondo a 1 ora. Il sink
+  `NoMatch` e `OutsideTolerance`; la tolleranza va da 1 secondo a 1 ora, in secondi interi, e una
+  chiave vuota lancia `ArgumentException`. Il sink
   webhook del rilevamento ora firma con esso, mantiene la propria regola (almeno 32
   byte, nessun massimo) e invia gli stessi byte di prima. Un host che non lo chiama non vede nessun cambiamento (RFC 0012).
 - `GuardedHttpClientFactory.Create(GuardedHttpOptions)` in `Tasselli.Kernel` (namespace

@@ -100,7 +100,7 @@ public static class StandardWebhookSigner
             RandomNumberGenerator.GetBytes(GeneratedSecretBytes)
         );
 
-    /// <summary>"v1," and the base64 HMAC-SHA256 of id, ".", timestamp, "." and body under one key. Any key length works here; TryParseSecret enforces 24 to 64 bytes.</summary>
+    /// <summary>"v1," and the base64 HMAC-SHA256 of id, ".", timestamp, "." and body under one key. Any key length but zero works here; TryParseSecret enforces 24 to 64 bytes. Throws ArgumentException for an empty key.</summary>
     /// <param name="key">The signing key.</param>
     /// <param name="id">The webhook-id value.</param>
     /// <param name="timestamp">The webhook-timestamp value, unix seconds.</param>
@@ -114,10 +114,17 @@ public static class StandardWebhookSigner
     )
     {
         ArgumentNullException.ThrowIfNull(id);
+        if (key.IsEmpty)
+        {
+            throw new ArgumentException(
+                "A webhook signing key is not empty.",
+                nameof(key)
+            );
+        }
         return "v1," + Convert.ToBase64String(Mac(key, id, timestamp, body));
     }
 
-    /// <summary>The webhook-signature value: one signature per key, in order, separated by spaces. Throws ArgumentException for no key or more than 3.</summary>
+    /// <summary>The webhook-signature value: one signature per key, in order, separated by spaces. Throws ArgumentException for no key, an empty key or more than 3.</summary>
     /// <param name="keys">1 to 3 signing keys.</param>
     /// <param name="id">The webhook-id value.</param>
     /// <param name="timestamp">The webhook-timestamp value, unix seconds.</param>
@@ -144,8 +151,8 @@ public static class StandardWebhookSigner
     /// Checks a received message. The MAC is computed and compared in constant time before the timestamp is
     /// judged, so OutsideTolerance is reported only for an authenticated message. Entries of another version,
     /// such as v1a, are skipped. The whole body is hashed: bound its size before reading it. Throws
-    /// ArgumentException for no key or more than 3, and ArgumentOutOfRangeException for a tolerance outside
-    /// 1 second to 1 hour.
+    /// ArgumentException for no key, an empty key or more than 3, and ArgumentOutOfRangeException for a
+    /// tolerance outside 1 second to 1 hour.
     /// </summary>
     /// <param name="keys">1 to 3 keys; a signature under any of them matches.</param>
     /// <param name="id">The webhook-id header.</param>
@@ -153,7 +160,7 @@ public static class StandardWebhookSigner
     /// <param name="body">The exact bytes received as the body.</param>
     /// <param name="signatureHeader">The webhook-signature header.</param>
     /// <param name="now">The current time.</param>
-    /// <param name="tolerance">How far the timestamp may be from now, in either direction.</param>
+    /// <param name="tolerance">How far the timestamp may be from now, in either direction, counted in whole seconds: a fraction is dropped.</param>
     /// <returns>Valid, or the reason the message is refused.</returns>
     public static WebhookVerification Verify(
         IReadOnlyList<byte[]> keys,
@@ -248,10 +255,15 @@ public static class StandardWebhookSigner
     private static void CheckKeys(IReadOnlyList<byte[]> keys)
     {
         ArgumentNullException.ThrowIfNull(keys);
-        if (keys.Count is 0 or > MaximumSecrets || keys.Any(key => key is null))
+        // An empty key would verify a forged message, so a receiver whose
+        // TryParseSecret failed must not get this far.
+        if (
+            keys.Count is 0 or > MaximumSecrets
+            || keys.Any(key => key is null || key.Length == 0)
+        )
         {
             throw new ArgumentException(
-                "Webhook signing takes 1 to 3 keys.",
+                "Webhook signing takes 1 to 3 non-empty keys.",
                 nameof(keys)
             );
         }
