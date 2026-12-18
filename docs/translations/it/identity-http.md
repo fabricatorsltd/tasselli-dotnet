@@ -392,12 +392,12 @@ ammette ogni route. Gli overload senza `configure` usano i valori predefiniti:
 | `SetupKinds` | le quattro route di verifica rafforzata | SetupRequired, EnrollmentOnly |
 
 Quando `RepairKinds` ammette PasswordChangeRequired e `SetupKinds` non è vuota,
-lo schema di sessione lascia arrivare una sessione PasswordChangeRequired alle
-route di verifica rafforzata, il cui filtro la limita a una prova di modifica
-dell'account di un soggetto `FreshFactor` (vedi
-[verifica rafforzata e registrazione di un fattore](doc:identity-http#step-up-and-enroll-a-factor));
-ogni altro uso riceve il 403 dello schema stesso. I tipi dichiarati da quelle
-route non cambiano.
+lo schema di sessione lascia arrivare una sessione PasswordChangeRequired di un
+soggetto `FreshFactor` alle route di verifica rafforzata, il cui filtro la
+limita a una prova di modifica dell'account (vedi
+[verifica rafforzata e registrazione di un fattore](doc:identity-http#step-up-and-enroll-a-factor)).
+Per ogni altro soggetto, e per una sessione di impersonificazione, lo schema la
+rifiuta come prima. I tipi dichiarati da quelle route non cambiano.
 
 ```csharp
 app.MapTasselliIdentity(routes =>
@@ -499,10 +499,13 @@ accettano solo una prova di modifica dell'account, e la sessione non conta mai:
   ancora nel suo periodo di attesa risponde 409
   `Authentication.RecentFactorCooldown` con `availableAt`.
 - Una sessione PasswordChangeRequired può avviare e completare una verifica
-  rafforzata solo con questo scopo, in modalità `FreshFactor`; ogni altra
-  verifica da quella sessione riceve il 403 piatto `{code, traceId}` dello
-  schema di sessione con `Authentication.SessionRestricted`, prima che il corpo
-  venga usato o che una regola di accesso venga valutata, come prima.
+  rafforzata solo con questo scopo, in modalità `FreshFactor`. In modalità
+  `Session` lo schema di sessione la rifiuta come prima: 403
+  `Authentication.SessionRestricted` nell'envelope del risultato, e il
+  middleware dell'host dopo l'autorizzazione non vede mai la richiesta. Per un
+  soggetto `FreshFactor` la richiesta raggiunge la route, quindi quel
+  middleware la vede, e ogni altra verifica riceve lo stesso 403 prima che il
+  corpo venga usato o che una regola di accesso venga valutata.
 - `/elevate` rifiuta una prova di modifica dell'account con 400
   `Authentication.InvalidProof` prima che lo store delle sessioni la veda.
 

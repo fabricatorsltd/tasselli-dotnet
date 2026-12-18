@@ -303,8 +303,8 @@ builder.Services.AddTasselliIdentity(options =>
 
 A host that sets nothing sees no change in its answers or its stored data:
 the `accountChange` purpose stays an unknown member (400), a
-`PasswordChangeRequired` session gets the session scheme's own 403 on the
-step-up routes, and nothing new is written. Turn it on for every host whose
+`PasswordChangeRequired` session is refused on the step-up routes by the
+session scheme, as before, and nothing new is written. Turn it on for every host whose
 users have factors, and pair it with clients that send the proof: a client
 without it gets refusals on every change. An `IIdentityPolicyProvider` may set
 `Mode`, `RemovalLevel` and `RecentFactorCooldown` per subject or tenant with
@@ -363,7 +363,14 @@ A `StrongAuthenticationService` the host resolves itself applies the same
 mode whatever its authority, as Tasselli identity registers the rules with the
 request's `AuthenticationActorScope`. A host route cannot carry an account
 change proof to it, so in `FreshFactor` mode it refuses the changes of a
-subject with a factor: use the Tasselli routes for them.
+subject with a factor: use the Tasselli routes for them. The rules travel with
+the scope Tasselli identity registers: a host that registers its own
+`AuthenticationActorScope` after `AddTasselliIdentity` drops them, and a
+service it resolves under its own authority then keeps the session rule.
+Register your scope before `AddTasselliIdentity`. With `FreshFactor` in the
+host options, start fails in that case unless the authority is
+`TasselliHttpAuthenticationAuthority`; a subject that only the policy
+provider puts in `FreshFactor` is not checked at start.
 
 ### Recent factor cooldown
 
@@ -382,7 +389,9 @@ PhishingResistant proof removes the victim's. The removal answers 409
   records Recovery, so a proof from the replacement also waits.
 - A Recovery session that signed in before the current recovery codes were
   issued, with a code of a set the person has since replaced, removes no
-  factor (401 `Authentication.StepUpRequired`); it can still enroll a
+  factor (403 `Authentication.SessionRestricted`, which no step-up or
+  reauthentication lifts: sign in again with a current code); it can still
+  enroll a
   replacement, which records Recovery.
 - New recovery codes record the same provenance. A Recovery session signed in
   with codes still within their cooldown can enroll a replacement but cannot

@@ -365,12 +365,12 @@ admits. The overloads without `configure` use the defaults:
 | `SetupKinds` | the four step-up routes | SetupRequired, EnrollmentOnly |
 
 When `RepairKinds` admits PasswordChangeRequired and `SetupKinds` is not
-empty, the session scheme lets a PasswordChangeRequired session reach the
-step-up routes, whose filter keeps it to an account change proof of a
-`FreshFactor` subject (see
-[step up and enroll a factor](doc:identity-http#step-up-and-enroll-a-factor));
-every other use gets the scheme's own 403. The kinds those routes declare are
-unchanged.
+empty, the session scheme lets a PasswordChangeRequired session of a
+`FreshFactor` subject reach the step-up routes, whose filter keeps it to an
+account change proof (see
+[step up and enroll a factor](doc:identity-http#step-up-and-enroll-a-factor)).
+For any other subject, and for an impersonation session, the scheme refuses it
+as before. The kinds those routes declare are unchanged.
 
 ```csharp
 app.MapTasselliIdentity(routes =>
@@ -462,10 +462,12 @@ account change proof only, and the session never counts:
   within its cooldown answers 409 `Authentication.RecentFactorCooldown` with
   `availableAt`.
 - A PasswordChangeRequired session may begin and complete a step-up with this
-  purpose only, in `FreshFactor` mode; any other step-up from it gets the
-  session scheme's flat 403 `{code, traceId}` with
-  `Authentication.SessionRestricted`, before the body is used or an access
-  rule is checked, as before.
+  purpose only, in `FreshFactor` mode. In `Session` mode the session scheme
+  refuses it as before: 403 `Authentication.SessionRestricted` in the result
+  envelope, and host middleware after authorization never sees the request.
+  For a `FreshFactor` subject the request reaches the route, so that
+  middleware sees it, and any other step-up gets the same 403 before the body
+  is used or an access rule is checked.
 - `/elevate` refuses an account change proof with 400
   `Authentication.InvalidProof` before the session store sees it.
 

@@ -120,15 +120,20 @@
   `Session` il membro è 400 `Authentication.InvalidInput`, come prima. Una sessione
   `PasswordChangeRequired` può usare le route di verifica rafforzata solo per questo
   scopo: quando `RepairKinds` ammette quel tipo e `SetupKinds` non è vuota, lo schema
-  di sessione la lascia arrivare a quelle route e il loro filtro risponde a ogni altro
-  uso con il 403 dello schema stesso, prima del corpo o di una regola di accesso; i
-  tipi dichiarati dalle route non cambiano. `/state` acquisisce `accountChange: {mode,
+  di sessione la lascia arrivare a quelle route solo per un soggetto `FreshFactor`, e il
+  loro filtro risponde a ogni altro uso con lo stesso envelope 403
+  `Authentication.SessionRestricted`, prima del corpo o di una regola di accesso; per
+  ogni altro soggetto lo schema la rifiuta come prima, e i tipi dichiarati dalle route
+  non cambiano. `/state` acquisisce `accountChange: {mode,
   removalLevel, maximumAgeSeconds}` in questa modalità. Uno
   `StrongAuthenticationService` che l'host risolve da sé applica la modalità qualunque
   sia la sua autorità: `AddTasselliIdentityPolicy` ora registra
   `AuthenticationActorScope` con le regole di modifica dell'account, sostituendo una
-  registrazione precedente. Una sessione Recovery entrata prima dell'emissione dei
-  codici di recupero attuali non rimuove alcun fattore, e la rimozione dell'ultimo
+  registrazione precedente; uno scope dell'host registrato dopo `AddTasselliIdentity`
+  perde le regole, e allora l'avvio fallisce quando le opzioni dell'host dicono
+  `FreshFactor` e l'autorità non è `TasselliHttpAuthenticationAuthority`. Una sessione
+  Recovery entrata prima dell'emissione dei codici di recupero attuali non rimuove
+  alcun fattore (403 `Authentication.SessionRestricted`), e la rimozione dell'ultimo
   fattore cancella la provenienza dei codici insieme a loro.
 - Periodo di attesa dei fattori recenti (RFC 0010): per `RecentFactorCooldown` (24
   ore; da 1 ora a 7 giorni, oppure Zero per disattivarlo) la prova di un fattore
@@ -179,9 +184,12 @@
   alcun refresh token per chi aveva già dato il consenso, finché non lo dà
   di nuovo.
   La RFC 0010 non cambia alcuna risposta né alcun dato salvato in modalità `Session`,
-  quella predefinita; una sessione `PasswordChangeRequired` ora raggiunge gli endpoint
-  di verifica rafforzata, dove un filtro le dà il 403 dello schema di sessione, quindi
-  il middleware tra l'autenticazione e l'endpoint vede quella richiesta. Non
+  quella predefinita, e il middleware dell'host vede le stesse richieste di prima. Per
+  un soggetto `FreshFactor` una sessione `PasswordChangeRequired` ora raggiunge gli
+  endpoint di verifica rafforzata, quindi il middleware dopo l'autorizzazione vede
+  quelle richieste. Registra un `AuthenticationActorScope` personalizzato prima di
+  `AddTasselliIdentity`, altrimenti quello di Tasselli, che porta le regole di modifica
+  dell'account, viene sostituito. Non
   richiede migrazioni: i nuovi membri vivono nei payload protetti, e una
   credenziale, un set di codici di recupero o un completamento scritti senza di essi
   non hanno provenienza e contano come vecchi. Un `IStrongAuthenticationStore`

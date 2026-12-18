@@ -345,8 +345,9 @@ builder.Services.AddTasselliIdentity(options =>
 
 Un host che non imposta nulla non vede alcun cambiamento nelle risposte o nei
 dati salvati: lo scopo `accountChange` resta un membro sconosciuto (400), una
-sessione `PasswordChangeRequired` riceve sulle route di verifica rafforzata il
-403 dello schema di sessione stesso, e non viene scritto nulla di nuovo.
+sessione `PasswordChangeRequired` viene rifiutata sulle route di verifica
+rafforzata dallo schema di sessione, come prima, e non viene scritto nulla di
+nuovo.
 Attivala in ogni
 host i cui utenti hanno fattori, e abbinala a client che inviano la prova: un
 client che non la invia riceve un rifiuto a ogni modifica. Un
@@ -412,7 +413,14 @@ modalità qualunque sia la sua autorità, perché Tasselli identity registra le
 regole con l'`AuthenticationActorScope` della richiesta. Una route
 dell'host non può passargli una prova di modifica dell'account, quindi in
 modalità `FreshFactor` rifiuta le modifiche di un soggetto con un fattore: usa
-le route di Tasselli per farle.
+le route di Tasselli per farle. Le regole viaggiano con lo scope che Tasselli
+identity registra: un host che registra il proprio `AuthenticationActorScope`
+dopo `AddTasselliIdentity` le perde, e un servizio che risolve con la propria
+autorità mantiene allora la regola della sessione. Registra il tuo scope prima
+di `AddTasselliIdentity`. Con `FreshFactor` nelle opzioni dell'host, in quel
+caso l'avvio fallisce, a meno che l'autorità sia
+`TasselliHttpAuthenticationAuthority`; un soggetto che solo il provider delle
+policy mette in `FreshFactor` non viene controllato all'avvio.
 
 ### Periodo di attesa dei fattori recenti
 
@@ -433,7 +441,9 @@ passkey rimuove quella della vittima. La rimozione risponde 409
   sostituzione attende.
 - Una sessione Recovery entrata prima dell'emissione dei codici di recupero
   attuali, con un codice di un set che la persona ha poi sostituito, non
-  rimuove alcun fattore (401 `Authentication.StepUpRequired`); può ancora
+  rimuove alcun fattore (403 `Authentication.SessionRestricted`, che nessuna
+  verifica rafforzata o riautenticazione rimuove: accedi di nuovo con un codice
+  attuale); può ancora
   registrare una sostituzione, che registra Recovery.
 - I nuovi codici di recupero registrano la stessa provenienza. Una sessione
   Recovery entrata con codici ancora nel loro periodo di attesa può registrare
