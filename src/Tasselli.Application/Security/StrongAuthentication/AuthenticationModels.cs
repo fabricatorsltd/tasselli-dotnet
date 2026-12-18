@@ -147,6 +147,14 @@ public sealed record PasskeyCredential(
     /// <summary>When this factor last completed a sign-in or a step-up; null when never.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public DateTimeOffset? LastUsedAt { get; init; }
+
+    /// <summary>The level of the proof that enrolled this factor, lowered along a chain of enrollments within a cooldown; null when no account change proof enrolled it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AuthenticationAssurance? EnrollmentAssurance { get; init; }
+
+    /// <summary>When the recent factor cooldown of this factor started; null when no account change proof enrolled it, which counts as outside any cooldown.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? CooldownStartsAt { get; init; }
 }
 
 public sealed record TotpCredential(
@@ -160,6 +168,14 @@ public sealed record TotpCredential(
     /// <summary>When this factor last completed a sign-in or a step-up; null when never.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public DateTimeOffset? LastUsedAt { get; init; }
+
+    /// <summary>The level of the proof that enrolled this factor, lowered along a chain of enrollments within a cooldown; null when no account change proof enrolled it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AuthenticationAssurance? EnrollmentAssurance { get; init; }
+
+    /// <summary>When the recent factor cooldown of this factor started; null when no account change proof enrolled it, which counts as outside any cooldown.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? CooldownStartsAt { get; init; }
 
     public override string ToString() => "[TOTP credential]";
 }
@@ -181,6 +197,14 @@ public sealed record DeviceKeyCredential(
     /// <summary>The attestation verdict of the enrollment; null when none was presented.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DeviceKeyAttestationResult? Attestation { get; init; }
+
+    /// <summary>The level of the proof that enrolled this factor, lowered along a chain of enrollments within a cooldown; null when no account change proof enrolled it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AuthenticationAssurance? EnrollmentAssurance { get; init; }
+
+    /// <summary>When the recent factor cooldown of this factor started; null when no account change proof enrolled it, which counts as outside any cooldown.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? CooldownStartsAt { get; init; }
 
     public override string ToString() => "[device key credential]";
 }
@@ -232,6 +256,14 @@ public sealed record AuthenticationCompletion(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ActionChallengeId { get; init; }
 
+    /// <summary>A step-up proof begun with the accountChange purpose: only an account change route redeems it, and every other consumer refuses it unspent.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AccountChange { get; init; }
+
+    /// <summary>The id of the factor that produced an account change proof; null for a Primary or Recovery proof.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FactorId { get; init; }
+
     public override string ToString() => "[authentication completion]";
 }
 
@@ -250,6 +282,18 @@ public sealed record AuthenticationAccount(
 
     /// <summary>A payload written without device keys reads as empty.</summary>
     public ImmutableArray<DeviceKeyCredential> DeviceKeys { get; init; } = [];
+
+    /// <summary>When the current recovery codes were issued by an account change proof; null for codes issued otherwise, which count as old.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? RecoveryIssuedAt { get; init; }
+
+    /// <summary>The level that issued the current recovery codes, lowered as a factor's EnrollmentAssurance is; null when RecoveryIssuedAt is.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AuthenticationAssurance? RecoveryIssueAssurance { get; init; }
+
+    /// <summary>When the recent factor cooldown of the current recovery codes started; null when RecoveryIssuedAt is.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? RecoveryCooldownStartsAt { get; init; }
 
     public override string ToString() => "[authentication account]";
 }
@@ -277,6 +321,10 @@ public sealed record AuthenticationChallenge(
     /// <summary>Set by the service on a factor enrollment begun under a redeemed step-up proof; its completion accepts it instead of a new proof. Stores keep it as they keep the rest of the challenge.</summary>
     public ChallengeStepUp? StepUp { get; init; }
 
+    /// <summary>A step-up challenge begun with the accountChange purpose; its proof is an account change proof.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AccountChange { get; init; }
+
     public override string ToString() => "[authentication challenge]";
 }
 
@@ -293,6 +341,14 @@ public sealed record ChallengeStepUp(
 
     /// <summary>The session the recorded proof was minted for; null when its actor named none.</summary>
     public Guid? SessionId { get; init; }
+
+    /// <summary>The recorded proof is an account change proof.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AccountChange { get; init; }
+
+    /// <summary>The id of the factor that produced the recorded account change proof; null for a Primary proof.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FactorId { get; init; }
 }
 
 public sealed record AuthenticationCommit(
@@ -487,6 +543,9 @@ public class StrongAuthenticationException : Exception, IRetryAfterException
     /// Authentication.PasswordWriteRefused; 403 for Authentication.AccessDenied
     /// from the tenant MFA check and an access policy Deny only, and 503 for
     /// Authentication.AccessPolicyUnavailable (an AccessPolicyUnavailableError);
+    /// 401 for Authentication.AccountChangeProofRequired (an
+    /// AccountChangeProofRequiredError) and 409 for
+    /// Authentication.RecentFactorCooldown (a RecentFactorCooldownError);
     /// null for every other code.
     /// </summary>
     public Error? ClientError =>
@@ -549,6 +608,14 @@ public class StrongAuthenticationException : Exception, IRetryAfterException
                 Code,
                 "The password could not be written; nothing changed."
             ),
+            AccountChangeProofRequiredError.DefaultCode => Error.Unauthorized(
+                Code,
+                "Confirm it is you to change your account."
+            ),
+            RecentFactorCooldownError.DefaultCode => Error.Conflict(
+                Code,
+                "A recently enrolled factor cannot remove this factor yet."
+            ),
             _ => null,
         };
 
@@ -570,6 +637,26 @@ public class StrongAuthenticationException : Exception, IRetryAfterException
                 MappedError = new MfaSetupRequiredError(true),
             }
             : new(MfaSetupRequiredError.DefaultCode);
+
+    // An account change without an account change proof that meets level
+    // (401), naming the step-up methods that can give one.
+    internal static StrongAuthenticationException AccountChangeProofRequired(
+        string level,
+        IReadOnlyList<string> methods
+    ) =>
+        new(AccountChangeProofRequiredError.DefaultCode)
+        {
+            MappedError = new AccountChangeProofRequiredError(level, methods),
+        };
+
+    // A removal by a factor still within its recent factor cooldown (409).
+    internal static StrongAuthenticationException RecentFactorCooldown(
+        DateTimeOffset availableAt
+    ) =>
+        new(RecentFactorCooldownError.DefaultCode)
+        {
+            MappedError = new RecentFactorCooldownError(availableAt),
+        };
 
     // A Tasselli operation refused in an impersonation session (409).
     internal static StrongAuthenticationException ImpersonationRefused(

@@ -22,13 +22,20 @@ namespace Tasselli.Kernel.Common;
 [JsonDerivedType(typeof(AccessPolicyUnavailableError))]
 [JsonDerivedType(typeof(PresenceUnavailableError))]
 [JsonDerivedType(typeof(MfaSetupRequiredError))]
+[JsonDerivedType(typeof(AccountChangeProofRequiredError))]
+[JsonDerivedType(typeof(RecentFactorCooldownError))]
 public record Error
 {
-    public static readonly Error None = new(string.Empty, string.Empty, ErrorType.Failure);
+    public static readonly Error None = new(
+        string.Empty,
+        string.Empty,
+        ErrorType.Failure
+    );
     public static readonly Error NullValue = new(
         "General.Null",
         "Null value was provided",
-        ErrorType.Failure);
+        ErrorType.Failure
+    );
 
     public Error(string code, string description, ErrorType type)
     {

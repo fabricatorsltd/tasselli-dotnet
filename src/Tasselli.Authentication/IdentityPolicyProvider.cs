@@ -353,6 +353,15 @@ internal static class IdentityPolicyRules
         && TasselliMfaOptions.ValidRoles(policy.TenantRoles)
         && policy.SetupSessionLifetime >= TimeSpan.FromMinutes(1)
         && policy.SetupSessionLifetime <= TimeSpan.FromDays(1)
+        && (
+            policy.AccountChange is not { } change
+            || Enum.IsDefined(change.Mode)
+                && Enum.IsDefined(change.RemovalLevel)
+                && (
+                    change.RecentFactorCooldown is not { } cooldown
+                    || TasselliAccountChangeOptions.ValidCooldown(cooldown)
+                )
+        )
             ? policy
             : throw Invalid();
 

@@ -69,6 +69,39 @@ public sealed record MfaPolicy
 
     /// <summary>1 minute to 1 day.</summary>
     public TimeSpan SetupSessionLifetime { get; init; } = TimeSpan.FromHours(1);
+
+    /// <summary>What authorizes a password change or a factor change for this subject; null uses TasselliIdentityOptions.AccountChange.</summary>
+    public AccountChangePolicy? AccountChange { get; init; }
+}
+
+/// <summary>What authorizes an account change: a password change, a factor enrollment or removal, or new recovery codes.</summary>
+public enum AccountChangeMode
+{
+    /// <summary>A fresh session of the required level is enough, and the password change needs only the current password.</summary>
+    Session = 0,
+
+    /// <summary>Only a step-up proof begun with the accountChange purpose, redeemed once, authorizes the change; the session's own authentication never does.</summary>
+    FreshFactor = 1,
+}
+
+/// <summary>The level a factor removal asks in FreshFactor mode.</summary>
+public enum AccountChangeRemovalLevel
+{
+    /// <summary>The removed factor's level: PhishingResistant for a user-verified passkey that counts, MultiFactor otherwise.</summary>
+    MatchRemoved = 0,
+
+    /// <summary>MultiFactor for every removal.</summary>
+    MultiFactor = 1,
+}
+
+/// <summary>A subject's or tenant's account change rule. RecentFactorCooldown is Zero or 1 hour to 7 days; null keeps the host's.</summary>
+public sealed record AccountChangePolicy(
+    AccountChangeMode Mode,
+    AccountChangeRemovalLevel RemovalLevel
+)
+{
+    /// <summary>How long a newly enrolled factor cannot remove an older factor stronger than the proof that enrolled it; null keeps the host's.</summary>
+    public TimeSpan? RecentFactorCooldown { get; init; }
 }
 
 /// <summary>

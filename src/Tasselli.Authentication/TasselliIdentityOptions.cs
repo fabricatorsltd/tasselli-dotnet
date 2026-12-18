@@ -113,6 +113,41 @@ public sealed class TasselliEmailLinkOptions
         && MinimumDuration <= TimeSpan.FromSeconds(2);
 }
 
+/// <summary>
+/// What authorizes an account change: a password change, a factor enrollment
+/// or removal, or new recovery codes. Session, the default, changes nothing;
+/// an IIdentityPolicyProvider may set Mode, RemovalLevel and
+/// RecentFactorCooldown per subject or tenant through MfaPolicy.AccountChange.
+/// </summary>
+public sealed class TasselliAccountChangeOptions
+{
+    /// <summary>Session by default; FreshFactor asks an account change proof for every account change of a subject that has a factor.</summary>
+    public AccountChangeMode Mode { get; set; }
+
+    /// <summary>The level a factor removal asks in FreshFactor mode; MatchRemoved by default.</summary>
+    public AccountChangeRemovalLevel RemovalLevel { get; set; }
+
+    /// <summary>The oldest account change proof accepted, 1 to 10 minutes, 5 by default; never more than StepUpMaximumAge, which wins when it is shorter.</summary>
+    public TimeSpan MaximumAge { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>How long a newly enrolled factor cannot remove an older factor stronger than the proof that enrolled it: 1 hour to 7 days, 24 hours by default, or Zero to turn the check off.</summary>
+    public TimeSpan RecentFactorCooldown { get; set; } = TimeSpan.FromHours(24);
+
+    /// <summary>The refusal signal tasselli.account-change.refused is raised only from this instant; null keeps it off. Ignored in Session mode.</summary>
+    public DateTimeOffset? SignalAfter { get; set; }
+
+    internal bool IsValid() =>
+        Enum.IsDefined(Mode)
+        && Enum.IsDefined(RemovalLevel)
+        && MaximumAge >= TimeSpan.FromMinutes(1)
+        && MaximumAge <= TimeSpan.FromMinutes(10)
+        && ValidCooldown(RecentFactorCooldown);
+
+    internal static bool ValidCooldown(TimeSpan value) =>
+        value == TimeSpan.Zero
+        || value >= TimeSpan.FromHours(1) && value <= TimeSpan.FromDays(7);
+}
+
 /// <summary>How often AuthenticationPolicyEvaluator reads the product's principal facts within one request scope.</summary>
 public enum AdmissionReads
 {
@@ -204,6 +239,9 @@ public sealed class TasselliIdentityOptions
     /// <summary>Staff impersonation; off by default.</summary>
     public TasselliImpersonationOptions Impersonation { get; set; } = new();
 
+    /// <summary>What authorizes a password change or a factor change; Session by default.</summary>
+    public TasselliAccountChangeOptions AccountChange { get; set; } = new();
+
     internal TimeSpan EffectiveContinuationLifetime
     {
         get
@@ -278,7 +316,9 @@ public sealed class TasselliIdentityOptions
         && EmailLink is not null
         && EmailLink.IsValid()
         && Impersonation is not null
-        && Impersonation.IsValid();
+        && Impersonation.IsValid()
+        && AccountChange is not null
+        && AccountChange.IsValid();
 
     // A device key that is a subject's only factor under required MFA issues
     // recovery codes, so recovery sessions and factor replacement must be on.
