@@ -564,10 +564,10 @@ write and return.
 | `Purpose`, `ContextId`, `Origin` | `Login` or `Link`, your `OidcLoginContext.ContextId`, and `Redirect` or `NativeCode`. |
 | `ReceivedAt` | UTC instant of the capture. |
 | `Subject` | The local `AuthenticationSubject` the completion resolved, when it named it (below); otherwise `null`. It is not a signed-in session: the subject may still need a second factor, and the finish route may still refuse it, for example as blocked. |
-| `RefreshToken`, `AccessToken` | The tokens, per the retention. |
+| `RevealRefreshToken()`, `RevealAccessToken()` | The tokens, per the retention. They are methods, not properties, so a serializer or a log that destructures the object never reads them. |
 | `AccessTokenExpiresAt`, `Scopes` | `ApiAccess` only. `AccessTokenExpiresAt` is `null` when the response had no `expires_in`, or one that is not a whole number of seconds up to ten years, which is also counted `invalid`. A `null` expiry is unknown, not "does not expire". |
 
-`ToString` is redacted and the token members carry `[JsonIgnore]`. Tasselli never puts
+`ToString` is redacted and no property holds a token. Tasselli never puts
 a provider token into `AuthenticationProperties`, the ticket, a cookie, a log line, an
 activity tag or an audit row, and no Tasselli route returns one. Store them encrypted,
 never log them and never return them to a client.
@@ -604,7 +604,7 @@ finishes.
 A new login for an account you already hold tokens for does not always bring a refresh
 token. A `Revocation` sink is only called when there is something to keep, so a missing
 refresh token never reaches it. An `ApiAccess` sink can receive an access token with
-no refresh token: when `RefreshToken` is `null` and you already hold one for the same
+no refresh token: when `RevealRefreshToken()` is `null` and you already hold one for the same
 account and `OAuthClientId`, keep it. Do not revoke the token a new login replaces:
 Google revokes the whole authorization of that user and client on any revocation, and
 Apple's revocation was observed to end more than one grant (see below), so revoking

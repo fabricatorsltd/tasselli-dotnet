@@ -147,12 +147,12 @@ internal sealed class EfProviderGrantStore<TContext>
         ArgumentNullException.ThrowIfNull(tokens);
         string token;
         ProviderTokenType type;
-        if (tokens.RefreshToken is { } refresh)
+        if (tokens.RevealRefreshToken() is { } refresh)
         {
             (token, type) = (refresh, ProviderTokenType.RefreshToken);
         }
         else if (
-            tokens.AccessToken is { } access
+            tokens.RevealAccessToken() is { } access
             && tokens.AccessTokenExpiresAt is null
         )
         {

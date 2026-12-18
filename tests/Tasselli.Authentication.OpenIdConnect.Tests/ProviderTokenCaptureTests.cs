@@ -39,8 +39,8 @@ public sealed class ProviderTokenCaptureTests
         Assert.Equal("/done", response.Headers.Location!.OriginalString);
         Assert.Equal(1, loginsAtCall);
         ProviderTokens tokens = Assert.Single(sink.Received);
-        Assert.Equal(Refresh, tokens.RefreshToken);
-        Assert.Null(tokens.AccessToken);
+        Assert.Equal(Refresh, tokens.RevealRefreshToken());
+        Assert.Null(tokens.RevealAccessToken());
         Assert.Null(tokens.AccessTokenExpiresAt);
         Assert.Empty(tokens.Scopes);
         Assert.Equal("test-client", tokens.OAuthClientId);
@@ -73,8 +73,8 @@ public sealed class ProviderTokenCaptureTests
 
         Assert.True(response.StatusCode == HttpStatusCode.Redirect, f.Failure);
         ProviderTokens tokens = Assert.Single(sink.Received);
-        Assert.Equal(Refresh, tokens.RefreshToken);
-        Assert.Equal(Access, tokens.AccessToken);
+        Assert.Equal(Refresh, tokens.RevealRefreshToken());
+        Assert.Equal(Access, tokens.RevealAccessToken());
         Assert.Equal(
             f.Clock.Now.ToUniversalTime().AddSeconds(300),
             tokens.AccessTokenExpiresAt
@@ -121,7 +121,7 @@ public sealed class ProviderTokenCaptureTests
         Assert.True(response.StatusCode == HttpStatusCode.Redirect, f.Failure);
         ProviderTokens tokens = Assert.Single(sink.Received);
         Assert.Empty(tokens.Scopes);
-        Assert.Equal(Refresh, tokens.RefreshToken);
+        Assert.Equal(Refresh, tokens.RevealRefreshToken());
         Assert.Equal(1, metrics.Count("redirect", "invalid"));
         Assert.Equal(1, metrics.Count("redirect", "delivered"));
     }
@@ -143,8 +143,8 @@ public sealed class ProviderTokenCaptureTests
 
         Assert.True(response.StatusCode == HttpStatusCode.Redirect, f.Failure);
         ProviderTokens tokens = Assert.Single(sink.Received);
-        Assert.Null(tokens.RefreshToken);
-        Assert.Equal(Access, tokens.AccessToken);
+        Assert.Null(tokens.RevealRefreshToken());
+        Assert.Equal(Access, tokens.RevealAccessToken());
         Assert.Equal(1, metrics.Count("redirect", "invalid"));
     }
 
@@ -190,8 +190,8 @@ public sealed class ProviderTokenCaptureTests
 
         Assert.True(response.StatusCode == HttpStatusCode.Redirect, f.Failure);
         ProviderTokens tokens = Assert.Single(sink.Received);
-        Assert.Null(tokens.RefreshToken);
-        Assert.Equal(Access, tokens.AccessToken);
+        Assert.Null(tokens.RevealRefreshToken());
+        Assert.Equal(Access, tokens.RevealAccessToken());
         Assert.Null(tokens.AccessTokenExpiresAt);
     }
 
@@ -210,8 +210,8 @@ public sealed class ProviderTokenCaptureTests
 
         Assert.True(response.StatusCode == HttpStatusCode.Redirect, f.Failure);
         ProviderTokens tokens = Assert.Single(sink.Received);
-        Assert.Equal(Refresh, tokens.RefreshToken);
-        Assert.Null(tokens.AccessToken);
+        Assert.Equal(Refresh, tokens.RevealRefreshToken());
+        Assert.Null(tokens.RevealAccessToken());
     }
 
     [Fact]

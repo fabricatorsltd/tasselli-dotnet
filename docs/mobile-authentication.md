@@ -601,7 +601,7 @@ revocation.
        public async Task AcceptAsync(
            ProviderTokens tokens, CancellationToken cancellationToken)
        {
-           string? token = tokens.RefreshToken ?? tokens.AccessToken;
+           string? token = tokens.RevealRefreshToken() ?? tokens.RevealAccessToken();
            if (token is null || tokens.Subject is not { } subject)
            {
                return; // nothing to keep, or no account to attach it to
@@ -622,7 +622,7 @@ revocation.
                    OAuthClientId = tokens.OAuthClientId,
                }).Entity;
            row.UserId = subject.UserId;
-           row.Type = tokens.RefreshToken is null
+           row.Type = tokens.RevealRefreshToken() is null
                ? ProviderTokenType.AccessToken
                : ProviderTokenType.RefreshToken;
            row.Protected = protector.Protect(ProviderGrants.Scope, token);

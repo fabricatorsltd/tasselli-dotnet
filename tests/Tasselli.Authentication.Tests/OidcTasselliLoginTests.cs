@@ -143,7 +143,10 @@ public sealed class OidcTasselliLoginTests
         ProviderTokens tokens = Assert.Single(sink.Received);
         Assert.Equal(h.Host.F.Subject, tokens.Subject);
         Assert.Equal("external-subject", tokens.Account.Subject);
-        Assert.Equal("provider-refresh-token-canary", tokens.RefreshToken);
+        Assert.Equal(
+            "provider-refresh-token-canary",
+            tokens.RevealRefreshToken()
+        );
         Assert.Equal(OidcLoginPurpose.Login, tokens.Purpose);
     }
 

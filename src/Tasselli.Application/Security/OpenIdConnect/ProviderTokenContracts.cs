@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Text.Json.Serialization;
 using Tasselli.Application.Security.StrongAuthentication;
 
 namespace Tasselli.Application.Security.OpenIdConnect;
@@ -69,9 +68,12 @@ public enum ProviderTokenOrigin
     NativeCode = 2,
 }
 
-/// <summary>Provider tokens of one completed login or link. ToString is redacted and the token members are not serialized.</summary>
+/// <summary>Provider tokens of one completed login or link. ToString is redacted, and the tokens are methods, not properties, so no serializer or log destructuring reads them.</summary>
 public sealed class ProviderTokens
 {
+    private readonly string? _refreshToken;
+    private readonly string? _accessToken;
+
     public ProviderAccountKey Account { get; }
 
     /// <summary>The client id the tokens were issued to.</summary>
@@ -88,13 +90,6 @@ public sealed class ProviderTokens
 
     /// <summary>The local subject, when the completion named it through ProviderTokenSubject in this request.</summary>
     public AuthenticationSubject? Subject { get; }
-
-    [JsonIgnore]
-    public string? RefreshToken { get; }
-
-    /// <summary>With ApiAccess, or with Revocation when the provider issued no refresh token and the access token does not expire.</summary>
-    [JsonIgnore]
-    public string? AccessToken { get; }
 
     /// <summary>ApiAccess only.</summary>
     public DateTimeOffset? AccessTokenExpiresAt { get; }
@@ -123,11 +118,17 @@ public sealed class ProviderTokens
         Origin = origin;
         ReceivedAt = receivedAt;
         Subject = subject;
-        RefreshToken = refreshToken;
-        AccessToken = accessToken;
+        _refreshToken = refreshToken;
+        _accessToken = accessToken;
         AccessTokenExpiresAt = accessTokenExpiresAt;
         Scopes = scopes.IsDefault ? [] : scopes;
     }
+
+    /// <summary>The refresh token, when the provider issued one.</summary>
+    public string? RevealRefreshToken() => _refreshToken;
+
+    /// <summary>With ApiAccess, or with Revocation when the provider issued no refresh token and the access token does not expire.</summary>
+    public string? RevealAccessToken() => _accessToken;
 
     public override string ToString() => "[provider tokens]";
 }

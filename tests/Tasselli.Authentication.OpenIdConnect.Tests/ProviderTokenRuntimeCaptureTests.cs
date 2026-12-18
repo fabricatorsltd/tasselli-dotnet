@@ -34,8 +34,8 @@ public sealed class ProviderTokenRuntimeCaptureTests
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Equal(1, loginsAtCall);
         ProviderTokens tokens = Assert.Single(sink.Received);
-        Assert.Equal(Refresh, tokens.RefreshToken);
-        Assert.Equal(Access, tokens.AccessToken);
+        Assert.Equal(Refresh, tokens.RevealRefreshToken());
+        Assert.Equal(Access, tokens.RevealAccessToken());
         Assert.Equal("openid email", string.Join(' ', tokens.Scopes));
         Assert.Equal(
             tokens.ReceivedAt.AddSeconds(300),
@@ -73,8 +73,8 @@ public sealed class ProviderTokenRuntimeCaptureTests
 
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         ProviderTokens tokens = Assert.Single(sink.Received);
-        Assert.Equal(Refresh, tokens.RefreshToken);
-        Assert.Null(tokens.AccessToken);
+        Assert.Equal(Refresh, tokens.RevealRefreshToken());
+        Assert.Null(tokens.RevealAccessToken());
         Assert.Null(tokens.AccessTokenExpiresAt);
         Assert.Empty(tokens.Scopes);
         Assert.Equal("oauth-subject", tokens.Account.Subject);
@@ -104,8 +104,8 @@ public sealed class ProviderTokenRuntimeCaptureTests
 
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         ProviderTokens tokens = Assert.Single(sink.Received);
-        Assert.Equal(Access, tokens.AccessToken);
-        Assert.Null(tokens.RefreshToken);
+        Assert.Equal(Access, tokens.RevealAccessToken());
+        Assert.Null(tokens.RevealRefreshToken());
         Assert.Equal("read:user", string.Join(' ', tokens.Scopes));
     }
 
@@ -155,8 +155,8 @@ public sealed class ProviderTokenRuntimeCaptureTests
             Assert.Equal(HttpStatusCode.Redirect, second.StatusCode);
         }
         ProviderTokens tokens = Assert.Single(sink.Received);
-        Assert.Equal(Access, tokens.AccessToken);
-        Assert.Null(tokens.RefreshToken);
+        Assert.Equal(Access, tokens.RevealAccessToken());
+        Assert.Null(tokens.RevealRefreshToken());
     }
 
     [Theory]

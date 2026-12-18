@@ -1,7 +1,10 @@
 using System.Collections.Immutable;
+using System.Globalization;
+using System.Reflection;
 using System.Text.Json;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.OpenIdConnect;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -24,9 +27,45 @@ public sealed class ProviderTokenContractTests
         Assert.DoesNotContain("RefreshToken", json, StringComparison.Ordinal);
         Assert.DoesNotContain("AccessToken\"", json, StringComparison.Ordinal);
         Assert.Contains("OAuthClientId", json, StringComparison.Ordinal);
-        Assert.Equal(Refresh, tokens.RefreshToken);
-        Assert.Equal(Access, tokens.AccessToken);
+        Assert.Equal(Refresh, tokens.RevealRefreshToken());
+        Assert.Equal(Access, tokens.RevealAccessToken());
         Assert.Equal("email openid", string.Join(' ', tokens.Scopes));
+    }
+
+    // Log destructuring (Serilog's @) and serializers that ignore the
+    // System.Text.Json attributes read every public property.
+    [Fact]
+    public void NoPublicPropertyOfTheTokenCarriersReturnsAToken()
+    {
+        object[] carriers =
+        [
+            Tokens(["email", "openid"]),
+            new ProviderTokenCapture.CapturedTokens(
+                "client-id",
+                Refresh,
+                Access,
+                "3600",
+                "email",
+                ["email"]
+            ),
+        ];
+
+        foreach (object carrier in carriers)
+        {
+            foreach (
+                PropertyInfo property in carrier
+                    .GetType()
+                    .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            )
+            {
+                string text = Convert.ToString(
+                    property.GetValue(carrier),
+                    CultureInfo.InvariantCulture
+                ) ?? "";
+                Assert.DoesNotContain(Refresh, text, StringComparison.Ordinal);
+                Assert.DoesNotContain(Access, text, StringComparison.Ordinal);
+            }
+        }
     }
 
     [Fact]

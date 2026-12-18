@@ -369,7 +369,8 @@ internal static partial class ProviderTokenCapture
     );
 
     // What the token endpoint returned, between the handler's event and the
-    // bridge. ToString says nothing about it.
+    // bridge. ToString says nothing about it, and the tokens are not public,
+    // so a log that destructures the request items does not read them.
     internal sealed class CapturedTokens(
         string clientId,
         string? refreshToken,
@@ -380,12 +381,12 @@ internal static partial class ProviderTokenCapture
     )
     {
         public string ClientId { get; } = clientId;
-        public string? RefreshToken { get; } = refreshToken;
-        public string? AccessToken { get; } = accessToken;
         public string? ExpiresIn { get; } = expiresIn;
         public string? Scope { get; } = scope;
         public ImmutableArray<string> RequestedScopes { get; } =
             requestedScopes;
+        internal string? RefreshToken { get; } = refreshToken;
+        internal string? AccessToken { get; } = accessToken;
 
         public override string ToString() => "[captured provider tokens]";
     }

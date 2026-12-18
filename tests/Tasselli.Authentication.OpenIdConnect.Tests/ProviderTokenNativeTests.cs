@@ -35,8 +35,8 @@ public sealed class ProviderTokenNativeTests
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Equal(1, loginsAtCall);
         ProviderTokens tokens = Assert.Single(sink.Received);
-        Assert.Equal(Refresh, tokens.RefreshToken);
-        Assert.Null(tokens.AccessToken);
+        Assert.Equal(Refresh, tokens.RevealRefreshToken());
+        Assert.Null(tokens.RevealAccessToken());
         Assert.Equal("native-client", tokens.OAuthClientId);
         Assert.Equal(ProviderTokenOrigin.NativeCode, tokens.Origin);
         Assert.Equal(OidcLoginPurpose.Login, tokens.Purpose);
@@ -78,8 +78,8 @@ public sealed class ProviderTokenNativeTests
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         ProviderTokens tokens = Assert.Single(sink.Received);
-        Assert.Equal(Refresh, tokens.RefreshToken);
-        Assert.Equal(Access, tokens.AccessToken);
+        Assert.Equal(Refresh, tokens.RevealRefreshToken());
+        Assert.Equal(Access, tokens.RevealAccessToken());
         Assert.Equal(
             rig.F.Clock.Now.ToUniversalTime().AddSeconds(3600),
             tokens.AccessTokenExpiresAt
@@ -529,8 +529,8 @@ public sealed class ProviderTokenNativeTests
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         ProviderTokens tokens = Assert.Single(sink.Received);
-        Assert.Equal(Refresh, tokens.RefreshToken);
-        Assert.Null(tokens.AccessToken);
+        Assert.Equal(Refresh, tokens.RevealRefreshToken());
+        Assert.Null(tokens.RevealAccessToken());
         Assert.Equal("test-client", tokens.OAuthClientId);
         Assert.Equal(ProviderTokenOrigin.NativeCode, tokens.Origin);
         Assert.Equal("external-subject", tokens.Account.Subject);
@@ -592,8 +592,8 @@ public sealed class ProviderTokenNativeTests
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         ProviderTokens tokens = Assert.Single(sink.Received);
-        Assert.Equal(Refresh, tokens.RefreshToken);
-        Assert.Equal(Access, tokens.AccessToken);
+        Assert.Equal(Refresh, tokens.RevealRefreshToken());
+        Assert.Equal(Access, tokens.RevealAccessToken());
         Assert.Equal(
             "openid https://www.googleapis.com/auth/userinfo.email",
             string.Join(' ', tokens.Scopes)

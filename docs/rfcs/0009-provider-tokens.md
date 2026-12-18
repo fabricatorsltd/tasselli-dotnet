@@ -345,7 +345,7 @@ public enum ProviderTokenType { RefreshToken = 1, AccessToken = 2 }
 
 public enum ProviderTokenOrigin { Redirect = 1, NativeCode = 2 }
 
-/// <summary>Provider tokens of one completed login or link. ToString is redacted.</summary>
+/// <summary>Provider tokens of one completed login or link. ToString is redacted; the tokens are methods.</summary>
 public sealed class ProviderTokens
 {
     internal ProviderTokens(...);
@@ -356,8 +356,8 @@ public sealed class ProviderTokens
     public ProviderTokenOrigin Origin { get; }
     public DateTimeOffset ReceivedAt { get; }
     public AuthenticationSubject? Subject { get; }    // when named through ProviderTokenSubject in this request
-    [JsonIgnore] public string? RefreshToken { get; }
-    [JsonIgnore] public string? AccessToken { get; }  // ApiAccess, or Revocation without a refresh token
+    public string? RevealRefreshToken();
+    public string? RevealAccessToken();               // ApiAccess, or Revocation without a refresh token
     public DateTimeOffset? AccessTokenExpiresAt { get; } // ApiAccess only
     public ImmutableArray<string> Scopes { get; }     // ApiAccess only: granted, else requested
     public override string ToString() => "[provider tokens]";
@@ -387,8 +387,10 @@ public interface IProviderTokenSink
 
 `ProviderTokens` is a class, not a record: no generated `PrintMembers`,
 `Deconstruct`, `with` copy or value equality over secrets. Its constructor is
-internal, so only Tasselli makes one. The token members carry `[JsonIgnore]`,
-so serializing the value by mistake writes no token.
+internal, so only Tasselli makes one. The tokens are methods, not
+properties, as `MailAccessToken.Reveal()` is, so serializing the value or
+destructuring it into a log by mistake writes no token, whatever the
+serializer or logger.
 
 A provider with `TokenRetention` other than `None` needs at least one
 registered `IProviderTokenSink`; start fails otherwise. With `None`, nothing
@@ -1383,7 +1385,7 @@ Implementation notes for phase two, where the code reads this document one way:
 | --- | --- | --- |
 | Token leak through state | Tokens end up in the auth cookie, ticket, correlation state or a redirect | `SaveTokens` stays false; tokens are kept only in a request item removed in `finally`; tests inspect every cookie and the ticket. |
 | Token leak through logs and errors | An exception or log line quotes a token or a provider response | Capture and revocation catch every exception and log a code; no exception text is logged; types redact `ToString` and ignore tokens in JSON; tags hold no identifiers. |
-| Token leak to clients | A product returns `ProviderTokens` in a DTO | No Tasselli route returns tokens; `[JsonIgnore]` on token members; the guide says so. Products own their sinks. |
+| Token leak to clients | A product returns `ProviderTokens` in a DTO | No Tasselli route returns tokens; `ProviderTokens` exposes them only through methods; the guide says so. Products own their sinks. |
 | Code injection (native) | An attacker sends a victim's or their own authorization code with a valid ID token of another account, to bind foreign tokens | The redeemed ID token must validate and name the same issuer and subject as the validated one; a mismatch drops the tokens and raises a High signal. |
 | Code replay (native) | A captured request body is sent again | The challenge is consumed before redemption; a replay fails at consumption as today. The provider also refuses a second use of the code. |
 | No PKCE on native codes | The server cannot bind the code to a verifier | The code comes in the same request as an ID token whose nonce matched a server challenge bound to the client binding; the subject check binds the tokens to that identity. Apple redirect logins have no PKCE today; that is unchanged. |
