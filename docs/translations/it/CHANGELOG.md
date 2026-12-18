@@ -8,7 +8,13 @@
   passano i token di refresh e di accesso del provider agli
   `IProviderTokenSink` registrati dopo un login o un collegamento completato,
   mai in una riautenticazione. Tasselli non conserva nulla, a meno che non
-  sia registrato lo store dei grant qui sotto, e i token non arrivano mai nel ticket, in un cookie, in un log o in una metrica. Una
+  sia registrato lo store dei grant qui sotto, e i token non arrivano mai nel ticket, in un cookie, in un log o in una metrica. `ProviderTokens` li espone solo tramite
+  `RevealRefreshToken()` e `RevealAccessToken()`, quindi serializzarlo o destrutturarlo
+  in un log non scrive alcun token. Ogni sink gira con un proprio budget di 10 secondi,
+  non sulla cancellazione della richiesta, così un client che si disconnette dopo il
+  login non perde il grant. Un secondo `ProviderTokenSubject.Set` diverso nella stessa
+  richiesta lancia un'eccezione e lascia i token senza soggetto; nel percorso di
+  identità di Tasselli il conflitto viene registrato nel log e il login si completa. Una
   completion del prodotto indica il soggetto locale con
   `ProviderTokenSubject`. Un provider Google con conservazione chiede
   `access_type=offline`; `OidcProvider.ForceRefreshToken` aggiunge
@@ -30,7 +36,9 @@
   completato, validare l'ID token restituito rispetto al login (stesso
   issuer e soggetto; nonce obbligatorio per Apple, verificato se presente
   per Google) e passarne i token ai sink. Uno scambio fallito non fa mai
-  fallire il login. Un codice Google si scambia con il client id web e il
+  fallire il login. Lo scambio ha un proprio budget di 10 secondi e si
+  completa anche se l'app si disconnette; vengono chiamati solo gli endpoint token
+  fissati di Apple e Google. Un codice Google si scambia con il client id web e il
   suo secret esistente, senza `redirect_uri`; con la conservazione
   `Revocation`, il codice di un utente che ritorna senza refresh token conta
   `no-token`. L'avvio rifiuta `CodeRedemptionClientId` per Microsoft, e per
@@ -76,6 +84,14 @@
   scritture concorrenti sullo stesso grant non si sovrascrivono;
   `ReplaceAsync` rilegge una riga modificata nel frattempo e lancia
   `DbUpdateConcurrencyException` dopo cinque conflitti di seguito.
+  Quando l'identità di Tasselli accede con un provider esterno, l'avvio fallisce se
+  `UnboundLifetime` non supera di almeno cinque minuti
+  `TasselliIdentityOptions.OidcRegistrationLifetime`. Un'associazione che passa una
+  riga a un soggetto scrive `Authentication.ProviderGrantStored` per quel soggetto.
+  `DeleteUnrevokedOnErasure` non elimina le righe mantenute finché la riga chiave non si
+  legge. Gli errori per una riga chiave illeggibile finiscono nel log una volta l'ora,
+  quelli per righe illeggibili una volta per provider e ora, e un login i cui token non
+  si possono conservare per questo motivo registra un avviso.
   Un host che non la chiama non vede alcun cambiamento.
 - Corretto: `EfStrongAuthenticationStore.PruneSessionsAsync` elimina anche le
   challenge di autenticazione forte scadute, consumate o no, fino a `batchSize`

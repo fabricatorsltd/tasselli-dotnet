@@ -7,7 +7,13 @@
   (`None`, `Revocation`, `ApiAccess`) hand a provider's refresh and access
   tokens to the registered `IProviderTokenSink`s after a completed login or
   link, never on reauthentication. Tasselli stores nothing unless the grant
-  store below is registered, and the tokens never reach the ticket, a cookie, a log or a metric. A product completion
+  store below is registered, and the tokens never reach the ticket, a cookie, a log or a metric. `ProviderTokens` exposes them only through
+  `RevealRefreshToken()` and `RevealAccessToken()`, so serializing it or destructuring
+  it into a log writes no token. Each sink runs on a 10 second budget of its own, not
+  on the request's cancellation, so a client that disconnects after the login does not
+  lose the grant. A second, different `ProviderTokenSubject.Set` in one request throws
+  and leaves the tokens with no subject; on the Tasselli identity path the conflict is
+  logged and the login completes. A product completion
   names the local subject with `ProviderTokenSubject`. A Google provider with
   retention requests `access_type=offline`; `OidcProvider.ForceRefreshToken`
   adds `prompt=consent`. Start fails when a provider keeps tokens and no sink
@@ -27,7 +33,9 @@
   authorization code after the login completed, validate the returned ID
   token against the sign-in (same issuer and subject; nonce required for
   Apple, checked when present for Google) and hand its tokens to the sinks.
-  A failed redemption never fails the login. A Google code is redeemed with
+  A failed redemption never fails the login. The redemption has its own 10
+  second budget and finishes when the app disconnects; only the pinned Apple and Google
+  token endpoints are called. A Google code is redeemed with
   the web client id and its existing secret, without `redirect_uri`; with
   `Revocation` retention, a returning user's code without a refresh token
   counts `no-token`. Start refuses `CodeRedemptionClientId` for Microsoft,
@@ -71,6 +79,14 @@
   writes to one grant do not overwrite each other; `ReplaceAsync` reads a
   changed row again and throws `DbUpdateConcurrencyException` after five
   conflicts in a row.
+  When Tasselli identity signs in with an external provider, start fails unless
+  `UnboundLifetime` is at least five minutes longer than
+  `TasselliIdentityOptions.OidcRegistrationLifetime`. A binding that passes a row to a
+  subject writes `Authentication.ProviderGrantStored` for that subject.
+  `DeleteUnrevokedOnErasure` does not delete the rows kept while the key row cannot be
+  read. Errors for an unreadable key row are logged once an hour, those for unreadable
+  rows once per provider and hour, and a login whose tokens cannot be stored for that
+  reason logs a warning.
   A host that does not call it sees no change.
 - Fixed: `EfStrongAuthenticationStore.PruneSessionsAsync` also deletes expired
   strong-authentication challenges, consumed or not, up to `batchSize` per
