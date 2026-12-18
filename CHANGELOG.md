@@ -95,6 +95,13 @@
   map the challenges prunes sessions only. A host that uses strong
   authentication without interactive sessions never calls `PruneSessionsAsync`,
   so its challenge table still grows.
+- Removed: `ConfirmationMode` and `RequireAuthConfirmationError`, obsolete since
+  0.34.0; nothing in Tasselli issued or checked them, and `Error` no longer declares
+  `RequireAuthConfirmationError` as a derived type. `ErrorType.RequireAuthConfirmation`
+  stays and carries `ActionConfirmationRequiredError`. A host that still uses them no
+  longer compiles: declare `RequireTasselliActionConfirmation` on the endpoint and move
+  clients that retried with `X-Auth-Confirmation` and the `actionToken` and `mode`
+  members to the action confirmation challenge.
 - Upgrade notes: nothing changes while `TokenRetention` is `None` and no grant store is
   registered; the
   fingerprint of a runtime provider stays as in 0.35.0 while the new

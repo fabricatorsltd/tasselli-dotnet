@@ -101,6 +101,13 @@
   usa l'autenticazione forte senza sessioni interattive non chiama mai
   `PruneSessionsAsync`, quindi la sua tabella delle challenge continua a
   crescere.
+- Rimossi: `ConfirmationMode` e `RequireAuthConfirmationError`, obsoleti dalla
+  0.34.0; in Tasselli nulla li emetteva o li controllava, e `Error` non dichiara più
+  `RequireAuthConfirmationError` come tipo derivato. `ErrorType.RequireAuthConfirmation`
+  resta e trasporta `ActionConfirmationRequiredError`. Un host che li usa ancora non
+  compila più: dichiara `RequireTasselliActionConfirmation` sull'endpoint e porta i
+  client che riprovavano con `X-Auth-Confirmation` e i membri `actionToken` e `mode`
+  alla challenge di conferma dell'azione.
 - Note di aggiornamento: nulla cambia finché `TokenRetention` è `None` e nessuno
   store dei grant è registrato;
   l'impronta di un provider runtime resta quella della 0.35.0 finché i nuovi
