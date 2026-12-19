@@ -115,6 +115,21 @@ public static class GuardedHttpClientFactory
                 Refuse = reason => new GuardedDestinationException(reason),
             }
         );
+        // The host's denials narrow whatever admit the caller settled on, so
+        // no adjustment can drop them.
+        Func<IPAddress, bool>? admitted = settings.Admit;
+        Func<IPAddress, bool>? denied = Denial(
+            snapshot.DeniedNetworks,
+            snapshot.DenyAddress
+        );
+        if (denied is not null)
+        {
+            settings = settings with
+            {
+                Admit = address =>
+                    (admitted is null || admitted(address)) && !denied(address),
+            };
+        }
         SocketsHttpHandler network = GuardedConnector.CreateHandler(settings);
         // An HTTP/1.1 connect the request gave up on is not left running. One
         // candidate timeout more than the candidates can take, so the last
@@ -206,6 +221,55 @@ public static class GuardedHttpClientFactory
         return bytes.Length == 4 || GlobalUnicast.Contains(bytes);
     }
 
+    // The host's further denials of GuardedHttpOptions.DeniedNetworks and
+    // DenyAddress as one test, or null when there are none. An IPv4-mapped
+    // address is read as IPv4, as the address rule reads it, and a callback
+    // that throws denies. The webhook subscription check shares it.
+    internal static Func<IPAddress, bool>? Denial(
+        ImmutableArray<IPNetwork> networks,
+        Func<IPAddress, bool>? deny
+    )
+    {
+        if (networks.IsDefaultOrEmpty && deny is null)
+        {
+            return null;
+        }
+        ImmutableArray<IPNetwork> copied = networks.IsDefault ? [] : networks;
+        return address =>
+        {
+            if (address.IsIPv4MappedToIPv6)
+            {
+                address = address.MapToIPv4();
+            }
+            if (copied.Any(network => network.Contains(address)))
+            {
+                return true;
+            }
+            if (deny is null)
+            {
+                return false;
+            }
+            try
+            {
+                return deny(address);
+            }
+            catch (Exception)
+            {
+                return true;
+            }
+        };
+    }
+
+    // Whether a denied network list can be matched: set, with no default
+    // entry and no IPv4-mapped prefix, which a normalized address never hits.
+    internal static bool DeniedNetworksValid(
+        ImmutableArray<IPNetwork> networks
+    ) =>
+        !networks.IsDefault
+        && networks.All(network =>
+            network.BaseAddress is { IsIPv4MappedToIPv6: false }
+        );
+
     private static bool NameAcceptable(string host)
     {
         string name = host.TrimEnd('.');
@@ -283,7 +347,9 @@ public static class GuardedHttpClientFactory
         TimeSpan PooledConnectionLifetime,
         TimeSpan PooledConnectionIdleTimeout,
         int MaxConnectionsPerServer,
-        bool SuppressActivityHeaders
+        bool SuppressActivityHeaders,
+        ImmutableArray<IPNetwork> DeniedNetworks,
+        Func<IPAddress, bool>? DenyAddress
     )
     {
         public static Snapshot From(GuardedHttpOptions options)
@@ -304,7 +370,9 @@ public static class GuardedHttpClientFactory
                 options.PooledConnectionLifetime,
                 options.PooledConnectionIdleTimeout,
                 options.MaxConnectionsPerServer,
-                options.SuppressActivityHeaders
+                options.SuppressActivityHeaders,
+                options.DeniedNetworks,
+                options.DenyAddress
             );
             Check(
                 Enum.IsDefined(destinations),
@@ -365,6 +433,10 @@ public static class GuardedHttpClientFactory
             Check(
                 snapshot.MaxConnectionsPerServer is >= 1 and <= 256,
                 "MaxConnectionsPerServer is 1 to 256."
+            );
+            Check(
+                DeniedNetworksValid(snapshot.DeniedNetworks),
+                "DeniedNetworks holds networks, IPv4 ones in IPv4 form."
             );
             return snapshot;
         }

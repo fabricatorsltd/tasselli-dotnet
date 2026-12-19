@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Net;
 
 namespace Tasselli.Kernel.Net;
 
@@ -54,7 +55,7 @@ public enum GuardedRefusal
     /// <summary>In AllowList mode, AllowAsync answered false or threw.</summary>
     NotAllowed = 1,
 
-    /// <summary>The name resolved to at least one address the address rule refuses.</summary>
+    /// <summary>The name resolved to at least one address the address rule, DeniedNetworks or DenyAddress refuses.</summary>
     NonPublicAddress = 2,
 
     /// <summary>The name did not resolve, or no address of the chosen families was left.</summary>
@@ -95,6 +96,12 @@ public sealed class GuardedHttpOptions
 
     /// <summary>Refuse by default; AllowPrivate opens the private-use, shared and unique-local blocks.</summary>
     public GuardedPrivateNetwork PrivateNetwork { get; set; }
+
+    /// <summary>Further networks refused on top of the address rule, empty by default. An address in one is refused as a non-public one. IPv4 networks match IPv4-mapped IPv6 addresses; an IPv4-mapped prefix is refused at create.</summary>
+    public ImmutableArray<IPNetwork> DeniedNetworks { get; set; } = [];
+
+    /// <summary>Answers true for an address to refuse on top of the address rule, null by default. It sees each IP literal host and each resolved address, IPv4-mapped ones as IPv4; true or an exception refuses it as a non-public address.</summary>
+    public Func<IPAddress, bool>? DenyAddress { get; set; }
 
     /// <summary>How many resolved addresses are tried, in order, 1 to 16; 4 by default.</summary>
     public int MaximumCandidates { get; set; } = 4;

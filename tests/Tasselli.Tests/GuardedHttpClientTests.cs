@@ -245,6 +245,12 @@ public sealed class GuardedHttpClientTests
                 options.PooledConnectionIdleTimeout = TimeSpan.FromTicks(-1),
             options => options.MaxConnectionsPerServer = 0,
             options => options.MaxConnectionsPerServer = 257,
+            options => options.DeniedNetworks = default,
+            options =>
+                options.DeniedNetworks =
+                [
+                    IPNetwork.Parse("::ffff:203.0.112.0/120"),
+                ],
         ];
         foreach (Action<GuardedHttpOptions> configure in refused)
         {
@@ -281,6 +287,13 @@ public sealed class GuardedHttpClientTests
             options =>
                 options.PooledConnectionIdleTimeout = TimeSpan.FromHours(1),
             options => options.MaxConnectionsPerServer = 256,
+            options =>
+                options.DeniedNetworks =
+                [
+                    IPNetwork.Parse("93.184.216.34/32"),
+                    IPNetwork.Parse("2606:2800::/32"),
+                ],
+            options => options.DenyAddress = _ => false,
         ];
         foreach (Action<GuardedHttpOptions> configure in accepted)
         {
@@ -956,6 +969,204 @@ public sealed class GuardedHttpClientTests
             GuardedRefusal.Overflow
         );
     }
+
+    [Theory]
+    [InlineData("https://93.184.216.34/")]
+    [InlineData("https://93.184.216.200/")]
+    [InlineData("https://[::ffff:93.184.216.34]/")]
+    [InlineData("https://[2606:2800:220:1::1]/")]
+    public async Task A_denied_ip_literal_is_refused_before_the_network(
+        string target
+    )
+    {
+        var network = new Network();
+        using HttpClient client = network.Create(Denying());
+
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                client.GetAsync(new Uri(target))
+            ),
+            GuardedRefusal.Url
+        );
+        Assert.Equal(0, network.Resolutions);
+    }
+
+    [Theory]
+    [InlineData("93.184.216.34")]
+    [InlineData("93.184.216.1")]
+    [InlineData("::ffff:93.184.216.34")]
+    [InlineData("2606:2800:220:1::1")]
+    public async Task A_name_resolving_to_a_denied_address_is_refused_before_connect(
+        string address
+    )
+    {
+        var network = new Network(
+            IPAddress.Parse("1.1.1.1"),
+            IPAddress.Parse(address)
+        );
+        using HttpClient client = network.Create(Denying());
+
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                client.GetAsync(new Uri("https://service.example.test/"))
+            ),
+            GuardedRefusal.NonPublicAddress
+        );
+        Assert.Empty(network.Connects);
+    }
+
+    [Fact]
+    public async Task An_address_outside_the_denials_is_still_connected_to()
+    {
+        var network = new Network(IPAddress.Parse("93.184.217.1"));
+        using HttpClient client = network.Create(Denying());
+
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                client.GetAsync(new Uri("https://service.example.test/"))
+            ),
+            GuardedRefusal.Unreachable
+        );
+        Assert.Equal(new[] { IPAddress.Parse("93.184.217.1") }, network.Connects);
+    }
+
+    [Fact]
+    public async Task The_deny_callback_sees_each_address_as_the_rule_reads_it()
+    {
+        var seen = new List<IPAddress>();
+        var network = new Network(
+            IPAddress.Parse("::ffff:93.184.216.34"),
+            IPAddress.Parse("2606:2800:220:1::1")
+        );
+        using HttpClient client = network.Create(
+            new GuardedHttpOptions
+            {
+                DenyAddress = address =>
+                {
+                    lock (seen)
+                    {
+                        seen.Add(address);
+                    }
+                    return address.Equals(IPAddress.Parse("2606:2800:220:1::1"));
+                },
+            }
+        );
+
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                client.GetAsync(new Uri("https://service.example.test/"))
+            ),
+            GuardedRefusal.NonPublicAddress
+        );
+        Assert.Contains(IPAddress.Parse("93.184.216.34"), seen);
+        Assert.DoesNotContain(IPAddress.Parse("::ffff:93.184.216.34"), seen);
+        Assert.Empty(network.Connects);
+    }
+
+    [Fact]
+    public async Task A_deny_callback_that_throws_refuses()
+    {
+        var network = new Network(IPAddress.Parse("93.184.216.34"));
+        using HttpClient client = network.Create(
+            new GuardedHttpOptions
+            {
+                DenyAddress = _ => throw new InvalidOperationException(),
+            }
+        );
+
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                client.GetAsync(new Uri("https://service.example.test/"))
+            ),
+            GuardedRefusal.NonPublicAddress
+        );
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                client.GetAsync(new Uri("https://93.184.216.34/"))
+            ),
+            GuardedRefusal.Url
+        );
+        Assert.Empty(network.Connects);
+    }
+
+    [Theory]
+    [InlineData("10.0.0.1")]
+    [InlineData("127.0.0.1")]
+    [InlineData("fd00::1")]
+    public async Task Denials_never_admit_an_address_the_rule_refuses(
+        string address
+    )
+    {
+        var network = new Network(IPAddress.Parse(address));
+        using HttpClient client = network.Create(
+            new GuardedHttpOptions
+            {
+                DeniedNetworks = [IPNetwork.Parse("93.184.216.0/24")],
+                DenyAddress = _ => false,
+            }
+        );
+
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                client.GetAsync(new Uri("https://service.example.test/"))
+            ),
+            GuardedRefusal.NonPublicAddress
+        );
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                client.GetAsync(
+                    new Uri("https://" + Literal(IPAddress.Parse(address)) + "/")
+                )
+            ),
+            GuardedRefusal.Url
+        );
+        Assert.Empty(network.Connects);
+    }
+
+    [Fact]
+    public async Task Denials_apply_on_top_of_an_admit_that_lets_loopback_through()
+    {
+        using var server = new LocalServer(_ => Ok("open"));
+        var denied = new Network(IPAddress.Loopback) { Admit = _ => true };
+        using HttpClient refusing = denied.Create(
+            Local(options =>
+                options.DeniedNetworks = [IPNetwork.Parse("127.0.0.1/32")]
+            )
+        );
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                refusing.GetAsync(server.Uri("/"))
+            ),
+            GuardedRefusal.NonPublicAddress
+        );
+        Assert.Empty(denied.Connects);
+
+        var open = new Network(IPAddress.Loopback) { Admit = _ => true };
+        using HttpClient reaching = open.Create(
+            Local(options =>
+                options.DeniedNetworks = [IPNetwork.Parse("10.0.0.0/8")]
+            )
+        );
+        using HttpResponseMessage response = await reaching.GetAsync(
+            server.Uri("/")
+        );
+        Assert.Equal("open", await response.Content.ReadAsStringAsync());
+    }
+
+    private static GuardedHttpOptions Denying() =>
+        new()
+        {
+            DeniedNetworks =
+            [
+                IPNetwork.Parse("93.184.216.0/24"),
+                IPNetwork.Parse("2606:2800::/32"),
+            ],
+        };
+
+    private static string Literal(IPAddress address) =>
+        address.AddressFamily == AddressFamily.InterNetworkV6
+            ? "[" + address + "]"
+            : address.ToString();
 
     private static Func<
         HttpRequestMessage,
