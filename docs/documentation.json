@@ -191,6 +191,23 @@
       ]
     },
     {
+      "id": "search",
+      "title": "Search across modules and remember what people use",
+      "summary": "Register search providers and interpreters, authorize and rank the fan-out, map the search route, keep a per-person frecency memory with a resolver, forget, opt out, expire and erase it.",
+      "group": "Application contracts",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/search.md",
+      "keywords": [
+        "search",
+        "provider",
+        "interpreter",
+        "usage",
+        "frecency",
+        "command palette"
+      ]
+    },
+    {
       "id": "pagination",
       "title": "Paginate by page, range or cursor",
       "summary": "Normalize bounded requests and build look-ahead results without mandatory totals.",
@@ -911,6 +928,10 @@
     {
       "id": "Tasselli.Presence.AspNetCore",
       "project": "src/Tasselli.Presence.AspNetCore/Tasselli.Presence.AspNetCore.csproj"
+    },
+    {
+      "id": "Tasselli.Search.AspNetCore",
+      "project": "src/Tasselli.Search.AspNetCore/Tasselli.Search.AspNetCore.csproj"
     },
     {
       "id": "Tasselli.Detection",

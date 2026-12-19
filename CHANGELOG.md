@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.37.0 (unreleased)
+
+- Search and usage memory (RFC 0007), both opt-in. `AddTasselliSearch`
+  fans one query out in parallel to the providers the product registers with
+  `AddTasselliSearchProvider`, asks only the providers the person may use in
+  the current `WorkScope` (permission ids from the `PermissionCatalog`,
+  optionally narrowed per request by `ISearchProviderAvailability`), cuts each
+  provider at its own timeout and the request at `Deadline`, counted from the
+  start of the request, and merges the hits into one ranked list with
+  `incomplete` and `truncated`. When no time is left at the fan-out, every
+  enabled provider is listed in `incomplete` and none is called. Each provider
+  runs in a DI scope of its own, initialized by `ISearchProviderScopeInitializer`.
+  Interpreters registered with `AddTasselliSearchInterpreter` turn patterns in
+  the query into typed filters (`SearchIdentifierFilter`,
+  `SearchAmountFilter`, `SearchDateRangeFilter`) before the fan-out. A
+  per-provider bulkhead and breaker bound calls that ignore their token. Hits
+  are validated (declared type, surrogate id, relative link, score) and the
+  query, the filters and the titles never reach a span, a log or a metric.
+  `SearchOptions` follow a configuration reload through a validated snapshot.
+  `SearchPatterns` and `SearchText` help providers match text on any database.
+  `IWorkScopeSource` and `WorkScope` (`Tasselli.Application.Scoping`) are the
+  one scope port that search and usage share.
+- `MapTasselliSearch` in the new `Tasselli.Search.AspNetCore` package
+  (RFC 0007): `POST {prefix}` with `{ query, limit? }`, a body cap derived from
+  `MaximumQueryLength`, `no-store`, and `Search.InvalidInput` (400),
+  `Search.Forbidden` (403) and `Search.Unavailable` (503, the new
+  `SearchUnavailableError`). The rate limit policy is required and must be
+  partitioned per session or subject.
+- Usage memory (RFC 0007): `AddTasselliUsage`, `AddTasselliUsageStore<TContext>`
+  (or `AddTasselliUsageMemoryStore` for one instance, with no erasure
+  participant) and `IUsageItemResolver` keep one aggregate row per person,
+  scope and item with a frecency score, no titles and no event log. Every read
+  rechecks every item through the resolver and fails closed, and a resolution
+  with a null forget list fails closed too. Rows expire after 90 days, the
+  person can forget them or opt out, and impersonation sessions write nothing
+  and read nothing; `GET {prefix}/settings` answers 409
+  `Impersonation.ActorRefused` in an impersonation session, as a settings
+  change does. `UsageEntryConfiguration` and `UsageOptOutConfiguration` map
+  `usage_entries` and `usage_opt_outs`; the entries are keyed on `ItemKey`,
+  the lowercase hex SHA-256 of the item id, so ids that differ only in case
+  stay apart on every database, and the cap trim never goes below the cap
+  under concurrent writes. The host generates its own migration.
+  `AddTasselliUsageErasure<TContext>` deletes the person's rows at the
+  `Product` stage of the subject erasure and asks for a rerun after
+  `ErasureRerunAfter` (2 minutes). `IUsageStore.RemoveTenantAsync` walks the
+  tenant's subjects with a cursor and `RemoveItemAsync` deletes one item from
+  every memory of a tenant, for tenant removal and the erasure of a third
+  party's record. `MapTasselliUsage` serves `events`, `frequent`, `recent`,
+  `forget` and `settings`; `UsageCallers.From` builds the caller with the
+  impersonation flag. New `UsageUnavailableError` (503).
+- New meters `Tasselli.Search` and `Tasselli.Usage` and activity source
+  `Tasselli.Search`, added to the Tasselli telemetry names;
+  `tasselli.usage.refusals` counts each refusal once with the reason
+  `invalid`, `forbidden`, `impersonated` or `unavailable` (RFC 0007).
+- Documentation: the search and usage memory guide and its row in the subject
+  erasure guide (RFC 0007).
+
 ## 0.36.0 (2026-12-19)
 
 - Provider token retention and revocation (RFC 0009), off by default.

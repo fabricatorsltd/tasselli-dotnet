@@ -1,5 +1,67 @@
 # Changelog
 
+## 0.37.0 (non rilasciata)
+
+- Ricerca e memoria d'uso (RFC 0007), entrambe opt-in. `AddTasselliSearch`
+  invia una query in parallelo ai provider che il prodotto registra con
+  `AddTasselliSearchProvider`, interroga solo i provider che la persona può
+  usare nel `WorkScope` corrente (id di permesso dal `PermissionCatalog`,
+  eventualmente ristretti per richiesta da `ISearchProviderAvailability`),
+  interrompe ogni provider al suo timeout e la richiesta a `Deadline`, contata
+  dall'inizio della richiesta, e unisce i risultati in un unico elenco ordinato
+  con `incomplete` e `truncated`. Quando alla distribuzione non resta tempo,
+  ogni provider abilitato finisce in `incomplete` e nessuno viene chiamato.
+  Ogni provider gira in uno scope DI proprio, inizializzato da
+  `ISearchProviderScopeInitializer`. Gli interpreti registrati con
+  `AddTasselliSearchInterpreter` trasformano pattern della query in filtri
+  tipizzati (`SearchIdentifierFilter`, `SearchAmountFilter`,
+  `SearchDateRangeFilter`) prima della distribuzione. Un bulkhead e un breaker
+  per provider limitano le chiamate che ignorano il loro token. I risultati
+  sono validati (tipo dichiarato, id surrogato, link relativo, punteggio) e la
+  query, i filtri e i titoli non arrivano mai in uno span, in un log o in una
+  metrica. `SearchOptions` segue il ricaricamento della configurazione tramite
+  uno snapshot validato. `SearchPatterns` e `SearchText` aiutano i provider a
+  confrontare testo su qualsiasi database. `IWorkScopeSource` e `WorkScope`
+  (`Tasselli.Application.Scoping`) sono l'unica porta di scope condivisa da
+  ricerca e uso.
+- `MapTasselliSearch` nel nuovo pacchetto `Tasselli.Search.AspNetCore`
+  (RFC 0007): `POST {prefix}` con `{ query, limit? }`, un limite del corpo
+  derivato da `MaximumQueryLength`, `no-store`, e `Search.InvalidInput` (400),
+  `Search.Forbidden` (403) e `Search.Unavailable` (503, il nuovo
+  `SearchUnavailableError`). La policy di rate limit è obbligatoria e deve
+  essere partizionata per sessione o soggetto.
+- Memoria d'uso (RFC 0007): `AddTasselliUsage`, `AddTasselliUsageStore<TContext>`
+  (o `AddTasselliUsageMemoryStore` per una sola istanza, senza partecipante di
+  cancellazione) e `IUsageItemResolver` conservano una riga aggregata per
+  persona, scope ed elemento con un punteggio frecency, senza titoli e senza
+  registro di eventi. Ogni lettura ricontrolla ogni elemento con il resolver e
+  fallisce in chiusura, e lo stesso vale per una risoluzione con un elenco da
+  dimenticare null. Le righe scadono dopo 90 giorni, la persona può
+  dimenticarle o disattivare la funzione, e le sessioni di impersonificazione
+  non scrivono e non leggono nulla; `GET {prefix}/settings` risponde 409
+  `Impersonation.ActorRefused` in una sessione di impersonificazione, come una
+  modifica delle impostazioni. `UsageEntryConfiguration` e
+  `UsageOptOutConfiguration` mappano `usage_entries` e `usage_opt_outs`; le
+  voci hanno chiave su `ItemKey`, lo SHA-256 esadecimale minuscolo dell'id
+  dell'elemento, così id che differiscono solo per le maiuscole restano
+  distinti su ogni database, e il taglio al limite non scende mai sotto il
+  limite con scritture concorrenti. L'host genera la propria migrazione.
+  `AddTasselliUsageErasure<TContext>` elimina le righe della persona allo stage
+  `Product` della cancellazione del soggetto e chiede una riesecuzione dopo
+  `ErasureRerunAfter` (2 minuti). `IUsageStore.RemoveTenantAsync` percorre i
+  soggetti del tenant con un cursore e `RemoveItemAsync` elimina un elemento
+  da ogni memoria di un tenant, per la rimozione di un tenant e la
+  cancellazione del record di una terza persona. `MapTasselliUsage` serve
+  `events`, `frequent`, `recent`, `forget` e `settings`; `UsageCallers.From`
+  costruisce il chiamante con il flag di impersonificazione. Nuovo
+  `UsageUnavailableError` (503).
+- Nuovi meter `Tasselli.Search` e `Tasselli.Usage` e activity source
+  `Tasselli.Search`, aggiunti ai nomi di telemetria di Tasselli;
+  `tasselli.usage.refusals` conta ogni rifiuto una sola volta con il motivo
+  `invalid`, `forbidden`, `impersonated` o `unavailable` (RFC 0007).
+- Documentazione: la guida a ricerca e memoria d'uso e la sua riga nella guida
+  alla cancellazione del soggetto (RFC 0007).
+
 ## 0.36.0 (2026-12-19)
 
 - Conservazione e revoca dei token dei provider (RFC 0009), spente per
