@@ -51,6 +51,26 @@ public sealed class WebhookFanOutTests
     }
 
     [Fact]
+    public async Task AMessageThatThrowsDoesNotStopTheOthers()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(extra: services =>
+                services.AddSingleton<IWebhookTypeAccess>(new ThrowingType())
+            );
+        Guid subscription = await fixture.SubscribeAsync();
+        await fixture.PublishAsync(type: WebhookStoreFixture.OtherType);
+        WebhookPublishResult healthy = await fixture.PublishAsync(
+            type: WebhookStoreFixture.Type
+        );
+        Assert.Equal(1, await fixture.Worker().FanOutAsync(default));
+        WebhookDeliveryRecord delivery = Assert.Single(
+            await fixture.DeliveriesAsync()
+        );
+        Assert.Equal(healthy.MessageId, delivery.MessageId);
+        Assert.Equal(subscription, delivery.SubscriptionId);
+    }
+
+    [Fact]
     public async Task AReservedTypeIsNeverFannedOut()
     {
         await using WebhookStoreFixture fixture =
@@ -259,6 +279,18 @@ public sealed class WebhookFanOutTests
         }
         Assert.Equal(1, await fixture.Worker().FanOutAsync(default));
         Assert.Single(await fixture.DeliveriesAsync());
+    }
+
+    private sealed class ThrowingType : IWebhookTypeAccess
+    {
+        public ValueTask<bool> VisibleAsync(
+            string scope,
+            string type,
+            CancellationToken cancellationToken
+        ) =>
+            type == WebhookStoreFixture.OtherType
+                ? throw new InvalidOperationException("Plan lookup failed.")
+                : ValueTask.FromResult(true);
     }
 
     private sealed class HiddenType : IWebhookTypeAccess

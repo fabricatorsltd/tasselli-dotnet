@@ -103,12 +103,28 @@ internal sealed partial class WebhookWorker(
         {
             cancellationToken.ThrowIfCancellationRequested();
             var token = Guid.NewGuid();
-            if (await ClaimMessageAsync(id, token, cancellationToken))
+            try
             {
-                if (await FanOutOneAsync(id, token, cancellationToken))
+                if (
+                    await ClaimMessageAsync(id, token, cancellationToken)
+                    && await FanOutOneAsync(id, token, cancellationToken)
+                )
                 {
                     fanned++;
                 }
+            }
+            catch (Exception error)
+                when (!cancellationToken.IsCancellationRequested)
+            {
+                // One message never stops the pass: it keeps its lease and is
+                // taken again when the lease expires. The log names the
+                // message only.
+                runtime.Logger.LogError(
+                    "Webhook message {MessageId} on database {Index} failed to fan out with {ErrorType}.",
+                    id,
+                    databaseIndex,
+                    error.GetType().Name
+                );
             }
         }
         return fanned;
