@@ -205,6 +205,92 @@ tentativi, consegnati o no, e sostituisce i campi autore delle sottoscrizioni
 che nominano il soggetto. Un messaggio pubblicato senza `SubjectKeys` non può
 essere trovato per soggetto; il suo limite è `Retention`.
 
+## Gestire le sottoscrizioni
+
+`IWebhookSubscriptions` contiene le operazioni di cui un tenant ha bisogno. Ogni
+membro prende lo scope e legge e scrive solo righe di quello scope, quindi un id
+di un altro scope risponde `Webhooks.NotFound`. Il servizio non autorizza: le
+route (o il tuo codice) chiedono prima a `IWebhookAccess`.
+
+```csharp
+(WebhookSubscription subscription, WebhookSecretIssued secret) = await subscriptions.CreateAsync(
+    tenant.Scope,
+    new WebhookSubscriptionRequest(new Uri("https://hooks.example.com/billing"), ["invoice.paid"]),
+    ct);
+// secret.Secret is shown once; it is stored sealed and never returned again.
+```
+
+- **Controllo dell'URL.** La creazione e i cambi di URL applicano le regole
+  pre-rete del client protetto con le tue opzioni (schema, porta, lunghezza,
+  niente user info né frammento, niente host a etichetta singola, niente
+  `.localhost`, `.local`, `.internal` o `.home.arpa`, indirizzi letterali
+  tramite la regola degli indirizzi), poi una risoluzione i cui indirizzi devono
+  passare tutti la regola, e la tua callback `AllowedDestinations`. Ogni
+  errore, DNS incluso, è lo stesso `Webhooks.InvalidUrl` senza dettagli. Il
+  controllo è una cortesia: quello vincolante gira a ogni connessione.
+- **Limiti.** 20 sottoscrizioni per scope (`MaximumSubscriptionsPerScope`, fino
+  a 100), 100 tipi per sottoscrizione e 3 segreti attivi: `Webhooks.LimitReached`.
+- **Concorrenza.** `UpdateAsync` e `SetEnabledAsync` prendono la `Version` letta
+  dal chiamante; una versione vecchia risponde `Webhooks.Conflict`.
+- **Segreti.** Tasselli li genera con il firmatario, li conserva sigillati per
+  database, sottoscrizione e segreto, e mostra ciascuno una sola volta.
+  `RotateSecretAsync` aggiunge un segreto e dà a ogni segreto più vecchio una
+  scadenza di `overlap` (24 ore di default, da zero a 7 giorni), e fino ad
+  allora ogni consegna porta una firma per ogni segreto attivo.
+  `ExpireSecretAsync` ne termina uno subito, per un segreto trapelato, e
+  rifiuta l'ultimo attivo con `Webhooks.LastSecret`. Un host può portare un
+  segreto da un altro sistema con `ImportSecretAsync`; l'importazione non è una
+  route.
+- **Abilitare e disabilitare.** Una persona disabilita (`Person`); la
+  manutenzione disabilita (`Failing`, `Gone`). Abilitare azzera lo stato di
+  fallimento e la pausa.
+- **Cambio di URL.** In una transazione cambiano l'URL, `UrlChangedAt` e la
+  versione, e le consegne in attesa e in lease della sottoscrizione finiscono
+  `Failed` con `UrlChanged`. Una consegna presa prima del cambio e rinnovata
+  dopo finisce allo stesso modo senza POST, e un POST già in volo raggiunge il
+  vecchio URL, quello a cui era indirizzato. Cambiare solo i tipi o la
+  descrizione lascia `UrlChangedAt` com'è.
+- **Eliminare** rimuove la sottoscrizione con i suoi segreti, le consegne e i
+  tentativi. `PurgeScopeAsync(scope)` elimina ogni riga di uno scope: chiamala
+  dalla procedura di rimozione dei tenant del tuo host.
+
+### Test, log, riconsegna e recupero
+
+`SendTestAsync` mette in coda un messaggio del tipo riservato
+`tasselli.webhook.ping` e restituisce l'id della consegna; funziona su una
+sottoscrizione disabilitata, è tentato una volta qualunque sia la pausa, non
+tocca mai lo stato di fallimento ed è rifiutato con `Webhooks.TestPending`
+finché un altro è in attesa. Nulla aspetta l'endpoint del tenant: leggi il
+risultato dal log.
+
+`ListDeliveriesAsync` pagina il log dal più recente (stato, motivo di fine,
+tipo, id del messaggio, tentativi, prossima scadenza, ultima classe e codice di
+stato) e `GetDeliveryAsync` aggiunge i tentativi: numero, ora, classe, stato e
+durata.
+
+`RedeliverAsync` invia di nuovo una consegna `Delivered` o `Failed` con lo
+stesso `webhook-id`, in scadenza adesso, con una nuova età. È rifiutata con
+`Webhooks.NotRedeliverable` per una consegna in attesa o in lease, un messaggio
+di test, un messaggio oltre la retention, una sottoscrizione disabilitata o un
+messaggio creato prima dell'ultimo cambio di URL della sottoscrizione.
+
+`RecoverAsync(subscriptionId, since)` prende i messaggi dello scope creati a
+partire da `since`, dalla creazione della sottoscrizione e dal suo ultimo cambio
+di URL, entro la retention, che la sottoscrizione seleziona. Crea la consegna
+che un messaggio non ha mai avuto, invia di nuovo una consegna `Failed`, per
+qualsiasi motivo, e lascia stare quelle `Delivered`, `Pending` e `Leased`.
+Gestisce al massimo 10.000 messaggi a chiamata e dice se ne restano: chiamala di
+nuovo. Funziona solo su una sottoscrizione abilitata.
+
+Un tenant che ha risolto un endpoint rotto passando a un nuovo URL ha bisogno del
+lavoro fallito sul vecchio: `RecoverAsync(..., acrossUrlChange: true)` toglie il
+limite dell'ultimo cambio di URL e invia di nuovo anche le consegne finite
+`UrlChanged`. La riconsegna semplice e il recupero semplice non raggiungono mai
+un messaggio più vecchio dell'ultimo cambio di URL, quindi una sessione rubata
+che cambia l'URL non può portare lo storico a un nuovo endpoint senza passare
+da ciò che metti nel gruppo `Changes` delle route (vedi [le
+route](#route)).
+
 ## Consigli per i consumatori
 
 Tasselli non garantisce né l'ordine né la consegna singola: le consegne girano

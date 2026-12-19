@@ -187,7 +187,7 @@ internal sealed partial class WebhookWorker
                 runtime.Ports,
                 context,
                 "webhooks.subscription-auto-disabled",
-                id,
+                id.ToString("D"),
                 AuditAction.Modified,
                 [
                     WebhookAudit.Change("state", "enabled", "disabled"),

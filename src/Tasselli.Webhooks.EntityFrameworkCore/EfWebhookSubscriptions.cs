@@ -1,0 +1,1022 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Tasselli.Application.Auditing;
+using Tasselli.Kernel.Webhooks;
+using Tasselli.Tenancy;
+using Tasselli.Webhooks;
+
+namespace Tasselli.Webhooks.EntityFrameworkCore;
+
+// The management of one tenant's subscriptions. Every member takes the scope
+// and reads and writes rows of that scope only, so an id of another scope is
+// as unknown as a guessed one; it does no authorization. Every change runs in
+// one transaction with its audit entry. The shared parts of the log,
+// redelivery and recovery are in EfWebhookDeliveries.cs.
+internal sealed partial class EfWebhookSubscriptions(
+    ITenantDatabaseRouter router,
+    WebhookRuntime runtime,
+    WebhookUrlChecker checker
+) : IWebhookSubscriptions
+{
+    private const int MaximumOverlapDays = 7;
+
+    public Task<IReadOnlyList<WebhookTypeInfo>> TypesAsync(
+        string scope,
+        CancellationToken cancellationToken
+    ) => TypesCoreAsync(scope, cancellationToken);
+
+    public async Task<IReadOnlyList<WebhookSubscription>> ListAsync(
+        string scope,
+        CancellationToken cancellationToken
+    )
+    {
+        (DbContext context, _) = await OpenAsync(scope, cancellationToken);
+        await using (context)
+        {
+            WebhookSubscriptionRecord[] rows = await context
+                .Set<WebhookSubscriptionRecord>()
+                .AsNoTracking()
+                .Where(row => row.Scope == scope)
+                .OrderBy(row => row.CreatedUtcTicks)
+                .ThenBy(row => row.Id)
+                .ToArrayAsync(cancellationToken);
+            WebhookSecretRecord[] secrets = await context
+                .Set<WebhookSecretRecord>()
+                .AsNoTracking()
+                .Where(row => row.Scope == scope)
+                .ToArrayAsync(cancellationToken);
+            return
+            [
+                .. rows.Select(row =>
+                    Map(
+                        row,
+                        secrets.Where(item => item.SubscriptionId == row.Id)
+                    )
+                ),
+            ];
+        }
+    }
+
+    public async Task<WebhookSubscription?> GetAsync(
+        string scope,
+        Guid id,
+        CancellationToken cancellationToken
+    )
+    {
+        (DbContext context, _) = await OpenAsync(scope, cancellationToken);
+        await using (context)
+        {
+            return await ReadAsync(context, scope, id, cancellationToken);
+        }
+    }
+
+    public async Task<(
+        WebhookSubscription Subscription,
+        WebhookSecretIssued Secret
+    )> CreateAsync(
+        string scope,
+        WebhookSubscriptionRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        (DbContext context, TenantDatabase database) = await OpenAsync(
+            scope,
+            cancellationToken
+        );
+        await using (context)
+        {
+            Checked checkedRequest = await CheckAsync(
+                scope,
+                null,
+                request,
+                cancellationToken
+            );
+            int count = await context
+                .Set<WebhookSubscriptionRecord>()
+                .CountAsync(row => row.Scope == scope, cancellationToken);
+            if (count >= runtime.Options.MaximumSubscriptionsPerScope)
+            {
+                throw new WebhookException(WebhookErrors.LimitReached);
+            }
+            long now = Now();
+            var id = Guid.NewGuid();
+            string? actor = await ActorAsync(cancellationToken);
+            var record = new WebhookSubscriptionRecord
+            {
+                Id = id,
+                Scope = scope,
+                Url = checkedRequest.Url,
+                Types = checkedRequest.TypesText,
+                AllTypes = request.AllTypes,
+                Description = request.Description,
+                State = WebhookSubscriptionState.Enabled,
+                CreatedUtcTicks = now,
+                UrlChangedUtcTicks = now,
+                CreatedBy = actor,
+                UpdatedBy = actor,
+                Version = 1,
+            };
+            await using IDbContextTransaction transaction =
+                await context.Database.BeginTransactionAsync(cancellationToken);
+            context.Set<WebhookSubscriptionRecord>().Add(record);
+            WebhookSecretIssued issued = AddSecret(
+                context,
+                database,
+                record,
+                StandardWebhookSigner.GenerateSecret(),
+                now
+            );
+            await WebhookAudit.AppendAsync(
+                runtime.Ports,
+                context,
+                "webhooks.subscription-created",
+                id.ToString("D"),
+                AuditAction.Created,
+                [
+                    WebhookAudit.Change(
+                        "url",
+                        null,
+                        WebhookAudit.Origin(record.Url)
+                    ),
+                    WebhookAudit.Change("types", null, TypesOf(record)),
+                    WebhookAudit.Change("allTypes", null, record.AllTypes),
+                ],
+                system: false,
+                cancellationToken
+            );
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            WebhookSubscription subscription = await ReadAsync(
+                context,
+                scope,
+                id,
+                cancellationToken
+            ) ?? throw new WebhookException(WebhookErrors.NotFound);
+            return (subscription, issued);
+        }
+    }
+
+    public async Task<WebhookSubscription> UpdateAsync(
+        string scope,
+        Guid id,
+        WebhookSubscriptionRequest request,
+        long version,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        (DbContext context, _) = await OpenAsync(scope, cancellationToken);
+        await using (context)
+        {
+            WebhookSubscriptionRecord current = await FindAsync(
+                context,
+                scope,
+                id,
+                cancellationToken
+            );
+            if (current.Version != version)
+            {
+                throw new WebhookException(WebhookErrors.Conflict);
+            }
+            Checked checkedRequest = await CheckAsync(
+                scope,
+                current.Url,
+                request,
+                cancellationToken,
+                id
+            );
+            bool urlChanged = !string.Equals(
+                checkedRequest.Url,
+                current.Url,
+                StringComparison.Ordinal
+            );
+            long now = Now();
+            string? actor = await ActorAsync(cancellationToken);
+            await using IDbContextTransaction transaction =
+                await context.Database.BeginTransactionAsync(cancellationToken);
+            long urlChangedAt = urlChanged ? now : current.UrlChangedUtcTicks;
+            long? pausedUntil = urlChanged ? null : current.PausedUntilUtcTicks;
+            int changed = await context
+                .Set<WebhookSubscriptionRecord>()
+                .Where(row =>
+                    row.Id == id && row.Scope == scope && row.Version == version
+                )
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(row => row.Url, checkedRequest.Url)
+                            .SetProperty(
+                                row => row.Types,
+                                checkedRequest.TypesText
+                            )
+                            .SetProperty(row => row.AllTypes, request.AllTypes)
+                            .SetProperty(
+                                row => row.Description,
+                                request.Description
+                            )
+                            .SetProperty(
+                                row => row.UrlChangedUtcTicks,
+                                urlChangedAt
+                            )
+                            .SetProperty(
+                                row => row.PausedUntilUtcTicks,
+                                pausedUntil
+                            )
+                            .SetProperty(row => row.UpdatedBy, actor)
+                            .SetProperty(row => row.Version, version + 1),
+                    cancellationToken
+                );
+            if (changed != 1)
+            {
+                throw new WebhookException(WebhookErrors.Conflict);
+            }
+            if (urlChanged)
+            {
+                // What was addressed to the old URL ends here.
+                await context
+                    .Set<WebhookDeliveryRecord>()
+                    .Where(row =>
+                        row.SubscriptionId == id
+                        && row.Scope == scope
+                        && (
+                            row.State == WebhookDeliveryState.Pending
+                            || row.State == WebhookDeliveryState.Leased
+                        )
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update
+                                .SetProperty(
+                                    row => row.State,
+                                    WebhookDeliveryState.Failed
+                                )
+                                .SetProperty(
+                                    row => row.EndReason,
+                                    (WebhookDeliveryEndReason?)
+                                        WebhookDeliveryEndReason.UrlChanged
+                                )
+                                .SetProperty(
+                                    row => row.CompletedUtcTicks,
+                                    (long?)now
+                                )
+                                .SetProperty(row => row.LeaseToken, (Guid?)null)
+                                .SetProperty(
+                                    row => row.LeaseExpiresUtcTicks,
+                                    (long?)null
+                                ),
+                        cancellationToken
+                    );
+            }
+            await WebhookAudit.AppendAsync(
+                runtime.Ports,
+                context,
+                urlChanged
+                    ? "webhooks.url-changed"
+                    : "webhooks.subscription-updated",
+                id.ToString("D"),
+                AuditAction.Modified,
+                [
+                    WebhookAudit.Change(
+                        "url",
+                        WebhookAudit.Origin(current.Url),
+                        WebhookAudit.Origin(checkedRequest.Url)
+                    ),
+                    WebhookAudit.Change(
+                        "types",
+                        TypesOf(current),
+                        checkedRequest.Types
+                    ),
+                    WebhookAudit.Change(
+                        "allTypes",
+                        current.AllTypes,
+                        request.AllTypes
+                    ),
+                ],
+                system: false,
+                cancellationToken
+            );
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return await ReadAsync(context, scope, id, cancellationToken)
+                ?? throw new WebhookException(WebhookErrors.NotFound);
+        }
+    }
+
+    public async Task<WebhookSubscription> SetEnabledAsync(
+        string scope,
+        Guid id,
+        bool enabled,
+        long version,
+        CancellationToken cancellationToken
+    )
+    {
+        (DbContext context, _) = await OpenAsync(scope, cancellationToken);
+        await using (context)
+        {
+            WebhookSubscriptionRecord current = await FindAsync(
+                context,
+                scope,
+                id,
+                cancellationToken
+            );
+            if (current.Version != version)
+            {
+                throw new WebhookException(WebhookErrors.Conflict);
+            }
+            string? actor = await ActorAsync(cancellationToken);
+            await using IDbContextTransaction transaction =
+                await context.Database.BeginTransactionAsync(cancellationToken);
+            IQueryable<WebhookSubscriptionRecord> target = context
+                .Set<WebhookSubscriptionRecord>()
+                .Where(row =>
+                    row.Id == id && row.Scope == scope && row.Version == version
+                );
+            int changed = enabled
+                ? await target.ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(
+                                row => row.State,
+                                WebhookSubscriptionState.Enabled
+                            )
+                            .SetProperty(
+                                row => row.DisabledReason,
+                                (WebhookDisableReason?)null
+                            )
+                            .SetProperty(
+                                row => row.FailingSinceUtcTicks,
+                                (long?)null
+                            )
+                            .SetProperty(row => row.FailureCount, 0)
+                            .SetProperty(row => row.GoneStreak, 0)
+                            .SetProperty(
+                                row => row.GoneSinceUtcTicks,
+                                (long?)null
+                            )
+                            .SetProperty(
+                                row => row.GoneLastUtcTicks,
+                                (long?)null
+                            )
+                            .SetProperty(
+                                row => row.PausedUntilUtcTicks,
+                                (long?)null
+                            )
+                            .SetProperty(row => row.Warned, false)
+                            .SetProperty(row => row.NoticeSent, false)
+                            .SetProperty(row => row.UpdatedBy, actor)
+                            .SetProperty(row => row.Version, version + 1),
+                    cancellationToken
+                )
+                : await target.ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(
+                                row => row.State,
+                                WebhookSubscriptionState.Disabled
+                            )
+                            .SetProperty(
+                                row => row.DisabledReason,
+                                (WebhookDisableReason?)
+                                    WebhookDisableReason.Person
+                            )
+                            .SetProperty(row => row.UpdatedBy, actor)
+                            .SetProperty(row => row.Version, version + 1),
+                    cancellationToken
+                );
+            if (changed != 1)
+            {
+                throw new WebhookException(WebhookErrors.Conflict);
+            }
+            await WebhookAudit.AppendAsync(
+                runtime.Ports,
+                context,
+                enabled
+                    ? "webhooks.subscription-enabled"
+                    : "webhooks.subscription-disabled",
+                id.ToString("D"),
+                AuditAction.Modified,
+                [
+                    WebhookAudit.Change(
+                        "state",
+                        current.State == WebhookSubscriptionState.Enabled
+                            ? "enabled"
+                            : "disabled",
+                        enabled ? "enabled" : "disabled"
+                    ),
+                ],
+                system: false,
+                cancellationToken
+            );
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            if (!enabled)
+            {
+                WebhookTelemetry.Count(
+                    WebhookTelemetry.Disabled,
+                    "reason",
+                    "person"
+                );
+            }
+            return await ReadAsync(context, scope, id, cancellationToken)
+                ?? throw new WebhookException(WebhookErrors.NotFound);
+        }
+    }
+
+    public async Task DeleteAsync(
+        string scope,
+        Guid id,
+        CancellationToken cancellationToken
+    )
+    {
+        (DbContext context, _) = await OpenAsync(scope, cancellationToken);
+        await using (context)
+        {
+            await FindAsync(context, scope, id, cancellationToken);
+            await using IDbContextTransaction transaction =
+                await context.Database.BeginTransactionAsync(cancellationToken);
+            await context
+                .Set<WebhookAttemptRecord>()
+                .Where(attempt =>
+                    attempt.Scope == scope
+                    && context
+                        .Set<WebhookDeliveryRecord>()
+                        .Any(delivery =>
+                            delivery.Id == attempt.DeliveryId
+                            && delivery.SubscriptionId == id
+                            && delivery.Scope == scope
+                        )
+                )
+                .ExecuteDeleteAsync(cancellationToken);
+            await context
+                .Set<WebhookDeliveryRecord>()
+                .Where(row => row.SubscriptionId == id && row.Scope == scope)
+                .ExecuteDeleteAsync(cancellationToken);
+            await context
+                .Set<WebhookSecretRecord>()
+                .Where(row => row.SubscriptionId == id && row.Scope == scope)
+                .ExecuteDeleteAsync(cancellationToken);
+            await context
+                .Set<WebhookSubscriptionRecord>()
+                .Where(row => row.Id == id && row.Scope == scope)
+                .ExecuteDeleteAsync(cancellationToken);
+            await WebhookAudit.AppendAsync(
+                runtime.Ports,
+                context,
+                "webhooks.subscription-deleted",
+                id.ToString("D"),
+                AuditAction.Deleted,
+                [],
+                system: false,
+                cancellationToken
+            );
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+    }
+
+    public Task<WebhookSecretIssued> RotateSecretAsync(
+        string scope,
+        Guid id,
+        TimeSpan? overlap,
+        CancellationToken cancellationToken
+    ) =>
+        AddSecretAsync(
+            scope,
+            id,
+            StandardWebhookSigner.GenerateSecret(),
+            overlap,
+            "webhooks.secret-rotated",
+            cancellationToken
+        );
+
+    public async Task<WebhookSecretIssued> ImportSecretAsync(
+        string scope,
+        Guid id,
+        string secret,
+        TimeSpan? overlap,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!StandardWebhookSigner.TryParseSecret(secret, out _))
+        {
+            throw new WebhookException(WebhookErrors.Invalid);
+        }
+        return await AddSecretAsync(
+            scope,
+            id,
+            secret,
+            overlap,
+            "webhooks.secret-imported",
+            cancellationToken
+        );
+    }
+
+    public async Task ExpireSecretAsync(
+        string scope,
+        Guid id,
+        Guid secretId,
+        CancellationToken cancellationToken
+    )
+    {
+        (DbContext context, _) = await OpenAsync(scope, cancellationToken);
+        await using (context)
+        {
+            await FindAsync(context, scope, id, cancellationToken);
+            long now = Now();
+            await using IDbContextTransaction transaction =
+                await context.Database.BeginTransactionAsync(cancellationToken);
+            Guid[] live = await context
+                .Set<WebhookSecretRecord>()
+                .AsNoTracking()
+                .Where(row =>
+                    row.SubscriptionId == id
+                    && row.Scope == scope
+                    && (
+                        row.ExpiresUtcTicks == null || row.ExpiresUtcTicks > now
+                    )
+                )
+                .Select(row => row.Id)
+                .ToArrayAsync(cancellationToken);
+            bool exists = await context
+                .Set<WebhookSecretRecord>()
+                .AnyAsync(
+                    row =>
+                        row.Id == secretId
+                        && row.SubscriptionId == id
+                        && row.Scope == scope,
+                    cancellationToken
+                );
+            if (!exists)
+            {
+                throw new WebhookException(WebhookErrors.NotFound);
+            }
+            if (live.Length == 1 && live[0] == secretId)
+            {
+                throw new WebhookException(WebhookErrors.LastSecret);
+            }
+            await context
+                .Set<WebhookSecretRecord>()
+                .Where(row =>
+                    row.Id == secretId
+                    && row.SubscriptionId == id
+                    && row.Scope == scope
+                    && (
+                        row.ExpiresUtcTicks == null || row.ExpiresUtcTicks > now
+                    )
+                )
+                .ExecuteUpdateAsync(
+                    update =>
+                        update.SetProperty(
+                            row => row.ExpiresUtcTicks,
+                            (long?)now
+                        ),
+                    cancellationToken
+                );
+            await WebhookAudit.AppendAsync(
+                runtime.Ports,
+                context,
+                "webhooks.secret-expired",
+                id.ToString("D"),
+                AuditAction.Modified,
+                [WebhookAudit.Change("secrets", live.Length, live.Length - 1)],
+                system: false,
+                cancellationToken
+            );
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+    }
+
+    public async Task PurgeScopeAsync(
+        string scope,
+        CancellationToken cancellationToken
+    )
+    {
+        (DbContext context, _) = await OpenAsync(scope, cancellationToken);
+        await using (context)
+        {
+            await using IDbContextTransaction transaction =
+                await context.Database.BeginTransactionAsync(cancellationToken);
+            await context
+                .Set<WebhookAttemptRecord>()
+                .Where(row => row.Scope == scope)
+                .ExecuteDeleteAsync(cancellationToken);
+            await context
+                .Set<WebhookDeliveryRecord>()
+                .Where(row => row.Scope == scope)
+                .ExecuteDeleteAsync(cancellationToken);
+            await context
+                .Set<WebhookMessageSubjectRecord>()
+                .Where(subject =>
+                    context
+                        .Set<WebhookMessageRecord>()
+                        .Any(message =>
+                            message.Id == subject.MessageId
+                            && message.Scope == scope
+                        )
+                )
+                .ExecuteDeleteAsync(cancellationToken);
+            await context
+                .Set<WebhookMessageRecord>()
+                .Where(row => row.Scope == scope)
+                .ExecuteDeleteAsync(cancellationToken);
+            await context
+                .Set<WebhookSecretRecord>()
+                .Where(row => row.Scope == scope)
+                .ExecuteDeleteAsync(cancellationToken);
+            await context
+                .Set<WebhookSubscriptionRecord>()
+                .Where(row => row.Scope == scope)
+                .ExecuteDeleteAsync(cancellationToken);
+            await WebhookAudit.AppendAsync(
+                runtime.Ports,
+                context,
+                "webhooks.scope-purged",
+                scope,
+                AuditAction.Deleted,
+                [],
+                system: false,
+                cancellationToken
+            );
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+    }
+
+    // ---- Shared ------------------------------------------------------
+
+    private long Now() => runtime.Clock.GetUtcNow().UtcTicks;
+
+    // The scope's database, opened as the application principal. A scope that
+    // is not a tenant scope, or that the router does not know, is not found.
+    private async Task<(DbContext Context, TenantDatabase Database)> OpenAsync(
+        string scope,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!WebhookKeys.IsScope(scope))
+        {
+            throw new WebhookException(WebhookErrors.NotFound);
+        }
+        TenantDatabase database = await router.ForScopeAsync(
+            scope,
+            cancellationToken
+        ) ?? throw new WebhookException(WebhookErrors.NotFound);
+        return (
+            await router.OpenAsync(
+                database,
+                TenantDatabaseAccess.Application,
+                cancellationToken
+            ),
+            database
+        );
+    }
+
+    private static async Task<WebhookSubscriptionRecord> FindAsync(
+        DbContext context,
+        string scope,
+        Guid id,
+        CancellationToken cancellationToken
+    ) =>
+        await context
+            .Set<WebhookSubscriptionRecord>()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                row => row.Id == id && row.Scope == scope,
+                cancellationToken
+            )
+        ?? throw new WebhookException(WebhookErrors.NotFound);
+
+    private async Task<WebhookSubscription?> ReadAsync(
+        DbContext context,
+        string scope,
+        Guid id,
+        CancellationToken cancellationToken
+    )
+    {
+        WebhookSubscriptionRecord? row = await context
+            .Set<WebhookSubscriptionRecord>()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                item => item.Id == id && item.Scope == scope,
+                cancellationToken
+            );
+        if (row is null)
+        {
+            return null;
+        }
+        WebhookSecretRecord[] secrets = await context
+            .Set<WebhookSecretRecord>()
+            .AsNoTracking()
+            .Where(item => item.SubscriptionId == id && item.Scope == scope)
+            .ToArrayAsync(cancellationToken);
+        return Map(row, secrets);
+    }
+
+    private WebhookSubscription Map(
+        WebhookSubscriptionRecord row,
+        IEnumerable<WebhookSecretRecord> secrets
+    )
+    {
+        long now = Now();
+        return new WebhookSubscription(
+            row.Id,
+            row.Scope,
+            new Uri(row.Url),
+            TypesOf(row),
+            row.AllTypes,
+            row.Description,
+            row.State,
+            row.DisabledReason,
+            new DateTimeOffset(row.CreatedUtcTicks, TimeSpan.Zero),
+            new DateTimeOffset(row.UrlChangedUtcTicks, TimeSpan.Zero),
+            Instant(row.FailingSinceUtcTicks),
+            Instant(row.PausedUntilUtcTicks),
+            [
+                .. secrets
+                    .Where(item =>
+                        item.ExpiresUtcTicks is null
+                        || item.ExpiresUtcTicks > now
+                    )
+                    .OrderBy(item => item.CreatedUtcTicks)
+                    .ThenBy(item => item.Id)
+                    .Select(item => new WebhookSecretInfo(
+                        item.Id,
+                        new DateTimeOffset(item.CreatedUtcTicks, TimeSpan.Zero),
+                        Instant(item.ExpiresUtcTicks)
+                    )),
+            ],
+            row.Version
+        );
+    }
+
+    private static DateTimeOffset? Instant(long? ticks) =>
+        ticks is { } value ? new DateTimeOffset(value, TimeSpan.Zero) : null;
+
+    private static ImmutableArray<string> TypesOf(
+        WebhookSubscriptionRecord row
+    ) =>
+        row.Types.Length == 0
+            ? []
+            : [.. row.Types.Split(' ', StringSplitOptions.RemoveEmptyEntries)];
+
+    // The author's key for created_by and updated_by: the host's audit actor
+    // source, when one is registered. It is the account key the subject
+    // erasure uses.
+    private async Task<string?> ActorAsync(CancellationToken cancellationToken)
+    {
+        if (runtime.Ports.Actors is not { } source)
+        {
+            return null;
+        }
+        try
+        {
+            AuditActor? actor = await source.GetCurrentAsync(cancellationToken);
+            return
+                actor?.SubjectKey
+                    is { Length: > 0 and <= WebhookColumns.ActorLength } key
+                ? key
+                : null;
+        }
+        catch (Exception error)
+            when (error is not OperationCanceledException
+                || !cancellationToken.IsCancellationRequested
+            )
+        {
+            return null;
+        }
+    }
+
+    private async Task<WebhookSecretIssued> AddSecretAsync(
+        string scope,
+        Guid id,
+        string secret,
+        TimeSpan? overlap,
+        string code,
+        CancellationToken cancellationToken
+    )
+    {
+        TimeSpan keep = overlap ?? runtime.Options.SecretOverlap;
+        if (
+            keep < TimeSpan.Zero
+            || keep > TimeSpan.FromDays(MaximumOverlapDays)
+        )
+        {
+            throw new WebhookException(WebhookErrors.Invalid);
+        }
+        (DbContext context, TenantDatabase database) = await OpenAsync(
+            scope,
+            cancellationToken
+        );
+        await using (context)
+        {
+            WebhookSubscriptionRecord record = await FindAsync(
+                context,
+                scope,
+                id,
+                cancellationToken
+            );
+            long now = Now();
+            await using IDbContextTransaction transaction =
+                await context.Database.BeginTransactionAsync(cancellationToken);
+            int live = await context
+                .Set<WebhookSecretRecord>()
+                .CountAsync(
+                    row =>
+                        row.SubscriptionId == id
+                        && row.Scope == scope
+                        && (
+                            row.ExpiresUtcTicks == null
+                            || row.ExpiresUtcTicks > now
+                        ),
+                    cancellationToken
+                );
+            if (live >= WebhookKeys.MaximumSecrets)
+            {
+                throw new WebhookException(WebhookErrors.LimitReached);
+            }
+            long until = now + keep.Ticks;
+            await context
+                .Set<WebhookSecretRecord>()
+                .Where(row =>
+                    row.SubscriptionId == id
+                    && row.Scope == scope
+                    && row.ExpiresUtcTicks == null
+                )
+                .ExecuteUpdateAsync(
+                    update =>
+                        update.SetProperty(
+                            row => row.ExpiresUtcTicks,
+                            (long?)until
+                        ),
+                    cancellationToken
+                );
+            WebhookSecretIssued issued = AddSecret(
+                context,
+                database,
+                record,
+                secret,
+                now
+            );
+            await WebhookAudit.AppendAsync(
+                runtime.Ports,
+                context,
+                code,
+                id.ToString("D"),
+                AuditAction.Modified,
+                [WebhookAudit.Change("secrets", live, live + 1)],
+                system: false,
+                cancellationToken
+            );
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return issued;
+        }
+    }
+
+    // Adds the sealed secret row to the context; the value is returned once.
+    private WebhookSecretIssued AddSecret(
+        DbContext context,
+        TenantDatabase database,
+        WebhookSubscriptionRecord subscription,
+        string secret,
+        long now
+    )
+    {
+        var secretId = Guid.NewGuid();
+        context
+            .Set<WebhookSecretRecord>()
+            .Add(
+                new()
+                {
+                    Id = secretId,
+                    SubscriptionId = subscription.Id,
+                    Scope = subscription.Scope,
+                    Protected = runtime.Secrets.Protect(
+                        WebhookProtection.Secret(
+                            runtime.Options.ProtectionAuthority,
+                            database.Index,
+                            subscription.Id,
+                            secretId
+                        ),
+                        secret
+                    ),
+                    CreatedUtcTicks = now,
+                }
+            );
+        return new WebhookSecretIssued(secretId, secret);
+    }
+
+    private async Task<IReadOnlyList<WebhookTypeInfo>> TypesCoreAsync(
+        string scope,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!WebhookKeys.IsScope(scope))
+        {
+            throw new WebhookException(WebhookErrors.NotFound);
+        }
+        var visible = new List<WebhookTypeInfo>();
+        foreach (WebhookTypeInfo type in runtime.Registry.Declared)
+        {
+            if (
+                runtime.Ports.TypeAccess is not { } access
+                || await access.VisibleAsync(scope, type.Key, cancellationToken)
+            )
+            {
+                visible.Add(type);
+            }
+        }
+        return visible;
+    }
+
+    private sealed record Checked(
+        string Url,
+        string TypesText,
+        ImmutableArray<string> Types
+    )
+    {
+        public override string ToString() => "[checked webhook request]";
+    }
+
+    // The request's shape, its types and its URL. Every URL refusal is the
+    // same InvalidUrl with no detail; a refusal of a changed or new URL is a
+    // low severity signal.
+    private async Task<Checked> CheckAsync(
+        string scope,
+        string? currentUrl,
+        WebhookSubscriptionRequest request,
+        CancellationToken cancellationToken,
+        Guid? subscriptionId = null
+    )
+    {
+        if (
+            request.Url is null
+            || request.Types.IsDefault
+            || request.AllTypes && request.Types.Length > 0
+            || request.Description is { } description
+                && !WebhookKeys.IsText(
+                    description,
+                    WebhookKeys.MaximumDescriptionLength
+                )
+        )
+        {
+            throw new WebhookException(WebhookErrors.Invalid);
+        }
+        if (!request.AllTypes && request.Types.Length == 0)
+        {
+            throw new WebhookException(WebhookErrors.Invalid);
+        }
+        if (request.Types.Length > WebhookKeys.MaximumTypesPerSubscription)
+        {
+            throw new WebhookException(WebhookErrors.LimitReached);
+        }
+        ImmutableArray<string> types =
+        [
+            .. request
+                .Types.Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal),
+        ];
+        foreach (string type in types)
+        {
+            if (
+                !WebhookKeys.IsType(type)
+                || WebhookKeys.IsReservedType(type)
+                || runtime.Registry.Find(type) is null
+                || runtime.Ports.TypeAccess is { } access
+                    && !await access.VisibleAsync(
+                        scope,
+                        type,
+                        cancellationToken
+                    )
+            )
+            {
+                throw new WebhookException(WebhookErrors.UnknownType);
+            }
+        }
+        string url = request.Url.IsAbsoluteUri ? request.Url.AbsoluteUri : "";
+        bool unchanged = string.Equals(
+            url,
+            currentUrl,
+            StringComparison.Ordinal
+        );
+        if (
+            url.Length is 0 or > WebhookColumns.UrlLength
+            || !unchanged
+                && !await checker.IsAcceptableAsync(
+                    scope,
+                    subscriptionId,
+                    request.Url,
+                    cancellationToken
+                )
+        )
+        {
+            runtime.Signals.UrlRefusedFor(scope);
+            throw new WebhookException(WebhookErrors.InvalidUrl);
+        }
+        return new Checked(url, string.Join(' ', types), types);
+    }
+}

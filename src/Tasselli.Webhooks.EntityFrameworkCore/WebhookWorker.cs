@@ -181,7 +181,7 @@ internal sealed partial class WebhookWorker(
                         cancellationToken
                     );
             }
-            catch (DbException)
+            catch (Exception error) when (IsStoreFailure(error))
             {
                 // A lock conflict or deadlock loses this claim only.
             }
@@ -195,6 +195,12 @@ internal sealed partial class WebhookWorker(
                 )
                 .ToArrayAsync(cancellationToken);
     }
+
+    // A database failure that loses this step only: a driver error, a unique
+    // violation, or the transient failure the default execution strategy wraps.
+    internal static bool IsStoreFailure(Exception error) =>
+        error is DbException or DbUpdateException
+        || error is InvalidOperationException { InnerException: DbException };
 
     private WebhookOptions Settings => runtime.Options;
 
@@ -360,7 +366,7 @@ internal sealed partial class WebhookWorker(
             await transaction.CommitAsync(cancellationToken);
             return true;
         }
-        catch (DbUpdateException)
+        catch (Exception error) when (IsStoreFailure(error))
         {
             // Another node fanned the message out after our lease expired.
             await transaction.RollbackAsync(CancellationToken.None);
@@ -851,6 +857,20 @@ internal sealed partial class WebhookWorker(
             {
                 await using IDbContextTransaction transaction =
                     await context.Database.BeginTransactionAsync(cancel);
+                // The subscription row is locked first by every attempt of it,
+                // so two deliveries of one subscription never wait on each
+                // other's rows in opposite orders.
+                if (!row.Ping)
+                {
+                    await SubscriptionEffectsAsync(
+                        context,
+                        row,
+                        outcome,
+                        now,
+                        retryDue,
+                        cancel
+                    );
+                }
                 int marked = await context
                     .Set<WebhookDeliveryRecord>()
                     .Where(item =>
@@ -907,17 +927,6 @@ internal sealed partial class WebhookWorker(
                         }
                     );
                 await context.SaveChangesAsync(cancel);
-                if (!row.Ping)
-                {
-                    await SubscriptionEffectsAsync(
-                        context,
-                        row,
-                        outcome,
-                        now,
-                        retryDue,
-                        cancel
-                    );
-                }
                 await transaction.CommitAsync(cancel);
                 return 1;
             }
@@ -1116,11 +1125,8 @@ internal sealed partial class WebhookWorker(
                 return await mark(context, timeout.Token);
             }
             catch (Exception error)
-                when (error
-                        is DbException
-                            or DbUpdateException
-                            or TimeoutException
-                            or OperationCanceledException
+                when (IsStoreFailure(error)
+                    || error is TimeoutException or OperationCanceledException
                 )
             {
                 if (attempt >= attempts)

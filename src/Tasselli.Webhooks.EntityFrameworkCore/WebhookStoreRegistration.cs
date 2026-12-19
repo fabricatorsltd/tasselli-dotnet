@@ -16,7 +16,8 @@ public static class WebhookStoreRegistration
     /// <summary>
     /// Registers the writer, the publisher, the hosted dispatcher, the work
     /// hint that passes a database at once after a TContext save commits
-    /// messages or deliveries, the management service and the subject
+    /// messages or deliveries, the management service (IWebhookSubscriptions)
+    /// and the subject
     /// erasure, over the databases of the ITenantDatabaseRouter (a host with
     /// one database registers AddTasselliSingleTenantDatabase). Requires
     /// AddTasselliWebhooks, an ISecretProtector and an IBinarySecretProtector;
@@ -59,6 +60,10 @@ public static class WebhookStoreRegistration
         services.TryAddSingleton<WebhookRuntime>();
         services.TryAddSingleton<IWebhookWriter, EfWebhookWriter>();
         services.TryAddSingleton<IWebhookPublisher, EfWebhookPublisher>();
+        services.TryAddSingleton<
+            IWebhookSubscriptions,
+            EfWebhookSubscriptions
+        >();
         services.TryAddSingleton<WebhookDispatcher>();
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IHostedService, WebhookDispatcher>(

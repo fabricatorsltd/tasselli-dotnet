@@ -35,7 +35,9 @@ public sealed class WebhookStoreShapeTests
         foreach (IEntityType type in types)
         {
             Assert.Empty(type.GetCheckConstraints());
-            Assert.All(type.GetIndexes(), index => Assert.Null(index.GetFilter()));
+            Assert.All(type.GetIndexes(), index =>
+                Assert.Null(index.GetFilter())
+            );
         }
     }
 
@@ -51,9 +53,8 @@ public sealed class WebhookStoreShapeTests
         IEntityType messages = context.Model.FindEntityType(
             typeof(WebhookMessageRecord)
         )!;
-        IIndex unique = Assert.Single(
-            messages.GetIndexes(),
-            index => index.IsUnique
+        IIndex unique = Assert.Single(messages.GetIndexes(), index =>
+            index.IsUnique
         );
         int characters = unique.Properties.Sum(property =>
             property.GetMaxLength() ?? 0
@@ -68,13 +69,19 @@ public sealed class WebhookStoreShapeTests
     {
         Assert.Equal(
             "[webhook subscription record]",
-            new WebhookSubscriptionRecord { Url = "https://x/secret" }.ToString()
+            new WebhookSubscriptionRecord
+            {
+                Url = "https://x/secret",
+            }.ToString()
         );
         Assert.Equal(
             "[webhook secret record]",
             new WebhookSecretRecord { Protected = "cipher" }.ToString()
         );
-        Assert.Equal("[webhook message record]", new WebhookMessageRecord().ToString());
+        Assert.Equal(
+            "[webhook message record]",
+            new WebhookMessageRecord().ToString()
+        );
     }
 
     [Fact]
@@ -87,25 +94,51 @@ public sealed class WebhookStoreShapeTests
             Assert.True(ceiling <= options.MaximumBackoff);
             foreach (double jitter in new[] { 0, 0.25, 0.5, 1 })
             {
-                TimeSpan delay = WebhookRetry.Delay(attempt, options, null, () => jitter);
+                TimeSpan delay = WebhookRetry.Delay(
+                    attempt,
+                    options,
+                    null,
+                    () => jitter
+                );
                 Assert.InRange(delay, ceiling / 2, ceiling);
             }
             TimeSpan random = WebhookRetry.Delay(attempt, options, null);
             Assert.InRange(random, ceiling / 2, ceiling);
         }
-        Assert.Equal(TimeSpan.FromSeconds(10), WebhookRetry.Ceiling(1, options));
-        Assert.Equal(TimeSpan.FromSeconds(20), WebhookRetry.Ceiling(2, options));
+        Assert.Equal(
+            TimeSpan.FromSeconds(10),
+            WebhookRetry.Ceiling(1, options)
+        );
+        Assert.Equal(
+            TimeSpan.FromSeconds(20),
+            WebhookRetry.Ceiling(2, options)
+        );
         Assert.Equal(TimeSpan.FromHours(2), WebhookRetry.Ceiling(30, options));
-        Assert.Equal(TimeSpan.FromSeconds(5), WebhookRetry.Delay(1, options, null, () => 0));
+        Assert.Equal(
+            TimeSpan.FromSeconds(5),
+            WebhookRetry.Delay(1, options, null, () => 0)
+        );
     }
 
     [Fact]
     public void RetryAfterReplacesTheDelayWithinTheCaps()
     {
         var options = new WebhookOptions();
-        Assert.Equal(TimeSpan.FromSeconds(90), WebhookRetry.Delay(1, options, TimeSpan.FromSeconds(90)));
-        Assert.Equal(options.FirstBackoff, WebhookRetry.Delay(1, options, TimeSpan.FromSeconds(1)));
-        Assert.Equal(options.FirstBackoff, WebhookRetry.Delay(1, options, TimeSpan.FromSeconds(-50)));
-        Assert.Equal(TimeSpan.FromHours(1), WebhookRetry.Delay(1, options, TimeSpan.FromDays(2)));
+        Assert.Equal(
+            TimeSpan.FromSeconds(90),
+            WebhookRetry.Delay(1, options, TimeSpan.FromSeconds(90))
+        );
+        Assert.Equal(
+            options.FirstBackoff,
+            WebhookRetry.Delay(1, options, TimeSpan.FromSeconds(1))
+        );
+        Assert.Equal(
+            options.FirstBackoff,
+            WebhookRetry.Delay(1, options, TimeSpan.FromSeconds(-50))
+        );
+        Assert.Equal(
+            TimeSpan.FromHours(1),
+            WebhookRetry.Delay(1, options, TimeSpan.FromDays(2))
+        );
     }
 }

@@ -151,7 +151,7 @@ internal static class WebhookAudit
         WebhookPorts ports,
         DbContext context,
         string code,
-        Guid subscriptionId,
+        string entityKey,
         AuditAction action,
         ImmutableArray<AuditFieldChange> changes,
         bool system,
@@ -162,11 +162,7 @@ internal static class WebhookAudit
         {
             return;
         }
-        var draft = new AuditEntryDraft(
-            action,
-            EntityType,
-            subscriptionId.ToString("D")
-        )
+        var draft = new AuditEntryDraft(action, EntityType, entityKey)
         {
             Changes = changes,
             Reason = new AuditReason(code),

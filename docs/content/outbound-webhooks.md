@@ -201,6 +201,86 @@ delivered or not, and replaces the author fields of subscriptions that name
 the subject. A message published without `SubjectKeys` cannot be found by
 subject; its bound is `Retention`.
 
+## Manage subscriptions
+
+`IWebhookSubscriptions` holds the operations a tenant needs. Every member takes
+the scope and reads and writes rows of that scope only, so an id of another
+scope answers `Webhooks.NotFound`. The service does no authorization: the
+routes (or your own code) ask `IWebhookAccess` first.
+
+```csharp
+(WebhookSubscription subscription, WebhookSecretIssued secret) = await subscriptions.CreateAsync(
+    tenant.Scope,
+    new WebhookSubscriptionRequest(new Uri("https://hooks.example.com/billing"), ["invoice.paid"]),
+    ct);
+// secret.Secret is shown once; it is stored sealed and never returned again.
+```
+
+- **URL check.** Create and URL changes apply the guarded client's pre-network
+  rules with your options (scheme, port, length, no user info or fragment, no
+  single-label host, no `.localhost`, `.local`, `.internal` or `.home.arpa`,
+  address literals through the address rule), then one resolution whose
+  addresses must all pass the rule, and your `AllowedDestinations` callback.
+  Every failure, DNS included, is the same `Webhooks.InvalidUrl` with no
+  detail. The check is a courtesy: the binding one runs at every connect.
+- **Limits.** 20 subscriptions per scope (`MaximumSubscriptionsPerScope`, up to
+  100), 100 types per subscription and 3 live secrets: `Webhooks.LimitReached`.
+- **Concurrency.** `UpdateAsync` and `SetEnabledAsync` take the `Version` the
+  caller read; a stale one answers `Webhooks.Conflict`.
+- **Secrets.** Tasselli generates them with the signer, stores them sealed per
+  database, subscription and secret, and shows each once. `RotateSecretAsync`
+  adds a secret and gives every older one an expiry of `overlap` (24 hours by
+  default, zero to 7 days), and until then each delivery carries one signature
+  per live secret. `ExpireSecretAsync` ends one at once, for a leaked secret,
+  and refuses the last live one with `Webhooks.LastSecret`. A host can bring a
+  secret from another system with `ImportSecretAsync`; importing is not a route.
+- **Enable and disable.** A person disables (`Person`); maintenance disables
+  (`Failing`, `Gone`). Enabling clears the failure state and the pause.
+- **URL change.** In one transaction the URL changes, `UrlChangedAt` moves, the
+  version goes up and the subscription's pending and leased deliveries end
+  `Failed` with `UrlChanged`. A delivery claimed before the change and renewed
+  after it ends the same way without a POST, and a POST already on the wire
+  reaches the old URL, the one it was addressed to. Changing only the types or
+  the description leaves `UrlChangedAt` alone.
+- **Delete** removes the subscription with its secrets, deliveries and
+  attempts. `PurgeScopeAsync(scope)` deletes every row of a scope: call it from
+  the host's tenant removal procedure.
+
+### Test, log, redelivery and recovery
+
+`SendTestAsync` queues a message of the reserved type `tasselli.webhook.ping`
+and returns the delivery id; it works on a disabled subscription, is attempted
+once whatever the pause, never touches the failure state and is refused with
+`Webhooks.TestPending` while another one waits. Nothing waits on the tenant's
+endpoint: read the result from the log.
+
+`ListDeliveriesAsync` pages the log newest first (state, end reason, type,
+message id, attempts, next due, last class and status code) and
+`GetDeliveryAsync` adds the attempts: number, time, class, status and
+duration.
+
+`RedeliverAsync` sends a `Delivered` or `Failed` delivery again with the same
+`webhook-id`, due now, with a new age. It is refused with
+`Webhooks.NotRedeliverable` for a pending or leased delivery, a test message, a
+message past retention, a disabled subscription, or a message created before
+the subscription's last URL change.
+
+`RecoverAsync(subscriptionId, since)` takes the scope's messages created at or
+after `since`, the subscription's creation and its last URL change, within
+retention, that the subscription selects. It creates the delivery a message
+never got, sends a `Failed` one again, whatever its reason, and leaves
+`Delivered`, `Pending` and `Leased` ones. It handles at most 10,000 messages a
+call and says whether more remain; call it again. It works on an enabled
+subscription only.
+
+A tenant that fixed a broken endpoint by moving to a new URL needs the work that
+failed at the old one: `RecoverAsync(..., acrossUrlChange: true)` drops the
+last-URL-change bound and also sends again the deliveries that ended
+`UrlChanged`. Plain redelivery and recovery never reach a message older than the
+last URL change, so a stolen manager session that changes the URL cannot pull
+the history to a new endpoint without passing whatever you put on the `Changes`
+group of the routes (see [the routes](#routes)).
+
 ## Advice for consumers
 
 Tasselli guarantees neither order nor single delivery: deliveries run in
