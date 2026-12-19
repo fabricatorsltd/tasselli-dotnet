@@ -436,7 +436,7 @@ that puts their host names in front of everyone who reads your telemetry and
 adds a metric series per destination.
 
 `RedactOutboundHttpDestinations` removes them. It is off by default, so a host
-that does not set it sees no change. We recommend it for any host that calls
+that does not set it sees no change. Turn it on in any host that calls
 tenant- or customer-chosen URLs.
 
 ```csharp

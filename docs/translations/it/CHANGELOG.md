@@ -134,12 +134,6 @@
   inizializzato e un prefisso IPv4 mappato. `WebhookOptions` ha le stesse due
   opzioni, applicate al controllo dell'URL alla creazione e al cambio e a ogni
   consegna. Gli host che non impostano nessuna delle due non vedono cambiamenti.
-- Nota di aggiornamento: `Tasselli.Webhooks` usa membri interni di
-  `Tasselli.Kernel`, e `Tasselli.Webhooks.EntityFrameworkCore` e
-  `Tasselli.Search.AspNetCore` usano membri interni di `Tasselli.Application`.
-  Tienili, insieme a `Tasselli.Webhooks.AspNetCore` e a ogni altro pacchetto
-  Tasselli, sulla stessa versione: un insieme misto può fallire a runtime per
-  un membro mancante.
 - `ObservabilityOptions.RedactOutboundHttpDestinations`, disattivata per
   impostazione predefinita, toglie la destinazione dalla telemetria HttpClient
   in uscita: `server.address`, `server.port`, `network.peer.address` e
@@ -149,6 +143,12 @@
   lista fissa di tag consentiti, e le metriche di `System.Net.NameResolution`.
   Consigliata per gli host che chiamano URL scelti da tenant o clienti, come i
   webhook in uscita; vedi la guida all'osservabilità.
+- Nota di aggiornamento: `Tasselli.Webhooks` usa membri interni di
+  `Tasselli.Kernel`, e `Tasselli.Webhooks.EntityFrameworkCore` e
+  `Tasselli.Search.AspNetCore` usano membri interni di `Tasselli.Application`.
+  Tienili, insieme a `Tasselli.Webhooks.AspNetCore` e a ogni altro pacchetto
+  Tasselli, sulla stessa versione: un insieme misto può fallire a runtime per
+  un membro mancante.
 
 ## 0.36.0 (2026-12-19)
 

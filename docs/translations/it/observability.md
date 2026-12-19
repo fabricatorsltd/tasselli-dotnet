@@ -472,8 +472,8 @@ questo mostra i loro nomi host a chiunque legga la tua telemetria e aggiunge
 una serie di metriche per ogni destinazione.
 
 `RedactOutboundHttpDestinations` li toglie. È disattivata per impostazione
-predefinita, quindi un host che non la imposta non vede cambiamenti. La
-consigliamo per ogni host che chiama URL scelti da tenant o clienti.
+predefinita, quindi un host che non la imposta non vede cambiamenti. Attivala
+in ogni host che chiama URL scelti da tenant o clienti.
 
 ```csharp
 builder.AddTasselliObservability(options =>

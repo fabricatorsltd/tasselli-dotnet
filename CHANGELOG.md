@@ -122,11 +122,6 @@
   IPv4-mapped prefix. `WebhookOptions` has the same two options, applied at the
   URL check on create and change and at every delivery. Hosts that set neither
   see no change.
-- Upgrade note: `Tasselli.Webhooks` uses internals of `Tasselli.Kernel`, and
-  `Tasselli.Webhooks.EntityFrameworkCore` and `Tasselli.Search.AspNetCore` use
-  internals of `Tasselli.Application`. Keep them, `Tasselli.Webhooks.AspNetCore`
-  and every other Tasselli package on the same version: a mixed set can fail
-  at run time with a missing member.
 - `ObservabilityOptions.RedactOutboundHttpDestinations`, off by default,
   removes the destination from outbound HttpClient telemetry: `server.address`,
   `server.port`, `network.peer.address` and `network.peer.port` on
@@ -136,6 +131,11 @@
   `System.Net.NameResolution` metrics. Recommended for hosts that call tenant-
   or customer-chosen URLs, such as outbound webhooks; see the observability
   guide.
+- Upgrade note: `Tasselli.Webhooks` uses internals of `Tasselli.Kernel`, and
+  `Tasselli.Webhooks.EntityFrameworkCore` and `Tasselli.Search.AspNetCore` use
+  internals of `Tasselli.Application`. Keep them, `Tasselli.Webhooks.AspNetCore`
+  and every other Tasselli package on the same version: a mixed set can fail
+  at run time with a missing member.
 
 ## 0.36.0 (2026-12-19)
 
