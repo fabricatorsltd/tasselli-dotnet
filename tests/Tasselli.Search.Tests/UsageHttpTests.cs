@@ -415,6 +415,35 @@ public sealed class UsageHttpTests
     }
 
     [Fact]
+    public async Task ImpersonationCannotReadThePersonsSetting()
+    {
+        await using ApiHost host = await ApiHost.StartAsync();
+        using HttpClient anna = host.Client(ApiHost.Caller());
+        using HttpClient staff = host.Client(
+            ApiHost.Caller(1, impersonated: true)
+        );
+        using HttpResponseMessage off = await PostAsync(
+            anna,
+            ApiHost.UsagePath + "/settings",
+            """{"enabled":false}"""
+        );
+        Assert.Equal(HttpStatusCode.NoContent, off.StatusCode);
+
+        using HttpResponseMessage read = await staff.GetAsync(
+            ApiHost.UsagePath + "/settings"
+        );
+
+        await AssertFailureAsync(
+            read,
+            HttpStatusCode.Conflict,
+            "Impersonation.ActorRefused"
+        );
+        string body = await read.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("enabled", body, StringComparison.Ordinal);
+        Assert.Contains("usage.settings", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task TheScopeComesFromTheSourceAndNeverFromTheRequest()
     {
         await using ApiHost host = await ApiHost.StartAsync();

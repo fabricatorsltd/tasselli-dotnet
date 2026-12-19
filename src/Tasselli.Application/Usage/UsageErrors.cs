@@ -14,7 +14,7 @@ public static class UsageErrors
     /// <summary>The scope source or the store threw or timed out: 503.</summary>
     public const string Unavailable = UsageUnavailableError.DefaultCode;
 
-    /// <summary>A settings change in an impersonation session: 409.</summary>
+    /// <summary>A settings read or change in an impersonation session: 409.</summary>
     public const string ImpersonationRefused =
         ImpersonationRefusedError.DefaultCode;
 

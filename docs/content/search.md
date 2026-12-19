@@ -485,8 +485,8 @@ return tomorrow, and those rows expire anyway.
   the flag can still commit after the delete: the sweep deletes every row of a
   subject with an opt-out row, and `SetEnabledAsync(true)` deletes the rows
   before it removes the flag, so memory starts empty. An impersonation session
-  cannot change the setting (409 `Impersonation.ActorRefused`, action
-  `usage.settings`).
+  can neither read nor change the setting (409 `Impersonation.ActorRefused`,
+  action `usage.settings`).
 - **Expiry.** `UsageSweep` runs on every instance every `SweepInterval` with a
   random offset of up to a quarter interval. It deletes rows last used
   `Retention` ago (90 days), the rows of opted-out subjects, and rebuilds
@@ -619,7 +619,7 @@ the exception type only. Search and usage write no audit rows.
 - **Rate limits** partitioned per session, deadlines, per-provider timeouts,
   bulkheads and breakers bound the load of one keystroke.
 - **Usage is self only.** There is no admin read, impersonation reads are empty
-  and writes are dropped, and a settings change answers 409. Every read
+  and writes are dropped, and a settings read or change answers 409. Every read
   rechecks every item with your resolver and fails closed.
 - **Erasure and tenant removal** reach the usage rows; see above.
 
@@ -671,5 +671,5 @@ the exception type only. Search and usage write no audit rows.
 | `Search.Unavailable` | 503 |
 | `Usage.InvalidInput` | 400 |
 | `Usage.Forbidden` | 403 |
-| `Impersonation.ActorRefused` | 409, a settings change in an impersonation session |
+| `Impersonation.ActorRefused` | 409, a settings read or change in an impersonation session |
 | `Usage.Unavailable` | 503 |

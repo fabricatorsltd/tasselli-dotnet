@@ -34,8 +34,8 @@ public static partial class UsageEndpoints
     /// JSON of at most 8 KiB (256 bytes for the settings); answers are
     /// no-store, and failures are the result envelope with Usage.InvalidInput
     /// (400), Usage.Forbidden (403), Impersonation.ActorRefused (409, a
-    /// settings change in an impersonation session) or Usage.Unavailable
-    /// (503) and the trace id.
+    /// settings read or change in an impersonation session) or
+    /// Usage.Unavailable (503) and the trace id.
     /// </summary>
     public static RouteGroupBuilder MapTasselliUsage(
         this IEndpointRouteBuilder endpoints,
@@ -181,7 +181,17 @@ public static partial class UsageEndpoints
                         http,
                         scoped: false,
                         async (caller, _, memory) =>
-                            Results.Json(
+                        {
+                            // Impersonation reads nothing, the person's
+                            // setting included.
+                            if (caller.Impersonated)
+                            {
+                                throw Refuse(
+                                    UsageErrors.ImpersonationRefused,
+                                    "impersonated"
+                                );
+                            }
+                            return Results.Json(
                                 new ResultEnvelope<UsageSettingsResponse>(
                                     true,
                                     new UsageSettingsResponse(
@@ -193,7 +203,8 @@ public static partial class UsageEndpoints
                                     null
                                 ),
                                 RouteSupport.Json
-                            )
+                            );
+                        }
                     )
             )
         );

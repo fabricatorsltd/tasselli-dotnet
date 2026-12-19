@@ -500,8 +500,9 @@ perso oggi può tornare domani, e quelle righe scadono comunque.
   disattivato" appena prima del flag può ancora confermarsi dopo l'eliminazione:
   lo sweep elimina ogni riga di un soggetto con una riga di opt-out, e
   `SetEnabledAsync(true)` elimina le righe prima di rimuovere il flag, così la
-  memoria riparte vuota. Una sessione di impersonificazione non può cambiare
-  l'impostazione (409 `Impersonation.ActorRefused`, azione `usage.settings`).
+  memoria riparte vuota. Una sessione di impersonificazione non può né leggere
+  né cambiare l'impostazione (409 `Impersonation.ActorRefused`, azione
+  `usage.settings`).
 - **Scadenza.** `UsageSweep` gira su ogni istanza ogni `SweepInterval` con uno
   scarto casuale fino a un quarto dell'intervallo. Elimina le righe usate l'ultima
   volta `Retention` fa (90 giorni), le righe dei soggetti con opt-out e ricostruisce
@@ -640,9 +641,9 @@ eccezione. Ricerca e uso non scrivono righe di audit.
 - **I rate limit** partizionati per sessione, le deadline, i timeout per
   provider, i bulkhead e i breaker limitano il carico di un tasto premuto.
 - **L'uso è solo personale.** Non c'è lettura da amministratore, le letture in
-  impersonificazione sono vuote e le scritture scartate, e un cambio di
-  impostazione risponde 409. Ogni lettura ricontrolla ogni elemento con il tuo
-  resolver e fallisce in chiusura.
+  impersonificazione sono vuote e le scritture scartate, e una lettura o un
+  cambio di impostazione risponde 409. Ogni lettura ricontrolla ogni elemento
+  con il tuo resolver e fallisce in chiusura.
 - **Cancellazione e rimozione del tenant** raggiungono le righe d'uso; vedi
   sopra.
 
@@ -694,5 +695,5 @@ eccezione. Ricerca e uso non scrivono righe di audit.
 | `Search.Unavailable` | 503 |
 | `Usage.InvalidInput` | 400 |
 | `Usage.Forbidden` | 403 |
-| `Impersonation.ActorRefused` | 409, un cambio di impostazione in una sessione di impersonificazione |
+| `Impersonation.ActorRefused` | 409, una lettura o un cambio di impostazione in una sessione di impersonificazione |
 | `Usage.Unavailable` | 503 |
