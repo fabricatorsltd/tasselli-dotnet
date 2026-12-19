@@ -88,6 +88,7 @@ internal sealed class WebhookSender : IDisposable
             Timeout = settings.Timeout,
             MaximumResponseBytes = MaximumResponseBytes,
             ResponseOverflow = GuardedOverflow.Truncate,
+            SuppressActivityHeaders = true,
         };
         if (settings.AllowedDestinations is { } allowed)
         {
@@ -233,7 +234,7 @@ internal sealed class WebhookSender : IDisposable
             for (int index = 0; index < source.Length; index++)
             {
                 span[index] = char.IsControl(source[index])
-                    ? '�'
+                    ? '\uFFFD'
                     : source[index];
             }
         });

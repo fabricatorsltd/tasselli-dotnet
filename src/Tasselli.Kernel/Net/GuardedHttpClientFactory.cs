@@ -134,6 +134,10 @@ public static class GuardedHttpClientFactory
             snapshot.MaximumResponseHeadersKilobytes;
         // A body left unread closes the connection instead of being drained.
         network.MaxResponseDrainSize = 0;
+        if (snapshot.SuppressActivityHeaders)
+        {
+            network.ActivityHeadersPropagator = null;
+        }
         return new HttpClient(
             new GuardHandler(snapshot, settings.Admit, network)
         )
@@ -278,7 +282,8 @@ public static class GuardedHttpClientFactory
         int MaximumResponseHeadersKilobytes,
         TimeSpan PooledConnectionLifetime,
         TimeSpan PooledConnectionIdleTimeout,
-        int MaxConnectionsPerServer
+        int MaxConnectionsPerServer,
+        bool SuppressActivityHeaders
     )
     {
         public static Snapshot From(GuardedHttpOptions options)
@@ -298,7 +303,8 @@ public static class GuardedHttpClientFactory
                 options.MaximumResponseHeadersKilobytes,
                 options.PooledConnectionLifetime,
                 options.PooledConnectionIdleTimeout,
-                options.MaxConnectionsPerServer
+                options.MaxConnectionsPerServer,
+                options.SuppressActivityHeaders
             );
             Check(
                 Enum.IsDefined(destinations),

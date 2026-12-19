@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text;
 using Microsoft.Extensions.Options;
@@ -42,6 +43,39 @@ public sealed class WebhookSenderTests
                 DateTimeOffset.UtcNow,
                 TimeSpan.FromMinutes(5)
             )
+        );
+    }
+
+    [Fact]
+    public async Task ADeliveryCarriesOnlyItsOwnHeadersWhileTracesAreRecorded()
+    {
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = _ => true,
+            Sample = (ref _) =>
+                ActivitySamplingResult.AllDataAndRecorded,
+        };
+        ActivitySource.AddActivityListener(listener);
+        using var source = new ActivitySource("Tasselli.Webhooks.Tests.Trace");
+        using Activity? parent = source.StartActivity("host-request");
+        Assert.NotNull(parent);
+        parent.AddBaggage("tenant", "private-value");
+        using var receiver = new WebhookTestReceiver(null);
+        using WebhookSender sender = Sender(receiver, out _);
+        await sender.SendAsync(Send([1, 2], [Key]), default);
+        Assert.True(receiver.Requests.TryPeek(out ReceivedWebhook? seen));
+        Assert.Equal(
+            [
+                "content-length",
+                "content-type",
+                "host",
+                "user-agent",
+                "webhook-id",
+                "webhook-signature",
+                "webhook-timestamp",
+            ],
+            seen.Headers.Keys.Order(StringComparer.OrdinalIgnoreCase),
+            StringComparer.OrdinalIgnoreCase
         );
     }
 

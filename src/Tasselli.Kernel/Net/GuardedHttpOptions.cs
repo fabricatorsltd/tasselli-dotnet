@@ -125,4 +125,9 @@ public sealed class GuardedHttpOptions
 
     /// <summary>The most connections to one server, 1 to 256; 4 by default.</summary>
     public int MaxConnectionsPerServer { get; set; } = 4;
+
+    // True sends no trace context or baggage headers on the requests; the
+    // webhook sender sets it, since a tenant endpoint is not part of the
+    // host's trace.
+    internal bool SuppressActivityHeaders { get; set; }
 }
