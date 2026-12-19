@@ -53,8 +53,9 @@ internal static class OutboundHttpTelemetry
     {
         if (options.RedactOutboundHttpDestinations)
         {
-            // Before the exporters the caller adds next.
-            tracing.AddProcessor(new OutboundHttpSpanFilter());
+            // Before the exporters the caller adds next. Built with the
+            // provider, so its process-wide listener lives and goes with it.
+            tracing.AddProcessor(_ => new OutboundHttpSpanFilter());
         }
     }
 

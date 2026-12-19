@@ -5,7 +5,9 @@ using System.Net.Sockets;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Tasselli.Observability;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -184,6 +186,74 @@ public sealed class OutboundHttpTelemetryTests
             Assert.Equal("db.internal", span.Tags["server.address"]);
             Assert.Equal(5432, span.Tags["server.port"]);
         });
+    }
+
+    [Fact]
+    public void ARedactingHostWhoseTracerProviderIsNotBuiltLeavesTheExceptionText()
+    {
+        HostApplicationBuilder builder = Host.CreateApplicationBuilder();
+        builder.AddTasselliObservability(options =>
+        {
+            options.ServiceName = "outbound-fixture";
+            options.EnableConsoleSink = false;
+            options.RedactOutboundHttpDestinations = true;
+        });
+        using IHost host = builder.Build();
+        using var log = new SpanLog(HttpSourceName);
+        using var http = new ActivitySource(HttpSourceName);
+        Activity.Current = null;
+        using Activity span = http.StartActivity("GET", ActivityKind.Client)
+            ?? throw new InvalidOperationException("No listener.");
+        span.AddException(new HttpRequestException("localhost:1 refused"));
+        Assert.Equal(
+            "localhost:1 refused",
+            Assert
+                .Single(span.Events)
+                .Tags.Single(x => x.Key == "exception.message")
+                .Value
+        );
+    }
+
+    [Fact]
+    public void AnOutboundSpanWhoseExceptionEventKeptItsTextIsNotExported()
+    {
+        using var probe = new TelemetryProbe(
+            options => options.RedactOutboundHttpDestinations = true,
+            CallerSourceName,
+            HttpSourceName
+        );
+        using var caller = new ActivitySource(CallerSourceName);
+        using var http = new ActivitySource(HttpSourceName);
+        Activity.Current = null;
+        using Activity parent = caller.StartActivity("caller")
+            ?? throw new InvalidOperationException("No listener.");
+        Activity plain = http.StartActivity("GET", ActivityKind.Client)
+            ?? throw new InvalidOperationException("No listener.");
+        plain.Dispose();
+        Activity leaking = http.StartActivity("GET", ActivityKind.Client)
+            ?? throw new InvalidOperationException("No listener.");
+        // Added without AddException, so the listener never sees it.
+        leaking.AddEvent(
+            new ActivityEvent(
+                "exception",
+                tags: new ActivityTagsCollection
+                {
+                    ["exception.type"] = "System.Net.Http.HttpRequestException",
+                    ["exception.message"] = "localhost:1 refused",
+                }
+            )
+        );
+        leaking.Dispose();
+        parent.Stop();
+        probe.Flush();
+        string traceId = parent.TraceId.ToString();
+        SpanSnapshot[] spans =
+        [
+            .. probe.Spans.Where(x => x.TraceId == traceId),
+        ];
+        Assert.Contains(spans, x => x.Source == CallerSourceName);
+        SpanSnapshot exported = Assert.Single(ClientSpans(spans));
+        Assert.Equal(plain.SpanId.ToString(), exported.SpanId);
     }
 
     private static async Task<Outcome> CallAsync(bool redact)
