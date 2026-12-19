@@ -1,0 +1,56 @@
+using System.Globalization;
+using System.Security.Claims;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.Security;
+
+namespace Tasselli.Search.AspNetCore;
+
+// The Tasselli session behind a principal, read from the identity the session
+// scheme wrote. An API key principal or another scheme carries no session id
+// and yields nothing.
+internal static class SessionPrincipal
+{
+    // The claims InteractiveSessionHandler writes; frozen, a test compares
+    // them with InteractiveSessionDefaults.
+    internal const string SessionScheme = "TasselliSession";
+    internal const string AuthorityClaim = "tasselli:authority";
+    internal const string SessionIdClaim = "tasselli:session_id";
+    internal const string ActorKeyClaim = "tasselli:actor_key";
+
+    public static (
+        AuthenticationSubject Subject,
+        Guid SessionId,
+        bool Impersonated
+    )? Read(ClaimsPrincipal? user)
+    {
+        ClaimsIdentity? identity = user?.Identities.FirstOrDefault(identity =>
+            identity.IsAuthenticated
+            && string.Equals(
+                identity.AuthenticationType,
+                SessionScheme,
+                StringComparison.Ordinal
+            )
+        );
+        if (
+            identity?.FindFirst(AuthorityClaim)?.Value is not { } authority
+            || !Guid.TryParse(
+                identity.FindFirst(TasselliClaimTypes.UserId)?.Value,
+                CultureInfo.InvariantCulture,
+                out Guid userId
+            )
+            || !Guid.TryParseExact(
+                identity.FindFirst(SessionIdClaim)?.Value,
+                "N",
+                out Guid sessionId
+            )
+        )
+        {
+            return null;
+        }
+        return (
+            new AuthenticationSubject(authority, userId),
+            sessionId,
+            identity.FindFirst(ActorKeyClaim) is not null
+        );
+    }
+}
