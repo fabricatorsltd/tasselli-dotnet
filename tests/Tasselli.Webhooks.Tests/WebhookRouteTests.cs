@@ -1,0 +1,923 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Secrets;
+using Tasselli.Webhooks;
+using Tasselli.Webhooks.AspNetCore;
+using Tasselli.Webhooks.EntityFrameworkCore;
+
+namespace Tasselli.Integrations.Tests;
+
+public sealed class WebhookRouteTests
+{
+    private const string Url = "http://hooks.example.com:8080/in?token=abc";
+
+    [Fact]
+    public async Task AnUnauthenticatedCallerReachesNothing()
+    {
+        await using WebhookHttpFixture fixture =
+            await WebhookHttpFixture.CreateAsync();
+        using HttpResponseMessage response = await fixture.SendAsync(
+            HttpMethod.Get,
+            "/webhooks/subscriptions?scope=tenant",
+            user: null
+        );
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(0, fixture.Access.Calls);
+    }
+
+    [Fact]
+    public async Task EveryRouteAnswersTheSameNotFoundWhenAccessIsRefusedOrTheIdIsUnknown()
+    {
+        await using WebhookHttpFixture fixture =
+            await WebhookHttpFixture.CreateAsync();
+        JsonElement created = await fixture.CreateAsync();
+        string id = created
+            .GetProperty("subscription")
+            .GetProperty("id")
+            .GetString()!;
+        string secretId = created
+            .GetProperty("secret")
+            .GetProperty("id")
+            .GetString()!;
+        string unknown = Guid.NewGuid().ToString("D");
+        (HttpMethod Method, string Path, string? Body)[] routes =
+        [
+            (HttpMethod.Get, "/webhooks/types", null),
+            (HttpMethod.Get, "/webhooks/subscriptions", null),
+            (
+                HttpMethod.Post,
+                "/webhooks/subscriptions",
+                "{\"url\":\"" + Url + "\",\"allTypes\":true}"
+            ),
+            (HttpMethod.Get, $"/webhooks/subscriptions/{id}", null),
+            (
+                HttpMethod.Patch,
+                $"/webhooks/subscriptions/{id}",
+                "{\"url\":\"" + Url + "\",\"allTypes\":true,\"version\":1}"
+            ),
+            (
+                HttpMethod.Post,
+                $"/webhooks/subscriptions/{id}/enable",
+                "{\"version\":1}"
+            ),
+            (
+                HttpMethod.Post,
+                $"/webhooks/subscriptions/{id}/disable",
+                "{\"version\":1}"
+            ),
+            (HttpMethod.Delete, $"/webhooks/subscriptions/{id}", null),
+            (HttpMethod.Post, $"/webhooks/subscriptions/{id}/secrets", "{}"),
+            (
+                HttpMethod.Delete,
+                $"/webhooks/subscriptions/{id}/secrets/{secretId}",
+                null
+            ),
+            (HttpMethod.Post, $"/webhooks/subscriptions/{id}/test", "{}"),
+            (
+                HttpMethod.Post,
+                $"/webhooks/subscriptions/{id}/recover",
+                "{\"since\":\"2026-01-01T00:00:00Z\"}"
+            ),
+            (
+                HttpMethod.Post,
+                $"/webhooks/subscriptions/{id}/recover-across-url-change",
+                "{\"since\":\"2026-01-01T00:00:00Z\"}"
+            ),
+            (HttpMethod.Get, $"/webhooks/subscriptions/{id}/deliveries", null),
+            (HttpMethod.Get, $"/webhooks/deliveries/{unknown}", null),
+            (
+                HttpMethod.Post,
+                $"/webhooks/deliveries/{unknown}/redeliver",
+                "{}"
+            ),
+        ];
+        fixture.Access.Allow = _ => false;
+        string? refused = null;
+        foreach ((HttpMethod method, string path, string? body) in routes)
+        {
+            using HttpResponseMessage response = await fixture.SendAsync(
+                method,
+                path + Scope(path, "tenant"),
+                body
+            );
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+            string text = Strip(await response.Content.ReadAsStringAsync());
+            refused ??= text;
+            Assert.Equal(refused, text);
+            Assert.Contains(
+                "Webhooks.NotFound",
+                text,
+                StringComparison.Ordinal
+            );
+        }
+        // With access, an unknown id, another scope's id and a malformed id
+        // are the same answer.
+        fixture.Access.Allow = _ => true;
+        foreach (
+            string path in new[]
+            {
+                $"/webhooks/subscriptions/{unknown}?scope=tenant",
+                $"/webhooks/subscriptions/{id}?scope=other",
+                "/webhooks/subscriptions/not-a-guid?scope=tenant",
+                $"/webhooks/subscriptions/{id}",
+                $"/webhooks/subscriptions/{id}?scope=tenant&scope=tenant",
+                $"/webhooks/subscriptions/{id}?scope=tasselli:account",
+            }
+        )
+        {
+            using HttpResponseMessage response = await fixture.SendAsync(
+                HttpMethod.Get,
+                path
+            );
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Equal(
+                refused,
+                Strip(await response.Content.ReadAsStringAsync())
+            );
+        }
+    }
+
+    [Fact]
+    public async Task ASecretAppearsOnceInTheCreateAndRotateAnswersWithNoStore()
+    {
+        await using WebhookHttpFixture fixture =
+            await WebhookHttpFixture.CreateAsync();
+        using HttpResponseMessage response = await fixture.SendAsync(
+            HttpMethod.Post,
+            "/webhooks/subscriptions?scope=tenant",
+            "{\"url\":\""
+                + Url
+                + "\",\"types\":[\"invoice.paid\"],\"description\":\"Billing\"}"
+        );
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        string text = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(text);
+        JsonElement value = document.RootElement.GetProperty("value");
+        string secret = value
+            .GetProperty("secret")
+            .GetProperty("value")
+            .GetString()!;
+        Assert.StartsWith("whsec_", secret, StringComparison.Ordinal);
+        string id = value
+            .GetProperty("subscription")
+            .GetProperty("id")
+            .GetString()!;
+        Assert.Equal(
+            1,
+            value.GetProperty("subscription").GetProperty("version").GetInt64()
+        );
+        Assert.Equal(
+            "enabled",
+            value.GetProperty("subscription").GetProperty("state").GetString()
+        );
+        using HttpResponseMessage read = await fixture.SendAsync(
+            HttpMethod.Get,
+            $"/webhooks/subscriptions/{id}?scope=tenant"
+        );
+        string readText = await read.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(secret, readText, StringComparison.Ordinal);
+        Assert.DoesNotContain("whsec_", readText, StringComparison.Ordinal);
+        Assert.Equal("no-store", read.Headers.CacheControl?.ToString());
+        using HttpResponseMessage list = await fixture.SendAsync(
+            HttpMethod.Get,
+            "/webhooks/subscriptions?scope=tenant"
+        );
+        Assert.DoesNotContain(
+            "whsec_",
+            await list.Content.ReadAsStringAsync(),
+            StringComparison.Ordinal
+        );
+        using HttpResponseMessage rotated = await fixture.SendAsync(
+            HttpMethod.Post,
+            $"/webhooks/subscriptions/{id}/secrets?scope=tenant",
+            "{}"
+        );
+        Assert.Equal(HttpStatusCode.Created, rotated.StatusCode);
+        Assert.Equal("no-store", rotated.Headers.CacheControl?.ToString());
+        Assert.Contains(
+            "whsec_",
+            await rotated.Content.ReadAsStringAsync(),
+            StringComparison.Ordinal
+        );
+        // Nothing the application logged holds the secret.
+        Assert.DoesNotContain(
+            secret,
+            fixture.LogText,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task EveryUrlRefusalIsOneBodyAndOneStatus()
+    {
+        await using WebhookHttpFixture fixture =
+            await WebhookHttpFixture.CreateAsync(configure: options =>
+            {
+                options.RequireHttps = true;
+                options.AllowedPorts = [443];
+            });
+        fixture.Store.Network.Names["private.example.com"] =
+        [
+            IPAddress.Parse("10.2.2.2"),
+        ];
+        string[] urls =
+        [
+            "https://127.0.0.1/a",
+            "https://10.0.0.1/a",
+            "https://intranet/a",
+            "https://billing.internal/a",
+            "https://nope.example.com/a",
+            "https://private.example.com/a",
+            "http://hooks.example.com/a",
+        ];
+        string? first = null;
+        foreach (string url in urls)
+        {
+            using HttpResponseMessage response = await fixture.SendAsync(
+                HttpMethod.Post,
+                "/webhooks/subscriptions?scope=tenant",
+                "{\"url\":\"" + url + "\",\"allTypes\":true}"
+            );
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            string text = Strip(await response.Content.ReadAsStringAsync());
+            first ??= text;
+            Assert.Equal(first, text);
+        }
+        Assert.Contains("Webhooks.InvalidUrl", first, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ErrorsMapToTheirStatuses()
+    {
+        await using WebhookHttpFixture fixture =
+            await WebhookHttpFixture.CreateAsync(configure: options =>
+                options.MaximumSubscriptionsPerScope = 1
+            );
+        JsonElement created = await fixture.CreateAsync();
+        string id = created
+            .GetProperty("subscription")
+            .GetProperty("id")
+            .GetString()!;
+        Assert.Equal(
+            HttpStatusCode.Conflict,
+            await Code(
+                fixture,
+                HttpMethod.Post,
+                "/webhooks/subscriptions?scope=tenant",
+                "{\"url\":\"" + Url + "\",\"allTypes\":true}"
+            )
+        );
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            await Code(
+                fixture,
+                HttpMethod.Post,
+                "/webhooks/subscriptions?scope=other",
+                "{\"url\":\"" + Url + "\",\"types\":[\"nope.type\"]}"
+            )
+        );
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            await Code(
+                fixture,
+                HttpMethod.Post,
+                "/webhooks/subscriptions?scope=other",
+                "{\"url\":\"" + Url + "\"}"
+            )
+        );
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            await Code(
+                fixture,
+                HttpMethod.Post,
+                "/webhooks/subscriptions?scope=other",
+                "{\"allTypes\":true}"
+            )
+        );
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            await Code(
+                fixture,
+                HttpMethod.Post,
+                "/webhooks/subscriptions?scope=other",
+                "{\"url\":" + "\"" + Url + "\",\"types\":\"x\"}"
+            )
+        );
+        Assert.Equal(
+            HttpStatusCode.Conflict,
+            await Code(
+                fixture,
+                HttpMethod.Post,
+                $"/webhooks/subscriptions/{id}/enable?scope=tenant",
+                "{\"version\":7}"
+            )
+        );
+        Assert.Equal(
+            HttpStatusCode.Conflict,
+            await Code(
+                fixture,
+                HttpMethod.Patch,
+                $"/webhooks/subscriptions/{id}?scope=tenant",
+                "{\"url\":\"" + Url + "\",\"allTypes\":true,\"version\":7}"
+            )
+        );
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            await Code(
+                fixture,
+                HttpMethod.Post,
+                $"/webhooks/subscriptions/{id}/enable?scope=tenant",
+                "{}"
+            )
+        );
+        Assert.Equal(
+            HttpStatusCode.Accepted,
+            await Code(
+                fixture,
+                HttpMethod.Post,
+                $"/webhooks/subscriptions/{id}/test?scope=tenant",
+                "{}"
+            )
+        );
+        Assert.Equal(
+            HttpStatusCode.Conflict,
+            await Code(
+                fixture,
+                HttpMethod.Post,
+                $"/webhooks/subscriptions/{id}/test?scope=tenant",
+                "{}"
+            )
+        );
+        string secretId = created
+            .GetProperty("secret")
+            .GetProperty("id")
+            .GetString()!;
+        Assert.Equal(
+            HttpStatusCode.Conflict,
+            await Code(
+                fixture,
+                HttpMethod.Delete,
+                $"/webhooks/subscriptions/{id}/secrets/{secretId}?scope=tenant",
+                null
+            )
+        );
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            await Code(
+                fixture,
+                HttpMethod.Post,
+                $"/webhooks/subscriptions/{id}/recover?scope=tenant",
+                "{\"since\":\"yesterday\"}"
+            )
+        );
+        Assert.Equal(
+            HttpStatusCode.OK,
+            await Code(
+                fixture,
+                HttpMethod.Post,
+                $"/webhooks/subscriptions/{id}/recover?scope=tenant",
+                "{\"since\":\"2026-01-01T00:00:00Z\"}"
+            )
+        );
+        Assert.Equal(
+            HttpStatusCode.NoContent,
+            await Code(
+                fixture,
+                HttpMethod.Delete,
+                $"/webhooks/subscriptions/{id}?scope=tenant",
+                null
+            )
+        );
+    }
+
+    [Fact]
+    public async Task BodiesMustBeSmallJsonObjects()
+    {
+        await using WebhookHttpFixture fixture =
+            await WebhookHttpFixture.CreateAsync();
+        using var form = new HttpRequestMessage(
+            HttpMethod.Post,
+            "/webhooks/subscriptions?scope=tenant"
+        )
+        {
+            Content = new StringContent(
+                "url=x",
+                Encoding.UTF8,
+                "application/x-www-form-urlencoded"
+            ),
+        };
+        form.Headers.Add("X-Test-User", "u1");
+        using HttpResponseMessage rejected = await fixture.Client.SendAsync(
+            form
+        );
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        string padding = new('x', 9000);
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            await Code(
+                fixture,
+                HttpMethod.Post,
+                "/webhooks/subscriptions?scope=tenant",
+                "{\"url\":\"" + Url + "\",\"description\":\"" + padding + "\"}"
+            )
+        );
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            await Code(
+                fixture,
+                HttpMethod.Post,
+                "/webhooks/subscriptions?scope=tenant",
+                "[1]"
+            )
+        );
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            await Code(
+                fixture,
+                HttpMethod.Post,
+                "/webhooks/subscriptions?scope=tenant",
+                "{broken"
+            )
+        );
+    }
+
+    [Fact]
+    public async Task TheChangesGroupHoldsTheRoutesThatCanSendDataToANewPlace()
+    {
+        var hits = new List<string>();
+        await using WebhookHttpFixture fixture =
+            await WebhookHttpFixture.CreateAsync(routes =>
+                routes.Changes.AddEndpointFilter(
+                    async (context, next) =>
+                    {
+                        lock (hits)
+                        {
+                            hits.Add(
+                                context.HttpContext.Request.Method
+                                    + " "
+                                    + context
+                                        .HttpContext.GetEndpoint()
+                                        ?.DisplayName
+                            );
+                        }
+                        return await next(context);
+                    }
+                )
+            );
+        JsonElement created = await fixture.CreateAsync();
+        string id = created
+            .GetProperty("subscription")
+            .GetProperty("id")
+            .GetString()!;
+        string[] all =
+        [
+            $"GET /webhooks/types",
+            $"GET /webhooks/subscriptions/{id}",
+            $"POST /webhooks/subscriptions/{id}/disable",
+            $"POST /webhooks/subscriptions/{id}/enable",
+            $"POST /webhooks/subscriptions/{id}/test",
+            $"POST /webhooks/subscriptions/{id}/recover",
+        ];
+        foreach (string call in all)
+        {
+            string[] parts = call.Split(' ');
+            string body =
+                parts[1].EndsWith("able", StringComparison.Ordinal)
+                    ? "{\"version\":"
+                        + (
+                            parts[1]
+                                .EndsWith("disable", StringComparison.Ordinal)
+                                ? "1"
+                                : "2"
+                        )
+                        + "}"
+                : parts[1].EndsWith("recover", StringComparison.Ordinal)
+                    ? "{\"since\":\"2026-01-01T00:00:00Z\"}"
+                : "{}";
+            using HttpResponseMessage response = await fixture.SendAsync(
+                new HttpMethod(parts[0]),
+                parts[1] + "?scope=tenant",
+                parts[0] == "POST" ? body : null
+            );
+            Assert.True(
+                response.IsSuccessStatusCode,
+                call + " " + response.StatusCode
+            );
+        }
+        Assert.Single(hits);
+        await fixture.SendAsync(
+            HttpMethod.Post,
+            $"/webhooks/subscriptions/{id}/recover-across-url-change?scope=tenant",
+            "{\"since\":\"2026-01-01T00:00:00Z\"}"
+        );
+        await fixture.SendAsync(
+            HttpMethod.Post,
+            $"/webhooks/subscriptions/{id}/secrets?scope=tenant",
+            "{}"
+        );
+        await fixture.SendAsync(
+            HttpMethod.Patch,
+            $"/webhooks/subscriptions/{id}?scope=tenant",
+            "{\"url\":\"" + Url + "\",\"allTypes\":true,\"version\":3}"
+        );
+        Assert.Equal(4, hits.Count);
+    }
+
+    [Fact]
+    public async Task TheLogAndTheTestAndRedeliveryRoutesWork()
+    {
+        await using WebhookHttpFixture fixture =
+            await WebhookHttpFixture.CreateAsync();
+        JsonElement created = await fixture.CreateAsync();
+        string id = created
+            .GetProperty("subscription")
+            .GetProperty("id")
+            .GetString()!;
+        using HttpResponseMessage test = await fixture.SendAsync(
+            HttpMethod.Post,
+            $"/webhooks/subscriptions/{id}/test?scope=tenant",
+            "{}"
+        );
+        Assert.Equal(HttpStatusCode.Accepted, test.StatusCode);
+        string delivery;
+        using (
+            var document = JsonDocument.Parse(
+                await test.Content.ReadAsStringAsync()
+            )
+        )
+        {
+            delivery = document
+                .RootElement.GetProperty("value")
+                .GetProperty("deliveryId")
+                .GetString()!;
+        }
+        await fixture.Store.Worker().FanOutAsync(default);
+        await fixture.Store.Worker().DispatchOnceAsync(default);
+        using HttpResponseMessage log = await fixture.SendAsync(
+            HttpMethod.Get,
+            $"/webhooks/subscriptions/{id}/deliveries?scope=tenant&state=delivered&limit=5"
+        );
+        Assert.Equal(HttpStatusCode.OK, log.StatusCode);
+        using (
+            var document = JsonDocument.Parse(
+                await log.Content.ReadAsStringAsync()
+            )
+        )
+        {
+            JsonElement item = Assert.Single(
+                document
+                    .RootElement.GetProperty("value")
+                    .GetProperty("items")
+                    .EnumerateArray()
+            );
+            Assert.Equal(
+                "tasselli.webhook.ping",
+                item.GetProperty("type").GetString()
+            );
+            Assert.Equal(
+                "delivered",
+                item.GetProperty("lastClass").GetString()
+            );
+        }
+        using HttpResponseMessage detail = await fixture.SendAsync(
+            HttpMethod.Get,
+            $"/webhooks/deliveries/{delivery}?scope=tenant"
+        );
+        Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+        Assert.Contains(
+            "\"attempts\"",
+            await detail.Content.ReadAsStringAsync(),
+            StringComparison.Ordinal
+        );
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            await Code(
+                fixture,
+                HttpMethod.Get,
+                $"/webhooks/subscriptions/{id}/deliveries?scope=tenant&state=nonsense",
+                null
+            )
+        );
+        // A ping is never redelivered.
+        Assert.Equal(
+            HttpStatusCode.Conflict,
+            await Code(
+                fixture,
+                HttpMethod.Post,
+                $"/webhooks/deliveries/{delivery}/redeliver?scope=tenant",
+                "{}"
+            )
+        );
+        using HttpResponseMessage types = await fixture.SendAsync(
+            HttpMethod.Get,
+            "/webhooks/types?scope=tenant"
+        );
+        string typesText = await types.Content.ReadAsStringAsync();
+        Assert.Contains("invoice.paid", typesText, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "tasselli.webhook.ping",
+            typesText,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task AHostThatDoesNotMapTheRoutesHasNone()
+    {
+        await using WebhookHttpFixture fixture =
+            await WebhookHttpFixture.CreateAsync(map: false);
+        using HttpResponseMessage response = await fixture.SendAsync(
+            HttpMethod.Get,
+            "/webhooks/types?scope=tenant"
+        );
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task MappingNeedsTheStoreAndAnAccessPolicy()
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        await using WebApplication app = builder.Build();
+        Assert.Throws<InvalidOperationException>(() =>
+            app.MapTasselliWebhooks("/webhooks", "tenant-admin", "webhooks")
+        );
+        Assert.Throws<ArgumentException>(() =>
+            app.MapTasselliWebhooks("/webhooks", " ", "webhooks")
+        );
+    }
+
+    private static string Scope(string path, string scope) =>
+        (path.Contains('?', StringComparison.Ordinal) ? "&" : "?")
+        + "scope="
+        + scope;
+
+    // The envelope without the trace id, so two answers compare equal.
+    private static string Strip(string text)
+    {
+        using var document = JsonDocument.Parse(text);
+        JsonElement error = document.RootElement.GetProperty("error");
+        return error.GetProperty("code").GetString()
+            + "|"
+            + error.GetProperty("description").GetString();
+    }
+
+    private static async Task<HttpStatusCode> Code(
+        WebhookHttpFixture fixture,
+        HttpMethod method,
+        string path,
+        string? body
+    )
+    {
+        using HttpResponseMessage response = await fixture.SendAsync(
+            method,
+            path,
+            body
+        );
+        return response.StatusCode;
+    }
+}
+
+// A web host over the webhook store fixture: a test authentication scheme, a
+// policy and a rate limiter, and the routes. The dispatcher is not started, so
+// the tests drive the deliveries.
+internal sealed class WebhookHttpFixture : IAsyncDisposable
+{
+    private WebApplication _app = null!;
+
+    public WebhookStoreFixture Store { get; private set; } = null!;
+
+    public FakeAccess Access { get; } = new();
+
+    public HttpClient Client { get; private set; } = null!;
+
+    public string LogText => string.Join('\n', Logs.Lines);
+
+    private CapturingLogs Logs { get; } = new();
+
+    public static async Task<WebhookHttpFixture> CreateAsync(
+        Action<WebhookRoutes>? routes = null,
+        Action<WebhookOptions>? configure = null,
+        bool map = true
+    )
+    {
+        var fixture = new WebhookHttpFixture
+        {
+            Store = await WebhookStoreFixture.CreateAsync(configure: configure),
+        };
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        IServiceCollection services = builder.Services;
+        builder.Logging.ClearProviders();
+        builder.Logging.AddProvider(fixture.Logs);
+        services.AddSingleton(fixture.Store.Router);
+        services.AddSingleton<TimeProvider>(fixture.Store.Clock);
+        services.AddSingleton<ISecretProtector>(fixture.Store.Runtime.Secrets);
+        services.AddSingleton(fixture.Store.Runtime.Payloads);
+        services.AddSingleton<IWebhookHttpClientSource>(fixture.Store.Network);
+        services.AddSingleton<IWebhookNameResolver>(fixture.Store.Network);
+        services.AddSingleton<IWebhookAccess>(fixture.Access);
+        services.AddTasselliWebhooks(
+            webhooks =>
+                webhooks
+                    .Type("invoice.paid", type =>
+                        type.Describe("An invoice was paid.")
+                    )
+                    .Type("invoice.voided", type =>
+                        type.Describe("An invoice was voided.")
+                    ),
+            options =>
+            {
+                options.RequireHttps = false;
+                options.AllowedPorts = [];
+                configure?.Invoke(options);
+            }
+        );
+        services.AddTasselliWebhookStore<WebhookStoreFixture.WebhookContext>();
+        services.RemoveAll<IHostedService>();
+        services
+            .AddAuthentication("test")
+            .AddScheme<AuthenticationSchemeOptions, TestAuthentication>(
+                "test",
+                null
+            );
+        services.AddAuthorization(options =>
+            options.AddPolicy("tenant-admin", policy =>
+                policy.RequireAuthenticatedUser()
+            )
+        );
+        services.AddRateLimiter(options =>
+            options.AddFixedWindowLimiter("webhooks", limiter =>
+            {
+                limiter.PermitLimit = 1000;
+                limiter.Window = TimeSpan.FromMinutes(1);
+            })
+        );
+        fixture._app = builder.Build();
+        fixture._app.UseAuthentication();
+        fixture._app.UseAuthorization();
+        fixture._app.UseRateLimiter();
+        if (map)
+        {
+            WebhookRoutes mapped = fixture._app.MapTasselliWebhooks(
+                "/webhooks",
+                "tenant-admin",
+                "webhooks"
+            );
+            routes?.Invoke(mapped);
+        }
+        await fixture._app.StartAsync();
+        fixture.Client = fixture._app.GetTestClient();
+        return fixture;
+    }
+
+    public async Task<JsonElement> CreateAsync(string scope = "tenant")
+    {
+        using HttpResponseMessage response = await SendAsync(
+            HttpMethod.Post,
+            "/webhooks/subscriptions?scope=" + scope,
+            "{\"url\":\"http://hooks.example.com:8080/in?token=abc\",\"allTypes\":true}"
+        );
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync()
+        );
+        return document.RootElement.GetProperty("value").Clone();
+    }
+
+    public async Task<HttpResponseMessage> SendAsync(
+        HttpMethod method,
+        string path,
+        string? body = null,
+        string? user = "u1"
+    )
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (user is not null)
+        {
+            request.Headers.Add("X-Test-User", user);
+        }
+        if (body is not null)
+        {
+            request.Content = new StringContent(
+                body,
+                Encoding.UTF8,
+                "application/json"
+            );
+        }
+        return await Client.SendAsync(request);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Client.Dispose();
+        await _app.DisposeAsync();
+        await Store.DisposeAsync();
+    }
+
+    internal sealed class FakeAccess : IWebhookAccess
+    {
+        private int _calls;
+
+        public Func<string, bool> Allow { get; set; } = _ => true;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public ValueTask<bool> CanManageAsync(
+            ClaimsPrincipal caller,
+            string scope,
+            CancellationToken cancellationToken
+        )
+        {
+            Interlocked.Increment(ref _calls);
+            return ValueTask.FromResult(Allow(scope));
+        }
+    }
+
+    private sealed class TestAuthentication(
+        IOptionsMonitor<AuthenticationSchemeOptions> options,
+        ILoggerFactory logger,
+        UrlEncoder encoder
+    )
+        : AuthenticationHandler<AuthenticationSchemeOptions>(
+            options,
+            logger,
+            encoder
+        )
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>
+            Task.FromResult(
+                Request.Headers.TryGetValue(
+                    "X-Test-User",
+                    out Microsoft.Extensions.Primitives.StringValues user
+                )
+                    ? AuthenticateResult.Success(
+                        new AuthenticationTicket(
+                            new ClaimsPrincipal(
+                                new ClaimsIdentity(
+                                    [
+                                        new Claim(
+                                            ClaimTypes.Name,
+                                            user.ToString()
+                                        ),
+                                    ],
+                                    "test"
+                                )
+                            ),
+                            "test"
+                        )
+                    )
+                    : AuthenticateResult.NoResult()
+            );
+    }
+
+    private sealed class CapturingLogs : ILoggerProvider
+    {
+        public List<string> Lines { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => new Capture(this);
+
+        public void Dispose() { }
+
+        private sealed class Capture(CapturingLogs owner) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter
+            )
+            {
+                lock (owner.Lines)
+                {
+                    owner.Lines.Add(formatter(state, exception));
+                }
+            }
+        }
+    }
+}
