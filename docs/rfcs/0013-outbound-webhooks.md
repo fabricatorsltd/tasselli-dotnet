@@ -420,12 +420,12 @@ Per database, one pass through `TenantDatabasePasses`:
      (`src/Tasselli.Detection.EntityFrameworkCore/SecurityAlertDispatcher.cs:104-135`).
      `BatchSize` 50, `Parallelism` 8. `PerScopeInFlight` must stay below
      `Parallelism`, so one scope can never fill every sending slot.
-3. For each claimed row: renew the lease (as `:197-227`); read the
-   subscription's URL, `UrlChangedAt` and live secrets; end the delivery
-   with `UrlChanged` if its message is older than `UrlChangedAt` and its
-   `url_accepted` differs from it;
-   otherwise unseal the payload, sign with a fresh timestamp and the same
-   `webhook-id`, and POST through a guarded client built from the host's
+3. For each claimed row: read the subscription's URL, `UrlChangedAt` and
+   live secrets; end the delivery with `UrlChanged` if its message is older
+   than `UrlChangedAt` and its `url_accepted` differs from it;
+   otherwise unseal the payload, renew the lease (as `:197-227`) and count
+   the attempt, sign with a fresh timestamp and the same `webhook-id`, and
+   POST through a guarded client built from the host's
    options (`AnyPublic`, or `AllowList` with `AllowedDestinations`; the
    host's `RequireHttps` and `AllowedPorts`; `MaximumResponseBytes` 1 KiB,
    `Truncate`). Headers: `content-type: application/json`, the three
@@ -443,7 +443,8 @@ missing.
 
 A lease lasts `Timeout` plus 30 seconds and is renewed right before the
 POST, so a row that waited in a batch is never sent on a lease another
-node may have taken. A lease that expires while a POST still runs lets
+node may have taken. The renewal, not the claim, counts the attempt: a row
+whose lease ran out while it waited is skipped without being counted. A lease that expires while a POST still runs lets
 another node send again: at least once.
 
 #### Retry and status classes

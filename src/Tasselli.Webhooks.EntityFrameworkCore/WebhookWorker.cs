@@ -194,10 +194,6 @@ internal sealed partial class WebhookWorker(
                                 .SetProperty(
                                     row => row.LeaseExpiresUtcTicks,
                                     (long?)until
-                                )
-                                .SetProperty(
-                                    row => row.Attempts,
-                                    row => row.Attempts + 1
                                 ),
                         cancellationToken
                     );
@@ -215,6 +211,134 @@ internal sealed partial class WebhookWorker(
                     && row.State == WebhookDeliveryState.Leased
                 )
                 .ToArrayAsync(cancellationToken);
+    }
+
+    // Sends one claimed row and marks it. Internal for the stale-lease test.
+    internal async Task ProcessAsync(WebhookDeliveryRecord row)
+    {
+        if (row.LeaseToken is not { } token)
+        {
+            return;
+        }
+        if (Now() >= row.AgeFromUtcTicks + Settings.MaximumAge.Ticks)
+        {
+            await EndAsync(row, token, WebhookDeliveryEndReason.Expired);
+            return;
+        }
+        Loaded? loaded = await LoadAsync(row);
+        if (loaded is null)
+        {
+            await EndAsync(row, token, WebhookDeliveryEndReason.Disabled);
+            return;
+        }
+        if (!row.Ping && loaded.State != WebhookSubscriptionState.Enabled)
+        {
+            await EndAsync(row, token, WebhookDeliveryEndReason.Disabled);
+            return;
+        }
+        if (
+            loaded.MessageCreated < loaded.UrlChanged
+            && row.UrlAcceptedUtcTicks != loaded.UrlChanged
+        )
+        {
+            await EndAsync(row, token, WebhookDeliveryEndReason.UrlChanged);
+            return;
+        }
+        byte[] body;
+        try
+        {
+            body = runtime.Payloads.Unprotect(
+                WebhookProtection.Message(
+                    Settings.ProtectionAuthority,
+                    databaseIndex,
+                    row.MessageId
+                ),
+                loaded.Sealed,
+                WebhookProtection.MaximumPayload(Settings)
+            );
+        }
+        catch (CryptographicException)
+        {
+            runtime.Logger.LogError(
+                "Webhook delivery {DeliveryId} of database {Index} did not open.",
+                row.Id,
+                databaseIndex
+            );
+            await EndAsync(row, token, WebhookDeliveryEndReason.Unreadable);
+            return;
+        }
+        // A secret that does not open is skipped; the others still sign.
+        List<byte[]> keys = [];
+        foreach (WebhookSecretRecord secret in loaded.Secrets)
+        {
+            string text;
+            try
+            {
+                text = runtime.Secrets.Unprotect(
+                    WebhookProtection.Secret(
+                        Settings.ProtectionAuthority,
+                        databaseIndex,
+                        row.SubscriptionId,
+                        secret.Id
+                    ),
+                    secret.Protected
+                );
+            }
+            catch (CryptographicException)
+            {
+                runtime.Logger.LogError(
+                    "Webhook secret {SecretId} of subscription {SubscriptionId} on database {Index} did not open.",
+                    secret.Id,
+                    row.SubscriptionId,
+                    databaseIndex
+                );
+                continue;
+            }
+            if (StandardWebhookSigner.TryParseSecret(text, out byte[] key))
+            {
+                keys.Add(key);
+            }
+        }
+        if (keys.Count == 0)
+        {
+            await EndAsync(row, token, WebhookDeliveryEndReason.Unreadable);
+            return;
+        }
+        // Host shutdown never cancels a delivery that started: the send has
+        // its own timeout, and a cancelled delivery would be sent again.
+        if (!await RenewAsync(row.Id, token))
+        {
+            return;
+        }
+        // The attempt the renewal counted; the marks number and space it.
+        row.Attempts++;
+        WebhookSendOutcome outcome = await runtime.Sender.SendAsync(
+            new WebhookSend(
+                row.Scope,
+                row.SubscriptionId,
+                loaded.Url,
+                row.MessageId,
+                body,
+                keys
+            ),
+            CancellationToken.None
+        );
+        if (runtime.Logger.IsEnabled(LogLevel.Information))
+        {
+            runtime.Logger.LogInformation(
+                "Webhook delivery {DeliveryId} of subscription {SubscriptionId} on database {Index}, attempt {Attempt}: {Class}.",
+                row.Id,
+                row.SubscriptionId,
+                databaseIndex,
+                row.Attempts,
+                outcome.Class
+            );
+        }
+        if (outcome.Refusal == GuardedRefusal.NonPublicAddress)
+        {
+            runtime.Signals.AddressRefusedFor(row.SubscriptionId);
+        }
+        await CompleteAsync(row, token, outcome);
     }
 
     // A database failure that loses this step only: a driver error, a unique
@@ -549,8 +673,9 @@ internal sealed partial class WebhookWorker(
         return chosen;
     }
 
-    // Restarts the lease for the whole send and its marks; only the holder of
-    // an unexpired lease succeeds.
+    // Restarts the lease for the send and its marks and counts the attempt;
+    // only the holder of an unexpired lease succeeds. A row whose lease ran
+    // out while it waited in the batch is not counted and is claimed again.
     private async Task<bool> RenewAsync(Guid id, Guid token)
     {
         int changed = await MarkAsync(
@@ -568,141 +693,21 @@ internal sealed partial class WebhookWorker(
                     )
                     .ExecuteUpdateAsync(
                         update =>
-                            update.SetProperty(
-                                row => row.LeaseExpiresUtcTicks,
-                                (long?)until
-                            ),
+                            update
+                                .SetProperty(
+                                    row => row.LeaseExpiresUtcTicks,
+                                    (long?)until
+                                )
+                                .SetProperty(
+                                    row => row.Attempts,
+                                    row => row.Attempts + 1
+                                ),
                         cancel
                     );
             },
             1
         );
         return changed == 1;
-    }
-
-    private async Task ProcessAsync(WebhookDeliveryRecord row)
-    {
-        if (row.LeaseToken is not { } token)
-        {
-            return;
-        }
-        // Host shutdown never cancels a delivery that started: the send has
-        // its own timeout, and a cancelled delivery would be sent again.
-        if (!await RenewAsync(row.Id, token))
-        {
-            return;
-        }
-        if (Now() >= row.AgeFromUtcTicks + Settings.MaximumAge.Ticks)
-        {
-            await EndAsync(row, token, WebhookDeliveryEndReason.Expired);
-            return;
-        }
-        Loaded? loaded = await LoadAsync(row);
-        if (loaded is null)
-        {
-            await EndAsync(row, token, WebhookDeliveryEndReason.Disabled);
-            return;
-        }
-        if (!row.Ping && loaded.State != WebhookSubscriptionState.Enabled)
-        {
-            await EndAsync(row, token, WebhookDeliveryEndReason.Disabled);
-            return;
-        }
-        if (
-            loaded.MessageCreated < loaded.UrlChanged
-            && row.UrlAcceptedUtcTicks != loaded.UrlChanged
-        )
-        {
-            await EndAsync(row, token, WebhookDeliveryEndReason.UrlChanged);
-            return;
-        }
-        byte[] body;
-        try
-        {
-            body = runtime.Payloads.Unprotect(
-                WebhookProtection.Message(
-                    Settings.ProtectionAuthority,
-                    databaseIndex,
-                    row.MessageId
-                ),
-                loaded.Sealed,
-                WebhookProtection.MaximumPayload(Settings)
-            );
-        }
-        catch (CryptographicException)
-        {
-            runtime.Logger.LogError(
-                "Webhook delivery {DeliveryId} of database {Index} did not open.",
-                row.Id,
-                databaseIndex
-            );
-            await EndAsync(row, token, WebhookDeliveryEndReason.Unreadable);
-            return;
-        }
-        // A secret that does not open is skipped; the others still sign.
-        List<byte[]> keys = [];
-        foreach (WebhookSecretRecord secret in loaded.Secrets)
-        {
-            string text;
-            try
-            {
-                text = runtime.Secrets.Unprotect(
-                    WebhookProtection.Secret(
-                        Settings.ProtectionAuthority,
-                        databaseIndex,
-                        row.SubscriptionId,
-                        secret.Id
-                    ),
-                    secret.Protected
-                );
-            }
-            catch (CryptographicException)
-            {
-                runtime.Logger.LogError(
-                    "Webhook secret {SecretId} of subscription {SubscriptionId} on database {Index} did not open.",
-                    secret.Id,
-                    row.SubscriptionId,
-                    databaseIndex
-                );
-                continue;
-            }
-            if (StandardWebhookSigner.TryParseSecret(text, out byte[] key))
-            {
-                keys.Add(key);
-            }
-        }
-        if (keys.Count == 0)
-        {
-            await EndAsync(row, token, WebhookDeliveryEndReason.Unreadable);
-            return;
-        }
-        WebhookSendOutcome outcome = await runtime.Sender.SendAsync(
-            new WebhookSend(
-                row.Scope,
-                row.SubscriptionId,
-                loaded.Url,
-                row.MessageId,
-                body,
-                keys
-            ),
-            CancellationToken.None
-        );
-        if (runtime.Logger.IsEnabled(LogLevel.Information))
-        {
-            runtime.Logger.LogInformation(
-                "Webhook delivery {DeliveryId} of subscription {SubscriptionId} on database {Index}, attempt {Attempt}: {Class}.",
-                row.Id,
-                row.SubscriptionId,
-                databaseIndex,
-                row.Attempts,
-                outcome.Class
-            );
-        }
-        if (outcome.Refusal == GuardedRefusal.NonPublicAddress)
-        {
-            runtime.Signals.AddressRefusedFor(row.SubscriptionId);
-        }
-        await CompleteAsync(row, token, outcome);
     }
 
     // The subscription, the message and the live secrets, each of the

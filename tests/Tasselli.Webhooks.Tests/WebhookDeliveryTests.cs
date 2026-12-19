@@ -375,6 +375,14 @@ public sealed class WebhookDeliveryTests
         TwoDispatchersAsync(true);
 
     [Fact]
+    public Task ARowWhoseLeaseRanOutBeforeItsTurnIsNotCounted() =>
+        StaleLeaseAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerARowWhoseLeaseRanOutBeforeItsTurnIsNotCounted() =>
+        StaleLeaseAsync(true);
+
+    [Fact]
     public async Task ASecretThatDoesNotOpenIsSkippedAndTheOthersSign()
     {
         await using WebhookStoreFixture fixture =
@@ -773,6 +781,41 @@ public sealed class WebhookDeliveryTests
         Assert.Equal(6, claimed.Length);
         Assert.Equal(3, claimed.Count(row => row.Scope == "busy"));
         Assert.Equal(3, claimed.Count(row => row.Scope == "quiet"));
+    }
+
+    private static async Task StaleLeaseAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+        await fixture.Worker().FanOutAsync(default);
+        WebhookDeliveryRecord stale = Assert.Single(
+            await fixture.Worker().ClaimAsync(default)
+        );
+        Assert.Equal(0, stale.Attempts);
+        // The lease, the timeout and a margin, runs out while the row waits.
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        await fixture.Worker().ProcessAsync(stale);
+        Assert.Empty(fixture.Receiver.Requests);
+        WebhookDeliveryRecord row = Assert.Single(
+            await fixture.DeliveriesAsync()
+        );
+        Assert.Equal(WebhookDeliveryState.Leased, row.State);
+        Assert.Equal(0, row.Attempts);
+        // Claimed again, it is sent as its first attempt.
+        (_, int claimed) = await fixture.PassAsync();
+        Assert.Equal(1, claimed);
+        row = Assert.Single(await fixture.DeliveriesAsync());
+        Assert.Equal(WebhookDeliveryState.Delivered, row.State);
+        Assert.Equal(1, row.Attempts);
+        int[] numbers = await fixture.ReadAsync(context =>
+            context
+                .Set<WebhookAttemptRecord>()
+                .Select(attempt => attempt.Number)
+                .ToArrayAsync()
+        );
+        Assert.Equal([1], numbers);
     }
 
     private static async Task TwoDispatchersAsync(bool server)
