@@ -12,8 +12,8 @@ disabilitato automaticamente quando un endpoint continua a fallire.
 Lo contengono tre pacchetti: `Tasselli.Webhooks` (tipi, opzioni, contratti e
 mittente delle consegne), `Tasselli.Webhooks.EntityFrameworkCore` (tabelle,
 writer, dispatcher e gestione) e `Tasselli.Webhooks.AspNetCore` (le route per i
-tenant). Dipende dal [firmatario](webhook-signing.md) e dal [client
-protetto](guarded-http.md). Un host che non lo registra non vede nessun
+tenant). Dipende dal [firmatario](doc:webhook-signing) e dal [client
+protetto](doc:guarded-http). Un host che non lo registra non vede nessun
 cambiamento: nessun servizio, nessun servizio ospitato, nessuna tabella e
 nessuna route.
 
@@ -140,7 +140,7 @@ manutenzione.
   messaggio che ne seleziona il tipo, e lo segna distribuito nella stessa
   transazione. Un messaggio senza corrispondenze resta fino alla retention, così
   il recupero può raggiungerlo.
-- **Invio.** Ogni consegna passa dal [client protetto](guarded-http.md) costruito
+- **Invio.** Ogni consegna passa dal [client protetto](doc:guarded-http) costruito
   dalle tue opzioni: nessun proxy, nessun redirect, ogni connessione
   controllata. La richiesta porta `webhook-id`, `webhook-timestamp`,
   `webhook-signature` (una firma per ogni segreto attivo) e `user-agent:
@@ -302,7 +302,7 @@ limite dell'ultimo cambio di URL e invia di nuovo anche le consegne finite
 un messaggio più vecchio dell'ultimo cambio di URL, quindi una sessione rubata
 che cambia l'URL non può portare lo storico a un nuovo endpoint senza passare
 da ciò che metti nel gruppo `Changes` delle route (vedi [le
-route](#route)).
+route](doc:outbound-webhooks#routes)).
 
 ## Route
 
@@ -351,7 +351,7 @@ Ogni route prende anche `scope` nella query string; la tabella lo omette.
 `routes.Changes` contiene le route che possono mandare dati in un posto nuovo:
 creazione, cambio di URL, rotazione del segreto e recupero oltre un cambio di
 URL. Mettici la tua conferma o step-up, come la [conferma delle
-azioni](action-confirmation.md): una sessione rubata che cambia l'URL può
+azioni](doc:action-confirmation): una sessione rubata che cambia l'URL può
 altrimenti puntare una sottoscrizione altrove. Le funzioni di Tasselli sono
 opt-in, quindi non ne aggiunge nessuna da sé.
 

@@ -12,8 +12,8 @@ automatically when an endpoint keeps failing.
 Three packages hold it: `Tasselli.Webhooks` (types, options, contracts and the
 delivery sender), `Tasselli.Webhooks.EntityFrameworkCore` (tables, writer,
 dispatcher and management) and `Tasselli.Webhooks.AspNetCore` (the tenant
-routes). It depends on the [signer](webhook-signing.md) and the [guarded
-client](guarded-http.md). A host that does not register it sees no change: no
+routes). It depends on the [signer](doc:webhook-signing) and the [guarded
+client](doc:guarded-http). A host that does not register it sees no change: no
 service, no hosted service, no table and no route.
 
 ## Terms
@@ -139,7 +139,7 @@ maintenance.
   selects its type, and marks it fanned out in the same transaction. A
   message with no match is kept until retention, so recovery can reach it.
 - **Sending.** Every delivery goes through the [guarded
-  client](guarded-http.md) built from your options: no proxy, no redirects,
+  client](doc:guarded-http) built from your options: no proxy, no redirects,
   every connect checked. The request carries `webhook-id`, `webhook-timestamp`,
   `webhook-signature` (one signature per live secret) and
   `user-agent: Tasselli-Webhooks`, and no trace context or baggage header. A
@@ -292,7 +292,7 @@ last-URL-change bound and also sends again the deliveries that ended
 `UrlChanged`. Plain redelivery and recovery never reach a message older than the
 last URL change, so a stolen manager session that changes the URL cannot pull
 the history to a new endpoint without passing whatever you put on the `Changes`
-group of the routes (see [the routes](#routes)).
+group of the routes (see [the routes](doc:outbound-webhooks#routes)).
 
 ## Routes
 
@@ -339,7 +339,7 @@ Every route also takes `scope` in its query string; the table leaves it out.
 
 `routes.Changes` holds the routes that can send data to a new place: create, URL
 change, secret rotation and recovery across a URL change. Put your step-up or
-confirmation on it, such as [action confirmation](action-confirmation.md): a
+confirmation on it, such as [action confirmation](doc:action-confirmation): a
 stolen manager session that changes the URL can otherwise point a subscription
 elsewhere. Tasselli features are opt-in, so it adds none itself.
 
