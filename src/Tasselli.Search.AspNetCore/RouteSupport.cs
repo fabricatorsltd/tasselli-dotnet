@@ -1,6 +1,8 @@
 using System.Diagnostics.Metrics;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using Tasselli.Application.Search;
+using Tasselli.Application.Usage;
 
 namespace Tasselli.Search.AspNetCore;
 
@@ -16,10 +18,16 @@ internal static class RouteSupport
     private static readonly Meter UsageMeter = new("Tasselli.Usage");
 
     private static readonly Counter<long> SearchRequests =
-        SearchMeter.CreateCounter<long>("tasselli.search.requests");
+        SearchMeter.CreateCounter<long>(
+            SearchInstruments.Requests,
+            description: SearchInstruments.RequestsDescription
+        );
 
     private static readonly Counter<long> UsageRefusals =
-        UsageMeter.CreateCounter<long>("tasselli.usage.refusals");
+        UsageMeter.CreateCounter<long>(
+            UsageInstruments.Refusals,
+            description: UsageInstruments.RefusalsDescription
+        );
 
     public static void SearchRefused(string code) =>
         SearchRequests.Add(

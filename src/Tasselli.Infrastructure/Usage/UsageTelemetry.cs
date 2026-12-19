@@ -1,5 +1,6 @@
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Logging;
+using Tasselli.Application.Usage;
 
 namespace Tasselli.Infrastructure.Usage;
 
@@ -32,8 +33,8 @@ internal static partial class UsageTelemetry
     );
 
     public static readonly Counter<long> Refusals = Meter.CreateCounter<long>(
-        "tasselli.usage.refusals",
-        description: "Refused requests by reason: invalid, forbidden, impersonated or unavailable."
+        UsageInstruments.Refusals,
+        description: UsageInstruments.RefusalsDescription
     );
 
     public static readonly Counter<long> SweepFailures =

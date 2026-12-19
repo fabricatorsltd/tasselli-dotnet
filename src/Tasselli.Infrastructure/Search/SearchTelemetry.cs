@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Logging;
+using Tasselli.Application.Search;
 
 namespace Tasselli.Infrastructure.Search;
 
@@ -17,8 +18,8 @@ internal static partial class SearchTelemetry
     public static readonly Meter Meter = new(Name);
 
     public static readonly Counter<long> Requests = Meter.CreateCounter<long>(
-        "tasselli.search.requests",
-        description: "Searches by outcome (success, refused, failed or cancelled) and error code."
+        SearchInstruments.Requests,
+        description: SearchInstruments.RequestsDescription
     );
 
     public static readonly Histogram<double> Duration =

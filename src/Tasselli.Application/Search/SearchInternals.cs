@@ -23,3 +23,13 @@ internal interface ISearchWithOptions
         CancellationToken cancellationToken
     );
 }
+
+// The counter the service and a route refusal both add to: one name and one
+// description wherever it is created.
+internal static class SearchInstruments
+{
+    public const string Requests = "tasselli.search.requests";
+
+    public const string RequestsDescription =
+        "Searches by outcome (success, refused, failed or cancelled) and error code.";
+}
