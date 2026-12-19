@@ -30,6 +30,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | Database per tenant | `Tasselli.Tenancy.EntityFrameworkCore` | [Database dei tenant](doc:tenant-databases) |
 | Route dell'inbox, hub e route di disiscrizione con un clic delle notifiche | `Tasselli.Notifications.AspNetCore` | [Notifiche](doc:notifications#http-routes) |
 | Route e hub della presenza sui documenti, con il servizio e gli store in `Tasselli.Infrastructure` | `Tasselli.Presence.AspNetCore` | [Presenza sui documenti](doc:presence#http-routes) |
+| Route di ricerca tra i moduli e di memoria d'uso, con servizi e store in `Tasselli.Infrastructure` | `Tasselli.Search.AspNetCore` | [Ricerca e memoria d'uso](doc:search#register-search) |
 | Rilevamento delle intrusioni | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoy e avvisi](doc:intrusion-detection) |
 | CLI dell'esercitazione di sicurezza | `Tasselli.Detection.Drill.Tool` | [Esercitazione](doc:security-drill) |
 | CLI di verifica offline degli export di audit | `Tasselli.Auditing.Tool` | [Verificare un'esportazione](doc:audit-trail#verify-an-export) |
