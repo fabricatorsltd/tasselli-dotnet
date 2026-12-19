@@ -200,7 +200,7 @@ Out of scope:
 | Package | Holds | Depends on |
 | --- | --- | --- |
 | `Tasselli.Webhooks` | Type registry, `WebhookEvent`, options, management, access and observer contracts, the delivery sender | `Tasselli.Application` (and through it `Tasselli.Kernel`, where RFC 0012's types live) |
-| `Tasselli.Webhooks.EntityFrameworkCore` | Tables and mappings, `IWebhookWriter`, `IWebhookPublisher`, the dispatcher, the management service, retention, the erasure participant | `Tasselli.Webhooks`, `Tasselli.Tenancy.EntityFrameworkCore`, EF Core |
+| `Tasselli.Webhooks.EntityFrameworkCore` | Tables and mappings, `IWebhookWriter`, `IWebhookPublisher`, the dispatcher, the management service, retention, the erasure participant | `Tasselli.Webhooks`, `Tasselli.Tenancy.EntityFrameworkCore`, `Tasselli.Auditing.EntityFrameworkCore` (for `IAuditTrail`), EF Core |
 | `Tasselli.Webhooks.AspNetCore` | `MapTasselliWebhooks` | `Tasselli.Webhooks`, `Tasselli.Kernel.AspNetCore` |
 
 The split follows the detection packages: a worker service publishes and
@@ -355,8 +355,11 @@ public sealed record WebhookSecretIssued(Guid SecretId, string Secret)   // show
   a delivery whose message was created before `UrlChangedAt` the same
   way, without sending. A POST already on the wire when the change commits
   reaches the old URL, the one it was addressed to; its final mark finds
-  the row no longer `Leased` and changes nothing. Changing only the types
-  or the description leaves `UrlChangedAt` alone.
+  the row no longer `Leased` and changes nothing. The change also clears
+  `PausedUntil`, `FailingSince`, the failure count, the 410 streak and the
+  warning flag, so the new URL gets a fresh chance; the notice flag stays.
+  Changing only the types or the description writes none of these columns
+  and leaves `UrlChangedAt` alone.
 - **Concurrency.** Changes take `Version`; a stale one answers
   `Webhooks.Conflict`. Dispatcher writes (`FailingSince`, `PausedUntil`,
   the 410 streak) are column-level `ExecuteUpdate`s that do not bump it.
@@ -426,7 +429,9 @@ Per database, one pass through `TenantDatabasePasses`:
    options (`AnyPublic`, or `AllowList` with `AllowedDestinations`; the
    host's `RequireHttps` and `AllowedPorts`; `MaximumResponseBytes` 1 KiB,
    `Truncate`). Headers: `content-type: application/json`, the three
-   `webhook-*` headers and `user-agent: Tasselli-Webhooks`.
+   `webhook-*` headers and `user-agent: Tasselli-Webhooks`; no trace
+   context headers (`traceparent`, `tracestate`, `baggage`), which would
+   tell a tenant about the host's traces.
 4. Mark the delivery and add one `webhook_attempts` row.
 5. Maintenance, every `MaintenanceInterval` (5 minutes), described below.
 
@@ -454,8 +459,11 @@ Each attempt has one class:
 | `Unreachable` | Any RFC 0012 refusal, a DNS, connect or TLS failure | Retried |
 
 A delivery ends `Delivered`, or `Failed` with one reason: `Expired`,
-`Disabled`, `UrlChanged`, or `Attempted` (a ping whose single attempt
-failed). The log shows both the reason and the last attempt class.
+`Disabled`, `UrlChanged`, `Attempted` (a ping whose single attempt
+failed), or `Unreadable` (the payload, or every live secret, fails to open
+with a cryptographic error; one secret that fails is logged and skipped
+while the others sign). The log shows both the reason and the last attempt
+class.
 
 The detection sink fails a 4xx other than 408 and 429 at once
 (`WebhookAlertSink.cs:238-248`). That fits an endpoint the operator runs.
@@ -575,8 +583,8 @@ from the log. No request thread waits on a tenant's endpoint.
   `Failed` delivery sets it to `Pending`, due now, `AgeFrom = now`, same
   `webhook-id`. Refused with `Webhooks.NotRedeliverable` when the
   delivery is `Pending` or `Leased`, its message left retention, it is a
-  ping, or its message was created before the subscription's
-  `UrlChangedAt`.
+  ping, its message was created before the subscription's `UrlChangedAt`,
+  or the subscription is disabled.
 - **Recovery.** `RecoverAsync(subscriptionId, since)` takes the scope's
   messages, reserved types excepted, created at or after `since`, the
   subscription's `CreatedAt` and its `UrlChangedAt`, within retention,
@@ -584,10 +592,16 @@ from the log. No request thread waits on a tenant's endpoint.
   - no delivery for this subscription: insert one, `Pending`, due now;
   - a `Failed` delivery, whatever its reason: set it to `Pending`, due
     now, `AgeFrom = now`;
-  - `Delivered`, `Pending` or `Leased`: leave it.
+  - `Delivered`, `Pending` or `Leased`: leave it, counted as skipped.
 
-  At most 10,000 messages per call; the result gives the counts and
-  whether more remain. Recovery works on an enabled subscription only.
+  At most 10,000 messages that need work per call; the result gives the
+  counts and whether more remain. The work commits in batches of 500
+  messages, each in its own transaction that locks the subscription row
+  first and writes its own audit entry with that batch's counts (a call
+  with nothing to do writes one entry with zeros). A call that fails half
+  way keeps the batches it committed, and the next call goes on from
+  there. Recovery works on an enabled subscription only; on a disabled one
+  it answers `Webhooks.Conflict`.
 - **Recovery across a URL change.** A tenant whose endpoint broke and who
   fixed it by moving to a new URL needs the work that failed at the old
   one. `RecoverAsync(subscriptionId, since, acrossUrlChange: true)` drops
@@ -746,7 +760,8 @@ Errors:
 | `Webhooks.InvalidUrl` | 400 | Any URL refusal, with no detail |
 | `Webhooks.UnknownType` | 400 | A type not registered or not visible |
 | `Webhooks.LimitReached` | 409 | Subscriptions, types or secrets |
-| `Webhooks.Conflict` | 409 | Stale `version` |
+| `Webhooks.Invalid` | 400 | A malformed body, cursor, filter or overlap value |
+| `Webhooks.Conflict` | 409 | Stale `version`, or recovery on a disabled subscription |
 | `Webhooks.TestPending` | 409 | A ping of the subscription is pending |
 | `Webhooks.NotRedeliverable` | 409 | See [redelivery](#delivery-log-redelivery-and-recovery) |
 | `Webhooks.LastSecret` | 409 | Expiring the only live secret |
@@ -755,18 +770,19 @@ Errors:
 ### Persistence
 
 Tables in the scope's database, mapped by `IEntityTypeConfiguration`
-classes with an optional schema, snake_case names and UTC ticks. No
+classes with an optional schema and UTC ticks; the column names follow the
+property names of `WebhookRecords.cs` (`UrlChangedUtcTicks`). No
 hand-written SQL, no filtered index, no check constraint, no index on the
 URL; consumers generate their migrations
 (`docs/engineering/persistence-rules.md`).
 
 | Table | Columns | Indexes |
 | --- | --- | --- |
-| `webhook_subscriptions` | id, scope, url, types (space-separated, at most 16 KiB), all_types, description, state, disabled_reason, created, url_changed, created_by, updated_by, failing_since, failure_count, gone_streak, gone_since, paused_until, warned, notice_sent, version | (scope) |
+| `webhook_subscriptions` | id, scope, url, types (space-separated, at most 16 KiB), all_types, description, state, disabled_reason, created, url_changed, created_by, updated_by, failing_since, failure_count, gone_streak, gone_since, gone_last, paused_until, warned, notice_sent, version | (scope) |
 | `webhook_secrets` | id, subscription_id, scope, protected value, created, expires | (subscription_id) |
 | `webhook_messages` | id, scope, type, source_key, created, state, lease_token, lease_expires, sealed payload | unique (scope, source_key); (state, created); (scope, created); (created) |
 | `webhook_message_subjects` | message_id, subject_key | key (message_id, subject_key); (subject_key) |
-| `webhook_deliveries` | id, message_id, subscription_id, scope, state, end_reason, attempts, created, due, age_from, url_accepted, lease_token, lease_expires, last_class, last_status, completed | unique (message_id, subscription_id); (state, due); (subscription_id, created); (scope, state, due) |
+| `webhook_deliveries` | id, message_id, subscription_id, scope, state, end_reason, attempts, created, due, age_from, url_accepted, lease_token, lease_expires, last_class, last_status, completed, ping | unique (message_id, subscription_id); (state, due); (subscription_id, created); (scope, state, due) |
 | `webhook_attempts` | delivery_id, number, scope, at, class, status, duration_ms (null for `Unreachable`), sealed excerpt | key (delivery_id, number) |
 
 - The unique key on (scope, source key) is at most 400 ASCII characters,
@@ -782,7 +798,8 @@ URL; consumers generate their migrations
   `router.OpenAsync(database, Application)` and pass the database index
   explicitly.
 - **Subject erasure.** A participant named `tasselli.webhooks`, one store
-  `tasselli.webhooks`, runs on every database of the router:
+  `tasselli.webhooks`, runs at `SubjectErasureStage.Notifications` on every
+  database of the router:
   - deletes the messages whose `webhook_message_subjects` rows name the
     subject, with their deliveries and attempts, delivered or not;
   - replaces `created_by` and `updated_by` with a fixed redaction marker
@@ -807,8 +824,8 @@ type `tasselli.webhook-subscription`, key the subscription id, and an
 `webhooks.subscription-disabled`, `webhooks.subscription-deleted`,
 `webhooks.secret-rotated`, `webhooks.secret-imported`,
 `webhooks.secret-expired`, `webhooks.test-sent`, `webhooks.redelivered`,
-`webhooks.recovered`, `webhooks.recovered-across-url-change`,
-`webhooks.scope-purged`, and
+`webhooks.recovered`, `webhooks.recovered-across-url-change` (both one
+entry per recovery batch), `webhooks.scope-purged`, and
 `webhooks.subscription-auto-disabled` with a system actor. Field changes
 record the URL origin (scheme, host, port), never the path or query, which
 can carry a token, and never a secret. Without the audit trail nothing is
@@ -827,7 +844,7 @@ audited; the guide recommends it.
 - `tasselli.webhooks.attempts{class}`: `delivered`, `gone`, `status`,
   `timeout`, `unreachable`;
 - `tasselli.webhooks.deliveries.completed{reason}`: `delivered`,
-  `expired`, `disabled`, `url-changed`, `attempted`;
+  `expired`, `disabled`, `url-changed`, `attempted`, `unreadable`;
 - `tasselli.webhooks.subscriptions.disabled{reason}`: `person`,
   `failing`, `gone`;
 - `tasselli.webhooks.attempt.duration`, a histogram in seconds, for every
@@ -955,6 +972,55 @@ Each slice carries its guide changes, the Italian copies and its
    security and operations sections (egress IP, metrics tag).
 5. **Kit** (separate repository, its own changelog): BFF module and
    component.
+
+## Implementation notes
+
+The implementation follows the RFC. These are the places where it differs or
+adds to it, written when slices 1 to 4 landed; the sections above are updated
+to match. The status stays Accepted until the Kit slice ships.
+
+- **Registration.** `AddTasselliWebhooks(types, configure?)` takes the type
+  builder first and the `WebhookOptions` callback second; a second call
+  throws. The dispatcher options are `WebhookStoreOptions`
+  (`DatabaseParallelism`, `PollInterval`, `IdleInterval`, `BatchSize`,
+  `MaintenanceInterval`); the fan-out lease (2 minutes) and page (200) are
+  constants.
+- **Extra columns.** `webhook_deliveries.Ping`, because a test message is
+  claimed whatever its subscription's state and the claim reads only the
+  row, and `webhook_subscriptions.GoneLastUtcTicks`, so "three 410s spanning
+  at least one hour" is tested against the last 410.
+- **`Unreadable` end reason** and its `unreadable` counter value. A protector
+  failure that is not cryptographic leaves the row leased, so it is retried
+  after the lease.
+- **`Webhooks.Invalid`** (400) for malformed bodies, cursors, filters and
+  overlap values. A `url` string that does not parse reaches the service as a
+  relative URI and answers `Webhooks.InvalidUrl` with the `url-refused`
+  signal.
+- **URL change** also clears the pause, the failure state and the 410
+  streak (see [Subscriptions](#subscriptions)).
+- **Recovery** commits per batch of 500 with one audit entry per batch. The
+  10,000 cap counts messages that still need work, so a second call goes on
+  where the first stopped. A batch that hits the unique (message,
+  subscription) key or a deadlock is rolled back and read again, up to three
+  times. Redelivery is refused on a disabled subscription.
+- **Lock order.** Every attempt mark, secret change, delete, scope purge and
+  recovery batch locks the subscription row first, with a no-op update, and
+  touches deliveries second; SQL Server deadlocked in the other order. The
+  secret limits (three live, never the last live one) are therefore checked by
+  one writer at a time. The 20-subscription limit and the one-ping rule are
+  still read then write, so two concurrent requests can pass together by one.
+- **Paged ends.** Maintenance ends the rows of a disabled or paused
+  subscription in pages by primary key, not with one filtered statement,
+  which deadlocked on SQL Server in the notification store.
+- **One row never stalls a batch.** A row that throws keeps its lease, is
+  logged with ids and the exception type only, and ends `Expired` at
+  `MaximumAge` if it keeps failing. Auto-disable repeats its condition in the
+  update, so a 2xx between the read and the update keeps the subscription.
+- **No trace headers.** `GuardedHttpOptions` gained an internal
+  `SuppressActivityHeaders`, set only by the webhook sender.
+- **Authors.** `created_by` and `updated_by` come from the host's
+  `IAuditActorSource` when one is registered, else null; erasure writes
+  `[erased]`.
 
 ## Security considerations
 
