@@ -421,7 +421,7 @@ fa rifiutare l'allegato:
   type, confrontata senza distinzione tra maiuscole e minuscole;
 - nessun carattere delle categorie Unicode Cc, Cf, Zl, Zp, Co o Cs. Cf comprende i
   controlli bidirezionali e i caratteri a larghezza zero, quindi
-  `report‮fdp.exe` non può passare per un PDF;
+  `report<U+202E>fdp.exe` non può passare per un PDF;
 - nessuno tra `/ \ : * ? " < > |`;
 - non inizia con `.` o uno spazio e non termina con `.` o uno spazio;
 - la radice, la parte prima del primo punto, non è un nome di dispositivo

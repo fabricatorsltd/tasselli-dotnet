@@ -376,7 +376,7 @@ attachment:
 - 1 to 120 characters, ending with an extension listed for its media type,
   compared ignoring case;
 - no character of the Unicode categories Cc, Cf, Zl, Zp, Co or Cs. Cf covers the
-  bidirectional controls and the zero-width characters, so `report‮fdp.exe`
+  bidirectional controls and the zero-width characters, so `report<U+202E>fdp.exe`
   cannot pass as a PDF;
 - none of `/ \ : * ? " < > |`;
 - it does not start with `.` or a space and does not end with `.` or a space;
