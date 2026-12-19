@@ -166,7 +166,6 @@ internal sealed class SearchService(
         CancellationToken cancellationToken
     )
     {
-        // 1. Validate.
         string? normalized = SearchKeys.NormalizeQuery(text);
         if (
             normalized is null
@@ -179,7 +178,7 @@ internal sealed class SearchService(
             throw new SearchException(SearchErrors.InvalidInput);
         }
 
-        // 2. Authorize the providers, then ask availability.
+        // Authorize the providers, then ask availability.
         List<SearchProviderEntry> enabled = await EnabledAsync(
                 caller,
                 scope,
@@ -195,7 +194,6 @@ internal sealed class SearchService(
             return new SearchAnswer([], [], false);
         }
 
-        // 3. Interpret.
         (ImmutableArray<SearchFilter> filters, string residual) = Interpret(
             normalized,
             options
@@ -211,7 +209,6 @@ internal sealed class SearchService(
             options.MaximumResultsPerProvider + 1
         );
 
-        // 4. Fan out, 5. merge and rank.
         ProviderCall[] calls = await FanOutAsync(
                 enabled,
                 query,
