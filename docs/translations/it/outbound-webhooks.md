@@ -500,7 +500,11 @@ una query dell'URL, un segreto o un corpo di risposta.
   un indirizzo privato: lo stesso `Webhooks.InvalidUrl` e, alla consegna, lo
   stesso tentativo `Unreachable` e lo stesso segnale
   `tasselli.webhook.address-refused`. I divieti non aprono mai un indirizzo che
-  la regola rifiuta.
+  la regola rifiuta. Le consegne copiano entrambe le opzioni quando il sender
+  viene creato, mentre il controllo dell'URL le legge a ogni chiamata: un
+  elenco che `DenyAddress` legge e che cambia dietro di lei vale per entrambi,
+  ma sostituire `DenyAddress` o `DeniedNetworks` sull'oggetto delle opzioni
+  cambia solo il controllo dell'URL.
 - La telemetria di HttpClient registra ogni consegna con l'host del tenant: gli
   span e le metriche di `System.Net.Http` etichettano `server.address` e
   `server.port`, l'evento di eccezione di una consegna fallita cita host e

@@ -485,7 +485,10 @@ never a URL path or query, a secret or a response body.
   every delivery then refuse it as a private address: the same
   `Webhooks.InvalidUrl`, and at delivery the same `Unreachable` attempt and
   `tasselli.webhook.address-refused` signal. Denials never open an address the
-  rule refuses.
+  rule refuses. Deliveries copy both options when the sender is built, while
+  the URL check reads them on each call: a list that `DenyAddress` reads and
+  that changes behind it applies to both, but replacing `DenyAddress` or
+  `DeniedNetworks` on the options object changes only the URL check.
 - HttpClient telemetry records each delivery with the tenant's host: spans and
   `System.Net.Http` metrics tag `server.address` and `server.port`, the
   exception event of a failed delivery quotes host and port, and
