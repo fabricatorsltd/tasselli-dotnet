@@ -24,6 +24,9 @@ using Tasselli.Application.Security.Detection;
 using Tasselli.Detection;
 using Tasselli.Detection.AspNetCore;
 using Tasselli.Detection.EntityFrameworkCore;
+using Tasselli.Webhooks;
+using Tasselli.Webhooks.AspNetCore;
+using Tasselli.Webhooks.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using FluentValidation;
 using Microsoft.AspNetCore.Builder;
@@ -114,6 +117,11 @@ using (var context = new ConsumerContext(new Microsoft.EntityFrameworkCore.DbCon
     var keys = new ModuleModelCacheKeyFactory();
     if (keys.Create(context, false).Equals(keys.Create(context, true))) throw new Exception();
 }
+_ = new ServiceCollection()
+    .AddTasselliWebhooks(types =>
+        types.Type("invoice.paid", type => type.Describe("An invoice was paid.")))
+    .AddTasselliWebhookStore<ConsumerContext>();
+_ = typeof(WebhookEndpoints);
 builder.Services.AddTasselliScheduling();
 builder.Services.AddTasselliMail(x =>
 {
