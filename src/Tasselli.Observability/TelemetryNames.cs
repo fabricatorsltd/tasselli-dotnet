@@ -19,6 +19,8 @@ internal static class TelemetryNames
         "Tasselli.Notifications",
         "Tasselli.Presence",
         "Tasselli.Realtime",
+        "Tasselli.Search",
+        "Tasselli.Usage",
     ];
 
     public static IReadOnlyList<string> Meters { get; } = [.. Tasselli, McpSdk];

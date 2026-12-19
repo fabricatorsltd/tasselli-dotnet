@@ -665,6 +665,13 @@
           "Tasselli.Application": "[0.36.0, )"
         }
       },
+      "tasselli.search.aspnetcore": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Application": "[0.36.0, )",
+          "Tasselli.Kernel.AspNetCore": "[0.36.0, )"
+        }
+      },
       "tasselli.tenancy.entityframeworkcore": {
         "type": "Project",
         "dependencies": {

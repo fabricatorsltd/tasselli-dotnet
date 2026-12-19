@@ -56,6 +56,12 @@ internal sealed class FlowSpans : IDisposable
         "tasselli.realtime.outcome",
         "tasselli.realtime.aborted",
         "tasselli.realtime.raised",
+        "tasselli.search.providers",
+        "tasselli.search.filters",
+        "tasselli.search.result_count",
+        "tasselli.search.incomplete",
+        "tasselli.search.provider",
+        "tasselli.search.provider.outcome",
     };
 
     private readonly List<Activity> _spans = [];
