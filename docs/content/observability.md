@@ -479,10 +479,14 @@ The option **fails open** in these cases:
   removed.
 - A metric view you add on a `System.Net.Http` or `System.Net.NameResolution`
   instrument creates a second stream, with the tags that view keeps.
+- The experimental sources `Experimental.System.Net.Http.Connections`,
+  `Experimental.System.Net.NameResolution` and `Experimental.System.Net.Sockets`
+  carry the host and the peer address. Tasselli does not add them; a host that
+  adds them exports the destination.
 
 The exception text is replaced by an `ActivityListener`, as the event is
-created: while the host runs, it applies to every `System.Net.Http` activity
-in the process.
+created: from when the tracer provider is built until it is disposed, it
+applies to every `System.Net.Http` activity in the process.
 
 ## Know what Tasselli records
 

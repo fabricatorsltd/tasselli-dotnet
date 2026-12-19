@@ -517,10 +517,14 @@ L'opzione **non protegge** in questi casi:
 - Una view di metriche che aggiungi su uno strumento di `System.Net.Http` o di
   `System.Net.NameResolution` crea un secondo flusso, con i tag che quella view
   conserva.
+- Le sorgenti sperimentali `Experimental.System.Net.Http.Connections`,
+  `Experimental.System.Net.NameResolution` e `Experimental.System.Net.Sockets`
+  portano l'host e l'indirizzo del peer. Tasselli non le aggiunge; un host che
+  le aggiunge esporta la destinazione.
 
 Il testo dell'eccezione viene sostituito da un `ActivityListener`, mentre
-l'evento viene creato: finché l'host è in esecuzione, vale per ogni activity di
-`System.Net.Http` nel processo.
+l'evento viene creato: da quando il tracer provider viene costruito finché non
+viene eliminato, vale per ogni activity di `System.Net.Http` nel processo.
 
 ## Sapere cosa registra Tasselli
 
