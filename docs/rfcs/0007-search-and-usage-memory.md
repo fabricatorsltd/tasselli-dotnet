@@ -673,8 +673,12 @@ async Task ReleaseWhenDoneAsync(
 ```
 
 - **Deadline.** `overall` is linked to the caller's token, which the route
-  sets to `HttpContext.RequestAborted`, and cancels after `Deadline`. The
-  provider timeout follows the rule in [Search: options](#search-options).
+  sets to `HttpContext.RequestAborted`, and cancels once `Deadline` has
+  passed since the start of the request: the route passes its start
+  timestamp, so the binder, the scope and the authorization count against
+  it. When no time is left at the fan-out, every enabled provider is listed
+  in `incomplete` and none is called. The provider timeout follows the rule
+  in [Search: options](#search-options).
 - **Outcomes.** A provider that times out or throws is recorded as
   incomplete by catalog id, and the others go on. Its exception is logged
   with the provider id and the exception type only, never the message: a
@@ -955,7 +959,7 @@ rank_new = rank_old + days(counted_at) * (1 / h_new - 1 / h_old)
 ```
 
 The sweep applies it with one `ExecuteUpdateAsync` per batch of up to 500
-subject keys, filtered on `rank_half_life_seconds` differing from the
+subject keys, filtered on `RankHalfLifeSeconds` differing from the
 current value, using plain arithmetic that every provider translates. Until
 it finishes, rows of the old and the new half-life are ordered slightly
 wrong among themselves, and nothing else is affected. `t - counted_at` is
@@ -987,17 +991,19 @@ within the batch. Then:
    parameters).
 4. **Write.** For each key the new values are computed in .NET:
    - an existing row gets one conditional `ExecuteUpdateAsync`, filtered on
-     the `counted_utc_ticks` it was read with. If it affects no row, a
+     the `CountedUtcTicks` it was read with. If it affects no row, a
      concurrent write won, and this use is dropped. That loses at most one
      count, which nobody can see;
    - a new key is inserted. On `DbUpdateException` the row is read again: a
      row means a concurrent insert won and this use coalesces into it. No
      row means another failure, which answers `Usage.Unavailable`.
 5. **Cap.** After any insert, the subject and scope's rows are counted. If
-   there are more than `MaximumEntriesPerScope`, the keys of the
-   lowest-ranked rows beyond the cap (at most 32) are selected and deleted by
-   key. The cap is approximate under concurrent inserts, as presence's
-   resource cap is.
+   there are more than `MaximumEntriesPerScope`, the up to 32 lowest rows in
+   eviction order (`Rank`, `LastUsedUtcTicks`, `Kind`, `ItemKey`) are
+   selected, and the delete statement removes only those that still have at
+   least `MaximumEntriesPerScope` rows above them. Concurrent inserts can
+   pass the cap for a moment, as presence's resource cap can, but concurrent
+   trims never go below it. The memory store uses the same rule.
 
 Each statement runs on its own with no ambient transaction, as in
 `EfPresenceStore`. Usage writes are not audited: they are frequent, carry no
@@ -1014,8 +1020,9 @@ never shown to them, because every read goes through the resolver.
 ### Usage memory: reads
 
 `ReadFrequentAsync` orders by `rank` descending and `ReadRecentAsync` by
-`last_used` descending, both filtered by subject key, scope key and
-optionally kind. Each reads candidates in steps of `2 * limit`, where
+`last_used` descending (then `rank`), both filtered by subject key, scope
+key and optionally kind; ties go to `Kind` and then `ItemKey`, the same
+order on every collation. Each reads candidates in steps of `2 * limit`, where
 `limit` is 1 to `MaximumReadLimit`, and resolves each step. When the
 resolver drops enough items that `limit` is not filled, the next step reads
 further down the same order. There are at most three steps, sharing one
@@ -1052,15 +1059,15 @@ see costs at most three store reads and three resolver calls. Then:
   such a row: the sweep deletes every row of a subject that has an opt-out
   row, and `SetEnabledAsync(true)` deletes the subject's rows in every scope
   before it deletes the opt-out row. Memory therefore starts empty after
-  opting in again. Impersonation sessions cannot change the setting: the
-  route answers the existing `ImpersonationRefusedError` (409
+  opting in again. Impersonation sessions can neither read nor change the
+  setting: the route answers the existing `ImpersonationRefusedError` (409
   `Impersonation.ActorRefused`, action `usage.settings`), as other actions
   refused to staff do.
 - **Expiry.** `UsageSweep` runs on every instance every `SweepInterval`,
   with a random offset of up to a quarter interval, as `PresenceSweep` does.
-  Each batch selects up to 500 distinct `subject_key` values that have
-  expired rows, then deletes with `subject_key IN (...)` and
-  `last_used_utc_ticks <= cutoff`: 501 parameters, under SQL Server's limit
+  Each batch selects up to 500 distinct `SubjectKey` values that have
+  expired rows, then deletes with `SubjectKey IN (...)` and
+  `LastUsedUtcTicks <= cutoff`: 501 parameters, under SQL Server's limit
   of 2100, where a list of four-column primary keys would not be. A run does
   at most ten batches. The same pass deletes the rows of subjects with an
   opt-out row, then rebuilds stale ranks (see above). A failure is logged and
@@ -1068,35 +1075,40 @@ see costs at most three store reads and three resolver calls. Then:
 
 ### Usage memory: persistence
 
-`UsageEntryConfiguration(string? schema)` maps `usage_entries`:
+`UsageEntryConfiguration(string? schema)` maps `usage_entries`. Columns keep
+the property names, as the other Tasselli mappings do:
 
 | Column | Type | Notes |
 | --- | --- | --- |
-| `subject_key` | 64 ASCII | The account key of the subject |
-| `scope_key` | 64 ASCII | Hex SHA-256 of `usage`, tenant, company and app, each prefixed by its UTF-8 byte length as four big-endian bytes (presence's resource key scheme) |
-| `tenant_key` | 64 ASCII | Hex SHA-256 of `usage-tenant` and the tenant, length-prefixed the same way |
-| `kind` | int | 0 Page, 1 Action, 2 Record |
-| `item_id` | 200 ASCII | The opaque id |
-| `score` | double | The decayed score at `counted_utc_ticks` |
-| `rank` | double | `log2(score) + counted_at / h` |
-| `rank_half_life_seconds` | int | The `h` the rank was computed with |
-| `counted_utc_ticks` | long | Last counted use |
-| `last_used_utc_ticks` | long | Last use of any kind |
+| `SubjectKey` | 64 ASCII | The account key of the subject |
+| `ScopeKey` | 64 ASCII | Hex SHA-256 of `usage`, tenant, company and app, each prefixed by its UTF-8 byte length as four big-endian bytes (presence's resource key scheme) |
+| `TenantKey` | 64 ASCII | Hex SHA-256 of `usage-tenant` and the tenant, length-prefixed the same way |
+| `Kind` | int | 0 Page, 1 Action, 2 Record |
+| `ItemId` | 200 ASCII | The opaque id, kept as payload |
+| `ItemKey` | 64 ASCII | Lowercase hex SHA-256 of the id's UTF-8 bytes |
+| `Score` | double | The decayed score at `CountedUtcTicks` |
+| `Rank` | double | `log2(score) + counted_at / h` |
+| `RankHalfLifeSeconds` | int | The `h` the rank was computed with |
+| `CountedUtcTicks` | long | Last counted use |
+| `LastUsedUtcTicks` | long | Last use of any kind |
 
-The primary key is (`subject_key`, `scope_key`, `kind`, `item_id`), about
-330 bytes, under SQL Server's 900-byte clustered key limit. Indexes:
-(`subject_key`, `scope_key`, `rank`) for "most used" and eviction,
-(`subject_key`, `scope_key`, `last_used_utc_ticks`) for "recent",
-`last_used_utc_ticks` for the sweep, `tenant_key` for tenant removal,
-(`tenant_key`, `kind`, `item_id`) for item removal and
-`rank_half_life_seconds` for the rebuild. None is filtered. Tenant,
+The primary key is (`SubjectKey`, `ScopeKey`, `Kind`, `ItemKey`), about
+200 bytes, under SQL Server's 900-byte clustered key limit. Every lookup,
+removal and tie order uses `ItemKey` and never `ItemId`, so ids that differ
+only in case are two items on every database, whatever the column
+collation, with no collation in the mapping. Indexes:
+(`SubjectKey`, `ScopeKey`, `Rank`) for "most used" and eviction,
+(`SubjectKey`, `ScopeKey`, `LastUsedUtcTicks`) for "recent",
+`LastUsedUtcTicks` for the sweep, `TenantKey` for tenant removal,
+(`TenantKey`, `Kind`, `ItemKey`) for item removal and
+`RankHalfLifeSeconds` for the rebuild. None is filtered. Tenant,
 company and app are pseudonymized: the keys are unkeyed hashes, which an
 operator who can guess a tenant id can recompute, so they keep ids out of
 indexes and logs but are not confidentiality. The table holds no title and
 no free text.
 
 `UsageOptOutConfiguration(string? schema)` maps `usage_opt_outs`:
-`subject_key` (64 ASCII, primary key) and `opted_out_utc_ticks`. The flag is
+`SubjectKey` (64 ASCII, primary key) and `OptedOutUtcTicks`. The flag is
 kept in its own table so that deleting the usage rows never deletes it.
 
 `IUsageStore` is public so a host can supply another shared store. Its
@@ -1106,7 +1118,7 @@ operations: `ReadAsync` (keys), `UpdateAsync` (conditional),
 `RemoveTenantAsync`, `RemoveItemAsync`, `GetOptOutAsync`, `SetOptOutAsync`,
 `SweepAsync` and `RebuildRanksAsync`. `RemoveItemAsync(tenant, kind, id)`
 deletes the item from every subject's memory in that tenant, filtered on
-`tenant_key`: a product that erases a third party's record (a customer who
+`TenantKey`: a product that erases a third party's record (a customer who
 asked for erasure) calls it, so the record's id does not stay in the memory
 of every colleague who opened it. It filters on the tenant and not on the
 scope, because one shared record of a tenant sits under several company and
@@ -1136,7 +1148,7 @@ and erasure for that database only.
   entries, which expire within minutes. `AddTasselliUsageErasure<TContext>`
   registers an internal `ISubjectErasureStore` named `tasselli.usage`, with
   the stores `usage_entries` and `usage_opt_outs`. It deletes the rows whose
-  `subject_key` equals `scope.AccountKey`. It throws
+  `SubjectKey` equals `scope.AccountKey`. It throws
   `InvalidOperationException` unless `AddTasselliUsageStore<TContext>` was
   registered first over the same context, as `AddTasselliDetectionErasure`
   requires its own store. Under `Probe` it runs the same lookups, writes
@@ -1176,8 +1188,10 @@ and erasure for that database only.
   at least against 10 seconds at most) already keep it so.
 - **Tenant removal.** Tasselli has no tenant erasure. A host that deletes a
   tenant calls `IUsageStore.RemoveTenantAsync(tenant)`, which hashes the
-  tenant and deletes with `tenant_key = @key`, one parameter, in batches of
-  up to 500 subject keys as the sweep does. Framework support for
+  tenant and deletes with `TenantKey = @key`, one parameter, in batches of
+  up to 500 subject keys as the sweep does. It walks the subject keys in
+  order with a cursor, so it always ends and deletes every row present at
+  its start. Framework support for
   tenant erasure is deferred (see [Future
   possibilities](#future-possibilities)).
 - **Export.** Tasselli has no export of personal data. The only export is
@@ -1195,7 +1209,7 @@ and erasure for that database only.
 | `Search.Unavailable` | 503 | The scope source, the binder or a permission check threw or timed out |
 | `Usage.InvalidInput` | 400 | A malformed kind, id, limit, batch or body (`ErrorType.Failure`) |
 | `Usage.Forbidden` | 403 | No Tasselli session identity or a null scope (`ErrorType.Forbidden`) |
-| `Impersonation.ActorRefused` | 409 | A settings change in an impersonation session (the existing `ImpersonationRefusedError`) |
+| `Impersonation.ActorRefused` | 409 | A settings read or change in an impersonation session (the existing `ImpersonationRefusedError`) |
 | `Usage.Unavailable` | 503 | The scope source or the store threw or timed out |
 
 Only a failure of authorization answers `Search.Unavailable`. Provider
@@ -1335,7 +1349,9 @@ added to `TelemetryNames`:
 `tasselli.usage.reads` (tags `tasselli.usage.read`: `frequent` or `recent`,
 and `tasselli.usage.outcome`: `success`, `resolver_failed`, `opted_out`,
 `impersonated`), `tasselli.usage.evictions`, `tasselli.usage.expiries`,
-`tasselli.usage.refusals` (tag `tasselli.usage.reason`) and
+`tasselli.usage.refusals` (tag `tasselli.usage.reason`: `invalid`,
+`forbidden`, `impersonated`, `unavailable`; each refusal counted once, by
+the route or the service that raised it) and
 `tasselli.usage.sweep_failures`. Usage has no spans.
 
 The new span tag keys are added to the allowlist in `FlowSpans.cs`. Provider
@@ -1724,6 +1740,35 @@ the Tasselli persistence rules do not apply to it, and Tasselli takes no
 dependency on Npgsql. The guide sample is not compiled or tested by
 Tasselli.
 
+## Implementation notes
+
+The implementation follows the RFC. These are the places where it differs or
+adds to it, written when the Tasselli side landed; the sections above are
+updated to match. The status stays Accepted until the Kit part ships.
+
+- **Item key.** `usage_entries` is keyed on `ItemKey`, the lowercase hex
+  SHA-256 of the item id, instead of the id, and `ItemId` stays as payload.
+  Keying on the id would make case count on PostgreSQL and not on SQL Server's
+  default collation; a collation in the mapping would break "any provider" in
+  the persistence rules, and `src/` has no `UseCollation` precedent.
+- **Column names** are the property names (`SubjectKey`, `LastUsedUtcTicks`),
+  as in the other Tasselli mappings, not snake_case.
+- **Deadline.** The search service takes the route's start timestamp instead
+  of the remaining authorization time, so `Deadline` counts from the start of
+  the request.
+- **Settings read.** `GET {usage}/settings` in an impersonation session
+  answers 409 `Impersonation.ActorRefused`, like the change.
+- **Refusals.** `tasselli.usage.refusals` gains the reason `forbidden`, and
+  each refusal is counted once.
+- **Cap and tenant removal.** The trim deletes only rows that still have the
+  cap of rows above them, so concurrent trims never go below the cap.
+  `RemoveTenantAsync` walks subject keys with a cursor.
+- **Memory store.** It has no erasure participant: `AddTasselliUsageErasure`
+  needs the EF store, and the guide keeps the memory store for development and
+  tests.
+- **Resolver answers.** A resolution whose `Forget` list is null fails closed,
+  as a null answer does.
+
 ## Security considerations
 
 | Threat | Effect if unhandled | Control in this design |
@@ -1750,7 +1795,7 @@ Tasselli.
 | Opt-out that only hides | Data kept after the person asked not to be remembered | Opting out deletes every row of the subject in every scope at once, keeps a flag so later writes are dropped, and is honored by the recorder. A write racing the opt-out can commit after the delete; the sweep deletes rows of opted-out subjects, and opting in again deletes every row before removing the flag, so such a row is never shown. |
 | Erasure misses usage data | Rows survive the person's erasure | A Tasselli erasure store over the account key at the `Product` stage. Writes in flight until the `Erased` session end, which is published after the run, are removed by the rerun that the store requests with `RerunAfter`. `Probe` writes nothing and reports zeros. |
 | Tenant removal misses usage data | Rows of a deleted tenant remain | `IUsageStore.RemoveTenantAsync`, which the host calls. Framework tenant erasure is deferred and stated as a gap. |
-| Impersonation | Staff shape or read the person's memory | Impersonation sessions write nothing, read empty lists and get 409 `Impersonation.ActorRefused` on a settings change. Product code builds callers with `UsageCallers.From`, which sets the flag. Search in impersonation runs with the permissions the product's binder grants to that session. |
+| Impersonation | Staff shape or read the person's memory | Impersonation sessions write nothing, read empty lists and get 409 `Impersonation.ActorRefused` on a settings read or change. Product code builds callers with `UsageCallers.From`, which sets the flag. Search in impersonation runs with the permissions the product's binder grants to that session. |
 | Cross-site writes | A page of another origin records usage or changes the setting | Writes are POST under the session's CSRF check. The Kit adds its own origin checks. |
 | Keyboard shortcuts | Speech-input users trigger actions by accident (WCAG 2.1.4) | Character and sequence shortcuts are off by default, can be remapped, can be turned off by the person, and never fire in text inputs or during composition. |
 
