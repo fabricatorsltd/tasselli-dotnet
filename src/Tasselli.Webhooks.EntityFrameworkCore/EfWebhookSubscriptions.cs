@@ -999,15 +999,6 @@ internal sealed partial class EfWebhookSubscriptions(
         return visible;
     }
 
-    private sealed record Checked(
-        string Url,
-        string TypesText,
-        ImmutableArray<string> Types
-    )
-    {
-        public override string ToString() => "[checked webhook request]";
-    }
-
     // The request's shape, its types and its URL. Every URL refusal is the
     // same InvalidUrl with no detail; a refusal of a changed or new URL is a
     // low severity signal.
@@ -1084,5 +1075,14 @@ internal sealed partial class EfWebhookSubscriptions(
             throw new WebhookException(WebhookErrors.InvalidUrl);
         }
         return new Checked(url, string.Join(' ', types), types);
+    }
+
+    private sealed record Checked(
+        string Url,
+        string TypesText,
+        ImmutableArray<string> Types
+    )
+    {
+        public override string ToString() => "[checked webhook request]";
     }
 }

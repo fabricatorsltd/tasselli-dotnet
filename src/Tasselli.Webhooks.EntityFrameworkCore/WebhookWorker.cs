@@ -70,6 +70,10 @@ internal sealed partial class WebhookWorker(
 
     private int _rotation;
 
+    private WebhookOptions Settings => runtime.Options;
+
+    private TimeSpan Lease => Settings.Timeout + LeaseMargin;
+
     // ---- Fan-out -------------------------------------------------------
 
     // Claims up to one page of messages and gives each its deliveries. A
@@ -218,10 +222,6 @@ internal sealed partial class WebhookWorker(
     internal static bool IsStoreFailure(Exception error) =>
         error is DbException or DbUpdateException
         || error is InvalidOperationException { InnerException: DbException };
-
-    private WebhookOptions Settings => runtime.Options;
-
-    private TimeSpan Lease => Settings.Timeout + LeaseMargin;
 
     private long Now() => runtime.Clock.GetUtcNow().UtcTicks;
 
@@ -705,18 +705,6 @@ internal sealed partial class WebhookWorker(
         await CompleteAsync(row, token, outcome);
     }
 
-    private sealed record Loaded(
-        WebhookSubscriptionState State,
-        Uri Url,
-        long UrlChanged,
-        long MessageCreated,
-        byte[] Sealed,
-        IReadOnlyList<WebhookSecretRecord> Secrets
-    )
-    {
-        public override string ToString() => "[loaded webhook delivery]";
-    }
-
     // The subscription, the message and the live secrets, each of the
     // delivery's own scope. Null when the subscription or message is gone.
     private async Task<Loaded?> LoadAsync(WebhookDeliveryRecord row)
@@ -1173,5 +1161,17 @@ internal sealed partial class WebhookWorker(
                 await Task.Delay(TimeSpan.FromMilliseconds(100 * attempt));
             }
         }
+    }
+
+    private sealed record Loaded(
+        WebhookSubscriptionState State,
+        Uri Url,
+        long UrlChanged,
+        long MessageCreated,
+        byte[] Sealed,
+        IReadOnlyList<WebhookSecretRecord> Secrets
+    )
+    {
+        public override string ToString() => "[loaded webhook delivery]";
     }
 }

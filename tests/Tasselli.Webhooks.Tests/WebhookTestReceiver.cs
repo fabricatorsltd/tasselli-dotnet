@@ -34,18 +34,18 @@ internal sealed class WebhookTestReceiver : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _loop;
 
+    public Func<ReceivedWebhook, ReceiverAnswer> Answer { get; set; }
+
+    public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+    public ConcurrentQueue<ReceivedWebhook> Requests { get; } = new();
+
     public WebhookTestReceiver(Func<ReceivedWebhook, ReceiverAnswer>? answer)
     {
         Answer = answer ?? (_ => new ReceiverAnswer(200));
         _listener.Start();
         _loop = Task.Run(AcceptAsync);
     }
-
-    public Func<ReceivedWebhook, ReceiverAnswer> Answer { get; set; }
-
-    public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
-
-    public ConcurrentQueue<ReceivedWebhook> Requests { get; } = new();
 
     public void Dispose()
     {

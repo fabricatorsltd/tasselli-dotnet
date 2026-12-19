@@ -320,9 +320,12 @@ public sealed class WebhookDeliveryTests
             dead
         );
         Assert.NotNull(record.PausedUntilUtcTicks);
-        WebhookDeliveryRecord[] pending = (await fixture.DeliveriesAsync())
-            .Where(row => row.Attempts == 0)
-            .ToArray();
+        WebhookDeliveryRecord[] pending =
+        [
+            .. (await fixture.DeliveriesAsync()).Where(row =>
+                row.Attempts == 0
+            ),
+        ];
         Assert.Equal(3, pending.Length);
         Assert.All(pending, row =>
             Assert.True(row.DueUtcTicks >= record.PausedUntilUtcTicks)
@@ -575,10 +578,7 @@ public sealed class WebhookDeliveryTests
             await context
                 .Set<WebhookMessageRecord>()
                 .ExecuteUpdateAsync(update =>
-                    update.SetProperty(
-                        row => row.Sealed,
-                        new byte[] { 1, 2, 3 }
-                    )
+                    update.SetProperty(row => row.Sealed, [1, 2, 3])
                 );
         }
         await fixture.PassAsync();

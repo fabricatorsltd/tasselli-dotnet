@@ -22,6 +22,8 @@ internal sealed class WebhookDispatcher : BackgroundService
     private readonly WebhookRuntime _runtime;
     private readonly ILogger<WebhookDispatcher> _logger;
 
+    internal TenantDatabasePasses Passes { get; }
+
     public WebhookDispatcher(
         ITenantDatabaseRouter router,
         WebhookRuntime runtime,
@@ -44,8 +46,6 @@ internal sealed class WebhookDispatcher : BackgroundService
             runtime.Clock
         );
     }
-
-    internal TenantDatabasePasses Passes { get; }
 
     // One pass of one database. Found work when messages were fanned out or
     // deliveries claimed: the passes then run the database again at once.

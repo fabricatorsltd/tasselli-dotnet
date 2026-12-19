@@ -116,8 +116,6 @@ public sealed class WebhookTypeRegistryBuilder
 /// <summary>Describes one declared event type.</summary>
 public sealed class WebhookTypeBuilder
 {
-    internal WebhookTypeBuilder(string key) => Key = key;
-
     internal string Key { get; }
 
     internal string? Text { get; private set; }
@@ -127,6 +125,8 @@ public sealed class WebhookTypeBuilder
     internal bool IsDeprecated { get; private set; }
 
     internal string? Replacement { get; private set; }
+
+    internal WebhookTypeBuilder(string key) => Key = key;
 
     /// <summary>What the event means: 1 to 500 characters, no control characters.</summary>
     /// <param name="description">The description.</param>
@@ -204,9 +204,6 @@ internal sealed class WebhookTypeRegistry(
     private readonly FrozenDictionary<string, WebhookTypeInfo> _types =
         types.ToFrozenDictionary(StringComparer.Ordinal);
 
-    public WebhookTypeInfo? Find(string key) =>
-        _types.TryGetValue(key, out WebhookTypeInfo? info) ? info : null;
-
     // The types a product declared, in key order; the reserved ping is not one.
     public IReadOnlyList<WebhookTypeInfo> Declared { get; } =
     [
@@ -214,4 +211,7 @@ internal sealed class WebhookTypeRegistry(
             .Values.Where(info => !WebhookKeys.IsReservedType(info.Key))
             .OrderBy(info => info.Key, StringComparer.Ordinal),
     ];
+
+    public WebhookTypeInfo? Find(string key) =>
+        _types.TryGetValue(key, out WebhookTypeInfo? info) ? info : null;
 }

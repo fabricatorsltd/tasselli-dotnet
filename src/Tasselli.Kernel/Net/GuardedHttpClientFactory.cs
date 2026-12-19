@@ -183,17 +183,6 @@ public static class GuardedHttpClientFactory
         };
     }
 
-    private static bool NameAcceptable(string host)
-    {
-        string name = host.TrimEnd('.');
-        return name.Length <= MaximumHostLength
-            && name.Contains('.', StringComparison.Ordinal)
-            && !LocalSuffixes.Any(suffix =>
-                name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
-                || name.Equals(suffix[1..], StringComparison.OrdinalIgnoreCase)
-            );
-    }
-
     // Whether the address rule, with the private-network setting, admits an
     // address; the webhook subscription check resolves a name with it.
     internal static bool IsAllowed(
@@ -215,6 +204,17 @@ public static class GuardedHttpClientFactory
             }
         }
         return bytes.Length == 4 || GlobalUnicast.Contains(bytes);
+    }
+
+    private static bool NameAcceptable(string host)
+    {
+        string name = host.TrimEnd('.');
+        return name.Length <= MaximumHostLength
+            && name.Contains('.', StringComparison.Ordinal)
+            && !LocalSuffixes.Any(suffix =>
+                name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+                || name.Equals(suffix[1..], StringComparison.OrdinalIgnoreCase)
+            );
     }
 
     private static GuardedDestinationException Refused(GuardedRefusal reason) =>

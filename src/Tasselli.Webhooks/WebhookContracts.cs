@@ -437,12 +437,12 @@ public static class WebhookErrors
 /// <summary>A webhook operation refused with a stable code.</summary>
 public sealed class WebhookException : Exception
 {
+    /// <summary>The code.</summary>
+    public string Code { get; }
+
     /// <summary>Creates the exception for a code of WebhookErrors.</summary>
     public WebhookException(string code)
         : base("Webhook error " + code + ".") => Code = code;
-
-    /// <summary>The code.</summary>
-    public string Code { get; }
 }
 
 /// <summary>Encodes the sent JSON.</summary>

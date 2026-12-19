@@ -783,11 +783,11 @@ internal sealed class WebhookHttpFixture : IAsyncDisposable
                 "test",
                 null
             );
-        services.AddAuthorization(options =>
-            options.AddPolicy("tenant-admin", policy =>
+        services
+            .AddAuthorizationBuilder()
+            .AddPolicy("tenant-admin", policy =>
                 policy.RequireAuthenticatedUser()
-            )
-        );
+            );
         services.AddRateLimiter(options =>
             options.AddFixedWindowLimiter("webhooks", limiter =>
             {

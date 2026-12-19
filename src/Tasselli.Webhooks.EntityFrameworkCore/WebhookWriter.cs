@@ -14,16 +14,16 @@ namespace Tasselli.Webhooks.EntityFrameworkCore;
 /// </summary>
 public sealed class PreparedWebhookEvent
 {
+    /// <summary>The event.</summary>
+    public WebhookEvent Event { get; }
+
+    internal byte[] Payload { get; }
+
     internal PreparedWebhookEvent(WebhookEvent webhookEvent, byte[] payload)
     {
         Event = webhookEvent;
         Payload = payload;
     }
-
-    /// <summary>The event.</summary>
-    public WebhookEvent Event { get; }
-
-    internal byte[] Payload { get; }
 
     /// <summary>Redacted.</summary>
     public override string ToString() => "[prepared webhook event]";

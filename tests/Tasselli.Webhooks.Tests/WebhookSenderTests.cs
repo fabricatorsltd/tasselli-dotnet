@@ -52,8 +52,7 @@ public sealed class WebhookSenderTests
         using var listener = new ActivityListener
         {
             ShouldListenTo = _ => true,
-            Sample = (ref _) =>
-                ActivitySamplingResult.AllDataAndRecorded,
+            Sample = (ref _) => ActivitySamplingResult.AllDataAndRecorded,
         };
         ActivitySource.AddActivityListener(listener);
         using var source = new ActivitySource("Tasselli.Webhooks.Tests.Trace");

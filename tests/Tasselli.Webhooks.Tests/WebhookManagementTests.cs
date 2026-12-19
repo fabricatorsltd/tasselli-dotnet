@@ -809,9 +809,9 @@ public sealed class WebhookManagementTests
         Assert.Equal(WebhookSubscriptionState.Enabled, subscription.State);
         Assert.Equal(1, subscription.Version);
         Assert.False(subscription.AllTypes);
-        Assert.Equal(
+        Assert.Equal<string>(
             [WebhookStoreFixture.Type, WebhookStoreFixture.OtherType],
-            subscription.Types.ToArray()
+            subscription.Types
         );
         Assert.Equal(new Uri(Url), subscription.Url);
         WebhookSecretInfo info = Assert.Single(subscription.Secrets);
