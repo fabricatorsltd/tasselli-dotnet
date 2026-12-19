@@ -13,12 +13,12 @@ namespace Tasselli.Webhooks.EntityFrameworkCore;
 public static class WebhookStoreRegistration
 {
     /// <summary>
-    /// Registers the writer, the publisher, the hosted dispatcher, the work
-    /// hint that passes a database at once after a TContext save commits
-    /// messages or deliveries, the management service (IWebhookSubscriptions)
-    /// and the subject
-    /// erasure, over the databases of the ITenantDatabaseRouter (a host with
-    /// one database registers AddTasselliSingleTenantDatabase). Requires
+    /// Registers the writer, the publisher, the hosted dispatcher, the
+    /// management service (IWebhookSubscriptions) and the subject erasure over
+    /// the databases of the ITenantDatabaseRouter (a host with one database
+    /// registers AddTasselliSingleTenantDatabase), and the work hint that
+    /// passes a database at once after a TContext save commits messages or
+    /// deliveries. Requires
     /// AddTasselliWebhooks, an ISecretProtector and an IBinarySecretProtector;
     /// start fails without them, and without the router. The host maps the
     /// tables with ApplyTasselliWebhooks in every database that holds a
