@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Security.Secrets;
@@ -61,13 +62,14 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
         int databases = 1,
         Action<WebhookOptions>? configure = null,
         Action<WebhookStoreOptions>? store = null,
-        Action<IServiceCollection>? extra = null
+        Action<IServiceCollection>? extra = null,
+        IInterceptor[]? interceptors = null
     )
     {
         var fixture = new WebhookStoreFixture(server);
         for (short index = 0; index < databases; index++)
         {
-            fixture._openers[index] = fixture.Database(index);
+            fixture._openers[index] = fixture.Database(index, interceptors);
             await using WebhookContext context = fixture._openers[index]();
             await context.Database.EnsureCreatedAsync();
         }
@@ -273,7 +275,10 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
         await Task.CompletedTask;
     }
 
-    private Func<WebhookContext> Database(short index)
+    private Func<WebhookContext> Database(
+        short index,
+        IInterceptor[]? interceptors
+    )
     {
         DbContextOptions<WebhookContext> options;
         if (_server)
@@ -291,6 +296,12 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
             _files.Add(path);
             options = new DbContextOptionsBuilder<WebhookContext>()
                 .UseSqlite("Data Source=" + path + ";Pooling=False")
+                .Options;
+        }
+        if (interceptors is not null)
+        {
+            options = new DbContextOptionsBuilder<WebhookContext>(options)
+                .AddInterceptors(interceptors)
                 .Options;
         }
         return () => new WebhookContext(options, index);

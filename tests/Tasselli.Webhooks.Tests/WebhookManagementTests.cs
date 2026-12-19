@@ -1,7 +1,11 @@
+using System.Data.Common;
 using System.Net;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Auditing;
+using Tasselli.Auditing.EntityFrameworkCore;
 using Tasselli.Kernel.Webhooks;
 using Tasselli.Webhooks;
 using Tasselli.Webhooks.EntityFrameworkCore;
@@ -397,6 +401,30 @@ public sealed class WebhookManagementTests
         RecoveryCollisionAsync(true);
 
     [Fact]
+    public Task ABatchThatLosesADeadlockRunsAgainAndCommitsOnce() =>
+        RecoveryDeadlockAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerABatchThatLosesADeadlockRunsAgainAndCommitsOnce() =>
+        RecoveryDeadlockAsync(true);
+
+    [Fact]
+    public Task ABatchThatLosesEveryAttemptStopsTheRecoveryAndTheNextCallFinishes() =>
+        RecoveryExhaustedAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerABatchThatLosesEveryAttemptStopsTheRecoveryAndTheNextCallFinishes() =>
+        RecoveryExhaustedAsync(true);
+
+    [Fact]
+    public Task ABatchFailureOutsideTheStoreIsNotRunAgain() =>
+        RecoveryNotRetriedAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerABatchFailureOutsideTheStoreIsNotRunAgain() =>
+        RecoveryNotRetriedAsync(true);
+
+    [Fact]
     public Task AUrlChangeClearsTheFailureStateAndATypesOnlyChangeKeepsIt() =>
         FreshChanceAsync(false);
 
@@ -714,6 +742,259 @@ public sealed class WebhookManagementTests
             rows.Select(row => row.MessageId).Order(StringComparer.Ordinal)
         );
     }
+
+    // The second batch loses the subscription lock to a deadlock, then its
+    // delivery insert to another; the third attempt commits it once, with
+    // one audit entry, and the rows its failed attempts reset count once.
+    private static async Task RecoveryDeadlockAsync(bool server)
+    {
+        var faults = new RecoveryFaults();
+        (
+            WebhookStoreFixture fixture,
+            EfWebhookSubscriptions service,
+            Guid id,
+            string[] messages
+        ) = await FaultedRecoveryAsync(server, faults);
+        await using (fixture)
+        {
+            int reads = 0;
+            int commits = 0;
+            service.RecoveryBatchRead = () =>
+            {
+                reads++;
+                return Task.CompletedTask;
+            };
+            service.RecoveryBatchCommitted = () =>
+            {
+                if (++commits == 1)
+                {
+                    faults.LockFailures = 1;
+                    faults.SaveFailures = 1;
+                }
+                return Task.CompletedTask;
+            };
+            WebhookRecovery recovery = await service.RecoverAsync(
+                "tenant",
+                id,
+                fixture.Clock.GetUtcNow(),
+                false,
+                default
+            );
+            Assert.Equal(22, recovery.Inserted);
+            Assert.Equal(3, recovery.Reset);
+            Assert.Equal(0, recovery.Skipped);
+            Assert.Equal(2, faults.Failed);
+            Assert.Equal(5, reads);
+            Assert.Equal(3, commits);
+            WebhookDeliveryRecord[] rows = await fixture.DeliveriesAsync();
+            Assert.Equal(
+                messages.Order(StringComparer.Ordinal),
+                rows.Select(row => row.MessageId).Order(StringComparer.Ordinal)
+            );
+            Assert.All(rows, row =>
+                Assert.Equal(WebhookDeliveryState.Pending, row.State)
+            );
+            Assert.Equal(
+                new[] { (9, 1), (8, 2), (5, 0) },
+                faults.Committed.Select(Counts)
+            );
+        }
+    }
+
+    // A batch that loses all its attempts surfaces the error with nothing of
+    // its own committed; the batch before it stays, and the next call
+    // recovers the rest.
+    private static async Task RecoveryExhaustedAsync(bool server)
+    {
+        var faults = new RecoveryFaults();
+        (
+            WebhookStoreFixture fixture,
+            EfWebhookSubscriptions service,
+            Guid id,
+            string[] messages
+        ) = await FaultedRecoveryAsync(server, faults);
+        await using (fixture)
+        {
+            int reads = 0;
+            int commits = 0;
+            service.RecoveryBatchRead = () =>
+            {
+                reads++;
+                return Task.CompletedTask;
+            };
+            service.RecoveryBatchCommitted = () =>
+            {
+                if (++commits == 1)
+                {
+                    faults.LockFailures = 3;
+                }
+                return Task.CompletedTask;
+            };
+            await Assert.ThrowsAsync<RecoveryFaults.Deadlock>(() =>
+                service.RecoverAsync(
+                    "tenant",
+                    id,
+                    fixture.Clock.GetUtcNow(),
+                    false,
+                    default
+                )
+            );
+            Assert.Equal(3, faults.Failed);
+            Assert.Equal(4, reads);
+            Assert.Equal(1, commits);
+            await FirstBatchOnlyAsync(fixture, messages);
+            Assert.Equal(new[] { (9, 1) }, faults.Committed.Select(Counts));
+            WebhookRecovery rest = await service.RecoverAsync(
+                "tenant",
+                id,
+                fixture.Clock.GetUtcNow(),
+                false,
+                default
+            );
+            Assert.Equal(13, rest.Inserted);
+            Assert.Equal(2, rest.Reset);
+            Assert.Equal(10, rest.Skipped);
+            Assert.Equal(
+                messages.Order(StringComparer.Ordinal),
+                (await fixture.DeliveriesAsync())
+                    .Select(row => row.MessageId)
+                    .Order(StringComparer.Ordinal)
+            );
+            Assert.Equal(
+                new[] { (9, 1), (8, 2), (5, 0) },
+                faults.Committed.Select(Counts)
+            );
+        }
+    }
+
+    // An error that is not the store's, here a refused audit entry, rolls
+    // the batch back and stops the recovery at the first attempt.
+    private static async Task RecoveryNotRetriedAsync(bool server)
+    {
+        var faults = new RecoveryFaults();
+        (
+            WebhookStoreFixture fixture,
+            EfWebhookSubscriptions service,
+            Guid id,
+            string[] messages
+        ) = await FaultedRecoveryAsync(server, faults);
+        await using (fixture)
+        {
+            int reads = 0;
+            int commits = 0;
+            service.RecoveryBatchRead = () =>
+            {
+                reads++;
+                return Task.CompletedTask;
+            };
+            service.RecoveryBatchCommitted = () =>
+            {
+                if (++commits == 1)
+                {
+                    faults.RefuseAudit = true;
+                }
+                return Task.CompletedTask;
+            };
+            await Assert.ThrowsAsync<AuditException>(() =>
+                service.RecoverAsync(
+                    "tenant",
+                    id,
+                    fixture.Clock.GetUtcNow(),
+                    false,
+                    default
+                )
+            );
+            Assert.Equal(2, reads);
+            Assert.Equal(1, commits);
+            await FirstBatchOnlyAsync(fixture, messages);
+            Assert.Equal(new[] { (9, 1) }, faults.Committed.Select(Counts));
+        }
+    }
+
+    // Twenty-five messages recovered in batches of ten; the deliveries of
+    // messages 3, 12 and 15 failed.
+    private static async Task<(
+        WebhookStoreFixture,
+        EfWebhookSubscriptions,
+        Guid,
+        string[]
+    )> FaultedRecoveryAsync(bool server, RecoveryFaults faults)
+    {
+        WebhookStoreFixture fixture = await WebhookStoreFixture.CreateAsync(
+            server,
+            extra: services => services.AddSingleton<IAuditTrail>(faults),
+            interceptors: [faults]
+        );
+        var service = (EfWebhookSubscriptions)Service(fixture);
+        (WebhookSubscription subscription, _) = await service.CreateAsync(
+            "tenant",
+            Request(),
+            default
+        );
+        string[] messages = await AddMessagesAsync(fixture, 25);
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+        await using (
+            WebhookStoreFixture.WebhookContext context = fixture.Open()
+        )
+        {
+            foreach (int index in new[] { 3, 12, 15 })
+            {
+                context
+                    .Set<WebhookDeliveryRecord>()
+                    .Add(
+                        new()
+                        {
+                            Id = Guid.NewGuid(),
+                            MessageId = messages[index],
+                            SubscriptionId = subscription.Id,
+                            Scope = "tenant",
+                            State = WebhookDeliveryState.Failed,
+                            EndReason = WebhookDeliveryEndReason.Expired,
+                            CreatedUtcTicks = now,
+                            DueUtcTicks = now,
+                            AgeFromUtcTicks = now,
+                            CompletedUtcTicks = now,
+                        }
+                    );
+            }
+            await context.SaveChangesAsync();
+        }
+        service.RecoveryBatch = 10;
+        return (fixture, service, subscription.Id, messages);
+    }
+
+    // The first batch committed and nothing of the second: its two failed
+    // deliveries are still failed and no other message has one.
+    private static async Task FirstBatchOnlyAsync(
+        WebhookStoreFixture fixture,
+        string[] messages
+    )
+    {
+        WebhookDeliveryRecord[] rows = await fixture.DeliveriesAsync();
+        Assert.Equal(
+            messages[..10]
+                .Append(messages[12])
+                .Append(messages[15])
+                .Order(StringComparer.Ordinal),
+            rows.Select(row => row.MessageId).Order(StringComparer.Ordinal)
+        );
+        Assert.Equal(
+            new[] { messages[12], messages[15] },
+            rows.Where(row => row.State == WebhookDeliveryState.Failed)
+                .Select(row => row.MessageId)
+                .Order(StringComparer.Ordinal)
+        );
+    }
+
+    private static (int Inserted, int Reset) Counts(AuditEntryDraft draft) =>
+        (
+            draft
+                .Changes.Single(change => change.Name == "inserted")
+                .NewValue!.Value.GetInt32(),
+            draft
+                .Changes.Single(change => change.Name == "reset")
+                .NewValue!.Value.GetInt32()
+        );
 
     // A URL change starts the new endpoint without the old one's failure
     // state and pause; a types-only change keeps them, including a pause the
@@ -1943,6 +2224,128 @@ public sealed class WebhookManagementTests
 
     // Every type is visible; During runs inside the change, between its
     // read of the row and its update.
+    // Plays a deadlock victim on the subscription lock or the delivery insert
+    // of the next armed commands, and keeps the recovery audit entries of the
+    // transactions that committed.
+    private sealed class RecoveryFaults
+        : DbCommandInterceptor,
+            IDbTransactionInterceptor,
+            IAuditTrail
+    {
+        private readonly List<AuditEntryDraft> _pending = [];
+
+        public int LockFailures { get; set; }
+
+        public int SaveFailures { get; set; }
+
+        public bool RefuseAudit { get; set; }
+
+        public int Failed { get; private set; }
+
+        public List<AuditEntryDraft> Committed { get; } = [];
+
+        public override ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Fail(command, eventData);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<
+            InterceptionResult<int>
+        > NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Fail(command, eventData);
+            return ValueTask.FromResult(result);
+        }
+
+        public ValueTask<DbTransaction> TransactionStartedAsync(
+            DbConnection connection,
+            TransactionEndEventData eventData,
+            DbTransaction result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            _pending.Clear();
+            return ValueTask.FromResult(result);
+        }
+
+        public Task TransactionCommittedAsync(
+            DbTransaction transaction,
+            TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Committed.AddRange(_pending);
+            _pending.Clear();
+            return Task.CompletedTask;
+        }
+
+        public ValueTask AppendAsync(
+            DbContext context,
+            AuditEntryDraft draft,
+            CancellationToken cancellationToken
+        )
+        {
+            if (draft.Reason?.Code != "webhooks.recovered")
+            {
+                return ValueTask.CompletedTask;
+            }
+            if (RefuseAudit)
+            {
+                throw new AuditException(AuditErrorCodes.ActorMissing);
+            }
+            _pending.Add(draft);
+            return ValueTask.CompletedTask;
+        }
+
+        private void Fail(DbCommand command, CommandEventData eventData)
+        {
+            string text = command.CommandText;
+            if (
+                LockFailures > 0
+                && text.Contains("UPDATE", StringComparison.OrdinalIgnoreCase)
+                && text.Contains(
+                    "webhook_subscriptions",
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            {
+                LockFailures--;
+            }
+            else if (
+                SaveFailures > 0
+                && eventData.CommandSource == CommandSource.SaveChanges
+                && text.Contains(
+                    "webhook_deliveries",
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            {
+                SaveFailures--;
+            }
+            else
+            {
+                return;
+            }
+            Failed++;
+            throw new Deadlock();
+        }
+
+        internal sealed class Deadlock() : DbException("deadlock victim");
+    }
+
     private sealed class Interleaved : IWebhookTypeAccess
     {
         public Func<Task>? During { get; set; }
