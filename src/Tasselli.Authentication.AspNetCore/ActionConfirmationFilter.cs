@@ -69,6 +69,17 @@ internal sealed class ActionConfirmationFeature : IActionConfirmationFeature
     public override string ToString() => "[action confirmation]";
 }
 
+// The consume for a route of another Tasselli package, which cannot see
+// ConsumeTasselliActionTicketAsync.
+internal sealed class ActionTicketFeature(
+    HttpContext http,
+    ActionConfirmationFeature feature
+) : ITasselliActionTicketFeature
+{
+    public Task ConsumeAsync(CancellationToken cancellationToken = default) =>
+        ActionConfirmationFilter.ConsumeAsync(http, feature, cancellationToken);
+}
+
 // The outermost filter of an action endpoint (RFC 0001, "Filter order").
 internal sealed partial class ActionConfirmationFilter(
     TasselliActionConfirmationMetadata metadata
@@ -675,6 +686,9 @@ internal sealed partial class ActionConfirmationFilter(
             StateDigest = stateDigest,
         };
         http.Features.Set<IActionConfirmationFeature>(confirmed);
+        http.Features.Set<ITasselliActionTicketFeature>(
+            new ActionTicketFeature(http, confirmed)
+        );
         if (run.Requirement is { } requirement)
         {
             http.Features.Set<IAssuranceVerifiedFeature>(
@@ -703,6 +717,7 @@ internal sealed partial class ActionConfirmationFilter(
             // Only for this endpoint: an error handler re-executes the
             // pipeline on the same features.
             http.Features.Set<IActionConfirmationFeature>(null);
+            http.Features.Set<ITasselliActionTicketFeature>(null);
             http.Features.Set<IAssuranceVerifiedFeature>(null);
         }
         if (confirmed.Failure is { } failure && !http.Response.HasStarted)

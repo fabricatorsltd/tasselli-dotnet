@@ -18,6 +18,7 @@
     <ProjectReference Include="../../src/Tasselli.Authentication.EntityFrameworkCore/Tasselli.Authentication.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Authentication.OpenIdConnect/Tasselli.Authentication.OpenIdConnect.csproj" />
     <ProjectReference Include="../../src/Tasselli.Infrastructure/Tasselli.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Webhooks.AspNetCore/Tasselli.Webhooks.AspNetCore.csproj" />
   </ItemGroup>
   <!-- Helpers that need no Tasselli project, shared as source. -->
   <ItemGroup>

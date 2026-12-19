@@ -11,12 +11,25 @@ using Tasselli.Kernel.Common;
 
 namespace Tasselli.Webhooks.AspNetCore;
 
-/// <summary>The route groups MapTasselliWebhooks maps.</summary>
+/// <summary>The route groups and the routes MapTasselliWebhooks maps.</summary>
 /// <param name="Group">Every route; carries the authorization and rate limiting policies.</param>
-/// <param name="Changes">The routes that can send data to a new place: create, URL change, secret rotation and recovery across a URL change. Add the host's conventions to it, such as RFC 0001 confirmation.</param>
+/// <param name="Changes">The routes that can send data to a new place: create, update (every PATCH, also one that keeps the URL), secret rotation and recovery across a URL change. Add group conventions to it, such as RequireTasselliAssurance.</param>
+/// <param name="Create">POST /subscriptions, in Changes.</param>
+/// <param name="Update">PATCH /subscriptions/{id}, in Changes.</param>
+/// <param name="RotateSecret">POST /subscriptions/{id}/secrets, in Changes.</param>
+/// <param name="RecoverAcrossUrlChange">POST /subscriptions/{id}/recover-across-url-change, in Changes.</param>
+/// <remarks>
+/// RFC 0001 confirmation takes one action name per endpoint: declare it on Create, Update, RotateSecret and
+/// RecoverAcrossUrlChange, each with its own name, never on Changes. Their handlers spend the ticket after their
+/// own checks and before the effect, and only when the endpoint declares an action.
+/// </remarks>
 public sealed record WebhookRoutes(
     RouteGroupBuilder Group,
-    RouteGroupBuilder Changes
+    RouteGroupBuilder Changes,
+    RouteHandlerBuilder Create,
+    RouteHandlerBuilder Update,
+    RouteHandlerBuilder RotateSecret,
+    RouteHandlerBuilder RecoverAcrossUrlChange
 );
 
 /// <summary>Maps the routes through which a tenant manages its webhook subscriptions.</summary>
@@ -46,7 +59,9 @@ public static class WebhookEndpoints
     /// Cache-Control: no-store. Bodies are JSON of at most 8 KiB in the Tasselli
     /// result envelope; the session handler checks the CSRF header on browser
     /// writes before any route runs. Changes holds the routes that can send
-    /// data to a new place. A blank name throws ArgumentException; missing
+    /// data to a new place; their handlers take WebhookWriteInput first and
+    /// spend an RFC 0001 ticket when the endpoint declares an action. A blank
+    /// name throws ArgumentException; missing
     /// AddTasselliWebhooks, IWebhookSubscriptions or IWebhookAccess throws
     /// InvalidOperationException.
     /// </summary>
@@ -114,18 +129,22 @@ public static class WebhookEndpoints
                     return Ok(new { subscriptions = list.Select(Shape) });
                 })
         );
-        changes.MapPost(
+        RouteHandlerBuilder create = changes.MapPost(
             "/subscriptions",
-            (HttpContext http, IWebhookSubscriptions subscriptions) =>
-                RunAsync(http, subscriptions, async (service, scope) =>
+            (
+                WebhookWriteInput input,
+                HttpContext http,
+                IWebhookSubscriptions subscriptions
+            ) => RunAsync(http, subscriptions, async (service, scope) =>
                 {
-                    JsonElement body = await ReadObjectAsync(http);
+                    WebhookSubscriptionRequest request = Request(input.Read());
+                    await SpendTicketAsync(http);
                     (
                         WebhookSubscription subscription,
                         WebhookSecretIssued secret
                     ) = await service.CreateAsync(
                         scope,
-                        Request(body),
+                        request,
                         http.RequestAborted
                     );
                     return Ok(
@@ -160,22 +179,27 @@ public static class WebhookEndpoints
                         : Ok(Shape(found));
                 })
         );
-        changes.MapPatch(
+        RouteHandlerBuilder update = changes.MapPatch(
             "/subscriptions/{id}",
             (
+                WebhookWriteInput input,
                 HttpContext http,
                 string id,
                 IWebhookSubscriptions subscriptions
             ) => RunAsync(http, subscriptions, async (service, scope) =>
                 {
-                    JsonElement body = await ReadObjectAsync(http);
+                    JsonElement body = input.Read();
+                    Guid subscription = Identifier(id);
+                    WebhookSubscriptionRequest request = Request(body);
+                    long version = Version(body);
+                    await SpendTicketAsync(http);
                     return Ok(
                         Shape(
                             await service.UpdateAsync(
                                 scope,
-                                Identifier(id),
-                                Request(body),
-                                Version(body),
+                                subscription,
+                                request,
+                                version,
                                 http.RequestAborted
                             )
                         )
@@ -242,19 +266,22 @@ public static class WebhookEndpoints
                     return Results.NoContent();
                 })
         );
-        changes.MapPost(
+        RouteHandlerBuilder rotateSecret = changes.MapPost(
             "/subscriptions/{id}/secrets",
             (
+                WebhookWriteInput input,
                 HttpContext http,
                 string id,
                 IWebhookSubscriptions subscriptions
             ) => RunAsync(http, subscriptions, async (service, scope) =>
                 {
-                    await ReadObjectAsync(http);
+                    input.Read();
+                    Guid subscription = Identifier(id);
+                    await SpendTicketAsync(http);
                     WebhookSecretIssued secret =
                         await service.RotateSecretAsync(
                             scope,
-                            Identifier(id),
+                            subscription,
                             null,
                             http.RequestAborted
                         );
@@ -316,19 +343,27 @@ public static class WebhookEndpoints
                 string id,
                 IWebhookSubscriptions subscriptions
             ) =>
-                RunAsync(http, subscriptions, (service, scope) =>
-                    RecoverAsync(http, service, scope, id, false)
+                RunAsync(http, subscriptions, async (service, scope) =>
+                    await RecoverAsync(
+                        http,
+                        service,
+                        scope,
+                        id,
+                        await ReadObjectAsync(http),
+                        false
+                    )
                 )
         );
-        changes.MapPost(
+        RouteHandlerBuilder recoverAcrossUrlChange = changes.MapPost(
             "/subscriptions/{id}/recover-across-url-change",
             (
+                WebhookWriteInput input,
                 HttpContext http,
                 string id,
                 IWebhookSubscriptions subscriptions
             ) =>
                 RunAsync(http, subscriptions, (service, scope) =>
-                    RecoverAsync(http, service, scope, id, true)
+                    RecoverAsync(http, service, scope, id, input.Read(), true)
                 )
         );
         group.MapGet(
@@ -406,18 +441,67 @@ public static class WebhookEndpoints
                     return Ok(new { }, StatusCodes.Status202Accepted);
                 })
         );
-        return new WebhookRoutes(group, changes);
+        return new WebhookRoutes(
+            group,
+            changes,
+            create,
+            update,
+            rotateSecret,
+            recoverAcrossUrlChange
+        );
     }
+
+    // Writes take a JSON object, so a form post never reaches the store.
+    internal static async Task<JsonElement> ReadObjectAsync(HttpContext http)
+    {
+        if (!http.Request.HasJsonContentType())
+        {
+            throw new BadHttpRequestException("JSON required.");
+        }
+        byte[] buffer = new byte[MaximumBodyBytes + 1];
+        int length = 0,
+            read;
+        while (
+            length < buffer.Length
+            && (
+                read = await http.Request.Body.ReadAsync(
+                    buffer.AsMemory(length),
+                    http.RequestAborted
+                )
+            ) > 0
+        )
+        {
+            length += read;
+        }
+        if (length > MaximumBodyBytes)
+        {
+            throw new BadHttpRequestException("Input too large.");
+        }
+        using var document = JsonDocument.Parse(buffer.AsMemory(0, length));
+        return document.RootElement.ValueKind == JsonValueKind.Object
+            ? document.RootElement.Clone()
+            : throw new BadHttpRequestException("JSON object required.");
+    }
+
+    // A route of Changes with an RFC 0001 action spends its ticket here, after
+    // its own checks and before the effect; without an action nothing runs.
+    // The webhook store keeps its own transaction, so the consume commits on
+    // its own and a refusal of the service after it spends the ticket. A
+    // refusal of the consume leaves the handler for the confirmation filter.
+    private static Task SpendTicketAsync(HttpContext http) =>
+        http.Features.Get<ITasselliActionTicketFeature>() is { } ticket
+            ? ticket.ConsumeAsync(http.RequestAborted)
+            : Task.CompletedTask;
 
     private static async Task<IResult> RecoverAsync(
         HttpContext http,
         IWebhookSubscriptions service,
         string scope,
         string id,
+        JsonElement body,
         bool across
     )
     {
-        JsonElement body = await ReadObjectAsync(http);
         if (
             !body.TryGetProperty("since", out JsonElement value)
             || value.ValueKind != JsonValueKind.String
@@ -432,9 +516,14 @@ public static class WebhookEndpoints
         {
             throw new WebhookException(WebhookErrors.Invalid);
         }
+        Guid subscription = Identifier(id);
+        if (across)
+        {
+            await SpendTicketAsync(http);
+        }
         WebhookRecovery result = await service.RecoverAsync(
             scope,
-            Identifier(id),
+            subscription,
             since,
             across,
             http.RequestAborted
@@ -567,38 +656,6 @@ public static class WebhookEndpoints
         {
             Limit = limit,
         };
-    }
-
-    // Writes take a JSON object, so a form post never reaches the store.
-    private static async Task<JsonElement> ReadObjectAsync(HttpContext http)
-    {
-        if (!http.Request.HasJsonContentType())
-        {
-            throw new BadHttpRequestException("JSON required.");
-        }
-        byte[] buffer = new byte[MaximumBodyBytes + 1];
-        int length = 0,
-            read;
-        while (
-            length < buffer.Length
-            && (
-                read = await http.Request.Body.ReadAsync(
-                    buffer.AsMemory(length),
-                    http.RequestAborted
-                )
-            ) > 0
-        )
-        {
-            length += read;
-        }
-        if (length > MaximumBodyBytes)
-        {
-            throw new BadHttpRequestException("Input too large.");
-        }
-        using var document = JsonDocument.Parse(buffer.AsMemory(0, length));
-        return document.RootElement.ValueKind == JsonValueKind.Object
-            ? document.RootElement.Clone()
-            : throw new BadHttpRequestException("JSON object required.");
     }
 
     // A string with a lone surrogate escape parses, and GetString throws
