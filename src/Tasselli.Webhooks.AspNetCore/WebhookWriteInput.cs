@@ -24,6 +24,20 @@ public sealed class WebhookWriteInput
     private readonly JsonElement _body;
     private readonly ExceptionDispatchInfo? _failure;
 
+    /// <summary>The single ?scope= value when it is a webhook scope; otherwise null.</summary>
+    public string? Scope { get; }
+
+    /// <summary>The {id} of the route when it is a GUID in the D format; null on create and for a malformed id.</summary>
+    public Guid? SubscriptionId { get; }
+
+    /// <summary>
+    /// The JSON object the request sent, at most 8 KiB, as raw text; null when the body is not one. The route
+    /// refuses such a request with 400 Webhooks.Invalid, or 404 Webhooks.NotFound, before any ticket is spent;
+    /// under RFC 0001 confirmation a target that ResolveAsync returns as null gets the empty 404 of the
+    /// confirmation filter first.
+    /// </summary>
+    public string? Body { get; }
+
     private WebhookWriteInput(
         HttpContext http,
         JsonElement body,
@@ -47,20 +61,6 @@ public sealed class WebhookWriteInput
                 : null;
         Body = failure is null ? body.GetRawText() : null;
     }
-
-    /// <summary>The single ?scope= value when it is a webhook scope; otherwise null.</summary>
-    public string? Scope { get; }
-
-    /// <summary>The {id} of the route when it is a GUID in the D format; null on create and for a malformed id.</summary>
-    public Guid? SubscriptionId { get; }
-
-    /// <summary>
-    /// The JSON object the request sent, at most 8 KiB, as raw text; null when the body is not one. The route
-    /// refuses such a request with 400 Webhooks.Invalid, or 404 Webhooks.NotFound, before any ticket is spent;
-    /// under RFC 0001 confirmation a target that ResolveAsync returns as null gets the empty 404 of the
-    /// confirmation filter first.
-    /// </summary>
-    public string? Body { get; }
 
     /// <summary>Reads the input of the request; never null and never throws for a bad body.</summary>
     public static async ValueTask<WebhookWriteInput?> BindAsync(
