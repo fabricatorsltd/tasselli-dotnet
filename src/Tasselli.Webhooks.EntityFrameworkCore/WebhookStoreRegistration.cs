@@ -1,0 +1,312 @@
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Tasselli.Application.Security.Erasure;
+using Tasselli.Tenancy;
+using Tasselli.Webhooks;
+
+namespace Tasselli.Webhooks.EntityFrameworkCore;
+
+/// <summary>Registers the webhook store, writer, dispatcher and erasure.</summary>
+public static class WebhookStoreRegistration
+{
+    /// <summary>
+    /// Registers the writer, the publisher, the hosted dispatcher, the work
+    /// hint that passes a database at once after a TContext save commits
+    /// messages or deliveries, the management service and the subject
+    /// erasure, over the databases of the ITenantDatabaseRouter (a host with
+    /// one database registers AddTasselliSingleTenantDatabase). Requires
+    /// AddTasselliWebhooks, an ISecretProtector and an IBinarySecretProtector;
+    /// start fails without them, and without the router. The host maps the
+    /// tables with ApplyTasselliWebhooks in every database that holds a
+    /// scope's webhooks.
+    /// </summary>
+    /// <typeparam name="TContext">The context type the work hint attaches to.</typeparam>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configure">Sets the dispatcher options.</param>
+    /// <returns>The service collection.</returns>
+    public static IServiceCollection AddTasselliWebhookStore<TContext>(
+        this IServiceCollection services,
+        Action<WebhookStoreOptions>? configure = null
+    )
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        if (
+            !services.Any(item =>
+                item.ServiceType == typeof(WebhookTypeRegistry)
+            )
+        )
+        {
+            throw new InvalidOperationException(
+                "AddTasselliWebhookStore needs AddTasselliWebhooks registered first."
+            );
+        }
+        services
+            .AddOptions<WebhookStoreOptions>()
+            .Configure(options => configure?.Invoke(options))
+            .Validate(
+                options => options.IsValid(),
+                "Invalid webhook store configuration."
+            )
+            .ValidateOnStart();
+        services.RequireTenantDatabaseAccess(TenantDatabaseAccess.Application);
+        services.TryAddSingleton<WebhookPorts>();
+        services.TryAddSingleton<WebhookSignals>();
+        services.TryAddSingleton<WebhookRuntime>();
+        services.TryAddSingleton<IWebhookWriter, EfWebhookWriter>();
+        services.TryAddSingleton<IWebhookPublisher, EfWebhookPublisher>();
+        services.TryAddSingleton<WebhookDispatcher>();
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IHostedService, WebhookDispatcher>(
+                provider => provider.GetRequiredService<WebhookDispatcher>()
+            )
+        );
+        services.TryAddSingleton(
+            provider => new TenantDatabaseWorkHintInterceptor<WebhookMessageRecord>(
+                provider.GetRequiredService<ITenantDatabaseRouter>(),
+                provider.GetRequiredService<WebhookDispatcher>().Passes
+            )
+        );
+        services.TryAddSingleton(
+            provider => new TenantDatabaseWorkHintInterceptor<WebhookDeliveryRecord>(
+                provider.GetRequiredService<ITenantDatabaseRouter>(),
+                provider.GetRequiredService<WebhookDispatcher>().Passes
+            )
+        );
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                ISubjectErasureStore,
+                EfWebhookErasure
+            >()
+        );
+        return services.AddTasselliWebhookWorkHint<TContext>();
+    }
+
+    /// <summary>
+    /// Attaches the webhook work hint to another context type, such as a
+    /// tenant database whose DbContext differs from the first one: a save that
+    /// commits messages or deliveries on it passes its database at once. Call
+    /// it after AddTasselliWebhookStore. For options built by hand, add the
+    /// registered WebhookWorkHintForwarder as an interceptor instead.
+    /// </summary>
+    /// <typeparam name="TOtherContext">The context type.</typeparam>
+    /// <param name="services">The service collection.</param>
+    /// <returns>The service collection.</returns>
+    public static IServiceCollection AddTasselliWebhookWorkHint<TOtherContext>(
+        this IServiceCollection services
+    )
+        where TOtherContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddSingleton<WebhookWorkHintForwarder>();
+        services.ConfigureDbContext<TOtherContext>(
+            (provider, options) =>
+                options.AddInterceptors(
+                    provider.GetRequiredService<WebhookWorkHintForwarder>()
+                )
+        );
+        return services;
+    }
+}
+
+/// <summary>
+/// The webhook work hint as an EF Core interceptor, registered by
+/// AddTasselliWebhookStore; add it to context options built by hand. It
+/// resolves the hints at the first save, so a router that needs the context's
+/// own factory is not resolved while the options are built.
+/// </summary>
+public sealed class WebhookWorkHintForwarder(IServiceProvider services)
+    : SaveChangesInterceptor,
+        IDbTransactionInterceptor
+{
+    private readonly Lazy<WebhookHints> _inner = new(() =>
+        new WebhookHints(
+            services.GetRequiredService<
+                TenantDatabaseWorkHintInterceptor<WebhookMessageRecord>
+            >(),
+            services.GetRequiredService<
+                TenantDatabaseWorkHintInterceptor<WebhookDeliveryRecord>
+            >()
+        )
+    );
+
+    /// <inheritdoc/>
+    public override InterceptionResult<int> SavingChanges(
+        DbContextEventData eventData,
+        InterceptionResult<int> result
+    )
+    {
+        _inner.Value.Messages.SavingChanges(eventData, result);
+        return _inner.Value.Deliveries.SavingChanges(eventData, result);
+    }
+
+    /// <inheritdoc/>
+    public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+        DbContextEventData eventData,
+        InterceptionResult<int> result,
+        CancellationToken cancellationToken = default
+    )
+    {
+        await _inner.Value.Messages.SavingChangesAsync(
+            eventData,
+            result,
+            cancellationToken
+        );
+        return await _inner.Value.Deliveries.SavingChangesAsync(
+            eventData,
+            result,
+            cancellationToken
+        );
+    }
+
+    /// <inheritdoc/>
+    public override int SavedChanges(
+        SaveChangesCompletedEventData eventData,
+        int result
+    )
+    {
+        _inner.Value.Messages.SavedChanges(eventData, result);
+        return _inner.Value.Deliveries.SavedChanges(eventData, result);
+    }
+
+    /// <inheritdoc/>
+    public override async ValueTask<int> SavedChangesAsync(
+        SaveChangesCompletedEventData eventData,
+        int result,
+        CancellationToken cancellationToken = default
+    )
+    {
+        await _inner.Value.Messages.SavedChangesAsync(
+            eventData,
+            result,
+            cancellationToken
+        );
+        return await _inner.Value.Deliveries.SavedChangesAsync(
+            eventData,
+            result,
+            cancellationToken
+        );
+    }
+
+    /// <inheritdoc/>
+    public override void SaveChangesFailed(DbContextErrorEventData eventData)
+    {
+        _inner.Value.Messages.SaveChangesFailed(eventData);
+        _inner.Value.Deliveries.SaveChangesFailed(eventData);
+    }
+
+    /// <inheritdoc/>
+    public override async Task SaveChangesFailedAsync(
+        DbContextErrorEventData eventData,
+        CancellationToken cancellationToken = default
+    )
+    {
+        await _inner.Value.Messages.SaveChangesFailedAsync(
+            eventData,
+            cancellationToken
+        );
+        await _inner.Value.Deliveries.SaveChangesFailedAsync(
+            eventData,
+            cancellationToken
+        );
+    }
+
+    /// <inheritdoc/>
+    public void TransactionCommitted(
+        DbTransaction transaction,
+        TransactionEndEventData eventData
+    )
+    {
+        _inner.Value.Messages.TransactionCommitted(transaction, eventData);
+        _inner.Value.Deliveries.TransactionCommitted(transaction, eventData);
+    }
+
+    /// <inheritdoc/>
+    public async Task TransactionCommittedAsync(
+        DbTransaction transaction,
+        TransactionEndEventData eventData,
+        CancellationToken cancellationToken = default
+    )
+    {
+        await _inner.Value.Messages.TransactionCommittedAsync(
+            transaction,
+            eventData,
+            cancellationToken
+        );
+        await _inner.Value.Deliveries.TransactionCommittedAsync(
+            transaction,
+            eventData,
+            cancellationToken
+        );
+    }
+
+    /// <inheritdoc/>
+    public void TransactionRolledBack(
+        DbTransaction transaction,
+        TransactionEndEventData eventData
+    )
+    {
+        _inner.Value.Messages.TransactionRolledBack(transaction, eventData);
+        _inner.Value.Deliveries.TransactionRolledBack(transaction, eventData);
+    }
+
+    /// <inheritdoc/>
+    public async Task TransactionRolledBackAsync(
+        DbTransaction transaction,
+        TransactionEndEventData eventData,
+        CancellationToken cancellationToken = default
+    )
+    {
+        await _inner.Value.Messages.TransactionRolledBackAsync(
+            transaction,
+            eventData,
+            cancellationToken
+        );
+        await _inner.Value.Deliveries.TransactionRolledBackAsync(
+            transaction,
+            eventData,
+            cancellationToken
+        );
+    }
+
+    /// <inheritdoc/>
+    public void TransactionFailed(
+        DbTransaction transaction,
+        TransactionErrorEventData eventData
+    )
+    {
+        _inner.Value.Messages.TransactionFailed(transaction, eventData);
+        _inner.Value.Deliveries.TransactionFailed(transaction, eventData);
+    }
+
+    /// <inheritdoc/>
+    public async Task TransactionFailedAsync(
+        DbTransaction transaction,
+        TransactionErrorEventData eventData,
+        CancellationToken cancellationToken = default
+    )
+    {
+        await _inner.Value.Messages.TransactionFailedAsync(
+            transaction,
+            eventData,
+            cancellationToken
+        );
+        await _inner.Value.Deliveries.TransactionFailedAsync(
+            transaction,
+            eventData,
+            cancellationToken
+        );
+    }
+
+    private sealed record WebhookHints(
+        TenantDatabaseWorkHintInterceptor<WebhookMessageRecord> Messages,
+        TenantDatabaseWorkHintInterceptor<WebhookDeliveryRecord> Deliveries
+    )
+    {
+        public override string ToString() => "[webhook work hints]";
+    }
+}

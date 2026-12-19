@@ -1,0 +1,172 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Tasselli.Tenancy;
+
+namespace Tasselli.Webhooks.EntityFrameworkCore;
+
+// Fans out and delivers the webhooks of every database of the router, one
+// bounded batch per pass. The rows are claimed with conditional statements, so
+// dispatchers on several nodes can share a tenant database. A database whose
+// context does not map the webhook tables is logged once and skipped. Set
+// HostOptions.ShutdownTimeout to at least WebhookOptions.Timeout plus 30
+// seconds, so a delivery that started can finish and mark itself.
+internal sealed class WebhookDispatcher : BackgroundService
+{
+    private readonly Lock _gate = new();
+    private readonly Dictionary<short, WebhookWorker> _workers = [];
+    private readonly HashSet<short> _mapped = [];
+    private readonly HashSet<short> _unmapped = [];
+    private readonly Dictionary<short, long> _maintenanceDue = [];
+    private readonly ITenantDatabaseRouter _router;
+    private readonly WebhookRuntime _runtime;
+    private readonly ILogger<WebhookDispatcher> _logger;
+
+    public WebhookDispatcher(
+        ITenantDatabaseRouter router,
+        WebhookRuntime runtime,
+        ILogger<WebhookDispatcher> logger
+    )
+    {
+        _router = router;
+        _runtime = runtime;
+        _logger = logger;
+        Passes = new TenantDatabasePasses(
+            router,
+            new TenantDatabasePassesOptions
+            {
+                Parallelism = runtime.Store.DatabaseParallelism,
+                MinimumInterval = runtime.Store.PollInterval,
+                IdleInterval = runtime.Store.IdleInterval,
+            },
+            PassAsync,
+            logger,
+            runtime.Clock
+        );
+    }
+
+    internal TenantDatabasePasses Passes { get; }
+
+    // One pass of one database. Found work when messages were fanned out or
+    // deliveries claimed: the passes then run the database again at once.
+    internal async ValueTask<bool> PassAsync(
+        TenantDatabase database,
+        CancellationToken cancellationToken
+    )
+    {
+        WebhookWorker worker = WorkerOf(database);
+        if (!await MapsAsync(database, cancellationToken))
+        {
+            return false;
+        }
+        int fanned = await worker.FanOutAsync(cancellationToken);
+        int claimed = await worker.DispatchOnceAsync(cancellationToken);
+        if (TakeMaintenance(database.Index))
+        {
+            try
+            {
+                await worker.MaintainAsync(cancellationToken);
+            }
+            catch (Exception error)
+                when (error is not OperationCanceledException
+                    || !cancellationToken.IsCancellationRequested
+                )
+            {
+                _logger.LogError(
+                    "Webhook maintenance of database {Index} failed with {ErrorType}.",
+                    database.Index,
+                    error.GetType().Name
+                );
+            }
+        }
+        return fanned > 0 || claimed > 0;
+    }
+
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        Passes.RunAsync(stoppingToken);
+
+    private WebhookWorker WorkerOf(TenantDatabase database)
+    {
+        lock (_gate)
+        {
+            if (
+                !_workers.TryGetValue(database.Index, out WebhookWorker? worker)
+            )
+            {
+                worker = new WebhookWorker(
+                    _runtime,
+                    async cancellationToken =>
+                        await _router.OpenAsync(
+                            database,
+                            TenantDatabaseAccess.Application,
+                            cancellationToken
+                        ),
+                    database.Index
+                );
+                _workers[database.Index] = worker;
+            }
+            return worker;
+        }
+    }
+
+    // Checked once per index: a database whose context does not map the
+    // tables is logged once and checked again at the next pass.
+    private async Task<bool> MapsAsync(
+        TenantDatabase database,
+        CancellationToken cancellationToken
+    )
+    {
+        lock (_gate)
+        {
+            if (_mapped.Contains(database.Index))
+            {
+                return true;
+            }
+        }
+        bool maps;
+        await using (
+            DbContext context = await _router.OpenAsync(
+                database,
+                TenantDatabaseAccess.Application,
+                cancellationToken
+            )
+        )
+        {
+            maps =
+                context.Model.FindEntityType(typeof(WebhookMessageRecord))
+                    is not null;
+        }
+        lock (_gate)
+        {
+            if (maps)
+            {
+                _unmapped.Remove(database.Index);
+                _mapped.Add(database.Index);
+                return true;
+            }
+            if (_unmapped.Add(database.Index))
+            {
+                _logger.LogWarning(
+                    "Database {Index} does not map the webhook tables; it is skipped.",
+                    database.Index
+                );
+            }
+            return false;
+        }
+    }
+
+    private bool TakeMaintenance(short index)
+    {
+        long now = _runtime.Clock.GetUtcNow().UtcTicks;
+        lock (_gate)
+        {
+            if (_maintenanceDue.TryGetValue(index, out long due) && now < due)
+            {
+                return false;
+            }
+            _maintenanceDue[index] =
+                now + _runtime.Store.MaintenanceInterval.Ticks;
+            return true;
+        }
+    }
+}

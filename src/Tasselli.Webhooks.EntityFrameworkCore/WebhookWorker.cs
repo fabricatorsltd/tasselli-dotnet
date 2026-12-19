@@ -1,0 +1,1138 @@
+using System.Collections.Immutable;
+using System.Data.Common;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.Secrets;
+using Tasselli.Kernel.Net;
+using Tasselli.Kernel.Webhooks;
+using Tasselli.Webhooks;
+
+namespace Tasselli.Webhooks.EntityFrameworkCore;
+
+// What the worker of every database shares.
+internal sealed class WebhookRuntime(
+    IOptions<WebhookOptions> options,
+    IOptions<WebhookStoreOptions> store,
+    WebhookTypeRegistry registry,
+    ISecretProtector secrets,
+    IBinarySecretProtector payloads,
+    WebhookSender sender,
+    WebhookPorts ports,
+    WebhookSignals signals,
+    TimeProvider clock,
+    ILogger<WebhookDispatcher> logger
+)
+{
+    public WebhookOptions Options { get; } = options.Value;
+
+    public WebhookStoreOptions Store { get; } = store.Value;
+
+    public WebhookTypeRegistry Registry { get; } = registry;
+
+    public ISecretProtector Secrets { get; } = secrets;
+
+    public IBinarySecretProtector Payloads { get; } = payloads;
+
+    public WebhookSender Sender { get; } = sender;
+
+    public WebhookPorts Ports { get; } = ports;
+
+    public WebhookSignals Signals { get; } = signals;
+
+    public TimeProvider Clock { get; } = clock;
+
+    public ILogger Logger { get; } = logger;
+}
+
+// The work on one tenant database: fan-out, the claim of due deliveries with
+// per-scope fairness, the send and its marks, and the maintenance. Every state
+// change is a conditional statement keyed by the row (and the lease token), so
+// dispatchers on several nodes can share a database. Delivery is at least
+// once: a lease that expires while a POST runs lets another node send again.
+internal sealed partial class WebhookWorker(
+    WebhookRuntime runtime,
+    Func<CancellationToken, ValueTask<DbContext>> open,
+    short databaseIndex
+)
+{
+    internal const int FanOutBatch = 200;
+    internal const int RetentionPage = 1000;
+    internal const int MarkAttempts = 3;
+    internal const int FailuresBeforeDisable = 10;
+    internal static readonly TimeSpan FanOutLease = TimeSpan.FromMinutes(2);
+    internal static readonly TimeSpan GoneSpan = TimeSpan.FromHours(1);
+    private static readonly TimeSpan MarkTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan LeaseMargin = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ObserverBudget = TimeSpan.FromSeconds(10);
+
+    private int _rotation;
+
+    // ---- Fan-out -------------------------------------------------------
+
+    // Claims up to one page of messages and gives each its deliveries. A
+    // message is claimed with one conditional update, as the notification mail
+    // fan-out does, so two dispatchers never fan the same message out.
+    public async Task<int> FanOutAsync(CancellationToken cancellationToken)
+    {
+        long now = Now();
+        string[] candidates;
+        await using (DbContext context = await open(cancellationToken))
+        {
+            candidates = await context
+                .Set<WebhookMessageRecord>()
+                .AsNoTracking()
+                .Where(row =>
+                    row.State == WebhookMessageState.Pending
+                    || row.State == WebhookMessageState.FanningOut
+                        && row.LeaseExpiresUtcTicks <= now
+                )
+                .OrderBy(row => row.CreatedUtcTicks)
+                .Take(FanOutBatch)
+                .Select(row => row.Id)
+                .ToArrayAsync(cancellationToken);
+        }
+        int fanned = 0;
+        foreach (string id in candidates)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var token = Guid.NewGuid();
+            if (await ClaimMessageAsync(id, token, cancellationToken))
+            {
+                if (await FanOutOneAsync(id, token, cancellationToken))
+                {
+                    fanned++;
+                }
+            }
+        }
+        return fanned;
+    }
+
+    // One bounded batch: claims due deliveries and sends them, at most
+    // Parallelism at a time. Returns the number claimed.
+    public async Task<int> DispatchOnceAsync(
+        CancellationToken cancellationToken
+    )
+    {
+        WebhookDeliveryRecord[] rows = await ClaimAsync(cancellationToken);
+        await Parallel.ForEachAsync(
+            rows,
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = Settings.Parallelism,
+            },
+            async (row, _) => await ProcessAsync(row)
+        );
+        return rows.Length;
+    }
+
+    // Claims one bounded batch of due deliveries without sending them.
+    internal async Task<WebhookDeliveryRecord[]> ClaimAsync(
+        CancellationToken cancellationToken
+    )
+    {
+        long now = Now();
+        await using DbContext context = await open(cancellationToken);
+        List<Guid> chosen = await ChooseAsync(context, now, cancellationToken);
+        if (chosen.Count == 0)
+        {
+            return [];
+        }
+        var token = Guid.NewGuid();
+        long until = now + Lease.Ticks;
+        DbSet<WebhookDeliveryRecord> set = context.Set<WebhookDeliveryRecord>();
+        int won = 0;
+        foreach (Guid id in chosen)
+        {
+            try
+            {
+                won += await set.Where(row =>
+                        row.Id == id
+                        && (
+                            row.State == WebhookDeliveryState.Pending
+                                && row.DueUtcTicks <= now
+                            || row.State == WebhookDeliveryState.Leased
+                                && row.LeaseExpiresUtcTicks <= now
+                        )
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update
+                                .SetProperty(
+                                    row => row.State,
+                                    WebhookDeliveryState.Leased
+                                )
+                                .SetProperty(
+                                    row => row.LeaseToken,
+                                    (Guid?)token
+                                )
+                                .SetProperty(
+                                    row => row.LeaseExpiresUtcTicks,
+                                    (long?)until
+                                )
+                                .SetProperty(
+                                    row => row.Attempts,
+                                    row => row.Attempts + 1
+                                ),
+                        cancellationToken
+                    );
+            }
+            catch (DbException)
+            {
+                // A lock conflict or deadlock loses this claim only.
+            }
+        }
+        return won == 0
+            ? []
+            : await set.AsNoTracking()
+                .Where(row =>
+                    row.LeaseToken == token
+                    && row.State == WebhookDeliveryState.Leased
+                )
+                .ToArrayAsync(cancellationToken);
+    }
+
+    private WebhookOptions Settings => runtime.Options;
+
+    private TimeSpan Lease => Settings.Timeout + LeaseMargin;
+
+    private long Now() => runtime.Clock.GetUtcNow().UtcTicks;
+
+    private async Task<bool> ClaimMessageAsync(
+        string id,
+        Guid token,
+        CancellationToken cancellationToken
+    )
+    {
+        long now = Now();
+        long until = now + FanOutLease.Ticks;
+        await using DbContext context = await open(cancellationToken);
+        int claimed = await context
+            .Set<WebhookMessageRecord>()
+            .Where(row =>
+                row.Id == id
+                && (
+                    row.State == WebhookMessageState.Pending
+                    || row.State == WebhookMessageState.FanningOut
+                        && row.LeaseExpiresUtcTicks <= now
+                )
+            )
+            .ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(
+                            row => row.State,
+                            WebhookMessageState.FanningOut
+                        )
+                        .SetProperty(row => row.LeaseToken, (Guid?)token)
+                        .SetProperty(
+                            row => row.LeaseExpiresUtcTicks,
+                            (long?)until
+                        ),
+                cancellationToken
+            );
+        return claimed == 1;
+    }
+
+    // One transaction: the deliveries, then the mark to FannedOut under the
+    // lease token. A mark that changes no row rolls the inserts back.
+    private async Task<bool> FanOutOneAsync(
+        string id,
+        Guid token,
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await open(cancellationToken);
+        var message = await context
+            .Set<WebhookMessageRecord>()
+            .AsNoTracking()
+            .Where(row => row.Id == id && row.LeaseToken == token)
+            .Select(row => new
+            {
+                row.Scope,
+                row.Type,
+                row.CreatedUtcTicks,
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (message is null)
+        {
+            return false;
+        }
+        var matches = new List<Guid>();
+        if (!WebhookKeys.IsReservedType(message.Type))
+        {
+            bool visible =
+                runtime.Registry.Find(message.Type) is not null
+                && (
+                    runtime.Ports.TypeAccess is not { } access
+                    || await access.VisibleAsync(
+                        message.Scope,
+                        message.Type,
+                        cancellationToken
+                    )
+                );
+            if (visible)
+            {
+                var candidates = await context
+                    .Set<WebhookSubscriptionRecord>()
+                    .AsNoTracking()
+                    .Where(row =>
+                        row.Scope == message.Scope
+                        && row.State == WebhookSubscriptionState.Enabled
+                        && row.CreatedUtcTicks <= message.CreatedUtcTicks
+                    )
+                    .Select(row => new
+                    {
+                        row.Id,
+                        row.AllTypes,
+                        row.Types,
+                    })
+                    .ToArrayAsync(cancellationToken);
+                matches.AddRange(
+                    candidates
+                        .Where(row =>
+                            row.AllTypes
+                            || row.Types.Split(' ').Contains(message.Type)
+                        )
+                        .Select(row => row.Id)
+                );
+            }
+        }
+        Guid[] existing = await context
+            .Set<WebhookDeliveryRecord>()
+            .AsNoTracking()
+            .Where(row => row.MessageId == id)
+            .Select(row => row.SubscriptionId)
+            .ToArrayAsync(cancellationToken);
+        foreach (Guid subscription in matches.Except(existing))
+        {
+            context
+                .Set<WebhookDeliveryRecord>()
+                .Add(
+                    new()
+                    {
+                        Id = Guid.NewGuid(),
+                        MessageId = id,
+                        SubscriptionId = subscription,
+                        Scope = message.Scope,
+                        State = WebhookDeliveryState.Pending,
+                        CreatedUtcTicks = Now(),
+                        DueUtcTicks = message.CreatedUtcTicks,
+                        AgeFromUtcTicks = message.CreatedUtcTicks,
+                    }
+                );
+        }
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            int marked = await context
+                .Set<WebhookMessageRecord>()
+                .Where(row =>
+                    row.Id == id
+                    && row.LeaseToken == token
+                    && row.State == WebhookMessageState.FanningOut
+                )
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(
+                                row => row.State,
+                                WebhookMessageState.FannedOut
+                            )
+                            .SetProperty(row => row.LeaseToken, (Guid?)null)
+                            .SetProperty(
+                                row => row.LeaseExpiresUtcTicks,
+                                (long?)null
+                            ),
+                    cancellationToken
+                );
+            if (marked != 1)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return false;
+            }
+            await transaction.CommitAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            // Another node fanned the message out after our lease expired.
+            await transaction.RollbackAsync(CancellationToken.None);
+            return false;
+        }
+    }
+
+    // ---- Claim and send --------------------------------------------------
+
+    private IQueryable<WebhookDeliveryRecord> Claimable(
+        DbContext context,
+        long now
+    ) =>
+        context
+            .Set<WebhookDeliveryRecord>()
+            .Where(row =>
+                (
+                    row.State == WebhookDeliveryState.Pending
+                        && row.DueUtcTicks <= now
+                    || row.State == WebhookDeliveryState.Leased
+                        && row.LeaseExpiresUtcTicks <= now
+                )
+                && (
+                    row.Ping
+                    || context
+                        .Set<WebhookSubscriptionRecord>()
+                        .Any(subscription =>
+                            subscription.Id == row.SubscriptionId
+                            && subscription.State
+                                == WebhookSubscriptionState.Enabled
+                            && (
+                                subscription.PausedUntilUtcTicks == null
+                                || subscription.PausedUntilUtcTicks <= now
+                            )
+                        )
+                )
+            );
+
+    // The scopes with claimable rows come first, earliest due first, then the
+    // rows of each, so a scope with a thousand due rows never hides another
+    // scope. A scope is read for its subscriptions, and each subscription for
+    // its earliest rows, within the in-flight caps. The rows are taken round
+    // robin across scopes, starting at a different scope on each pass.
+    private async Task<List<Guid>> ChooseAsync(
+        DbContext context,
+        long now,
+        CancellationToken cancellationToken
+    )
+    {
+        int batch = runtime.Store.BatchSize;
+        var scopes = await Claimable(context, now)
+            .GroupBy(row => row.Scope)
+            .Select(group => new
+            {
+                Scope = group.Key,
+                Due = group.Min(row => row.DueUtcTicks),
+            })
+            .OrderBy(item => item.Due)
+            .ThenBy(item => item.Scope)
+            .Take(batch)
+            .ToArrayAsync(cancellationToken);
+        if (scopes.Length == 0)
+        {
+            return [];
+        }
+        string[] names = [.. scopes.Select(item => item.Scope)];
+        var flying = await context
+            .Set<WebhookDeliveryRecord>()
+            .AsNoTracking()
+            .Where(row =>
+                names.Contains(row.Scope)
+                && row.State == WebhookDeliveryState.Leased
+                && row.LeaseExpiresUtcTicks > now
+            )
+            .GroupBy(row => new { row.Scope, row.SubscriptionId })
+            .Select(group => new
+            {
+                group.Key.Scope,
+                group.Key.SubscriptionId,
+                Count = group.Count(),
+            })
+            .ToArrayAsync(cancellationToken);
+        var perScope = new List<Queue<Guid>>();
+        foreach (var item in scopes)
+        {
+            int room =
+                Settings.PerScopeInFlight
+                - flying
+                    .Where(row => row.Scope == item.Scope)
+                    .Sum(row => row.Count);
+            var ids = new Queue<Guid>();
+            if (room > 0)
+            {
+                var subscriptions = await Claimable(context, now)
+                    .Where(row => row.Scope == item.Scope)
+                    .GroupBy(row => row.SubscriptionId)
+                    .Select(group => new
+                    {
+                        Subscription = group.Key,
+                        Due = group.Min(row => row.DueUtcTicks),
+                    })
+                    .OrderBy(entry => entry.Due)
+                    .Take(room)
+                    .ToArrayAsync(cancellationToken);
+                foreach (var subscription in subscriptions)
+                {
+                    int cap = Math.Min(
+                        room - ids.Count,
+                        Settings.PerSubscriptionInFlight
+                            - flying
+                                .Where(row =>
+                                    row.SubscriptionId
+                                    == subscription.Subscription
+                                )
+                                .Sum(row => row.Count)
+                    );
+                    if (cap <= 0)
+                    {
+                        continue;
+                    }
+                    Guid[] rows = await Claimable(context, now)
+                        .Where(row =>
+                            row.Scope == item.Scope
+                            && row.SubscriptionId == subscription.Subscription
+                        )
+                        .OrderBy(row => row.DueUtcTicks)
+                        .ThenBy(row => row.Id)
+                        .Take(cap)
+                        .Select(row => row.Id)
+                        .ToArrayAsync(cancellationToken);
+                    foreach (Guid id in rows)
+                    {
+                        ids.Enqueue(id);
+                    }
+                }
+            }
+            if (ids.Count > 0)
+            {
+                perScope.Add(ids);
+            }
+        }
+        var chosen = new List<Guid>();
+        if (perScope.Count == 0)
+        {
+            return chosen;
+        }
+        int start = Interlocked.Increment(ref _rotation) % perScope.Count;
+        while (chosen.Count < batch && perScope.Any(queue => queue.Count > 0))
+        {
+            for (
+                int offset = 0;
+                offset < perScope.Count && chosen.Count < batch;
+                offset++
+            )
+            {
+                Queue<Guid> queue = perScope[(start + offset) % perScope.Count];
+                if (queue.Count > 0)
+                {
+                    chosen.Add(queue.Dequeue());
+                }
+            }
+        }
+        return chosen;
+    }
+
+    // Restarts the lease for the whole send and its marks; only the holder of
+    // an unexpired lease succeeds.
+    private async Task<bool> RenewAsync(Guid id, Guid token)
+    {
+        int changed = await MarkAsync(
+            async (context, cancel) =>
+            {
+                long now = Now();
+                long until = now + Lease.Ticks;
+                return await context
+                    .Set<WebhookDeliveryRecord>()
+                    .Where(row =>
+                        row.Id == id
+                        && row.LeaseToken == token
+                        && row.State == WebhookDeliveryState.Leased
+                        && row.LeaseExpiresUtcTicks > now
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update.SetProperty(
+                                row => row.LeaseExpiresUtcTicks,
+                                (long?)until
+                            ),
+                        cancel
+                    );
+            },
+            1
+        );
+        return changed == 1;
+    }
+
+    private async Task ProcessAsync(WebhookDeliveryRecord row)
+    {
+        if (row.LeaseToken is not { } token)
+        {
+            return;
+        }
+        // Host shutdown never cancels a delivery that started: the send has
+        // its own timeout, and a cancelled delivery would be sent again.
+        if (!await RenewAsync(row.Id, token))
+        {
+            return;
+        }
+        if (Now() >= row.AgeFromUtcTicks + Settings.MaximumAge.Ticks)
+        {
+            await EndAsync(row, token, WebhookDeliveryEndReason.Expired);
+            return;
+        }
+        Loaded? loaded = await LoadAsync(row);
+        if (loaded is null)
+        {
+            await EndAsync(row, token, WebhookDeliveryEndReason.Disabled);
+            return;
+        }
+        if (!row.Ping && loaded.State != WebhookSubscriptionState.Enabled)
+        {
+            await EndAsync(row, token, WebhookDeliveryEndReason.Disabled);
+            return;
+        }
+        if (
+            loaded.MessageCreated < loaded.UrlChanged
+            && row.UrlAcceptedUtcTicks != loaded.UrlChanged
+        )
+        {
+            await EndAsync(row, token, WebhookDeliveryEndReason.UrlChanged);
+            return;
+        }
+        byte[] body;
+        List<byte[]> keys = [];
+        try
+        {
+            body = runtime.Payloads.Unprotect(
+                WebhookProtection.Message(
+                    Settings.ProtectionAuthority,
+                    databaseIndex,
+                    row.MessageId
+                ),
+                loaded.Sealed,
+                WebhookProtection.MaximumPayload(Settings)
+            );
+            foreach (WebhookSecretRecord secret in loaded.Secrets)
+            {
+                string text = runtime.Secrets.Unprotect(
+                    WebhookProtection.Secret(
+                        Settings.ProtectionAuthority,
+                        databaseIndex,
+                        row.SubscriptionId,
+                        secret.Id
+                    ),
+                    secret.Protected
+                );
+                if (StandardWebhookSigner.TryParseSecret(text, out byte[] key))
+                {
+                    keys.Add(key);
+                }
+            }
+        }
+        catch (CryptographicException)
+        {
+            runtime.Logger.LogError(
+                "Webhook delivery {DeliveryId} of database {Index} did not open.",
+                row.Id,
+                databaseIndex
+            );
+            await EndAsync(row, token, WebhookDeliveryEndReason.Unreadable);
+            return;
+        }
+        if (keys.Count == 0)
+        {
+            await EndAsync(row, token, WebhookDeliveryEndReason.Unreadable);
+            return;
+        }
+        WebhookSendOutcome outcome = await runtime.Sender.SendAsync(
+            new WebhookSend(
+                row.Scope,
+                row.SubscriptionId,
+                loaded.Url,
+                row.MessageId,
+                body,
+                keys
+            ),
+            CancellationToken.None
+        );
+        if (runtime.Logger.IsEnabled(LogLevel.Information))
+        {
+            runtime.Logger.LogInformation(
+                "Webhook delivery {DeliveryId} of subscription {SubscriptionId} on database {Index}, attempt {Attempt}: {Class}.",
+                row.Id,
+                row.SubscriptionId,
+                databaseIndex,
+                row.Attempts,
+                outcome.Class
+            );
+        }
+        if (outcome.Refusal == GuardedRefusal.NonPublicAddress)
+        {
+            runtime.Signals.AddressRefusedFor(row.SubscriptionId);
+        }
+        await CompleteAsync(row, token, outcome);
+    }
+
+    private sealed record Loaded(
+        WebhookSubscriptionState State,
+        Uri Url,
+        long UrlChanged,
+        long MessageCreated,
+        byte[] Sealed,
+        IReadOnlyList<WebhookSecretRecord> Secrets
+    )
+    {
+        public override string ToString() => "[loaded webhook delivery]";
+    }
+
+    // The subscription, the message and the live secrets, each of the
+    // delivery's own scope. Null when the subscription or message is gone.
+    private async Task<Loaded?> LoadAsync(WebhookDeliveryRecord row)
+    {
+        long now = Now();
+        using var budget = new CancellationTokenSource(
+            MarkTimeout,
+            runtime.Clock
+        );
+        await using DbContext context = await open(budget.Token);
+        var subscription = await context
+            .Set<WebhookSubscriptionRecord>()
+            .AsNoTracking()
+            .Where(item =>
+                item.Id == row.SubscriptionId && item.Scope == row.Scope
+            )
+            .Select(item => new
+            {
+                item.State,
+                item.Url,
+                item.UrlChangedUtcTicks,
+            })
+            .FirstOrDefaultAsync(budget.Token);
+        var message = await context
+            .Set<WebhookMessageRecord>()
+            .AsNoTracking()
+            .Where(item => item.Id == row.MessageId && item.Scope == row.Scope)
+            .Select(item => new { item.CreatedUtcTicks, item.Sealed })
+            .FirstOrDefaultAsync(budget.Token);
+        if (subscription is null || message is null)
+        {
+            return null;
+        }
+        WebhookSecretRecord[] secrets = await context
+            .Set<WebhookSecretRecord>()
+            .AsNoTracking()
+            .Where(item =>
+                item.SubscriptionId == row.SubscriptionId
+                && item.Scope == row.Scope
+                && (item.ExpiresUtcTicks == null || item.ExpiresUtcTicks > now)
+            )
+            .OrderBy(item => item.CreatedUtcTicks)
+            .ThenBy(item => item.Id)
+            .Take(WebhookKeys.MaximumSecrets)
+            .ToArrayAsync(budget.Token);
+        return new Loaded(
+            subscription.State,
+            new Uri(subscription.Url),
+            subscription.UrlChangedUtcTicks,
+            message.CreatedUtcTicks,
+            message.Sealed,
+            secrets
+        );
+    }
+
+    // ---- Marks -----------------------------------------------------------
+
+    // Ends a delivery without an attempt: its row only, under the lease.
+    private async Task EndAsync(
+        WebhookDeliveryRecord row,
+        Guid token,
+        WebhookDeliveryEndReason reason
+    )
+    {
+        long now = Now();
+        int changed = await MarkAsync(
+            async (context, cancel) =>
+                await context
+                    .Set<WebhookDeliveryRecord>()
+                    .Where(item =>
+                        item.Id == row.Id
+                        && item.LeaseToken == token
+                        && item.State == WebhookDeliveryState.Leased
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update
+                                .SetProperty(
+                                    item => item.State,
+                                    WebhookDeliveryState.Failed
+                                )
+                                .SetProperty(
+                                    item => item.EndReason,
+                                    (WebhookDeliveryEndReason?)reason
+                                )
+                                .SetProperty(
+                                    item => item.CompletedUtcTicks,
+                                    (long?)now
+                                )
+                                .SetProperty(
+                                    item => item.LeaseToken,
+                                    (Guid?)null
+                                )
+                                .SetProperty(
+                                    item => item.LeaseExpiresUtcTicks,
+                                    (long?)null
+                                ),
+                        cancel
+                    )
+        );
+        if (changed == 0)
+        {
+            return;
+        }
+        WebhookTelemetry.Count(
+            WebhookTelemetry.Completed,
+            "reason",
+            WebhookTelemetry.Name(reason)
+        );
+    }
+
+    // The attempt, the delivery's new state and the subscription's counters
+    // in one transaction. A delivery whose lease is gone changes nothing.
+    private async Task CompleteAsync(
+        WebhookDeliveryRecord row,
+        Guid token,
+        WebhookSendOutcome outcome
+    )
+    {
+        long now = Now();
+        bool delivered = outcome.Class == WebhookAttemptClass.Delivered;
+        WebhookDeliveryEndReason? ended = null;
+        long? retryDue = null;
+        if (!delivered)
+        {
+            if (row.Ping)
+            {
+                ended = WebhookDeliveryEndReason.Attempted;
+            }
+            else
+            {
+                TimeSpan delay = WebhookRetry.Delay(
+                    row.Attempts,
+                    Settings,
+                    outcome.RetryAfter
+                );
+                long due = now + delay.Ticks;
+                if (due >= row.AgeFromUtcTicks + Settings.MaximumAge.Ticks)
+                {
+                    ended = WebhookDeliveryEndReason.Expired;
+                }
+                else
+                {
+                    retryDue = due;
+                }
+            }
+        }
+        WebhookDeliveryState newState =
+            delivered ? WebhookDeliveryState.Delivered
+            : retryDue is not null ? WebhookDeliveryState.Pending
+            : WebhookDeliveryState.Failed;
+        long dueValue = retryDue ?? row.DueUtcTicks;
+        long? completedValue = retryDue is null ? now : null;
+        byte[]? excerpt = null;
+        if (outcome.Excerpt is { } text)
+        {
+            excerpt = runtime.Payloads.Protect(
+                WebhookProtection.Excerpt(
+                    Settings.ProtectionAuthority,
+                    databaseIndex,
+                    row.Id,
+                    row.Attempts
+                ),
+                Encoding.UTF8.GetBytes(text),
+                1024
+            );
+        }
+        int changed = await MarkAsync(
+            async (context, cancel) =>
+            {
+                await using IDbContextTransaction transaction =
+                    await context.Database.BeginTransactionAsync(cancel);
+                int marked = await context
+                    .Set<WebhookDeliveryRecord>()
+                    .Where(item =>
+                        item.Id == row.Id
+                        && item.LeaseToken == token
+                        && item.State == WebhookDeliveryState.Leased
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update
+                                .SetProperty(item => item.State, newState)
+                                .SetProperty(item => item.EndReason, ended)
+                                .SetProperty(item => item.DueUtcTicks, dueValue)
+                                .SetProperty(
+                                    item => item.CompletedUtcTicks,
+                                    completedValue
+                                )
+                                .SetProperty(
+                                    item => item.LastClass,
+                                    (WebhookAttemptClass?)outcome.Class
+                                )
+                                .SetProperty(
+                                    item => item.LastStatus,
+                                    outcome.StatusCode
+                                )
+                                .SetProperty(
+                                    item => item.LeaseToken,
+                                    (Guid?)null
+                                )
+                                .SetProperty(
+                                    item => item.LeaseExpiresUtcTicks,
+                                    (long?)null
+                                ),
+                        cancel
+                    );
+                if (marked == 0)
+                {
+                    await transaction.RollbackAsync(cancel);
+                    return 0;
+                }
+                context
+                    .Set<WebhookAttemptRecord>()
+                    .Add(
+                        new()
+                        {
+                            DeliveryId = row.Id,
+                            Number = row.Attempts,
+                            Scope = row.Scope,
+                            AtUtcTicks = now,
+                            Class = outcome.Class,
+                            Status = outcome.StatusCode,
+                            DurationMilliseconds = outcome.DurationMilliseconds,
+                            SealedExcerpt = excerpt,
+                        }
+                    );
+                await context.SaveChangesAsync(cancel);
+                if (!row.Ping)
+                {
+                    await SubscriptionEffectsAsync(
+                        context,
+                        row,
+                        outcome,
+                        now,
+                        retryDue,
+                        cancel
+                    );
+                }
+                await transaction.CommitAsync(cancel);
+                return 1;
+            }
+        );
+        if (changed == 0)
+        {
+            return;
+        }
+        WebhookTelemetry.Count(
+            WebhookTelemetry.Attempts,
+            "class",
+            WebhookTelemetry.Name(outcome.Class)
+        );
+        if (outcome.DurationMilliseconds is { } milliseconds)
+        {
+            WebhookTelemetry.AttemptDuration.Record(milliseconds / 1000d);
+        }
+        if (retryDue is null)
+        {
+            WebhookTelemetry.Count(
+                WebhookTelemetry.Completed,
+                "reason",
+                WebhookTelemetry.Name(delivered ? null : ended)
+            );
+        }
+    }
+
+    // A 2xx clears the failure state. Any other answer starts or extends it,
+    // keeps the 410 streak and pauses the subscription until the next
+    // attempt, so a dead endpoint with many queued messages costs a few
+    // attempts per pause window.
+    private static async Task SubscriptionEffectsAsync(
+        DbContext context,
+        WebhookDeliveryRecord row,
+        WebhookSendOutcome outcome,
+        long now,
+        long? retryDue,
+        CancellationToken cancellationToken
+    )
+    {
+        DbSet<WebhookSubscriptionRecord> set =
+            context.Set<WebhookSubscriptionRecord>();
+        Guid id = row.SubscriptionId;
+        if (outcome.Class == WebhookAttemptClass.Delivered)
+        {
+            await set.Where(item =>
+                    item.Id == id
+                    && (
+                        item.FailingSinceUtcTicks != null
+                        || item.PausedUntilUtcTicks != null
+                        || item.GoneStreak > 0
+                        || item.FailureCount > 0
+                        || item.Warned
+                    )
+                )
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(
+                                item => item.FailingSinceUtcTicks,
+                                (long?)null
+                            )
+                            .SetProperty(item => item.FailureCount, 0)
+                            .SetProperty(item => item.GoneStreak, 0)
+                            .SetProperty(
+                                item => item.GoneSinceUtcTicks,
+                                (long?)null
+                            )
+                            .SetProperty(
+                                item => item.GoneLastUtcTicks,
+                                (long?)null
+                            )
+                            .SetProperty(
+                                item => item.PausedUntilUtcTicks,
+                                (long?)null
+                            )
+                            .SetProperty(item => item.Warned, false)
+                            .SetProperty(item => item.NoticeSent, false),
+                    cancellationToken
+                );
+            return;
+        }
+        if (outcome.Class == WebhookAttemptClass.Gone)
+        {
+            await set.Where(item => item.Id == id)
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(
+                                item => item.FailingSinceUtcTicks,
+                                item => item.FailingSinceUtcTicks ?? now
+                            )
+                            .SetProperty(
+                                item => item.FailureCount,
+                                item => item.FailureCount + 1
+                            )
+                            .SetProperty(
+                                item => item.GoneStreak,
+                                item => item.GoneStreak + 1
+                            )
+                            .SetProperty(
+                                item => item.GoneSinceUtcTicks,
+                                item => item.GoneSinceUtcTicks ?? now
+                            )
+                            .SetProperty(
+                                item => item.GoneLastUtcTicks,
+                                (long?)now
+                            ),
+                    cancellationToken
+                );
+        }
+        else
+        {
+            await set.Where(item => item.Id == id)
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(
+                                item => item.FailingSinceUtcTicks,
+                                item => item.FailingSinceUtcTicks ?? now
+                            )
+                            .SetProperty(
+                                item => item.FailureCount,
+                                item => item.FailureCount + 1
+                            )
+                            .SetProperty(item => item.GoneStreak, 0)
+                            .SetProperty(
+                                item => item.GoneSinceUtcTicks,
+                                (long?)null
+                            )
+                            .SetProperty(
+                                item => item.GoneLastUtcTicks,
+                                (long?)null
+                            ),
+                    cancellationToken
+                );
+        }
+        if (retryDue is not { } due)
+        {
+            return;
+        }
+        await set.Where(item =>
+                item.Id == id
+                && (
+                    item.PausedUntilUtcTicks == null
+                    || item.PausedUntilUtcTicks < due
+                )
+            )
+            .ExecuteUpdateAsync(
+                update =>
+                    update.SetProperty(
+                        item => item.PausedUntilUtcTicks,
+                        (long?)due
+                    ),
+                cancellationToken
+            );
+        long? paused = await set.AsNoTracking()
+            .Where(item => item.Id == id)
+            .Select(item => item.PausedUntilUtcTicks)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (paused is { } until)
+        {
+            await context
+                .Set<WebhookDeliveryRecord>()
+                .Where(item =>
+                    item.SubscriptionId == id
+                    && item.Id != row.Id
+                    && item.State == WebhookDeliveryState.Pending
+                    && item.DueUtcTicks < until
+                )
+                .ExecuteUpdateAsync(
+                    update =>
+                        update.SetProperty(item => item.DueUtcTicks, until),
+                    cancellationToken
+                );
+        }
+    }
+
+    // A mark runs on its own token, not the host's: the POST may already have
+    // been sent. A database error is retried a few times, then logged; the
+    // lease expires and the delivery is sent again.
+    private async Task<int> MarkAsync(
+        Func<DbContext, CancellationToken, Task<int>> mark,
+        int attempts = MarkAttempts
+    )
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(
+                    MarkTimeout,
+                    runtime.Clock
+                );
+                await using DbContext context = await open(timeout.Token);
+                return await mark(context, timeout.Token);
+            }
+            catch (Exception error)
+                when (error
+                        is DbException
+                            or DbUpdateException
+                            or TimeoutException
+                            or OperationCanceledException
+                )
+            {
+                if (attempt >= attempts)
+                {
+                    runtime.Logger.LogError(
+                        "A webhook delivery mark failed with {ErrorType}.",
+                        error.GetType().Name
+                    );
+                    return 0;
+                }
+                await Task.Delay(TimeSpan.FromMilliseconds(100 * attempt));
+            }
+        }
+    }
+}

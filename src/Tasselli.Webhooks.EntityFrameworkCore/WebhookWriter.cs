@@ -1,0 +1,407 @@
+using System.Buffers;
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Secrets;
+using Tasselli.Tenancy;
+using Tasselli.Webhooks;
+
+namespace Tasselli.Webhooks.EntityFrameworkCore;
+
+/// <summary>
+/// An event whose shape was checked and whose payload was written by
+/// PrepareAsync, outside any transaction.
+/// </summary>
+public sealed class PreparedWebhookEvent
+{
+    internal PreparedWebhookEvent(WebhookEvent webhookEvent, byte[] payload)
+    {
+        Event = webhookEvent;
+        Payload = payload;
+    }
+
+    /// <summary>The event.</summary>
+    public WebhookEvent Event { get; }
+
+    internal byte[] Payload { get; }
+
+    /// <summary>Redacted.</summary>
+    public override string ToString() => "[prepared webhook event]";
+}
+
+/// <summary>
+/// Adds webhook messages to the caller's context inside the caller's
+/// transaction; nothing is saved until the caller saves. A shape error throws
+/// ArgumentException before anything is read; a context that is not the
+/// scope's database throws WebhookException with Webhooks.WrongStore; a
+/// source key already stored in the scope returns Duplicate with the stored
+/// id. Source keys under "tasselli:" and types under "tasselli." are refused.
+/// </summary>
+public interface IWebhookWriter
+{
+    /// <summary>Validates the shape and writes the payload; reads nothing from the database.</summary>
+    Task<PreparedWebhookEvent> PrepareAsync(
+        WebhookEvent webhookEvent,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>Adds the message and its subject rows to the context.</summary>
+    Task<WebhookPublishResult> PublishAsync(
+        PreparedWebhookEvent prepared,
+        DbContext context,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>Prepares and adds the event.</summary>
+    Task<WebhookPublishResult> PublishAsync(
+        WebhookEvent webhookEvent,
+        DbContext context,
+        CancellationToken cancellationToken = default
+    );
+}
+
+/// <summary>Publishes in a context of its own, for a caller with no business transaction.</summary>
+public interface IWebhookPublisher
+{
+    /// <summary>Saves in a context of its own; a source key race returns Duplicate.</summary>
+    Task<WebhookPublishResult> PublishAndSaveAsync(
+        WebhookEvent webhookEvent,
+        CancellationToken cancellationToken = default
+    );
+}
+
+// The protection scopes of the sealed values: bound to the authority, the
+// database, and the row, so a value copied elsewhere does not open.
+internal static class WebhookProtection
+{
+    public static SecretProtectionScope Message(
+        string authority,
+        short database,
+        string messageId
+    ) =>
+        new(
+            authority,
+            [
+                "message",
+                database.ToString(CultureInfo.InvariantCulture),
+                messageId,
+            ]
+        );
+
+    public static SecretProtectionScope Secret(
+        string authority,
+        short database,
+        Guid subscriptionId,
+        Guid secretId
+    ) =>
+        new(
+            authority,
+            [
+                "secret",
+                database.ToString(CultureInfo.InvariantCulture),
+                subscriptionId.ToString("D"),
+                secretId.ToString("D"),
+            ]
+        );
+
+    public static SecretProtectionScope Excerpt(
+        string authority,
+        short database,
+        Guid deliveryId,
+        int number
+    ) =>
+        new(
+            authority,
+            [
+                "excerpt",
+                database.ToString(CultureInfo.InvariantCulture),
+                deliveryId.ToString("D"),
+                number.ToString(CultureInfo.InvariantCulture),
+            ]
+        );
+
+    // The payload is the data, at most MaximumDataBytes, and the envelope.
+    public static int MaximumPayload(WebhookOptions options) =>
+        options.MaximumDataBytes + 512;
+}
+
+internal sealed class EfWebhookWriter(
+    WebhookTypeRegistry registry,
+    ITenantDatabaseRouter router,
+    IBinarySecretProtector protector,
+    IOptions<WebhookOptions> options,
+    TimeProvider clock
+) : IWebhookWriter
+{
+    public Task<PreparedWebhookEvent> PrepareAsync(
+        WebhookEvent webhookEvent,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult(Prepare(webhookEvent));
+
+    public Task<WebhookPublishResult> PublishAsync(
+        PreparedWebhookEvent prepared,
+        DbContext context,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(prepared);
+        return PublishCoreAsync(prepared, context, cancellationToken);
+    }
+
+    public async Task<WebhookPublishResult> PublishAsync(
+        WebhookEvent webhookEvent,
+        DbContext context,
+        CancellationToken cancellationToken = default
+    ) =>
+        await PublishCoreAsync(
+            await PrepareAsync(webhookEvent, cancellationToken),
+            context,
+            cancellationToken
+        );
+
+    internal PreparedWebhookEvent Prepare(WebhookEvent webhookEvent)
+    {
+        ArgumentNullException.ThrowIfNull(webhookEvent);
+        WebhookOptions settings = options.Value;
+        if (
+            !WebhookKeys.IsScope(webhookEvent.Scope)
+            || !WebhookKeys.IsSourceKey(webhookEvent.SourceKey)
+        )
+        {
+            throw Invalid(
+                "Invalid scope or source key: a source key under \"tasselli:\" belongs to Tasselli."
+            );
+        }
+        if (
+            WebhookKeys.IsReservedType(webhookEvent.Type)
+            || registry.Find(webhookEvent.Type) is null
+        )
+        {
+            throw Invalid("The webhook type is not declared.");
+        }
+        if (
+            webhookEvent.Data.ValueKind != JsonValueKind.Object
+            || webhookEvent.SubjectKeys.IsDefault
+            || webhookEvent.SubjectKeys.Length > WebhookKeys.MaximumSubjectKeys
+            || !webhookEvent.SubjectKeys.All(WebhookKeys.IsSubjectKey)
+        )
+        {
+            throw Invalid(
+                "Data is a JSON object and SubjectKeys holds at most 8 valid keys."
+            );
+        }
+        byte[] data = JsonSerializer.SerializeToUtf8Bytes(webhookEvent.Data);
+        if (data.Length > settings.MaximumDataBytes)
+        {
+            throw Invalid("Data is larger than MaximumDataBytes.");
+        }
+        DateTimeOffset occurred = webhookEvent.OccurredAt ?? clock.GetUtcNow();
+        var buffer = new ArrayBufferWriter<byte>(data.Length + 128);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("type", webhookEvent.Type);
+            writer.WriteString(
+                "timestamp",
+                occurred.UtcDateTime.ToString(
+                    "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
+                    CultureInfo.InvariantCulture
+                )
+            );
+            writer.WritePropertyName("data");
+            writer.WriteRawValue(data, skipInputValidation: true);
+            writer.WriteEndObject();
+        }
+        return new PreparedWebhookEvent(
+            webhookEvent,
+            buffer.WrittenSpan.ToArray()
+        );
+    }
+
+    // The stored or added message with this source key in the scope.
+    internal static async Task<string?> FindAsync(
+        DbContext context,
+        string scope,
+        string sourceKey,
+        CancellationToken cancellationToken
+    )
+    {
+        WebhookMessageRecord? added = context
+            .ChangeTracker.Entries<WebhookMessageRecord>()
+            .Where(entry => entry.State != EntityState.Deleted)
+            .Select(entry => entry.Entity)
+            .FirstOrDefault(row =>
+                row.Scope == scope && row.SourceKey == sourceKey
+            );
+        if (added is not null)
+        {
+            return added.Id;
+        }
+        string[] found = await context
+            .Set<WebhookMessageRecord>()
+            .AsNoTracking()
+            .Where(row => row.Scope == scope && row.SourceKey == sourceKey)
+            .Select(row => row.Id)
+            .Take(1)
+            .ToArrayAsync(cancellationToken);
+        return found.Length == 0 ? null : found[0];
+    }
+
+    private async Task<WebhookPublishResult> PublishCoreAsync(
+        PreparedWebhookEvent prepared,
+        DbContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        WebhookEvent webhookEvent = prepared.Event;
+        TenantDatabase database = await GuardAsync(
+            webhookEvent.Scope,
+            context,
+            cancellationToken
+        );
+        string? stored = await FindAsync(
+            context,
+            webhookEvent.Scope,
+            webhookEvent.SourceKey,
+            cancellationToken
+        );
+        if (stored is not null)
+        {
+            WebhookTelemetry.Count(
+                WebhookTelemetry.Published,
+                "outcome",
+                "duplicate"
+            );
+            return new WebhookPublishResult(stored, true);
+        }
+        WebhookOptions settings = options.Value;
+        string id = "msg_" + Guid.NewGuid().ToString("N");
+        byte[] sealedPayload = protector.Protect(
+            WebhookProtection.Message(
+                settings.ProtectionAuthority,
+                database.Index,
+                id
+            ),
+            prepared.Payload,
+            WebhookProtection.MaximumPayload(settings)
+        );
+        context
+            .Set<WebhookMessageRecord>()
+            .Add(
+                new()
+                {
+                    Id = id,
+                    Scope = webhookEvent.Scope,
+                    Type = webhookEvent.Type,
+                    SourceKey = webhookEvent.SourceKey,
+                    CreatedUtcTicks = clock.GetUtcNow().UtcTicks,
+                    State = WebhookMessageState.Pending,
+                    Sealed = sealedPayload,
+                }
+            );
+        foreach (
+            string subject in webhookEvent.SubjectKeys.Distinct(
+                StringComparer.Ordinal
+            )
+        )
+        {
+            context
+                .Set<WebhookMessageSubjectRecord>()
+                .Add(new() { MessageId = id, SubjectKey = subject });
+        }
+        WebhookTelemetry.Count(WebhookTelemetry.Published, "outcome", "stored");
+        return new WebhookPublishResult(id, false);
+    }
+
+    // The context must be the database the router names for the scope.
+    private async Task<TenantDatabase> GuardAsync(
+        string scope,
+        DbContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        short? index = await router.IndexOfAsync(context, cancellationToken);
+        TenantDatabase? database = await router.ForScopeAsync(
+            scope,
+            cancellationToken
+        );
+        if (index is null || database is null || database.Index != index)
+        {
+            throw new WebhookException(WebhookErrors.WrongStore);
+        }
+        return database;
+    }
+
+    // A shape error is a programming error of the publisher.
+    private static ArgumentException Invalid(string message) => new(message);
+}
+
+internal sealed class EfWebhookPublisher(
+    IWebhookWriter writer,
+    ITenantDatabaseRouter router
+) : IWebhookPublisher
+{
+    public async Task<WebhookPublishResult> PublishAndSaveAsync(
+        WebhookEvent webhookEvent,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(webhookEvent);
+        PreparedWebhookEvent prepared = await writer.PrepareAsync(
+            webhookEvent,
+            cancellationToken
+        );
+        TenantDatabase database = await router.ForScopeAsync(
+            webhookEvent.Scope,
+            cancellationToken
+        ) ?? throw new WebhookException(WebhookErrors.WrongStore);
+        DbUpdateException? failure = null;
+        await using (
+            DbContext context = await router.OpenAsync(
+                database,
+                TenantDatabaseAccess.Application,
+                cancellationToken
+            )
+        )
+        {
+            try
+            {
+                WebhookPublishResult result = await writer.PublishAsync(
+                    prepared,
+                    context,
+                    cancellationToken
+                );
+                await context.SaveChangesAsync(cancellationToken);
+                return result;
+            }
+            catch (DbUpdateException error)
+            {
+                // The unique key (scope, source key) lets one publisher win.
+                failure = error;
+            }
+        }
+        await using DbContext reader = await router.OpenAsync(
+            database,
+            TenantDatabaseAccess.Application,
+            cancellationToken
+        );
+        string? stored = await EfWebhookWriter.FindAsync(
+            reader,
+            webhookEvent.Scope,
+            webhookEvent.SourceKey,
+            cancellationToken
+        );
+        if (stored is null)
+        {
+            System
+                .Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(
+                    failure!
+                )
+                .Throw();
+        }
+        return new WebhookPublishResult(stored!, true);
+    }
+}

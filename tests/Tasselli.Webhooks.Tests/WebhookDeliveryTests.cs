@@ -1,0 +1,749 @@
+using System.Net;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Kernel.Webhooks;
+using Tasselli.Webhooks;
+using Tasselli.Webhooks.EntityFrameworkCore;
+
+namespace Tasselli.Integrations.Tests;
+
+public sealed class WebhookDeliveryTests
+{
+    [Fact]
+    public Task ADeliveredPostCompletesAndClearsTheFailureState() =>
+        DeliveredAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerADeliveredPostCompletesAndClearsTheFailureState() =>
+        DeliveredAsync(true);
+
+    [Theory]
+    [InlineData(400)]
+    [InlineData(401)]
+    [InlineData(404)]
+    [InlineData(429)]
+    [InlineData(500)]
+    [InlineData(302)]
+    public async Task EveryNon2xxIsRetriedWithABackoffAndPausesTheSubscription(
+        int status
+    )
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(
+            status,
+            Location: "https://other.example.com/"
+        );
+        Guid subscription = await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+        await fixture.PassAsync();
+        WebhookDeliveryRecord delivery = Assert.Single(
+            await fixture.DeliveriesAsync()
+        );
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+        Assert.Equal(WebhookDeliveryState.Pending, delivery.State);
+        Assert.Equal(1, delivery.Attempts);
+        Assert.Equal(WebhookAttemptClass.Status, delivery.LastClass);
+        Assert.Equal(status, delivery.LastStatus);
+        Assert.InRange(
+            delivery.DueUtcTicks - now,
+            TimeSpan.FromSeconds(5).Ticks,
+            TimeSpan.FromSeconds(10).Ticks
+        );
+        WebhookSubscriptionRecord record = await fixture.SubscriptionAsync(
+            subscription
+        );
+        Assert.Equal(delivery.DueUtcTicks, record.PausedUntilUtcTicks);
+        Assert.Equal(now, record.FailingSinceUtcTicks);
+        Assert.Equal(1, record.FailureCount);
+        Assert.Single(fixture.Receiver.Requests);
+    }
+
+    [Fact]
+    public async Task ARetryAfterAnswerReplacesTheDelayWithinTheCaps()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        await fixture.SubscribeAsync();
+        long start = fixture.Clock.GetUtcNow().UtcTicks;
+        foreach (
+            (string header, TimeSpan expected) in new[]
+            {
+                ("120", TimeSpan.FromSeconds(120)),
+                ("1", TimeSpan.FromSeconds(10)),
+                ("999999", TimeSpan.FromHours(1)),
+            }
+        )
+        {
+            fixture.Receiver.Answer = _ => new ReceiverAnswer(
+                503,
+                RetryAfter: header
+            );
+            await fixture.PublishAsync();
+            await fixture.PassAsync();
+            WebhookDeliveryRecord delivery = (
+                await fixture.DeliveriesAsync()
+            ).Last();
+            Assert.Equal(start + expected.Ticks, delivery.DueUtcTicks);
+            // Reset the clock-bound state for the next publication.
+            await using WebhookStoreFixture.WebhookContext context =
+                fixture.Open();
+            await context.Set<WebhookDeliveryRecord>().ExecuteDeleteAsync();
+            await context
+                .Set<WebhookSubscriptionRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(
+                        row => row.PausedUntilUtcTicks,
+                        (long?)null
+                    )
+                );
+        }
+    }
+
+    [Fact]
+    public async Task ASlowReceiverIsATimeoutWithADuration()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(configure: options =>
+                options.Timeout = TimeSpan.FromSeconds(1)
+            );
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(
+            200,
+            Delay: TimeSpan.FromSeconds(5)
+        );
+        await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+        await fixture.PassAsync();
+        WebhookDeliveryRecord delivery = Assert.Single(
+            await fixture.DeliveriesAsync()
+        );
+        Assert.Equal(WebhookDeliveryState.Pending, delivery.State);
+        Assert.Equal(WebhookAttemptClass.Timeout, delivery.LastClass);
+        WebhookAttemptRecord attempt = await fixture.ReadAsync(context =>
+            context.Set<WebhookAttemptRecord>().AsNoTracking().SingleAsync()
+        );
+        Assert.NotNull(attempt.DurationMilliseconds);
+    }
+
+    [Theory]
+    [InlineData("10.0.0.5")]
+    [InlineData("127.0.0.1")]
+    [InlineData("169.254.169.254")]
+    public async Task ARefusedAddressIsUnreachableWithNoDurationAndOneSignal(
+        string address
+    )
+    {
+        var signals = new CapturedSignals();
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(extra: services =>
+                services.AddSingleton<ISecuritySignalWriter>(signals)
+            );
+        fixture.Network.Names["hooks.example.com"] = [IPAddress.Parse(address)];
+        await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+        await fixture.PassAsync();
+        await fixture.PublishAsync();
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        await fixture.PassAsync();
+        WebhookAttemptRecord[] attempts = await fixture.ReadAsync(context =>
+            context.Set<WebhookAttemptRecord>().AsNoTracking().ToArrayAsync()
+        );
+        // The first delivery is tried again with the second.
+        Assert.Equal(3, attempts.Length);
+        Assert.All(attempts, attempt =>
+        {
+            Assert.Equal(WebhookAttemptClass.Unreachable, attempt.Class);
+            Assert.Null(attempt.DurationMilliseconds);
+            Assert.Null(attempt.Status);
+        });
+        Assert.Empty(fixture.Receiver.Requests);
+        SecuritySignal signal = Assert.Single(signals.Written);
+        Assert.Equal("tasselli.webhook.address-refused", signal.Rule);
+        Assert.Equal(SecuritySeverity.Medium, signal.Severity);
+        Assert.DoesNotContain("token", signal.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ADeliveryPastItsAgeEndsExpiredWithoutASend()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(configure: options =>
+                options.MaximumAge = TimeSpan.FromHours(1)
+            );
+        await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+        await fixture.Worker().FanOutAsync(default);
+        fixture.Clock.Advance(TimeSpan.FromHours(2));
+        await fixture.Worker().DispatchOnceAsync(default);
+        WebhookDeliveryRecord delivery = Assert.Single(
+            await fixture.DeliveriesAsync()
+        );
+        Assert.Equal(WebhookDeliveryState.Failed, delivery.State);
+        Assert.Equal(WebhookDeliveryEndReason.Expired, delivery.EndReason);
+        Assert.Empty(fixture.Receiver.Requests);
+    }
+
+    [Fact]
+    public async Task ARetryThatWouldComeAfterTheAgeEndsExpired()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(configure: options =>
+                options.MaximumAge = TimeSpan.FromHours(1)
+            );
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(500);
+        await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+        await fixture.Worker().FanOutAsync(default);
+        fixture.Clock.Advance(TimeSpan.FromHours(1) - TimeSpan.FromSeconds(2));
+        await fixture.Worker().DispatchOnceAsync(default);
+        WebhookDeliveryRecord delivery = Assert.Single(
+            await fixture.DeliveriesAsync()
+        );
+        Assert.Equal(WebhookDeliveryState.Failed, delivery.State);
+        Assert.Equal(WebhookDeliveryEndReason.Expired, delivery.EndReason);
+        Assert.Equal(WebhookAttemptClass.Status, delivery.LastClass);
+        Assert.Equal(
+            1,
+            await fixture.ReadAsync(context =>
+                context.Set<WebhookAttemptRecord>().CountAsync()
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ThreeGoneAnswersOverAnHourDisableTheSubscription()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(410);
+        Guid subscription = await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            await fixture.PassAsync();
+            if (attempt < 2)
+            {
+                fixture.Clock.Advance(TimeSpan.FromMinutes(40));
+            }
+        }
+        WebhookSubscriptionRecord before = await fixture.SubscriptionAsync(
+            subscription
+        );
+        Assert.Equal(3, before.GoneStreak);
+        Assert.Equal(WebhookSubscriptionState.Enabled, before.State);
+        await fixture.Worker().MaintainAsync(default);
+        WebhookSubscriptionRecord after = await fixture.SubscriptionAsync(
+            subscription
+        );
+        Assert.Equal(WebhookSubscriptionState.Disabled, after.State);
+        Assert.Equal(WebhookDisableReason.Gone, after.DisabledReason);
+        WebhookDeliveryRecord delivery = Assert.Single(
+            await fixture.DeliveriesAsync()
+        );
+        Assert.Equal(WebhookDeliveryEndReason.Disabled, delivery.EndReason);
+    }
+
+    [Fact]
+    public async Task ThreeGoneAnswersWithinAnHourDoNot()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(410);
+        Guid subscription = await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            await fixture.PassAsync();
+            fixture.Clock.Advance(TimeSpan.FromMinutes(20));
+        }
+        await fixture.Worker().MaintainAsync(default);
+        WebhookSubscriptionRecord record = await fixture.SubscriptionAsync(
+            subscription
+        );
+        Assert.Equal(3, record.GoneStreak);
+        Assert.Equal(WebhookSubscriptionState.Enabled, record.State);
+    }
+
+    [Fact]
+    public async Task ASuccessOrAnotherStatusResetsTheGoneStreak()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        Guid subscription = await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+        int[] statuses = [410, 410, 500, 410];
+        int[] expected = [1, 2, 0, 1];
+        for (int index = 0; index < statuses.Length; index++)
+        {
+            int status = statuses[index];
+            fixture.Receiver.Answer = _ => new ReceiverAnswer(status);
+            await fixture.PassAsync();
+            Assert.Equal(
+                expected[index],
+                (await fixture.SubscriptionAsync(subscription)).GoneStreak
+            );
+            fixture.Clock.Advance(TimeSpan.FromMinutes(30));
+        }
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(200);
+        await fixture.PassAsync();
+        WebhookSubscriptionRecord record = await fixture.SubscriptionAsync(
+            subscription
+        );
+        Assert.Equal(0, record.GoneStreak);
+        Assert.Null(record.GoneSinceUtcTicks);
+    }
+
+    [Fact]
+    public async Task AFailingSubscriptionIsPausedAndOthersAreStillClaimed()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        fixture.Receiver.Answer = request => new ReceiverAnswer(
+            request.Path.StartsWith("/dead", StringComparison.Ordinal)
+                ? 500
+                : 200
+        );
+        Guid dead = await fixture.SubscribeAsync(
+            "tenant",
+            "http://hooks.example.com:8080/dead"
+        );
+        for (int index = 0; index < 5; index++)
+        {
+            await fixture.PublishAsync();
+        }
+        (int fanned, int claimed) = await fixture.PassAsync();
+        Assert.Equal(5, fanned);
+        // PerSubscriptionInFlight is 2: two attempts, then the pause.
+        Assert.Equal(2, claimed);
+        WebhookSubscriptionRecord record = await fixture.SubscriptionAsync(
+            dead
+        );
+        Assert.NotNull(record.PausedUntilUtcTicks);
+        WebhookDeliveryRecord[] pending = (await fixture.DeliveriesAsync())
+            .Where(row => row.Attempts == 0)
+            .ToArray();
+        Assert.Equal(3, pending.Length);
+        Assert.All(pending, row =>
+            Assert.True(row.DueUtcTicks >= record.PausedUntilUtcTicks)
+        );
+        // Another subscription of the scope is not held back by the pause.
+        Guid healthy = await fixture.SubscribeAsync(
+            "tenant",
+            "http://hooks.example.com:8080/ok"
+        );
+        await fixture.PublishAsync();
+        (_, int again) = await fixture.PassAsync();
+        Assert.Equal(1, again);
+        Assert.Contains(await fixture.DeliveriesAsync(), row =>
+            row.SubscriptionId == healthy
+            && row.State == WebhookDeliveryState.Delivered
+        );
+        Assert.Equal(
+            2,
+            (await fixture.DeliveriesAsync()).Count(row =>
+                row.SubscriptionId == dead && row.Attempts == 1
+            )
+        );
+    }
+
+    [Fact]
+    public Task CapsAndRoundRobinKeepOneScopeFromFillingTheBatch() =>
+        CapsAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerCapsAndRoundRobinKeepOneScopeFromFillingTheBatch() =>
+        CapsAsync(true);
+
+    [Fact]
+    public Task ARoundRobinBatchTakesRowsFromEveryScope() =>
+        RoundRobinAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerARoundRobinBatchTakesRowsFromEveryScope() =>
+        RoundRobinAsync(true);
+
+    [Fact]
+    public Task TwoDispatchersNeverSendADeliveryTwiceWithinALease() =>
+        TwoDispatchersAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerTwoDispatchersNeverSendADeliveryTwiceWithinALease() =>
+        TwoDispatchersAsync(true);
+
+    [Fact]
+    public async Task EveryLiveSecretSignsAndAnExpiredOneDoesNot()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        Guid subscription = await fixture.SubscribeAsync();
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+        var second = Guid.NewGuid();
+        string text = StandardWebhookSigner.GenerateSecret();
+        await using (
+            WebhookStoreFixture.WebhookContext context = fixture.Open()
+        )
+        {
+            context
+                .Set<WebhookSecretRecord>()
+                .Add(
+                    new()
+                    {
+                        Id = second,
+                        SubscriptionId = subscription,
+                        Scope = "tenant",
+                        Protected = fixture.Runtime.Secrets.Protect(
+                            WebhookProtection.Secret(
+                                "webhooks",
+                                0,
+                                subscription,
+                                second
+                            ),
+                            text
+                        ),
+                        CreatedUtcTicks = now + 1,
+                        ExpiresUtcTicks = now + TimeSpan.FromHours(1).Ticks,
+                    }
+                );
+            await context.SaveChangesAsync();
+        }
+        await fixture.PublishAsync();
+        await fixture.PassAsync();
+        Assert.True(
+            fixture.Receiver.Requests.TryDequeue(out ReceivedWebhook? first)
+        );
+        Assert.Equal(2, first.Headers["webhook-signature"].Split(' ').Length);
+        await fixture.PublishAsync();
+        fixture.Clock.Advance(TimeSpan.FromHours(2));
+        await fixture.PassAsync();
+        Assert.True(
+            fixture.Receiver.Requests.TryDequeue(out ReceivedWebhook? later)
+        );
+        Assert.Single(later.Headers["webhook-signature"].Split(' '));
+    }
+
+    [Fact]
+    public async Task AMessageOlderThanTheUrlChangeEndsWithoutASendUnlessAccepted()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        Guid subscription = await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+        await fixture.PublishAsync();
+        await fixture.Worker().FanOutAsync(default);
+        fixture.Clock.Advance(TimeSpan.FromMinutes(5));
+        long changed = fixture.Clock.GetUtcNow().UtcTicks;
+        WebhookDeliveryRecord[] deliveries = await fixture.DeliveriesAsync();
+        await using (
+            WebhookStoreFixture.WebhookContext context = fixture.Open()
+        )
+        {
+            await context
+                .Set<WebhookSubscriptionRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.UrlChangedUtcTicks, changed)
+                );
+            Guid accepted = deliveries[0].Id;
+            await context
+                .Set<WebhookDeliveryRecord>()
+                .Where(row => row.Id == accepted)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(
+                        row => row.UrlAcceptedUtcTicks,
+                        (long?)changed
+                    )
+                );
+        }
+        await fixture.Worker().DispatchOnceAsync(default);
+        WebhookDeliveryRecord[] after = await fixture.DeliveriesAsync();
+        Assert.Single(fixture.Receiver.Requests);
+        Assert.Equal(
+            1,
+            after.Count(row =>
+                row.EndReason == WebhookDeliveryEndReason.UrlChanged
+            )
+        );
+        Assert.Equal(
+            WebhookDeliveryState.Delivered,
+            after.Single(row => row.Id == deliveries[0].Id).State
+        );
+        Assert.Equal(
+            WebhookDeliveryEndReason.UrlChanged,
+            after.Single(row => row.Id == deliveries[1].Id).EndReason
+        );
+        _ = subscription;
+    }
+
+    [Fact]
+    public async Task AnUnreadablePayloadEndsUnreadable()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+        await using (
+            WebhookStoreFixture.WebhookContext context = fixture.Open()
+        )
+        {
+            await context
+                .Set<WebhookMessageRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(
+                        row => row.Sealed,
+                        new byte[] { 1, 2, 3 }
+                    )
+                );
+        }
+        await fixture.PassAsync();
+        WebhookDeliveryRecord delivery = Assert.Single(
+            await fixture.DeliveriesAsync()
+        );
+        Assert.Equal(WebhookDeliveryEndReason.Unreadable, delivery.EndReason);
+        Assert.Empty(fixture.Receiver.Requests);
+    }
+
+    private static async Task DeliveredAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        Guid subscription = await fixture.SubscribeAsync();
+        // A failure first, so the success has something to clear.
+        await using (
+            WebhookStoreFixture.WebhookContext context = fixture.Open()
+        )
+        {
+            await context
+                .Set<WebhookSubscriptionRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update
+                        .SetProperty(row => row.FailingSinceUtcTicks, (long?)1)
+                        .SetProperty(row => row.FailureCount, 3)
+                        .SetProperty(row => row.PausedUntilUtcTicks, (long?)1)
+                );
+        }
+        WebhookPublishResult published = await fixture.PublishAsync();
+        (int fanned, int claimed) = await fixture.PassAsync();
+        Assert.Equal((1, 1), (fanned, claimed));
+        WebhookDeliveryRecord delivery = Assert.Single(
+            await fixture.DeliveriesAsync()
+        );
+        Assert.Equal(WebhookDeliveryState.Delivered, delivery.State);
+        Assert.Equal(1, delivery.Attempts);
+        Assert.Equal(WebhookAttemptClass.Delivered, delivery.LastClass);
+        Assert.Equal(200, delivery.LastStatus);
+        Assert.NotNull(delivery.CompletedUtcTicks);
+        Assert.Null(delivery.LeaseToken);
+        WebhookAttemptRecord attempt = await fixture.ReadAsync(context =>
+            context.Set<WebhookAttemptRecord>().AsNoTracking().SingleAsync()
+        );
+        Assert.Equal(1, attempt.Number);
+        Assert.NotNull(attempt.DurationMilliseconds);
+        Assert.Null(attempt.SealedExcerpt);
+        WebhookSubscriptionRecord record = await fixture.SubscriptionAsync(
+            subscription
+        );
+        Assert.Null(record.FailingSinceUtcTicks);
+        Assert.Null(record.PausedUntilUtcTicks);
+        Assert.Equal(0, record.FailureCount);
+        Assert.True(
+            fixture.Receiver.Requests.TryDequeue(out ReceivedWebhook? seen)
+        );
+        Assert.Equal(published.MessageId, seen.Headers["webhook-id"]);
+        Assert.StartsWith(
+            "{\"type\":\"invoice.paid\"",
+            seen.Text,
+            StringComparison.Ordinal
+        );
+        Assert.True(
+            StandardWebhookSigner.TryParseSecret(
+                fixture.Secrets[subscription],
+                out byte[] key
+            )
+        );
+        Assert.Equal(
+            WebhookVerification.Valid,
+            StandardWebhookSigner.Verify(
+                [key],
+                seen.Headers["webhook-id"],
+                seen.Headers["webhook-timestamp"],
+                seen.Body,
+                seen.Headers["webhook-signature"],
+                fixture.Clock.GetUtcNow(),
+                TimeSpan.FromMinutes(5)
+            )
+        );
+    }
+
+    private static async Task InsertAsync(
+        WebhookStoreFixture fixture,
+        string scope,
+        Guid subscription,
+        int count,
+        long due
+    )
+    {
+        await using WebhookStoreFixture.WebhookContext context = fixture.Open();
+        for (int index = 0; index < count; index++)
+        {
+            context
+                .Set<WebhookDeliveryRecord>()
+                .Add(
+                    new()
+                    {
+                        Id = Guid.NewGuid(),
+                        MessageId = "msg_" + Guid.NewGuid().ToString("N"),
+                        SubscriptionId = subscription,
+                        Scope = scope,
+                        State = WebhookDeliveryState.Pending,
+                        CreatedUtcTicks = due,
+                        DueUtcTicks = due + index,
+                        AgeFromUtcTicks = due,
+                    }
+                );
+        }
+        await context.SaveChangesAsync();
+    }
+
+    private static async Task CapsAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        long due = fixture.Clock.GetUtcNow().AddMinutes(-1).UtcTicks;
+        foreach (string url in new[] { "/a", "/b", "/c" })
+        {
+            Guid subscription = await fixture.SubscribeAsync(
+                "big",
+                "http://hooks.example.com:8080" + url
+            );
+            await InsertAsync(fixture, "big", subscription, 340, due);
+        }
+        foreach (string url in new[] { "/d", "/e" })
+        {
+            Guid subscription = await fixture.SubscribeAsync(
+                "small",
+                "http://hooks.example.com:8080" + url
+            );
+            await InsertAsync(
+                fixture,
+                "small",
+                subscription,
+                3,
+                due + 1_000_000
+            );
+        }
+        WebhookDeliveryRecord[] claimed = await fixture
+            .Worker()
+            .ClaimAsync(default);
+        // PerScopeInFlight 4 and PerSubscriptionInFlight 2: four rows of each
+        // scope, two of each subscription.
+        Assert.Equal(4, claimed.Count(row => row.Scope == "big"));
+        Assert.Equal(4, claimed.Count(row => row.Scope == "small"));
+        Assert.All(claimed.GroupBy(row => row.SubscriptionId), group =>
+            Assert.True(group.Count() <= 2)
+        );
+        // The leased rows stay counted: a second claim finds no room.
+        Assert.Empty(await fixture.Worker().ClaimAsync(default));
+        WebhookDeliveryRecord[] all = await fixture.DeliveriesAsync();
+        Assert.Equal(
+            4,
+            all.Count(row =>
+                row.Scope == "big" && row.State == WebhookDeliveryState.Leased
+            )
+        );
+    }
+
+    private static async Task RoundRobinAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server, store: options =>
+                options.BatchSize = 6
+            );
+        long early = fixture.Clock.GetUtcNow().AddHours(-2).UtcTicks;
+        long late = fixture.Clock.GetUtcNow().AddMinutes(-1).UtcTicks;
+        foreach (string url in new[] { "/a", "/b" })
+        {
+            Guid subscription = await fixture.SubscribeAsync(
+                "busy",
+                "http://hooks.example.com:8080" + url
+            );
+            await InsertAsync(fixture, "busy", subscription, 500, early);
+        }
+        Guid other = await fixture.SubscribeAsync(
+            "quiet",
+            "http://hooks.example.com:8080/q"
+        );
+        await InsertAsync(fixture, "quiet", other, 5, late);
+        Guid another = await fixture.SubscribeAsync(
+            "quiet",
+            "http://hooks.example.com:8080/r"
+        );
+        await InsertAsync(fixture, "quiet", another, 5, late);
+        WebhookDeliveryRecord[] claimed = await fixture
+            .Worker()
+            .ClaimAsync(default);
+        // The busy scope's earlier rows do not hide the quiet scope: one row
+        // per scope per turn, so the batch of six holds three of each.
+        Assert.Equal(6, claimed.Length);
+        Assert.Equal(3, claimed.Count(row => row.Scope == "busy"));
+        Assert.Equal(3, claimed.Count(row => row.Scope == "quiet"));
+    }
+
+    private static async Task TwoDispatchersAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        await fixture.SubscribeAsync();
+        for (int index = 0; index < 24; index++)
+        {
+            await fixture.PublishAsync();
+        }
+        WebhookWorker second = new(
+            fixture.Runtime,
+            async cancellationToken =>
+                await fixture.Router.OpenAsync(
+                    new(0),
+                    Tasselli.Tenancy.TenantDatabaseAccess.Application,
+                    cancellationToken
+                ),
+            0
+        );
+        await fixture.Worker().FanOutAsync(default);
+        static async Task Drain(WebhookWorker worker)
+        {
+            for (int round = 0; round < 40; round++)
+            {
+                await worker.DispatchOnceAsync(default);
+            }
+        }
+        await Task.WhenAll(
+            Task.Run(() => Drain(fixture.Worker())),
+            Task.Run(() => Drain(second))
+        );
+        string[] ids =
+        [
+            .. fixture.Receiver.Requests.Select(request =>
+                request.Headers["webhook-id"]
+            ),
+        ];
+        Assert.Equal(24, ids.Length);
+        Assert.Equal(24, ids.Distinct().Count());
+        Assert.All(await fixture.DeliveriesAsync(), row =>
+            Assert.Equal(WebhookDeliveryState.Delivered, row.State)
+        );
+    }
+
+    private sealed class CapturedSignals : ISecuritySignalWriter
+    {
+        public List<SecuritySignal> Written { get; } = [];
+
+        public bool TryWrite(SecuritySignal signal)
+        {
+            lock (Written)
+            {
+                Written.Add(signal);
+            }
+            return true;
+        }
+    }
+}

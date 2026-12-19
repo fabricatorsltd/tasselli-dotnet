@@ -75,6 +75,136 @@ webhook-timestamp: 1797588000
 webhook-signature: v1,<base64 of the HMAC-SHA256>
 ```
 
+## Aggiungere lo store e pubblicare
+
+```csharp
+builder.Services.AddTasselliSingleTenantDatabase<AppDbContext>();
+builder.Services.AddTasselliWebhookStore<AppDbContext>();
+
+// in OnModelCreating, in ogni database che contiene i webhook di uno scope
+modelBuilder.ApplyTasselliWebhooks();
+```
+
+`AddTasselliWebhookStore` registra il writer, il publisher, il dispatcher
+ospitato, il suggerimento di lavoro e la cancellazione del soggetto. Richiede un
+`ITenantDatabaseRouter` (un host con un solo database registra
+`AddTasselliSingleTenantDatabase`), un `ISecretProtector` e un
+`IBinarySecretProtector`; l'avvio fallisce senza. Le migrazioni le generi tu:
+Tasselli mappa sei tabelle (`webhook_subscriptions`, `webhook_secrets`,
+`webhook_messages`, `webhook_message_subjects`, `webhook_deliveries` e
+`webhook_attempts`) e non ne distribuisce nessuna.
+
+Pubblica dentro la transazione che modifica il record, come per una
+notifica:
+
+```csharp
+WebhookEvent paid = new(
+    Scope: tenant.Scope,
+    Type: "invoice.paid",
+    Data: JsonSerializer.SerializeToElement(new { invoiceId = invoice.Id, amount = invoice.Total }),
+    SourceKey: $"invoice:{invoice.Id}:paid")
+{
+    SubjectKeys = [account.Key],
+};
+
+PreparedWebhookEvent prepared = await webhookWriter.PrepareAsync(paid, ct);
+await using var tx = await db.Database.BeginTransactionAsync(ct);
+invoice.MarkPaid();
+await webhookWriter.PublishAsync(prepared, db, ct);
+await db.SaveChangesAsync(ct);
+await tx.CommitAsync(ct);
+```
+
+Un rollback non invia nulla. La stessa chiave di origine pubblicata di nuovo
+nello stesso scope restituisce `Duplicate` con l'id salvato. `PrepareAsync`
+controlla la forma e non legge nulla dal database; un errore di forma lancia
+`ArgumentException`, e un contesto che non è il database dello scope lancia una
+`WebhookException` con `Webhooks.WrongStore`. Le chiavi di origine sotto
+`tasselli:` appartengono a Tasselli. `IWebhookPublisher.PublishAndSaveAsync`
+salva in un contesto proprio, per chi non ha una transazione di business.
+
+Il payload è sigillato nel database sotto lo scope, il database e l'id del
+messaggio, quindi un payload copiato in un'altra riga non si apre. Imposta
+`SubjectKeys` (chiavi account, al massimo 8) ogni volta che `data` nomina una
+persona: la cancellazione del soggetto trova i messaggi da esse.
+
+## Consegna
+
+Un dispatcher per host passa ogni database del router. Un passaggio distribuisce
+i nuovi messaggi, invia le consegne in scadenza e, ogni cinque minuti, esegue la
+manutenzione.
+
+- **Distribuzione.** Pubblicare scrive una riga di messaggio e non legge nessuna
+  sottoscrizione. Il dispatcher prende il messaggio con un lease, inserisce una
+  consegna per ogni sottoscrizione abilitata dello scope creata prima del
+  messaggio che ne seleziona il tipo, e lo segna distribuito nella stessa
+  transazione. Un messaggio senza corrispondenze resta fino alla retention, così
+  il recupero può raggiungerlo.
+- **Invio.** Ogni consegna passa dal [client protetto](guarded-http.md) costruito
+  dalle tue opzioni: nessun proxy, nessun redirect, ogni connessione
+  controllata. La richiesta porta `webhook-id`, `webhook-timestamp`,
+  `webhook-signature` (una firma per ogni segreto attivo) e `user-agent:
+  Tasselli-Webhooks`. Un lease dura `Timeout` più 30 secondi ed è rinnovato
+  subito prima del POST.
+- **Equità.** Un lotto per database a ogni passaggio, al massimo
+  `PerScopeInFlight` (4) consegne di uno scope e `PerSubscriptionInFlight` (2) di
+  una sottoscrizione in corso, e le righe sono prese a rotazione tra gli scope,
+  quindi un tenant con mille righe in scadenza non occupa mai tutti gli slot di
+  invio.
+
+### Nuovi tentativi
+
+| Classe | Esito | Poi |
+| --- | --- | --- |
+| `Delivered` | 2xx | Finita |
+| `Gone` | 410 | Ritentata; tre di fila nell'arco di almeno un'ora disabilitano la sottoscrizione |
+| `Status` | Qualsiasi altro stato, redirect inclusi | Ritentata |
+| `Timeout` | Nessuna risposta entro `Timeout` | Ritentata |
+| `Unreachable` | Un indirizzo rifiutato, un errore DNS, di connessione o TLS | Ritentata |
+
+Ogni risposta non 2xx è ritentata finché la consegna ha più di `MaximumAge` (72
+ore di default), poi finisce `Failed` con `Expired`. Il ritardo dopo il tentativo
+`n` è `uniform(ceiling / 2, ceiling)` con `ceiling = min(MaximumBackoff,
+FirstBackoff * 2^(n-1))`; una risposta `Retry-After` lo sostituisce, tra
+`FirstBackoff` e un'ora. Un tentativo fallito mette in pausa la sottoscrizione
+fino al prossimo tentativo, nel database, quindi un endpoint morto con mille
+messaggi in coda costa pochi tentativi per finestra di pausa e ogni nodo la
+rispetta. Un tentativo `Unreachable` non salva nessuna durata, e nessun corpo
+di risposta è salvato a meno che `StoreResponseExcerpt` sia attivo (256 byte,
+sigillati).
+
+A differenza del sink del rilevamento, anche un 4xx è ritentato: l'endpoint di
+un tenant risponde 401 mentre ruota il segreto e 404 durante un deploy, e
+fallire subito queste risposte perde eventi che il tenant non può riavere.
+
+### Manutenzione e retention
+
+Ogni `MaintenanceInterval` per database: una sottoscrizione che fallisce da
+`DisableAfter` con almeno dieci tentativi falliti è disabilitata con `Failing`, e
+una con una serie completa di 410 con `Gone`; le consegne in attesa di una
+sottoscrizione disabilitata finiscono `Disabled`; le consegne oltre la loro età
+finiscono `Expired` anche se la sottoscrizione è in pausa; i segreti scaduti
+sono eliminati; e i messaggi più vecchi di `Retention` (14 giorni) sono
+eliminati con soggetti, consegne e tentativi, a meno che il messaggio non sia
+ancora distribuito o una consegna sia ancora in attesa.
+`IWebhookSubscriptionObserver` è avvisato una volta quando una sottoscrizione
+fallisce da `WarnAfter` e una volta quando è disabilitata; l'observer gira dopo
+il commit, con un budget di 10 secondi, e un errore è registrato, non ritentato.
+
+## Tenancy e cancellazione
+
+Tutte le righe di uno scope stanno nel database che il router indica per esso, e
+il dispatcher apre i contesti solo tramite `router.OpenAsync`. La distribuzione
+legge le sottoscrizioni dello scope del messaggio, quindi un evento di un tenant
+non raggiunge mai l'endpoint di un altro tenant.
+
+La cancellazione del soggetto ha un partecipante chiamato `tasselli.webhooks`
+nella fase delle notifiche. In ogni database del router elimina i messaggi le
+cui righe soggetto nominano la chiave account, con le loro consegne e i loro
+tentativi, consegnati o no, e sostituisce i campi autore delle sottoscrizioni
+che nominano il soggetto. Un messaggio pubblicato senza `SubjectKeys` non può
+essere trovato per soggetto; il suo limite è `Retention`.
+
 ## Consigli per i consumatori
 
 Tasselli non garantisce né l'ordine né la consegna singola: le consegne girano
