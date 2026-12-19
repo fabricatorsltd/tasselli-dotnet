@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Tasselli.Kernel.Common;
 using Tasselli.Kernel.Webhooks;
 using Tasselli.Webhooks;
 
@@ -301,6 +302,32 @@ public sealed class WebhookContractTests
             StringComparison.Ordinal
         );
     }
+
+    [Theory]
+    [InlineData(WebhookErrors.NotFound, ErrorType.NotFound)]
+    [InlineData(WebhookErrors.InvalidUrl, ErrorType.Failure)]
+    [InlineData(WebhookErrors.UnknownType, ErrorType.Failure)]
+    [InlineData(WebhookErrors.Invalid, ErrorType.Failure)]
+    [InlineData(WebhookErrors.LimitReached, ErrorType.Conflict)]
+    [InlineData(WebhookErrors.Conflict, ErrorType.Conflict)]
+    [InlineData(WebhookErrors.TestPending, ErrorType.Conflict)]
+    [InlineData(WebhookErrors.NotRedeliverable, ErrorType.Conflict)]
+    [InlineData(WebhookErrors.LastSecret, ErrorType.Conflict)]
+    public void AWebhookErrorIsAClientErrorWithTheRouteStatus(
+        string code,
+        ErrorType type
+    )
+    {
+        Error? client = Assert
+            .IsAssignableFrom<IClientErrorException>(new WebhookException(code))
+            .ClientError;
+        Assert.Equal(code, client?.Code);
+        Assert.Equal(type, client?.Type);
+    }
+
+    [Fact]
+    public void AWrongStoreErrorStaysUnexpected() =>
+        Assert.Null(new WebhookException(WebhookErrors.WrongStore).ClientError);
 
     private static Task<bool> Check(WebhookUrlChecker checker, string url) =>
         checker.IsAcceptableAsync("tenant", null, new Uri(url), default);

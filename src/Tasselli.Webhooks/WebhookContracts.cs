@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Security.Claims;
 using System.Text.Json;
+using Tasselli.Kernel.Common;
 
 namespace Tasselli.Webhooks;
 
@@ -435,10 +436,53 @@ public static class WebhookErrors
 }
 
 /// <summary>A webhook operation refused with a stable code.</summary>
-public sealed class WebhookException : Exception
+public sealed class WebhookException : Exception, IClientErrorException
 {
     /// <summary>The code.</summary>
     public string Code { get; }
+
+    /// <summary>The client error of the code, the one the routes answer; null for WrongStore, a programming error that stays a 500.</summary>
+    public Error? ClientError =>
+        Code switch
+        {
+            WebhookErrors.NotFound => Error.NotFound(
+                Code,
+                "The webhook resource was not found."
+            ),
+            WebhookErrors.InvalidUrl => Error.Failure(
+                Code,
+                "The URL is not valid."
+            ),
+            WebhookErrors.UnknownType => Error.Failure(
+                Code,
+                "The event type is not known."
+            ),
+            WebhookErrors.Invalid => Error.Failure(
+                Code,
+                "The request is not valid."
+            ),
+            WebhookErrors.LimitReached => Error.Conflict(
+                Code,
+                "A limit was reached."
+            ),
+            WebhookErrors.Conflict => Error.Conflict(
+                Code,
+                "The subscription changed; read it again."
+            ),
+            WebhookErrors.TestPending => Error.Conflict(
+                Code,
+                "A test message is pending."
+            ),
+            WebhookErrors.NotRedeliverable => Error.Conflict(
+                Code,
+                "The delivery cannot be sent again."
+            ),
+            WebhookErrors.LastSecret => Error.Conflict(
+                Code,
+                "The last live secret cannot be expired."
+            ),
+            _ => null,
+        };
 
     /// <summary>Creates the exception for a code of WebhookErrors.</summary>
     public WebhookException(string code)

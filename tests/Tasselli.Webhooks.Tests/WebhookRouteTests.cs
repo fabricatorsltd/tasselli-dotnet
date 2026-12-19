@@ -287,6 +287,71 @@ public sealed class WebhookRouteTests
     }
 
     [Fact]
+    public async Task ALoneSurrogateInAnyStringFieldIsABadRequest()
+    {
+        await using WebhookHttpFixture fixture =
+            await WebhookHttpFixture.CreateAsync();
+        JsonElement created = await fixture.CreateAsync();
+        string id = created
+            .GetProperty("subscription")
+            .GetProperty("id")
+            .GetString()!;
+        const string Lone = "\\ud800";
+        (HttpMethod Method, string Path, string Body)[] cases =
+        [
+            (
+                HttpMethod.Post,
+                "/webhooks/subscriptions?scope=tenant",
+                "{\"url\":\"http://hooks.example.com/"
+                    + Lone
+                    + "\",\"allTypes\":true}"
+            ),
+            (
+                HttpMethod.Post,
+                "/webhooks/subscriptions?scope=tenant",
+                "{\"url\":\"" + Url + "\",\"types\":[\"" + Lone + "\"]}"
+            ),
+            (
+                HttpMethod.Post,
+                "/webhooks/subscriptions?scope=tenant",
+                "{\"url\":\""
+                    + Url
+                    + "\",\"allTypes\":true,\"description\":\""
+                    + Lone
+                    + "\"}"
+            ),
+            (
+                HttpMethod.Patch,
+                $"/webhooks/subscriptions/{id}?scope=tenant",
+                "{\"url\":\""
+                    + Url
+                    + "\",\"allTypes\":true,\"description\":\""
+                    + Lone
+                    + "\",\"version\":1}"
+            ),
+            (
+                HttpMethod.Post,
+                $"/webhooks/subscriptions/{id}/recover?scope=tenant",
+                "{\"since\":\"" + Lone + "\"}"
+            ),
+        ];
+        foreach ((HttpMethod method, string path, string body) in cases)
+        {
+            using HttpResponseMessage response = await fixture.SendAsync(
+                method,
+                path,
+                body
+            );
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Contains(
+                "\"Webhooks.Invalid\"",
+                await response.Content.ReadAsStringAsync(),
+                StringComparison.Ordinal
+            );
+        }
+    }
+
+    [Fact]
     public async Task ErrorsMapToTheirStatuses()
     {
         await using WebhookHttpFixture fixture =

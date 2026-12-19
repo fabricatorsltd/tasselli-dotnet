@@ -422,7 +422,7 @@ public static class WebhookEndpoints
             !body.TryGetProperty("since", out JsonElement value)
             || value.ValueKind != JsonValueKind.String
             || !DateTimeOffset.TryParse(
-                value.GetString(),
+                Text(value),
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal
                     | DateTimeStyles.AdjustToUniversal,
@@ -485,8 +485,7 @@ public static class WebhookEndpoints
             return await action(subscriptions, scope);
         }
         // WrongStore has no client error: a programming error stays a 500.
-        catch (WebhookException error)
-            when (ClientError(error.Code) is { } client)
+        catch (WebhookException error) when (error.ClientError is { } client)
         {
             return Result.Failure(client).ToApiResult();
         }
@@ -511,48 +510,6 @@ public static class WebhookEndpoints
                 .ToApiResult();
         }
     }
-
-    private static Error? ClientError(string code) =>
-        code switch
-        {
-            WebhookErrors.NotFound => Error.NotFound(
-                code,
-                "The webhook resource was not found."
-            ),
-            WebhookErrors.InvalidUrl => Error.Failure(
-                code,
-                "The URL is not valid."
-            ),
-            WebhookErrors.UnknownType => Error.Failure(
-                code,
-                "The event type is not known."
-            ),
-            WebhookErrors.Invalid => Error.Failure(
-                code,
-                "The request is not valid."
-            ),
-            WebhookErrors.LimitReached => Error.Conflict(
-                code,
-                "A limit was reached."
-            ),
-            WebhookErrors.Conflict => Error.Conflict(
-                code,
-                "The subscription changed; read it again."
-            ),
-            WebhookErrors.TestPending => Error.Conflict(
-                code,
-                "A test message is pending."
-            ),
-            WebhookErrors.NotRedeliverable => Error.Conflict(
-                code,
-                "The delivery cannot be sent again."
-            ),
-            WebhookErrors.LastSecret => Error.Conflict(
-                code,
-                "The last live secret cannot be expired."
-            ),
-            _ => null,
-        };
 
     private static IResult Ok(
         object value,
@@ -644,6 +601,20 @@ public static class WebhookEndpoints
             : throw new BadHttpRequestException("JSON object required.");
     }
 
+    // A string with a lone surrogate escape parses, and GetString throws
+    // InvalidOperationException for it: that is invalid input too.
+    private static string Text(JsonElement value)
+    {
+        try
+        {
+            return value.GetString()!;
+        }
+        catch (InvalidOperationException)
+        {
+            throw new WebhookException(WebhookErrors.Invalid);
+        }
+    }
+
     private static long Version(JsonElement body) =>
         body.TryGetProperty("version", out JsonElement value)
         && value.ValueKind == JsonValueKind.Number
@@ -662,11 +633,7 @@ public static class WebhookEndpoints
         }
         // A URL that does not parse goes on to the service's URL check, which
         // refuses it with the same error and the url-refused signal.
-        Uri uri = Uri.TryCreate(
-            url.GetString(),
-            UriKind.Absolute,
-            out Uri? parsed
-        )
+        Uri uri = Uri.TryCreate(Text(url), UriKind.Absolute, out Uri? parsed)
             ? parsed
             : MalformedUrl;
         ImmutableArray<string> types = [];
@@ -681,7 +648,7 @@ public static class WebhookEndpoints
                 .. list.EnumerateArray()
                     .Select(item =>
                         item.ValueKind == JsonValueKind.String
-                            ? item.GetString()!
+                            ? Text(item)
                             : throw new WebhookException(WebhookErrors.Invalid)
                     ),
             ];
@@ -701,7 +668,7 @@ public static class WebhookEndpoints
         {
             description =
                 text.ValueKind == JsonValueKind.String
-                    ? text.GetString()
+                    ? Text(text)
                     : throw new WebhookException(WebhookErrors.Invalid);
         }
         return new WebhookSubscriptionRequest(uri, types)
