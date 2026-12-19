@@ -1,10 +1,10 @@
 # RFC 0013: Outbound webhooks
 
-- Status: Proposed
-- Target version: Not scheduled
+- Status: Accepted
+- Target version: 0.37.0
 - Created: 2026-12-18
 - Discussion: [#21](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/21)
-- Tracking issue: None
+- Tracking issue: [#25](https://github.com/fabricatorsltd/tasselli-dotnet/issues/25)
 - Supersedes: None
 - Superseded by: None
 
@@ -1020,18 +1020,19 @@ policy.
 
 ## Unresolved questions
 
-1. **Retry classification.** Retry every non-2xx, or fail some 4xx at
-   once. Recommendation: retry all; revisit with data from the log.
-2. **410 handling.** Three consecutive over an hour, or the first one.
-   Recommendation: three over an hour.
-3. **Confirmation on `Changes`.** Required by Tasselli, or left to the
-   host. Recommendation: left to the host, since Tasselli features are
-   opt-in; the guide and the Kit component recommend RFC 0001.
-4. **Default ports.** 443 and 8443, or any. Recommendation: 443 and 8443,
-   configurable.
-5. **Response excerpt.** Recommendation: none by default; 256 bytes,
-   sealed, when on.
-6. **Ping.** Queued or synchronous. Recommendation: queued.
+None. The questions raised while the RFC was Proposed were settled at
+acceptance:
+
+1. **Retry classification:** every non-2xx is retried within the maximum
+   age. The log data can reopen this later.
+2. **410 handling:** three consecutive 410 responses over an hour
+   disable the subscription, not the first one.
+3. **Confirmation on `Changes`:** left to the host, since Tasselli
+   features are opt-in. The guide and the Kit component recommend RFC
+   0001.
+4. **Default ports:** 443 and 8443, configurable.
+5. **Response excerpt:** none by default; 256 bytes, sealed, when on.
+6. **Ping:** queued.
 
 ## Future possibilities
 
