@@ -488,12 +488,21 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
             .ConfigureAwait(false);
         await using (context.ConfigureAwait(false))
         {
+            // A cursor over the subject keys, which are lowercase hex and so
+            // ordered alike by every collation: each subject is visited once,
+            // so the walk ends even while writes for the tenant go on, and
+            // every row present at the start is deleted.
             int removed = 0;
+            string after = "";
             while (true)
             {
+                string from = after;
                 List<string> subjects = await context
                     .Set<UsageEntryRecord>()
-                    .Where(row => row.TenantKey == tenantKey)
+                    .Where(row =>
+                        row.TenantKey == tenantKey
+                        && row.SubjectKey.CompareTo(from) > 0
+                    )
                     .Select(row => row.SubjectKey)
                     .Distinct()
                     .OrderBy(subject => subject)
@@ -504,6 +513,7 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
                 {
                     return removed;
                 }
+                after = subjects[^1];
                 removed += await context
                     .Set<UsageEntryRecord>()
                     .Where(row =>

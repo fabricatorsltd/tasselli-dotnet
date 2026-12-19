@@ -173,6 +173,14 @@ public sealed class UsageStoreTests
     }
 
     [Fact]
+    public Task TenantRemovalWalksPastOneBatchOfSubjectsOnSqlite() =>
+        TenantRemovalAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task TenantRemovalWalksPastOneBatchOfSubjectsOnTheTestServer() =>
+        TenantRemovalAsync(true);
+
+    [Fact]
     public Task TheSweepKeepsEveryStatementUnderTheSqlServerParameterLimitOnSqlite() =>
         SweepParametersAsync(false);
 
@@ -409,6 +417,38 @@ public sealed class UsageStoreTests
         );
         h.Database.Faults.On = false;
         Assert.Single(await h.RowsAsync(1, scope));
+    }
+
+    // 1,040 subjects take three batches; another tenant's rows stay.
+    private static async Task TenantRemovalAsync(bool server)
+    {
+        await using UsageDatabase database = await UsageDatabase.CreateAsync(
+            server
+        );
+        EfUsageStore<UsageContext> store = database.Store();
+        string other = UsageKeys.TenantKey("t-99");
+        for (int index = 0; index < 1_040; index++)
+        {
+            await store.InsertAsync(
+                UsageKeys.SubjectKey(UsageHarness.Subject(index + 1)),
+                ScopeKey,
+                TenantKey,
+                Row("p", 10)
+            );
+        }
+        await store.InsertAsync(Subject, ScopeKey, other, Row("q", 10));
+        database.Faults.Measure = true;
+
+        int removed = await store.RemoveTenantAsync("t-42");
+
+        Assert.Equal(1_040, removed);
+        Assert.Equal(0, await store.RemoveTenantAsync("t-42"));
+        await using UsageContext context = database.Open();
+        UsageEntryRecord left = Assert.Single(
+            await context.Set<UsageEntryRecord>().ToListAsync()
+        );
+        Assert.Equal(other, left.TenantKey);
+        Assert.InRange(database.Faults.MostParameters, 1, 1_100);
     }
 
     private static async Task SweepParametersAsync(bool server)
