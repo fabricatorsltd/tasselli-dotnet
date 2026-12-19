@@ -1,9 +1,7 @@
 using System.Collections.Concurrent;
-using System.Collections.Immutable;
 using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -611,7 +609,7 @@ public sealed partial class SessionHttpTests
                 id,
                 scope,
                 url,
-                ImmutableArray<string>.Empty,
+                [],
                 true,
                 null,
                 WebhookSubscriptionState.Enabled,
@@ -620,7 +618,7 @@ public sealed partial class SessionHttpTests
                 DateTimeOffset.UnixEpoch,
                 null,
                 null,
-                ImmutableArray<WebhookSecretInfo>.Empty,
+                [],
                 version
             );
     }
