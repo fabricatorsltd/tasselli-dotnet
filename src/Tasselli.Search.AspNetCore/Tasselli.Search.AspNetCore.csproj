@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Optional ASP.NET Core routes for Tasselli search and usage memory.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Tasselli.Application/Tasselli.Application.csproj" />
+    <ProjectReference Include="../Tasselli.Kernel.AspNetCore/Tasselli.Kernel.AspNetCore.csproj" />
+  </ItemGroup>
+</Project>

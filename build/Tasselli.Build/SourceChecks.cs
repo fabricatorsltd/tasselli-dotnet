@@ -29,6 +29,8 @@ internal static partial class SourceChecks
         "src/Tasselli.Kernel/Common/Pagination",
         "src/Tasselli.Infrastructure/Mailing",
         "src/Tasselli.Infrastructure/Presence",
+        "src/Tasselli.Infrastructure/Search",
+        "src/Tasselli.Infrastructure/Usage",
     ];
     private static readonly string[] PortFolders =
     [
@@ -38,6 +40,9 @@ internal static partial class SourceChecks
         "Notifications",
         "Presence",
         "Scheduling",
+        "Scoping",
+        "Search",
+        "Usage",
         "Security/StrongAuthentication",
         "Security/OpenIdConnect",
         "Security/Credentials",
