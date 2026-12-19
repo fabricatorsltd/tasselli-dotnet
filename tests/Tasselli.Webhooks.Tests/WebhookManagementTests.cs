@@ -795,7 +795,7 @@ public sealed class WebhookManagementTests
                 Assert.Equal(WebhookDeliveryState.Pending, row.State)
             );
             Assert.Equal(
-                new[] { (9, 1), (8, 2), (5, 0) },
+                [(9, 1), (8, 2), (5, 0)],
                 faults.Committed.Select(Counts)
             );
         }
@@ -843,7 +843,7 @@ public sealed class WebhookManagementTests
             Assert.Equal(4, reads);
             Assert.Equal(1, commits);
             await FirstBatchOnlyAsync(fixture, messages);
-            Assert.Equal(new[] { (9, 1) }, faults.Committed.Select(Counts));
+            Assert.Equal([(9, 1)], faults.Committed.Select(Counts));
             WebhookRecovery rest = await service.RecoverAsync(
                 "tenant",
                 id,
@@ -861,7 +861,7 @@ public sealed class WebhookManagementTests
                     .Order(StringComparer.Ordinal)
             );
             Assert.Equal(
-                new[] { (9, 1), (8, 2), (5, 0) },
+                [(9, 1), (8, 2), (5, 0)],
                 faults.Committed.Select(Counts)
             );
         }
@@ -907,7 +907,7 @@ public sealed class WebhookManagementTests
             Assert.Equal(2, reads);
             Assert.Equal(1, commits);
             await FirstBatchOnlyAsync(fixture, messages);
-            Assert.Equal(new[] { (9, 1) }, faults.Committed.Select(Counts));
+            Assert.Equal([(9, 1)], faults.Committed.Select(Counts));
         }
     }
 
@@ -979,7 +979,7 @@ public sealed class WebhookManagementTests
             rows.Select(row => row.MessageId).Order(StringComparer.Ordinal)
         );
         Assert.Equal(
-            new[] { messages[12], messages[15] },
+            [messages[12], messages[15]],
             rows.Where(row => row.State == WebhookDeliveryState.Failed)
                 .Select(row => row.MessageId)
                 .Order(StringComparer.Ordinal)

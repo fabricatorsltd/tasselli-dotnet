@@ -310,6 +310,97 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task AWebhookChangeTheServiceRefusesAfterConfirmationSpendsTheTicket()
+    {
+        await using var host = new HttpFixture();
+        var hooks = new MemoryWebhooks();
+        var signals = new RecordingSignalWriter();
+        await StartWebhooksAsync(host, hooks, signals);
+        ActionConfirmationFixture store = ActionStore(host);
+        Guid id = hooks.Add("tenant", HookUrl);
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string item = "/webhooks/subscriptions/" + id + "?scope=tenant";
+        var stale = new
+        {
+            url = "https://hooks.example.com/moved",
+            allTypes = true,
+            version = 7,
+        };
+
+        // The route spends the ticket before the service finds the version
+        // stale: nothing changed, and the ticket is gone.
+        string ticket = await TicketAsync(
+            caller,
+            await ChallengeAsync(
+                await caller.SendAsync(HttpMethod.Patch, item, stale)
+            ),
+            null
+        );
+        Assert.Equal(
+            "Webhooks.Conflict",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    HttpMethod.Patch,
+                    item,
+                    stale,
+                    (TicketHeader, ticket)
+                ),
+                HttpStatusCode.Conflict
+            )
+        );
+        Assert.Equal(0, hooks.Effects);
+        Assert.Equal(
+            1,
+            await store.EventsAsync("Authentication.ActionTicketConsumed")
+        );
+
+        // A resend of the same body with the same ticket reads as done,
+        // although the change never happened.
+        using (
+            HttpResponseMessage again = await caller.SendAsync(
+                HttpMethod.Patch,
+                item,
+                stale,
+                (TicketHeader, ticket)
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+            Assert.Contains(
+                "Authentication.ActionAlreadyCompleted",
+                await again.Content.ReadAsStringAsync()
+            );
+        }
+        Assert.Equal(0, hooks.Effects);
+
+        // A new confirmation of the corrected body works.
+        var current = new
+        {
+            url = "https://hooks.example.com/moved",
+            allTypes = true,
+            version = 1,
+        };
+        string fresh = await TicketAsync(
+            caller,
+            await ChallengeAsync(
+                await caller.SendAsync(HttpMethod.Patch, item, current)
+            ),
+            null
+        );
+        JsonElement updated = await ValueAsync(
+            await caller.SendAsync(
+                HttpMethod.Patch,
+                item,
+                current,
+                (TicketHeader, fresh)
+            )
+        );
+        Assert.Equal(2, updated.GetProperty("version").GetInt64());
+        Assert.Equal(1, hooks.Effects);
+        Assert.Empty(signals.Signals);
+    }
+
+    [Fact]
     public async Task WebhookChangesWithoutAnActionNeedNoTicket()
     {
         await using var host = new HttpFixture();
