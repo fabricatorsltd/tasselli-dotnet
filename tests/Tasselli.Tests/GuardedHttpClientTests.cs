@@ -248,6 +248,8 @@ public sealed class GuardedHttpClientTests
             options => options.DeniedNetworks = default,
             options => options.DeniedNetworks = [default],
             options =>
+                options.DeniedNetworks = [IPNetwork.Parse("0.0.0.0/0")],
+            options =>
                 options.DeniedNetworks = [
                     IPNetwork.Parse("::ffff:203.0.112.0/120"),
                 ],

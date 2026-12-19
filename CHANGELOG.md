@@ -118,8 +118,8 @@
   connect, so a second resolution cannot get past them, and a denied address
   is refused as a non-public one (`Url` or `NonPublicAddress`). IPv4-mapped
   addresses are read as IPv4, a callback that throws refuses, and denials never
-  admit an address the rule refuses. `Create` refuses a default list and an
-  IPv4-mapped prefix. `WebhookOptions` has the same two options, applied at the
+  admit an address the rule refuses. `Create` refuses a default list, a
+  default entry or `0.0.0.0/0`, which equals one, and an IPv4-mapped prefix. `WebhookOptions` has the same two options, applied at the
   URL check on create and change and at every delivery. Hosts that set neither
   see no change.
 - `ObservabilityOptions.RedactOutboundHttpDestinations`, off by default,

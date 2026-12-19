@@ -114,7 +114,7 @@ internal sealed class WebhookOptionsValidator(IHostEnvironment environment)
             GuardedHttpClientFactory.DeniedNetworksValid(
                 options.DeniedNetworks
             ),
-            "DeniedNetworks holds networks, IPv4 ones in IPv4 form.",
+            "DeniedNetworks holds networks, IPv4 ones in IPv4 form, and no default entry or 0.0.0.0/0; refuse IPv4 with DenyAddress.",
             failures
         );
         Check(

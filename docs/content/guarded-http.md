@@ -84,7 +84,7 @@ which a proxy would bypass. Hosts behind a mandatory egress proxy cannot use it.
 | `AllowedPorts` | 443, 8443 | Ports 1 to 65535; empty accepts every port |
 | `AddressFamilies` | `Any` | `Any`, `IPv4Only`, `IPv6Only` |
 | `PrivateNetwork` | `Refuse` | `Refuse`, `AllowPrivate` |
-| `DeniedNetworks` | empty | Networks refused on top of the rule; no IPv4-mapped prefix |
+| `DeniedNetworks` | empty | Networks refused on top of the rule; no IPv4-mapped prefix, no `0.0.0.0/0` |
 | `DenyAddress` | none | `true` or an exception refuses the address |
 | `MaximumCandidates` | 4 | 1 to 16 |
 | `ConnectTimeoutPerCandidate` | 3 seconds | 100 milliseconds to 30 seconds |
@@ -156,10 +156,22 @@ past them. A denied address is refused as a non-public one: `Url` for a
 literal, `NonPublicAddress` for a name with any denied answer. An IPv4-mapped
 IPv6 address is read as IPv4, so `DenyAddress` never sees the mapped form;
 `Create` refuses an IPv4-mapped prefix in `DeniedNetworks`, since it would
-never match. `DenyAddress` answering `true` or throwing refuses the address.
+never match. It also refuses a default entry, likely a value that failed to
+bind, and `0.0.0.0/0`, which .NET treats as equal to it; to refuse every IPv4
+address, set `AddressFamilies` to `IPv6Only` or answer from `DenyAddress`.
+`DenyAddress` answering `true` or throwing refuses the address.
 Denials only narrow the rule: they never admit an address it refuses, whatever
 `PrivateNetwork` says. Keep `DenyAddress` quick and free of I/O, because it
-runs on the connect path.
+runs on the connect path. Since it runs at connect, a newly denied address
+still serves the pooled connections already open to it, until
+`PooledConnectionLifetime` (2 minutes by default) or
+`PooledConnectionIdleTimeout` (30 seconds by default) closes them.
+
+The OpenID Connect client does not take `DeniedNetworks` or `DenyAddress`. Its
+`ExternalHttpClientPolicy` reaches only the origins and pinned endpoints the
+host lists, so no tenant picks its destination; a host that must also keep
+identity provider traffic off one of its addresses relies on the origins it
+trusts, not on these options.
 
 ## Address rule
 

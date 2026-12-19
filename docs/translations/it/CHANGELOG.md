@@ -131,7 +131,8 @@
   `NonPublicAddress`). Gli indirizzi mappati su IPv4 sono letti come IPv4, una
   callback che lancia un'eccezione rifiuta, e i divieti non ammettono mai un
   indirizzo che la regola rifiuta. `Create` rifiuta un elenco predefinito non
-  inizializzato e un prefisso IPv4 mappato. `WebhookOptions` ha le stesse due
+  inizializzato, una voce di default o `0.0.0.0/0`, che le è uguale, e un
+  prefisso IPv4 mappato. `WebhookOptions` ha le stesse due
   opzioni, applicate al controllo dell'URL alla creazione e al cambio e a ogni
   consegna. Gli host che non impostano nessuna delle due non vedono cambiamenti.
 - `ObservabilityOptions.RedactOutboundHttpDestinations`, disattivata per

@@ -87,7 +87,7 @@ obbligatorio non possono usarlo.
 | `AllowedPorts` | 443, 8443 | Porte da 1 a 65535; vuoto accetta ogni porta |
 | `AddressFamilies` | `Any` | `Any`, `IPv4Only`, `IPv6Only` |
 | `PrivateNetwork` | `Refuse` | `Refuse`, `AllowPrivate` |
-| `DeniedNetworks` | vuoto | Reti rifiutate oltre alla regola; nessun prefisso IPv4 mappato |
+| `DeniedNetworks` | vuoto | Reti rifiutate oltre alla regola; nessun prefisso IPv4 mappato, nessun `0.0.0.0/0` |
 | `DenyAddress` | nessuno | `true` o un'eccezione rifiutano l'indirizzo |
 | `MaximumCandidates` | 4 | Da 1 a 16 |
 | `ConnectTimeoutPerCandidate` | 3 secondi | Da 100 millisecondi a 30 secondi |
@@ -162,10 +162,23 @@ come uno non pubblico: `Url` per un letterale, `NonPublicAddress` per un nome
 con almeno una risposta vietata. Un indirizzo IPv6 mappato su IPv4 è letto come
 IPv4, quindi `DenyAddress` non vede mai la forma mappata; `Create` rifiuta un
 prefisso IPv4 mappato in `DeniedNetworks`, perché non corrisponderebbe mai.
+Rifiuta anche una voce di default, probabilmente un valore che non è stato
+letto dalla configurazione, e `0.0.0.0/0`, che .NET considera uguale a essa;
+per rifiutare ogni indirizzo IPv4 imposta `AddressFamilies` a `IPv6Only` o
+rispondi da `DenyAddress`.
 `DenyAddress` che risponde `true` o lancia un'eccezione rifiuta l'indirizzo. I
 divieti restringono soltanto la regola: non ammettono mai un indirizzo che la
 regola rifiuta, qualunque cosa dica `PrivateNetwork`. Tieni `DenyAddress`
-rapido e senza I/O, perché gira sul percorso di connessione.
+rapido e senza I/O, perché gira sul percorso di connessione. Poiché agisce
+alla connessione, un indirizzo appena vietato continua a servire le connessioni
+in pool già aperte verso di lui, finché `PooledConnectionLifetime` (2 minuti di
+default) o `PooledConnectionIdleTimeout` (30 secondi di default) non le chiude.
+
+Il client OpenID Connect non accetta `DeniedNetworks` né `DenyAddress`. La sua
+`ExternalHttpClientPolicy` raggiunge solo le origini e gli endpoint fissati che
+l'host elenca, quindi nessun tenant ne sceglie la destinazione; un host che deve
+tenere anche il traffico verso i provider di identità lontano da uno dei suoi
+indirizzi si affida alle origini di cui si fida, non a queste opzioni.
 
 ## Regola degli indirizzi
 

@@ -261,8 +261,9 @@ public static class GuardedHttpClientFactory
     }
 
     // Whether a denied network list can be matched: set, with no default
-    // entry, which is likely a value that failed to bind, and no IPv4-mapped
-    // prefix, which a normalized address never hits.
+    // entry, which is likely a value that failed to bind and which 0.0.0.0/0
+    // equals, so that is refused too, and no IPv4-mapped prefix, which a
+    // normalized address never hits.
     internal static bool DeniedNetworksValid(
         ImmutableArray<IPNetwork> networks
     ) =>
@@ -438,7 +439,7 @@ public static class GuardedHttpClientFactory
             );
             Check(
                 DeniedNetworksValid(snapshot.DeniedNetworks),
-                "DeniedNetworks holds networks, IPv4 ones in IPv4 form."
+                "DeniedNetworks holds networks, IPv4 ones in IPv4 form, and no default entry or 0.0.0.0/0; refuse IPv4 with AddressFamilies or DenyAddress."
             );
             return snapshot;
         }
