@@ -304,7 +304,7 @@ limite dell'ultimo cambio di URL e invia di nuovo anche le consegne finite
 `UrlChanged`. La riconsegna semplice e il recupero semplice non raggiungono mai
 un messaggio più vecchio dell'ultimo cambio di URL, quindi una sessione rubata
 che cambia l'URL non può portare lo storico a un nuovo endpoint senza passare
-da ciò che metti nel gruppo `Changes` delle route (vedi [le
+da ciò che metti sulle route del gruppo `Changes` (vedi [le
 route](doc:outbound-webhooks#routes)).
 
 ## Route
@@ -317,7 +317,6 @@ mai chi può gestire i webhook di uno scope.
 builder.Services.AddScoped<IWebhookAccess, TenantAdminWebhookAccess>();
 
 WebhookRoutes routes = app.MapTasselliWebhooks("/webhooks", "tenant-admin", "webhooks");
-routes.Changes.RequireTasselliActionConfirmation("webhooks.change", policy => { /* RFC 0001 */ });
 ```
 
 Ogni route prende `?scope=`, richiede le policy di autorizzazione e di rate
@@ -352,11 +351,77 @@ route.
 Ogni route prende anche `scope` nella query string; la tabella lo omette.
 
 `routes.Changes` contiene le route che possono mandare dati in un posto nuovo:
-creazione, cambio di URL, rotazione del segreto e recupero oltre un cambio di
-URL. Mettici la tua conferma o step-up, come la [conferma delle
-azioni](doc:action-confirmation): una sessione rubata che cambia l'URL può
-altrimenti puntare una sottoscrizione altrove. Le funzioni di Tasselli sono
-opt-in, quindi non ne aggiunge nessuna da sé.
+creazione, aggiornamento, rotazione del segreto e recupero oltre un cambio di
+URL. Ci sono tutte le `PATCH`, anche quella che cambia solo i tipi o la
+descrizione. Metti su queste route il tuo step-up o la tua conferma: una
+sessione rubata che cambia l'URL può altrimenti puntare una sottoscrizione
+altrove. Le funzioni di Tasselli sono opt-in, quindi non ne aggiunge nessuna da
+sé. Hai due scelte:
+
+- **Step-up sul gruppo.** `RequireTasselliAssurance` è una convenzione di
+  gruppo, quindi `routes.Changes.RequireTasselliAssurance(AuthenticationAssurance.MultiFactor,
+  TimeSpan.FromMinutes(5))` chiede a ogni modifica un secondo fattore recente.
+- **[Conferma delle azioni](doc:action-confirmation) per route.** Prende un nome
+  di azione per endpoint e rifiuta un nome usato due volte, quindi non
+  dichiararla mai su `routes.Changes`: metterebbe un nome su quattro endpoint e
+  ogni richiesta fallirebbe all'avvio dell'host. Dichiarala su `routes.Create`,
+  `routes.Update`, `routes.RotateSecret` e `routes.RecoverAcrossUrlChange`,
+  ognuna con il suo nome.
+
+```csharp
+routes.Create.RequireTasselliActionConfirmation("webhooks.create", ConfirmWebhookChange);
+routes.Update.RequireTasselliActionConfirmation("webhooks.update", ConfirmWebhookChange);
+routes.RotateSecret.RequireTasselliActionConfirmation("webhooks.rotate-secret", ConfirmWebhookChange);
+routes.RecoverAcrossUrlChange.RequireTasselliActionConfirmation(
+    "webhooks.recover-across-url-change", ConfirmWebhookChange);
+
+static void ConfirmWebhookChange(ActionConfirmationPolicy action)
+{
+    action.Assurance = new AssuranceRequirement(
+        AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(5));
+    // The scope and the body as sent are bound to the ticket.
+    action.Describe = context =>
+    {
+        WebhookWriteInput input = context.Argument<WebhookWriteInput>(0);
+        return new ActionRequest(
+            [new("webhook", input.SubscriptionId?.ToString() ?? "new")],
+            ActionPayload.Create().Add("scope", input.Scope).Add("body", input.Body));
+    };
+    // Null when the caller may not manage the scope or the id is unknown.
+    action.Resolve = async (context, request, cancellationToken) =>
+        await context.Argument<WebhookWriteInput>(0)
+                .ResolveAsync(context.User, cancellationToken) is { } target
+            ? new ActionState([new(target.Version, target.DisplayName)])
+            : null;
+}
+```
+
+Ogni route di `Changes` prende `WebhookWriteInput` come primo parametro. È letto
+prima dei filtri dell'endpoint, quindi `Describe` vede lo `scope` singolo e
+valido, l'id della sottoscrizione e l'oggetto JSON così come è stato inviato
+(`Body`, null quando non è un oggetto JSON di al massimo 8 KiB).
+`ResolveAsync` controlla ciò che controllano le route: lo scope,
+`IWebhookAccess.CanManageAsync` con il principal della sessione, e che la
+sottoscrizione appartenga allo scope. Restituisce la versione della
+sottoscrizione e l'host del suo URL, oppure lo scope con versione `0` sulla
+creazione. Un `Resolve` che saltasse questi controlli farebbe nominare a una
+challenge una sottoscrizione che il chiamante non può gestire.
+
+Con questo `Describe`, il client ripete la richiesta confermata con la stessa
+query e lo stesso corpo, byte per byte, e il ticket in
+`X-Tasselli-Action-Ticket`; un altro corpo riceve una nuova challenge.
+
+Le route spendono il ticket da sole, dopo i propri controlli (scope, accesso,
+corpo, id, `version`, `since`) e subito prima della chiamata al servizio, e solo
+quando l'endpoint dichiara un'azione. La challenge arriva prima di quei
+controlli; una richiesta che rifiutano dopo la conferma risponde come prima e
+non spende nulla. Lo store dei webhook tiene la propria transazione, quindi il
+ticket si spende in una transazione a parte: un rifiuto del servizio dopo, come
+`Webhooks.InvalidUrl` o `Webhooks.Conflict`, spende comunque il ticket, e la
+persona conferma di nuovo. Con la conferma attiva, uno scope che il chiamante
+non può gestire o un id sconosciuto rispondono con il `404` vuoto del filtro di
+conferma, non con `Webhooks.NotFound`. Entrambe le scelte richiedono una
+sessione Tasselli: chi chiama con una API key viene rifiutato su queste route.
 
 | Codice | Stato | Quando |
 | --- | --- | --- |

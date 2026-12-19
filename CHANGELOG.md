@@ -93,6 +93,17 @@
   Audit entries, the detection signals `tasselli.webhook.address-refused` and
   `tasselli.webhook.url-refused`, and a `Tasselli.Webhooks` meter, added to the
   Tasselli telemetry names, are included.
+- RFC 0001 confirmation on the webhook changes (RFC 0013): `WebhookRoutes`
+  also exposes `Create`, `Update`, `RotateSecret` and `RecoverAcrossUrlChange`,
+  so each takes its own action name; one name on the `Changes` group is
+  refused by the unique-name guard. Those handlers take `WebhookWriteInput`
+  first, which `Describe` binds (scope and body as sent) and whose
+  `ResolveAsync` repeats the routes' scope and access checks, and they spend
+  the ticket after their own checks and before the effect. They spend it
+  through the new `ITasselliActionTicketFeature` in `Tasselli.Kernel.AspNetCore`,
+  which the confirmation filter sets, so the webhook package does not reference
+  the authentication packages. A route without an action is unchanged;
+  `RequireTasselliAssurance` on `Changes` stays the group-wide alternative.
 - Subject erasure (RFC 0013) deletes the messages that name the subject in
   `SubjectKeys`, with their deliveries and attempts, in every database of the
   router (participant `tasselli.webhooks`), and redacts subscription authors.

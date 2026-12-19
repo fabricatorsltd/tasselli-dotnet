@@ -312,6 +312,11 @@ rollback after the consume spends the ticket.
 The handler can read `http.Features.Get<IActionConfirmationFeature>()` for
 `Action`, `ConfirmationId` (to correlate with your records audit trail),
 `Targets`, `OperationKey` and `ConsumedAt`. The ticket is never exposed.
+While the handler runs the filter also sets `ITasselliActionTicketFeature`, from
+`Tasselli.Kernel.AspNetCore`: its `ConsumeAsync` is the same consume, for the
+routes of other Tasselli packages, such as the
+[webhook routes](doc:outbound-webhooks#routes), that spend the ticket without
+referencing this package.
 
 `Describe` and `Resolve` receive the session principal the filter confirmed,
 in `ActionResolutionContext.User`. `http.User` in the handler is what the

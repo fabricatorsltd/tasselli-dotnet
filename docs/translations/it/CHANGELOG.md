@@ -101,6 +101,18 @@
   rilevamento `tasselli.webhook.address-refused` e
   `tasselli.webhook.url-refused`, e un meter `Tasselli.Webhooks`, aggiunto ai
   nomi di telemetria di Tasselli.
+- Conferma RFC 0001 sulle modifiche dei webhook (RFC 0013): `WebhookRoutes`
+  espone anche `Create`, `Update`, `RotateSecret` e `RecoverAcrossUrlChange`,
+  così ognuna prende il proprio nome di azione; un solo nome sul gruppo
+  `Changes` è rifiutato dal controllo dei nomi unici. Quegli handler prendono
+  per primo `WebhookWriteInput`, che `Describe` lega (scope e corpo così come
+  inviati) e il cui `ResolveAsync` ripete i controlli di scope e accesso delle
+  route, e spendono il ticket dopo i propri controlli e prima dell'effetto. Lo
+  spendono attraverso il nuovo `ITasselliActionTicketFeature` in
+  `Tasselli.Kernel.AspNetCore`, che il filtro di conferma imposta, così il
+  pacchetto dei webhook non riferisce i pacchetti di autenticazione. Una route
+  senza azione non cambia; `RequireTasselliAssurance` su `Changes` resta
+  l'alternativa per tutto il gruppo.
 - La cancellazione del soggetto (RFC 0013) elimina i messaggi che nominano il
   soggetto in `SubjectKeys`, con le loro consegne e i loro tentativi, in ogni
   database del router (partecipante `tasselli.webhooks`), e oscura gli autori

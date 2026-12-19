@@ -116,12 +116,18 @@ A rollback sends nothing. The same source key published again returns
 builder.Services.AddScoped<IWebhookAccess, TenantAdminWebhookAccess>();
 
 WebhookRoutes routes = app.MapTasselliWebhooks("/webhooks", "tenant-admin", "webhooks");
-routes.Changes.RequireTasselliActionConfirmation("webhooks.change", policy => { /* RFC 0001 */ });
+routes.Create.RequireTasselliActionConfirmation("webhooks.create", Confirm); // RFC 0001
+routes.Update.RequireTasselliActionConfirmation("webhooks.update", Confirm);
+routes.RotateSecret.RequireTasselliActionConfirmation("webhooks.rotate-secret", Confirm);
+routes.RecoverAcrossUrlChange.RequireTasselliActionConfirmation("webhooks.recover-across-url-change", Confirm);
 ```
 
 `IWebhookAccess` answers whether the caller may manage the scope's
 webhooks; Tasselli never decides that. `routes.Changes` holds the routes
-that can send data to a new place (create, URL change, secret rotation).
+that can send data to a new place (create, update, secret rotation and
+recovery across a URL change). RFC 0001 takes one action name per
+endpoint, so confirmation goes on each of those routes; a group
+convention such as `RequireTasselliAssurance` can go on `Changes`.
 
 ### What the tenant administrator sees
 
@@ -713,7 +719,10 @@ public interface IWebhookAccess
     ValueTask<bool> CanManageAsync(ClaimsPrincipal caller, string scope, CancellationToken cancellationToken);
 }
 
-public sealed record WebhookRoutes(RouteGroupBuilder Group, RouteGroupBuilder Changes);
+public sealed record WebhookRoutes(
+    RouteGroupBuilder Group, RouteGroupBuilder Changes,
+    RouteHandlerBuilder Create, RouteHandlerBuilder Update,
+    RouteHandlerBuilder RotateSecret, RouteHandlerBuilder RecoverAcrossUrlChange);
 
 public static WebhookRoutes MapTasselliWebhooks(
     this IEndpointRouteBuilder endpoints, string prefix, string authorizationPolicy, string rateLimitPolicy);
@@ -880,8 +889,9 @@ slice, in the `tasselli-sveltekit` repository, adds:
 - a `WebhookSubscriptions` component on `DataTable`, `Dialog`,
   `CopyValue` (the secret, once) and `ConfirmDialog`: list, create, edit,
   rotate, disable and enable, test, the delivery log with redelivery, and
-  recovery. When the host puts confirmation on `Changes`, the component
-  uses the Kit's confirmation and step-up handling.
+  recovery. When the host puts confirmation on the routes of `Changes`,
+  or step-up on the group, the component uses the Kit's confirmation and
+  step-up handling.
 
 ### Migration notes
 
@@ -1033,6 +1043,22 @@ to match. The status stays Accepted until the Kit slice ships.
 - **Authors.** `created_by` and `updated_by` come from the host's
   `IAuditActorSource` when one is registered, else null; erasure writes
   `[erased]`.
+- **RFC 0001 per route.** The first guide put one action name on the
+  `Changes` group, which the unique-name guard refuses, and no handler spent
+  the ticket. `WebhookRoutes` now also exposes `Create`, `Update`,
+  `RotateSecret` and `RecoverAcrossUrlChange`, and the guide declares
+  `webhooks.create`, `webhooks.update`, `webhooks.rotate-secret` and
+  `webhooks.recover-across-url-change`. Each of those handlers takes a
+  `WebhookWriteInput` first, bound before the endpoint filters, so `Describe`
+  binds the scope and the body as sent and `Resolve` calls its `ResolveAsync`,
+  which repeats the routes' scope, access and ownership checks. The handlers
+  spend the ticket through `ITasselliActionTicketFeature`, a new interface in
+  `Tasselli.Kernel.AspNetCore` that the confirmation filter sets, so the
+  webhook package does not reference the authentication packages. They spend
+  it after their own checks and before the service call, in a transaction of
+  its own, since the webhook store keeps its own; a service refusal after it
+  spends the ticket. Every `PATCH` needs the confirmation, also one that keeps
+  the URL. Without an action on the route nothing changes.
 
 ## Security considerations
 
@@ -1107,7 +1133,8 @@ acceptance:
    disable the subscription, not the first one.
 3. **Confirmation on `Changes`:** left to the host, since Tasselli
    features are opt-in. The guide and the Kit component recommend RFC
-   0001.
+   0001, declared on each route of `Changes` with its own action name
+   (see [Implementation notes](#implementation-notes)).
 4. **Default ports:** 443 and 8443, configurable.
 5. **Response excerpt:** none by default; 256 bytes, sealed, when on.
 6. **Ping:** queued.

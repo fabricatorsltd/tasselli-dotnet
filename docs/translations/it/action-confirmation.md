@@ -318,6 +318,11 @@ che un rollback dopo il consumo consumi il ticket.
 L'handler può leggere `http.Features.Get<IActionConfirmationFeature>()` per
 `Action`, `ConfirmationId` (per correlarlo con l'audit trail dei record), `Targets`,
 `OperationKey` e `ConsumedAt`. Il ticket non viene mai esposto.
+Mentre l'handler gira il filtro imposta anche `ITasselliActionTicketFeature`, da
+`Tasselli.Kernel.AspNetCore`: il suo `ConsumeAsync` è lo stesso consumo, per le
+route di altri pacchetti Tasselli, come le
+[route dei webhook](doc:outbound-webhooks#routes), che spendono il ticket senza
+riferire questo pacchetto.
 
 `Describe` e `Resolve` ricevono il principal della sessione confermata dal filtro,
 in `ActionResolutionContext.User`. `http.User` nell'handler è ciò che ha prodotto
