@@ -476,6 +476,8 @@ meter o una sorgente di Tasselli esiste ma non è sottoscritto.
 | `Tasselli.Mailing` | `tasselli.mail.*` (vedi [meter della posta](doc:background-work#mail-meter)) | |
 | `Tasselli.Notifications` | `tasselli.notifications.*` | sì |
 | `Tasselli.Realtime` | `tasselli.realtime.*` | sì |
+| `Tasselli.Search` | `tasselli.search.*` (vedi [osservabilità della ricerca](doc:search#observability)) | sì |
+| `Tasselli.Usage` | `tasselli.usage.*` (vedi [osservabilità della ricerca](doc:search#observability)) | |
 | `Tasselli.Mcp` | `tasselli.mcp.*` (vedi [telemetria MCP](doc:mcp#telemetry)) | sì |
 | `Experimental.ModelContextProtocol` | le metriche dell'SDK MCP, con il testo del chiamante filtrato da span e metriche (vedi [telemetria MCP](doc:mcp#telemetry)) | sì |
 
