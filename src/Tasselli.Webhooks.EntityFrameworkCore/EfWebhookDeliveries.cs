@@ -13,7 +13,16 @@ namespace Tasselli.Webhooks.EntityFrameworkCore;
 internal sealed partial class EfWebhookSubscriptions
 {
     internal const int RecoveryCap = 10_000;
-    private const int RecoveryBatch = 500;
+    private const int RecoveryBatchSize = 500;
+    private const int RecoveryAttempts = 3;
+
+    // Test seams: the rows per recovery transaction, a hook after the read
+    // of a batch's existing deliveries and one after each commit.
+    internal int RecoveryBatch { get; set; } = RecoveryBatchSize;
+
+    internal Func<Task>? RecoveryBatchRead { get; set; }
+
+    internal Func<Task>? RecoveryBatchCommitted { get; set; }
 
     public async Task<Guid> SendTestAsync(
         string scope,
@@ -428,23 +437,82 @@ internal sealed partial class EfWebhookSubscriptions
                 : null;
             int inserted = 0;
             int reset = 0;
+            int size = RecoveryBatch;
+            int offset = 0;
+            // Each batch commits with its own audit entry, so a recovery of
+            // thousands of rows never holds its locks for the whole call; a
+            // call that stops half way is finished by the next one. A call
+            // with nothing to do still records one entry.
+            do
+            {
+                string[] batch = [.. chosen.Skip(offset).Take(size)];
+                (int added, int again, int kept) = await RecoverBatchAsync(
+                    context,
+                    scope,
+                    id,
+                    batch,
+                    now,
+                    acrossUrlChange,
+                    accepted,
+                    cancellationToken
+                );
+                inserted += added;
+                reset += again;
+                skipped += kept;
+                offset += size;
+                if (RecoveryBatchCommitted is { } committed)
+                {
+                    await committed();
+                }
+            } while (offset < chosen.Length);
+            return new WebhookRecovery(inserted, reset, skipped, more);
+        }
+    }
+
+    // One batch in one transaction, the subscription row locked first. A
+    // concurrent recovery that inserted one of the rows first fails the save
+    // on the unique (message, subscription): the batch is rolled back and run
+    // again, and finds that row as one to leave.
+    private async Task<(
+        int Inserted,
+        int Reset,
+        int Skipped
+    )> RecoverBatchAsync(
+        DbContext context,
+        string scope,
+        Guid id,
+        string[] batch,
+        long now,
+        bool acrossUrlChange,
+        long? accepted,
+        CancellationToken cancellationToken
+    )
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            WebhookDeliveryRecord[] existing =
+                batch.Length == 0
+                    ? []
+                    : await context
+                        .Set<WebhookDeliveryRecord>()
+                        .AsNoTracking()
+                        .Where(row =>
+                            row.SubscriptionId == id
+                            && batch.Contains(row.MessageId)
+                        )
+                        .ToArrayAsync(cancellationToken);
+            if (RecoveryBatchRead is { } read)
+            {
+                await read();
+            }
             await using IDbContextTransaction transaction =
                 await context.Database.BeginTransactionAsync(cancellationToken);
-            for (
-                int offset = 0;
-                offset < chosen.Length;
-                offset += RecoveryBatch
-            )
+            try
             {
-                string[] batch = [.. chosen.Skip(offset).Take(RecoveryBatch)];
-                WebhookDeliveryRecord[] existing = await context
-                    .Set<WebhookDeliveryRecord>()
-                    .AsNoTracking()
-                    .Where(row =>
-                        row.SubscriptionId == id
-                        && batch.Contains(row.MessageId)
-                    )
-                    .ToArrayAsync(cancellationToken);
+                await LockAsync(context, scope, id, cancellationToken);
+                int inserted = 0;
+                int reset = 0;
+                int skipped = 0;
                 foreach (string messageId in batch)
                 {
                     WebhookDeliveryRecord? row = existing.FirstOrDefault(item =>
@@ -470,9 +538,9 @@ internal sealed partial class EfWebhookSubscriptions
                             );
                         inserted++;
                     }
-                    else if (row.State == WebhookDeliveryState.Failed)
-                    {
-                        reset += await ResetAsync(
+                    else if (
+                        row.State == WebhookDeliveryState.Failed
+                        && await ResetAsync(
                             context,
                             row.Id,
                             scope,
@@ -480,29 +548,40 @@ internal sealed partial class EfWebhookSubscriptions
                             acrossUrlChange,
                             accepted,
                             cancellationToken
-                        );
+                        ) == 1
+                    )
+                    {
+                        reset++;
+                    }
+                    else
+                    {
+                        skipped++;
                     }
                 }
+                await WebhookAudit.AppendAsync(
+                    runtime.Ports,
+                    context,
+                    acrossUrlChange
+                        ? "webhooks.recovered-across-url-change"
+                        : "webhooks.recovered",
+                    id.ToString("D"),
+                    AuditAction.Annotated,
+                    [
+                        WebhookAudit.Change("inserted", null, inserted),
+                        WebhookAudit.Change("reset", null, reset),
+                    ],
+                    system: false,
+                    cancellationToken
+                );
                 await context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return (inserted, reset, skipped);
             }
-            await WebhookAudit.AppendAsync(
-                runtime.Ports,
-                context,
-                acrossUrlChange
-                    ? "webhooks.recovered-across-url-change"
-                    : "webhooks.recovered",
-                id.ToString("D"),
-                AuditAction.Annotated,
-                [
-                    WebhookAudit.Change("inserted", null, inserted),
-                    WebhookAudit.Change("reset", null, reset),
-                ],
-                system: false,
-                cancellationToken
-            );
-            await context.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            return new WebhookRecovery(inserted, reset, skipped, more);
+            catch (DbUpdateException) when (attempt < RecoveryAttempts)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                context.ChangeTracker.Clear();
+            }
         }
     }
 

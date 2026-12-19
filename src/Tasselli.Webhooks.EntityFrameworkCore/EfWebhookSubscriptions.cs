@@ -196,7 +196,6 @@ internal sealed partial class EfWebhookSubscriptions(
             await using IDbContextTransaction transaction =
                 await context.Database.BeginTransactionAsync(cancellationToken);
             long urlChangedAt = urlChanged ? now : current.UrlChangedUtcTicks;
-            long? pausedUntil = urlChanged ? null : current.PausedUntilUtcTicks;
             int changed = await context
                 .Set<WebhookSubscriptionRecord>()
                 .Where(row =>
@@ -219,9 +218,38 @@ internal sealed partial class EfWebhookSubscriptions(
                                 row => row.UrlChangedUtcTicks,
                                 urlChangedAt
                             )
+                            // A new URL gets a fresh chance: the pause and the
+                            // failure state were earned by the old endpoint.
+                            // A types-only change keeps them as stored now.
                             .SetProperty(
                                 row => row.PausedUntilUtcTicks,
-                                pausedUntil
+                                row =>
+                                    urlChanged ? null : row.PausedUntilUtcTicks
+                            )
+                            .SetProperty(
+                                row => row.FailingSinceUtcTicks,
+                                row =>
+                                    urlChanged ? null : row.FailingSinceUtcTicks
+                            )
+                            .SetProperty(
+                                row => row.FailureCount,
+                                row => urlChanged ? 0 : row.FailureCount
+                            )
+                            .SetProperty(
+                                row => row.GoneStreak,
+                                row => urlChanged ? 0 : row.GoneStreak
+                            )
+                            .SetProperty(
+                                row => row.GoneSinceUtcTicks,
+                                row => urlChanged ? null : row.GoneSinceUtcTicks
+                            )
+                            .SetProperty(
+                                row => row.GoneLastUtcTicks,
+                                row => urlChanged ? null : row.GoneLastUtcTicks
+                            )
+                            .SetProperty(
+                                row => row.Warned,
+                                row => !urlChanged && row.Warned
                             )
                             .SetProperty(row => row.UpdatedBy, actor)
                             .SetProperty(row => row.Version, version + 1),
@@ -435,6 +463,7 @@ internal sealed partial class EfWebhookSubscriptions(
             await FindAsync(context, scope, id, cancellationToken);
             await using IDbContextTransaction transaction =
                 await context.Database.BeginTransactionAsync(cancellationToken);
+            await LockAsync(context, scope, id, cancellationToken);
             await context
                 .Set<WebhookAttemptRecord>()
                 .Where(attempt =>
@@ -526,6 +555,7 @@ internal sealed partial class EfWebhookSubscriptions(
             long now = Now();
             await using IDbContextTransaction transaction =
                 await context.Database.BeginTransactionAsync(cancellationToken);
+            await LockAsync(context, scope, id, cancellationToken);
             Guid[] live = await context
                 .Set<WebhookSecretRecord>()
                 .AsNoTracking()
@@ -598,6 +628,18 @@ internal sealed partial class EfWebhookSubscriptions(
         {
             await using IDbContextTransaction transaction =
                 await context.Database.BeginTransactionAsync(cancellationToken);
+            // The subscription rows first, the order every mark takes.
+            await context
+                .Set<WebhookSubscriptionRecord>()
+                .Where(row => row.Scope == scope)
+                .ExecuteUpdateAsync(
+                    update =>
+                        update.SetProperty(
+                            row => row.Version,
+                            row => row.Version
+                        ),
+                    cancellationToken
+                );
             await context
                 .Set<WebhookAttemptRecord>()
                 .Where(row => row.Scope == scope)
@@ -687,6 +729,31 @@ internal sealed partial class EfWebhookSubscriptions(
                 cancellationToken
             )
         ?? throw new WebhookException(WebhookErrors.NotFound);
+
+    // A no-op update of the subscription row locks it until the commit, so
+    // the secret rules are checked by one writer at a time, and the
+    // subscription row is taken before its deliveries, the order every mark
+    // takes. NotFound when the subscription is gone.
+    private static async Task LockAsync(
+        DbContext context,
+        string scope,
+        Guid id,
+        CancellationToken cancellationToken
+    )
+    {
+        int locked = await context
+            .Set<WebhookSubscriptionRecord>()
+            .Where(row => row.Id == id && row.Scope == scope)
+            .ExecuteUpdateAsync(
+                update =>
+                    update.SetProperty(row => row.Version, row => row.Version),
+                cancellationToken
+            );
+        if (locked != 1)
+        {
+            throw new WebhookException(WebhookErrors.NotFound);
+        }
+    }
 
     private async Task<WebhookSubscription?> ReadAsync(
         DbContext context,
@@ -820,6 +887,7 @@ internal sealed partial class EfWebhookSubscriptions(
             long now = Now();
             await using IDbContextTransaction transaction =
                 await context.Database.BeginTransactionAsync(cancellationToken);
+            await LockAsync(context, scope, id, cancellationToken);
             int live = await context
                 .Set<WebhookSecretRecord>()
                 .CountAsync(
