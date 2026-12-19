@@ -160,7 +160,7 @@ public static partial class SearchEndpoints
             .GetRequiredService<ISearchWithOptions>()
             .SearchAsync(
                 options,
-                options.AuthorizationTimeout - clock.GetElapsedTime(started),
+                started,
                 caller,
                 scope!,
                 query,

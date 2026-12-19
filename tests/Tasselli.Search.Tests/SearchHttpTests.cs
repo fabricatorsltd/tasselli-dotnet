@@ -10,6 +10,7 @@ using Tasselli.Authentication.AspNetCore;
 using Tasselli.Infrastructure.Search;
 using Tasselli.Infrastructure.Usage;
 using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Security.Authorization;
 using Tasselli.Search.AspNetCore;
 using static Tasselli.Search.Tests.SearchHarness;
 
@@ -368,6 +369,89 @@ public sealed class SearchHttpTests
         Assert.Equal(1, host.Scripts.Of<TagA>().Calls);
     }
 
+    [Fact]
+    public async Task TheDeadlineCountsFromTheRequestStartAndNotFromTheFanOut()
+    {
+        // The binder spends most of the deadline: the provider that never
+        // answers is cut at the deadline of the request, not a full deadline
+        // after the binder.
+        await using ApiHost host = await ApiHost.StartAsync(
+            search: o =>
+            {
+                o.Deadline = TimeSpan.FromSeconds(1);
+                o.ProviderTimeout = TimeSpan.FromSeconds(1);
+                o.AuthorizationTimeout = TimeSpan.FromSeconds(3);
+            },
+            services: services =>
+                services.AddScoped<IPermissionRequestBinder>(
+                    _ => new SlowBinder(TimeSpan.FromMilliseconds(700))
+                )
+        );
+        using HttpClient anna = host.Client(ApiHost.Caller());
+        host.Scripts.Of<TagA>().Run = async (_, token) =>
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return [];
+        };
+        host.Scripts.Of<TagB>().Run = Returns(
+            new SearchHit("invoice", "1", "Invoice 1", 0.5)
+            {
+                Link = "/invoices/1",
+            }
+        );
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        using HttpResponseMessage answer = await PostAsync(
+            anna,
+            """{"query":"abcd"}"""
+        );
+        watch.Stop();
+
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        Assert.Contains(
+            "\"incomplete\":[\"orders\"]",
+            Compact(await answer.Content.ReadAsStringAsync()),
+            StringComparison.Ordinal
+        );
+        // A deadline counted from the fan-out answers after about 1.7 s.
+        Assert.InRange(
+            watch.Elapsed,
+            TimeSpan.FromSeconds(0.7),
+            TimeSpan.FromSeconds(1.45)
+        );
+    }
+
+    [Fact]
+    public async Task ADeadlineSpentBeforeTheFanOutCallsNoProvider()
+    {
+        await using ApiHost host = await ApiHost.StartAsync(
+            search: o =>
+            {
+                o.Deadline = TimeSpan.FromMilliseconds(300);
+                o.ProviderTimeout = TimeSpan.FromMilliseconds(300);
+                o.AuthorizationTimeout = TimeSpan.FromSeconds(3);
+            },
+            services: services =>
+                services.AddScoped<IPermissionRequestBinder>(
+                    _ => new SlowBinder(TimeSpan.FromMilliseconds(500))
+                )
+        );
+        using HttpClient anna = host.Client(ApiHost.Caller());
+
+        using HttpResponseMessage answer = await PostAsync(
+            anna,
+            """{"query":"abcd"}"""
+        );
+
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        Assert.Equal(
+            """{"isSuccess":true,"value":{"results":[],"incomplete":["orders","invoices"],"truncated":false}}""",
+            Compact(await answer.Content.ReadAsStringAsync())
+        );
+        Assert.Equal(0, host.Scripts.Of<TagA>().Constructed);
+        Assert.Equal(0, host.Scripts.Of<TagB>().Constructed);
+    }
+
     internal static async Task AssertFailureAsync(
         HttpResponseMessage response,
         HttpStatusCode status,
@@ -409,5 +493,25 @@ public sealed class SearchHttpTests
             + ",\"value\":"
             + root.GetProperty("value").GetRawText()
             + "}";
+    }
+
+    // Binds the same actor as the host's binder after a delay.
+    private sealed class SlowBinder(TimeSpan delay) : IPermissionRequestBinder
+    {
+        public async Task<PermissionBinding?> BindAsync(
+            System.Security.Claims.ClaimsPrincipal principal,
+            object? resource,
+            CancellationToken cancellationToken = default
+        )
+        {
+            await Task.Delay(delay, cancellationToken);
+            return new PermissionBinding(
+                new PermissionActor(
+                    SearchHarness.Authority,
+                    "user-1",
+                    PermissionActorKind.Human
+                )
+            );
+        }
     }
 }

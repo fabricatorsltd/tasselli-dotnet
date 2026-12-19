@@ -8,13 +8,14 @@ internal interface ISearchOptionsSnapshot
     SearchOptions Current { get; }
 }
 
-// The search a route calls with the snapshot it already read and the part of
-// AuthorizationTimeout it has not used.
+// The search a route calls with the snapshot it already read and the
+// TimeProvider timestamp of the request's start, from which both
+// AuthorizationTimeout and Deadline are counted.
 internal interface ISearchWithOptions
 {
     Task<SearchAnswer> SearchAsync(
         SearchOptions options,
-        TimeSpan authorizationLeft,
+        long requestStarted,
         SearchCaller caller,
         WorkScope scope,
         string text,

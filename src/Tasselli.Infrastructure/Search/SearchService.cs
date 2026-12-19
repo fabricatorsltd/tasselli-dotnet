@@ -42,10 +42,9 @@ internal sealed class SearchService(
         CancellationToken cancellationToken = default
     )
     {
-        SearchOptions options = snapshot.Current;
         return SearchAsync(
-            options,
-            options.AuthorizationTimeout,
+            snapshot.Current,
+            clock.GetTimestamp(),
             caller,
             scope,
             text,
@@ -56,7 +55,7 @@ internal sealed class SearchService(
 
     public async Task<SearchAnswer> SearchAsync(
         SearchOptions options,
-        TimeSpan authorizationLeft,
+        long requestStarted,
         SearchCaller caller,
         WorkScope scope,
         string text,
@@ -86,7 +85,7 @@ internal sealed class SearchService(
         {
             SearchAnswer answer = await RunAsync(
                     options,
-                    authorizationLeft,
+                    requestStarted,
                     caller,
                     scope,
                     text,
@@ -140,7 +139,8 @@ internal sealed class SearchService(
     }
 
     // Timeout of a provider: the first set of ProviderTimeouts[id], the
-    // descriptor's Timeout and ProviderTimeout, cut to the Deadline.
+    // descriptor's Timeout and ProviderTimeout, cut to the Deadline. The
+    // fan-out cuts it again to the time left before the request's Deadline.
     internal static TimeSpan ProviderTimeout(
         SearchProviderEntry entry,
         SearchOptions options
@@ -157,7 +157,7 @@ internal sealed class SearchService(
 
     private async Task<SearchAnswer> RunAsync(
         SearchOptions options,
-        TimeSpan authorizationLeft,
+        long requestStarted,
         SearchCaller caller,
         WorkScope scope,
         string text,
@@ -183,7 +183,8 @@ internal sealed class SearchService(
         List<SearchProviderEntry> enabled = await EnabledAsync(
                 caller,
                 scope,
-                authorizationLeft,
+                options.AuthorizationTimeout
+                    - clock.GetElapsedTime(requestStarted),
                 cancellationToken
             )
             .ConfigureAwait(false);
@@ -216,6 +217,7 @@ internal sealed class SearchService(
                 query,
                 caller,
                 options,
+                options.Deadline - clock.GetElapsedTime(requestStarted),
                 cancellationToken
             )
             .ConfigureAwait(false);
@@ -427,18 +429,29 @@ internal sealed class SearchService(
         return SearchKeys.NormalizeQuery(new string(rest)) ?? "";
     }
 
+    // The deadline counts from the request's start, so the time the scope
+    // source, the binder, the permission checks and the interpreters took is
+    // already spent. With nothing left no provider is called: every one is
+    // incomplete, and none is abandoned toward its breaker.
     private async Task<ProviderCall[]> FanOutAsync(
         List<SearchProviderEntry> enabled,
         SearchQuery query,
         SearchCaller caller,
         SearchOptions options,
+        TimeSpan deadlineLeft,
         CancellationToken cancellationToken
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (deadlineLeft <= TimeSpan.Zero)
+        {
+            SearchTelemetry.PartTimedOut(logger, "deadline");
+            return [.. enabled.Select(ProviderCall.Incomplete)];
+        }
         using var overall = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken
         );
-        overall.CancelAfter(options.Deadline);
+        overall.CancelAfter(deadlineLeft);
         ProviderCall[] calls = await Task.WhenAll(
                 enabled.Select(entry =>
                     CallAsync(
@@ -446,6 +459,7 @@ internal sealed class SearchService(
                         query,
                         caller,
                         options,
+                        deadlineLeft,
                         overall.Token,
                         cancellationToken
                     )
@@ -461,6 +475,7 @@ internal sealed class SearchService(
         SearchQuery query,
         SearchCaller caller,
         SearchOptions options,
+        TimeSpan deadlineLeft,
         CancellationToken overallToken,
         CancellationToken callerToken
     )
@@ -480,6 +495,10 @@ internal sealed class SearchService(
             return ProviderCall.Incomplete(entry);
         }
         TimeSpan timeout = ProviderTimeout(entry, options);
+        if (timeout > deadlineLeft)
+        {
+            timeout = deadlineLeft;
+        }
         using Activity? span = SearchTelemetry.Source.StartActivity(
             "tasselli.search.provider"
         );

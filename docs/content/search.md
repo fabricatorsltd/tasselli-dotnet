@@ -246,7 +246,10 @@ and are never echoed, logged or stored.
 3. **Interpret.**
 4. **Fan out** to the allowed and enabled providers, started together, each
    with its own timeout: the first set of `ProviderTimeouts[id]`, the
-   descriptor's `Timeout` and `ProviderTimeout`, cut to `Deadline`. A provider
+   descriptor's `Timeout` and `ProviderTimeout`, cut to the time left before
+   `Deadline`, which counts from the start of the request, so the scope
+   source, the binder, the checks and the interpreters spend it too. With no
+   time left every provider is listed in `incomplete` without a call. A provider
    that times out or throws is listed in `incomplete`; its exception is logged
    by type only. When the caller aborts, the search ends with
    `OperationCanceledException` and logs nothing.

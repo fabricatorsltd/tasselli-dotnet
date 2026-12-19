@@ -256,7 +256,7 @@ public sealed class SearchOptionsReloadTests
                 .ServiceProvider.GetRequiredService<ISearchWithOptions>()
                 .SearchAsync(
                     held,
-                    TimeSpan.FromSeconds(1),
+                    TimeProvider.System.GetTimestamp(),
                     Caller(),
                     Scope(),
                     "example",
@@ -268,7 +268,7 @@ public sealed class SearchOptionsReloadTests
                     .ServiceProvider.GetRequiredService<ISearchWithOptions>()
                     .SearchAsync(
                         held,
-                        TimeSpan.FromSeconds(1),
+                        TimeProvider.System.GetTimestamp(),
                         Caller(),
                         Scope(),
                         "example",

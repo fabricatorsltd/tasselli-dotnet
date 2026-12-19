@@ -254,10 +254,13 @@ Esistono per una richiesta, e non vengono mai restituiti, registrati o salvati.
 3. **Interpretare.**
 4. **Distribuire** ai provider consentiti e attivi, avviati insieme, ognuno con
    il proprio timeout: il primo impostato tra `ProviderTimeouts[id]`, il
-   `Timeout` del descrittore e `ProviderTimeout`, ridotto a `Deadline`. Un
-   provider che scade o lancia è elencato in `incomplete`; la sua eccezione è
-   registrata solo per tipo. Quando il chiamante interrompe, la ricerca termina
-   con `OperationCanceledException` e non registra nulla.
+   `Timeout` del descrittore e `ProviderTimeout`, ridotto al tempo che resta
+   prima di `Deadline`, che conta dall'inizio della richiesta, così anche la
+   sorgente dello scope, il binder, i controlli e gli interpreti lo consumano.
+   Senza tempo rimasto ogni provider è elencato in `incomplete` senza essere
+   chiamato. Un provider che scade o lancia è elencato in `incomplete`; la sua
+   eccezione è registrata solo per tipo. Quando il chiamante interrompe, la
+   ricerca termina con `OperationCanceledException` e non registra nulla.
 5. **Unire e ordinare.**
 
 Un provider che ignora il suo token è abbandonato. Il suo scope e il suo token
