@@ -229,7 +229,8 @@ routes (or your own code) ask `IWebhookAccess` first.
   rules with your options (scheme, port, length, no user info or fragment, no
   single-label host, no `.localhost`, `.local`, `.internal` or `.home.arpa`,
   address literals through the address rule), then one resolution whose
-  addresses must all pass the rule, and your `AllowedDestinations` callback.
+  addresses must all pass the rule, `DeniedNetworks` and `DenyAddress`, and
+  your `AllowedDestinations` callback.
   Every failure, DNS included, is the same `Webhooks.InvalidUrl` with no
   detail. The check is a courtesy: the binding one runs at every connect.
 - **Limits.** 20 subscriptions per scope (`MaximumSubscriptionsPerScope`, up to
@@ -455,7 +456,7 @@ audited; it is recommended.
 
 | Rule | Severity | When |
 | --- | --- | --- |
-| `tasselli.webhook.address-refused` | Medium | A delivery's resolution returned a non-public address for a URL that passed the check at create or change: DNS rebinding or a probe. Once per subscription and hour |
+| `tasselli.webhook.address-refused` | Medium | A delivery's resolution returned a non-public or denied address for a URL that passed the check at create or change: DNS rebinding or a probe. Once per subscription and hour |
 | `tasselli.webhook.url-refused` | Low | A create or change refused for its URL. Once per scope and hour |
 
 **Counters** on a `Tasselli.Webhooks` meter:
@@ -478,6 +479,13 @@ never a URL path or query, a secret or a response body.
 
 - Send webhooks from a dedicated egress IP address that has no access to
   internal networks and that tenants can allow-list.
+- When a service trusts one of your own public addresses, such as that egress
+  address, put it in `DeniedNetworks` (CIDR, IPv4 networks in IPv4 form) or
+  answer `true` for it in `DenyAddress`. The URL check at create and change and
+  every delivery then refuse it as a private address: the same
+  `Webhooks.InvalidUrl`, and at delivery the same `Unreachable` attempt and
+  `tasselli.webhook.address-refused` signal. Denials never open an address the
+  rule refuses.
 - The .NET HTTP client meter tags `server.address`, which would put tenant host
   names into your metrics. If you collect `System.Net.Http` metrics, drop that
   tag for the webhook client.

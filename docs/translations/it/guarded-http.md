@@ -54,10 +54,11 @@ comunque per gli endpoint che ammette. `AllowList` senza `AllowAsync`, o
    non è un'etichetta singola (`intranet`) e non termina in `.localhost`, `.local`, `.internal` o
    `.home.arpa`. La richiesta non imposta un header `Host`, chiede al massimo
    HTTP/2 e mai `RequestVersionOrHigher`. Un host IP letterale deve superare la
-   regola degli indirizzi. In modalità `AllowList` risponde `AllowAsync`.
+   regola degli indirizzi e i tuoi divieti. In modalità `AllowList` risponde
+   `AllowAsync`.
 2. **Connessione.** Il nome viene risolto una sola volta. Quando **una
-   qualsiasi** risposta non supera la regola degli indirizzi, la richiesta è
-   rifiutata, quindi un nome che mescola un indirizzo pubblico e uno privato non
+   qualsiasi** risposta non supera la regola degli indirizzi o i tuoi divieti,
+   la richiesta è rifiutata, quindi un nome che mescola un indirizzo pubblico e uno privato non
    può essere usato. Al massimo `MaximumCandidates` indirizzi delle famiglie
    scelte vengono provati in ordine, ciascuno con il proprio
    `ConnectTimeoutPerCandidate`, e il socket si connette all'indirizzo che è
@@ -86,6 +87,8 @@ obbligatorio non possono usarlo.
 | `AllowedPorts` | 443, 8443 | Porte da 1 a 65535; vuoto accetta ogni porta |
 | `AddressFamilies` | `Any` | `Any`, `IPv4Only`, `IPv6Only` |
 | `PrivateNetwork` | `Refuse` | `Refuse`, `AllowPrivate` |
+| `DeniedNetworks` | vuoto | Reti rifiutate oltre alla regola; nessun prefisso IPv4 mappato |
+| `DenyAddress` | nessuno | `true` o un'eccezione rifiutano l'indirizzo |
 | `MaximumCandidates` | 4 | Da 1 a 16 |
 | `ConnectTimeoutPerCandidate` | 3 secondi | Da 100 millisecondi a 30 secondi |
 | `Timeout` | 15 secondi | Da 1 a 120 secondi, per l'intera richiesta |
@@ -113,7 +116,7 @@ con un unico messaggio fisso. `Reason` dice al tuo codice cosa è successo:
 | --- | --- |
 | `Url` | L'URL, l'header `Host`, la versione HTTP o un host IP letterale è stato rifiutato prima della rete |
 | `NotAllowed` | `AllowAsync` ha risposto `false` o ha lanciato un'eccezione |
-| `NonPublicAddress` | Il nome si è risolto in almeno un indirizzo che la regola rifiuta |
+| `NonPublicAddress` | Il nome si è risolto in almeno un indirizzo che la regola, `DeniedNetworks` o `DenyAddress` rifiutano |
 | `NoAddress` | Il nome non si è risolto, o non è rimasto alcun indirizzo delle famiglie scelte |
 | `Unreachable` | Nessun candidato ha accettato una connessione in tempo |
 | `Overflow` | Il corpo superava il limite con `ResponseOverflow = Fail` |
@@ -132,6 +135,37 @@ una rete isolata. 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, ::/128, ::1/128,
 fe80::/10 e ogni altro blocco della tabella restano rifiutati. Preferisci
 `AllowList` con gli endpoint esatti, così un tenant non può raggiungere ogni
 servizio privato.
+
+## Vietare altri indirizzi
+
+Alcuni servizi si fidano del tuo indirizzo pubblico di uscita come origine,
+quindi un tenant che punta il client verso quell'indirizzo ne prende in
+prestito la fiducia. `DeniedNetworks` rifiuta altre reti in forma CIDR;
+`DenyAddress` risponde per ogni indirizzo, per un elenco che cambia mentre
+l'host gira:
+
+```csharp
+using System.Net;
+
+var options = new GuardedHttpOptions
+{
+    // The address your own traffic leaves from, which some services trust.
+    DeniedNetworks = [new IPNetwork(egressAddress, 32)],
+};
+using HttpClient client = GuardedHttpClientFactory.Create(options);
+```
+
+Entrambi agiscono dove agisce la regola degli indirizzi: su un host IP
+letterale prima della rete e su ogni indirizzo risolto alla connessione, quindi
+una seconda risoluzione non può aggirarli. Un indirizzo vietato è rifiutato
+come uno non pubblico: `Url` per un letterale, `NonPublicAddress` per un nome
+con almeno una risposta vietata. Un indirizzo IPv6 mappato su IPv4 è letto come
+IPv4, quindi `DenyAddress` non vede mai la forma mappata; `Create` rifiuta un
+prefisso IPv4 mappato in `DeniedNetworks`, perché non corrisponderebbe mai.
+`DenyAddress` che risponde `true` o lancia un'eccezione rifiuta l'indirizzo. I
+divieti restringono soltanto la regola: non ammettono mai un indirizzo che la
+regola rifiuta, qualunque cosa dica `PrivateNetwork`. Tieni `DenyAddress`
+rapido e senza I/O, perché gira sul percorso di connessione.
 
 ## Regola degli indirizzi
 

@@ -233,9 +233,10 @@ route (o il tuo codice) chiedono prima a `IWebhookAccess`.
   niente user info né frammento, niente host a etichetta singola, niente
   `.localhost`, `.local`, `.internal` o `.home.arpa`, indirizzi letterali
   tramite la regola degli indirizzi), poi una risoluzione i cui indirizzi devono
-  passare tutti la regola, e la tua callback `AllowedDestinations`. Ogni
-  errore, DNS incluso, è lo stesso `Webhooks.InvalidUrl` senza dettagli. Il
-  controllo è una cortesia: quello vincolante gira a ogni connessione.
+  passare tutti la regola, `DeniedNetworks` e `DenyAddress`, e la tua callback
+  `AllowedDestinations`. Ogni errore, DNS incluso, è lo stesso
+  `Webhooks.InvalidUrl` senza dettagli. Il controllo è una cortesia: quello
+  vincolante gira a ogni connessione.
 - **Limiti.** 20 sottoscrizioni per scope (`MaximumSubscriptionsPerScope`, fino
   a 100), 100 tipi per sottoscrizione e 3 segreti attivi: `Webhooks.LimitReached`.
 - **Concorrenza.** `UpdateAsync` e `SetEnabledAsync` prendono la `Version` letta
@@ -468,7 +469,7 @@ Senza l'audit trail nulla è registrato; è consigliato.
 
 | Regola | Gravità | Quando |
 | --- | --- | --- |
-| `tasselli.webhook.address-refused` | Medium | La risoluzione di una consegna ha restituito un indirizzo non pubblico per un URL che aveva passato il controllo alla creazione o al cambio: DNS rebinding o una sonda. Una volta per sottoscrizione e ora |
+| `tasselli.webhook.address-refused` | Medium | La risoluzione di una consegna ha restituito un indirizzo non pubblico o vietato per un URL che aveva passato il controllo alla creazione o al cambio: DNS rebinding o una sonda. Una volta per sottoscrizione e ora |
 | `tasselli.webhook.url-refused` | Low | Una creazione o un cambio rifiutati per l'URL. Una volta per scope e ora |
 
 **Contatori** su un meter `Tasselli.Webhooks`:
@@ -492,6 +493,14 @@ una query dell'URL, un segreto o un corpo di risposta.
 
 - Invia i webhook da un indirizzo IP di uscita dedicato, senza accesso alle reti
   interne e che i tenant possano mettere in allow list.
+- Quando un servizio si fida di uno dei tuoi indirizzi pubblici, come
+  quell'indirizzo di uscita, mettilo in `DeniedNetworks` (CIDR, le reti IPv4 in
+  forma IPv4) o rispondi `true` per lui in `DenyAddress`. Il controllo
+  dell'URL alla creazione e al cambio e ogni consegna lo rifiutano allora come
+  un indirizzo privato: lo stesso `Webhooks.InvalidUrl` e, alla consegna, lo
+  stesso tentativo `Unreachable` e lo stesso segnale
+  `tasselli.webhook.address-refused`. I divieti non aprono mai un indirizzo che
+  la regola rifiuta.
 - Il meter del client HTTP di .NET etichetta `server.address`, che metterebbe i
   nomi host dei tenant nelle tue metriche. Se raccogli le metriche di
   `System.Net.Http`, togli quel tag per il client dei webhook.

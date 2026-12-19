@@ -122,6 +122,18 @@
 - Documentazione: la guida ai webhook in uscita, e le sue righe nelle guide
   alla cancellazione del soggetto, all'osservabilità e al rilevamento delle
   intrusioni (RFC 0013).
+- `GuardedHttpOptions.DeniedNetworks` (reti CIDR, `System.Net.IPNetwork`) e
+  `GuardedHttpOptions.DenyAddress` rifiutano altri indirizzi oltre alla regola
+  degli indirizzi, come l'indirizzo pubblico di uscita dell'host. Sono
+  controllati dove lo è la regola, su un host IP letterale e su ogni indirizzo
+  risolto alla connessione, quindi una seconda risoluzione non può aggirarli, e
+  un indirizzo vietato è rifiutato come uno non pubblico (`Url` o
+  `NonPublicAddress`). Gli indirizzi mappati su IPv4 sono letti come IPv4, una
+  callback che lancia un'eccezione rifiuta, e i divieti non ammettono mai un
+  indirizzo che la regola rifiuta. `Create` rifiuta un elenco predefinito non
+  inizializzato e un prefisso IPv4 mappato. `WebhookOptions` ha le stesse due
+  opzioni, applicate al controllo dell'URL alla creazione e al cambio e a ogni
+  consegna. Gli host che non impostano nessuna delle due non vedono cambiamenti.
 - Nota di aggiornamento: `Tasselli.Webhooks` usa membri interni di
   `Tasselli.Kernel`, e `Tasselli.Webhooks.EntityFrameworkCore` e
   `Tasselli.Search.AspNetCore` usano membri interni di `Tasselli.Application`.

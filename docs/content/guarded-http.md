@@ -52,10 +52,11 @@ mode, fails `Create`.
    an allowed port. The host is at most 253 characters, not a single label
    (`intranet`), and does not end in `.localhost`, `.local`, `.internal` or `.home.arpa`. The request sets
    no `Host` header, asks HTTP/2 at most and never `RequestVersionOrHigher`. An
-   IP literal host must pass the address rule. In `AllowList` mode,
+   IP literal host must pass the address rule and your denials. In
+   `AllowList` mode,
    `AllowAsync` answers.
 2. **Connect.** The name is resolved once. When **any** answer fails the
-   address rule, the request is refused, so a name that mixes a public and a
+   address rule or your denials, the request is refused, so a name that mixes a public and a
    private address cannot be used. At most `MaximumCandidates` addresses of the
    chosen families are tried in order, each with its own
    `ConnectTimeoutPerCandidate`, and the socket connects to the address that
@@ -83,6 +84,8 @@ which a proxy would bypass. Hosts behind a mandatory egress proxy cannot use it.
 | `AllowedPorts` | 443, 8443 | Ports 1 to 65535; empty accepts every port |
 | `AddressFamilies` | `Any` | `Any`, `IPv4Only`, `IPv6Only` |
 | `PrivateNetwork` | `Refuse` | `Refuse`, `AllowPrivate` |
+| `DeniedNetworks` | empty | Networks refused on top of the rule; no IPv4-mapped prefix |
+| `DenyAddress` | none | `true` or an exception refuses the address |
 | `MaximumCandidates` | 4 | 1 to 16 |
 | `ConnectTimeoutPerCandidate` | 3 seconds | 100 milliseconds to 30 seconds |
 | `Timeout` | 15 seconds | 1 to 120 seconds, for the whole request |
@@ -110,7 +113,7 @@ with one fixed message. `Reason` tells your code what happened:
 | --- | --- |
 | `Url` | The URL, the `Host` header, the HTTP version or an IP literal host was refused before the network |
 | `NotAllowed` | `AllowAsync` answered `false` or threw |
-| `NonPublicAddress` | The name resolved to at least one address the rule refuses |
+| `NonPublicAddress` | The name resolved to at least one address the rule, `DeniedNetworks` or `DenyAddress` refuses |
 | `NoAddress` | The name did not resolve, or no address of the chosen families was left |
 | `Unreachable` | No candidate accepted a connection in time |
 | `Overflow` | The body was longer than the limit with `ResponseOverflow = Fail` |
@@ -128,6 +131,35 @@ call failed, nothing more.
 isolated network. 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, ::/128, ::1/128,
 fe80::/10 and every other block of the table stay refused. Prefer `AllowList`
 with the exact endpoints, so a tenant cannot reach every private service.
+
+## Deny more addresses
+
+Some services trust your own public egress address as an origin, so a tenant
+who aims the client at that address borrows the trust. `DeniedNetworks` refuses
+further networks in CIDR form; `DenyAddress` answers for each address, for a
+list that changes while the host runs:
+
+```csharp
+using System.Net;
+
+var options = new GuardedHttpOptions
+{
+    // The address your own traffic leaves from, which some services trust.
+    DeniedNetworks = [new IPNetwork(egressAddress, 32)],
+};
+using HttpClient client = GuardedHttpClientFactory.Create(options);
+```
+
+Both run where the address rule runs: on an IP literal host before the network
+and on every resolved address at connect, so a second resolution cannot get
+past them. A denied address is refused as a non-public one: `Url` for a
+literal, `NonPublicAddress` for a name with any denied answer. An IPv4-mapped
+IPv6 address is read as IPv4, so `DenyAddress` never sees the mapped form;
+`Create` refuses an IPv4-mapped prefix in `DeniedNetworks`, since it would
+never match. `DenyAddress` answering `true` or throwing refuses the address.
+Denials only narrow the rule: they never admit an address it refuses, whatever
+`PrivateNetwork` says. Keep `DenyAddress` quick and free of I/O, because it
+runs on the connect path.
 
 ## Address rule
 

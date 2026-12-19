@@ -111,6 +111,17 @@
   router (participant `tasselli.webhooks`), and redacts subscription authors.
 - Documentation: the outbound webhooks guide, and its rows in the subject
   erasure, observability and intrusion detection guides (RFC 0013).
+- `GuardedHttpOptions.DeniedNetworks` (CIDR networks, `System.Net.IPNetwork`)
+  and `GuardedHttpOptions.DenyAddress` refuse further addresses on top of the
+  address rule, such as the host's own public egress address. They are checked
+  where the rule is, on an IP literal host and on every resolved address at
+  connect, so a second resolution cannot get past them, and a denied address
+  is refused as a non-public one (`Url` or `NonPublicAddress`). IPv4-mapped
+  addresses are read as IPv4, a callback that throws refuses, and denials never
+  admit an address the rule refuses. `Create` refuses a default list and an
+  IPv4-mapped prefix. `WebhookOptions` has the same two options, applied at the
+  URL check on create and change and at every delivery. Hosts that set neither
+  see no change.
 - Upgrade note: `Tasselli.Webhooks` uses internals of `Tasselli.Kernel`, and
   `Tasselli.Webhooks.EntityFrameworkCore` and `Tasselli.Search.AspNetCore` use
   internals of `Tasselli.Application`. Keep them, `Tasselli.Webhooks.AspNetCore`
