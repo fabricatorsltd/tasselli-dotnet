@@ -55,8 +55,10 @@ public sealed class WebhookWriteInput
     public Guid? SubscriptionId { get; }
 
     /// <summary>
-    /// The JSON object the request sent, at most 8 KiB, as raw text; null when the body is not one. Such a
-    /// request is refused with 400 Webhooks.Invalid, or 404 Webhooks.NotFound, before any ticket is spent.
+    /// The JSON object the request sent, at most 8 KiB, as raw text; null when the body is not one. The route
+    /// refuses such a request with 400 Webhooks.Invalid, or 404 Webhooks.NotFound, before any ticket is spent;
+    /// under RFC 0001 confirmation a target that ResolveAsync returns as null gets the empty 404 of the
+    /// confirmation filter first.
     /// </summary>
     public string? Body { get; }
 

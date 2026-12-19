@@ -1059,6 +1059,16 @@ to match. The status stays Accepted until the Kit slice ships.
   transaction around it, so the consume commits its own, and a service refusal
   after it spends the ticket. Every `PATCH` needs the confirmation, also one that keeps
   the URL. Without an action on the route nothing changes.
+- **Spent ticket on a service refusal.** The consume cannot share the
+  service's transaction, since `EfWebhookSubscriptions` opens its own context
+  through the router, so the order stays spend first, effect second: a spent
+  ticket without the effect is possible, an effect without a spent ticket is
+  not. After such a refusal (`Webhooks.Conflict`, `Webhooks.InvalidUrl`, an id
+  removed meanwhile, a 5xx) a resend of the same body with the same ticket
+  answers `409 Authentication.ActionAlreadyCompleted` although nothing changed,
+  and another body with it raises `tasselli.action.ticket.replay`. The client
+  starts a new confirmation; the guide says so. This is the consume without a
+  transaction of RFC 0001, where a failure after the consume spends the ticket.
 
 ## Security considerations
 

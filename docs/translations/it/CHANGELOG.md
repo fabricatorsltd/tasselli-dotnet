@@ -110,7 +110,9 @@
   route, e spendono il ticket dopo i propri controlli e prima dell'effetto. Lo
   spendono attraverso il nuovo `ITasselliActionTicketFeature` in
   `Tasselli.Kernel.AspNetCore`, che il filtro di conferma imposta, così il
-  pacchetto dei webhook non riferisce i pacchetti di autenticazione. Una route
+  pacchetto dei webhook non riferisce i pacchetti di autenticazione. Un rifiuto
+  del servizio dopo il consumo spende comunque il ticket: il client avvia una
+  nuova conferma e non lo invia mai più. Una route
   senza azione non cambia; `RequireTasselliAssurance` su `Changes` resta
   l'alternativa per tutto il gruppo.
 - La cancellazione del soggetto (RFC 0013) elimina i messaggi che nominano il

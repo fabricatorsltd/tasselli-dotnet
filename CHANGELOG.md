@@ -102,7 +102,9 @@
   the ticket after their own checks and before the effect. They spend it
   through the new `ITasselliActionTicketFeature` in `Tasselli.Kernel.AspNetCore`,
   which the confirmation filter sets, so the webhook package does not reference
-  the authentication packages. A route without an action is unchanged;
+  the authentication packages. A refusal of the service after the consume
+  still spends the ticket: the client starts a new confirmation and never
+  resends it. A route without an action is unchanged;
   `RequireTasselliAssurance` on `Changes` stays the group-wide alternative.
 - Subject erasure (RFC 0013) deletes the messages that name the subject in
   `SubjectKeys`, with their deliveries and attempts, in every database of the

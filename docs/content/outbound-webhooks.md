@@ -397,7 +397,12 @@ not manage.
 
 With this `Describe`, the client repeats the confirmed request with the same
 query and the same body, byte for byte, and the ticket in
-`X-Tasselli-Action-Ticket`; any other body gets a fresh challenge.
+`X-Tasselli-Action-Ticket`; any other body gets a fresh challenge. The body is
+bound as text, so JSON escaping can make the canonical payload larger than the
+8 KiB the route accepts: above `MaximumPayloadBytes` of
+`TasselliActionConfirmationOptions`, 16 KiB by default, the filter answers 400
+`Authentication.InvalidInput` for a body the route alone would take. If you
+expect bodies near 8 KiB, raise `MaximumPayloadBytes`, for example to 24 KiB.
 
 The routes spend the ticket themselves, after their own checks (scope, access,
 body, id, `version`, `since`) and just before the service call, and only when
@@ -406,7 +411,10 @@ request they refuse once confirmed answers as before and spends nothing. The
 route opens no transaction around the consume, so the ticket is spent in a
 transaction of its own before the service runs: a refusal of the service after
 it, such as `Webhooks.InvalidUrl` or `Webhooks.Conflict`, still spends the
-ticket, and the person confirms again. With confirmation on, a scope the caller may not manage
+ticket. The client then starts a new confirmation and never resends that
+ticket: the same body with it answers `409 Authentication.ActionAlreadyCompleted`,
+which here does not mean the change happened, and another body with it raises a
+High `tasselli.action.ticket.replay` signal. With confirmation on, a scope the caller may not manage
 or an unknown id answers the empty `404` of the confirmation filter, not
 `Webhooks.NotFound`. Both choices need a Tasselli session: an API key caller is
 refused on these routes.

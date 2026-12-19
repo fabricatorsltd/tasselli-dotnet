@@ -409,7 +409,12 @@ challenge una sottoscrizione che il chiamante non può gestire.
 
 Con questo `Describe`, il client ripete la richiesta confermata con la stessa
 query e lo stesso corpo, byte per byte, e il ticket in
-`X-Tasselli-Action-Ticket`; un altro corpo riceve una nuova challenge.
+`X-Tasselli-Action-Ticket`; un altro corpo riceve una nuova challenge. Il corpo
+viene legato come testo, quindi l'escaping JSON può rendere il payload canonico
+più grande degli 8 KiB che la route accetta: oltre `MaximumPayloadBytes` di
+`TasselliActionConfirmationOptions`, 16 KiB di default, il filtro risponde 400
+`Authentication.InvalidInput` per un corpo che la route da sola accetterebbe. Se
+ti aspetti corpi vicini a 8 KiB, alza `MaximumPayloadBytes`, per esempio a 24 KiB.
 
 Le route spendono il ticket da sole, dopo i propri controlli (scope, accesso,
 corpo, id, `version`, `since`) e subito prima della chiamata al servizio, e solo
@@ -418,7 +423,11 @@ controlli; una richiesta che rifiutano dopo la conferma risponde come prima e
 non spende nulla. La route non apre una transazione attorno al consumo, quindi
 il ticket si spende in una transazione a parte prima che giri il servizio: un
 rifiuto del servizio dopo, come `Webhooks.InvalidUrl` o `Webhooks.Conflict`,
-spende comunque il ticket, e la persona conferma di nuovo. Con la conferma attiva, uno scope che il chiamante
+spende comunque il ticket. Il client allora avvia una nuova conferma e non
+invia mai più quel ticket: lo stesso corpo con quel ticket risponde
+`409 Authentication.ActionAlreadyCompleted`, che qui non significa che la
+modifica sia avvenuta, e un altro corpo con quel ticket genera un segnale
+`tasselli.action.ticket.replay` di gravità High. Con la conferma attiva, uno scope che il chiamante
 non può gestire o un id sconosciuto rispondono con il `404` vuoto del filtro di
 conferma, non con `Webhooks.NotFound`. Entrambe le scelte richiedono una
 sessione Tasselli: chi chiama con una API key viene rifiutato su queste route.
