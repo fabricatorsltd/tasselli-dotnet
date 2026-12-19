@@ -403,10 +403,10 @@ The routes spend the ticket themselves, after their own checks (scope, access,
 body, id, `version`, `since`) and just before the service call, and only when
 the endpoint declares an action. The challenge comes before those checks; a
 request they refuse once confirmed answers as before and spends nothing. The
-webhook store keeps its own transaction, so the ticket is spent in a
-transaction of its own: a refusal of the service after it, such as
-`Webhooks.InvalidUrl` or `Webhooks.Conflict`, still spends the ticket, and the
-person confirms again. With confirmation on, a scope the caller may not manage
+route opens no transaction around the consume, so the ticket is spent in a
+transaction of its own before the service runs: a refusal of the service after
+it, such as `Webhooks.InvalidUrl` or `Webhooks.Conflict`, still spends the
+ticket, and the person confirms again. With confirmation on, a scope the caller may not manage
 or an unknown id answers the empty `404` of the confirmation filter, not
 `Webhooks.NotFound`. Both choices need a Tasselli session: an API key caller is
 refused on these routes.

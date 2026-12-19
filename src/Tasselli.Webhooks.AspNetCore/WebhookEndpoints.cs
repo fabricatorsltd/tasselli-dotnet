@@ -485,9 +485,9 @@ public static class WebhookEndpoints
 
     // A route of Changes with an RFC 0001 action spends its ticket here, after
     // its own checks and before the effect; without an action nothing runs.
-    // The webhook store keeps its own transaction, so the consume commits on
-    // its own and a refusal of the service after it spends the ticket. A
-    // refusal of the consume leaves the handler for the confirmation filter.
+    // No transaction is open here, so the consume commits its own and a
+    // refusal of the service after it spends the ticket. A refusal of the
+    // consume leaves the handler for the confirmation filter.
     private static Task SpendTicketAsync(HttpContext http) =>
         http.Features.Get<ITasselliActionTicketFeature>() is { } ticket
             ? ticket.ConsumeAsync(http.RequestAborted)

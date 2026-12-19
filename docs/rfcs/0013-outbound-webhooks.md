@@ -1055,9 +1055,9 @@ to match. The status stays Accepted until the Kit slice ships.
   spend the ticket through `ITasselliActionTicketFeature`, a new interface in
   `Tasselli.Kernel.AspNetCore` that the confirmation filter sets, so the
   webhook package does not reference the authentication packages. They spend
-  it after their own checks and before the service call, in a transaction of
-  its own, since the webhook store keeps its own; a service refusal after it
-  spends the ticket. Every `PATCH` needs the confirmation, also one that keeps
+  it after their own checks and before the service call; the route opens no
+  transaction around it, so the consume commits its own, and a service refusal
+  after it spends the ticket. Every `PATCH` needs the confirmation, also one that keeps
   the URL. Without an action on the route nothing changes.
 
 ## Security considerations

@@ -415,10 +415,10 @@ Le route spendono il ticket da sole, dopo i propri controlli (scope, accesso,
 corpo, id, `version`, `since`) e subito prima della chiamata al servizio, e solo
 quando l'endpoint dichiara un'azione. La challenge arriva prima di quei
 controlli; una richiesta che rifiutano dopo la conferma risponde come prima e
-non spende nulla. Lo store dei webhook tiene la propria transazione, quindi il
-ticket si spende in una transazione a parte: un rifiuto del servizio dopo, come
-`Webhooks.InvalidUrl` o `Webhooks.Conflict`, spende comunque il ticket, e la
-persona conferma di nuovo. Con la conferma attiva, uno scope che il chiamante
+non spende nulla. La route non apre una transazione attorno al consumo, quindi
+il ticket si spende in una transazione a parte prima che giri il servizio: un
+rifiuto del servizio dopo, come `Webhooks.InvalidUrl` o `Webhooks.Conflict`,
+spende comunque il ticket, e la persona conferma di nuovo. Con la conferma attiva, uno scope che il chiamante
 non può gestire o un id sconosciuto rispondono con il `404` vuoto del filtro di
 conferma, non con `Webhooks.NotFound`. Entrambe le scelte richiedono una
 sessione Tasselli: chi chiama con una API key viene rifiutato su queste route.
