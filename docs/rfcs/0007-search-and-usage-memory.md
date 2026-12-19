@@ -1,10 +1,10 @@
 # RFC 0007: Search and usage memory
 
-- Status: Proposed
-- Target version: Not scheduled
+- Status: Accepted
+- Target version: 0.37.0
 - Created: 2026-12-14
 - Discussion: [#12](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/12)
-- Tracking issue: None
+- Tracking issue: [#24](https://github.com/fabricatorsltd/tasselli-dotnet/issues/24)
 - Supersedes: None
 - Superseded by: None
 
@@ -1890,19 +1890,17 @@ Sources:
 
 ## Unresolved questions
 
-- **Direction.** The Ideas discussion
-  [#12](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/12)
-  is open. Recommendation: keep this file Proposed until the direction is
-  agreed there.
-- **Target version.** 0.36.0 already holds RFC 0006. Recommendation: (a)
-  and (b) in 0.37.0. If the maintainers want smaller releases, (a) goes in
-  0.37.0 and (b) in 0.38.0. (c) comes in the Kit minor after. The header stays "Not scheduled" until then.
-- **Splitting the RFC.** Search, usage memory and the Kit could be three
-  RFCs. Recommendation: keep one RFC while it is Proposed, because the
-  scope port, the error pattern, the route package and the Kit palette tie
-  them together. Split only if review of one part stalls the others, by
-  moving usage memory (and its Kit recorder) to its own RFC that refers
-  back to this one.
+None. The questions raised while the RFC was Proposed were settled at
+acceptance:
+
+- **Direction:** agreed in the Ideas discussion
+  [#12](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/12).
+- **Target version:** search (a) and usage memory (b) both ship in
+  0.37.0. The Kit (c) follows in the Kit minor after that release.
+- **Splitting the RFC:** one RFC, because the scope port, the error
+  pattern, the route package and the Kit palette tie the parts together.
+  Usage memory moves to its own RFC only if review of one part stalls the
+  others.
 
 ## Future possibilities
 

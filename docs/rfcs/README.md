@@ -92,7 +92,7 @@ Proposed until a change accepts it.
 | [0004](0004-mail-attachments-tenant-outbox.md) | Mail attachments and a tenant outbox dispatcher | Implemented | 0.35.0 |
 | [0005](0005-observability-options.md) | Observability options | Implemented | 0.35.0 |
 | [0006](0006-device-key-factor.md) | Device key factor for native apps | Implemented | 0.35.0 |
-| [0007](0007-search-and-usage-memory.md) | Search and usage memory | Proposed | Not scheduled |
+| [0007](0007-search-and-usage-memory.md) | Search and usage memory | Accepted | 0.37.0 |
 | [0008](0008-app-attested-passkeys.md) | App-attested passkeys | Proposed | Not scheduled |
 | [0009](0009-provider-tokens.md) | Provider token retention and revocation | Implemented | 0.36.0 |
 | [0010](0010-fresh-factor-for-account-changes.md) | Fresh factor for password change and factor management | Implemented | 0.36.0 |
