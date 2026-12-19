@@ -150,6 +150,17 @@ public sealed class UsageHttpTests
                     ),
                     (Events, """{"events":"page"}""", "application/json"),
                     (Events, """{"events":[1]}""", "application/json"),
+                    // A lone surrogate escape parses but has no string.
+                    (
+                        Events,
+                        """{"events":[{"kind":"page","id":"\ud800"}]}""",
+                        "application/json"
+                    ),
+                    (
+                        Events,
+                        """{"events":[{"kind":"\udc00","id":"a"}]}""",
+                        "application/json"
+                    ),
                     (Events, """{"nothing":[]}""", "application/json"),
                     (Events, """["a"]""", "application/json"),
                     (Events, """{"events":""", "application/json"),

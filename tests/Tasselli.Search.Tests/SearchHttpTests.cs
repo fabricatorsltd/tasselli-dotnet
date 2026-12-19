@@ -121,6 +121,8 @@ public sealed class SearchHttpTests
                     ("""{"query":"a"}""", "application/json"),
                     ("""{"query":"   "}""", "application/json"),
                     ("""{"query":"bad\u0007text"}""", "application/json"),
+                    // A lone surrogate escape parses but has no string.
+                    ("""{"query":"ab\ud800cd"}""", "application/json"),
                     ("query=abcd", "application/x-www-form-urlencoded"),
                 ]
         )

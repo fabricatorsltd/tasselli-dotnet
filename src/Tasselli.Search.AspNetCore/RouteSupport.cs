@@ -73,9 +73,24 @@ internal static class RouteSupport
             : throw new BadHttpRequestException("JSON object required.");
     }
 
-    public static string Text(JsonElement body, string name) =>
-        body.TryGetProperty(name, out JsonElement value)
-        && value.ValueKind == JsonValueKind.String
-            ? value.GetString()!
-            : throw new BadHttpRequestException("Invalid " + name + ".");
+    // A string with a lone surrogate escape parses, and GetString throws
+    // InvalidOperationException for it: that is invalid input too.
+    public static string Text(JsonElement body, string name)
+    {
+        if (
+            !body.TryGetProperty(name, out JsonElement value)
+            || value.ValueKind != JsonValueKind.String
+        )
+        {
+            throw new BadHttpRequestException("Invalid " + name + ".");
+        }
+        try
+        {
+            return value.GetString()!;
+        }
+        catch (InvalidOperationException)
+        {
+            throw new BadHttpRequestException("Invalid " + name + ".");
+        }
+    }
 }
