@@ -226,12 +226,13 @@ internal sealed class EfWebhookWriter(
         CancellationToken cancellationToken
     )
     {
+        string hash = WebhookSourceKeys.Hash(sourceKey);
         WebhookMessageRecord? added = context
             .ChangeTracker.Entries<WebhookMessageRecord>()
             .Where(entry => entry.State != EntityState.Deleted)
             .Select(entry => entry.Entity)
             .FirstOrDefault(row =>
-                row.Scope == scope && row.SourceKey == sourceKey
+                row.Scope == scope && row.SourceKeyHash == hash
             );
         if (added is not null)
         {
@@ -240,7 +241,7 @@ internal sealed class EfWebhookWriter(
         string[] found = await context
             .Set<WebhookMessageRecord>()
             .AsNoTracking()
-            .Where(row => row.Scope == scope && row.SourceKey == sourceKey)
+            .Where(row => row.Scope == scope && row.SourceKeyHash == hash)
             .Select(row => row.Id)
             .Take(1)
             .ToArrayAsync(cancellationToken);

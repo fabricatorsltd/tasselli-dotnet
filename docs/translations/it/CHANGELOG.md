@@ -78,7 +78,10 @@
   `Unreadable`. `modelBuilder.ApplyTasselliWebhooks(schema?)` mappa le sei
   tabelle `webhook_subscriptions`, `webhook_secrets`, `webhook_messages`,
   `webhook_message_subjects`, `webhook_deliveries` e `webhook_attempts`;
-  applicalo e genera la tua migrazione, Tasselli non ne fornisce. Un host che
+  i messaggi sono univoci su `SourceKeyHash`, lo SHA-256 esadecimale minuscolo
+  della chiave di origine, quindi chiavi che differiscono solo per maiuscole e
+  minuscole restano distinte su ogni database. Applicalo e genera la tua
+  migrazione, Tasselli non ne fornisce. Un host che
   non lo registra non vede nessun cambiamento.
 - Gestione dei webhook (RFC 0013): `IWebhookSubscriptions` crea, modifica,
   abilita, disabilita ed elimina le sottoscrizioni, mostra ogni segreto di firma

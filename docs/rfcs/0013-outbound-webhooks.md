@@ -284,7 +284,7 @@ public interface IWebhookPublisher
   saves.
 - The message id is `msg_` and a new GUID in `N` format, as detection's
   (`src/Tasselli.Detection.AspNetCore/WebhookAlertSink.cs:173-178`).
-- The unique index on (scope, source key) leaves one row when two
+- The unique index on (scope, source key hash) leaves one row when two
   publishers race; `IWebhookPublisher` maps the loser's unique violation
   to `Duplicate`, and the writer leaves it to the caller, as notifications
   do.
@@ -781,13 +781,16 @@ URL; consumers generate their migrations
 | --- | --- | --- |
 | `webhook_subscriptions` | id, scope, url, types (space-separated, at most 16 KiB), all_types, description, state, disabled_reason, created, url_changed, created_by, updated_by, failing_since, failure_count, gone_streak, gone_since, gone_last, paused_until, warned, notice_sent, version | (scope) |
 | `webhook_secrets` | id, subscription_id, scope, protected value, created, expires | (subscription_id) |
-| `webhook_messages` | id, scope, type, source_key, created, state, lease_token, lease_expires, sealed payload | unique (scope, source_key); (state, created); (scope, created); (created) |
+| `webhook_messages` | id, scope, type, source_key, source_key_hash, created, state, lease_token, lease_expires, sealed payload | unique (scope, source_key_hash); (state, created); (scope, created); (created) |
 | `webhook_message_subjects` | message_id, subject_key | key (message_id, subject_key); (subject_key) |
 | `webhook_deliveries` | id, message_id, subscription_id, scope, state, end_reason, attempts, created, due, age_from, url_accepted, lease_token, lease_expires, last_class, last_status, completed, ping | unique (message_id, subscription_id); (state, due); (subscription_id, created); (scope, state, due) |
 | `webhook_attempts` | delivery_id, number, scope, at, class, status, duration_ms (null for `Unreachable`), sealed excerpt | key (delivery_id, number) |
 
-- The unique key on (scope, source key) is at most 400 ASCII characters,
-  under SQL Server's 900-byte key limit as `varchar` and as `nvarchar`.
+- The unique key is (scope, source key hash), the hash being the lowercase
+  hex SHA-256 of the source key's UTF-8 bytes, as usage memory keys its
+  items: keys that differ only in case stay two keys under a
+  case-insensitive collation. It is 200 `nvarchar` and 64 `varchar`
+  characters, under SQL Server's 900-byte key limit.
 - Every store gets a row in the table of
   `docs/engineering/persistence-rules.md` with the providers it is tested
   on.
@@ -988,8 +991,10 @@ to match. The status stays Accepted until the Kit slice ships.
   constants.
 - **Extra columns.** `webhook_deliveries.Ping`, because a test message is
   claimed whatever its subscription's state and the claim reads only the
-  row, and `webhook_subscriptions.GoneLastUtcTicks`, so "three 410s spanning
-  at least one hour" is tested against the last 410.
+  row, `webhook_subscriptions.GoneLastUtcTicks`, so "three 410s spanning
+  at least one hour" is tested against the last 410, and
+  `webhook_messages.SourceKeyHash`, the unique key in place of the source
+  key, so a case-insensitive SQL Server collation does not merge two keys.
 - **`Unreadable` end reason** and its `unreadable` counter value. A protector
   failure that is not cryptographic leaves the row leased, so it is retried
   after the lease.

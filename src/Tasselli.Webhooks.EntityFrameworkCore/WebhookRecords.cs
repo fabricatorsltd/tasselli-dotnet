@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -99,7 +101,21 @@ internal sealed class WebhookMessageRecord
     public string Id { get; set; } = "";
     public string Scope { get; set; } = "";
     public string Type { get; set; } = "";
-    public string SourceKey { get; set; } = "";
+
+    public string SourceKey
+    {
+        get;
+        set
+        {
+            field = value;
+            SourceKeyHash = WebhookSourceKeys.Hash(value);
+        }
+    } = "";
+
+    // Set with SourceKey. The unique key and every lookup use it instead of
+    // SourceKey, so keys that differ only in case are two keys on every
+    // database, whatever the column collation.
+    public string SourceKeyHash { get; set; } = WebhookSourceKeys.Hash("");
     public long CreatedUtcTicks { get; set; }
     public WebhookMessageState State { get; set; }
     public Guid? LeaseToken { get; set; }
@@ -253,12 +269,19 @@ internal sealed class WebhookMessageConfiguration(string? schema = null)
             .IsRequired()
             .HasMaxLength(WebhookKeys.MaximumSourceKeyLength);
         builder
+            .Property(row => row.SourceKeyHash)
+            .IsRequired()
+            .HasMaxLength(WebhookSourceKeys.HashLength)
+            .IsUnicode(false);
+        builder
             .Property(row => row.Sealed)
             .IsRequired()
             .HasMaxLength(WebhookColumns.SealedPayloadLength);
-        // The unique key is at most 400 characters: 800 bytes as nvarchar,
-        // under the 900-byte key limit of SQL Server.
-        builder.HasIndex(row => new { row.Scope, row.SourceKey }).IsUnique();
+        // The unique key is 200 nvarchar characters and 64 ASCII ones, under
+        // the 900-byte key limit of SQL Server.
+        builder
+            .HasIndex(row => new { row.Scope, row.SourceKeyHash })
+            .IsUnique();
         builder.HasIndex(row => new { row.State, row.CreatedUtcTicks });
         builder.HasIndex(row => new { row.Scope, row.CreatedUtcTicks });
         builder.HasIndex(row => row.CreatedUtcTicks);
@@ -330,4 +353,16 @@ internal sealed class WebhookAttemptConfiguration(string? schema = null)
             .Property(row => row.SealedExcerpt)
             .HasMaxLength(WebhookColumns.SealedExcerptLength);
     }
+}
+
+// The key column of a source key: lowercase hex, so equality is the same under
+// a case-insensitive collation, a binary one and ordinal .NET comparison.
+internal static class WebhookSourceKeys
+{
+    public const int HashLength = 64;
+
+    public static string Hash(string sourceKey) =>
+        Convert.ToHexStringLower(
+            SHA256.HashData(Encoding.UTF8.GetBytes(sourceKey))
+        );
 }

@@ -115,7 +115,9 @@ await tx.CommitAsync(ct);
 ```
 
 A rollback sends nothing. The same source key published again in the same
-scope returns `Duplicate` with the stored id. `PrepareAsync` checks the shape
+scope returns `Duplicate` with the stored id; keys are compared exactly, so
+`invoice:abc` and `invoice:ABC` are two messages on every database.
+`PrepareAsync` checks the shape
 and reads nothing from the database; a shape error throws `ArgumentException`,
 and a context that is not the database of the scope throws a
 `WebhookException` with `Webhooks.WrongStore`. Source keys under `tasselli:`

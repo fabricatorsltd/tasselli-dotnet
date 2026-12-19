@@ -33,6 +33,14 @@ public sealed class WebhookWriterTests
         DuplicateAsync(true);
 
     [Fact]
+    public Task SourceKeysThatDifferOnlyInCaseAreTwoMessages() =>
+        CaseAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerSourceKeysThatDifferOnlyInCaseAreTwoMessages() =>
+        CaseAsync(true);
+
+    [Fact]
     public Task ACrossDatabaseWriteIsWrongStore() => WrongStoreAsync(false);
 
     [PostgresFact, Trait("Category", "Postgres")]
@@ -189,6 +197,35 @@ public sealed class WebhookWriterTests
                 context.Set<WebhookMessageRecord>().CountAsync()
             )
         );
+    }
+
+    private static async Task CaseAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        WebhookPublishResult lower = await fixture.PublishAsync(
+            sourceKey: "invoice:abc:paid"
+        );
+        WebhookPublishResult upper = await fixture.PublishAsync(
+            sourceKey: "invoice:ABC:paid"
+        );
+        WebhookPublishResult again = await fixture.PublishAsync(
+            sourceKey: "invoice:ABC:paid"
+        );
+        Assert.False(lower.Duplicate);
+        Assert.False(upper.Duplicate);
+        Assert.NotEqual(lower.MessageId, upper.MessageId);
+        Assert.True(again.Duplicate);
+        Assert.Equal(upper.MessageId, again.MessageId);
+        string[] keys = await fixture.ReadAsync(context =>
+            context
+                .Set<WebhookMessageRecord>()
+                .Select(row => row.SourceKey)
+                .ToArrayAsync()
+        );
+        Assert.Equal(2, keys.Length);
+        Assert.Contains("invoice:abc:paid", keys);
+        Assert.Contains("invoice:ABC:paid", keys);
     }
 
     private static async Task DuplicateAsync(bool server)

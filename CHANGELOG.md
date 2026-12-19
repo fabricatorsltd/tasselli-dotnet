@@ -72,7 +72,9 @@
   `modelBuilder.ApplyTasselliWebhooks(schema?)` maps the six tables
   `webhook_subscriptions`, `webhook_secrets`, `webhook_messages`,
   `webhook_message_subjects`, `webhook_deliveries` and `webhook_attempts`;
-  apply it and generate your migration, Tasselli ships none. A host that does
+  messages are unique on `SourceKeyHash`, the lowercase hex SHA-256 of the
+  source key, so keys that differ only in case stay apart on every database.
+  Apply it and generate your migration, Tasselli ships none. A host that does
   not register it sees no change.
 - Webhook management (RFC 0013): `IWebhookSubscriptions` creates, changes,
   enables, disables and deletes subscriptions, shows each signing secret once

@@ -116,7 +116,9 @@ await tx.CommitAsync(ct);
 ```
 
 Un rollback non invia nulla. La stessa chiave di origine pubblicata di nuovo
-nello stesso scope restituisce `Duplicate` con l'id salvato. `PrepareAsync`
+nello stesso scope restituisce `Duplicate` con l'id salvato; le chiavi sono
+confrontate in modo esatto, quindi `invoice:abc` e `invoice:ABC` sono due
+messaggi su ogni database. `PrepareAsync`
 controlla la forma e non legge nulla dal database; un errore di forma lancia
 `ArgumentException`, e un contesto che non è il database dello scope lancia una
 `WebhookException` con `Webhooks.WrongStore`. Le chiavi di origine sotto
