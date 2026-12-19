@@ -367,6 +367,15 @@ public sealed class UsageContractTests
                     Task.FromResult<UsageResolution?>(
                         new UsageResolution(null!)
                     ),
+                (_, _) =>
+                    Task.FromResult<UsageResolution?>(
+                        new UsageResolution([
+                            ScriptedResolver.Item(UsageKind.Page, "a"),
+                        ])
+                        {
+                            Forget = null!,
+                        }
+                    ),
             }
         )
         {

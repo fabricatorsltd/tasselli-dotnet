@@ -518,7 +518,11 @@ internal sealed class UsageService(
                 .AsTask()
                 .WaitAsync(left, clock, cancellationToken)
                 .ConfigureAwait(false);
-            return resolution?.Allowed is null ? null : resolution;
+            // A null list from a resolver that set it by hand fails closed,
+            // like a null answer.
+            return resolution?.Allowed is null || resolution.Forget is null
+                ? null
+                : resolution;
         }
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)
