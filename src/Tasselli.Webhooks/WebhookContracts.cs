@@ -1,0 +1,454 @@
+using System.Collections.Immutable;
+using System.Security.Claims;
+using System.Text.Json;
+
+namespace Tasselli.Webhooks;
+
+/// <summary>One occurrence of an event type in one scope.</summary>
+/// <param name="Scope">The tenant scope.</param>
+/// <param name="Type">A declared type key.</param>
+/// <param name="Data">A JSON object.</param>
+/// <param name="SourceKey">Makes publication idempotent within the scope.</param>
+public sealed record WebhookEvent(
+    string Scope,
+    string Type,
+    JsonElement Data,
+    string SourceKey
+)
+{
+    /// <summary>When it happened; the publish time when null.</summary>
+    public DateTimeOffset? OccurredAt { get; init; }
+
+    /// <summary>Account keys of the people the data is about, at most 8; used by subject erasure.</summary>
+    public ImmutableArray<string> SubjectKeys { get; init; } = [];
+
+    /// <summary>Redacted.</summary>
+    public override string ToString() => "[webhook event]";
+}
+
+/// <summary>What publishing a webhook event answered.</summary>
+/// <param name="MessageId">The message id, which is the webhook-id the receiver sees.</param>
+/// <param name="Duplicate">Whether the source key was already stored in the scope.</param>
+public sealed record WebhookPublishResult(string MessageId, bool Duplicate);
+
+/// <summary>The state of a subscription.</summary>
+public enum WebhookSubscriptionState
+{
+    /// <summary>Receives deliveries.</summary>
+    Enabled = 0,
+
+    /// <summary>Receives nothing but a test message.</summary>
+    Disabled = 1,
+}
+
+/// <summary>Why a subscription is disabled.</summary>
+public enum WebhookDisableReason
+{
+    /// <summary>A person disabled it.</summary>
+    Person = 0,
+
+    /// <summary>It kept failing.</summary>
+    Failing = 1,
+
+    /// <summary>The endpoint kept answering 410.</summary>
+    Gone = 2,
+}
+
+/// <summary>The class of one delivery attempt.</summary>
+public enum WebhookAttemptClass
+{
+    /// <summary>A 2xx answer.</summary>
+    Delivered = 0,
+
+    /// <summary>A 410 answer.</summary>
+    Gone = 1,
+
+    /// <summary>Any other status, redirects included.</summary>
+    Status = 2,
+
+    /// <summary>No answer within the timeout.</summary>
+    Timeout = 3,
+
+    /// <summary>A refused address, or a DNS, connect or TLS failure.</summary>
+    Unreachable = 4,
+}
+
+/// <summary>The state of one delivery.</summary>
+public enum WebhookDeliveryState
+{
+    /// <summary>Waits for its due time.</summary>
+    Pending = 0,
+
+    /// <summary>A dispatcher holds it.</summary>
+    Leased = 1,
+
+    /// <summary>The receiver answered 2xx.</summary>
+    Delivered = 2,
+
+    /// <summary>Ended without a 2xx; see the end reason.</summary>
+    Failed = 3,
+}
+
+/// <summary>Why a delivery ended Failed.</summary>
+public enum WebhookDeliveryEndReason
+{
+    /// <summary>It outlived MaximumAge.</summary>
+    Expired = 0,
+
+    /// <summary>Its subscription was disabled.</summary>
+    Disabled = 1,
+
+    /// <summary>The subscription URL changed after the message was created.</summary>
+    UrlChanged = 2,
+
+    /// <summary>A test message whose single attempt failed.</summary>
+    Attempted = 3,
+
+    /// <summary>The stored payload did not open.</summary>
+    Unreadable = 4,
+}
+
+/// <summary>An endpoint URL and the types it selects.</summary>
+/// <param name="Url">The https endpoint.</param>
+/// <param name="Types">The selected type keys.</param>
+public sealed record WebhookSubscriptionRequest(
+    Uri Url,
+    ImmutableArray<string> Types
+)
+{
+    /// <summary>Selects every type; Types must then be empty.</summary>
+    public bool AllTypes { get; init; }
+
+    /// <summary>At most 200 characters.</summary>
+    public string? Description { get; init; }
+}
+
+/// <summary>One signing secret as listed, without its value.</summary>
+/// <param name="Id">The secret id.</param>
+/// <param name="CreatedAt">When it was created.</param>
+/// <param name="ExpiresAt">When it stops signing, or null.</param>
+public sealed record WebhookSecretInfo(
+    Guid Id,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? ExpiresAt
+);
+
+/// <summary>A new secret, shown once.</summary>
+/// <param name="SecretId">The secret id.</param>
+/// <param name="Secret">The "whsec_" value.</param>
+public sealed record WebhookSecretIssued(Guid SecretId, string Secret)
+{
+    /// <summary>Redacted.</summary>
+    public override string ToString() => "[webhook secret]";
+}
+
+/// <summary>A subscription as listed; never holds a secret value.</summary>
+public sealed record WebhookSubscription(
+    Guid Id,
+    string Scope,
+    Uri Url,
+    ImmutableArray<string> Types,
+    bool AllTypes,
+    string? Description,
+    WebhookSubscriptionState State,
+    WebhookDisableReason? DisabledReason,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UrlChangedAt,
+    DateTimeOffset? FailingSince,
+    DateTimeOffset? PausedUntil,
+    ImmutableArray<WebhookSecretInfo> Secrets,
+    long Version
+)
+{
+    /// <summary>Redacted: the URL may carry a token.</summary>
+    public override string ToString() => "[webhook subscription]";
+}
+
+/// <summary>Filters the delivery log.</summary>
+/// <param name="State">Only this state, or null.</param>
+/// <param name="Type">Only this event type, or null.</param>
+public sealed record WebhookDeliveryFilter(
+    WebhookDeliveryState? State = null,
+    string? Type = null
+)
+{
+    /// <summary>Items per page, 1 to 100; default 50.</summary>
+    public int Limit { get; init; } = 50;
+}
+
+/// <summary>One delivery in the log.</summary>
+public sealed record WebhookDeliverySummary(
+    Guid Id,
+    string MessageId,
+    string Type,
+    WebhookDeliveryState State,
+    WebhookDeliveryEndReason? EndReason,
+    int Attempts,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? NextDue,
+    WebhookAttemptClass? LastClass,
+    int? LastStatusCode,
+    DateTimeOffset? CompletedAt
+);
+
+/// <summary>A page of the delivery log, newest first.</summary>
+/// <param name="Items">The deliveries.</param>
+/// <param name="NextAfter">The cursor of the next page, or null.</param>
+public sealed record WebhookDeliveryPage(
+    IReadOnlyList<WebhookDeliverySummary> Items,
+    string? NextAfter
+);
+
+/// <summary>One attempt of a delivery.</summary>
+public sealed record WebhookAttemptInfo(
+    int Number,
+    DateTimeOffset At,
+    WebhookAttemptClass Class,
+    int? StatusCode,
+    int? DurationMilliseconds,
+    string? Excerpt
+);
+
+/// <summary>A delivery and its attempts.</summary>
+public sealed record WebhookDeliveryDetail(
+    WebhookDeliverySummary Delivery,
+    IReadOnlyList<WebhookAttemptInfo> Attempts
+);
+
+/// <summary>What a recovery did.</summary>
+/// <param name="Inserted">Deliveries created for messages the subscription never got.</param>
+/// <param name="Reset">Failed deliveries sent again.</param>
+/// <param name="Skipped">Messages whose delivery was Delivered, Pending or Leased.</param>
+/// <param name="HasMore">Whether more messages than the cap are left; call again.</param>
+public sealed record WebhookRecovery(
+    int Inserted,
+    int Reset,
+    int Skipped,
+    bool HasMore
+);
+
+/// <summary>
+/// The management operations of one tenant's webhook subscriptions. Every
+/// member takes the scope and reads rows of that scope only; an id of another
+/// scope answers Webhooks.NotFound. It does no authorization: the host's
+/// IWebhookAccess decides.
+/// </summary>
+public interface IWebhookSubscriptions
+{
+    /// <summary>The types visible to the scope.</summary>
+    Task<IReadOnlyList<WebhookTypeInfo>> TypesAsync(
+        string scope,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Every subscription of the scope.</summary>
+    Task<IReadOnlyList<WebhookSubscription>> ListAsync(
+        string scope,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>One subscription, or null.</summary>
+    Task<WebhookSubscription?> GetAsync(
+        string scope,
+        Guid id,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Creates a subscription and its first secret, shown once.</summary>
+    Task<(
+        WebhookSubscription Subscription,
+        WebhookSecretIssued Secret
+    )> CreateAsync(
+        string scope,
+        WebhookSubscriptionRequest request,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Changes the URL, types or description; a stale version answers Webhooks.Conflict.</summary>
+    Task<WebhookSubscription> UpdateAsync(
+        string scope,
+        Guid id,
+        WebhookSubscriptionRequest request,
+        long version,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Enables or disables; enabling clears the failure state.</summary>
+    Task<WebhookSubscription> SetEnabledAsync(
+        string scope,
+        Guid id,
+        bool enabled,
+        long version,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Deletes the subscription with its secrets, deliveries and attempts.</summary>
+    Task DeleteAsync(
+        string scope,
+        Guid id,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Adds a secret; older ones keep signing for the overlap.</summary>
+    Task<WebhookSecretIssued> RotateSecretAsync(
+        string scope,
+        Guid id,
+        TimeSpan? overlap,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Adds a secret the host holds already, such as one migrated from another system.</summary>
+    Task<WebhookSecretIssued> ImportSecretAsync(
+        string scope,
+        Guid id,
+        string secret,
+        TimeSpan? overlap,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Ends one secret at once; refused when it is the last live one.</summary>
+    Task ExpireSecretAsync(
+        string scope,
+        Guid id,
+        Guid secretId,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Queues a test message and returns its delivery id.</summary>
+    Task<Guid> SendTestAsync(
+        string scope,
+        Guid id,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>A page of the delivery log of a subscription.</summary>
+    Task<WebhookDeliveryPage> ListDeliveriesAsync(
+        string scope,
+        Guid id,
+        WebhookDeliveryFilter filter,
+        string? after,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>One delivery with its attempts, or null.</summary>
+    Task<WebhookDeliveryDetail?> GetDeliveryAsync(
+        string scope,
+        Guid deliveryId,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Sends a Delivered or Failed delivery again with the same webhook-id.</summary>
+    Task RedeliverAsync(
+        string scope,
+        Guid deliveryId,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Sends again every failed or missing delivery since a date; acrossUrlChange also reaches messages older than the last URL change.</summary>
+    Task<WebhookRecovery> RecoverAsync(
+        string scope,
+        Guid id,
+        DateTimeOffset since,
+        bool acrossUrlChange,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Deletes every row of the scope; the host calls it when it removes a tenant.</summary>
+    Task PurgeScopeAsync(string scope, CancellationToken cancellationToken);
+}
+
+/// <summary>Decides whether a caller may manage a scope's webhooks; Tasselli never decides that.</summary>
+public interface IWebhookAccess
+{
+    /// <summary>Whether the caller may manage the scope's webhooks.</summary>
+    ValueTask<bool> CanManageAsync(
+        ClaimsPrincipal caller,
+        string scope,
+        CancellationToken cancellationToken
+    );
+}
+
+/// <summary>Tells the host when a subscription fails for long or is disabled.</summary>
+public interface IWebhookSubscriptionObserver
+{
+    /// <summary>The subscription has been failing for WarnAfter.</summary>
+    Task FailingAsync(
+        WebhookSubscriptionNotice notice,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>The subscription was disabled for Failing or Gone.</summary>
+    Task DisabledAsync(
+        WebhookSubscriptionNotice notice,
+        CancellationToken cancellationToken
+    );
+}
+
+/// <summary>What the observer is told; carries the URL origin, never its path or query.</summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage(
+    "Design",
+    "CA1054:URI parameters should not be strings",
+    Justification = "The origin is display text with no path or query."
+)]
+public sealed record WebhookSubscriptionNotice(
+    string Scope,
+    Guid SubscriptionId,
+    string UrlOrigin,
+    WebhookDisableReason? Reason,
+    DateTimeOffset FailingSince,
+    int? LastStatusCode,
+    WebhookAttemptClass LastClass
+);
+
+/// <summary>The error codes of webhook management.</summary>
+public static class WebhookErrors
+{
+    /// <summary>Unknown, another scope, or access refused.</summary>
+    public const string NotFound = "Webhooks.NotFound";
+
+    /// <summary>Any URL refusal, with no detail.</summary>
+    public const string InvalidUrl = "Webhooks.InvalidUrl";
+
+    /// <summary>A type that is not registered or not visible.</summary>
+    public const string UnknownType = "Webhooks.UnknownType";
+
+    /// <summary>Subscriptions, types or secrets over their limit.</summary>
+    public const string LimitReached = "Webhooks.LimitReached";
+
+    /// <summary>A stale version.</summary>
+    public const string Conflict = "Webhooks.Conflict";
+
+    /// <summary>A test message of the subscription is pending.</summary>
+    public const string TestPending = "Webhooks.TestPending";
+
+    /// <summary>The delivery cannot be sent again.</summary>
+    public const string NotRedeliverable = "Webhooks.NotRedeliverable";
+
+    /// <summary>Expiring the only live secret.</summary>
+    public const string LastSecret = "Webhooks.LastSecret";
+
+    /// <summary>The request is malformed.</summary>
+    public const string Invalid = "Webhooks.Invalid";
+
+    /// <summary>The writer got a context of another database: a programming error.</summary>
+    public const string WrongStore = "Webhooks.WrongStore";
+}
+
+/// <summary>A webhook operation refused with a stable code.</summary>
+public sealed class WebhookException : Exception
+{
+    /// <summary>Creates the exception for a code of WebhookErrors.</summary>
+    public WebhookException(string code)
+        : base("Webhook error " + code + ".") => Code = code;
+
+    /// <summary>The code.</summary>
+    public string Code { get; }
+}
+
+/// <summary>Encodes the sent JSON.</summary>
+internal static class WebhookJson
+{
+    public static readonly JsonSerializerOptions Options = new(
+        JsonSerializerDefaults.Web
+    );
+}

@@ -1,0 +1,329 @@
+using System.Collections.Immutable;
+using System.Net;
+using System.Text.Json;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using Tasselli.Kernel.Webhooks;
+using Tasselli.Webhooks;
+
+namespace Tasselli.Integrations.Tests;
+
+public sealed class WebhookContractTests
+{
+    [Theory]
+    [InlineData("invoice.paid", true)]
+    [InlineData("invoice.paid.v2", true)]
+    [InlineData("Invoice.Paid", false)]
+    [InlineData("invoice", false)]
+    [InlineData("", false)]
+    public void TypeKeysFollowTheNotificationGrammar(string key, bool valid) =>
+        Assert.Equal(valid, WebhookKeys.IsType(key));
+
+    [Theory]
+    [InlineData("invoice:42:paid", true)]
+    [InlineData("tasselli:ping:1", false)]
+    [InlineData("TASSELLI:ping:1", false)]
+    [InlineData("", false)]
+    [InlineData("   ", false)]
+    [InlineData("café", false)]
+    public void SourceKeysArePrintableAsciiOutsideTheReservedPrefix(
+        string key,
+        bool valid
+    ) => Assert.Equal(valid, WebhookKeys.IsSourceKey(key));
+
+    [Fact]
+    public void SourceKeysAreAtMostTwoHundredCharacters()
+    {
+        Assert.True(WebhookKeys.IsSourceKey(new string('a', 200)));
+        Assert.False(WebhookKeys.IsSourceKey(new string('a', 201)));
+    }
+
+    [Theory]
+    [InlineData("tenant-a", true)]
+    [InlineData("tasselli:account", false)]
+    [InlineData("", false)]
+    public void ScopesAreTenantScopesOnly(string scope, bool valid) =>
+        Assert.Equal(valid, WebhookKeys.IsScope(scope));
+
+    [Fact]
+    public void ARegistryHoldsTheDeclaredTypesAndTheReservedPing()
+    {
+        var builder = new WebhookTypeRegistryBuilder();
+        builder
+            .Type("invoice.paid", type => type.Describe("Paid."))
+            .Type("invoice.paid.v1", type =>
+                type.Describe("Old.").Deprecated("invoice.paid")
+            );
+        WebhookTypeRegistry registry = builder.Build();
+        Assert.NotNull(registry.Find("invoice.paid"));
+        Assert.NotNull(registry.Find(WebhookKeys.PingType));
+        Assert.Null(registry.Find("invoice.voided"));
+        Assert.Equal(
+            ["invoice.paid", "invoice.paid.v1"],
+            registry.Declared.Select(type => type.Key)
+        );
+        Assert.Equal(
+            "invoice.paid",
+            registry.Find("invoice.paid.v1")!.ReplacedBy
+        );
+    }
+
+    [Fact]
+    public void ATypeUnderTasselliIsRefused() =>
+        Assert.Throws<ArgumentException>(() =>
+            new WebhookTypeRegistryBuilder().Type("tasselli.invoice", type =>
+                type.Describe("No.")
+            )
+        );
+
+    [Fact]
+    public void ATypeDeclaredTwiceIsRefused()
+    {
+        WebhookTypeRegistryBuilder builder =
+            new WebhookTypeRegistryBuilder().Type("invoice.paid", type =>
+                type.Describe("Paid.")
+            );
+        Assert.Throws<ArgumentException>(() =>
+            builder.Type("invoice.paid", type => type.Describe("Again."))
+        );
+    }
+
+    [Fact]
+    public void ATypeWithoutADescriptionOrWithAnUndeclaredReplacementFailsTheBuild()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            new WebhookTypeRegistryBuilder()
+                .Type("invoice.paid", _ => { })
+                .Build()
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            new WebhookTypeRegistryBuilder()
+                .Type("invoice.paid", type =>
+                    type.Describe("Paid.").Deprecated("invoice.other")
+                )
+                .Build()
+        );
+    }
+
+    [Fact]
+    public void DescriptionsAndExamplesAreBounded()
+    {
+        var type = new WebhookTypeBuilder("invoice.paid");
+        Assert.Throws<ArgumentException>(() => type.Describe(""));
+        Assert.Throws<ArgumentException>(() => type.Describe("a\nb"));
+        Assert.Throws<ArgumentException>(() =>
+            type.Describe(new string('a', 501))
+        );
+        using var array = JsonDocument.Parse("[]");
+        Assert.Throws<ArgumentException>(() => type.Example(array.RootElement));
+        using var big = JsonDocument.Parse(
+            "{\"a\":\"" + new string('x', 5000) + "\"}"
+        );
+        Assert.Throws<ArgumentException>(() => type.Example(big.RootElement));
+        using var ok = JsonDocument.Parse("{\"a\":1}");
+        type.Describe("Paid.").Example(ok.RootElement);
+        Assert.Equal(1, type.Sample!.Value.GetProperty("a").GetInt32());
+    }
+
+    [Fact]
+    public void TheDefaultOptionsAreValid() =>
+        Assert.True(Validate(new WebhookOptions()).Succeeded);
+
+    [Fact]
+    public void PerScopeInFlightAtOrAboveParallelismIsRefused()
+    {
+        Assert.False(
+            Validate(
+                new WebhookOptions { Parallelism = 4, PerScopeInFlight = 4 }
+            ).Succeeded
+        );
+        Assert.True(
+            Validate(
+                new WebhookOptions
+                {
+                    Parallelism = 4,
+                    PerScopeInFlight = 3,
+                    PerSubscriptionInFlight = 2,
+                }
+            ).Succeeded
+        );
+        Assert.False(
+            Validate(
+                new WebhookOptions
+                {
+                    PerSubscriptionInFlight = 5,
+                    PerScopeInFlight = 4,
+                }
+            ).Succeeded
+        );
+    }
+
+    [Fact]
+    public void RangesAreChecked()
+    {
+        Assert.False(
+            Validate(
+                new WebhookOptions { Timeout = TimeSpan.FromSeconds(31) }
+            ).Succeeded
+        );
+        Assert.False(
+            Validate(new WebhookOptions { MaximumDataBytes = 100 }).Succeeded
+        );
+        Assert.False(
+            Validate(
+                new WebhookOptions { MaximumSubscriptionsPerScope = 101 }
+            ).Succeeded
+        );
+        Assert.False(
+            Validate(
+                new WebhookOptions { MaximumAge = TimeSpan.FromDays(8) }
+            ).Succeeded
+        );
+        Assert.False(
+            Validate(
+                new WebhookOptions { Retention = TimeSpan.FromHours(48) }
+            ).Succeeded
+        );
+        Assert.False(
+            Validate(
+                new WebhookOptions { DisableAfter = TimeSpan.FromHours(12) }
+            ).Succeeded
+        );
+        Assert.False(
+            Validate(new WebhookOptions { AllowedPorts = [0] }).Succeeded
+        );
+        Assert.False(
+            Validate(new WebhookOptions { ProtectionAuthority = " " }).Succeeded
+        );
+    }
+
+    [Fact]
+    public void PrivateNetworkOutsideDevelopmentNeedsADestinationCallback()
+    {
+        var options = new WebhookOptions { AllowPrivateNetwork = true };
+        Assert.False(Validate(options, Environments.Production).Succeeded);
+        Assert.True(Validate(options, Environments.Development).Succeeded);
+        options.AllowedDestinations = (_, _) => ValueTask.FromResult(true);
+        Assert.True(Validate(options, Environments.Production).Succeeded);
+    }
+
+    [Fact]
+    public async Task TheUrlCheckAppliesTheGuardedRulesAndOneResolution()
+    {
+        using var receiver = new WebhookTestReceiver(null);
+        var network = new WebhookTestNetwork(receiver);
+        network.Names["hooks.example.com"] = [WebhookTestNetwork.PublicAddress];
+        network.Names["rebind.example.com"] = [IPAddress.Parse("10.0.0.5")];
+        network.Names["mixed.example.com"] =
+        [
+            WebhookTestNetwork.PublicAddress,
+            IPAddress.Parse("192.168.1.1"),
+        ];
+        var checker = new WebhookUrlChecker(
+            Options.Create(new WebhookOptions()),
+            network
+        );
+        Assert.True(await Check(checker, "https://hooks.example.com/a?b=1"));
+        Assert.False(await Check(checker, "http://hooks.example.com/a"));
+        Assert.False(await Check(checker, "https://hooks.example.com:9000/a"));
+        Assert.False(
+            await Check(checker, "https://user:pw@hooks.example.com/a")
+        );
+        Assert.False(await Check(checker, "https://hooks.example.com/a#frag"));
+        Assert.False(await Check(checker, "https://intranet/a"));
+        Assert.False(await Check(checker, "https://billing.internal/a"));
+        Assert.False(await Check(checker, "https://printer.local/a"));
+        Assert.False(await Check(checker, "https://127.0.0.1/a"));
+        Assert.False(await Check(checker, "https://10.1.2.3/a"));
+        Assert.False(await Check(checker, "https://[::1]/a"));
+        Assert.False(await Check(checker, "https://rebind.example.com/a"));
+        Assert.False(await Check(checker, "https://mixed.example.com/a"));
+        Assert.False(await Check(checker, "https://missing.example.com/a"));
+        Assert.True(await Check(checker, "https://93.184.216.34/a"));
+    }
+
+    [Fact]
+    public async Task TheDestinationCallbackAndPrivateNetworkOptionsApply()
+    {
+        using var receiver = new WebhookTestReceiver(null);
+        var network = new WebhookTestNetwork(receiver);
+        network.Names["a.example.com"] = [WebhookTestNetwork.PublicAddress];
+        network.Names["b.example.com"] = [IPAddress.Parse("10.0.0.5")];
+        var settings = new WebhookOptions
+        {
+            AllowPrivateNetwork = true,
+            AllowedDestinations = (destination, _) =>
+                ValueTask.FromResult(destination.Url.Host == "b.example.com"),
+        };
+        var checker = new WebhookUrlChecker(Options.Create(settings), network);
+        Assert.False(await Check(checker, "https://a.example.com/x"));
+        Assert.True(await Check(checker, "https://b.example.com/x"));
+        network.Names["c.example.com"] = [IPAddress.Parse("127.0.0.1")];
+        settings.AllowedDestinations = (_, _) => ValueTask.FromResult(true);
+        Assert.False(await Check(checker, "https://c.example.com/x"));
+    }
+
+    [Fact]
+    public void ASecretIsNeverPrintedAndASubscriptionHidesItsUrl()
+    {
+        var issued = new WebhookSecretIssued(
+            Guid.NewGuid(),
+            StandardWebhookSigner.GenerateSecret()
+        );
+        Assert.DoesNotContain(
+            "whsec_",
+            issued.ToString(),
+            StringComparison.Ordinal
+        );
+        var subscription = new WebhookSubscription(
+            Guid.NewGuid(),
+            "tenant",
+            new Uri("https://hooks.example.com/token-123"),
+            [],
+            true,
+            null,
+            WebhookSubscriptionState.Enabled,
+            null,
+            DateTimeOffset.UnixEpoch,
+            DateTimeOffset.UnixEpoch,
+            null,
+            null,
+            [],
+            1
+        );
+        Assert.DoesNotContain(
+            "token-123",
+            subscription.ToString(),
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(
+            "payload",
+            new WebhookEvent("tenant", "a.b", default, "k").ToString(),
+            StringComparison.Ordinal
+        );
+    }
+
+    private static Task<bool> Check(WebhookUrlChecker checker, string url) =>
+        checker.IsAcceptableAsync("tenant", null, new Uri(url), default);
+
+    private static ValidateOptionsResult Validate(
+        WebhookOptions options,
+        string environment = "Production"
+    ) =>
+        new WebhookOptionsValidator(new FakeEnvironment(environment)).Validate(
+            null,
+            options
+        );
+
+    private sealed class FakeEnvironment(string name) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = name;
+
+        public string ApplicationName { get; set; } = "test";
+
+        public string ContentRootPath { get; set; } = "/";
+
+        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } =
+            null!;
+    }
+}

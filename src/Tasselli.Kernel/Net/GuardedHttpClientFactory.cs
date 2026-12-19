@@ -142,6 +142,56 @@ public static class GuardedHttpClientFactory
         };
     }
 
+    // The pre-network rules of the guard handler on a URL: absolute, short,
+    // no user info or fragment, the scheme and port allowed, a host name that
+    // is not a single label or a local suffix, an IP literal that passes
+    // admit. The webhook subscription check shares it.
+    internal static bool UrlAcceptable(
+        Uri? uri,
+        bool requireHttps,
+        ImmutableArray<int> allowedPorts,
+        Func<IPAddress, bool>? admit
+    )
+    {
+        if (
+            uri is not { IsAbsoluteUri: true }
+            || uri.OriginalString.Length > MaximumUriLength
+            || uri.UserInfo.Length > 0
+            || uri.Fragment.Length > 0
+            || !(
+                uri.Scheme == Uri.UriSchemeHttps
+                || !requireHttps && uri.Scheme == Uri.UriSchemeHttp
+            )
+            || !allowedPorts.IsEmpty && !allowedPorts.Contains(uri.Port)
+        )
+        {
+            return false;
+        }
+        string host = uri.Host;
+        return uri.HostNameType switch
+        {
+            UriHostNameType.IPv4 or UriHostNameType.IPv6 => IPAddress.TryParse(
+                host.Trim('[', ']'),
+                out IPAddress? literal
+            ) && (admit is null || admit(literal)),
+            UriHostNameType.Dns => NameAcceptable(uri.IdnHost),
+            _ => false,
+        };
+    }
+
+    private static bool NameAcceptable(string host)
+    {
+        string name = host.TrimEnd('.');
+        return name.Length <= MaximumHostLength
+            && name.Contains('.', StringComparison.Ordinal)
+            && !LocalSuffixes.Any(suffix =>
+                name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+                || name.Equals(suffix[1..], StringComparison.OrdinalIgnoreCase)
+            );
+    }
+
+    // Whether the address rule, with the private-network setting, admits an
+    // address; the webhook subscription check resolves a name with it.
     internal static bool IsAllowed(
         IPAddress address,
         GuardedPrivateNetwork privateNetwork
@@ -397,53 +447,16 @@ public static class GuardedHttpClientFactory
             }
         }
 
-        private static bool NameAcceptable(string host)
-        {
-            string name = host.TrimEnd('.');
-            return name.Length <= MaximumHostLength
-                && name.Contains('.', StringComparison.Ordinal)
-                && !LocalSuffixes.Any(suffix =>
-                    name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
-                    || name.Equals(
-                        suffix[1..],
-                        StringComparison.OrdinalIgnoreCase
-                    )
-                );
-        }
-
-        private bool Acceptable(HttpRequestMessage request)
-        {
-            if (
-                request.RequestUri is not { IsAbsoluteUri: true } uri
-                || uri.OriginalString.Length > MaximumUriLength
-                || uri.UserInfo.Length > 0
-                || uri.Fragment.Length > 0
-                || !(
-                    uri.Scheme == Uri.UriSchemeHttps
-                    || !snapshot.RequireHttps && uri.Scheme == Uri.UriSchemeHttp
-                )
-                || !snapshot.AllowedPorts.IsEmpty
-                    && !snapshot.AllowedPorts.Contains(uri.Port)
-                || request.Headers.Host is not null
-                || request.Version.Major > 2
-                || request.VersionPolicy
-                    == HttpVersionPolicy.RequestVersionOrHigher
-            )
-            {
-                return false;
-            }
-            string host = uri.Host;
-            return uri.HostNameType switch
-            {
-                UriHostNameType.IPv4 or UriHostNameType.IPv6 =>
-                    IPAddress.TryParse(
-                        host.Trim('[', ']'),
-                        out IPAddress? literal
-                    ) && (admit is null || admit(literal)),
-                UriHostNameType.Dns => NameAcceptable(uri.IdnHost),
-                _ => false,
-            };
-        }
+        private bool Acceptable(HttpRequestMessage request) =>
+            request.Headers.Host is null
+            && request.Version.Major <= 2
+            && request.VersionPolicy != HttpVersionPolicy.RequestVersionOrHigher
+            && UrlAcceptable(
+                request.RequestUri,
+                snapshot.RequireHttps,
+                snapshot.AllowedPorts,
+                admit
+            );
 
         // At most MaximumResponseBytes of the body are read; the rest is
         // dropped with the connection, or fails the request.
