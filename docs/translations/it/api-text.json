@@ -363,6 +363,7 @@
   "The attachment step every Tasselli adapter runs before it composes a mail.": "Il passo sugli allegati che ogni adapter di Tasselli esegue prima di comporre una mail.",
   "Subscribes to the .NET System.Runtime meter: GC, memory, CPU, thread pool, lock contention and exception counts.": "Si sottoscrive al meter .NET System.Runtime: GC, memoria, CPU, thread pool, contesa sui lock e numero di eccezioni.",
   "Subscribes to the Microsoft.EntityFrameworkCore meter.": "Si sottoscrive al meter Microsoft.EntityFrameworkCore.",
+  "Removes the destination from outbound HttpClient telemetry: host, port and peer address tags of the client spans and of the System.Net.Http metrics, the text of the exception event of a failed request, and the System.Net.NameResolution metrics. Recommended for any host that calls tenant- or customer-chosen URLs.": "Toglie la destinazione dalla telemetria HttpClient in uscita: i tag di host, porta e indirizzo del peer degli span client e delle metriche System.Net.Http, il testo dell'evento di eccezione di una richiesta fallita e le metriche System.Net.NameResolution. Consigliata per ogni host che chiama URL scelti da tenant o clienti.",
   "The client id the tokens were issued to.": "Il client id a cui sono stati emessi i token.",
   "The default: tokens are discarded.": "Il default: i token vengono scartati.",
   "The external account provider tokens belong to; the key of ILoginProviderLinks.": "L'account esterno a cui appartengono i token del provider; la chiave di ILoginProviderLinks.",

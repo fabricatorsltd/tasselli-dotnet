@@ -486,13 +486,15 @@ never a URL path or query, a secret or a response body.
   `Webhooks.InvalidUrl`, and at delivery the same `Unreachable` attempt and
   `tasselli.webhook.address-refused` signal. Denials never open an address the
   rule refuses.
-- The .NET HTTP client meter tags `server.address`, which would put tenant host
-  names into your metrics. If you collect `System.Net.Http` metrics, drop that
-  tag for the webhook client.
-- HttpClient traces record each delivery: the `System.Net.Http` activity tags
-  `url.full`, the subscription URL with its path, which can carry a tenant's
-  token. If you export HttpClient traces, redact `url.full` or drop those
-  spans for the webhook client.
+- HttpClient telemetry records each delivery with the tenant's host: spans and
+  `System.Net.Http` metrics tag `server.address` and `server.port`, the
+  exception event of a failed delivery quotes host and port, and
+  `System.Net.NameResolution` tags the name it looked up. Set
+  `ObservabilityOptions.RedactOutboundHttpDestinations` to remove them (see
+  [outbound destinations](doc:observability#keep-outbound-destinations-out-of-telemetry)).
+  `AddTasselliObservability` always removes `url.full`, the subscription URL
+  with its path, which can carry a tenant's token; a telemetry pipeline of
+  your own must remove it itself.
 - Set `HostOptions.ShutdownTimeout` to at least `WebhookOptions.Timeout` plus 30
   seconds, so a delivery that started can finish and mark itself.
 - `AllowPrivateNetwork` makes 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12,

@@ -460,6 +460,68 @@ tag consentiti. Per estendere la pipeline, chiama
 `AddOpenTelemetry().WithMetrics(...)` o `.WithTracing(...)` dopo Tasselli
 sullo stesso builder: configura gli stessi provider.
 
+## Tenere le destinazioni in uscita fuori dalla telemetria
+
+`AddTasselliObservability` registra sempre le chiamate HttpClient in uscita.
+Toglie `url.full` e gli altri tag dell'URL dai loro span, ma host e porta
+restano: negli span, nelle metriche di `System.Net.Http`, nell'evento di
+eccezione di una richiesta fallita e nella metrica `dns.lookup.duration` di
+`System.Net.NameResolution`. In un host che chiama URL scelti dai suoi tenant o
+clienti, come i [webhook in uscita](doc:outbound-webhooks#operations-and-security),
+questo mostra i loro nomi host a chiunque legga la tua telemetria e aggiunge
+una serie di metriche per ogni destinazione.
+
+`RedactOutboundHttpDestinations` li toglie. È disattivata per impostazione
+predefinita, quindi un host che non la imposta non vede cambiamenti. La
+consigliamo per ogni host che chiama URL scelti da tenant o clienti.
+
+```csharp
+builder.AddTasselliObservability(options =>
+{
+    options.ServiceName = "orders";
+    options.RedactOutboundHttpDestinations = true;
+});
+```
+
+Con l'opzione:
+
+- Gli span client della sorgente `System.Net.Http` perdono `server.address`,
+  `server.port`, `network.peer.address` e `network.peer.port`, e ogni tag
+  dell'URL. Conservano il metodo, il codice di stato, la versione del
+  protocollo, `error.type` e lo stato; una descrizione dello stato viene tolta.
+- L'evento `exception` che .NET aggiunge a una richiesta fallita conserva
+  `exception.type`. I suoi `exception.message` ed `exception.stacktrace` sono
+  vuoti, perché entrambi citano host e porta. Uno span il cui evento di
+  eccezione contiene ancora testo, aggiunto da altro codice, non viene
+  esportato.
+- Le metriche di `System.Net.Http` conservano solo `http.request.method`,
+  `http.response.status_code`, `http.connection.state`,
+  `network.protocol.version`, `url.scheme` ed `error.type`. Anche i tag che
+  aggiungi con l'arricchimento delle metriche di HttpClient vengono tolti. I
+  bucket degli istogrammi non cambiano.
+- Le metriche di `System.Net.NameResolution` non vengono esportate.
+
+Gli span server di ASP.NET Core, gli span del database e ogni altra sorgente
+conservano i loro tag.
+
+L'opzione **non protegge** in questi casi:
+
+- Copre span e metriche, non i log. Gli handler di logging di
+  `IHttpClientFactory` scrivono l'URI della richiesta, host e percorso
+  compresi, nelle categorie `System.Net.Http.HttpClient`. Toglili con
+  `RemoveAllLoggers()` sul builder del client, o filtra quelle categorie, se i
+  tuoi log escono dal processo.
+- Un exporter o un processor registrato prima di `AddTasselliObservability`, o
+  fuori dai provider OpenTelemetry, vede i tag dello span prima che vengano
+  tolti.
+- Una view di metriche che aggiungi su uno strumento di `System.Net.Http` o di
+  `System.Net.NameResolution` crea un secondo flusso, con i tag che quella view
+  conserva.
+
+Il testo dell'eccezione viene sostituito da un `ActivityListener`, mentre
+l'evento viene creato: finché l'host è in esecuzione, vale per ogni activity di
+`System.Net.Http` nel processo.
+
 ## Sapere cosa registra Tasselli
 
 Tasselli si sottoscrive a questi meter e a queste sorgenti di activity in ogni

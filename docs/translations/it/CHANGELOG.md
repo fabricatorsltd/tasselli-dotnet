@@ -140,6 +140,15 @@
   Tienili, insieme a `Tasselli.Webhooks.AspNetCore` e a ogni altro pacchetto
   Tasselli, sulla stessa versione: un insieme misto può fallire a runtime per
   un membro mancante.
+- `ObservabilityOptions.RedactOutboundHttpDestinations`, disattivata per
+  impostazione predefinita, toglie la destinazione dalla telemetria HttpClient
+  in uscita: `server.address`, `server.port`, `network.peer.address` e
+  `network.peer.port` dagli span client di `System.Net.Http`, il messaggio e lo
+  stack trace dell'evento di eccezione di una richiesta fallita (resta
+  `exception.type`), ogni tag delle metriche di `System.Net.Http` fuori da una
+  lista fissa di tag consentiti, e le metriche di `System.Net.NameResolution`.
+  Consigliata per gli host che chiamano URL scelti da tenant o clienti, come i
+  webhook in uscita; vedi la guida all'osservabilità.
 
 ## 0.36.0 (2026-12-19)
 

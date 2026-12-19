@@ -344,6 +344,7 @@
   "The attachment step every Tasselli adapter runs before it composes a mail.",
   "Subscribes to the .NET System.Runtime meter: GC, memory, CPU, thread pool, lock contention and exception counts.",
   "Subscribes to the Microsoft.EntityFrameworkCore meter.",
+  "Removes the destination from outbound HttpClient telemetry: host, port and peer address tags of the client spans and of the System.Net.Http metrics, the text of the exception event of a failed request, and the System.Net.NameResolution metrics. Recommended for any host that calls tenant- or customer-chosen URLs.",
   "The attestation evidence a client sent with an enrollment completion: the format name it chose and the decoded data.",
   "The attestation evidence of a device key enrollment was missing under Required or rejected; at most one per subject and hour. Medium.",
   "The attestation verdict of the enrollment; null when none was presented.",

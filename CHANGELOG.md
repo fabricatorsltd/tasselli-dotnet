@@ -127,6 +127,15 @@
   internals of `Tasselli.Application`. Keep them, `Tasselli.Webhooks.AspNetCore`
   and every other Tasselli package on the same version: a mixed set can fail
   at run time with a missing member.
+- `ObservabilityOptions.RedactOutboundHttpDestinations`, off by default,
+  removes the destination from outbound HttpClient telemetry: `server.address`,
+  `server.port`, `network.peer.address` and `network.peer.port` on
+  `System.Net.Http` client spans, the message and stack trace of the exception
+  event of a failed request (it keeps `exception.type`), every
+  `System.Net.Http` metric tag outside a fixed allowlist, and the
+  `System.Net.NameResolution` metrics. Recommended for hosts that call tenant-
+  or customer-chosen URLs, such as outbound webhooks; see the observability
+  guide.
 
 ## 0.36.0 (2026-12-19)
 

@@ -501,13 +501,15 @@ una query dell'URL, un segreto o un corpo di risposta.
   stesso tentativo `Unreachable` e lo stesso segnale
   `tasselli.webhook.address-refused`. I divieti non aprono mai un indirizzo che
   la regola rifiuta.
-- Il meter del client HTTP di .NET etichetta `server.address`, che metterebbe i
-  nomi host dei tenant nelle tue metriche. Se raccogli le metriche di
-  `System.Net.Http`, togli quel tag per il client dei webhook.
-- Le trace di HttpClient registrano ogni consegna: l'activity di
-  `System.Net.Http` etichetta `url.full`, l'URL della sottoscrizione con il suo
-  percorso, che può contenere un token del tenant. Se esporti le trace di
-  HttpClient, oscura `url.full` o scarta quegli span per il client dei webhook.
+- La telemetria di HttpClient registra ogni consegna con l'host del tenant: gli
+  span e le metriche di `System.Net.Http` etichettano `server.address` e
+  `server.port`, l'evento di eccezione di una consegna fallita cita host e
+  porta, e `System.Net.NameResolution` etichetta il nome che ha risolto.
+  Imposta `ObservabilityOptions.RedactOutboundHttpDestinations` per toglierli
+  (vedi [destinazioni in uscita](doc:observability#keep-outbound-destinations-out-of-telemetry)).
+  `AddTasselliObservability` toglie sempre `url.full`, l'URL della
+  sottoscrizione con il suo percorso, che può contenere un token del tenant;
+  una pipeline di telemetria tua deve toglierlo da sé.
 - Imposta `HostOptions.ShutdownTimeout` ad almeno `WebhookOptions.Timeout` più 30
   secondi, così una consegna già partita può finire e segnarsi.
 - `AllowPrivateNetwork` rende raggiungibili 10.0.0.0/8, 100.64.0.0/10,
