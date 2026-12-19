@@ -276,6 +276,42 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task ARequestTheWebhookRouteRefusesAfterConfirmationSpendsNothing()
+    {
+        await using var host = new HttpFixture();
+        var hooks = new MemoryWebhooks();
+        var signals = new RecordingSignalWriter();
+        await StartWebhooksAsync(host, hooks, signals);
+        ActionConfirmationFixture store = ActionStore(host);
+        Guid id = hooks.Add("tenant", HookUrl);
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string path =
+            "/webhooks/subscriptions/"
+            + id
+            + "/recover-across-url-change?scope=tenant";
+        var body = new { since = "yesterday" };
+
+        string ticket = await TicketAsync(
+            caller,
+            await ChallengeAsync(await caller.SendAsync(path, body)),
+            null
+        );
+        Assert.Equal(
+            "Webhooks.Invalid",
+            await EnvelopeAsync(
+                await caller.SendAsync(path, body, (TicketHeader, ticket)),
+                HttpStatusCode.BadRequest
+            )
+        );
+        Assert.Equal(
+            0,
+            await store.EventsAsync("Authentication.ActionTicketConsumed")
+        );
+        Assert.Equal(0, hooks.Effects);
+        Assert.Empty(signals.Signals);
+    }
+
+    [Fact]
     public async Task WebhookChangesWithoutAnActionNeedNoTicket()
     {
         await using var host = new HttpFixture();
