@@ -1,3 +1,4 @@
+using System.Net;
 using Tasselli.Application.Scoping;
 using Tasselli.Application.Usage;
 using static Tasselli.Search.Tests.UsageHarness;
@@ -88,6 +89,70 @@ public sealed class UsageTelemetryTests
                 ("tasselli.usage.reason", "unavailable")
             ) >= 1
         );
+    }
+
+    [Fact]
+    public async Task ARefusalOverHttpIsCountedOnceWithADocumentedReason()
+    {
+        using MeterSink meters = new();
+        await using ApiHost host = await ApiHost.StartAsync();
+        using HttpClient anna = host.Client(ApiHost.Caller());
+        using HttpClient unscoped = host.Client(
+            ApiHost.Caller(),
+            scope: "none"
+        );
+        using HttpClient failing = host.Client(ApiHost.Caller(), scope: "fail");
+        using HttpClient staff = host.Client(
+            ApiHost.Caller(1, impersonated: true)
+        );
+
+        // The service refuses the limit; the route refuses the rest.
+        using HttpResponseMessage limit = await anna.GetAsync(
+            ApiHost.UsagePath + "/recent?limit=999"
+        );
+        using HttpResponseMessage kind = await anna.GetAsync(
+            ApiHost.UsagePath + "/recent?kind=Page"
+        );
+        using HttpResponseMessage noScope = await unscoped.GetAsync(
+            ApiHost.UsagePath + "/recent"
+        );
+        using HttpResponseMessage down = await failing.GetAsync(
+            ApiHost.UsagePath + "/recent"
+        );
+        using StringContent off = new(
+            """{"enabled":false}""",
+            System.Text.Encoding.UTF8,
+            "application/json"
+        );
+        using HttpResponseMessage settings = await staff.PostAsync(
+            ApiHost.UsagePath + "/settings",
+            off
+        );
+
+        Assert.Equal(HttpStatusCode.BadRequest, limit.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, kind.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, noScope.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, down.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, settings.StatusCode);
+        foreach (
+            (string reason, int count) in new[]
+            {
+                ("invalid", 2),
+                ("forbidden", 1),
+                ("unavailable", 1),
+                ("impersonated", 1),
+            }
+        )
+        {
+            Assert.Equal(
+                count,
+                meters.Count(
+                    "tasselli.usage.refusals",
+                    ("tasselli.usage.reason", reason)
+                )
+            );
+        }
+        Assert.Equal(5, meters.Count("tasselli.usage.refusals"));
     }
 
     [Fact]

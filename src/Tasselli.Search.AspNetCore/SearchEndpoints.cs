@@ -69,9 +69,9 @@ public static partial class SearchEndpoints
         {
             return await RunAsync(http);
         }
+        // The service counts its own refusals, and Refuse counts the route's.
         catch (SearchException error) when (error.ClientError is { } client)
         {
-            RouteSupport.SearchRefused(error.Code);
             return Result.Failure(client).ToApiResult();
         }
         catch (Exception error)
@@ -98,7 +98,7 @@ public static partial class SearchEndpoints
         long started = clock.GetTimestamp();
         if (SessionPrincipal.Read(http.User) is null)
         {
-            throw new SearchException(SearchErrors.Forbidden);
+            throw Refuse(SearchErrors.Forbidden);
         }
         JsonElement body = await RouteSupport.ReadObjectAsync(
             http,
@@ -137,7 +137,7 @@ public static partial class SearchEndpoints
         );
         if (!WorkScopes.IsValid(scope))
         {
-            throw new SearchException(SearchErrors.Forbidden);
+            throw Refuse(SearchErrors.Forbidden);
         }
         PermissionBinding? binding = await BoundedAsync(
             "permission binder",
@@ -154,7 +154,7 @@ public static partial class SearchEndpoints
         );
         if (SearchCallers.From(http.User, binding) is not { } caller)
         {
-            throw new SearchException(SearchErrors.Forbidden);
+            throw Refuse(SearchErrors.Forbidden);
         }
         SearchAnswer answer = await services
             .GetRequiredService<ISearchWithOptions>()
@@ -194,7 +194,7 @@ public static partial class SearchEndpoints
         if (left <= TimeSpan.Zero)
         {
             PartTimedOut(logger, part);
-            throw new SearchException(SearchErrors.Unavailable);
+            throw Refuse(SearchErrors.Unavailable);
         }
         try
         {
@@ -209,13 +209,20 @@ public static partial class SearchEndpoints
             when (error is TimeoutException or OperationCanceledException)
         {
             PartTimedOut(logger, part);
-            throw new SearchException(SearchErrors.Unavailable);
+            throw Refuse(SearchErrors.Unavailable);
         }
         catch (Exception error)
         {
             PartFailed(logger, part, error.GetType().Name);
-            throw new SearchException(SearchErrors.Unavailable);
+            throw Refuse(SearchErrors.Unavailable);
         }
+    }
+
+    // A refusal the route raises itself, counted once here.
+    private static SearchException Refuse(string code)
+    {
+        RouteSupport.SearchRefused(code);
+        return new SearchException(code);
     }
 
     [LoggerMessage(

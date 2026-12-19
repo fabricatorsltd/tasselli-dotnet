@@ -253,7 +253,7 @@ public static partial class UsageEndpoints
         {
             if (UsageCallers.From(http.User) is not { } caller)
             {
-                throw new UsageException(UsageErrors.Forbidden);
+                throw Refuse(UsageErrors.Forbidden, "forbidden");
             }
             WorkScope? scope = null;
             if (scoped)
@@ -261,7 +261,7 @@ public static partial class UsageEndpoints
                 scope = await ResolveScopeAsync(http);
                 if (!WorkScopes.IsValid(scope))
                 {
-                    throw new UsageException(UsageErrors.Forbidden);
+                    throw Refuse(UsageErrors.Forbidden, "forbidden");
                 }
             }
             return await action(
@@ -270,11 +270,9 @@ public static partial class UsageEndpoints
                 http.RequestServices.GetRequiredService<IUsageMemory>()
             );
         }
+        // The service counts its own refusals, and Refuse counts the route's.
         catch (UsageException error) when (error.ClientError is { } client)
         {
-            RouteSupport.UsageRefused(
-                error.Code == UsageErrors.Forbidden ? "forbidden" : error.Code
-            );
             return Result.Failure(client).ToApiResult();
         }
         catch (Exception error)
@@ -324,8 +322,16 @@ public static partial class UsageEndpoints
                     .CreateLogger(typeof(UsageEndpoints).FullName!),
                 error.GetType().Name
             );
-            throw new UsageException(UsageErrors.Unavailable);
+            throw Refuse(UsageErrors.Unavailable, "unavailable");
         }
+    }
+
+    // A refusal the route raises itself, counted once here with a reason of
+    // tasselli.usage.refusals.
+    private static UsageException Refuse(string code, string reason)
+    {
+        RouteSupport.UsageRefused(reason);
+        return new UsageException(code);
     }
 
     private static IResult Ok(UsageList list) =>

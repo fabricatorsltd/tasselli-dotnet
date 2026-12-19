@@ -1,5 +1,6 @@
 #pragma warning disable CA2000 // The using declaration owns the harness; the analyzer cannot follow the fluent chain that builds it.
 using System.Diagnostics;
+using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Search;
 using Tasselli.Integrations.Tests;
@@ -97,6 +98,74 @@ public sealed class SearchTelemetryTests
                 .Select(item => item.Tags["tasselli.search.provider"] ?? ""),
             id => Assert.Contains(id, catalog)
         );
+    }
+
+    [Fact]
+    public async Task ARefusalOverHttpIsCountedOnceWhetherTheServiceOrTheRouteRaisesIt()
+    {
+        using MeterSink meters = new();
+        await using ApiHost host = await ApiHost.StartAsync();
+        using HttpClient anna = host.Client(ApiHost.Caller());
+        using HttpClient unscoped = host.Client(
+            ApiHost.Caller(),
+            scope: "none"
+        );
+
+        // Too short: the service refuses it.
+        using HttpResponseMessage shortQuery = await PostAsync(
+            anna,
+            """{"query":"a"}"""
+        );
+        // A null scope: the route refuses it before the service runs.
+        using HttpResponseMessage noScope = await PostAsync(
+            unscoped,
+            """{"query":"abcd"}"""
+        );
+        // Malformed JSON: the route refuses it.
+        using HttpResponseMessage broken = await PostAsync(
+            anna,
+            """{"query":"""
+        );
+
+        Assert.Equal(HttpStatusCode.BadRequest, shortQuery.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, noScope.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, broken.StatusCode);
+        Assert.Equal(
+            2,
+            meters.Count(
+                "tasselli.search.requests",
+                ("tasselli.search.outcome", "refused"),
+                ("error.type", SearchErrors.InvalidInput)
+            )
+        );
+        Assert.Equal(
+            1,
+            meters.Count(
+                "tasselli.search.requests",
+                ("tasselli.search.outcome", "refused"),
+                ("error.type", SearchErrors.Forbidden)
+            )
+        );
+        Assert.Equal(
+            3,
+            meters.Count(
+                "tasselli.search.requests",
+                ("tasselli.search.outcome", "refused")
+            )
+        );
+    }
+
+    private static async Task<HttpResponseMessage> PostAsync(
+        HttpClient client,
+        string body
+    )
+    {
+        using StringContent content = new(
+            body,
+            System.Text.Encoding.UTF8,
+            "application/json"
+        );
+        return await client.PostAsync(ApiHost.SearchPath, content);
     }
 
     private sealed class Tax(string code) : ISearchInterpreter

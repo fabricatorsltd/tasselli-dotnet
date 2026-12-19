@@ -33,7 +33,7 @@ internal static partial class UsageTelemetry
 
     public static readonly Counter<long> Refusals = Meter.CreateCounter<long>(
         "tasselli.usage.refusals",
-        description: "Refused requests by reason: invalid, impersonated or unavailable."
+        description: "Refused requests by reason: invalid, forbidden, impersonated or unavailable."
     );
 
     public static readonly Counter<long> SweepFailures =
