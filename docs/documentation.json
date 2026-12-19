@@ -461,6 +461,23 @@
       ]
     },
     {
+      "id": "outbound-webhooks",
+      "title": "Send webhooks to your tenants",
+      "summary": "Declare event types, publish in your transaction and deliver signed, retried and logged webhooks to tenant endpoints, with subscriptions, secrets, recovery, routes, erasure and operations.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/outbound-webhooks.md",
+      "keywords": [
+        "webhook",
+        "outbox",
+        "Standard Webhooks",
+        "retry",
+        "SSRF",
+        "tenant"
+      ]
+    },
+    {
       "id": "mobile-authentication",
       "title": "Integrate browser and Capacitor sessions",
       "summary": "Configure login, protected requests, atomic refresh, revocation and native associations.",
@@ -944,6 +961,18 @@
     {
       "id": "Tasselli.Detection.AspNetCore",
       "project": "src/Tasselli.Detection.AspNetCore/Tasselli.Detection.AspNetCore.csproj"
+    },
+    {
+      "id": "Tasselli.Webhooks",
+      "project": "src/Tasselli.Webhooks/Tasselli.Webhooks.csproj"
+    },
+    {
+      "id": "Tasselli.Webhooks.EntityFrameworkCore",
+      "project": "src/Tasselli.Webhooks.EntityFrameworkCore/Tasselli.Webhooks.EntityFrameworkCore.csproj"
+    },
+    {
+      "id": "Tasselli.Webhooks.AspNetCore",
+      "project": "src/Tasselli.Webhooks.AspNetCore/Tasselli.Webhooks.AspNetCore.csproj"
     },
     {
       "id": "Tasselli.Documentation",

@@ -61,6 +61,45 @@
   `invalid`, `forbidden`, `impersonated` o `unavailable` (RFC 0007).
 - Documentazione: la guida a ricerca e memoria d'uso e la sua riga nella guida
   alla cancellazione del soggetto (RFC 0007).
+- Webhook in uscita (RFC 0013), spenti per impostazione predefinita:
+  `AddTasselliWebhooks`, `AddTasselliWebhookStore<TContext>` e
+  `MapTasselliWebhooks` nei nuovi pacchetti `Tasselli.Webhooks`,
+  `Tasselli.Webhooks.EntityFrameworkCore` (che dipende da
+  `Tasselli.Auditing.EntityFrameworkCore`) e `Tasselli.Webhooks.AspNetCore`.
+  Un host dichiara i tipi di evento e pubblica dentro la propria transazione
+  (`IWebhookWriter`, `IWebhookPublisher`); il dispatcher distribuisce ogni
+  messaggio alle sottoscrizioni dello scope e lo consegna tramite il client
+  protetto, firmato nel layout Standard Webhooks e senza header di trace
+  context, con ogni risposta non 2xx ritentata fino a 72 ore con backoff a
+  jitter uniforme, una pausa salvata per sottoscrizione, limiti di consegne in
+  corso per scope e sottoscrizione e rotazione tra gli scope. Una riga che
+  fallisce non blocca mai un batch di consegne. Una consegna il cui payload, o
+  ogni segreto attivo, non si può aprire termina `Failed` con il motivo
+  `Unreadable`. Un host che non lo registra non vede nessun cambiamento.
+- Gestione dei webhook (RFC 0013): `IWebhookSubscriptions` crea, modifica,
+  abilita, disabilita ed elimina le sottoscrizioni, mostra ogni segreto di firma
+  una sola volta e lo conserva sigillato, ruota e fa scadere i segreti, mette in
+  coda un messaggio di test, pagina il log delle consegne, riconsegna e recupera
+  le consegne fallite o mancanti da una data. Un cambio di URL termina ciò che
+  era indirizzato al vecchio URL e azzera la pausa, il conteggio dei fallimenti
+  e la serie di 410; il recupero oltre il cambio è un'operazione separata. Il
+  recupero fa commit in batch di 500 messaggi, ciascuno con la propria voce di
+  audit, fino a 10.000 messaggi per chiamata; una chiamata che si ferma a metà
+  conserva i batch già confermati e la chiamata successiva riprende da lì.
+- `MapTasselliWebhooks` (RFC 0013) mappa le route dei tenant con la policy di
+  autorizzazione dell'host e `IWebhookAccess`; il gruppo `Changes` contiene le
+  route che possono mandare dati in un posto nuovo, per la conferma dell'host.
+  Un corpo, un cursore, un filtro o una sovrapposizione malformati rispondono
+  `Webhooks.Invalid` (400). Sono inclusi voci di audit, i segnali di
+  rilevamento `tasselli.webhook.address-refused` e
+  `tasselli.webhook.url-refused`, e un meter `Tasselli.Webhooks`, aggiunto ai
+  nomi di telemetria di Tasselli.
+- La cancellazione del soggetto (RFC 0013) elimina i messaggi che nominano il
+  soggetto in `SubjectKeys`, con le loro consegne e i loro tentativi, in ogni
+  database del router (partecipante `tasselli.webhooks`), e oscura gli autori
+  delle sottoscrizioni.
+- Documentazione: la guida ai webhook in uscita e la sua riga nella guida alla
+  cancellazione del soggetto (RFC 0013).
 
 ## 0.36.0 (2026-12-19)
 

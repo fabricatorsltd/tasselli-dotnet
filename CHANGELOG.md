@@ -56,6 +56,42 @@
   `invalid`, `forbidden`, `impersonated` or `unavailable` (RFC 0007).
 - Documentation: the search and usage memory guide and its row in the subject
   erasure guide (RFC 0007).
+- Outbound webhooks (RFC 0013), off by default: `AddTasselliWebhooks`,
+  `AddTasselliWebhookStore<TContext>` and `MapTasselliWebhooks` in the new
+  packages `Tasselli.Webhooks`, `Tasselli.Webhooks.EntityFrameworkCore` (which
+  depends on `Tasselli.Auditing.EntityFrameworkCore`) and
+  `Tasselli.Webhooks.AspNetCore`. A host declares event types and publishes
+  inside its own transaction (`IWebhookWriter`, `IWebhookPublisher`); the
+  dispatcher fans each message out to the scope's subscriptions and delivers
+  it through the guarded client, signed in the Standard Webhooks layout and
+  without trace context headers, with every non-2xx retried up to 72 hours
+  with equal-jitter backoff, a stored pause per subscription, in-flight caps
+  per scope and subscription and round-robin across scopes. One row that
+  fails never stalls a dispatch batch. A delivery whose payload, or every live
+  secret, cannot be opened ends `Failed` with the reason `Unreadable`. A host
+  that does not register it sees no change.
+- Webhook management (RFC 0013): `IWebhookSubscriptions` creates, changes,
+  enables, disables and deletes subscriptions, shows each signing secret once
+  and stores it sealed, rotates and expires secrets, queues a test message,
+  pages the delivery log, redelivers, and recovers failed or missing
+  deliveries since a date. A URL change ends what was addressed to the old
+  URL and clears the pause, the failure count and the 410 streak; recovery
+  across the change is a separate operation. Recovery commits in batches of
+  500 messages, each with its own audit entry, up to 10,000 messages per call;
+  a call that stops half way keeps the committed batches and the next call
+  goes on from there.
+- `MapTasselliWebhooks` (RFC 0013) maps the tenant routes with the host's
+  authorization policy and `IWebhookAccess`; the `Changes` group holds the
+  routes that can send data to a new place, for the host's confirmation. A
+  malformed body, cursor, filter or overlap answers `Webhooks.Invalid` (400).
+  Audit entries, the detection signals `tasselli.webhook.address-refused` and
+  `tasselli.webhook.url-refused`, and a `Tasselli.Webhooks` meter, added to the
+  Tasselli telemetry names, are included.
+- Subject erasure (RFC 0013) deletes the messages that name the subject in
+  `SubjectKeys`, with their deliveries and attempts, in every database of the
+  router (participant `tasselli.webhooks`), and redacts subscription authors.
+- Documentation: the outbound webhooks guide and its row in the subject
+  erasure guide (RFC 0013).
 
 ## 0.36.0 (2026-12-19)
 
