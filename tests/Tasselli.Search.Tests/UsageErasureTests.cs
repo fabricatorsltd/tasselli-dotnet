@@ -131,7 +131,7 @@ public sealed class UsageErasureTests
         );
         FakeIdentity identity = new();
         WorkScope one = Scope();
-        WorkScope two = Scope("t-99", "c-1", "erp");
+        WorkScope two = Scope("t-99", "c-1", "billing");
         await h.RecordAsync(Caller(1), one, Page("a"), Record("order:1"));
         await h.RecordAsync(Caller(1), two, Page("a"));
         await h.RecordAsync(Caller(2), one, Page("a"));

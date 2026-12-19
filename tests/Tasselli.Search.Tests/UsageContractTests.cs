@@ -270,7 +270,7 @@ public sealed class UsageContractTests
     {
         await using UsageHarness h = await CreateAsync(kind);
         WorkScope one = Scope();
-        WorkScope two = Scope("t-99", "c-1", "erp");
+        WorkScope two = Scope("t-99", "c-1", "billing");
         h.Resolver.Show(Page("a"));
         await h.RecordAsync(Caller(), one, Page("a"));
         await h.RecordAsync(Caller(), two, Page("a"));
@@ -467,7 +467,7 @@ public sealed class UsageContractTests
     {
         await using UsageHarness h = await CreateAsync(kind);
         WorkScope scope = Scope();
-        WorkScope other = Scope(app: "erp");
+        WorkScope other = Scope(app: "billing");
         await h.RecordAsync(
             Caller(1),
             scope,
@@ -518,11 +518,11 @@ public sealed class UsageContractTests
     {
         await using UsageHarness h = await CreateAsync(kind);
         WorkScope crm = Scope();
-        WorkScope erp = Scope(company: "c-8", app: "erp");
+        WorkScope billing = Scope(company: "c-8", app: "billing");
         WorkScope otherTenant = Scope("t-99");
         UsageKey erased = Record("customer:31");
         await h.RecordAsync(Caller(1), crm, erased, Record("customer:32"));
-        await h.RecordAsync(Caller(2), erp, erased);
+        await h.RecordAsync(Caller(2), billing, erased);
         await h.RecordAsync(Caller(3), otherTenant, erased);
 
         int removed = await h.Store.RemoveItemAsync(
@@ -536,7 +536,7 @@ public sealed class UsageContractTests
             ["customer:32"],
             (await h.RowsAsync(1, crm)).Select(row => row.ItemId)
         );
-        Assert.Empty(await h.RowsAsync(2, erp));
+        Assert.Empty(await h.RowsAsync(2, billing));
         // The same id in another tenant is another record.
         Assert.Single(await h.RowsAsync(3, otherTenant));
         Assert.Equal(
