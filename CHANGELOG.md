@@ -54,8 +54,8 @@
   `Tasselli.Search`, added to the Tasselli telemetry names;
   `tasselli.usage.refusals` counts each refusal once with the reason
   `invalid`, `forbidden`, `impersonated` or `unavailable` (RFC 0007).
-- Documentation: the search and usage memory guide and its row in the subject
-  erasure guide (RFC 0007).
+- Documentation: the search and usage memory guide, and its rows in the subject
+  erasure and observability guides (RFC 0007).
 - Outbound webhooks (RFC 0013), off by default: `AddTasselliWebhooks`,
   `AddTasselliWebhookStore<TContext>` and `MapTasselliWebhooks` in the new
   packages `Tasselli.Webhooks`, `Tasselli.Webhooks.EntityFrameworkCore` (which
@@ -68,8 +68,12 @@
   with equal-jitter backoff, a stored pause per subscription, in-flight caps
   per scope and subscription and round-robin across scopes. One row that
   fails never stalls a dispatch batch. A delivery whose payload, or every live
-  secret, cannot be opened ends `Failed` with the reason `Unreadable`. A host
-  that does not register it sees no change.
+  secret, cannot be opened ends `Failed` with the reason `Unreadable`.
+  `modelBuilder.ApplyTasselliWebhooks(schema?)` maps the six tables
+  `webhook_subscriptions`, `webhook_secrets`, `webhook_messages`,
+  `webhook_message_subjects`, `webhook_deliveries` and `webhook_attempts`;
+  apply it and generate your migration, Tasselli ships none. A host that does
+  not register it sees no change.
 - Webhook management (RFC 0013): `IWebhookSubscriptions` creates, changes,
   enables, disables and deletes subscriptions, shows each signing secret once
   and stores it sealed, rotates and expires secrets, queues a test message,
@@ -90,8 +94,8 @@
 - Subject erasure (RFC 0013) deletes the messages that name the subject in
   `SubjectKeys`, with their deliveries and attempts, in every database of the
   router (participant `tasselli.webhooks`), and redacts subscription authors.
-- Documentation: the outbound webhooks guide and its row in the subject
-  erasure guide (RFC 0013).
+- Documentation: the outbound webhooks guide, and its rows in the subject
+  erasure, observability and intrusion detection guides (RFC 0013).
 
 ## 0.36.0 (2026-12-19)
 

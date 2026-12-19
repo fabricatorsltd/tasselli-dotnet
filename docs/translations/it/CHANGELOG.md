@@ -59,8 +59,8 @@
   `Tasselli.Search`, aggiunti ai nomi di telemetria di Tasselli;
   `tasselli.usage.refusals` conta ogni rifiuto una sola volta con il motivo
   `invalid`, `forbidden`, `impersonated` o `unavailable` (RFC 0007).
-- Documentazione: la guida a ricerca e memoria d'uso e la sua riga nella guida
-  alla cancellazione del soggetto (RFC 0007).
+- Documentazione: la guida a ricerca e memoria d'uso, e le sue righe nelle
+  guide alla cancellazione del soggetto e all'osservabilità (RFC 0007).
 - Webhook in uscita (RFC 0013), spenti per impostazione predefinita:
   `AddTasselliWebhooks`, `AddTasselliWebhookStore<TContext>` e
   `MapTasselliWebhooks` nei nuovi pacchetti `Tasselli.Webhooks`,
@@ -75,7 +75,11 @@
   corso per scope e sottoscrizione e rotazione tra gli scope. Una riga che
   fallisce non blocca mai un batch di consegne. Una consegna il cui payload, o
   ogni segreto attivo, non si può aprire termina `Failed` con il motivo
-  `Unreadable`. Un host che non lo registra non vede nessun cambiamento.
+  `Unreadable`. `modelBuilder.ApplyTasselliWebhooks(schema?)` mappa le sei
+  tabelle `webhook_subscriptions`, `webhook_secrets`, `webhook_messages`,
+  `webhook_message_subjects`, `webhook_deliveries` e `webhook_attempts`;
+  applicalo e genera la tua migrazione, Tasselli non ne fornisce. Un host che
+  non lo registra non vede nessun cambiamento.
 - Gestione dei webhook (RFC 0013): `IWebhookSubscriptions` crea, modifica,
   abilita, disabilita ed elimina le sottoscrizioni, mostra ogni segreto di firma
   una sola volta e lo conserva sigillato, ruota e fa scadere i segreti, mette in
@@ -98,8 +102,9 @@
   soggetto in `SubjectKeys`, con le loro consegne e i loro tentativi, in ogni
   database del router (partecipante `tasselli.webhooks`), e oscura gli autori
   delle sottoscrizioni.
-- Documentazione: la guida ai webhook in uscita e la sua riga nella guida alla
-  cancellazione del soggetto (RFC 0013).
+- Documentazione: la guida ai webhook in uscita, e le sue righe nelle guide
+  alla cancellazione del soggetto, all'osservabilità e al rilevamento delle
+  intrusioni (RFC 0013).
 
 ## 0.36.0 (2026-12-19)
 
