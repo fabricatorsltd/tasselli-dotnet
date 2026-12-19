@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Metrics;
 using System.Net.Sockets;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -254,6 +255,110 @@ public sealed class OutboundHttpTelemetryTests
         Assert.Contains(spans, x => x.Source == CallerSourceName);
         SpanSnapshot exported = Assert.Single(ClientSpans(spans));
         Assert.Equal(plain.SpanId.ToString(), exported.SpanId);
+    }
+
+    [Fact]
+    public async Task RedactionKeepsTheListedEnrichedMetricTags()
+    {
+        MetricSnapshot duration = await EnrichedCallAsync(
+            redact: true,
+            "test.kept"
+        );
+        Assert.Contains(duration.Points, x => x.TagKeys.Contains("test.kept"));
+        Assert.DoesNotContain(duration.Points, x =>
+            x.TagKeys.Contains("test.dropped")
+        );
+        Assert.All(duration.Points, x =>
+            Assert.DoesNotContain("server.address", x.TagKeys)
+        );
+    }
+
+    [Fact]
+    public async Task WithoutRedactionTheKeptTagListChangesNothing()
+    {
+        MetricSnapshot duration = await EnrichedCallAsync(
+            redact: false,
+            "test.kept"
+        );
+        Assert.Contains(duration.Points, x =>
+            x.TagKeys.Contains("test.kept")
+            && x.TagKeys.Contains("test.dropped")
+            && x.TagKeys.Contains("server.address")
+        );
+    }
+
+    [Theory]
+    [InlineData("server.address")]
+    [InlineData("Network.Peer.Address")]
+    [InlineData("url.full")]
+    [InlineData("dns.question.name")]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void AKeptTagListWithADestinationOrBlankKeyIsRefused(string key)
+    {
+        Assert.Throws<ArgumentException>(() =>
+            new TelemetryProbe(options =>
+            {
+                options.RedactOutboundHttpDestinations = true;
+                options.KeepOutboundHttpMetricTags.Add(key);
+            })
+        );
+    }
+
+    [Fact]
+    public void AKeptTagListedTwiceIsRefused()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            new TelemetryProbe(options =>
+            {
+                options.KeepOutboundHttpMetricTags.Add("test.kept");
+                options.KeepOutboundHttpMetricTags.Add("test.kept");
+            })
+        );
+    }
+
+    // One request whose metrics a host enriches with test.kept and
+    // test.dropped; returns its request duration metric.
+    private static async Task<MetricSnapshot> EnrichedCallAsync(
+        bool redact,
+        params string[] keep
+    )
+    {
+        WebApplicationBuilder server = WebApplication.CreateBuilder();
+        server.WebHost.UseUrls("http://127.0.0.1:0");
+        server.Logging.ClearProviders();
+        await using WebApplication app = server.Build();
+        app.MapGet("/probe", () => Results.Text("ok"));
+        await app.StartAsync();
+        using var probe = new TelemetryProbe(options =>
+        {
+            options.RedactOutboundHttpDestinations = redact;
+            foreach (string key in keep)
+            {
+                options.KeepOutboundHttpMetricTags.Add(key);
+            }
+        });
+        using (var client = new HttpClient())
+        {
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get,
+                new Uri(app.Urls.Single() + "/probe")
+            );
+            HttpMetricsEnrichmentContext.AddCallback(request, context =>
+            {
+                context.AddCustomTag("test.kept", "a");
+                context.AddCustomTag("test.dropped", "b");
+            });
+            using HttpResponseMessage response = await client.SendAsync(
+                request
+            );
+            response.EnsureSuccessStatusCode();
+        }
+        await app.StopAsync();
+        probe.Flush();
+        return Assert.Single(probe.Metrics, x =>
+            x.Meter == HttpMeter && x.Name == "http.client.request.duration"
+        );
     }
 
     private static async Task<Outcome> CallAsync(bool redact)

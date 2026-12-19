@@ -38,6 +38,29 @@ internal static class OutboundHttpTelemetry
         "error.type",
     ];
 
+    // The metric tags that name the destination, which
+    // KeepOutboundHttpMetricTags can never keep, older names included.
+    internal static readonly string[] DestinationTags =
+    [
+        "server.address",
+        "server.port",
+        "network.peer.address",
+        "network.peer.port",
+        "url.full",
+        "url.path",
+        "url.query",
+        "http.url",
+        "http.target",
+        "http.host",
+        "dns.question.name",
+        "net.peer.name",
+        "net.peer.port",
+        "net.peer.ip",
+        "net.sock.peer.addr",
+        "net.sock.peer.name",
+        "net.sock.peer.port",
+    ];
+
     private const string ExceptionMessage = "exception.message";
     private const string ExceptionStackTrace = "exception.stacktrace";
 
@@ -59,6 +82,32 @@ internal static class OutboundHttpTelemetry
         }
     }
 
+    public static void Validate(ObservabilityOptions options)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string? key in options.KeepOutboundHttpMetricTags)
+        {
+            if (string.IsNullOrWhiteSpace(key) || key.Length > 200)
+            {
+                throw new ArgumentException(
+                    "KeepOutboundHttpMetricTags holds tag keys of 1 to 200 characters."
+                );
+            }
+            if (DestinationTags.Contains(key, StringComparer.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException(
+                    $"KeepOutboundHttpMetricTags cannot keep the destination tag {key}."
+                );
+            }
+            if (!seen.Add(key))
+            {
+                throw new ArgumentException(
+                    $"KeepOutboundHttpMetricTags lists {key} twice."
+                );
+            }
+        }
+    }
+
     public static void ConfigureMetrics(
         MeterProviderBuilder metrics,
         ObservabilityOptions options
@@ -68,12 +117,16 @@ internal static class OutboundHttpTelemetry
         {
             return;
         }
+        string[] kept =
+        [
+            .. AllowedMetricTags.Union(options.KeepOutboundHttpMetricTags),
+        ];
         metrics.AddView(instrument =>
             instrument.Meter.Name switch
             {
                 HttpSourceName => new MetricStreamConfiguration
                 {
-                    TagKeys = AllowedMetricTags,
+                    TagKeys = kept,
                 },
                 NameResolutionMeterName => MetricStreamConfiguration.Drop,
                 _ => null,

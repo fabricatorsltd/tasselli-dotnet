@@ -496,9 +496,12 @@ Con l'opzione:
   esportato.
 - Le metriche di `System.Net.Http` conservano solo `http.request.method`,
   `http.response.status_code`, `http.connection.state`,
-  `network.protocol.version`, `url.scheme` ed `error.type`. Anche i tag che
-  aggiungi con l'arricchimento delle metriche di HttpClient vengono tolti. I
-  bucket degli istogrammi non cambiano.
+  `network.protocol.version`, `url.scheme` ed `error.type`, più le chiavi che
+  elenchi in `KeepOutboundHttpMetricTags`, come i tag che aggiungi con
+  l'arricchimento delle metriche di HttpClient; gli altri tag vengono tolti. La
+  registrazione lancia `ArgumentException` per una chiave vuota o ripetuta e per
+  una chiave di destinazione, come `server.address` o `url.full`. I bucket degli
+  istogrammi non cambiano.
 - Le metriche di `System.Net.NameResolution` non vengono esportate.
 
 Gli span server di ASP.NET Core, gli span del database e ogni altra sorgente

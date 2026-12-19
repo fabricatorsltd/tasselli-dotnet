@@ -128,7 +128,9 @@
   `System.Net.Http` client spans, the message and stack trace of the exception
   event of a failed request (it keeps `exception.type`), every
   `System.Net.Http` metric tag outside a fixed allowlist, and the
-  `System.Net.NameResolution` metrics. Recommended for hosts that call tenant-
+  `System.Net.NameResolution` metrics. `KeepOutboundHttpMetricTags` adds keys
+  to that allowlist, such as tags added with HttpClient metrics enrichment, and
+  registration refuses a destination key in it. Recommended for hosts that call tenant-
   or customer-chosen URLs, such as outbound webhooks; see the observability
   guide.
 - Upgrade note: `Tasselli.Webhooks` uses internals of `Tasselli.Kernel`, and

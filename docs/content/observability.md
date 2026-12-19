@@ -459,9 +459,11 @@ With the option:
   carries text, added by other code, is not exported.
 - `System.Net.Http` metrics keep only `http.request.method`,
   `http.response.status_code`, `http.connection.state`,
-  `network.protocol.version`, `url.scheme` and `error.type`. Tags you add with
-  HttpClient metrics enrichment are dropped too. The histogram buckets do not
-  change.
+  `network.protocol.version`, `url.scheme` and `error.type`, plus the keys you
+  list in `KeepOutboundHttpMetricTags`, such as tags you add with HttpClient
+  metrics enrichment; other tags are dropped. Registration throws
+  `ArgumentException` for a blank or repeated key and for a destination key,
+  such as `server.address` or `url.full`. The histogram buckets do not change.
 - `System.Net.NameResolution` metrics are not exported.
 
 ASP.NET Core server spans, database spans and every other source keep their

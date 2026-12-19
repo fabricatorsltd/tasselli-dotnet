@@ -95,6 +95,14 @@ public sealed class ObservabilityOptions
     /// Recommended for any host that calls tenant- or customer-chosen URLs.
     /// </summary>
     public bool RedactOutboundHttpDestinations { get; set; }
+
+    /// <summary>
+    /// Further System.Net.Http metric tags that
+    /// <c>RedactOutboundHttpDestinations</c> keeps, such as tags a host adds
+    /// with HttpClient metrics enrichment. Registration refuses a blank or
+    /// repeated key and any destination key, such as <c>server.address</c>.
+    /// </summary>
+    public IList<string> KeepOutboundHttpMetricTags { get; } = [];
 }
 
 public static partial class ObservabilityRegistration
@@ -171,6 +179,7 @@ public static partial class ObservabilityRegistration
         SignalExport metrics = ResolveSignal(options, configuration, "metrics");
         SignalExport logs = ResolveSignal(options, configuration, "logs");
         DatabaseTelemetry.Validate(options);
+        OutboundHttpTelemetry.Validate(options);
         services.AddLogging(logging => logging.ClearProviders());
         bool includeFrameworkRequests = options.IncludeFrameworkRequestLogs;
         services.AddSerilog(

@@ -142,6 +142,9 @@
   stack trace dell'evento di eccezione di una richiesta fallita (resta
   `exception.type`), ogni tag delle metriche di `System.Net.Http` fuori da una
   lista fissa di tag consentiti, e le metriche di `System.Net.NameResolution`.
+  `KeepOutboundHttpMetricTags` aggiunge chiavi a quella lista, come i tag
+  aggiunti con l'arricchimento delle metriche di HttpClient, e la registrazione
+  vi rifiuta una chiave di destinazione.
   Consigliata per gli host che chiamano URL scelti da tenant o clienti, come i
   webhook in uscita; vedi la guida all'osservabilità.
 - Nota di aggiornamento: `Tasselli.Webhooks` usa membri interni di
