@@ -319,7 +319,10 @@ public sealed class WebhookContractTests
     )
     {
         Error? client = Assert
-            .IsAssignableFrom<IClientErrorException>(new WebhookException(code))
+            .IsType<IClientErrorException>(
+                new WebhookException(code),
+                exactMatch: false
+            )
             .ClientError;
         Assert.Equal(code, client?.Code);
         Assert.Equal(type, client?.Type);
