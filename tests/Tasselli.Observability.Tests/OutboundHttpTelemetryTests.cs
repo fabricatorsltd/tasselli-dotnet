@@ -1,0 +1,302 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+
+namespace Tasselli.Integrations.Tests;
+
+// RedactOutboundHttpDestinations, against real sockets: a custom handler
+// would skip the runtime's diagnostics and metrics handlers. The URLs name
+// localhost, so the calls also resolve a name. The listeners are
+// process-wide, so these tests run alone.
+[Collection(TelemetryRegistrationCollection.Name)]
+public sealed class OutboundHttpTelemetryTests
+{
+    private const string HttpMeter = "System.Net.Http";
+    private const string NameResolutionMeter = "System.Net.NameResolution";
+    private const string HttpSourceName = "System.Net.Http";
+    private const string CallerSourceName = "Test.Outbound.Caller";
+
+    private static readonly string[] DestinationTags =
+    [
+        "server.address",
+        "server.port",
+        "network.peer.address",
+        "network.peer.port",
+    ];
+
+    private static readonly string[] AllowedMetricTags =
+    [
+        "http.request.method",
+        "http.response.status_code",
+        "http.connection.state",
+        "network.protocol.version",
+        "url.scheme",
+        "error.type",
+    ];
+
+    [Fact]
+    public async Task RedactedOutboundSpansCarryNoDestination()
+    {
+        Outcome outcome = await CallAsync(redact: true);
+        SpanSnapshot[] spans = ClientSpans(outcome.Spans);
+        Assert.Equal(2, spans.Length);
+        Assert.All(spans, span =>
+        {
+            Assert.DoesNotContain(span.Tags.Keys, key =>
+                DestinationTags.Contains(key)
+                || key.StartsWith("url.", StringComparison.Ordinal)
+            );
+            Assert.All(Texts(span), text => AssertNoDestination(text, outcome));
+        });
+        SpanSnapshot failed = Assert.Single(spans, x =>
+            x.Status == ActivityStatusCode.Error
+        );
+        Assert.Equal("connection_error", failed.Tags["error.type"]);
+        Assert.Null(failed.StatusDescription);
+        Dictionary<string, object?> exception = Assert.Single(failed.EventTags);
+        Assert.Equal(
+            typeof(HttpRequestException).FullName,
+            exception["exception.type"]
+        );
+        Assert.Equal("", exception["exception.message"]);
+        Assert.Equal("", exception["exception.stacktrace"]);
+        SpanSnapshot ok = Assert.Single(spans, x =>
+            x.Status != ActivityStatusCode.Error
+        );
+        Assert.Equal(200, ok.Tags["http.response.status_code"]);
+        Assert.Equal("GET", ok.Tags["http.request.method"]);
+    }
+
+    [Fact]
+    public async Task RedactedOutboundMetricsCarryNoDestination()
+    {
+        Outcome outcome = await CallAsync(redact: true);
+        MetricSnapshot[] http =
+        [
+            .. outcome.Metrics.Where(x => x.Meter == HttpMeter),
+        ];
+        Assert.Contains(http, x => x.Name == "http.client.request.duration");
+        Assert.Contains(http, x => x.Name == "http.client.open_connections");
+        Assert.Contains(http, x => x.Name == "http.client.connection.duration");
+        // One stream per instrument: the view replaces it, it adds none.
+        Assert.Equal(http.Length, http.Select(x => x.Name).Distinct().Count());
+        Assert.All(http.SelectMany(x => x.Points), point =>
+            Assert.All(point.TagKeys, key =>
+                Assert.Contains(key, AllowedMetricTags)
+            )
+        );
+        Assert.DoesNotContain(outcome.Metrics, x =>
+            x.Meter == NameResolutionMeter
+        );
+    }
+
+    [Fact]
+    public async Task WithoutTheOptionOutboundTelemetryKeepsTheDestination()
+    {
+        Outcome outcome = await CallAsync(redact: false);
+        SpanSnapshot[] spans = ClientSpans(outcome.Spans);
+        Assert.Equal(2, spans.Length);
+        Assert.All(spans, span =>
+            Assert.Equal("localhost", span.Tags["server.address"])
+        );
+        SpanSnapshot failed = Assert.Single(spans, x =>
+            x.Status == ActivityStatusCode.Error
+        );
+        Assert.Contains(
+            "localhost:"
+                + outcome.ClosedPort.ToString(CultureInfo.InvariantCulture),
+            Assert.Single(failed.EventTags)["exception.message"] as string,
+            StringComparison.Ordinal
+        );
+        MetricSnapshot[] http =
+        [
+            .. outcome.Metrics.Where(x => x.Meter == HttpMeter),
+        ];
+        Assert.Contains(
+            Assert
+                .Single(http, x => x.Name == "http.client.request.duration")
+                .Points,
+            x => x.TagKeys.Contains("server.address")
+        );
+        Assert.Contains(
+            Assert
+                .Single(http, x => x.Name == "http.client.open_connections")
+                .Points,
+            x => x.TagKeys.Contains("network.peer.address")
+        );
+        Assert.Contains(outcome.Metrics, x =>
+            x.Meter == NameResolutionMeter && x.Name == "dns.lookup.duration"
+        );
+    }
+
+    [Fact]
+    public async Task RedactionKeepsTheHistogramBuckets()
+    {
+        Outcome plain = await CallAsync(redact: false);
+        Outcome redacted = await CallAsync(redact: true);
+        foreach (
+            string name in (string[])
+                [
+                    "http.client.request.duration",
+                    "http.client.connection.duration",
+                ]
+        )
+        {
+            Assert.Equal(Bounds(plain, name), Bounds(redacted, name));
+        }
+    }
+
+    [Fact]
+    public void RedactionLeavesOtherClientSpansAlone()
+    {
+        using var driver = new ActivitySource("Test.Outbound.Driver");
+        using var other = new ActivitySource("Test.Outbound.Other");
+        using var probe = new TelemetryProbe(
+            options =>
+            {
+                options.RedactOutboundHttpDestinations = true;
+                options.AdditionalDatabaseSources.Add("Test.Outbound.Driver");
+            },
+            "Test.Outbound.Other"
+        );
+        foreach (ActivitySource source in (ActivitySource[])[driver, other])
+        {
+            Activity.Current = null;
+            using Activity span = source.StartActivity(
+                "call",
+                ActivityKind.Client
+            ) ?? throw new InvalidOperationException("No listener.");
+            span.SetTag("db.system.name", "postgresql");
+            span.SetTag("server.address", "db.internal");
+            span.SetTag("server.port", 5432);
+        }
+        probe.Flush();
+        Assert.Equal(2, probe.Spans.Count);
+        Assert.All(probe.Spans, span =>
+        {
+            Assert.Equal("db.internal", span.Tags["server.address"]);
+            Assert.Equal(5432, span.Tags["server.port"]);
+        });
+    }
+
+    private static async Task<Outcome> CallAsync(bool redact)
+    {
+        WebApplicationBuilder server = WebApplication.CreateBuilder();
+        server.WebHost.UseUrls("http://127.0.0.1:0");
+        server.Logging.ClearProviders();
+        await using WebApplication app = server.Build();
+        app.MapGet("/probe", () => Results.Text("ok"));
+        await app.StartAsync();
+        int port = new Uri(app.Urls.Single()).Port;
+        int closedPort = ClosedPort();
+        using var probe = new TelemetryProbe(
+            options => options.RedactOutboundHttpDestinations = redact,
+            CallerSourceName
+        );
+        using var caller = new ActivitySource(CallerSourceName);
+        Activity.Current = null;
+        // A parent span, so the spans of this test's calls can be told from
+        // those of other tests in the process.
+        using Activity parent = caller.StartActivity("caller")
+            ?? throw new InvalidOperationException("No listener.");
+        using (var client = new HttpClient())
+        {
+            using HttpResponseMessage response = await client.GetAsync(
+                new Uri($"http://localhost:{port}/probe?q=query-canary")
+            );
+            response.EnsureSuccessStatusCode();
+        }
+        using (var client = new HttpClient())
+        {
+            await Assert.ThrowsAsync<HttpRequestException>(() =>
+                client.GetAsync(new Uri($"http://localhost:{closedPort}/probe"))
+            );
+        }
+        parent.Stop();
+        // Disposing the clients closed their connections, which records
+        // http.client.connection.duration.
+        await app.StopAsync();
+        probe.Flush();
+        string traceId = parent.TraceId.ToString();
+        return new Outcome(
+            [.. probe.Spans.Where(x => x.TraceId == traceId)],
+            [.. probe.Metrics],
+            port,
+            closedPort
+        );
+    }
+
+    private static int ClosedPort()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        try
+        {
+            listener.Start();
+            return ((IPEndPoint)listener.LocalEndpoint).Port;
+        }
+        finally
+        {
+            listener.Dispose();
+        }
+    }
+
+    private static SpanSnapshot[] ClientSpans(SpanSnapshot[] spans) =>
+        [
+            .. spans.Where(x =>
+                x.Source == HttpSourceName
+                && x.Kind == nameof(ActivityKind.Client)
+            ),
+        ];
+
+    // The exported texts of a span, without the ids, whose hex digits could
+    // contain a port number by chance.
+    private static IEnumerable<string> Texts(SpanSnapshot span) =>
+        new[] { span.Name, span.StatusDescription ?? "" }
+            .Concat(span.Tags.Keys)
+            .Concat(span.Tags.Values.Select(x => x?.ToString() ?? ""))
+            .Concat(span.Events)
+            .Concat(
+                span.EventTags.SelectMany(x =>
+                    x.Keys.Concat(
+                        x.Values.Select(value => value?.ToString() ?? "")
+                    )
+                )
+            );
+
+    private static void AssertNoDestination(string text, Outcome outcome)
+    {
+        Assert.DoesNotContain("localhost", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("127.0.0.1", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("query-canary", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            outcome.Port.ToString(CultureInfo.InvariantCulture),
+            text,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(
+            outcome.ClosedPort.ToString(CultureInfo.InvariantCulture),
+            text,
+            StringComparison.Ordinal
+        );
+    }
+
+    private static double[]? Bounds(Outcome outcome, string name) =>
+        Assert
+            .Single(outcome.Metrics, x =>
+                x.Meter == HttpMeter && x.Name == name
+            )
+            .Points.First()
+            .Bounds;
+
+    private sealed record Outcome(
+        SpanSnapshot[] Spans,
+        MetricSnapshot[] Metrics,
+        int Port,
+        int ClosedPort
+    );
+}

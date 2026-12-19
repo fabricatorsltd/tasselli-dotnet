@@ -188,6 +188,11 @@ internal sealed record SpanSnapshot(
     string[] Links
 )
 {
+    public string Kind { get; init; } = "";
+
+    // The attributes of each event, which Strings() does not cover.
+    public Dictionary<string, object?>[] EventTags { get; init; } = [];
+
     public static SpanSnapshot Of(Activity activity) =>
         new(
             activity.Source.Name,
@@ -210,7 +215,16 @@ internal sealed record SpanSnapshot(
                     }
                 ),
             ]
-        );
+        )
+        {
+            Kind = activity.Kind.ToString(),
+            EventTags =
+            [
+                .. activity.Events.Select(x =>
+                    x.Tags.ToDictionary(tag => tag.Key, tag => tag.Value)
+                ),
+            ],
+        };
 
     // Every string the OTLP exporter sends. It names the span with
     // DisplayName; the OperationName the SDK set from the caller's text is

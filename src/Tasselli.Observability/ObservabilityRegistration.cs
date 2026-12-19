@@ -86,6 +86,15 @@ public sealed class ObservabilityOptions
     /// already leave as attributes; the body repeats them as text.
     /// </summary>
     public bool IncludeFormattedMessage { get; set; }
+
+    /// <summary>
+    /// Removes the destination from outbound HttpClient telemetry: host,
+    /// port and peer address tags of the client spans and of the
+    /// <c>System.Net.Http</c> metrics, the text of the exception event of a
+    /// failed request, and the <c>System.Net.NameResolution</c> metrics.
+    /// Recommended for any host that calls tenant- or customer-chosen URLs.
+    /// </summary>
+    public bool RedactOutboundHttpDestinations { get; set; }
 }
 
 public static partial class ObservabilityRegistration
@@ -202,6 +211,7 @@ public static partial class ObservabilityRegistration
                         x.EnrichWithHttpResponseMessage = (activity, _) =>
                             RemoveUrl(activity);
                     });
+                OutboundHttpTelemetry.ConfigureTracing(tracing, options);
                 DatabaseTelemetry.ConfigureTracing(tracing, options);
                 McpSdkTelemetry.ConfigureTracing(tracing);
                 if (traces.Enabled)
@@ -218,6 +228,7 @@ public static partial class ObservabilityRegistration
                 {
                     metricsBuilder.AddMeter("System.Runtime");
                 }
+                OutboundHttpTelemetry.ConfigureMetrics(metricsBuilder, options);
                 DatabaseTelemetry.ConfigureMetrics(metricsBuilder, options);
                 McpSdkTelemetry.ConfigureMetrics(metricsBuilder);
                 if (metrics.Enabled)
