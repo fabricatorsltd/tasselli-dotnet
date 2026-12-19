@@ -317,6 +317,11 @@ public sealed class WebhookContractTests
         );
         Assert.False(
             Validate(
+                new WebhookOptions { DeniedNetworks = [default] }
+            ).Succeeded
+        );
+        Assert.False(
+            Validate(
                 new WebhookOptions
                 {
                     DeniedNetworks = [IPNetwork.Parse("::ffff:1.2.3.0/120")],

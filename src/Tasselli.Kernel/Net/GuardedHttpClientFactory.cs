@@ -261,13 +261,15 @@ public static class GuardedHttpClientFactory
     }
 
     // Whether a denied network list can be matched: set, with no default
-    // entry and no IPv4-mapped prefix, which a normalized address never hits.
+    // entry, which is likely a value that failed to bind, and no IPv4-mapped
+    // prefix, which a normalized address never hits.
     internal static bool DeniedNetworksValid(
         ImmutableArray<IPNetwork> networks
     ) =>
         !networks.IsDefault
         && networks.All(network =>
-            network.BaseAddress is { IsIPv4MappedToIPv6: false }
+            !network.Equals(default)
+            && network.BaseAddress is { IsIPv4MappedToIPv6: false }
         );
 
     private static bool NameAcceptable(string host)

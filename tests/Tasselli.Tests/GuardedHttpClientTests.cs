@@ -246,9 +246,9 @@ public sealed class GuardedHttpClientTests
             options => options.MaxConnectionsPerServer = 0,
             options => options.MaxConnectionsPerServer = 257,
             options => options.DeniedNetworks = default,
+            options => options.DeniedNetworks = [default],
             options =>
-                options.DeniedNetworks =
-                [
+                options.DeniedNetworks = [
                     IPNetwork.Parse("::ffff:203.0.112.0/120"),
                 ],
         ];
@@ -288,8 +288,7 @@ public sealed class GuardedHttpClientTests
                 options.PooledConnectionIdleTimeout = TimeSpan.FromHours(1),
             options => options.MaxConnectionsPerServer = 256,
             options =>
-                options.DeniedNetworks =
-                [
+                options.DeniedNetworks = [
                     IPNetwork.Parse("93.184.216.34/32"),
                     IPNetwork.Parse("2606:2800::/32"),
                 ],
@@ -1027,7 +1026,10 @@ public sealed class GuardedHttpClientTests
             ),
             GuardedRefusal.Unreachable
         );
-        Assert.Equal(new[] { IPAddress.Parse("93.184.217.1") }, network.Connects);
+        Assert.Equal(
+            new[] { IPAddress.Parse("93.184.217.1") },
+            network.Connects
+        );
     }
 
     [Fact]
@@ -1047,7 +1049,9 @@ public sealed class GuardedHttpClientTests
                     {
                         seen.Add(address);
                     }
-                    return address.Equals(IPAddress.Parse("2606:2800:220:1::1"));
+                    return address.Equals(
+                        IPAddress.Parse("2606:2800:220:1::1")
+                    );
                 },
             }
         );
@@ -1115,7 +1119,9 @@ public sealed class GuardedHttpClientTests
         AssertRefused(
             await Assert.ThrowsAsync<GuardedDestinationException>(() =>
                 client.GetAsync(
-                    new Uri("https://" + Literal(IPAddress.Parse(address)) + "/")
+                    new Uri(
+                        "https://" + Literal(IPAddress.Parse(address)) + "/"
+                    )
                 )
             ),
             GuardedRefusal.Url
