@@ -24,6 +24,11 @@ public static class WebhookEndpoints
 {
     private const int MaximumBodyBytes = 8192;
 
+    private static readonly Uri MalformedUrl = new(
+        "malformed",
+        UriKind.Relative
+    );
+
     private static readonly JsonSerializerOptions Json = new(
         JsonSerializerDefaults.Web
     );
@@ -651,11 +656,19 @@ public static class WebhookEndpoints
         if (
             !body.TryGetProperty("url", out JsonElement url)
             || url.ValueKind != JsonValueKind.String
-            || !Uri.TryCreate(url.GetString(), UriKind.Absolute, out Uri? uri)
         )
         {
             throw new WebhookException(WebhookErrors.InvalidUrl);
         }
+        // A URL that does not parse goes on to the service's URL check, which
+        // refuses it with the same error and the url-refused signal.
+        Uri uri = Uri.TryCreate(
+            url.GetString(),
+            UriKind.Absolute,
+            out Uri? parsed
+        )
+            ? parsed
+            : MalformedUrl;
         ImmutableArray<string> types = [];
         if (body.TryGetProperty("types", out JsonElement list))
         {

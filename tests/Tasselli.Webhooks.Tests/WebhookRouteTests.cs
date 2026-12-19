@@ -13,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Webhooks;
 using Tasselli.Webhooks.AspNetCore;
@@ -259,6 +260,30 @@ public sealed class WebhookRouteTests
             Assert.Equal(first, text);
         }
         Assert.Contains("Webhooks.InvalidUrl", first, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AUrlThatDoesNotParseIsRefusedWithTheSignal()
+    {
+        var signals = new RouteSignals();
+        await using WebhookHttpFixture fixture =
+            await WebhookHttpFixture.CreateAsync(extra: services =>
+                services.AddSingleton<ISecuritySignalWriter>(signals)
+            );
+        using HttpResponseMessage response = await fixture.SendAsync(
+            HttpMethod.Post,
+            "/webhooks/subscriptions?scope=tenant",
+            "{\"url\":\"http://[nope\",\"allTypes\":true}"
+        );
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains(
+            "Webhooks.InvalidUrl",
+            await response.Content.ReadAsStringAsync(),
+            StringComparison.Ordinal
+        );
+        SecuritySignal signal = Assert.Single(signals.Written);
+        Assert.Equal("tasselli.webhook.url-refused", signal.Rule);
+        Assert.DoesNotContain("nope", signal.Detail, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -713,7 +738,8 @@ internal sealed class WebhookHttpFixture : IAsyncDisposable
     public static async Task<WebhookHttpFixture> CreateAsync(
         Action<WebhookRoutes>? routes = null,
         Action<WebhookOptions>? configure = null,
-        bool map = true
+        bool map = true,
+        Action<IServiceCollection>? extra = null
     )
     {
         var fixture = new WebhookHttpFixture
@@ -750,6 +776,7 @@ internal sealed class WebhookHttpFixture : IAsyncDisposable
         );
         services.AddTasselliWebhookStore<WebhookStoreFixture.WebhookContext>();
         services.RemoveAll<IHostedService>();
+        extra?.Invoke(services);
         services
             .AddAuthentication("test")
             .AddScheme<AuthenticationSchemeOptions, TestAuthentication>(
@@ -915,5 +942,19 @@ internal sealed class WebhookHttpFixture : IAsyncDisposable
                 }
             }
         }
+    }
+}
+
+internal sealed class RouteSignals : ISecuritySignalWriter
+{
+    public List<SecuritySignal> Written { get; } = [];
+
+    public bool TryWrite(SecuritySignal signal)
+    {
+        lock (Written)
+        {
+            Written.Add(signal);
+        }
+        return true;
     }
 }
