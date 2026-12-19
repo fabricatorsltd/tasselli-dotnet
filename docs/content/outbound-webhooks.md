@@ -142,12 +142,17 @@ maintenance.
   client](guarded-http.md) built from your options: no proxy, no redirects,
   every connect checked. The request carries `webhook-id`, `webhook-timestamp`,
   `webhook-signature` (one signature per live secret) and
-  `user-agent: Tasselli-Webhooks`. A lease lasts `Timeout` plus 30 seconds and
+  `user-agent: Tasselli-Webhooks`, and no trace context or baggage header. A
+  secret that does not open is skipped; a delivery with no secret that opens
+  ends `Unreadable`. A lease lasts `Timeout` plus 30 seconds and
   is renewed right before the POST.
 - **Fairness.** One batch per database per pass, at most `PerScopeInFlight` (4)
   deliveries of a scope and `PerSubscriptionInFlight` (2) of a subscription in
   flight, and the rows are taken round-robin across scopes, so a tenant with a
-  thousand due rows never holds every sending slot.
+  thousand due rows never holds every sending slot. The caps are read from the
+  database before each claim, so nodes passing one database at the same moment
+  can each fill them: with several dispatcher nodes, up to the caps times the
+  number of nodes can be in flight for a short while.
 
 ### Retries
 
@@ -240,8 +245,14 @@ routes (or your own code) ask `IWebhookAccess` first.
   version goes up and the subscription's pending and leased deliveries end
   `Failed` with `UrlChanged`. A delivery claimed before the change and renewed
   after it ends the same way without a POST, and a POST already on the wire
-  reaches the old URL, the one it was addressed to. Changing only the types or
-  the description leaves `UrlChangedAt` alone.
+  reaches the old URL, the one it was addressed to. The new URL gets a fresh
+  chance: the pause, the failure state and the 410 streak are cleared. Changing
+  only the types or the description leaves `UrlChangedAt`, the pause and the
+  failure state alone. A message is matched against the change by comparing
+  its creation time, set by the node that published it, with the change time,
+  set by the node that served the change: keep the clocks of your nodes in
+  sync with NTP, since a message published within the skew of the change can
+  fall on either side of it.
 - **Delete** removes the subscription with its secrets, deliveries and
   attempts. `PurgeScopeAsync(scope)` deletes every row of a scope: call it from
   the host's tenant removal procedure.
@@ -270,8 +281,10 @@ after `since`, the subscription's creation and its last URL change, within
 retention, that the subscription selects. It creates the delivery a message
 never got, sends a `Failed` one again, whatever its reason, and leaves
 `Delivered`, `Pending` and `Leased` ones. It handles at most 10,000 messages a
-call and says whether more remain; call it again. It works on an enabled
-subscription only.
+call and says whether more remain; call it again. It commits every 500
+messages with its own audit entry, so a call that fails half way keeps what it
+did and the next call goes on from there. It works on an enabled subscription
+only.
 
 A tenant that fixed a broken endpoint by moving to a new URL needs the work that
 failed at the old one: `RecoverAsync(..., acrossUrlChange: true)` drops the
@@ -392,6 +405,10 @@ never a URL path or query, a secret or a response body.
 - The .NET HTTP client meter tags `server.address`, which would put tenant host
   names into your metrics. If you collect `System.Net.Http` metrics, drop that
   tag for the webhook client.
+- HttpClient traces record each delivery: the `System.Net.Http` activity tags
+  `url.full`, the subscription URL with its path, which can carry a tenant's
+  token. If you export HttpClient traces, redact `url.full` or drop those
+  spans for the webhook client.
 - Set `HostOptions.ShutdownTimeout` to at least `WebhookOptions.Timeout` plus 30
   seconds, so a delivery that started can finish and mark itself.
 - `AllowPrivateNetwork` makes 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12,

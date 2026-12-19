@@ -144,13 +144,18 @@ manutenzione.
   dalle tue opzioni: nessun proxy, nessun redirect, ogni connessione
   controllata. La richiesta porta `webhook-id`, `webhook-timestamp`,
   `webhook-signature` (una firma per ogni segreto attivo) e `user-agent:
-  Tasselli-Webhooks`. Un lease dura `Timeout` più 30 secondi ed è rinnovato
+  Tasselli-Webhooks`, e nessun header di contesto di trace o di baggage. Un
+  segreto che non si apre è saltato; una consegna senza nessun segreto che si
+  apra finisce `Unreadable`. Un lease dura `Timeout` più 30 secondi ed è rinnovato
   subito prima del POST.
 - **Equità.** Un lotto per database a ogni passaggio, al massimo
   `PerScopeInFlight` (4) consegne di uno scope e `PerSubscriptionInFlight` (2) di
   una sottoscrizione in corso, e le righe sono prese a rotazione tra gli scope,
   quindi un tenant con mille righe in scadenza non occupa mai tutti gli slot di
-  invio.
+  invio. I limiti sono letti dal database prima di ogni presa, quindi nodi che
+  passano lo stesso database nello stesso momento possono riempirli ciascuno:
+  con più nodi dispatcher, per poco tempo possono essere in corso fino a tante
+  volte i limiti quanti sono i nodi.
 
 ### Nuovi tentativi
 
@@ -248,8 +253,14 @@ route (o il tuo codice) chiedono prima a `IWebhookAccess`.
   versione, e le consegne in attesa e in lease della sottoscrizione finiscono
   `Failed` con `UrlChanged`. Una consegna presa prima del cambio e rinnovata
   dopo finisce allo stesso modo senza POST, e un POST già in volo raggiunge il
-  vecchio URL, quello a cui era indirizzato. Cambiare solo i tipi o la
-  descrizione lascia `UrlChangedAt` com'è.
+  vecchio URL, quello a cui era indirizzato. Il nuovo URL riparte da capo: la
+  pausa, lo stato di fallimento e la serie di 410 sono azzerati. Cambiare solo
+  i tipi o la descrizione lascia com'erano `UrlChangedAt`, la pausa e lo stato
+  di fallimento. Un messaggio è confrontato con il cambio tramite la sua ora di
+  creazione, scritta dal nodo che lo ha pubblicato, e l'ora del cambio, scritta
+  dal nodo che lo ha servito: tieni sincronizzati gli orologi dei nodi con NTP,
+  perché un messaggio pubblicato entro lo scarto dal cambio può cadere da
+  entrambe le parti.
 - **Eliminare** rimuove la sottoscrizione con i suoi segreti, le consegne e i
   tentativi. `PurgeScopeAsync(scope)` elimina ogni riga di uno scope: chiamala
   dalla procedura di rimozione dei tenant del tuo host.
@@ -280,7 +291,9 @@ di URL, entro la retention, che la sottoscrizione seleziona. Crea la consegna
 che un messaggio non ha mai avuto, invia di nuovo una consegna `Failed`, per
 qualsiasi motivo, e lascia stare quelle `Delivered`, `Pending` e `Leased`.
 Gestisce al massimo 10.000 messaggi a chiamata e dice se ne restano: chiamala di
-nuovo. Funziona solo su una sottoscrizione abilitata.
+nuovo. Conferma ogni 500 messaggi con la propria voce di audit, quindi una
+chiamata che fallisce a metà tiene quello che ha fatto e la chiamata dopo
+riparte da lì. Funziona solo su una sottoscrizione abilitata.
 
 Un tenant che ha risolto un endpoint rotto passando a un nuovo URL ha bisogno del
 lavoro fallito sul vecchio: `RecoverAsync(..., acrossUrlChange: true)` toglie il
@@ -405,6 +418,10 @@ una query dell'URL, un segreto o un corpo di risposta.
 - Il meter del client HTTP di .NET etichetta `server.address`, che metterebbe i
   nomi host dei tenant nelle tue metriche. Se raccogli le metriche di
   `System.Net.Http`, togli quel tag per il client dei webhook.
+- Le trace di HttpClient registrano ogni consegna: l'activity di
+  `System.Net.Http` etichetta `url.full`, l'URL della sottoscrizione con il suo
+  percorso, che può contenere un token del tenant. Se esporti le trace di
+  HttpClient, oscura `url.full` o scarta quegli span per il client dei webhook.
 - Imposta `HostOptions.ShutdownTimeout` ad almeno `WebhookOptions.Timeout` più 30
   secondi, così una consegna già partita può finire e segnarsi.
 - `AllowPrivateNetwork` rende raggiungibili 10.0.0.0/8, 100.64.0.0/10,
