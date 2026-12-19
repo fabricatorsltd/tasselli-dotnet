@@ -59,6 +59,62 @@ public sealed class WebhookMaintenanceTests
     }
 
     [Fact]
+    public async Task AutoDisableChecksItsConditionAgainInTheUpdate()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        Guid subscription = await fixture.SubscribeAsync();
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+        // A 2xx cleared the failure state after the read found the row.
+        await fixture
+            .Worker()
+            .DisableOneAsync(
+                subscription,
+                WebhookDisableReason.Failing,
+                now,
+                default
+            );
+        await fixture
+            .Worker()
+            .DisableOneAsync(
+                subscription,
+                WebhookDisableReason.Gone,
+                now,
+                default
+            );
+        Assert.Equal(
+            WebhookSubscriptionState.Enabled,
+            (await fixture.SubscriptionAsync(subscription)).State
+        );
+        await Set(fixture, subscription, now - TimeSpan.FromDays(6).Ticks, 10);
+        await fixture
+            .Worker()
+            .DisableOneAsync(
+                subscription,
+                WebhookDisableReason.Gone,
+                now,
+                default
+            );
+        Assert.Equal(
+            WebhookSubscriptionState.Enabled,
+            (await fixture.SubscriptionAsync(subscription)).State
+        );
+        await fixture
+            .Worker()
+            .DisableOneAsync(
+                subscription,
+                WebhookDisableReason.Failing,
+                now,
+                default
+            );
+        WebhookSubscriptionRecord disabled = await fixture.SubscriptionAsync(
+            subscription
+        );
+        Assert.Equal(WebhookSubscriptionState.Disabled, disabled.State);
+        Assert.Equal(WebhookDisableReason.Failing, disabled.DisabledReason);
+    }
+
+    [Fact]
     public async Task ExpiredSecretsAreDeleted()
     {
         await using WebhookStoreFixture fixture =

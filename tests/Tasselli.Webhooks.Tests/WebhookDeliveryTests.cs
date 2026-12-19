@@ -372,6 +372,93 @@ public sealed class WebhookDeliveryTests
         TwoDispatchersAsync(true);
 
     [Fact]
+    public async Task ASecretThatDoesNotOpenIsSkippedAndTheOthersSign()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        Guid subscription = await fixture.SubscribeAsync();
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+        var broken = Guid.NewGuid();
+        await using (
+            WebhookStoreFixture.WebhookContext context = fixture.Open()
+        )
+        {
+            // Sealed for another secret id, so it fails to open here.
+            context
+                .Set<WebhookSecretRecord>()
+                .Add(
+                    new()
+                    {
+                        Id = broken,
+                        SubscriptionId = subscription,
+                        Scope = "tenant",
+                        Protected = fixture.Runtime.Secrets.Protect(
+                            WebhookProtection.Secret(
+                                "webhooks",
+                                0,
+                                subscription,
+                                Guid.NewGuid()
+                            ),
+                            StandardWebhookSigner.GenerateSecret()
+                        ),
+                        CreatedUtcTicks = now + 1,
+                    }
+                );
+            await context.SaveChangesAsync();
+        }
+        await fixture.PublishAsync();
+        await fixture.PassAsync();
+        WebhookDeliveryRecord delivery = Assert.Single(
+            await fixture.DeliveriesAsync()
+        );
+        Assert.Equal(WebhookDeliveryState.Delivered, delivery.State);
+        Assert.True(
+            fixture.Receiver.Requests.TryDequeue(out ReceivedWebhook? seen)
+        );
+        Assert.Single(seen.Headers["webhook-signature"].Split(' '));
+        Assert.Equal(
+            WebhookVerification.Valid,
+            StandardWebhookSigner.Verify(
+                [
+                    Convert.FromBase64String(
+                        fixture.Secrets[subscription]["whsec_".Length..]
+                    ),
+                ],
+                seen.Headers["webhook-id"],
+                seen.Headers["webhook-timestamp"],
+                seen.Body,
+                seen.Headers["webhook-signature"],
+                fixture.Clock.GetUtcNow(),
+                TimeSpan.FromMinutes(5)
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ARowThatThrowsDoesNotStopTheBatch()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        Guid broken = await fixture.SubscribeAsync(url: "::not a url");
+        Guid good = await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+        (int fanned, int claimed) = await fixture.PassAsync();
+        Assert.Equal(1, fanned);
+        Assert.Equal(2, claimed);
+        WebhookDeliveryRecord[] rows = await fixture.DeliveriesAsync();
+        Assert.Equal(
+            WebhookDeliveryState.Delivered,
+            rows.Single(row => row.SubscriptionId == good).State
+        );
+        // The row that threw keeps its lease and is taken again after it.
+        Assert.Equal(
+            WebhookDeliveryState.Leased,
+            rows.Single(row => row.SubscriptionId == broken).State
+        );
+        Assert.Single(fixture.Receiver.Requests);
+    }
+
+    [Fact]
     public async Task EveryLiveSecretSignsAndAnExpiredOneDoesNot()
     {
         await using WebhookStoreFixture fixture =

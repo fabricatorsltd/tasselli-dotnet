@@ -123,7 +123,26 @@ internal sealed partial class WebhookWorker(
             {
                 MaxDegreeOfParallelism = Settings.Parallelism,
             },
-            async (row, _) => await ProcessAsync(row)
+            async (row, _) =>
+            {
+                try
+                {
+                    await ProcessAsync(row);
+                }
+                catch (Exception error)
+                {
+                    // One row never stops the batch: it keeps its lease and
+                    // is taken again when the lease expires. The log names
+                    // the row only, never its URL, secret or body.
+                    runtime.Logger.LogError(
+                        "Webhook delivery {DeliveryId} of subscription {SubscriptionId} on database {Index} failed with {ErrorType}.",
+                        row.Id,
+                        row.SubscriptionId,
+                        databaseIndex,
+                        error.GetType().Name
+                    );
+                }
+            }
         );
         return rows.Length;
     }
@@ -598,7 +617,6 @@ internal sealed partial class WebhookWorker(
             return;
         }
         byte[] body;
-        List<byte[]> keys = [];
         try
         {
             body = runtime.Payloads.Unprotect(
@@ -610,22 +628,6 @@ internal sealed partial class WebhookWorker(
                 loaded.Sealed,
                 WebhookProtection.MaximumPayload(Settings)
             );
-            foreach (WebhookSecretRecord secret in loaded.Secrets)
-            {
-                string text = runtime.Secrets.Unprotect(
-                    WebhookProtection.Secret(
-                        Settings.ProtectionAuthority,
-                        databaseIndex,
-                        row.SubscriptionId,
-                        secret.Id
-                    ),
-                    secret.Protected
-                );
-                if (StandardWebhookSigner.TryParseSecret(text, out byte[] key))
-                {
-                    keys.Add(key);
-                }
-            }
         }
         catch (CryptographicException)
         {
@@ -636,6 +638,38 @@ internal sealed partial class WebhookWorker(
             );
             await EndAsync(row, token, WebhookDeliveryEndReason.Unreadable);
             return;
+        }
+        // A secret that does not open is skipped; the others still sign.
+        List<byte[]> keys = [];
+        foreach (WebhookSecretRecord secret in loaded.Secrets)
+        {
+            string text;
+            try
+            {
+                text = runtime.Secrets.Unprotect(
+                    WebhookProtection.Secret(
+                        Settings.ProtectionAuthority,
+                        databaseIndex,
+                        row.SubscriptionId,
+                        secret.Id
+                    ),
+                    secret.Protected
+                );
+            }
+            catch (CryptographicException)
+            {
+                runtime.Logger.LogError(
+                    "Webhook secret {SecretId} of subscription {SubscriptionId} on database {Index} did not open.",
+                    secret.Id,
+                    row.SubscriptionId,
+                    databaseIndex
+                );
+                continue;
+            }
+            if (StandardWebhookSigner.TryParseSecret(text, out byte[] key))
+            {
+                keys.Add(key);
+            }
         }
         if (keys.Count == 0)
         {
@@ -724,8 +758,9 @@ internal sealed partial class WebhookWorker(
                 && item.Scope == row.Scope
                 && (item.ExpiresUtcTicks == null || item.ExpiresUtcTicks > now)
             )
-            .OrderBy(item => item.CreatedUtcTicks)
-            .ThenBy(item => item.Id)
+            // Newest first, so the cap never drops the newest secret.
+            .OrderByDescending(item => item.CreatedUtcTicks)
+            .ThenByDescending(item => item.Id)
             .Take(WebhookKeys.MaximumSecrets)
             .ToArrayAsync(budget.Token);
         return new Loaded(
