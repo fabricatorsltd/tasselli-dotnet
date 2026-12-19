@@ -41,6 +41,8 @@ public static class ErrorHttpStatus
         RetryAfterError => StatusCodes.Status429TooManyRequests,
         AccessPolicyUnavailableError => StatusCodes.Status503ServiceUnavailable,
         PresenceUnavailableError => StatusCodes.Status503ServiceUnavailable,
+        SearchUnavailableError => StatusCodes.Status503ServiceUnavailable,
+        UsageUnavailableError => StatusCodes.Status503ServiceUnavailable,
         _ => error.Type switch
         {
             ErrorType.Validation => StatusCodes.Status422UnprocessableEntity,

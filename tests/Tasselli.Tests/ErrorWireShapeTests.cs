@@ -121,6 +121,14 @@ public sealed class ErrorWireShapeTests
                 new PresenceUnavailableError(),
                 """{"code":"Presence.Unavailable","description":"Presence is unavailable; try again later.","type":0}"""
             },
+            {
+                new SearchUnavailableError(),
+                """{"code":"Search.Unavailable","description":"Search is unavailable; try again later.","type":0}"""
+            },
+            {
+                new UsageUnavailableError(),
+                """{"code":"Usage.Unavailable","description":"Usage memory is unavailable; try again later.","type":0}"""
+            },
         };
 
     [Theory]
@@ -198,6 +206,14 @@ public sealed class ErrorWireShapeTests
         Assert.Equal(
             503,
             ErrorHttpStatus.Resolve(new PresenceUnavailableError())
+        );
+        Assert.Equal(
+            503,
+            ErrorHttpStatus.Resolve(new SearchUnavailableError())
+        );
+        Assert.Equal(
+            503,
+            ErrorHttpStatus.Resolve(new UsageUnavailableError())
         );
     }
 

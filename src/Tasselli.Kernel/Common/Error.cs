@@ -21,6 +21,8 @@ namespace Tasselli.Kernel.Common;
 [JsonDerivedType(typeof(ActionAlreadyCompletedError))]
 [JsonDerivedType(typeof(AccessPolicyUnavailableError))]
 [JsonDerivedType(typeof(PresenceUnavailableError))]
+[JsonDerivedType(typeof(SearchUnavailableError))]
+[JsonDerivedType(typeof(UsageUnavailableError))]
 [JsonDerivedType(typeof(MfaSetupRequiredError))]
 [JsonDerivedType(typeof(AccountChangeProofRequiredError))]
 [JsonDerivedType(typeof(RecentFactorCooldownError))]
