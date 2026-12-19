@@ -5,7 +5,6 @@ using Microsoft.EntityFrameworkCore;
 using Tasselli.Application.Auditing;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Auditing.EntityFrameworkCore;
-using Tasselli.Webhooks;
 
 namespace Tasselli.Webhooks.EntityFrameworkCore;
 

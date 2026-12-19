@@ -8,7 +8,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using Tasselli.Kernel.AspNetCore;
 using Tasselli.Kernel.Common;
-using Tasselli.Webhooks;
 
 namespace Tasselli.Webhooks.AspNetCore;
 

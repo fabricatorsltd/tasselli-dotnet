@@ -1,12 +1,10 @@
 using System.Buffers;
-using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Tenancy;
-using Tasselli.Webhooks;
 
 namespace Tasselli.Webhooks.EntityFrameworkCore;
 

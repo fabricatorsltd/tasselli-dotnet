@@ -6,7 +6,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Security.Erasure;
 using Tasselli.Tenancy;
-using Tasselli.Webhooks;
 
 namespace Tasselli.Webhooks.EntityFrameworkCore;
 

@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using Tasselli.Application.Auditing;
-using Tasselli.Webhooks;
 
 namespace Tasselli.Webhooks.EntityFrameworkCore;
 
