@@ -184,6 +184,46 @@ public sealed class WebhookSenderTests
         Assert.Empty(receiver.Requests);
     }
 
+    [Theory]
+    [InlineData("1.2.3.4", false)]
+    [InlineData("::ffff:1.2.3.4", false)]
+    [InlineData("2606:2800:220:1::1", true)]
+    public async Task ADeniedAddressIsRefusedAsANonPublicOne(
+        string address,
+        bool byCallback
+    )
+    {
+        using var receiver = new WebhookTestReceiver(null);
+        using WebhookSender sender = Sender(
+            receiver,
+            out WebhookTestNetwork network,
+            options =>
+            {
+                options.DeniedNetworks = [IPNetwork.Parse("1.2.3.0/24")];
+                if (byCallback)
+                {
+                    options.DenyAddress = candidate =>
+                        candidate.Equals(IPAddress.Parse(address));
+                }
+            }
+        );
+        network.Names["hooks.example.com"] =
+        [
+            WebhookTestNetwork.PublicAddress,
+            IPAddress.Parse(address),
+        ];
+        WebhookSendOutcome outcome = await sender.SendAsync(
+            Send([1], [Key]),
+            default
+        );
+        Assert.Equal(WebhookAttemptClass.Unreachable, outcome.Class);
+        Assert.Null(outcome.DurationMilliseconds);
+        Assert.Null(outcome.StatusCode);
+        Assert.Equal(GuardedRefusal.NonPublicAddress, outcome.Refusal);
+        Assert.Empty(network.Connects);
+        Assert.Empty(receiver.Requests);
+    }
+
     [Fact]
     public async Task ANameThatDoesNotResolveIsUnreachableToo()
     {

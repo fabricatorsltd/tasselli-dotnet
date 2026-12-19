@@ -130,14 +130,18 @@ public sealed class WebhookDeliveryTests
     [InlineData("10.0.0.5")]
     [InlineData("127.0.0.1")]
     [InlineData("169.254.169.254")]
+    [InlineData("1.2.3.4")]
     public async Task ARefusedAddressIsUnreachableWithNoDurationAndOneSignal(
         string address
     )
     {
         var signals = new CapturedSignals();
         await using WebhookStoreFixture fixture =
-            await WebhookStoreFixture.CreateAsync(extra: services =>
-                services.AddSingleton<ISecuritySignalWriter>(signals)
+            await WebhookStoreFixture.CreateAsync(
+                configure: options =>
+                    options.DeniedNetworks = [IPNetwork.Parse("1.2.3.0/24")],
+                extra: services =>
+                    services.AddSingleton<ISecuritySignalWriter>(signals)
             );
         fixture.Network.Names["hooks.example.com"] = [IPAddress.Parse(address)];
         await fixture.SubscribeAsync();

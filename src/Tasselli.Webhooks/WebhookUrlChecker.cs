@@ -23,7 +23,8 @@ internal sealed class SystemNameResolver : IWebhookNameResolver
 
 // The courtesy check of a subscription URL at create and change: the guarded
 // client's pre-network rules with the host's options, one resolution whose
-// addresses must all pass the address rule, and the destination callback.
+// addresses must all pass the address rule and the host's denials, and the
+// destination callback.
 // Every failure, DNS included, is the same false. The binding check runs at
 // every connect.
 internal sealed class WebhookUrlChecker(
@@ -42,8 +43,13 @@ internal sealed class WebhookUrlChecker(
         GuardedPrivateNetwork network = settings.AllowPrivateNetwork
             ? GuardedPrivateNetwork.AllowPrivate
             : GuardedPrivateNetwork.Refuse;
+        Func<IPAddress, bool>? denied = GuardedHttpClientFactory.Denial(
+            settings.DeniedNetworks,
+            settings.DenyAddress
+        );
         bool Admit(IPAddress address) =>
-            GuardedHttpClientFactory.IsAllowed(address, network);
+            GuardedHttpClientFactory.IsAllowed(address, network)
+            && (denied is null || !denied(address));
         try
         {
             if (

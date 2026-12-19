@@ -1246,10 +1246,16 @@ public sealed class WebhookManagementTests
             {
                 options.RequireHttps = true;
                 options.AllowedPorts = [443, 8443];
+                options.DeniedNetworks = [IPNetwork.Parse("1.2.3.0/24")];
             });
         fixture.Network.Names["private.example.com"] =
         [
             IPAddress.Parse("10.1.1.1"),
+        ];
+        fixture.Network.Names["egress.example.com"] =
+        [
+            WebhookTestNetwork.PublicAddress,
+            IPAddress.Parse("1.2.3.4"),
         ];
         fixture.Network.Names["public.example.com"] =
         [
@@ -1265,6 +1271,8 @@ public sealed class WebhookManagementTests
             "https://billing.internal/a",
             "https://nope.example.com/a",
             "https://private.example.com/a",
+            "https://1.2.3.4/a",
+            "https://egress.example.com/a",
             "https://public.example.com:9000/a",
             "http://public.example.com/a",
             "https://user@public.example.com/a",

@@ -264,6 +264,68 @@ public sealed class WebhookContractTests
     }
 
     [Fact]
+    public async Task TheUrlCheckRefusesTheHostsDeniedAddressesAsPrivateOnes()
+    {
+        using var receiver = new WebhookTestReceiver(null);
+        var network = new WebhookTestNetwork(receiver);
+        network.Names["hooks.example.com"] = [WebhookTestNetwork.PublicAddress];
+        network.Names["egress.example.com"] = [IPAddress.Parse("1.2.3.4")];
+        network.Names["mapped.example.com"] =
+        [
+            IPAddress.Parse("::ffff:1.2.3.9"),
+        ];
+        network.Names["called.example.com"] =
+        [
+            IPAddress.Parse("2606:2800:220:1::1"),
+        ];
+        network.Names["private.example.com"] = [IPAddress.Parse("10.0.0.5")];
+        var settings = new WebhookOptions
+        {
+            DeniedNetworks = [IPNetwork.Parse("1.2.3.0/24")],
+            DenyAddress = address =>
+                address.Equals(IPAddress.Parse("2606:2800:220:1::1")),
+        };
+        var checker = new WebhookUrlChecker(Options.Create(settings), network);
+        Assert.True(await Check(checker, "https://hooks.example.com/a"));
+        Assert.False(await Check(checker, "https://egress.example.com/a"));
+        Assert.False(await Check(checker, "https://mapped.example.com/a"));
+        Assert.False(await Check(checker, "https://called.example.com/a"));
+        Assert.False(await Check(checker, "https://1.2.3.4/a"));
+        Assert.False(await Check(checker, "https://[::ffff:1.2.3.4]/a"));
+        Assert.False(await Check(checker, "https://private.example.com/a"));
+        settings.DenyAddress = _ => throw new InvalidOperationException();
+        Assert.False(await Check(checker, "https://hooks.example.com/a"));
+        // A denial never opens what the address rule refuses.
+        settings.DenyAddress = _ => false;
+        Assert.False(await Check(checker, "https://private.example.com/a"));
+    }
+
+    [Fact]
+    public void DeniedNetworksMustBeSetAndInTheirOwnFamily()
+    {
+        Assert.True(Validate(new WebhookOptions()).Succeeded);
+        Assert.True(
+            Validate(
+                new WebhookOptions
+                {
+                    DeniedNetworks = [IPNetwork.Parse("1.2.3.4/32")],
+                }
+            ).Succeeded
+        );
+        Assert.False(
+            Validate(new WebhookOptions { DeniedNetworks = default }).Succeeded
+        );
+        Assert.False(
+            Validate(
+                new WebhookOptions
+                {
+                    DeniedNetworks = [IPNetwork.Parse("::ffff:1.2.3.0/120")],
+                }
+            ).Succeeded
+        );
+    }
+
+    [Fact]
     public void ASecretIsNeverPrintedAndASubscriptionHidesItsUrl()
     {
         var issued = new WebhookSecretIssued(

@@ -85,6 +85,8 @@ internal sealed class WebhookSender : IDisposable
             PrivateNetwork = settings.AllowPrivateNetwork
                 ? GuardedPrivateNetwork.AllowPrivate
                 : GuardedPrivateNetwork.Refuse,
+            DeniedNetworks = settings.DeniedNetworks,
+            DenyAddress = settings.DenyAddress,
             Timeout = settings.Timeout,
             MaximumResponseBytes = MaximumResponseBytes,
             ResponseOverflow = GuardedOverflow.Truncate,

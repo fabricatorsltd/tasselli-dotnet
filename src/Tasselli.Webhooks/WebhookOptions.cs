@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
+using System.Net;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Tasselli.Kernel.Net;
 
 namespace Tasselli.Webhooks;
 
@@ -35,6 +37,12 @@ public sealed class WebhookOptions
 
     /// <summary>Private ranges reachable; outside Development only together with AllowedDestinations.</summary>
     public bool AllowPrivateNetwork { get; set; }
+
+    /// <summary>Further networks refused at the URL check and at every delivery, such as the host's own egress address; empty by default. IPv4 networks match IPv4-mapped IPv6 addresses.</summary>
+    public ImmutableArray<IPNetwork> DeniedNetworks { get; set; } = [];
+
+    /// <summary>Answers true for an address to refuse at the URL check and at every delivery; null by default. True or an exception refuses it.</summary>
+    public Func<IPAddress, bool>? DenyAddress { get; set; }
 
     /// <summary>The timeout of one delivery request; 1 to 30 seconds, default 15.</summary>
     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(15);
@@ -100,6 +108,11 @@ internal sealed class WebhookOptionsValidator(IHostEnvironment environment)
             !options.AllowedPorts.IsDefault
                 && options.AllowedPorts.All(port => port is >= 1 and <= 65535),
             "AllowedPorts holds ports from 1 to 65535.",
+            failures
+        );
+        Check(
+            GuardedHttpClientFactory.DeniedNetworksValid(options.DeniedNetworks),
+            "DeniedNetworks holds networks, IPv4 ones in IPv4 form.",
             failures
         );
         Check(
