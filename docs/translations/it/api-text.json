@@ -3047,6 +3047,7 @@
   "Changes the URL, types or description; a stale version answers Webhooks.Conflict.": "Cambia l'URL, i tipi o la descrizione; una versione vecchia risponde Webhooks.Conflict.",
   "Whether the scope may subscribe to the type and receive it.": "Se lo scope può sottoscrivere il tipo e riceverlo.",
   "Creates the exception for a code of WebhookErrors.": "Crea l'eccezione per un codice di WebhookErrors.",
+  "The client error of the code, the one the routes answer; null for WrongStore, a programming error that stays a 500.": "L'errore client del codice, quello che rispondono le route; null per WrongStore, un errore di programmazione che resta un 500.",
   "A source key under the reserved prefix, in any case.": "Una chiave di origine sotto il prefisso riservato, in qualsiasi caso.",
   "A type key under the Tasselli prefix.": "Una chiave di tipo sotto il prefisso di Tasselli.",
   "A tenant scope: the notification scope grammar, outside the reserved prefix.": "Uno scope di tenant: la grammatica degli scope delle notifiche, fuori dal prefisso riservato.",

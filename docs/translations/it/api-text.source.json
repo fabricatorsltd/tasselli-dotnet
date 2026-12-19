@@ -3017,6 +3017,7 @@
   "Changes the URL, types or description; a stale version answers Webhooks.Conflict.",
   "Whether the scope may subscribe to the type and receive it.",
   "Creates the exception for a code of WebhookErrors.",
+  "The client error of the code, the one the routes answer; null for WrongStore, a programming error that stays a 500.",
   "A source key under the reserved prefix, in any case.",
   "A type key under the Tasselli prefix.",
   "A tenant scope: the notification scope grammar, outside the reserved prefix.",
