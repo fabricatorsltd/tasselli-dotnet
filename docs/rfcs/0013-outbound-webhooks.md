@@ -1007,11 +1007,17 @@ to match. The status stays Accepted until the Kit slice ships.
 - **Recovery** commits per batch of 500 with one audit entry per batch. The
   10,000 cap counts messages that still need work, so a second call goes on
   where the first stopped. A batch that hits the unique (message,
-  subscription) key or a deadlock is rolled back and read again, up to three
-  times. Redelivery is refused on a disabled subscription.
-- **Lock order.** Every attempt mark, secret change, delete, scope purge and
-  recovery batch locks the subscription row first, with a no-op update, and
-  touches deliveries second; SQL Server deadlocked in the other order. The
+  subscription) key, a lock conflict or a deadlock, in its save, its lock or
+  a reset, is rolled back and read again, up to three times. A reset repeats
+  `Failed` in its update, so a delivery a send completed after the batch read
+  it stays `Delivered`. Redelivery is refused on a disabled subscription.
+- **Lock order.** Every secret change, delete, scope purge and recovery
+  batch locks the subscription row first, with a no-op update, and touches
+  deliveries second; SQL Server deadlocked in the other order. An attempt
+  mark of a non-ping delivery updates the subscription row before its
+  delivery row when that row changes: a failure, or a 2xx that clears a
+  failure state. A ping mark, a 2xx on a healthy subscription and an end
+  without an attempt touch the delivery row only. The
   secret limits (three live, never the last live one) are therefore checked by
   one writer at a time. The 20-subscription limit and the one-ping rule are
   still read then write, so two concurrent requests can pass together by one.

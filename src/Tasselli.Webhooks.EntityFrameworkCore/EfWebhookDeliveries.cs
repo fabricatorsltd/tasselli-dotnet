@@ -325,6 +325,7 @@ internal sealed partial class EfWebhookSubscriptions
                 now,
                 false,
                 null,
+                failedOnly: false,
                 cancellationToken
             );
             if (changed != 1)
@@ -471,8 +472,9 @@ internal sealed partial class EfWebhookSubscriptions
 
     // One batch in one transaction, the subscription row locked first. A
     // concurrent recovery that inserted one of the rows first fails the save
-    // on the unique (message, subscription): the batch is rolled back and run
-    // again, and finds that row as one to leave.
+    // on the unique (message, subscription), and a lock conflict or deadlock
+    // fails the lock or a reset: the batch is rolled back and run again, up
+    // to RecoveryAttempts times, and finds that row as one to leave.
     private async Task<(
         int Inserted,
         int Reset,
@@ -547,6 +549,7 @@ internal sealed partial class EfWebhookSubscriptions
                             now,
                             acrossUrlChange,
                             accepted,
+                            failedOnly: true,
                             cancellationToken
                         ) == 1
                     )
@@ -577,15 +580,26 @@ internal sealed partial class EfWebhookSubscriptions
                 await transaction.CommitAsync(cancellationToken);
                 return (inserted, reset, skipped);
             }
-            catch (DbUpdateException) when (attempt < RecoveryAttempts)
+            catch (Exception error)
+                when (WebhookWorker.IsStoreFailure(error)
+                    && attempt < RecoveryAttempts
+                )
             {
-                await transaction.RollbackAsync(CancellationToken.None);
+                // A deadlock victim's transaction is already rolled back by
+                // SQL Server; its rollback here may throw.
+                try
+                {
+                    await transaction.RollbackAsync(CancellationToken.None);
+                }
+                catch (InvalidOperationException) { }
                 context.ChangeTracker.Clear();
             }
         }
     }
 
-    // A Failed or Delivered delivery waits again, due now, with a new age.
+    // A Failed delivery, or with failedOnly false a Delivered one, waits
+    // again, due now, with a new age. The state is checked in the update, so
+    // recovery never sends again a row a send completed after its read.
     private static Task<int> ResetAsync(
         DbContext context,
         Guid id,
@@ -593,6 +607,7 @@ internal sealed partial class EfWebhookSubscriptions
         long now,
         bool setAccepted,
         long? accepted,
+        bool failedOnly,
         CancellationToken cancellationToken
     ) =>
         context
@@ -602,7 +617,8 @@ internal sealed partial class EfWebhookSubscriptions
                 && row.Scope == scope
                 && (
                     row.State == WebhookDeliveryState.Failed
-                    || row.State == WebhookDeliveryState.Delivered
+                    || !failedOnly
+                        && row.State == WebhookDeliveryState.Delivered
                 )
             )
             .ExecuteUpdateAsync(

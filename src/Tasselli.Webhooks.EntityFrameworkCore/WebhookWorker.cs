@@ -883,9 +883,10 @@ internal sealed partial class WebhookWorker(
             {
                 await using IDbContextTransaction transaction =
                     await context.Database.BeginTransactionAsync(cancel);
-                // The subscription row is locked first by every attempt of it,
-                // so two deliveries of one subscription never wait on each
-                // other's rows in opposite orders.
+                // A non-ping attempt that changes the subscription row
+                // updates it before the delivery row, so two deliveries of
+                // one subscription never wait on each other's rows in
+                // opposite orders.
                 if (!row.Ping)
                 {
                     await SubscriptionEffectsAsync(

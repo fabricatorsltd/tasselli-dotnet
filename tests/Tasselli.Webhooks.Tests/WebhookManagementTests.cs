@@ -381,6 +381,14 @@ public sealed class WebhookManagementTests
         RecoveryBatchesAsync(true);
 
     [Fact]
+    public Task RecoveryLeavesADeliveryThatWasDeliveredAfterTheRead() =>
+        RecoveryRaceAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerRecoveryLeavesADeliveryThatWasDeliveredAfterTheRead() =>
+        RecoveryRaceAsync(true);
+
+    [Fact]
     public Task ARowInsertedByAnotherRecoveryIsLeftAndTheBatchRunsAgain() =>
         RecoveryCollisionAsync(false);
 
@@ -572,6 +580,79 @@ public sealed class WebhookManagementTests
                 row.SubscriptionId == recovering.Id
             )
         );
+    }
+
+    // A delivery the batch read as Failed and a send completed before the
+    // reset is left Delivered, not sent again.
+    private static async Task RecoveryRaceAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        var service = (EfWebhookSubscriptions)Service(fixture);
+        (WebhookSubscription subscription, _) = await service.CreateAsync(
+            "tenant",
+            Request(),
+            default
+        );
+        string[] messages = await AddMessagesAsync(fixture, 1);
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+        var delivery = Guid.NewGuid();
+        await using (
+            WebhookStoreFixture.WebhookContext context = fixture.Open()
+        )
+        {
+            context
+                .Set<WebhookDeliveryRecord>()
+                .Add(
+                    new()
+                    {
+                        Id = delivery,
+                        MessageId = messages[0],
+                        SubscriptionId = subscription.Id,
+                        Scope = "tenant",
+                        State = WebhookDeliveryState.Failed,
+                        EndReason = WebhookDeliveryEndReason.Expired,
+                        CreatedUtcTicks = now,
+                        DueUtcTicks = now,
+                        AgeFromUtcTicks = now,
+                        CompletedUtcTicks = now,
+                    }
+                );
+            await context.SaveChangesAsync();
+        }
+        service.RecoveryBatchRead = async () =>
+        {
+            await using WebhookStoreFixture.WebhookContext context =
+                fixture.Open();
+            await context
+                .Set<WebhookDeliveryRecord>()
+                .Where(row => row.Id == delivery)
+                .ExecuteUpdateAsync(update =>
+                    update
+                        .SetProperty(
+                            row => row.State,
+                            WebhookDeliveryState.Delivered
+                        )
+                        .SetProperty(
+                            row => row.EndReason,
+                            (WebhookDeliveryEndReason?)null
+                        )
+                );
+        };
+        WebhookRecovery recovery = await service.RecoverAsync(
+            "tenant",
+            subscription.Id,
+            fixture.Clock.GetUtcNow(),
+            false,
+            default
+        );
+        Assert.Equal(0, recovery.Reset);
+        Assert.Equal(1, recovery.Skipped);
+        WebhookDeliveryRecord row = Assert.Single(
+            await fixture.DeliveriesAsync()
+        );
+        Assert.Equal(WebhookDeliveryState.Delivered, row.State);
+        Assert.Null(row.EndReason);
     }
 
     // A delivery another recovery inserted after this one read the batch
