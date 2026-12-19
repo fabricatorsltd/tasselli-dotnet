@@ -98,6 +98,8 @@ public sealed class OutboundHttpTelemetryTests
     [Fact]
     public async Task WithoutTheOptionOutboundTelemetryKeepsTheDestination()
     {
+        // A redacting host first: its process-wide listener must go with it.
+        await CallAsync(redact: true);
         Outcome outcome = await CallAsync(redact: false);
         SpanSnapshot[] spans = ClientSpans(outcome.Spans);
         Assert.Equal(2, spans.Length);
