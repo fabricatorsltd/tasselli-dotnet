@@ -52,6 +52,8 @@ public sealed class UsageContractTests
         [nameof(RecentOrdersByLastUseAndAKindFilterApplies)] =
             RecentOrdersByLastUseAndAKindFilterApplies,
         [nameof(InvalidInputIsRefused)] = InvalidInputIsRefused,
+        [nameof(IdsThatDifferInCaseAreTwoItemsAndTiesOrderAlike)] =
+            IdsThatDifferInCaseAreTwoItemsAndTiesOrderAlike,
     };
 
     private static readonly TimeSpan Window = TimeSpan.FromMinutes(2);
@@ -562,6 +564,65 @@ public sealed class UsageContractTests
         Assert.Empty(await h.RowsAsync(2, doomedToo));
         Assert.Single(await h.RowsAsync(1, kept));
         Assert.Equal(0, await h.Store.RemoveTenantAsync("t-42"));
+    }
+
+    // A case-insensitive collation (SQL Server's default) must not merge "Abc"
+    // and "abc", and rows of equal rank come back in one order on every store.
+    private static async Task IdsThatDifferInCaseAreTwoItemsAndTiesOrderAlike(
+        StoreKind kind
+    )
+    {
+        await using UsageHarness h = await CreateAsync(kind);
+        WorkScope scope = Scope();
+        string[] ids = ["Abc", "abc", "ABC", "b", "B", "a"];
+        await h.RecordAsync(Caller(), scope, [.. ids.Select(Page)]);
+
+        IReadOnlyList<UsageRow> rows = await h.RowsAsync(1, scope);
+
+        // One batch at one instant: every rank is equal, so the tie order
+        // decides, and it is the ordinal order of the hex item key.
+        Assert.Equal(
+            ids.OrderBy(UsageItemKeys.Of, StringComparer.Ordinal),
+            rows.Select(row => row.ItemId)
+        );
+        Assert.Equal(
+            ids.OrderBy(UsageItemKeys.Of, StringComparer.Ordinal),
+            (await h.RowsAsync(1, scope, UsageOrder.LastUsed)).Select(row =>
+                row.ItemId
+            )
+        );
+        Assert.Equal(
+            [.. ids.Select(Page)],
+            (
+                await h.Store.ReadAsync(
+                    UsageKeys.SubjectKey(Subject(1)),
+                    UsageKeys.ScopeKey(scope),
+                    [.. ids.Select(Page)]
+                )
+            )
+                .Select(row => new UsageKey(row.Kind, row.ItemId))
+                .OrderBy(key => Array.IndexOf(ids, key.Id))
+        );
+
+        // A later use of one spelling counts for that spelling only.
+        h.Clock.Advance(Window);
+        await h.RecordAsync(Caller(), scope, Page("abc"));
+        Assert.Equal("abc", (await h.RowsAsync(1, scope))[0].ItemId);
+
+        // Forget and item removal reach only the exact spelling.
+        await h.With(memory =>
+            memory.ForgetAsync(Caller(), scope, [Page("ABC")])
+        );
+        Assert.Equal(
+            1,
+            await h.Store.RemoveItemAsync("t-42", UsageKind.Page, "abc")
+        );
+        Assert.Equal(
+            ["Abc", "B", "a", "b"],
+            (await h.RowsAsync(1, scope))
+                .Select(row => row.ItemId)
+                .Order(StringComparer.Ordinal)
+        );
     }
 
     private static async Task TheCapEvictsTheLowestRank(StoreKind kind)

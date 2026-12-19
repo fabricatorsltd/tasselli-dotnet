@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,6 +29,13 @@ public sealed class UsageEntryRecord
     /// <summary>The opaque item id.</summary>
     public string ItemId { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The lowercase hex SHA-256 of the item id's UTF-8 bytes. The key and
+    /// every lookup use it instead of ItemId, so ids that differ only in case
+    /// are two items on every database, whatever the column collation.
+    /// </summary>
+    public string ItemKey { get; set; } = string.Empty;
+
     /// <summary>The decayed score at CountedUtcTicks.</summary>
     public double Score { get; set; }
 
@@ -50,7 +59,7 @@ public sealed class UsageOptOutRecord
 }
 
 /// <summary>
-/// Maps usage_entries: the primary key (SubjectKey, ScopeKey, Kind, ItemId)
+/// Maps usage_entries: the primary key (SubjectKey, ScopeKey, Kind, ItemKey)
 /// and unfiltered indexes for most used, recent, the sweep, tenant removal,
 /// item removal and the rank rebuild. The host applies it and generates its
 /// own migration.
@@ -67,7 +76,7 @@ public sealed class UsageEntryConfiguration(string? schema = null)
             row.SubjectKey,
             row.ScopeKey,
             row.Kind,
-            row.ItemId,
+            row.ItemKey,
         });
         builder
             .Property(row => row.SubjectKey)
@@ -84,6 +93,10 @@ public sealed class UsageEntryConfiguration(string? schema = null)
         builder
             .Property(row => row.ItemId)
             .HasMaxLength(UsageKeys.MaximumIdLength)
+            .IsUnicode(false);
+        builder
+            .Property(row => row.ItemKey)
+            .HasMaxLength(UsageKeys.HashLength)
             .IsUnicode(false);
         builder.HasIndex(row => new
         {
@@ -103,7 +116,7 @@ public sealed class UsageEntryConfiguration(string? schema = null)
         {
             row.TenantKey,
             row.Kind,
-            row.ItemId,
+            row.ItemKey,
         });
         builder.HasIndex(row => row.RankHalfLifeSeconds);
     }
@@ -146,7 +159,12 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
     )
     {
         ArgumentNullException.ThrowIfNull(keys);
-        List<string> ids = [.. keys.Select(key => key.Id).Distinct()];
+        List<string> ids =
+        [
+            .. keys.Select(key => key.Id)
+                .Distinct(StringComparer.Ordinal)
+                .Select(UsageItemKeys.Of),
+        ];
         if (ids.Count == 0)
         {
             return [];
@@ -164,7 +182,7 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
                     scopeKey
                 )
                 .AsNoTracking()
-                .Where(row => ids.Contains(row.ItemId))
+                .Where(row => ids.Contains(row.ItemKey))
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
             HashSet<UsageKey> wanted = [.. keys];
@@ -186,6 +204,7 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
         CancellationToken cancellationToken = default
     )
     {
+        string itemKey = UsageItemKeys.Of(key.Id);
         TContext context = await factory
             .CreateDbContextAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -198,7 +217,7 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
                 )
                 .Where(entry =>
                     entry.Kind == key.Kind
-                    && entry.ItemId == key.Id
+                    && entry.ItemKey == itemKey
                     && entry.CountedUtcTicks == expectedCountedUtcTicks
                 );
             int updated;
@@ -254,6 +273,7 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
     )
     {
         ArgumentNullException.ThrowIfNull(row);
+        string itemKey = UsageItemKeys.Of(row.ItemId);
         TContext context = await factory
             .CreateDbContextAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -269,6 +289,7 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
                         TenantKey = tenantKey,
                         Kind = row.Kind,
                         ItemId = row.ItemId,
+                        ItemKey = itemKey,
                         Score = row.Score,
                         Rank = row.Rank,
                         RankHalfLifeSeconds = row.RankHalfLifeSeconds,
@@ -293,7 +314,7 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
                         .AnyAsync(
                             entry =>
                                 entry.Kind == row.Kind
-                                && entry.ItemId == row.ItemId,
+                                && entry.ItemKey == itemKey,
                             cancellationToken
                         )
                         .ConfigureAwait(false)
@@ -330,9 +351,12 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
             {
                 return 0;
             }
+            // Ties by kind and the hex item key, which every collation
+            // orders alike.
             var doomed = await mine.OrderBy(row => row.Rank)
                 .ThenBy(row => row.LastUsedUtcTicks)
-                .ThenBy(row => row.ItemId)
+                .ThenBy(row => row.Kind)
+                .ThenBy(row => row.ItemKey)
                 .Select(row => new { row.Kind, row.ItemId })
                 .Take(excess)
                 .ToListAsync(cancellationToken)
@@ -383,7 +407,7 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
                         .ThenByDescending(row => row.Rank);
             List<UsageEntryRecord> page = await ordered
                 .ThenBy(row => row.Kind)
-                .ThenBy(row => row.ItemId)
+                .ThenBy(row => row.ItemKey)
                 .Skip(skip)
                 .Take(take)
                 .ToListAsync(cancellationToken)
@@ -500,6 +524,7 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
     )
     {
         string tenantKey = UsageKeys.TenantKey(tenant);
+        string itemKey = UsageItemKeys.Of(itemId);
         TContext context = await factory
             .CreateDbContextAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -510,7 +535,7 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
                 .Where(row =>
                     row.TenantKey == tenantKey
                     && row.Kind == kind
-                    && row.ItemId == itemId
+                    && row.ItemKey == itemKey
                 )
                 .ExecuteDeleteAsync(cancellationToken)
                 .ConfigureAwait(false);
@@ -760,9 +785,14 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
         )
         {
             UsageKind only = kind.Key;
-            List<string> ids = [.. kind.Select(key => key.Id).Distinct()];
+            List<string> ids =
+            [
+                .. kind.Select(key => key.Id)
+                    .Distinct(StringComparer.Ordinal)
+                    .Select(UsageItemKeys.Of),
+            ];
             removed += await scope
-                .Where(row => row.Kind == only && ids.Contains(row.ItemId))
+                .Where(row => row.Kind == only && ids.Contains(row.ItemKey))
                 .ExecuteDeleteAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -831,6 +861,17 @@ public static class UsageStoreRegistration
             && context.Model.FindEntityType(typeof(UsageOptOutRecord))
                 is not null;
     }
+}
+
+// The key column of an item id: lowercase hex, so equality and order are the
+// same under a case-insensitive collation, a binary one and ordinal .NET
+// comparison.
+internal static class UsageItemKeys
+{
+    public static string Of(string itemId) =>
+        Convert.ToHexStringLower(
+            SHA256.HashData(Encoding.UTF8.GetBytes(itemId))
+        );
 }
 
 // Which context AddTasselliUsageStore registered, for the erasure check.

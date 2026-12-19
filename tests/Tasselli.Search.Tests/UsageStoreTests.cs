@@ -214,8 +214,17 @@ public sealed class UsageStoreTests
         );
         Assert.Contains("usage_entries", script, StringComparison.Ordinal);
         Assert.Contains("usage_opt_outs", script, StringComparison.Ordinal);
-        // 64 + 64 + 4 + 200 bytes of ASCII in the primary key.
-        Assert.True(64 + 64 + 4 + 200 < 900);
+        // 64 + 64 + 4 + 64 bytes of ASCII in the primary key, on the hex
+        // item key and not the item id.
+        Assert.Contains(
+            "\"ItemKey\" TEXT NOT NULL",
+            script,
+            StringComparison.Ordinal
+        );
+        Assert.Matches(
+            "PRIMARY KEY \\(\"SubjectKey\", \"ScopeKey\", \"Kind\", \"ItemKey\"\\)",
+            script
+        );
     }
 
     [Fact]

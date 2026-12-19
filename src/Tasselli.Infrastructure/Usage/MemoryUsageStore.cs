@@ -124,7 +124,11 @@ internal sealed class MemoryUsageStore : IUsageStore
                     Entry
                 > pair in mine.OrderBy(pair => pair.Value.Row.Rank)
                     .ThenBy(pair => pair.Value.Row.LastUsedUtcTicks)
-                    .ThenBy(pair => pair.Key.Item, StringComparer.Ordinal)
+                    .ThenBy(pair => pair.Key.Kind)
+                    .ThenBy(
+                        pair => UsageItemKeys.Of(pair.Key.Item),
+                        StringComparer.Ordinal
+                    )
                     .Take(excess)
             )
             {
@@ -161,7 +165,10 @@ internal sealed class MemoryUsageStore : IUsageStore
             return Task.FromResult<IReadOnlyList<UsageRow>>([
                 .. ordered
                     .ThenBy(row => row.Kind)
-                    .ThenBy(row => row.ItemId, StringComparer.Ordinal)
+                    .ThenBy(
+                        row => UsageItemKeys.Of(row.ItemId),
+                        StringComparer.Ordinal
+                    )
                     .Skip(skip)
                     .Take(take),
             ]);

@@ -540,10 +540,11 @@ migration: Tasselli ships none.
 | `ScopeKey` | Hex SHA-256 of `usage`, tenant, company and app, each prefixed by its UTF-8 byte length |
 | `TenantKey` | The same for `usage-tenant` and the tenant |
 | `Kind`, `ItemId` | 0 Page, 1 Action, 2 Record; the opaque id |
+| `ItemKey` | Hex SHA-256 of the id, so ids that differ only in case stay two items under any collation |
 | `Score`, `Rank`, `RankHalfLifeSeconds` | The decayed score, its rank and the half-life the rank used |
 | `CountedUtcTicks`, `LastUsedUtcTicks` | Last counted use and last use of any kind |
 
-The primary key is (`SubjectKey`, `ScopeKey`, `Kind`, `ItemId`). The indexes are
+The primary key is (`SubjectKey`, `ScopeKey`, `Kind`, `ItemKey`). The indexes are
 unfiltered: by rank and by last use per subject and scope, by last use for the
 sweep, by tenant, by tenant, kind and item, and by half-life. Tenant, company
 and app are pseudonymized with unkeyed hashes: they keep ids out of indexes and

@@ -557,10 +557,11 @@ contesto e generi la tua migrazione: Tasselli non ne fornisce.
 | `ScopeKey` | SHA-256 esadecimale di `usage`, tenant, azienda e app, ciascuno preceduto dalla propria lunghezza in byte UTF-8 |
 | `TenantKey` | Lo stesso per `usage-tenant` e il tenant |
 | `Kind`, `ItemId` | 0 Page, 1 Action, 2 Record; l'id opaco |
+| `ItemKey` | SHA-256 esadecimale dell'id, così id che differiscono solo per maiuscole restano due elementi con qualsiasi collation |
 | `Score`, `Rank`, `RankHalfLifeSeconds` | Il punteggio decaduto, il suo rank e l'emivita usata dal rank |
 | `CountedUtcTicks`, `LastUsedUtcTicks` | Ultimo uso conteggiato e ultimo uso di qualsiasi tipo |
 
-La chiave primaria è (`SubjectKey`, `ScopeKey`, `Kind`, `ItemId`). Gli indici non
+La chiave primaria è (`SubjectKey`, `ScopeKey`, `Kind`, `ItemKey`). Gli indici non
 sono filtrati: per rank e per ultimo uso per soggetto e scope, per ultimo uso per
 lo sweep, per tenant, per tenant, tipo ed elemento, e per emivita. Tenant,
 azienda e app sono pseudonimizzati con hash senza chiave: tengono gli id fuori
