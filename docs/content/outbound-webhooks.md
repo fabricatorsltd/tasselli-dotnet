@@ -174,7 +174,9 @@ FirstBackoff * 2^(n-1))`; a `Retry-After` answer replaces it, within
 its next attempt, in the database, so a dead endpoint with a thousand queued
 messages costs a few attempts per pause window and every node honors it. An
 `Unreachable` attempt stores no duration, and no response body is stored
-unless `StoreResponseExcerpt` is on (256 bytes, sealed).
+unless `StoreResponseExcerpt` is on: then the first 256 bytes of the raw
+body are kept, decoded as UTF-8 with control characters replaced, and
+sealed.
 
 Unlike the detection sink, a 4xx is retried too: a tenant's endpoint answers
 401 while it rotates its secret and 404 during a deploy, and failing those at

@@ -177,8 +177,9 @@ FirstBackoff * 2^(n-1))`; una risposta `Retry-After` lo sostituisce, tra
 fino al prossimo tentativo, nel database, quindi un endpoint morto con mille
 messaggi in coda costa pochi tentativi per finestra di pausa e ogni nodo la
 rispetta. Un tentativo `Unreachable` non salva nessuna durata, e nessun corpo
-di risposta è salvato a meno che `StoreResponseExcerpt` sia attivo (256 byte,
-sigillati).
+di risposta è salvato a meno che `StoreResponseExcerpt` sia attivo: allora
+sono conservati i primi 256 byte del corpo grezzo, decodificati come UTF-8 con
+i caratteri di controllo sostituiti, e sigillati.
 
 A differenza del sink del rilevamento, anche un 4xx è ritentato: l'endpoint di
 un tenant risponde 401 mentre ruota il segreto e 404 durante un deploy, e
