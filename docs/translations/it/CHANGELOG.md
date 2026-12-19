@@ -108,6 +108,12 @@
 - Documentazione: la guida ai webhook in uscita, e le sue righe nelle guide
   alla cancellazione del soggetto, all'osservabilità e al rilevamento delle
   intrusioni (RFC 0013).
+- Nota di aggiornamento: `Tasselli.Webhooks` usa membri interni di
+  `Tasselli.Kernel`, e `Tasselli.Webhooks.EntityFrameworkCore` e
+  `Tasselli.Search.AspNetCore` usano membri interni di `Tasselli.Application`.
+  Tienili, insieme a `Tasselli.Webhooks.AspNetCore` e a ogni altro pacchetto
+  Tasselli, sulla stessa versione: un insieme misto può fallire a runtime per
+  un membro mancante.
 
 ## 0.36.0 (2026-12-19)
 

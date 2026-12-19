@@ -98,6 +98,11 @@
   router (participant `tasselli.webhooks`), and redacts subscription authors.
 - Documentation: the outbound webhooks guide, and its rows in the subject
   erasure, observability and intrusion detection guides (RFC 0013).
+- Upgrade note: `Tasselli.Webhooks` uses internals of `Tasselli.Kernel`, and
+  `Tasselli.Webhooks.EntityFrameworkCore` and `Tasselli.Search.AspNetCore` use
+  internals of `Tasselli.Application`. Keep them, `Tasselli.Webhooks.AspNetCore`
+  and every other Tasselli package on the same version: a mixed set can fail
+  at run time with a missing member.
 
 ## 0.36.0 (2026-12-19)
 
