@@ -89,6 +89,8 @@ public sealed class WebhookObservabilityTests
             default
         );
         await service.ExpireSecretAsync("tenant", id, first.SecretId, default);
+        // Expiring it again changes nothing and appends no entry.
+        await service.ExpireSecretAsync("tenant", id, first.SecretId, default);
         await service.SendTestAsync("tenant", id, default);
         await fixture.PublishAsync();
         await fixture.PassAsync();

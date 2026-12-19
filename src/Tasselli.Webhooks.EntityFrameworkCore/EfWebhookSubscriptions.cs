@@ -585,7 +585,7 @@ internal sealed partial class EfWebhookSubscriptions(
             {
                 throw new WebhookException(WebhookErrors.LastSecret);
             }
-            await context
+            int expired = await context
                 .Set<WebhookSecretRecord>()
                 .Where(row =>
                     row.Id == secretId
@@ -603,6 +603,12 @@ internal sealed partial class EfWebhookSubscriptions(
                         ),
                     cancellationToken
                 );
+            // A secret that had already expired changes nothing and records
+            // nothing.
+            if (expired == 0)
+            {
+                return;
+            }
             await WebhookAudit.AppendAsync(
                 runtime.Ports,
                 context,
