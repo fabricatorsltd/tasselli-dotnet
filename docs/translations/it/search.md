@@ -272,7 +272,9 @@ insieme, abbandonate comprese; un bulkhead pieno salta il provider e lo elenca
 in `incomplete`. Quando girano `MaximumAbandonedCalls` chiamate abbandonate, il
 breaker si apre per `BreakDuration`; alla sua fine le chiamate riprendono solo
 se ne girano ancora meno, altrimenti la pausa è prolungata. I provider saltati
-sono elencati in `incomplete`, mai nascosti.
+sono elencati in `incomplete`, mai nascosti. Bulkhead e breaker sono per
+provider e per istanza, condivisi da tutti i tenant: una sola sessione entro il
+suo rate limit può aprire il breaker di un provider per tutti su quell'istanza.
 
 ### Risultati e ordinamento
 
@@ -419,7 +421,10 @@ app.MapTasselliUsage("/usage", "app-user", "usage");
 
 L'avvio fallisce senza un `IUsageStore` o un `IUsageItemResolver`, o con
 un'opzione non valida. `AddTasselliUsageMemoryStore` mantiene lo stesso
-contratto in un solo processo: solo istanza singola, perso al riavvio.
+contratto in un solo processo: solo istanza singola, perso al riavvio. Non ha
+un partecipante alla cancellazione del soggetto, e le sue righe restano finché
+scadono o il processo si riavvia, quindi serve per sviluppo e test, non per
+un'installazione che deve rispettare una cancellazione.
 `AddTasselliUsageStore` usa `IDbContextFactory<TContext>` e apre un contesto per
 operazione, quindi non entra mai nella transazione del chiamante.
 

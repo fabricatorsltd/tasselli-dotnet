@@ -264,7 +264,9 @@ included; a full bulkhead skips the provider and lists it in `incomplete`.
 When `MaximumAbandonedCalls` abandoned calls run, the breaker opens for
 `BreakDuration`; at its end calls resume only if fewer are still running, or
 the break is extended. Skipped providers are listed in `incomplete`, never
-hidden.
+hidden. Bulkheads and breakers are per provider and per instance, shared by
+every tenant: one session within its rate limit can open a provider's breaker
+for everyone on that instance.
 
 ### Hits and ranking
 
@@ -407,7 +409,10 @@ app.MapTasselliUsage("/usage", "app-user", "usage");
 
 The start fails without an `IUsageStore` or an `IUsageItemResolver`, or with an
 invalid option. `AddTasselliUsageMemoryStore` keeps the same contract in one
-process: single instance only, lost on restart. `AddTasselliUsageStore` uses
+process: single instance only, lost on restart. It has no subject erasure
+participant, and its rows stay until they expire or the process restarts, so
+it is for development and tests, not for a deployment that must honour an
+erasure. `AddTasselliUsageStore` uses
 `IDbContextFactory<TContext>` and opens a context per operation, so it never
 joins the caller's transaction.
 
