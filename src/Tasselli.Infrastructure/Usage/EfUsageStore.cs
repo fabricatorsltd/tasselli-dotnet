@@ -351,26 +351,46 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
             {
                 return 0;
             }
-            // Ties by kind and the hex item key, which every collation
-            // orders alike.
-            var doomed = await mine.OrderBy(row => row.Rank)
+            // The lowest rows in the eviction order: rank, last use, kind and
+            // the hex item key, which every collation orders alike. They are
+            // only candidates: the delete keeps any of them with fewer than
+            // maximumEntries rows above it at the time of the statement, so
+            // concurrent trims delete from the same tail and never go below
+            // the cap.
+            List<string> candidates = await mine.OrderBy(row => row.Rank)
                 .ThenBy(row => row.LastUsedUtcTicks)
                 .ThenBy(row => row.Kind)
                 .ThenBy(row => row.ItemKey)
-                .Select(row => new { row.Kind, row.ItemId })
+                .Select(row => row.ItemKey)
                 .Take(excess)
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
-            return await DeleteKeysAsync(
-                    mine,
-                    [
-                        .. doomed.Select(row => new UsageKey(
-                            row.Kind,
-                            row.ItemId
-                        )),
-                    ],
-                    cancellationToken
+            IQueryable<UsageEntryRecord> all = context.Set<UsageEntryRecord>();
+            return await mine.Where(row =>
+                    candidates.Contains(row.ItemKey)
+                    && all.Count(above =>
+                        above.SubjectKey == subjectKey
+                        && above.ScopeKey == scopeKey
+                        && (
+                            above.Rank > row.Rank
+                            || above.Rank == row.Rank
+                                && (
+                                    above.LastUsedUtcTicks
+                                        > row.LastUsedUtcTicks
+                                    || above.LastUsedUtcTicks
+                                        == row.LastUsedUtcTicks
+                                        && (
+                                            above.Kind > row.Kind
+                                            || above.Kind == row.Kind
+                                                && above.ItemKey.CompareTo(
+                                                    row.ItemKey
+                                                ) > 0
+                                        )
+                                )
+                        )
+                    ) >= maximumEntries
                 )
+                .ExecuteDeleteAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
     }

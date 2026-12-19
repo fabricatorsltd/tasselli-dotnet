@@ -118,23 +118,26 @@ internal sealed class MemoryUsageStore : IUsageStore
             {
                 return Task.FromResult(0);
             }
-            foreach (
-                KeyValuePair<
-                    (string, string, UsageKind, string),
-                    Entry
-                > pair in mine.OrderBy(pair => pair.Value.Row.Rank)
-                    .ThenBy(pair => pair.Value.Row.LastUsedUtcTicks)
-                    .ThenBy(pair => pair.Key.Kind)
-                    .ThenBy(
-                        pair => UsageItemKeys.Of(pair.Key.Item),
-                        StringComparer.Ordinal
-                    )
-                    .Take(excess)
-            )
+            // The EF store's rule: of the lowest rows, only those with at
+            // least maximumEntries rows above them in the eviction order.
+            var ordered = mine.OrderBy(pair => pair.Value.Row.Rank)
+                .ThenBy(pair => pair.Value.Row.LastUsedUtcTicks)
+                .ThenBy(pair => pair.Key.Kind)
+                .ThenBy(
+                    pair => UsageItemKeys.Of(pair.Key.Item),
+                    StringComparer.Ordinal
+                )
+                .ToList();
+            int removed = 0;
+            for (int index = 0; index < excess; index++)
             {
-                _rows.Remove(pair.Key);
+                if (ordered.Count - index - 1 >= maximumEntries)
+                {
+                    _rows.Remove(ordered[index].Key);
+                    removed++;
+                }
             }
-            return Task.FromResult(excess);
+            return Task.FromResult(removed);
         }
     }
 

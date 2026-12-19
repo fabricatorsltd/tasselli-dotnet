@@ -77,8 +77,9 @@ public interface IUsageStore
 
     /// <summary>
     /// When the subject holds more than maximumEntries rows in the scope,
-    /// deletes by key up to 32 of the lowest-ranked rows beyond the cap;
-    /// returns the rows deleted.
+    /// deletes up to 32 of the lowest-ranked rows beyond the cap, each only
+    /// while at least maximumEntries rows rank above it, so concurrent trims
+    /// never go below the cap; returns the rows deleted.
     /// </summary>
     Task<int> TrimAsync(
         string subjectKey,
