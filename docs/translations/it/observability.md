@@ -478,6 +478,7 @@ meter o una sorgente di Tasselli esiste ma non è sottoscritto.
 | `Tasselli.Realtime` | `tasselli.realtime.*` | sì |
 | `Tasselli.Search` | `tasselli.search.*` (vedi [osservabilità della ricerca](doc:search#observability)) | sì |
 | `Tasselli.Usage` | `tasselli.usage.*` (vedi [osservabilità della ricerca](doc:search#observability)) | |
+| `Tasselli.Webhooks` | `tasselli.webhooks.*` (vedi [metriche dei webhook](doc:outbound-webhooks#audit-signals-and-metrics)) | |
 | `Tasselli.Mcp` | `tasselli.mcp.*` (vedi [telemetria MCP](doc:mcp#telemetry)) | sì |
 | `Experimental.ModelContextProtocol` | le metriche dell'SDK MCP, con il testo del chiamante filtrato da span e metriche (vedi [telemetria MCP](doc:mcp#telemetry)) | sì |
 

@@ -719,6 +719,8 @@ status, body and limits.
 | Native authorization code redeemed to an ID token of another issuer or subject | The login already completed and stays; the tokens are dropped | `tasselli.provider-token.subject-mismatch` | High |
 | A provider refuses the client authentication of a provider token revocation | A `Rejected` result with `ProviderError` `invalid_client` | `tasselli.provider-token.revocation-rejected` | Medium |
 | The provider grant store deletes a grant it did not revoke, or finds a row it cannot read | The erasure, unlink or prune goes on; the row is deleted or kept as described | `tasselli.provider-token.abandoned` | Medium |
+| A webhook delivery resolves to a non-public address for a URL that passed the check at create or change (once per subscription and hour) | The attempt is `Unreachable` and retried | `tasselli.webhook.address-refused` | Medium |
+| A webhook subscription create or change refused for its URL (once per scope and hour) | 400 `Webhooks.InvalidUrl` | `tasselli.webhook.url-refused` | Low |
 
 Notes:
 

@@ -752,6 +752,8 @@ stessi limiti.
 | Codice di autorizzazione nativo riscattato in un ID token di un altro emittente o soggetto | Il login già completato resta; i token vengono scartati | `tasselli.provider-token.subject-mismatch` | High |
 | Un provider rifiuta l'autenticazione del client di una revoca di token del provider | Un risultato `Rejected` con `ProviderError` `invalid_client` | `tasselli.provider-token.revocation-rejected` | Medium |
 | Lo store dei grant del provider elimina un grant che non ha revocato, o trova una riga che non riesce a leggere | La cancellazione, lo scollegamento o la pulizia proseguono; la riga viene eliminata o conservata come descritto | `tasselli.provider-token.abandoned` | Medium |
+| Una consegna webhook risolve un indirizzo non pubblico per un URL che aveva superato il controllo alla creazione o alla modifica (una volta per sottoscrizione e ora) | Il tentativo è `Unreachable` e viene ritentato | `tasselli.webhook.address-refused` | Medium |
+| Creazione o modifica di una sottoscrizione webhook rifiutata per il suo URL (una volta per scope e ora) | 400 `Webhooks.InvalidUrl` | `tasselli.webhook.url-refused` | Low |
 
 Note:
 

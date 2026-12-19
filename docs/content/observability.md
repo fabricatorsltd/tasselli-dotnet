@@ -442,6 +442,7 @@ exists but is not subscribed.
 | `Tasselli.Realtime` | `tasselli.realtime.*` | yes |
 | `Tasselli.Search` | `tasselli.search.*` (see [search observability](doc:search#observability)) | yes |
 | `Tasselli.Usage` | `tasselli.usage.*` (see [search observability](doc:search#observability)) | |
+| `Tasselli.Webhooks` | `tasselli.webhooks.*` (see [webhook metrics](doc:outbound-webhooks#audit-signals-and-metrics)) | |
 | `Tasselli.Mcp` | `tasselli.mcp.*` (see [MCP telemetry](doc:mcp#telemetry)) | yes |
 | `Experimental.ModelContextProtocol` | the MCP SDK's own metrics, with caller text filtered out of spans and metrics (see [MCP telemetry](doc:mcp#telemetry)) | yes |
 
