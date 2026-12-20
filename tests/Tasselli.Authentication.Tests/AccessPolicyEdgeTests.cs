@@ -622,6 +622,32 @@ public sealed class AccessPolicyEdgeTests
                 AccessPolicyValidator.ValidateTenantId("tenant\u0000")
             ).Code
         );
+        // Line and paragraph separators, bidirectional marks and controls,
+        // zero-width characters and an astral tag character.
+        foreach (
+            string character in new[]
+            {
+                "\u2028",
+                "\u2029",
+                "\u200E",
+                "\u202E",
+                "\u2066",
+                "\u200B",
+                "\uFEFF",
+                "\U000E0041",
+            }
+        )
+        {
+            Assert.Equal(
+                RuleCode,
+                Fails(() =>
+                    AccessPolicyValidator.ValidateTenantId(
+                        "tenant" + character + "1"
+                    )
+                ).Code
+            );
+        }
+        AccessPolicyValidator.ValidateTenantId("t\u00E9nant-\U0001F600");
         Assert.Equal(
             RuleCode,
             Fails(() =>

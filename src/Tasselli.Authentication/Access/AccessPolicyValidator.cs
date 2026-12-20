@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Globalization;
+using System.Text;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.ActionConfirmation;
 
@@ -220,14 +222,23 @@ public static class AccessPolicyValidator
         ValidateCountryList(conditions.AllowOnlyCountries);
     }
 
-    /// <summary>Validates a tenant id: 1 to 128 characters of valid UTF-16 without control characters.</summary>
+    /// <summary>Validates a tenant id: 1 to 128 characters of valid UTF-16 without control, format (Cf) or line and paragraph separator characters.</summary>
     public static void ValidateTenantId(string? tenantId)
     {
-        // A control character, such as a line break, could forge an entry in
-        // a text log wherever the id is logged.
+        // A control character or a line separator could forge an entry in a
+        // text log wherever the id is logged, and a format character, such as
+        // a bidirectional control or a tag character, hides or reorders it.
         if (
             !IsText(tenantId, 128, plain: false)
-            || tenantId!.Any(char.IsControl)
+            || tenantId!
+                .EnumerateRunes()
+                .Any(rune =>
+                    Rune.GetUnicodeCategory(rune)
+                        is UnicodeCategory.Control
+                            or UnicodeCategory.Format
+                            or UnicodeCategory.LineSeparator
+                            or UnicodeCategory.ParagraphSeparator
+                )
         )
         {
             throw RuleError();
