@@ -152,7 +152,7 @@ public sealed class WebhookDeliveryTests
                     services.AddSingleton<ISecuritySignalWriter>(signals)
             );
         fixture.Network.Names["hooks.example.com"] = [IPAddress.Parse(address)];
-        await fixture.SubscribeAsync();
+        Guid subscription = await fixture.SubscribeAsync();
         await fixture.PublishAsync();
         await fixture.PassAsync();
         await fixture.PublishAsync();
@@ -174,6 +174,12 @@ public sealed class WebhookDeliveryTests
         Assert.Equal("tasselli.webhook.address-refused", signal.Rule);
         Assert.Equal(SecuritySeverity.Medium, signal.Severity);
         Assert.DoesNotContain("token", signal.Detail, StringComparison.Ordinal);
+        // The operator can find the subscription the signal is about.
+        Assert.Contains(
+            subscription.ToString("D"),
+            signal.Detail,
+            StringComparison.Ordinal
+        );
     }
 
     [Fact]

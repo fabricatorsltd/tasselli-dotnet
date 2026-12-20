@@ -33,7 +33,8 @@ internal sealed class WebhookPorts(IServiceProvider services)
 }
 
 // Detection signals of webhooks, each limited to one per key and hour on this
-// node. The detail names no URL.
+// node. The detail names the subscription, when there is one, so an operator
+// can find it, and never a URL.
 internal sealed class WebhookSignals(WebhookPorts ports, TimeProvider clock)
 {
     internal const string AddressRefused = "tasselli.webhook.address-refused";
@@ -50,15 +51,21 @@ internal sealed class WebhookSignals(WebhookPorts ports, TimeProvider clock)
             AddressRefused + ":" + subscriptionId.ToString("N"),
             AddressRefused,
             SecuritySeverity.Medium,
-            "A delivery resolved to a non-public address."
+            "A delivery of subscription "
+                + subscriptionId.ToString("D")
+                + " resolved to a non-public address."
         );
 
-    public void UrlRefusedFor(string scope) =>
+    public void UrlRefusedFor(string scope, Guid? subscriptionId) =>
         Write(
             UrlRefused + ":" + scope,
             UrlRefused,
             SecuritySeverity.Low,
-            "A subscription URL was refused."
+            subscriptionId is { } id
+                ? "A new URL of subscription "
+                    + id.ToString("D")
+                    + " was refused."
+                : "A subscription URL was refused."
         );
 
     private void Write(

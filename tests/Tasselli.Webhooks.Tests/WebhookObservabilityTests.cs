@@ -272,6 +272,54 @@ public sealed class WebhookObservabilityTests
     }
 
     [Fact]
+    public async Task ARefusedUrlChangeNamesTheSubscriptionAndNoUrl()
+    {
+        var signals = new CapturedSignals();
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(extra: services =>
+                services.AddSingleton<ISecuritySignalWriter>(signals)
+            );
+        IWebhookSubscriptions service =
+            fixture.Services.GetRequiredService<IWebhookSubscriptions>();
+        (WebhookSubscription subscription, _) = await service.CreateAsync(
+            "tenant",
+            new WebhookSubscriptionRequest(new Uri(Url), [])
+            {
+                AllTypes = true,
+            },
+            default
+        );
+        await Assert.ThrowsAsync<WebhookException>(() =>
+            service.UpdateAsync(
+                "tenant",
+                subscription.Id,
+                new WebhookSubscriptionRequest(
+                    new Uri("http://127.0.0.1:8080/a?token=abc"),
+                    []
+                )
+                {
+                    AllTypes = true,
+                },
+                subscription.Version,
+                default
+            )
+        );
+        SecuritySignal signal = Assert.Single(signals.Written);
+        Assert.Equal("tasselli.webhook.url-refused", signal.Rule);
+        Assert.Contains(
+            subscription.Id.ToString("D"),
+            signal.Detail,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(
+            "127.0.0.1",
+            signal.Detail,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain("token", signal.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ARefusedUrlRaisesOneLowSignalPerScopeAndHour()
     {
         var signals = new CapturedSignals();

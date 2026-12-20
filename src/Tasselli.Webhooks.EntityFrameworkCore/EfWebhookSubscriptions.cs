@@ -1137,7 +1137,7 @@ internal sealed partial class EfWebhookSubscriptions(
                 )
         )
         {
-            runtime.Signals.UrlRefusedFor(scope);
+            runtime.Signals.UrlRefusedFor(scope, subscriptionId);
             throw new WebhookException(WebhookErrors.InvalidUrl);
         }
         return new Checked(url, string.Join(' ', types), types);
