@@ -7,7 +7,7 @@ namespace Tasselli.Webhooks.EntityFrameworkCore;
 /// </summary>
 public sealed class WebhookStoreOptions
 {
-    /// <summary>Databases passed at the same time; 1 to 256, default 4.</summary>
+    /// <summary>Databases passed at the same time; times Parallelism, the most deliveries a node sends at once; 1 to 256, default 4.</summary>
     public int DatabaseParallelism { get; set; } = 4;
 
     /// <summary>Interval of a database after a pass with work or a work hint, and the base of the idle doubling; 10 milliseconds to 1 minute, default 1 second.</summary>
@@ -16,7 +16,7 @@ public sealed class WebhookStoreOptions
     /// <summary>Ceiling of the doubling interval of an idle database; PollInterval to 1 day, default 30 seconds.</summary>
     public TimeSpan IdleInterval { get; set; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>Deliveries claimed per pass and database; 1 to 500, default 50.</summary>
+    /// <summary>The most scopes a claim reads and deliveries it takes per pass and database; the free sending slots, at most Parallelism, usually take fewer; 1 to 500, default 50.</summary>
     public int BatchSize { get; set; } = 50;
 
     /// <summary>How often a database runs the maintenance; 1 minute to 1 day, default 5 minutes.</summary>

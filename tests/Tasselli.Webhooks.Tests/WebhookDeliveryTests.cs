@@ -134,6 +134,22 @@ public sealed class WebhookDeliveryTests
     public Task ServerASlowEndpointOfOneScopeDoesNotHoldAnotherScopesDelivery() =>
         SlowScopeAsync(true);
 
+    [Fact]
+    public Task TheNodeNeverSendsMoreThanDatabaseParallelismTimesParallelism() =>
+        NodeBoundAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerTheNodeNeverSendsMoreThanDatabaseParallelismTimesParallelism() =>
+        NodeBoundAsync(true);
+
+    [Fact]
+    public Task AnEndedSendPassesItsDatabaseAgainOnlyWithHalfTheSlotsFree() =>
+        EndedHintsAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerAnEndedSendPassesItsDatabaseAgainOnlyWithHalfTheSlotsFree() =>
+        EndedHintsAsync(true);
+
     [Theory]
     [InlineData("10.0.0.5")]
     [InlineData("127.0.0.1")]
@@ -765,24 +781,29 @@ public sealed class WebhookDeliveryTests
         );
     }
 
-    // The dispatcher as the host runs it: while one scope's sends hang for
-    // most of the timeout, another scope's new delivery still goes out.
+    // The dispatcher as the host runs it: while one scope's sends hang,
+    // another scope's new delivery still goes out. The slow answers are held
+    // until the end of the checks, so a pass that waited for its sends would
+    // never send the other scope's delivery in time.
     private static async Task SlowScopeAsync(bool server)
     {
         await using WebhookStoreFixture fixture =
             await WebhookStoreFixture.CreateAsync(
                 server,
                 configure: options =>
-                    options.Timeout = TimeSpan.FromSeconds(10),
+                    options.Timeout = TimeSpan.FromSeconds(30),
                 store: options =>
                 {
                     options.PollInterval = TimeSpan.FromMilliseconds(10);
                     options.IdleInterval = TimeSpan.FromMilliseconds(50);
                 }
             );
+        var slow = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
         fixture.Receiver.Answer = request =>
             request.Path.StartsWith("/slow", StringComparison.Ordinal)
-                ? new ReceiverAnswer(200, Delay: TimeSpan.FromSeconds(6))
+                ? new ReceiverAnswer(200, Hold: slow.Task)
                 : new ReceiverAnswer(200);
         await fixture.SubscribeAsync(
             "slow",
@@ -834,9 +855,130 @@ public sealed class WebhookDeliveryTests
         }
         finally
         {
+            slow.TrySetResult();
             await dispatcher.StopAsync(default);
         }
         // Shutdown waited for the sends that started.
+        Assert.All(await fixture.DeliveriesAsync(), row =>
+            Assert.Equal(WebhookDeliveryState.Delivered, row.State)
+        );
+    }
+
+    // Two databases passed one at a time, two slots each: the node holds two
+    // sends at most, though each database alone would allow two of its own,
+    // and the database it refused sends once those end.
+    private static async Task NodeBoundAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(
+                server,
+                databases: 2,
+                configure: options =>
+                {
+                    options.Timeout = TimeSpan.FromSeconds(30);
+                    options.Parallelism = 2;
+                    options.PerScopeInFlight = 1;
+                    options.PerSubscriptionInFlight = 1;
+                },
+                store: options =>
+                {
+                    options.DatabaseParallelism = 1;
+                    options.PollInterval = TimeSpan.FromMilliseconds(10);
+                    options.IdleInterval = TimeSpan.FromMilliseconds(50);
+                }
+            );
+        var held = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(200, Hold: held.Task);
+        foreach (string scope in new[] { "a1", "a2", "b/1", "b/2" })
+        {
+            await fixture.SubscribeAsync(
+                scope,
+                database: (short)(scope.StartsWith('b') ? 1 : 0)
+            );
+            await fixture.PublishAsync(scope);
+        }
+        WebhookDispatcher dispatcher =
+            fixture.Services.GetRequiredService<WebhookDispatcher>();
+        await dispatcher.StartAsync(default);
+        try
+        {
+            Assert.True(
+                await WaitAsync(
+                    () => fixture.Receiver.Requests.Count == 2,
+                    TimeSpan.FromSeconds(5)
+                )
+            );
+            // The refused database waits for a node slot: no third send.
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
+            Assert.Equal(2, fixture.Receiver.Requests.Count);
+            // The test clock never moves, so no idle interval ends: only a
+            // node slot that frees passes the refused database again.
+            held.SetResult();
+            Assert.True(
+                await WaitAsync(
+                    () => fixture.Receiver.Requests.Count == 4,
+                    TimeSpan.FromSeconds(5)
+                )
+            );
+        }
+        finally
+        {
+            held.TrySetResult();
+            await dispatcher.StopAsync(default);
+        }
+        Assert.All(
+            [
+                .. await fixture.DeliveriesAsync(0),
+                .. await fixture.DeliveriesAsync(1),
+            ],
+            row => Assert.Equal(WebhookDeliveryState.Delivered, row.State)
+        );
+    }
+
+    // Eight sends end one by one: only those that leave at least four of the
+    // eight slots free pass the database again.
+    private static async Task EndedHintsAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        foreach (string scope in new[] { "one", "two" })
+        {
+            foreach (string url in new[] { "/a", "/b" })
+            {
+                await fixture.SubscribeAsync(
+                    scope,
+                    "http://hooks.example.com:8080/" + scope + url
+                );
+            }
+            await fixture.PublishAsync(scope);
+            await fixture.PublishAsync(scope);
+        }
+        WebhookWorker worker = fixture.Worker();
+        await worker.FanOutAsync(default);
+        var held = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(200, Hold: held.Task);
+        int hints = 0;
+        Assert.Equal(
+            8,
+            await worker.StartAsync(
+                () => Interlocked.Increment(ref hints),
+                default
+            )
+        );
+        Assert.True(
+            await WaitAsync(
+                () => fixture.Receiver.Requests.Count == 8,
+                TimeSpan.FromSeconds(5)
+            )
+        );
+        held.SetResult();
+        await worker.DrainAsync();
+        // Four, five, six, seven and eight slots free.
+        Assert.Equal(5, hints);
         Assert.All(await fixture.DeliveriesAsync(), row =>
             Assert.Equal(WebhookDeliveryState.Delivered, row.State)
         );

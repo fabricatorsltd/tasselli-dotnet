@@ -26,6 +26,16 @@ internal sealed class WebhookRuntime(
     ILogger<WebhookDispatcher> logger
 )
 {
+    // The sends of the whole node, every database together, stay within
+    // DatabaseParallelism times Parallelism: the bound the passes had when
+    // each waited for its sends.
+    private readonly int _nodeSlots =
+        store.Value.DatabaseParallelism * options.Value.Parallelism;
+    private readonly Lock _gate = new();
+    private readonly Queue<(short Index, Action Wake)> _waiting = new();
+    private readonly HashSet<short> _waitingIndexes = [];
+    private int _nodeSending;
+
     public WebhookOptions Options { get; } = options.Value;
 
     public WebhookStoreOptions Store { get; } = store.Value;
@@ -45,6 +55,70 @@ internal sealed class WebhookRuntime(
     public TimeProvider Clock { get; } = clock;
 
     public ILogger Logger { get; } = logger;
+
+    // Takes up to wanted node slots and returns how many it took. A database
+    // that gets fewer waits in line: each slot that frees wakes the first
+    // one, so a database refused while the node was full is passed again
+    // when a slot frees rather than at its idle interval.
+    public int TakeSlots(int wanted, short index, Action? wake)
+    {
+        int taken = TryTake(wanted);
+        if (taken >= wanted || wake is null)
+        {
+            return taken;
+        }
+        lock (_gate)
+        {
+            if (_waitingIndexes.Add(index))
+            {
+                _waiting.Enqueue((index, wake));
+            }
+        }
+        // A slot that freed before the database was in line woke no one.
+        return taken + TryTake(wanted - taken);
+    }
+
+    public void ReturnSlots(int count)
+    {
+        Interlocked.Add(ref _nodeSending, -count);
+        for (int freed = 0; freed < count; freed++)
+        {
+            Action wake;
+            lock (_gate)
+            {
+                if (!_waiting.TryDequeue(out (short Index, Action Wake) next))
+                {
+                    return;
+                }
+                _waitingIndexes.Remove(next.Index);
+                wake = next.Wake;
+            }
+            wake();
+        }
+    }
+
+    private int TryTake(int wanted)
+    {
+        while (true)
+        {
+            int sending = Volatile.Read(ref _nodeSending);
+            int take = Math.Min(wanted, _nodeSlots - sending);
+            if (take <= 0)
+            {
+                return 0;
+            }
+            if (
+                Interlocked.CompareExchange(
+                    ref _nodeSending,
+                    sending + take,
+                    sending
+                ) == sending
+            )
+            {
+                return take;
+            }
+        }
+    }
 }
 
 // The work on one tenant database: fan-out, the claim of due deliveries with
@@ -144,24 +218,38 @@ internal sealed partial class WebhookWorker(
     }
 
     // Claims at most as many due deliveries as Parallelism has free slots on
-    // this node and database, starts their sends and returns at once, so a
-    // slow endpoint holds its own slot and never the next claim. Each send
-    // that ends calls ended, which passes the database again. Returns the
-    // number claimed.
+    // this node and database, and the node as a whole has free slots, starts
+    // their sends and returns at once, so a slow endpoint holds its own slot
+    // and never the next claim. A send that ends with at least half of
+    // Parallelism free calls ended, which passes the database again, and so
+    // does a node slot that frees while the database waits for one. Returns
+    // the number claimed.
     internal async Task<int> StartAsync(
         Action? ended,
         CancellationToken cancellationToken
     )
     {
-        int free = Settings.Parallelism - Volatile.Read(ref _sending);
+        int wanted = Settings.Parallelism - Volatile.Read(ref _sending);
+        if (wanted <= 0)
+        {
+            return 0;
+        }
+        int free = runtime.TakeSlots(wanted, databaseIndex, ended);
         if (free <= 0)
         {
             return 0;
         }
-        WebhookDeliveryRecord[] rows = await ClaimAsync(
-            cancellationToken,
-            free
-        );
+        WebhookDeliveryRecord[] rows;
+        try
+        {
+            rows = await ClaimAsync(cancellationToken, free);
+        }
+        catch
+        {
+            runtime.ReturnSlots(free);
+            throw;
+        }
+        runtime.ReturnSlots(free - rows.Length);
         foreach (WebhookDeliveryRecord row in rows)
         {
             Interlocked.Increment(ref _sending);
@@ -421,12 +509,19 @@ internal sealed partial class WebhookWorker(
         }
         finally
         {
-            Interlocked.Decrement(ref _sending);
+            int sending = Interlocked.Decrement(ref _sending);
+            runtime.ReturnSlots(1);
             lock (_sends)
             {
                 _sends.RemoveWhere(task => task.IsCompleted);
             }
-            ended?.Invoke();
+            // One pass per freed slot would claim a row or two each time;
+            // waiting for half the slots, or for the last send, claims them
+            // together.
+            if (Settings.Parallelism - sending >= Settings.Parallelism / 2)
+            {
+                ended?.Invoke();
+            }
         }
     }
 

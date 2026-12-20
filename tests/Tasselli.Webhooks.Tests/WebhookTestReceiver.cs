@@ -17,13 +17,15 @@ internal sealed record ReceivedWebhook(
     public string Text => Encoding.UTF8.GetString(Body);
 }
 
-// What a receiver answers; Delay holds the answer back.
+// What a receiver answers; Delay holds the answer back, and so does Hold until
+// it completes.
 internal sealed record ReceiverAnswer(
     int Status,
     string Body = "",
     TimeSpan? Delay = null,
     string? RetryAfter = null,
-    string? Location = null
+    string? Location = null,
+    Task? Hold = null
 );
 
 // A one-shot HTTP/1.1 server on 127.0.0.1 that answers every connection from
@@ -153,6 +155,10 @@ internal sealed class WebhookTestReceiver : IDisposable
                 if (answer.Delay is { } delay)
                 {
                     await Task.Delay(delay, _stop.Token);
+                }
+                if (answer.Hold is { } hold)
+                {
+                    await hold.WaitAsync(_stop.Token);
                 }
                 StringBuilder response = new StringBuilder()
                     .Append(

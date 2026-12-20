@@ -6,9 +6,10 @@ using Tasselli.Tenancy;
 namespace Tasselli.Webhooks.EntityFrameworkCore;
 
 // Fans out and delivers the webhooks of every database of the router. A pass
-// claims what the free delivery slots of its database allow and starts those
-// sends without waiting for them, so a slow endpoint holds only its own slots;
-// a send that ends passes its database again. The rows are claimed with
+// claims what the free delivery slots of its database and of the node allow
+// and starts those sends without waiting for them, so a slow endpoint holds
+// only its own slots; a send that ends with half the database's slots free
+// passes its database again. The rows are claimed with
 // conditional statements, so dispatchers on several nodes can share a tenant
 // database. A database whose context does not map the webhook tables is
 // logged once and skipped. Set HostOptions.ShutdownTimeout to at least
