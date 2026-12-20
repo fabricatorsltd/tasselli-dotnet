@@ -15,7 +15,7 @@ public sealed class WebhookReceiverOptions
     /// <summary>1 to 3 secrets shared by every request, kept under the empty partition: whsec_ secrets for Standard, used as UTF-8 bytes for Hmac. Set these or SecretsAsync.</summary>
     public ImmutableArray<string> Secrets { get; set; } = [];
 
-    /// <summary>Finds the keys and the partition of one request, such as a tenant's secrets by a route value; null answers 401. Set this or Secrets.</summary>
+    /// <summary>Finds the keys and the partition of one request, such as a tenant's secrets by a route value; null answers 401. Set this or Secrets. It runs before the body is read: take the partition from the route, the host or a header, never from the body. The keys are only checked to be 1 to 3 non-empty arrays; use keys of at least 24 bytes.</summary>
     public Func<
         HttpContext,
         CancellationToken,

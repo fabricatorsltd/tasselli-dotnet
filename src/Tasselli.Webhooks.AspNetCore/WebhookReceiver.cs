@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -251,6 +252,13 @@ internal static class WebhookReceiverFilter
         JsonSerializerDefaults.Web
     );
 
+    // The parsed static secrets of each options instance; a reload of the
+    // options builds a new instance and so parses them again.
+    private static readonly ConditionalWeakTable<
+        WebhookReceiverOptions,
+        StrongBox<WebhookReceiverKeys?>
+    > StaticKeys = [];
+
     public static async Task InvokeAsync(
         HttpContext context,
         RequestDelegate next,
@@ -274,7 +282,9 @@ internal static class WebhookReceiverFilter
         }
         WebhookReceiverKeys? keys = options.SecretsAsync is { } find
             ? await find(context, context.RequestAborted)
-            : options.StaticKeys();
+            : StaticKeys
+                .GetValue(options, static value => new(value.StaticKeys()))
+                .Value;
         if (keys is null)
         {
             Count(logger, name, UnknownKeys);
@@ -494,6 +504,7 @@ internal static class WebhookReceiverFilter
                 name,
                 error.GetType().Name
             );
+            Count(logger, name, StoreFailed);
         }
     }
 
@@ -557,7 +568,7 @@ internal sealed class WebhookReceiverSignals(
         "tasselli.webhook.receiver.signature-invalid";
     internal const string StaleRule = "tasselli.webhook.receiver.stale";
 
-    private const int MaximumKeys = 4096;
+    internal const int MaximumKeys = 4096;
 
     private static readonly long Hour = TimeSpan.FromHours(1).Ticks;
 
@@ -596,7 +607,7 @@ internal sealed class WebhookReceiverSignals(
         }
         DateTimeOffset now = clock.GetUtcNow();
         long ticks = now.UtcTicks;
-        if (_last.Count > MaximumKeys)
+        if (_last.Count >= MaximumKeys)
         {
             foreach (
                 KeyValuePair<string, long> old in _last.Where(item =>
@@ -606,10 +617,11 @@ internal sealed class WebhookReceiverSignals(
             {
                 _last.TryRemove(old.Key, out _);
             }
-            // Many sources in one hour: start over rather than grow.
-            if (_last.Count > MaximumKeys)
+            // Many sources in one hour: a new key is not tracked and raises
+            // no signal, so no tracked key loses its limit.
+            if (_last.Count >= MaximumKeys && !_last.ContainsKey(key))
             {
-                _last.Clear();
+                return;
             }
         }
         bool send = false;
