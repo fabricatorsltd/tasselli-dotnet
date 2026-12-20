@@ -465,8 +465,14 @@ tag consentiti. Per estendere la pipeline, chiama
 `AddOpenTelemetry().WithMetrics(...)` o `.WithTracing(...)` dopo Tasselli
 sullo stesso builder: configura gli stessi provider.
 
-Tasselli imposta il filtro degli exemplar su `AlwaysOff`, che prevale anche su
-`OTEL_METRICS_EXEMPLAR_FILTER`. Un exemplar porta i tag che una view toglie
+Un exemplar è una singola misura campione che l'SDK tiene accanto a un punto
+di una metrica, con il suo orario, i suoi tag e gli id di trace e di span della
+richiesta che l'ha prodotta. Una dashboard lo usa per passare da un picco di
+latenza a una trace che lo ha causato. Tasselli imposta il filtro degli
+exemplar su `AlwaysOff`, che prevale anche su `OTEL_METRICS_EXEMPLAR_FILTER`.
+Metriche e trace sono esportate come prima; manca solo quel collegamento da un
+punto della metrica a una trace, quindi la trace si cerca per orario e tag.
+Un exemplar porta i tag che una view toglie
 come attributi filtrati, quindi le view del driver e dell'HTTP in uscita li
 farebbero uscire lì. Una tua chiamata a `SetExemplarFilter` dopo Tasselli
 riattiva gli exemplar per ogni metrica, con quei tag.

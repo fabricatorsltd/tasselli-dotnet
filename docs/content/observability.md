@@ -429,8 +429,13 @@ and bypasses the filter and the allowlists. To extend the pipeline, call
 `AddOpenTelemetry().WithMetrics(...)` or `.WithTracing(...)` after Tasselli
 on the same builder: it configures the same providers.
 
-Tasselli sets the exemplar filter to `AlwaysOff`, which also overrides
-`OTEL_METRICS_EXEMPLAR_FILTER`. An exemplar carries the tags a view drops as
+An exemplar is one sample measurement that the SDK keeps next to a metric
+point, with its time, its tags and the trace and span ids of the request that
+produced it. A dashboard uses it to jump from a latency spike to one trace
+behind it. Tasselli sets the exemplar filter to `AlwaysOff`, which also
+overrides `OTEL_METRICS_EXEMPLAR_FILTER`. Metrics and traces are exported as
+before; only that link from a metric point to a trace is gone, so you find the
+trace by time and tags instead. An exemplar carries the tags a view drops as
 filtered attributes, so the driver and outbound HTTP views would leak them
 there. A `SetExemplarFilter` call of yours after Tasselli turns exemplars back
 on for every metric, those tags included.

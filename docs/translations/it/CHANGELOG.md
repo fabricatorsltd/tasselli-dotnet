@@ -194,15 +194,18 @@
   Consigliata per gli host che chiamano URL scelti da tenant o clienti, come i
   webhook in uscita; vedi la guida all'osservabilità.
 - Breaking: `AddTasselliObservability` imposta il filtro degli exemplar su
-  `AlwaysOff`, che prevale anche su `OTEL_METRICS_EXEMPLAR_FILTER`. Un exemplar
-  porta i tag che una view toglie come attributi filtrati, quindi con gli
-  exemplar attivi la view dell'HTTP in uscita esportava lì `server.address` e
-  `server.port`, e le view del driver e di MCP i tag che tolgono. Un host che
-  vuole gli exemplar chiama `SetExemplarFilter` dopo Tasselli e accetta quei
-  tag su di essi; la guida all'osservabilità elenca questo caso, una view solo
-  sui bucket di uno strumento di `System.Net.Http`, le chiavi di
-  `KeepOutboundHttpMetricTags` che portano l'host con un altro nome e chi si
-  iscrive a `DiagnosticListener` tra i casi in cui la rimozione non protegge.
+  `AlwaysOff`, che prevale anche su `OTEL_METRICS_EXEMPLAR_FILTER`. Metriche e
+  trace sono esportate come prima, ma un punto di una metrica non rimanda più a
+  una trace campione, quindi una dashboard non può passare da un picco a una
+  richiesta che lo ha causato. Un exemplar porta i tag che una view toglie come
+  attributi filtrati, quindi con gli exemplar attivi la view dell'HTTP in uscita
+  esportava lì `server.address` e `server.port`, e le view del driver e di MCP i
+  tag che tolgono. Un host che vuole gli exemplar chiama `SetExemplarFilter`
+  dopo Tasselli e accetta quei tag su di essi; la guida all'osservabilità elenca
+  questo caso, una view solo sui bucket di uno strumento di `System.Net.Http`,
+  le chiavi di `KeepOutboundHttpMetricTags` che portano l'host con un altro nome
+  e chi si iscrive a `DiagnosticListener` tra i casi in cui la rimozione non
+  protegge.
 - Verifica dei webhook in ingresso (RFC 0014), disattivata per impostazione
   predefinita. `WebhookScheme` contiene `Standard`, verificato con
   `StandardWebhookSigner.Verify`, e `Hmac`, il formato proprio di un provider

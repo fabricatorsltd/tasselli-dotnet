@@ -176,10 +176,12 @@
   or customer-chosen URLs, such as outbound webhooks; see the observability
   guide.
 - Breaking: `AddTasselliObservability` sets the exemplar filter to `AlwaysOff`,
-  which also overrides `OTEL_METRICS_EXEMPLAR_FILTER`. An exemplar carries the
-  tags a view drops as filtered attributes, so with exemplars on the outbound
-  HTTP view exported `server.address` and `server.port` there, and the driver
-  and MCP views the tags they drop. A host that wants exemplars calls
+  which also overrides `OTEL_METRICS_EXEMPLAR_FILTER`. Metrics and traces are
+  exported as before, but a metric point no longer links to a sample trace, so a
+  dashboard cannot jump from a spike to one request behind it. An exemplar
+  carries the tags a view drops as filtered attributes, so with exemplars on the
+  outbound HTTP view exported `server.address` and `server.port` there, and the
+  driver and MCP views the tags they drop. A host that wants exemplars calls
   `SetExemplarFilter` after Tasselli and accepts those tags on them; the
   observability guide lists this, a bucket-only view on a `System.Net.Http`
   instrument, `KeepOutboundHttpMetricTags` keys that carry the host under
