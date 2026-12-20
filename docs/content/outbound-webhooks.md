@@ -12,10 +12,10 @@ automatically when an endpoint keeps failing.
 Three packages hold it: `Tasselli.Webhooks` (types, options, contracts and the
 delivery sender), `Tasselli.Webhooks.EntityFrameworkCore` (tables, writer,
 dispatcher and management) and `Tasselli.Webhooks.AspNetCore` (the tenant
-routes). It depends on the [signer](doc:webhook-signing) and the [guarded
-client](doc:guarded-http). A host that does not register it sees no change: no
-service, no hosted service, no table and no route. To receive webhooks, see
-[Receive webhooks](doc:inbound-webhooks).
+routes). It depends on the [signer](doc:webhook-signing) and the
+[guarded client](doc:guarded-http). A host that does not register it sees no
+change: no service, no hosted service, no table and no route. To receive
+webhooks, see [Receive webhooks](doc:inbound-webhooks).
 
 ## Terms
 
@@ -141,14 +141,14 @@ maintenance.
   enabled subscription of the scope that was created before the message and
   selects its type, and marks it fanned out in the same transaction. A
   message with no match is kept until retention, so recovery can reach it.
-- **Sending.** Every delivery goes through the [guarded
-  client](doc:guarded-http) built from your options: no proxy, no redirects,
-  every connect checked. The request carries `webhook-id`, `webhook-timestamp`,
-  `webhook-signature` (one signature per live secret) and
+- **Sending.** Every delivery goes through the
+  [guarded client](doc:guarded-http) built from your options: no proxy, no
+  redirects, every connect checked. The request carries `webhook-id`,
+  `webhook-timestamp`, `webhook-signature` (one signature per live secret) and
   `user-agent: Tasselli-Webhooks`, and no trace context or baggage header. A
   secret that does not open is skipped; a delivery with no secret that opens
-  ends `Unreadable`. A lease lasts `Timeout` plus 30 seconds and
-  is renewed right before the POST.
+  ends `Unreadable`. A lease lasts `Timeout` plus 30 seconds and is renewed
+  right before the POST.
 - **Fairness.** A pass claims only what the free sending slots of its database
   allow (`Parallelism`, 8) and does not wait for the sends it starts, so a slow
   endpoint holds its own slots and never the next claim. A node sends at most
