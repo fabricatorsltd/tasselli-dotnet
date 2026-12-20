@@ -113,11 +113,19 @@ ChangeFeedPage<Change> page = ChangeFeedPage<Change>.FromWindow(
 `headCursor` è la posizione coperta dalla lettura, per esempio la sequenza più
 alta che delimitava la query. Una finestra piena continua dopo l'ultima riga
 restituita, come in `CursorPage<T>`. Una finestra più corta o vuota continua da
-`headCursor`, quindi anche una pagina vuota supera le posizioni che il chiamante
-non può vedere, come le righe escluse dall'autorizzazione, e anche una prima
-lettura senza `after` restituisce un cursore. Leggi prima la testa e delimita le
+`headCursor`, quindi anche una pagina vuota avanza, e anche una prima lettura
+senza `after` restituisce un cursore.
+
+La finestra deve essere il risultato grezzo di una sola query che applica già
+ogni filtro, autorizzazione compresa, è delimitata dalla testa ed è limitata a
+`WindowSize`. Non filtrarla mai dopo in memoria: una finestra che torna più
+corta perché alcune righe sono state scartate sposta `NextCursor` alla testa e
+salta in silenzio ogni riga nel mezzo. Leggi prima la testa e delimita le
 righe con essa nello stesso snapshot; una testa letta dopo le righe può saltare
-una modifica confermata nel frattempo. Entrambi i cursori superano gli stessi
+una modifica confermata nel frattempo. La testa deve anche essere una
+posizione sotto la quale nessuna riga può ancora comparire: un numero di
+sequenza assegnato prima del commit in READ COMMITTED può essere confermato
+più tardi sotto una testa già letta, e quella riga viene saltata. Entrambi i cursori superano gli stessi
 controlli di lunghezza e di caratteri di `CursorPage<T>`. Il JSON contiene
 `items`, `limit`, `nextCursor` e `hasMore`. `CursorPage<T>` resta invariato.
 

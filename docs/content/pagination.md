@@ -101,10 +101,18 @@ ChangeFeedPage<Change> page = ChangeFeedPage<Change>.FromWindow(
 `headCursor` is the position the read covered, such as the highest sequence
 the query was bounded by. A full window continues after the last returned row,
 as in `CursorPage<T>`. A shorter or empty window continues at `headCursor`, so
-an empty page still advances past positions the caller may not see, such as
-rows filtered out by authorization, and a first read with no `after` returns a
-cursor too. Read the head first and bound the rows by it in the same snapshot;
-a head read after the rows can skip a change committed in between. Both
+an empty page still advances, and a first read with no `after` returns a
+cursor too.
+
+The window must be the raw result of one query that already applies every
+filter, authorization included, is bounded by the head and is limited to
+`WindowSize`. Never filter it afterwards in memory: a window that comes back
+short because rows were dropped moves `NextCursor` to the head and silently
+skips every row between them. Read the head first and bound the rows by it in
+the same snapshot; a head read after the rows can skip a change committed in
+between. The head must also be a position below which no row can still
+appear: a sequence number assigned before commit under READ COMMITTED can
+commit later below a head already read, and that row is skipped. Both
 cursors pass the same length and character checks as `CursorPage<T>`. The JSON
 shape is `items`, `limit`, `nextCursor` and `hasMore`. `CursorPage<T>` is
 unchanged.
