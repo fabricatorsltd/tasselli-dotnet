@@ -222,8 +222,9 @@ public sealed class HmacWebhookScheme
 
 /// <summary>
 /// The keys a receiver verifies one request with, returned by SecretsAsync, and the partition its receipts are
-/// kept under, such as the tenant whose secrets they are. Partition: 0 to 200 ASCII letters, digits, '.', '_',
-/// ':', '/' or '-'; Keys: 1 to 3 non-empty keys.
+/// kept under, such as the tenant whose secrets they are. The partition is not signed: use the canonical id the
+/// lookup found, never the raw route value, and give each key set exactly one partition. Partition: 0 to 200
+/// ASCII letters, digits, '.', '_', ':', '/' or '-'; Keys: 1 to 3 non-empty keys.
 /// </summary>
 /// <param name="Partition">The receipt partition; empty for one shared set of secrets.</param>
 /// <param name="Keys">The keys: the decoded whsec_ key for Standard, the secret's bytes for Hmac.</param>

@@ -40,10 +40,15 @@ legge i byte verificati e trova il messaggio in `IWebhookReceiptFeature`
 static async Task<IResult> HandleBilling(HttpContext http, BillingEvent body)
 {
     IWebhookReceiptFeature receipt = http.Features.Get<IWebhookReceiptFeature>()!;
-    await billing.ApplyAsync(receipt.Id, body, http.RequestAborted);
+    await billing.ApplyAsync(receipt.Partition, receipt.Id, body, http.RequestAborted);
     return Results.Ok();
 }
 ```
+
+Se l'handler tiene un proprio registro degli eventi elaborati, usa come chiave
+la partizione e l'id insieme, mai l'id da solo: l'id lo sceglie il mittente,
+quindi il mittente di un tenant potrebbe scegliere id che sopprimono gli eventi
+di un altro tenant nella tabella dell'host.
 
 La ricezione non dipende dai webhook in uscita: `AddTasselliWebhooks` non
 registra nessun servizio di ricezione, e `AddTasselliWebhookReceiver` non
@@ -57,7 +62,7 @@ richiede nessun tipo di evento.
 | `Secrets` | vuoto | Da 1 a 3 segreti, comuni a ogni richiesta, nella partizione vuota |
 | `SecretsAsync` | null | Trova le chiavi e la partizione di una richiesta; null risponde 401 |
 | `Tolerance` | 5 minuti | Da 1 secondo a 1 ora, in entrambe le direzioni |
-| `ReplayWindow` | 24 ore | Almeno il doppio di `Tolerance`, al massimo 30 giorni |
+| `ReplayWindow` | 24 ore | Almeno il doppio di `Tolerance` più 1 minuto, al massimo 30 giorni |
 | `ProcessingLease` | 5 minuti | Da 30 secondi a 1 ora |
 | `MaximumBodyBytes` | 256 KiB | Da 1 KiB a 4 MiB |
 
@@ -68,30 +73,47 @@ HMAC che si contraddice.
 Per `Standard` un segreto è un segreto `whsec_` di 24-64 byte, come in
 [Firmare e verificare Standard Webhooks](doc:webhook-signing). Per uno schema
 HMAC un segreto si usa come i suoi byte UTF-8, nel modo in cui i provider con un
-formato proprio lo consegnano. `SecretsAsync` restituisce direttamente i byte
-delle chiavi, in un `WebhookReceiverKeys` con la partizione in cui si tengono le
-receipt della richiesta, come il tenant a cui appartengono i segreti:
+formato proprio lo consegnano, e deve essere lungo almeno 24 byte.
+`SecretsAsync` restituisce direttamente i byte delle chiavi, in un
+`WebhookReceiverKeys` con la partizione in cui si tengono le receipt della
+richiesta, come il tenant a cui appartengono i segreti:
 
 ```csharp
 receiver.SecretsAsync = async (http, ct) =>
 {
-    string tenant = (string)http.Request.RouteValues["tenant"]!;
-    return await secrets.ForTenantAsync(tenant, ct) is { } keys
-        ? new WebhookReceiverKeys(Partition: tenant, keys)
+    string slug = (string)http.Request.RouteValues["tenant"]!;
+    return await tenants.FindWebhookTenantAsync(slug, ct) is { } tenant
+        ? new WebhookReceiverKeys(Partition: tenant.Id, tenant.WebhookKeys)
         : null;                                // unknown tenant: 401
 };
 ```
 
+La partizione non è firmata: il chiamante sceglie la route, e la receipt usa
+come chiave la partizione che `SecretsAsync` restituisce, qualunque sia.
+
+- Restituisci l'id canonico trovato dalla ricerca, come la chiave primaria del
+  tenant, mai il valore grezzo della route. Una ricerca che associa `ACME`,
+  `acme` o `acme ` allo stesso tenant (come fa una collation che ignora
+  maiuscole e minuscole) metterebbe altrimenti un messaggio in più partizioni,
+  e una richiesta catturata verrebbe eseguita una volta per ogni grafia.
+- Dai a ogni partizione il suo insieme di chiavi. Chiavi condivise da più
+  partizioni, come un unico segreto del provider per tutta la piattaforma,
+  verificano un messaggio firmato per un tenant sulla route di ogni tenant.
+- L'handler controlla che il tenant indicato dal payload sia
+  `receipt.Partition`, e altrimenti rifiuta il messaggio.
+
 Una partizione contiene da 0 a 200 lettere ASCII, cifre, `.`, `_`, `:`, `/` o
 `-`; le chiavi sono da 1 a 3 array di byte non vuoti. Una partizione fuori
-dalla sua grammatica risponde 500 senza eseguire l'handler.
+dalla sua grammatica riceve la risposta di chiavi sconosciute: 401, senza
+eseguire l'handler e senza registrare un errore nei log.
 `WebhookReceiverKeys.ToString()` non scrive nessuna chiave.
 
-- `SecretsAsync` viene eseguito prima che il body venga letto. Prendi la
-  partizione dalla route, dall'host o da un header, mai dal body.
-- Delle chiavi si controlla solo che non siano vuote: Tasselli non distingue
-  una chiave debole da una forte. Usa chiavi di almeno 24 byte, il minimo di
-  Standard Webhooks.
+- `SecretsAsync` viene eseguito dopo la lettura del body e prima del controllo
+  della firma. Trova il tenant dalla route, dall'host o da un header, mai dal
+  body, che non è ancora verificato.
+- Delle chiavi di `SecretsAsync` si controlla solo che non siano vuote:
+  Tasselli non distingue una chiave debole da una forte. Usa chiavi di almeno
+  24 byte, il minimo di Standard Webhooks.
 
 ## Schemi
 
@@ -157,10 +179,12 @@ parametri, in quest'ordine:
 
 1. **Dimensione.** Un `Content-Length` dichiarato oltre `MaximumBodyBytes`
    risponde 413 prima di leggere qualsiasi cosa.
-2. **Chiavi.** `Secrets`, o `SecretsAsync`; null risponde 401.
-3. **Body.** Il body viene letto in memoria, fermandosi al limite più un byte
-   (413), e rimesso al suo posto, quindi il model binding e l'handler leggono
-   gli stessi byte.
+2. **Body.** Il body viene letto in memoria, fermandosi al limite più un byte
+   (413), e rimesso al suo posto dopo le chiavi, quindi il model binding e
+   l'handler leggono gli stessi byte. Viene letto prima delle chiavi, quindi un
+   body troppo grande risponde 413 che la partizione esista o no.
+3. **Chiavi.** `Secrets`, o `SecretsAsync`; null o una partizione fuori dalla
+   sua grammatica risponde 401.
 4. **Firma.** Qualsiasi errore risponde 401 `Webhooks.InvalidSignature` senza
    dettagli: header mancanti o ripetuti, un timestamp malformato, una firma
    sbagliata, una chiave sbagliata, un timestamp vecchio e chiavi sconosciute
@@ -187,13 +211,34 @@ risposta dell'handler resta, l'errore viene registrato nei log e contato
 finisce.
 
 Cosa può sapere un chiamante non autenticato: se una route di ricezione esiste
-(401 o 413 contro 404), nulla su segreti, partizioni o id.
+(401 o 413 contro 404). Chiavi sconosciute, una chiave sbagliata e una firma
+sbagliata ricevono lo stesso status e lo stesso body, quindi la risposta non
+dice nulla su segreti, partizioni o id; il tempo di risposta può comunque
+variare per il costo della ricerca e del MAC.
+
+## Limitazione della frequenza
+
+Un tenant che tiene i propri segreti può firmare un numero qualsiasi di id
+distinti, e ogni id elaborato tiene una riga di receipt per `ReplayWindow`.
+Tasselli non imposta nessuna quota per partizione. Il rate limiter di ASP.NET
+Core viene eseguito prima del receiver, quando `IWebhookReceiptFeature` non è
+ancora impostato, quindi:
+
+- Limita le richieste non autenticate in massa con un limiter sulla route
+  partizionato per indirizzo del client. Un limiter partizionato solo per il
+  valore della route può essere esaurito da chiunque e bloccherebbe il vero
+  mittente del tenant.
+- Limita le receipt di ogni tenant con un limiter acquisito nell'handler,
+  partizionato per `receipt.Partition`, che risponde 429 quando è esaurito.
+  Una risposta non 2xx elimina la receipt, quindi un messaggio rifiutato non
+  lascia nessuna riga e il mittente ritenta più tardi.
 
 ## Replay e deduplicazione
 
 - Con un timestamp firmato, `Tolerance` limita un replay nel tempo e la
   receipt lo limita a una sola esecuzione dentro `ReplayWindow`, che è almeno
-  il doppio della tolleranza.
+  il doppio della tolleranza più 1 minuto: il minuto copre l'arrotondamento al
+  secondo del timestamp e lo scarto tra gli orologi dei nodi.
 - Uno schema che non firma un timestamp (`SignedContent = Body`) è protetto
   solo dentro `ReplayWindow`: una richiesta catturata e inviata di nuovo dopo
   la finestra viene eseguita di nuovo. Chiedi al provider l'età massima dei
@@ -205,7 +250,8 @@ Cosa può sapere un chiamante non autenticato: se una route di ricezione esiste
   distinti con body identici dentro la finestra vengono eseguiti una volta.
 - Le partizioni tengono separati i tenant: lo stesso id in due partizioni
   viene eseguito due volte, quindi un tenant non può sopprimere il messaggio di
-  un altro. I `Secrets` statici usano la partizione vuota.
+  un altro. Questo vale solo quando ogni tenant ha una partizione canonica e le
+  proprie chiavi, come sopra. I `Secrets` statici usano la partizione vuota.
 
 ## Lease di elaborazione
 
@@ -259,7 +305,11 @@ protected override void OnModelCreating(ModelBuilder modelBuilder) =>
 | `tasselli.webhook.receiver.signature-invalid` | Low | Una firma mancante, malformata o sbagliata. Una volta per receiver e partizione di rete del client ogni ora |
 | `tasselli.webhook.receiver.stale` | Low | Una firma valida con un timestamp fuori tolleranza: un replay autenticato. Una volta per receiver ogni ora |
 
-Le chiavi sconosciute di `SecretsAsync` non generano segnali.
+Le chiavi sconosciute di `SecretsAsync` non generano segnali. Il limite per
+origine tiene al massimo 4.096 chiavi all'ora su ogni nodo, e una nuova origine
+oltre quel numero non genera nulla; la regola stale viene tenuta a parte, una
+volta per receiver, quindi una raffica di richieste contraffatte non può
+silenziarla.
 
 **Contatore** sul meter `Tasselli.Webhooks`:
 `tasselli.webhooks.receiver.requests{outcome}` con `processed`, `duplicate`,

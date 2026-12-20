@@ -36,10 +36,15 @@ the verified bytes, and finds the message in `IWebhookReceiptFeature`
 static async Task<IResult> HandleBilling(HttpContext http, BillingEvent body)
 {
     IWebhookReceiptFeature receipt = http.Features.Get<IWebhookReceiptFeature>()!;
-    await billing.ApplyAsync(receipt.Id, body, http.RequestAborted);
+    await billing.ApplyAsync(receipt.Partition, receipt.Id, body, http.RequestAborted);
     return Results.Ok();
 }
 ```
+
+If the handler keeps its own record of processed events, key it on the
+partition and the id together, never on the id alone: the sender chooses the
+id, so one tenant's sender could pick ids that suppress another tenant's
+events in the host's table.
 
 Receiving does not depend on outbound webhooks: `AddTasselliWebhooks` registers
 no receiver service, and `AddTasselliWebhookReceiver` needs no event type.
@@ -52,7 +57,7 @@ no receiver service, and `AddTasselliWebhookReceiver` needs no event type.
 | `Secrets` | empty | 1 to 3 secrets, shared by every request, under the empty partition |
 | `SecretsAsync` | null | Finds the keys and the partition of one request; null answers 401 |
 | `Tolerance` | 5 minutes | 1 second to 1 hour, in both directions |
-| `ReplayWindow` | 24 hours | At least twice `Tolerance`, at most 30 days |
+| `ReplayWindow` | 24 hours | At least twice `Tolerance` plus 1 minute, at most 30 days |
 | `ProcessingLease` | 5 minutes | 30 seconds to 1 hour |
 | `MaximumBodyBytes` | 256 KiB | 1 KiB to 4 MiB |
 
@@ -63,30 +68,45 @@ contradicts itself.
 For `Standard`, a secret is a `whsec_` secret of 24 to 64 bytes, as in
 [Sign and verify Standard Webhooks](doc:webhook-signing). For an HMAC scheme, a
 secret is used as its UTF-8 bytes, the way providers with their own format
-hand them out. `SecretsAsync` returns the key bytes directly, in a
-`WebhookReceiverKeys` with the partition the receipts of the request are kept
-under, such as the tenant whose secrets they are:
+hand them out, and must be at least 24 bytes long. `SecretsAsync` returns the
+key bytes directly, in a `WebhookReceiverKeys` with the partition the receipts
+of the request are kept under, such as the tenant whose secrets they are:
 
 ```csharp
 receiver.SecretsAsync = async (http, ct) =>
 {
-    string tenant = (string)http.Request.RouteValues["tenant"]!;
-    return await secrets.ForTenantAsync(tenant, ct) is { } keys
-        ? new WebhookReceiverKeys(Partition: tenant, keys)
+    string slug = (string)http.Request.RouteValues["tenant"]!;
+    return await tenants.FindWebhookTenantAsync(slug, ct) is { } tenant
+        ? new WebhookReceiverKeys(Partition: tenant.Id, tenant.WebhookKeys)
         : null;                                // unknown tenant: 401
 };
 ```
 
-A partition holds 0 to 200 ASCII letters, digits, `.`, `_`, `:`, `/` or `-`;
-the keys are 1 to 3 non-empty byte arrays. A partition outside its grammar
-answers 500 without running the handler. `WebhookReceiverKeys.ToString()`
-writes no key.
+The partition is not signed: the caller chooses the route, and the receipt is
+keyed on whatever partition `SecretsAsync` returns.
 
-- `SecretsAsync` runs before the body is read. Take the partition from the
-  route, the host or a header, never from the body.
-- The keys are only checked to be non-empty: Tasselli cannot tell a weak key
-  from a strong one. Use keys of at least 24 bytes, the Standard Webhooks
-  minimum.
+- Return the canonical id the lookup found, such as the tenant's primary key,
+  never the raw route value. A lookup that matches `ACME`, `acme` or `acme `
+  to the same tenant (a case-insensitive collation does) would otherwise put
+  one message under several partitions, and a captured request would run
+  once per spelling.
+- Give each partition its own key set. Keys shared by several partitions,
+  such as one platform-wide provider secret, verify a message signed for one
+  tenant on every tenant's route.
+- The handler checks that the tenant the payload names is
+  `receipt.Partition`, and refuses the message otherwise.
+
+A partition holds 0 to 200 ASCII letters, digits, `.`, `_`, `:`, `/` or `-`;
+the keys are 1 to 3 non-empty byte arrays. A partition outside its grammar is
+answered as unknown keys: 401, without running the handler and without
+logging an error. `WebhookReceiverKeys.ToString()` writes no key.
+
+- `SecretsAsync` runs after the body is read and before the signature is
+  checked. Find the tenant from the route, the host or a header, never from
+  the unverified body.
+- The keys from `SecretsAsync` are only checked to be non-empty: Tasselli
+  cannot tell a weak key from a strong one. Use keys of at least 24 bytes,
+  the Standard Webhooks minimum.
 
 ## Schemes
 
@@ -151,9 +171,12 @@ this order:
 
 1. **Size.** A declared `Content-Length` over `MaximumBodyBytes` answers 413
    before anything is read.
-2. **Keys.** `Secrets`, or `SecretsAsync`; null answers 401.
-3. **Body.** The body is read into memory, stopping at the limit plus one byte
-   (413), and put back, so model binding and the handler read the same bytes.
+2. **Body.** The body is read into memory, stopping at the limit plus one byte
+   (413), and put back after the keys, so model binding and the handler read
+   the same bytes. It is read before the keys, so an oversized body answers
+   413 whether or not the partition exists.
+3. **Keys.** `Secrets`, or `SecretsAsync`; null or a partition outside its
+   grammar answers 401.
 4. **Signature.** Any failure answers 401 `Webhooks.InvalidSignature` with no
    detail: missing or repeated headers, a malformed timestamp, a wrong
    signature, a wrong key, a stale timestamp and unknown keys all get the same
@@ -177,13 +200,32 @@ and counted `store-failed`, and the receipt stays in processing until its lease
 ends.
 
 What an unauthenticated caller can learn: whether a receiver route exists (401
-or 413 against 404), nothing about secrets, partitions or ids.
+or 413 against 404). Unknown keys, a wrong key and a wrong signature get the
+same status and body, so the answer tells nothing about secrets, partitions or
+ids; the response time can still differ by the cost of the lookup and of the
+MAC.
+
+## Rate limiting
+
+A tenant that holds its own secrets can sign any number of distinct ids, and
+each processed id keeps a receipt row for `ReplayWindow`. Tasselli sets no
+quota per partition. The ASP.NET Core rate limiter runs before the receiver,
+when `IWebhookReceiptFeature` is not set yet, so:
+
+- Limit unauthenticated floods with a route limiter partitioned by the client
+  address. A limiter partitioned by the route value alone can be drained by
+  anyone and would lock out the tenant's real sender.
+- Cap each tenant's receipts with a limiter acquired in the handler,
+  partitioned by `receipt.Partition`, that answers 429 when it is exhausted.
+  A non-2xx answer deletes the receipt, so a refused message keeps no row and
+  the sender retries later.
 
 ## Replay and deduplication
 
 - With a signed timestamp, `Tolerance` bounds a replay in time and the receipt
   bounds it to one run within `ReplayWindow`, which is at least twice the
-  tolerance.
+  tolerance plus 1 minute: the minute covers the sub-second rounding of the
+  timestamp and clock skew between nodes.
 - A scheme that signs no timestamp (`SignedContent = Body`) is protected only
   within `ReplayWindow`: a captured request sent again after the window runs
   again. Ask the provider for its longest retry age and set `ReplayWindow` to
@@ -193,8 +235,9 @@ or 413 against 404), nothing about secrets, partitions or ids.
   carries the same body, so it is answered as a duplicate; two distinct events
   with identical bodies inside the window run once.
 - Partitions keep tenants apart: the same id under two partitions runs twice,
-  so one tenant cannot suppress another's message. Static `Secrets` use the
-  empty partition.
+  so one tenant cannot suppress another's message. This holds only when each
+  tenant has one canonical partition and its own keys, as above. Static
+  `Secrets` use the empty partition.
 
 ## Processing lease
 
@@ -243,7 +286,10 @@ protected override void OnModelCreating(ModelBuilder modelBuilder) =>
 | `tasselli.webhook.receiver.signature-invalid` | Low | A missing, malformed or wrong signature. Once per receiver and client network partition per hour |
 | `tasselli.webhook.receiver.stale` | Low | A valid signature with a timestamp outside the tolerance: an authenticated replay. Once per receiver and hour |
 
-Unknown keys from `SecretsAsync` raise no signal.
+Unknown keys from `SecretsAsync` raise no signal. The source limit tracks at
+most 4,096 keys an hour on each node, and a new source past that raises
+nothing; the stale rule is tracked apart, once per receiver, so a flood of
+forged requests cannot silence it.
 
 **Counter** on the `Tasselli.Webhooks` meter:
 `tasselli.webhooks.receiver.requests{outcome}` with `processed`, `duplicate`,

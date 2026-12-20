@@ -72,9 +72,9 @@ Per-tenant secrets, one endpoint per tenant:
 ```csharp
 receiver.SecretsAsync = async (http, ct) =>
 {
-    string tenant = (string)http.Request.RouteValues["tenant"]!;
-    return await secrets.ForTenantAsync(tenant, ct) is { } keys
-        ? new WebhookReceiverKeys(Partition: tenant, keys)
+    string slug = (string)http.Request.RouteValues["tenant"]!;
+    return await tenants.FindWebhookTenantAsync(slug, ct) is { } tenant
+        ? new WebhookReceiverKeys(Partition: tenant.Id, tenant.WebhookKeys)
         : null;                                // unknown tenant: 401
 };
 ```
@@ -154,9 +154,14 @@ public sealed class HmacWebhookScheme
 }
 ```
 
-- Static `Secrets` use the empty partition. `SecretsAsync` runs before
-  the body is read, so it resolves the partition from the route, host or
-  headers, never the body; returning null answers 401.
+- Static `Secrets` use the empty partition. `SecretsAsync` runs after
+  the body is read and before the signature is checked, so it resolves
+  the partition from the route, host or headers, never the unverified
+  body; returning null answers 401.
+- The partition is not signed. `SecretsAsync` returns the canonical id
+  its lookup found, never the raw route value, and one key set per
+  partition; the handler checks the payload's tenant against
+  `IWebhookReceiptFeature.Partition`.
 - `Separate` reads one signature from `SignatureHeader` after
   `SignaturePrefix`, and the timestamp from `TimestampHeader`.
 - `Combined` reads one header of comma-separated `key=value` pairs: the
@@ -177,10 +182,10 @@ public sealed class HmacWebhookScheme
 
 1. **Size.** A declared `Content-Length` over `MaximumBodyBytes` answers
    413 before reading.
-2. **Keys.** `Secrets`, or `SecretsAsync`; null answers 401. The body is
-   then buffered, stopping at the limit plus one byte (413), and the
-   request body is replaced with the buffer, so model binding reads the
-   same bytes.
+2. **Body and keys.** The body is buffered, stopping at the limit plus
+   one byte (413). Then `Secrets`, or `SecretsAsync`; null or a partition
+   outside its grammar answers 401. The request body is then replaced
+   with the buffer, so model binding reads the same bytes.
 3. **Verify.** `Standard` through `StandardWebhookSigner.Verify`; `Hmac`
    by computing the MAC once per key and comparing each candidate
    signature with `CryptographicOperations.FixedTimeEquals`. As in RFC
@@ -215,7 +220,7 @@ still runs lets a retry run it twice.
 
 **Replay.** With a timestamp, the tolerance bounds a replay in time and
 the receipt bounds it to one run within the window; `ReplayWindow` must
-exceed twice the tolerance. A body-only scheme signs no timestamp, so the
+be at least twice the tolerance plus 1 minute. A body-only scheme signs no timestamp, so the
 window is the whole protection: a captured request replayed after
 `ReplayWindow` runs again. The guide says so and recommends handlers that
 check state rather than trust the event.
@@ -317,9 +322,12 @@ migration. No existing package changes.
     hash, and a replay after the window runs again;
   - the store throwing answers 503 without the handler;
   - the purge removes expired rows only.
-- `SecretsAsync` returning null answers 401.
+- `SecretsAsync` returning null answers 401; a partition outside the
+  grammar answers the same 401 without an error log; an oversized chunked
+  body answers 413 for a known and an unknown partition alike.
 - Options refused at start: missing timestamp source, window under twice
-  the tolerance, in-memory store outside Development.
+  the tolerance plus 1 minute, a static HMAC secret under 24 bytes,
+  in-memory store outside Development.
 - Opt-in: without a receiver, no filter and no table.
 
 ### Delivery plan
@@ -349,21 +357,44 @@ adds to it; the sections above are updated to match.
   `Tasselli.Webhooks.AspNetCore`, since `SecretsAsync` takes an
   `HttpContext`. `WebhookScheme` is a sealed class.
 - **Keys.** HMAC secrets are used as their UTF-8 bytes; `Standard` secrets
-  parse as `whsec_` values. Keys from `SecretsAsync` are only checked for
-  being non-empty; the guide recommends at least 24 bytes. Static keys are
-  parsed once per options instance.
+  parse as `whsec_` values. Static HMAC secrets must be at least 24 UTF-8
+  bytes, the Standard Webhooks minimum, so a placeholder fails the start.
+  Keys from `SecretsAsync` are only checked for being non-empty; the guide
+  recommends at least 24 bytes. Static keys are parsed once per options
+  instance.
 - **Grammar.** The partition is 0 to 200 characters, since static secrets
-  use the empty partition. Ids are 1 to 256 printable ASCII characters,
+  use the empty partition. A partition outside the grammar is answered as
+  unknown keys (401, counted `unknown-keys`), not 500: a caller can reach
+  one through a loose lookup, such as `/hooks/acme%20` under a collation
+  that ignores trailing spaces, and must not fill the logs with
+  exceptions. Ids are 1 to 256 printable ASCII characters,
   for `Standard` too.
-- **Order.** Keys are resolved before the body is read, so an unknown
-  tenant costs no body read. A chunked oversize body with unknown keys
-  answers 401, not 413.
+- **Order.** The body is read before the keys are resolved, so an
+  oversized body answers 413 for a known and an unknown partition alike
+  and the status does not tell whether a partition exists. An unknown
+  tenant costs a body read up to the limit.
+- **Partition.** The partition is not signed. The guide requires the
+  canonical id from the lookup, one key set per partition and a handler
+  that checks the payload's tenant against the partition; otherwise case
+  variants of a route split one message across partitions, and shared
+  keys let a message signed for one tenant run under another.
+- **Replay window.** At least twice the tolerance plus 1 minute: the
+  verifier rounds now down to whole seconds while the receipt expires at
+  tick precision, so exactly twice the tolerance left a gap of up to a
+  second, more with clock skew between nodes.
 - **Store failures.** A failed complete or release keeps the handler's
   answer, is logged and counted `store-failed`, and leaves the row
   `Processing` until its lease ends.
-- **Signals.** The hourly limit tracks at most 4,096 keys; a new key past
-  that is not tracked and raises no signal, so tracked keys keep their
-  limits. Unknown keys raise no signal.
+- **Signals.** The hourly limit tracks at most 4,096 source keys; a new
+  key past that is not tracked and raises no signal, so tracked keys keep
+  their limits. The stale keys, one per declared receiver, are tracked
+  apart, so a flood of forged requests cannot silence the stale rule.
+  Unknown keys raise no signal.
+- **Rate limiting.** Tasselli sets no receipt quota per partition. The
+  guide recommends a route limiter by client address and a per-partition
+  limiter in the handler that answers 429, since a non-2xx deletes the
+  receipt; host-side idempotency keys on the partition and the id
+  together.
 - **Registration.** `AddTasselliWebhookMemoryReceipts()` registers the
   in-memory store, refused outside Development at start.
   `ApplyTasselliWebhookReceipts()` maps the table; `ApplyTasselliWebhooks()`
@@ -378,7 +409,8 @@ adds to it; the sections above are updated to match.
 | --- | --- | --- |
 | Forgery | An attacker posts a fake event | MAC checked before binding, constant-time compare, 401 with no detail, Low signal |
 | Replay | A captured valid request is sent again | Tolerance plus one run per id within the window; body-only schemes bounded by the window only, documented |
-| Cross-tenant suppression | Tenant A's id blocks tenant B's message with the same id | Receipt key includes the partition from `SecretsAsync` |
+| Cross-tenant suppression | Tenant A's id blocks tenant B's message with the same id | Receipt key includes the partition from `SecretsAsync`; the host's own dedupe keys on partition and id |
+| Partition confusion | A case variant of the route, or a message signed with shared keys, lands in another partition | The canonical id from the lookup, one key set per partition, the handler checks the payload's tenant; a partition outside the grammar answers 401 |
 | Duplicate amplification | A 4xx on a duplicate makes the sender retry forever | A processed id answers 200 |
 | Double run | A retry arrives while the first request still runs, or after its lease ended | 409 on a live lease; lease at least the request timeout; complete and release conditioned on the token |
 | Body confusion | The handler reads bytes other than those verified | Buffered body, rewound for binding |
@@ -387,7 +419,11 @@ adds to it; the sections above are updated to match.
 | Fail open | The store is down | 503, handler not run |
 
 What an unauthenticated caller can learn: whether a receiver route exists
-(401 or 413 against 404), nothing about secrets, partitions or ids.
+(401 or 413 against 404). The status and body are the same for unknown
+keys, a wrong key and a wrong signature, and an oversized body answers 413
+before the keys are resolved, so they tell nothing about secrets,
+partitions or ids; the response time can still differ by the lookup and
+MAC cost.
 
 ## Drawbacks
 
