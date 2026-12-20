@@ -542,10 +542,62 @@ public sealed class WebhookReceiverVerifierTests
             ReplayWindow = TimeSpan.FromMinutes(19),
         };
         Assert.True(Validate(options).Failed);
+        // Exactly twice the tolerance leaves a gap of up to a second, more
+        // with clock skew between nodes: a minute of margin is required.
         options.ReplayWindow = TimeSpan.FromMinutes(20);
+        Assert.True(Validate(options).Failed);
+        options.ReplayWindow = TimeSpan.FromMinutes(21) - TimeSpan.FromTicks(1);
+        Assert.True(Validate(options).Failed);
+        options.ReplayWindow = TimeSpan.FromMinutes(21);
         Assert.True(Validate(options).Succeeded);
         options.ReplayWindow = TimeSpan.FromDays(31);
         Assert.True(Validate(options).Failed);
+    }
+
+    [Fact]
+    public void AStaticHmacSecretUnder24BytesIsRefused()
+    {
+        var scheme = WebhookScheme.Hmac(hmac =>
+            hmac.SignatureHeader = "Provider-Signature"
+        );
+        foreach (
+            string secret in new[]
+            {
+                "changeme",
+                new string('x', 23),
+                "\u00e9" + new string('x', 21),
+            }
+        )
+        {
+            Assert.True(
+                Validate(
+                    new WebhookReceiverOptions
+                    {
+                        Scheme = scheme,
+                        Secrets = [secret],
+                    }
+                ).Failed
+            );
+        }
+        // 24 UTF-8 bytes, two of them one character.
+        foreach (
+            string secret in new[]
+            {
+                new string('x', 24),
+                "\u00e9" + new string('x', 22),
+            }
+        )
+        {
+            Assert.True(
+                Validate(
+                    new WebhookReceiverOptions
+                    {
+                        Scheme = scheme,
+                        Secrets = [secret],
+                    }
+                ).Succeeded
+            );
+        }
     }
 
     [Fact]

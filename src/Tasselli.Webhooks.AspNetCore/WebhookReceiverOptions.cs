@@ -9,13 +9,16 @@ namespace Tasselli.Webhooks.AspNetCore;
 /// <summary>The configuration of one named webhook receiver. Validated at start.</summary>
 public sealed class WebhookReceiverOptions
 {
+    // The Standard Webhooks minimum, also for static Hmac secrets.
+    internal const int MinimumHmacSecretBytes = 24;
+
     /// <summary>How requests are verified; default Standard.</summary>
     public WebhookScheme Scheme { get; set; } = WebhookScheme.Standard;
 
-    /// <summary>1 to 3 secrets shared by every request, kept under the empty partition: whsec_ secrets for Standard, used as UTF-8 bytes for Hmac. Set these or SecretsAsync.</summary>
+    /// <summary>1 to 3 secrets shared by every request, kept under the empty partition: whsec_ secrets for Standard, text of at least 24 UTF-8 bytes used as its bytes for Hmac. Set these or SecretsAsync.</summary>
     public ImmutableArray<string> Secrets { get; set; } = [];
 
-    /// <summary>Finds the keys and the partition of one request, such as a tenant's secrets by a route value; null answers 401. Set this or Secrets. It runs before the body is read: take the partition from the route, the host or a header, never from the body. The keys are only checked to be 1 to 3 non-empty arrays; use keys of at least 24 bytes.</summary>
+    /// <summary>Finds the keys and the partition of one request, such as a tenant's secrets by a route value; null answers 401. Set this or Secrets. It runs after the body is read and before the signature is checked: find the tenant from the route, the host or a header, never from the unverified body. The partition is not signed: return the canonical id the lookup found, never the raw route value, and one key set per partition. A partition outside its grammar answers 401 as unknown keys. The keys are only checked to be 1 to 3 non-empty arrays; use keys of at least 24 bytes.</summary>
     public Func<
         HttpContext,
         CancellationToken,
@@ -25,7 +28,7 @@ public sealed class WebhookReceiverOptions
     /// <summary>How far a signed timestamp may be from now, in either direction; 1 second to 1 hour, default 5 minutes.</summary>
     public TimeSpan Tolerance { get; set; } = TimeSpan.FromMinutes(5);
 
-    /// <summary>How long a processed message id is remembered; at least twice Tolerance and at most 30 days, default 24 hours. For a scheme that signs no timestamp it is the whole replay protection: set it to the sender's longest retry age plus a margin.</summary>
+    /// <summary>How long a processed message id is remembered; at least twice Tolerance plus 1 minute and at most 30 days, default 24 hours. For a scheme that signs no timestamp it is the whole replay protection: set it to the sender's longest retry age plus a margin.</summary>
     public TimeSpan ReplayWindow { get; set; } = TimeSpan.FromHours(24);
 
     /// <summary>How long a message being processed holds its receipt; 30 seconds to 1 hour, default 5 minutes. Keep it at least the endpoint's request timeout.</summary>
@@ -63,7 +66,11 @@ public sealed class WebhookReceiverOptions
             }
             else
             {
-                if (string.IsNullOrWhiteSpace(secret))
+                if (
+                    string.IsNullOrWhiteSpace(secret)
+                    || Encoding.UTF8.GetByteCount(secret)
+                        < MinimumHmacSecretBytes
+                )
                 {
                     return null;
                 }
@@ -106,7 +113,7 @@ internal sealed class WebhookReceiverOptionsValidator
         )
         {
             failures.Add(
-                "Secrets holds 1 to 3 secrets: whsec_ secrets of 24 to 64 bytes for Standard, non-blank text for Hmac."
+                "Secrets holds 1 to 3 secrets: whsec_ secrets of 24 to 64 bytes for Standard, text of at least 24 UTF-8 bytes for Hmac."
             );
         }
         Check(
@@ -116,9 +123,10 @@ internal sealed class WebhookReceiverOptionsValidator
             failures
         );
         Check(
-            options.ReplayWindow >= options.Tolerance * 2
+            options.ReplayWindow
+                >= options.Tolerance * 2 + TimeSpan.FromMinutes(1)
                 && options.ReplayWindow <= TimeSpan.FromDays(30),
-            "ReplayWindow is at least twice Tolerance and at most 30 days.",
+            "ReplayWindow is at least twice Tolerance plus 1 minute and at most 30 days.",
             failures
         );
         Check(
