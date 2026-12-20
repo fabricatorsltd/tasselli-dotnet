@@ -78,7 +78,8 @@ if (result != WebhookVerification.Valid) return Results.Unauthorized();
 - `Verify` hashes the whole body it is given. Bound the request body size
   before you read it into memory.
 - The tolerance does not stop a replay inside the window. Remember the ids you
-  accepted for twice the tolerance and refuse a repeated id.
+  accepted for twice the tolerance and refuse a repeated id. On an ASP.NET Core
+  endpoint, a [receiver](doc:inbound-webhooks) does both.
 - Nothing here logs, and no type holds a key.
 
 Answer every refusal with the same status and body, so a sender cannot tell a

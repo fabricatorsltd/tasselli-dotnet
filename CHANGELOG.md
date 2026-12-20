@@ -133,6 +133,20 @@
   registration refuses a destination key in it. Recommended for hosts that call tenant-
   or customer-chosen URLs, such as outbound webhooks; see the observability
   guide.
+- Inbound webhook verification (RFC 0014), off by default. `WebhookScheme`
+  holds `Standard`, verified through `StandardWebhookSigner.Verify`, and
+  `Hmac`, a provider's own format set on `HmacWebhookScheme`: the `Separate` or
+  `Combined` (`t=...,v1=...`) layout, hex or base64, HMAC-SHA256 or
+  HMAC-SHA512 (SHA-1 is not offered) and the signed content `Body`,
+  `TimestampDotBody` or `IdDotTimestampDotBody`. The MAC of each key is
+  compared in constant time with every candidate before the timestamp is
+  judged; timestamps are plain digits, and `Combined` reads at most 16 pairs.
+  `WebhookReceiverKeys` carries the keys and the receipt partition of one
+  request and writes no key in `ToString()`. `WebhookReceiverOptions` in
+  `Tasselli.Webhooks.AspNetCore` (`Secrets` or `SecretsAsync`, `Tolerance`,
+  `ReplayWindow`, `ProcessingLease`, `MaximumBodyBytes`) is validated at start,
+  which refuses a timestamp or an id the format does not sign. Documentation:
+  the receiving webhooks guide (RFC 0014).
 - Upgrade note: `Tasselli.Webhooks` uses internals of `Tasselli.Kernel`, and
   `Tasselli.Webhooks.EntityFrameworkCore` and `Tasselli.Search.AspNetCore` use
   internals of `Tasselli.Application`. Keep them, `Tasselli.Webhooks.AspNetCore`

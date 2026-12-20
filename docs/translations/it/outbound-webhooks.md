@@ -15,7 +15,7 @@ writer, dispatcher e gestione) e `Tasselli.Webhooks.AspNetCore` (le route per i
 tenant). Dipende dal [firmatario](doc:webhook-signing) e dal [client
 protetto](doc:guarded-http). Un host che non lo registra non vede nessun
 cambiamento: nessun servizio, nessun servizio ospitato, nessuna tabella e
-nessuna route.
+nessuna route. Per ricevere webhook, vedi [Ricevere webhook](doc:inbound-webhooks).
 
 ## Termini
 

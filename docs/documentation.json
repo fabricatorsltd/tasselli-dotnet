@@ -478,6 +478,23 @@
       ]
     },
     {
+      "id": "inbound-webhooks",
+      "title": "Receive webhooks",
+      "summary": "Verify Standard Webhooks and provider HMAC signatures before binding, enforce a timestamp tolerance and run each message once with a receipt store.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/inbound-webhooks.md",
+      "keywords": [
+        "webhook",
+        "Standard Webhooks",
+        "HMAC",
+        "replay",
+        "idempotency",
+        "signature"
+      ]
+    },
+    {
       "id": "mobile-authentication",
       "title": "Integrate browser and Capacitor sessions",
       "summary": "Configure login, protected requests, atomic refresh, revocation and native associations.",

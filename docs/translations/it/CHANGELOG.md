@@ -147,6 +147,21 @@
   vi rifiuta una chiave di destinazione.
   Consigliata per gli host che chiamano URL scelti da tenant o clienti, come i
   webhook in uscita; vedi la guida all'osservabilità.
+- Verifica dei webhook in ingresso (RFC 0014), disattivata per impostazione
+  predefinita. `WebhookScheme` contiene `Standard`, verificato con
+  `StandardWebhookSigner.Verify`, e `Hmac`, il formato proprio di un provider
+  impostato su `HmacWebhookScheme`: il layout `Separate` o `Combined`
+  (`t=...,v1=...`), esadecimale o base64, HMAC-SHA256 o HMAC-SHA512 (SHA-1 non
+  è offerto) e il contenuto firmato `Body`, `TimestampDotBody` o
+  `IdDotTimestampDotBody`. Il MAC di ogni chiave viene confrontato in tempo
+  costante con ogni candidata prima di giudicare il timestamp; i timestamp sono
+  solo cifre, e `Combined` legge al massimo 16 coppie. `WebhookReceiverKeys`
+  porta le chiavi e la partizione delle receipt di una richiesta e non scrive
+  nessuna chiave in `ToString()`. `WebhookReceiverOptions` in
+  `Tasselli.Webhooks.AspNetCore` (`Secrets` o `SecretsAsync`, `Tolerance`,
+  `ReplayWindow`, `ProcessingLease`, `MaximumBodyBytes`) viene validato
+  all'avvio, che rifiuta un timestamp o un id che il formato non firma.
+  Documentazione: la guida alla ricezione dei webhook (RFC 0014).
 - Nota di aggiornamento: `Tasselli.Webhooks` usa membri interni di
   `Tasselli.Kernel`, e `Tasselli.Webhooks.EntityFrameworkCore` e
   `Tasselli.Search.AspNetCore` usano membri interni di `Tasselli.Application`.

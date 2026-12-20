@@ -14,7 +14,8 @@ delivery sender), `Tasselli.Webhooks.EntityFrameworkCore` (tables, writer,
 dispatcher and management) and `Tasselli.Webhooks.AspNetCore` (the tenant
 routes). It depends on the [signer](doc:webhook-signing) and the [guarded
 client](doc:guarded-http). A host that does not register it sees no change: no
-service, no hosted service, no table and no route.
+service, no hosted service, no table and no route. To receive webhooks, see
+[Receive webhooks](doc:inbound-webhooks).
 
 ## Terms
 

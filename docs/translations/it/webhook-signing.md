@@ -80,7 +80,8 @@ if (result != WebhookVerification.Valid) return Results.Unauthorized();
 - `Verify` calcola l'hash di tutto il corpo che riceve. Limita la dimensione del
   corpo della richiesta prima di leggerlo in memoria.
 - La tolleranza non ferma una ripetizione dentro la finestra. Ricorda gli id
-  accettati per il doppio della tolleranza e rifiuta un id ripetuto.
+  accettati per il doppio della tolleranza e rifiuta un id ripetuto. Su un
+  endpoint ASP.NET Core, un [receiver](doc:inbound-webhooks) fa entrambe le cose.
 - Nulla qui scrive log, e nessun tipo conserva una chiave.
 
 Rispondi a ogni rifiuto con lo stesso stato e lo stesso corpo, così un mittente
