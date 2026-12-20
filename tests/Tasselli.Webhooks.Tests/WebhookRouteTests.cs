@@ -496,6 +496,50 @@ public sealed class WebhookRouteTests
     }
 
     [Fact]
+    public async Task ARepeatedPropertyIsInvalidInput()
+    {
+        await using WebhookHttpFixture fixture =
+            await WebhookHttpFixture.CreateAsync();
+        JsonElement created = await fixture.CreateAsync();
+        string id = created
+            .GetProperty("subscription")
+            .GetProperty("id")
+            .GetString()!;
+        // A confirmation that shows the first url must never apply the last.
+        (HttpMethod Method, string Path, string Body)[] cases =
+        [
+            (
+                HttpMethod.Post,
+                "/webhooks/subscriptions?scope=tenant",
+                "{\"url\":\"http://hooks.example.com:8080/a\","
+                    + "\"url\":\"http://hooks.example.com:8080/b\","
+                    + "\"allTypes\":true}"
+            ),
+            (
+                HttpMethod.Patch,
+                $"/webhooks/subscriptions/{id}?scope=tenant",
+                "{\"url\":\""
+                    + Url
+                    + "\",\"allTypes\":true,\"version\":1,\"version\":1}"
+            ),
+        ];
+        foreach ((HttpMethod method, string path, string body) in cases)
+        {
+            using HttpResponseMessage response = await fixture.SendAsync(
+                method,
+                path,
+                body
+            );
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Contains(
+                "\"Webhooks.Invalid\"",
+                await response.Content.ReadAsStringAsync(),
+                StringComparison.Ordinal
+            );
+        }
+    }
+
+    [Fact]
     public async Task BodiesMustBeSmallJsonObjects()
     {
         await using WebhookHttpFixture fixture =

@@ -477,7 +477,12 @@ public static class WebhookEndpoints
         {
             throw new BadHttpRequestException("Input too large.");
         }
-        using var document = JsonDocument.Parse(buffer.AsMemory(0, length));
+        // A repeated property is invalid input, so a confirmation that shows
+        // one value never applies another.
+        using var document = JsonDocument.Parse(
+            buffer.AsMemory(0, length),
+            new JsonDocumentOptions { AllowDuplicateProperties = false }
+        );
         return document.RootElement.ValueKind == JsonValueKind.Object
             ? document.RootElement.Clone()
             : throw new BadHttpRequestException("JSON object required.");
