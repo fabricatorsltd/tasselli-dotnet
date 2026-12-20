@@ -432,7 +432,15 @@ lo stage della cancellazione del soggetto (vedi
 
 Il resolver è chiamato una volta per passo di lettura con tutti gli id
 candidati. Restituisce solo gli elementi che la persona può vedere ora, con i
-loro dati da mostrare, e gli id che sa essere spariti:
+loro dati da mostrare, e gli id che sa essere spariti. Il resolver è l'unica
+autorizzazione sull'uso: qualsiasi sessione può registrare qualsiasi id ben
+formato, anche id di record che non ha mai aperto e non può leggere, quindi un
+id salvato è un input del chiamante. Per ogni record applica le stesse regole di
+accesso dell'endpoint di lettura del record, non solo "esiste in questo tenant";
+altrimenti frequenti e recenti diventano un modo per elencare titoli e link di
+record che la persona non può aprire. Il resolver riceve lo `UsageCaller` e il
+`WorkScope`, non un `PermissionActor`, quindi ricava i diritti della persona da
+`caller.Subject`:
 
 ```csharp
 sealed class AppUsageResolver(AppDb db) : IUsageItemResolver

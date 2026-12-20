@@ -419,7 +419,14 @@ joins the caller's transaction. It also registers the subject erasure stage
 
 The resolver is called once per read step with every candidate id. It returns
 only the items the person may see now, with their display data, and the ids it
-knows are gone:
+knows are gone. The resolver is the only authorization on usage: any session can
+record any well-formed id, including ids of records it never opened and may not
+read, so a stored id is input from the caller. For each record, apply the same
+access rules as the record's own read endpoint, not just "it exists in this
+tenant"; otherwise frequent and recent become a way to list the titles and
+links of records the person cannot open. The resolver gets the `UsageCaller`
+and the `WorkScope`, not a `PermissionActor`, so work out the person's rights
+from `caller.Subject`:
 
 ```csharp
 sealed class AppUsageResolver(AppDb db) : IUsageItemResolver
