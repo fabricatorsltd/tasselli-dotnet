@@ -106,6 +106,13 @@ public sealed class WebhookManagementTests
         RedeliverTypeAsync(true);
 
     [Fact]
+    public Task ConcurrentCreatesNeverPassTheLimit() => CreateRaceAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerConcurrentCreatesNeverPassTheLimit() =>
+        CreateRaceAsync(true);
+
+    [Fact]
     public Task ConcurrentTestsQueueOnePing() => TestRaceAsync(false);
 
     [PostgresFact, Trait("Category", "Postgres")]
@@ -2475,6 +2482,62 @@ public sealed class WebhookManagementTests
                 .Single(row => row.Id == ofSelected)
                 .State
         );
+    }
+
+    private static async Task CreateRaceAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server, configure: options =>
+                options.MaximumSubscriptionsPerScope = 3
+            );
+        IWebhookSubscriptions service = Service(fixture);
+        using var start = new ManualResetEventSlim();
+        Task<string>[] creates =
+        [
+            .. Enumerable
+                .Range(0, 12)
+                .Select(index =>
+                    Task.Run(async () =>
+                    {
+                        start.Wait();
+                        try
+                        {
+                            await service.CreateAsync(
+                                "tenant",
+                                Request(
+                                    "http://hooks.example.com:8080/" + index
+                                ),
+                                default
+                            );
+                            return "created";
+                        }
+                        catch (WebhookException error)
+                        {
+                            return error.Code;
+                        }
+                    })
+                ),
+        ];
+        start.Set();
+        string[] outcomes = await Task.WhenAll(creates);
+        Assert.All(outcomes, outcome =>
+            Assert.Contains(
+                outcome,
+                new[]
+                {
+                    "created",
+                    WebhookErrors.LimitReached,
+                    WebhookErrors.Conflict,
+                }
+            )
+        );
+        int stored = await fixture.ReadAsync(context =>
+            context
+                .Set<WebhookSubscriptionRecord>()
+                .CountAsync(row => row.Scope == "tenant")
+        );
+        Assert.InRange(stored, 1, 3);
+        Assert.Equal(stored, outcomes.Count(outcome => outcome == "created"));
     }
 
     private static async Task TestRaceAsync(bool server)

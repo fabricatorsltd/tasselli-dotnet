@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Tasselli.Application.Auditing;
@@ -19,6 +20,7 @@ internal sealed partial class EfWebhookSubscriptions(
 ) : IWebhookSubscriptions
 {
     private const int MaximumOverlapDays = 7;
+    private const int CreateAttempts = 3;
 
     public Task<IReadOnlyList<WebhookTypeInfo>> TypesAsync(
         string scope,
@@ -92,61 +94,46 @@ internal sealed partial class EfWebhookSubscriptions(
                 request,
                 cancellationToken
             );
-            int count = await context
-                .Set<WebhookSubscriptionRecord>()
-                .CountAsync(row => row.Scope == scope, cancellationToken);
-            if (count >= runtime.Options.MaximumSubscriptionsPerScope)
-            {
-                throw new WebhookException(WebhookErrors.LimitReached);
-            }
             long now = Now();
             var id = Guid.NewGuid();
             string? actor = await ActorAsync(cancellationToken);
-            var record = new WebhookSubscriptionRecord
+            WebhookSecretIssued issued;
+            for (int attempt = 1; ; attempt++)
             {
-                Id = id,
-                Scope = scope,
-                Url = checkedRequest.Url,
-                Types = checkedRequest.TypesText,
-                AllTypes = request.AllTypes,
-                Description = request.Description,
-                State = WebhookSubscriptionState.Enabled,
-                CreatedUtcTicks = now,
-                UrlChangedUtcTicks = now,
-                CreatedBy = actor,
-                UpdatedBy = actor,
-                Version = 1,
-            };
-            await using IDbContextTransaction transaction =
-                await context.Database.BeginTransactionAsync(cancellationToken);
-            context.Set<WebhookSubscriptionRecord>().Add(record);
-            WebhookSecretIssued issued = AddSecret(
-                context,
-                database,
-                record,
-                StandardWebhookSigner.GenerateSecret(),
-                now
-            );
-            await WebhookAudit.AppendAsync(
-                runtime.Ports,
-                context,
-                "webhooks.subscription-created",
-                id.ToString("D"),
-                AuditAction.Created,
-                [
-                    WebhookAudit.Change(
-                        "url",
-                        null,
-                        WebhookAudit.Origin(record.Url)
-                    ),
-                    WebhookAudit.Change("types", null, TypesOf(record)),
-                    WebhookAudit.Change("allTypes", null, record.AllTypes),
-                ],
-                system: false,
-                cancellationToken
-            );
-            await context.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+                // The count and the insert run in one serializable
+                // transaction, so concurrent creates of a scope never pass
+                // the limit together: the provider fails all but one of them,
+                // which count again. A failed attempt rolls back on dispose.
+                await using IDbContextTransaction transaction =
+                    await context.Database.BeginTransactionAsync(
+                        IsolationLevel.Serializable,
+                        cancellationToken
+                    );
+                try
+                {
+                    issued = await InsertAsync(
+                        context,
+                        database,
+                        scope,
+                        id,
+                        actor,
+                        now,
+                        request,
+                        checkedRequest,
+                        cancellationToken
+                    );
+                    await transaction.CommitAsync(cancellationToken);
+                    break;
+                }
+                catch (Exception error) when (LostCreate(error))
+                {
+                    context.ChangeTracker.Clear();
+                    if (attempt >= CreateAttempts)
+                    {
+                        throw new WebhookException(WebhookErrors.Conflict);
+                    }
+                }
+            }
             WebhookSubscription subscription = await ReadAsync(
                 context,
                 scope,
@@ -735,6 +722,79 @@ internal sealed partial class EfWebhookSubscriptions(
                 cancellationToken
             )
         ?? throw new WebhookException(WebhookErrors.NotFound);
+
+    // A store failure of the create's transaction, also the serialization
+    // failure a provider's execution strategy wraps after SaveChanges.
+    private static bool LostCreate(Exception error) =>
+        WebhookWorker.IsStoreFailure(error)
+        || error
+            is InvalidOperationException { InnerException: DbUpdateException };
+
+    // The limit check, the subscription, its first secret and the audit
+    // entry, in the caller's transaction.
+    private async Task<WebhookSecretIssued> InsertAsync(
+        DbContext context,
+        TenantDatabase database,
+        string scope,
+        Guid id,
+        string? actor,
+        long now,
+        WebhookSubscriptionRequest request,
+        Checked checkedRequest,
+        CancellationToken cancellationToken
+    )
+    {
+        int count = await context
+            .Set<WebhookSubscriptionRecord>()
+            .CountAsync(row => row.Scope == scope, cancellationToken);
+        if (count >= runtime.Options.MaximumSubscriptionsPerScope)
+        {
+            throw new WebhookException(WebhookErrors.LimitReached);
+        }
+        var record = new WebhookSubscriptionRecord
+        {
+            Id = id,
+            Scope = scope,
+            Url = checkedRequest.Url,
+            Types = checkedRequest.TypesText,
+            AllTypes = request.AllTypes,
+            Description = request.Description,
+            State = WebhookSubscriptionState.Enabled,
+            CreatedUtcTicks = now,
+            UrlChangedUtcTicks = now,
+            CreatedBy = actor,
+            UpdatedBy = actor,
+            Version = 1,
+        };
+        context.Set<WebhookSubscriptionRecord>().Add(record);
+        WebhookSecretIssued issued = AddSecret(
+            context,
+            database,
+            record,
+            StandardWebhookSigner.GenerateSecret(),
+            now
+        );
+        await WebhookAudit.AppendAsync(
+            runtime.Ports,
+            context,
+            "webhooks.subscription-created",
+            id.ToString("D"),
+            AuditAction.Created,
+            [
+                WebhookAudit.Change(
+                    "url",
+                    null,
+                    WebhookAudit.Origin(record.Url)
+                ),
+                WebhookAudit.Change("types", null, TypesOf(record)),
+                WebhookAudit.Change("allTypes", null, record.AllTypes),
+            ],
+            system: false,
+            cancellationToken
+        );
+        await context.SaveChangesAsync(cancellationToken);
+        return issued;
+    }
 
     // A no-op update of the subscription row locks it until the commit, so
     // the secret rules are checked by one writer at a time, and the
