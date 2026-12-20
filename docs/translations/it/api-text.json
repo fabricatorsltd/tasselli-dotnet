@@ -2874,7 +2874,7 @@
   "1 s to 10 s, default 5 s; bounds one RecordAsync.": "Da 1 s a 10 s, predefinito 5 s; limita un RecordAsync.",
   "1 to 100, default 20.": "Da 1 a 100, predefinito 20.",
   "1 to 128 of [A-Za-z0-9._:-].": "Da 1 a 128 caratteri di [A-Za-z0-9._:-].",
-  "1 to 200 characters without control characters (Cc) or bidirectional format characters (U+202A to U+202E, U+2066 to U+2069).": "Da 1 a 200 caratteri senza caratteri di controllo (Cc) né caratteri di formato bidirezionale (da U+202A a U+202E, da U+2066 a U+2069).",
+  "1 to 200 characters without control characters (Cc) or bidirectional format characters (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069).": "Da 1 a 200 caratteri senza caratteri di controllo (Cc) né caratteri di formato bidirezionale (U+061C, U+200E, U+200F, da U+202A a U+202E, da U+2066 a U+2069).",
   "1 to 200 characters, not blank, without control characters.": "Da 1 a 200 caratteri, non vuoti, senza caratteri di controllo.",
   "1 to 200, default 50.": "Da 1 a 200, predefinito 50.",
   "1 to 2048 characters, a relative path: starts with \"/\" and not \"//\" or \"/\\\", without control characters.": "Da 1 a 2048 caratteri, un percorso relativo: inizia con \"/\" e non con \"//\" o \"/\\\", senza caratteri di controllo.",

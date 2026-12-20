@@ -57,6 +57,12 @@ public sealed class SearchHelpersTests
         Assert.False(SearchKeys.IsText("a\u0007b"));
         Assert.False(SearchKeys.IsText("evil" + (char)0x202E + "txt"));
         Assert.False(SearchKeys.IsText("evil" + (char)0x2066 + "txt"));
+        // The bidirectional marks reorder a label too.
+        Assert.False(SearchKeys.IsText("evil\u200Etxt"));
+        Assert.False(SearchKeys.IsText("evil\u200Ftxt"));
+        Assert.False(SearchKeys.IsText("evil\u061Ctxt"));
+        // A zero-width joiner or non-joiner stays: names and emoji use them.
+        Assert.True(SearchKeys.IsText("a\u200Cb\u200Dc"));
         Assert.True(SearchKeys.IsGroup("orders"));
         Assert.False(SearchKeys.IsGroup("Orders"));
     }

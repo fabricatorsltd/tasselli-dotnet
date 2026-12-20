@@ -36,11 +36,12 @@ public static partial class SearchKeys
         value is { Length: > 0 and <= MaximumIdLength }
         && GroupFormat().IsMatch(value);
 
-    /// <summary>1 to 200 characters without control characters (Cc) or bidirectional format characters (U+202A to U+202E, U+2066 to U+2069).</summary>
+    /// <summary>1 to 200 characters without control characters (Cc) or bidirectional format characters (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069).</summary>
     public static bool IsText(string? value) =>
         value is { Length: > 0 and <= MaximumTextLength }
         && value.All(character =>
             char.GetUnicodeCategory(character) != UnicodeCategory.Control
+            && character is not ((char)0x061C or (char)0x200E or (char)0x200F)
             && character is not (>= (char)0x202A and <= (char)0x202E)
             && character is not (>= (char)0x2066 and <= (char)0x2069)
         );

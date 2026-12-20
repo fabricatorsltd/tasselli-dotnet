@@ -285,7 +285,7 @@ provider; gli altri risultati del provider sono mantenuti.
 | --- | --- |
 | `Type` | 1-64 caratteri `[a-z0-9.-]`, che inizia con una lettera o una cifra, e uno dei `Types` dichiarati dal provider |
 | `Id` | 1-128 caratteri `[A-Za-z0-9._:-]` |
-| `Title` | 1-200 caratteri, senza caratteri di controllo e senza caratteri di formato bidirezionale (da U+202A a U+202E, da U+2066 a U+2069) |
+| `Title` | 1-200 caratteri, senza caratteri di controllo e senza caratteri di formato bidirezionale (U+061C, U+200E, U+200F, da U+202A a U+202E, da U+2066 a U+2069) |
 | `Subtitle` | nullo, oppure 1-200 caratteri con la regola di `Title` |
 | `Link` | 1-2048 caratteri, un percorso relativo: inizia con `/`, non con `//` o `/\`, senza caratteri di controllo |
 | `Score` | finito, da 0 a 1 compresi; fuori intervallo è scartato, mai limitato |

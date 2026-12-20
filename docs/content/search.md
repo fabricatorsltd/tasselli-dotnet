@@ -277,7 +277,7 @@ provider's other hits are kept.
 | --- | --- |
 | `Type` | 1 to 64 of `[a-z0-9.-]`, starting with a letter or digit, and one of the provider's declared `Types` |
 | `Id` | 1 to 128 of `[A-Za-z0-9._:-]` |
-| `Title` | 1 to 200 characters, no control characters and no bidirectional format characters (U+202A to U+202E, U+2066 to U+2069) |
+| `Title` | 1 to 200 characters, no control characters and no bidirectional format characters (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) |
 | `Subtitle` | null, or 1 to 200 characters under the `Title` rule |
 | `Link` | 1 to 2048 characters, a relative path: starts with `/`, not `//` or `/\`, no control characters |
 | `Score` | finite, 0 to 1 inclusive; out of range is dropped, never clamped |
