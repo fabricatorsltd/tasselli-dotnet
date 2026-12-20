@@ -53,6 +53,7 @@ internal sealed class WebhookSender : IDisposable
 {
     private const int ExcerptBytes = 256;
     private const int MaximumResponseBytes = 1024;
+    private const int MaximumConnectionsPerServer = 256;
 
     private static readonly HttpRequestOptionsKey<string> ScopeKey = new(
         "tasselli.webhook.scope"
@@ -88,6 +89,11 @@ internal sealed class WebhookSender : IDisposable
             DeniedNetworks = settings.DeniedNetworks,
             DenyAddress = settings.DenyAddress,
             Timeout = settings.Timeout,
+            // Tenants whose endpoints share a host share its pool, and the
+            // timeout counts the wait for a connection: a pool as small as
+            // one tenant's in-flight cap would let a slow tenant time out
+            // another. The in-flight caps already bound the load per endpoint.
+            MaxConnectionsPerServer = MaximumConnectionsPerServer,
             MaximumResponseBytes = MaximumResponseBytes,
             ResponseOverflow = GuardedOverflow.Truncate,
             SuppressActivityHeaders = true,

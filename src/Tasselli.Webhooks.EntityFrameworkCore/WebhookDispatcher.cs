@@ -5,12 +5,15 @@ using Tasselli.Tenancy;
 
 namespace Tasselli.Webhooks.EntityFrameworkCore;
 
-// Fans out and delivers the webhooks of every database of the router, one
-// bounded batch per pass. The rows are claimed with conditional statements, so
-// dispatchers on several nodes can share a tenant database. A database whose
-// context does not map the webhook tables is logged once and skipped. Set
-// HostOptions.ShutdownTimeout to at least WebhookOptions.Timeout plus 30
-// seconds, so a delivery that started can finish and mark itself.
+// Fans out and delivers the webhooks of every database of the router. A pass
+// claims what the free delivery slots of its database allow and starts those
+// sends without waiting for them, so a slow endpoint holds only its own slots;
+// a send that ends passes its database again. The rows are claimed with
+// conditional statements, so dispatchers on several nodes can share a tenant
+// database. A database whose context does not map the webhook tables is
+// logged once and skipped. Set HostOptions.ShutdownTimeout to at least
+// WebhookOptions.Timeout plus 30 seconds, so a delivery that started can
+// finish and mark itself.
 internal sealed class WebhookDispatcher : BackgroundService
 {
     private readonly Lock _gate = new();
@@ -49,6 +52,7 @@ internal sealed class WebhookDispatcher : BackgroundService
 
     // One pass of one database. Found work when messages were fanned out or
     // deliveries claimed: the passes then run the database again at once.
+    // The sends it starts go on after it returns.
     internal async ValueTask<bool> PassAsync(
         TenantDatabase database,
         CancellationToken cancellationToken
@@ -60,7 +64,11 @@ internal sealed class WebhookDispatcher : BackgroundService
             return false;
         }
         int fanned = await worker.FanOutAsync(cancellationToken);
-        int claimed = await worker.DispatchOnceAsync(cancellationToken);
+        short index = database.Index;
+        int claimed = await worker.StartAsync(
+            () => Passes.Hint(index),
+            cancellationToken
+        );
         if (TakeMaintenance(database.Index))
         {
             try
@@ -82,8 +90,23 @@ internal sealed class WebhookDispatcher : BackgroundService
         return fanned > 0 || claimed > 0;
     }
 
-    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
-        Passes.RunAsync(stoppingToken);
+    // The sends every worker started and that still run.
+    internal Task DrainAsync()
+    {
+        WebhookWorker[] workers;
+        lock (_gate)
+        {
+            workers = [.. _workers.Values];
+        }
+        return Task.WhenAll(workers.Select(worker => worker.DrainAsync()));
+    }
+
+    // Host shutdown stops the passes, then waits for the sends that started.
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await Passes.RunAsync(stoppingToken);
+        await DrainAsync();
+    }
 
     private WebhookWorker WorkerOf(TenantDatabase database)
     {

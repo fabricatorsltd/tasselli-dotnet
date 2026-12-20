@@ -126,6 +126,14 @@ public sealed class WebhookDeliveryTests
         Assert.NotNull(attempt.DurationMilliseconds);
     }
 
+    [Fact]
+    public Task ASlowEndpointOfOneScopeDoesNotHoldAnotherScopesDelivery() =>
+        SlowScopeAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerASlowEndpointOfOneScopeDoesNotHoldAnotherScopesDelivery() =>
+        SlowScopeAsync(true);
+
     [Theory]
     [InlineData("10.0.0.5")]
     [InlineData("127.0.0.1")]
@@ -749,6 +757,97 @@ public sealed class WebhookDeliveryTests
                 row.Scope == "big" && row.State == WebhookDeliveryState.Leased
             )
         );
+    }
+
+    // The dispatcher as the host runs it: while one scope's sends hang for
+    // most of the timeout, another scope's new delivery still goes out.
+    private static async Task SlowScopeAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(
+                server,
+                configure: options =>
+                    options.Timeout = TimeSpan.FromSeconds(10),
+                store: options =>
+                {
+                    options.PollInterval = TimeSpan.FromMilliseconds(10);
+                    options.IdleInterval = TimeSpan.FromMilliseconds(50);
+                }
+            );
+        fixture.Receiver.Answer = request =>
+            request.Path.StartsWith("/slow", StringComparison.Ordinal)
+                ? new ReceiverAnswer(200, Delay: TimeSpan.FromSeconds(6))
+                : new ReceiverAnswer(200);
+        await fixture.SubscribeAsync(
+            "slow",
+            "http://hooks.example.com:8080/slow/1"
+        );
+        await fixture.SubscribeAsync(
+            "slow",
+            "http://hooks.example.com:8080/slow/2"
+        );
+        // The same host: tenants share its connection pool.
+        await fixture.SubscribeAsync(
+            "fast",
+            "http://hooks.example.com:8080/fast"
+        );
+        await fixture.PublishAsync("slow");
+        await fixture.PublishAsync("slow");
+        WebhookDispatcher dispatcher =
+            fixture.Services.GetRequiredService<WebhookDispatcher>();
+        await dispatcher.StartAsync(default);
+        try
+        {
+            // Every slot the slow scope may hold is busy.
+            Assert.True(
+                await WaitAsync(
+                    () => fixture.Receiver.Requests.Count == 4,
+                    TimeSpan.FromSeconds(4)
+                )
+            );
+            await fixture.PublishAsync("fast");
+            // The hint the store's save interceptor gives a host.
+            dispatcher.Passes.Hint(0);
+            Assert.True(
+                await WaitAsync(
+                    () =>
+                        fixture.Receiver.Requests.Any(request =>
+                            request.Path == "/fast"
+                        ),
+                    TimeSpan.FromSeconds(3)
+                )
+            );
+            // The slow sends still hang: the other scope did not wait.
+            Assert.Equal(
+                4,
+                (await fixture.DeliveriesAsync()).Count(row =>
+                    row.Scope == "slow"
+                    && row.State == WebhookDeliveryState.Leased
+                )
+            );
+        }
+        finally
+        {
+            await dispatcher.StopAsync(default);
+        }
+        // Shutdown waited for the sends that started.
+        Assert.All(await fixture.DeliveriesAsync(), row =>
+            Assert.Equal(WebhookDeliveryState.Delivered, row.State)
+        );
+    }
+
+    private static async Task<bool> WaitAsync(Func<bool> done, TimeSpan limit)
+    {
+        DateTime end = DateTime.UtcNow + limit;
+        while (!done())
+        {
+            if (DateTime.UtcNow > end)
+            {
+                return false;
+            }
+            await Task.Delay(20);
+        }
+        return true;
     }
 
     private static async Task RoundRobinAsync(bool server)

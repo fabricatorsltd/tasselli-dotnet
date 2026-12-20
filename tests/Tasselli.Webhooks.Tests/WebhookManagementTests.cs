@@ -98,6 +98,42 @@ public sealed class WebhookManagementTests
         AcrossAsync(true);
 
     [Fact]
+    public Task ConcurrentTestsQueueOnePing() => TestRaceAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerConcurrentTestsQueueOnePing() => TestRaceAsync(true);
+
+    [Fact]
+    public async Task ATestIsRefusedForAMinuteAfterTheLastOne()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        IWebhookSubscriptions service = Service(fixture);
+        (WebhookSubscription subscription, _) = await service.CreateAsync(
+            "tenant",
+            Request(),
+            default
+        );
+        await service.SendTestAsync("tenant", subscription.Id, default);
+        await fixture.PassAsync();
+        Assert.Equal(
+            WebhookDeliveryState.Delivered,
+            Assert.Single(await fixture.DeliveriesAsync()).State
+        );
+        // Done, but too recent: a tenant cannot loop tests on its endpoint.
+        fixture.Clock.Advance(TimeSpan.FromSeconds(59));
+        Assert.Equal(
+            WebhookErrors.TestPending,
+            await CodeAsync(
+                service.SendTestAsync("tenant", subscription.Id, default)
+            )
+        );
+        fixture.Clock.Advance(TimeSpan.FromSeconds(2));
+        await service.SendTestAsync("tenant", subscription.Id, default);
+        Assert.Equal(2, (await fixture.DeliveriesAsync()).Length);
+    }
+
+    [Fact]
     public async Task RecoveryStopsAtTheCapAndFinishesOnTheNextCall()
     {
         await using WebhookStoreFixture fixture =
@@ -1801,9 +1837,12 @@ public sealed class WebhookManagementTests
             ),
             StringComparison.Ordinal
         );
-        // The ping is attempted once, whatever the state and the pause, and
-        // leaves the failure state alone.
+        // The ping waits out the pause, then is attempted once whatever the
+        // state, and leaves the failure state alone.
         await fixture.Worker().FanOutAsync(default);
+        Assert.Equal(0, await fixture.Worker().DispatchOnceAsync(default));
+        Assert.Empty(fixture.Receiver.Requests);
+        fixture.Clock.Advance(TimeSpan.FromHours(1));
         await fixture.Worker().DispatchOnceAsync(default);
         WebhookDeliveryRecord row = Assert.Single(
             await fixture.DeliveriesAsync()
@@ -1818,7 +1857,7 @@ public sealed class WebhookManagementTests
         Assert.Null(record.FailingSinceUtcTicks);
         Assert.Equal(0, record.FailureCount);
         Assert.Equal(
-            fixture.Clock.GetUtcNow().AddHours(1).UtcTicks,
+            fixture.Clock.GetUtcNow().UtcTicks,
             record.PausedUntilUtcTicks
         );
         // A ping is never redelivered; another one can be asked for now.
@@ -2352,6 +2391,50 @@ public sealed class WebhookManagementTests
         }
 
         internal sealed class Deadlock() : DbException("deadlock victim");
+    }
+
+    private static async Task TestRaceAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        IWebhookSubscriptions service = Service(fixture);
+        (WebhookSubscription subscription, _) = await service.CreateAsync(
+            "tenant",
+            Request(),
+            default
+        );
+        using var start = new ManualResetEventSlim();
+        Task<string>[] tests =
+        [
+            .. Enumerable
+                .Range(0, 8)
+                .Select(_ =>
+                    Task.Run(async () =>
+                    {
+                        start.Wait();
+                        try
+                        {
+                            await service.SendTestAsync(
+                                "tenant",
+                                subscription.Id,
+                                default
+                            );
+                            return "queued";
+                        }
+                        catch (WebhookException error)
+                        {
+                            return error.Code;
+                        }
+                    })
+                ),
+        ];
+        start.Set();
+        string[] outcomes = await Task.WhenAll(tests);
+        Assert.Single(outcomes, outcome => outcome == "queued");
+        Assert.All(outcomes.Where(outcome => outcome != "queued"), outcome =>
+            Assert.Equal(WebhookErrors.TestPending, outcome)
+        );
+        Assert.Single(await fixture.DeliveriesAsync());
     }
 
     private sealed class Interleaved : IWebhookTypeAccess

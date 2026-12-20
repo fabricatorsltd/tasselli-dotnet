@@ -16,6 +16,10 @@ internal sealed partial class EfWebhookSubscriptions
     private const int RecoveryBatchSize = 500;
     private const int RecoveryAttempts = 3;
 
+    // A subscription takes one ping per interval, so a tenant cannot keep a
+    // slow endpoint busy with tests.
+    private static readonly TimeSpan TestInterval = TimeSpan.FromMinutes(1);
+
     // Test seams: the rows per recovery transaction, a hook after the read
     // of a batch's existing deliveries and one after each commit.
     internal int RecoveryBatch { get; set; } = RecoveryBatchSize;
@@ -39,6 +43,12 @@ internal sealed partial class EfWebhookSubscriptions
             await FindAsync(context, scope, id, cancellationToken);
             await using IDbContextTransaction transaction =
                 await context.Database.BeginTransactionAsync(cancellationToken);
+            // The subscription row serializes concurrent calls, so only one
+            // of them sees no pending ping.
+            await LockAsync(context, scope, id, cancellationToken);
+            DateTimeOffset moment = runtime.Clock.GetUtcNow();
+            long now = moment.UtcTicks;
+            long recent = now - TestInterval.Ticks;
             bool pending = await context
                 .Set<WebhookDeliveryRecord>()
                 .AnyAsync(
@@ -49,6 +59,7 @@ internal sealed partial class EfWebhookSubscriptions
                         && (
                             row.State == WebhookDeliveryState.Pending
                             || row.State == WebhookDeliveryState.Leased
+                            || row.CreatedUtcTicks > recent
                         ),
                     cancellationToken
                 );
@@ -56,8 +67,6 @@ internal sealed partial class EfWebhookSubscriptions
             {
                 throw new WebhookException(WebhookErrors.TestPending);
             }
-            DateTimeOffset moment = runtime.Clock.GetUtcNow();
-            long now = moment.UtcTicks;
             string messageId = "msg_" + Guid.NewGuid().ToString("N");
             var buffer = new ArrayBufferWriter<byte>(256);
             using (var writer = new Utf8JsonWriter(buffer))

@@ -68,7 +68,9 @@ internal sealed partial class WebhookWorker(
     private static readonly TimeSpan LeaseMargin = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ObserverBudget = TimeSpan.FromSeconds(10);
 
+    private readonly HashSet<Task> _sends = [];
     private int _rotation;
+    private int _sending;
 
     private WebhookOptions Settings => runtime.Options;
 
@@ -130,51 +132,81 @@ internal sealed partial class WebhookWorker(
         return fanned;
     }
 
-    // One bounded batch: claims due deliveries and sends them, at most
-    // Parallelism at a time. Returns the number claimed.
+    // One bounded batch, awaited: claims what the free slots allow, sends it
+    // and waits for those sends. The dispatcher calls StartAsync instead.
     public async Task<int> DispatchOnceAsync(
         CancellationToken cancellationToken
     )
     {
-        WebhookDeliveryRecord[] rows = await ClaimAsync(cancellationToken);
-        await Parallel.ForEachAsync(
-            rows,
-            new ParallelOptions
+        int claimed = await StartAsync(null, cancellationToken);
+        await DrainAsync();
+        return claimed;
+    }
+
+    // Claims at most as many due deliveries as Parallelism has free slots on
+    // this node and database, starts their sends and returns at once, so a
+    // slow endpoint holds its own slot and never the next claim. Each send
+    // that ends calls ended, which passes the database again. Returns the
+    // number claimed.
+    internal async Task<int> StartAsync(
+        Action? ended,
+        CancellationToken cancellationToken
+    )
+    {
+        int free = Settings.Parallelism - Volatile.Read(ref _sending);
+        if (free <= 0)
+        {
+            return 0;
+        }
+        WebhookDeliveryRecord[] rows = await ClaimAsync(
+            cancellationToken,
+            free
+        );
+        foreach (WebhookDeliveryRecord row in rows)
+        {
+            Interlocked.Increment(ref _sending);
+            var send = Task.Run(
+                () => SendGuardedAsync(row, ended),
+                CancellationToken.None
+            );
+            lock (_sends)
             {
-                MaxDegreeOfParallelism = Settings.Parallelism,
-            },
-            async (row, _) =>
-            {
-                try
+                if (!send.IsCompleted)
                 {
-                    await ProcessAsync(row);
-                }
-                catch (Exception error)
-                {
-                    // One row never stops the batch: it keeps its lease and
-                    // is taken again when the lease expires. The log names
-                    // the row only, never its URL, secret or body.
-                    runtime.Logger.LogError(
-                        "Webhook delivery {DeliveryId} of subscription {SubscriptionId} on database {Index} failed with {ErrorType}.",
-                        row.Id,
-                        row.SubscriptionId,
-                        databaseIndex,
-                        error.GetType().Name
-                    );
+                    _sends.Add(send);
                 }
             }
-        );
+        }
         return rows.Length;
     }
 
-    // Claims one bounded batch of due deliveries without sending them.
+    // Waits for every send this worker started; the dispatcher calls it at
+    // shutdown, after the last pass.
+    internal async Task DrainAsync()
+    {
+        Task[] sends;
+        lock (_sends)
+        {
+            sends = [.. _sends];
+        }
+        await Task.WhenAll(sends);
+    }
+
+    // Claims one bounded batch of due deliveries without sending them: at
+    // most BatchSize, and at most limit when one is given.
     internal async Task<WebhookDeliveryRecord[]> ClaimAsync(
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        int? limit = null
     )
     {
         long now = Now();
         await using DbContext context = await open(cancellationToken);
-        List<Guid> chosen = await ChooseAsync(context, now, cancellationToken);
+        List<Guid> chosen = await ChooseAsync(
+            context,
+            now,
+            Math.Min(runtime.Store.BatchSize, limit ?? int.MaxValue),
+            cancellationToken
+        );
         if (chosen.Count == 0)
         {
             return [];
@@ -365,6 +397,39 @@ internal sealed partial class WebhookWorker(
 
     private long Now() => runtime.Clock.GetUtcNow().UtcTicks;
 
+    private async Task SendGuardedAsync(
+        WebhookDeliveryRecord row,
+        Action? ended
+    )
+    {
+        try
+        {
+            await ProcessAsync(row);
+        }
+        catch (Exception error)
+        {
+            // One row never stops the others: it keeps its lease and is
+            // taken again when the lease expires. The log names the row
+            // only, never its URL, secret or body.
+            runtime.Logger.LogError(
+                "Webhook delivery {DeliveryId} of subscription {SubscriptionId} on database {Index} failed with {ErrorType}.",
+                row.Id,
+                row.SubscriptionId,
+                databaseIndex,
+                error.GetType().Name
+            );
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _sending);
+            lock (_sends)
+            {
+                _sends.RemoveWhere(task => task.IsCompleted);
+            }
+            ended?.Invoke();
+        }
+    }
+
     private async Task<bool> ClaimMessageAsync(
         string id,
         Guid token,
@@ -546,30 +611,36 @@ internal sealed partial class WebhookWorker(
                     || row.State == WebhookDeliveryState.Leased
                         && row.LeaseExpiresUtcTicks <= now
                 )
-                && (
-                    row.Ping
-                    || context
-                        .Set<WebhookSubscriptionRecord>()
-                        .Any(subscription =>
-                            subscription.Id == row.SubscriptionId
-                            && subscription.State
+                // A ping also reaches a disabled subscription, but waits out
+                // its pause like every other delivery.
+                && context
+                    .Set<WebhookSubscriptionRecord>()
+                    .Any(subscription =>
+                        subscription.Id == row.SubscriptionId
+                        && (
+                            row.Ping
+                            || subscription.State
                                 == WebhookSubscriptionState.Enabled
-                            && (
-                                subscription.PausedUntilUtcTicks == null
-                                || subscription.PausedUntilUtcTicks <= now
-                            )
                         )
-                )
+                        && (
+                            subscription.PausedUntilUtcTicks == null
+                            || subscription.PausedUntilUtcTicks <= now
+                        )
+                    )
             );
 
     // The scopes with claimable rows come first, earliest due first, then the
     // rows of each, so a scope with a thousand due rows never hides another
     // scope. A scope is read for its subscriptions, and each subscription for
     // its earliest rows, within the in-flight caps. The rows are taken round
-    // robin across scopes, starting at a different scope on each pass.
+    // robin across scopes, the scopes with the fewest deliveries in flight
+    // first, so a slot that frees goes to a scope that waits rather than to
+    // the slow one that held it, and among equals starting at a different
+    // scope on each pass. At most take rows are chosen.
     private async Task<List<Guid>> ChooseAsync(
         DbContext context,
         long now,
+        int take,
         CancellationToken cancellationToken
     )
     {
@@ -606,14 +677,13 @@ internal sealed partial class WebhookWorker(
                 Count = group.Count(),
             })
             .ToArrayAsync(cancellationToken);
-        var perScope = new List<Queue<Guid>>();
+        var perScope = new List<(int Flying, Queue<Guid> Ids)>();
         foreach (var item in scopes)
         {
-            int room =
-                Settings.PerScopeInFlight
-                - flying
-                    .Where(row => row.Scope == item.Scope)
-                    .Sum(row => row.Count);
+            int inFlight = flying
+                .Where(row => row.Scope == item.Scope)
+                .Sum(row => row.Count);
+            int room = Settings.PerScopeInFlight - inFlight;
             var ids = new Queue<Guid>();
             if (room > 0)
             {
@@ -662,7 +732,7 @@ internal sealed partial class WebhookWorker(
             }
             if (ids.Count > 0)
             {
-                perScope.Add(ids);
+                perScope.Add((inFlight, ids));
             }
         }
         var chosen = new List<Guid>();
@@ -670,16 +740,24 @@ internal sealed partial class WebhookWorker(
         {
             return chosen;
         }
-        int start = Interlocked.Increment(ref _rotation) % perScope.Count;
-        while (chosen.Count < batch && perScope.Any(queue => queue.Count > 0))
+        int count = perScope.Count;
+        int start = Interlocked.Increment(ref _rotation) % count;
+        Queue<Guid>[] turns =
+        [
+            .. perScope
+                .Select((entry, index) => (entry, index))
+                .OrderBy(item => item.entry.Flying)
+                .ThenBy(item => (item.index - start + count) % count)
+                .Select(item => item.entry.Ids),
+        ];
+        while (chosen.Count < take && turns.Any(queue => queue.Count > 0))
         {
-            for (
-                int offset = 0;
-                offset < perScope.Count && chosen.Count < batch;
-                offset++
-            )
+            foreach (Queue<Guid> queue in turns)
             {
-                Queue<Guid> queue = perScope[(start + offset) % perScope.Count];
+                if (chosen.Count >= take)
+                {
+                    break;
+                }
                 if (queue.Count > 0)
                 {
                     chosen.Add(queue.Dequeue());
