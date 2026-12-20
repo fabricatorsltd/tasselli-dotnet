@@ -180,6 +180,181 @@ public sealed class ApiKeyAuthenticationHandlerTests
         Assert.False((await longHandler.AuthenticateAsync()).Succeeded);
     }
 
+    [Fact]
+    public async Task Admission_hook_sees_the_request_the_principal_and_the_token()
+    {
+        HttpContext? seenContext = null;
+        ClaimsPrincipal? seenPrincipal = null;
+        CancellationToken seenToken = default;
+        ApiKeyAuthenticationOptions options = new()
+        {
+            AdmitAsync = (context, principal, cancellationToken) =>
+            {
+                seenContext = context;
+                seenPrincipal = principal;
+                seenToken = cancellationToken;
+                return ValueTask.FromResult(true);
+            },
+        };
+        StaticResolver resolver = new(key =>
+            key == "resolved"
+                ? new ApiKeyIdentity("consumer-1", "Mirror", "key-1", [])
+                : null
+        );
+        (ApiKeyAuthenticationHandler handler, DefaultHttpContext context) =
+            CreateHandler(options, resolver);
+        using CancellationTokenSource aborted = new();
+        context.RequestAborted = aborted.Token;
+        context.Request.Headers[ApiKeyDefaults.HeaderName] = "resolved";
+
+        AuthenticateResult result = await handler.AuthenticateAsync();
+
+        Assert.True(result.Succeeded);
+        Assert.Same(context, seenContext);
+        Assert.Equal(aborted.Token, seenToken);
+        Assert.Equal(
+            "key-1",
+            seenPrincipal?.FindFirstValue(TasselliClaimTypes.KeyId)
+        );
+        Assert.Equal(
+            "consumer-1",
+            seenPrincipal?.FindFirstValue(TasselliClaimTypes.ConsumerId)
+        );
+        Assert.Same(seenPrincipal, result.Principal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Admission_refusal_or_failure_looks_like_an_unknown_key(
+        bool throws
+    )
+    {
+        ApiKeyAuthenticationOptions options = new()
+        {
+            Keys = ["secret"],
+            AdmitAsync = (_, _, _) =>
+                throws
+                    ? throw new InvalidOperationException("suspended")
+                    : ValueTask.FromResult(false),
+        };
+
+        AuthenticateResult refused = await AuthenticateAsync(
+            options,
+            header: "secret"
+        );
+        AuthenticateResult unknown = await AuthenticateAsync(
+            new ApiKeyAuthenticationOptions { Keys = ["secret"] },
+            header: "nope"
+        );
+
+        Assert.False(refused.Succeeded);
+        Assert.False(refused.None);
+        Assert.Equal(unknown.Failure?.Message, refused.Failure?.Message);
+        Assert.Null(refused.Failure?.InnerException);
+    }
+
+    [Fact]
+    public async Task Admission_hook_runs_with_a_custom_validator_too()
+    {
+        int calls = 0;
+        ApiKeyAuthenticationOptions options = new()
+        {
+            Validator = key =>
+                key == "open"
+                    ? new ClaimsPrincipal(new ClaimsIdentity("ApiKey"))
+                    : null,
+            AdmitAsync = (_, _, _) =>
+            {
+                calls++;
+                return ValueTask.FromResult(false);
+            },
+        };
+
+        Assert.False(
+            (await AuthenticateAsync(options, header: "open")).Succeeded
+        );
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task Admission_hook_never_runs_without_a_matching_key()
+    {
+        int calls = 0;
+        ApiKeyAuthenticationOptions options = new()
+        {
+            Keys = ["secret"],
+            MaximumKeyLength = 6,
+            AdmitAsync = (_, _, _) =>
+            {
+                calls++;
+                return ValueTask.FromResult(true);
+            },
+        };
+
+        Assert.True((await AuthenticateAsync(options, header: null)).None);
+        Assert.False(
+            (await AuthenticateAsync(options, header: "nope")).Succeeded
+        );
+        Assert.False(
+            (
+                await AuthenticateAsync(options, header: "secret-too-long")
+            ).Succeeded
+        );
+        Assert.False(
+            (
+                await AuthenticateAsync(
+                    options,
+                    header: "secret",
+                    resolver: new StaticResolver(_ => null)
+                )
+            ).Succeeded
+        );
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task Admission_hook_cancellation_follows_the_request()
+    {
+        ApiKeyAuthenticationOptions options = new()
+        {
+            Keys = ["secret"],
+            AdmitAsync = async (_, _, cancellationToken) =>
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+                return true;
+            },
+        };
+        (ApiKeyAuthenticationHandler handler, DefaultHttpContext context) =
+            CreateHandler(options, resolver: null);
+        using CancellationTokenSource aborted = new();
+        context.RequestAborted = aborted.Token;
+        context.Request.Headers[ApiKeyDefaults.HeaderName] = "secret";
+
+        Task<AuthenticateResult> pending = handler.AuthenticateAsync();
+        await aborted.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+    }
+
+    [Fact]
+    public async Task A_cancellation_the_request_did_not_ask_for_refuses()
+    {
+        ApiKeyAuthenticationOptions options = new()
+        {
+            Keys = ["secret"],
+            AdmitAsync = (_, _, _) => throw new OperationCanceledException(),
+        };
+
+        AuthenticateResult result = await AuthenticateAsync(
+            options,
+            header: "secret"
+        );
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("Invalid API key.", result.Failure?.Message);
+    }
+
     [Theory]
     [InlineData(
         false,

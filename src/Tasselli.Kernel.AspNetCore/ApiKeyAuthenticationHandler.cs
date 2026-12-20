@@ -22,7 +22,7 @@ namespace Tasselli.Kernel.AspNetCore;
 /// (<see cref="ApiKeyMatcher"/>); a caller wanting a dynamic lookup sets
 /// <see cref="ApiKeyAuthenticationOptions.Validator"/> instead.
 /// </summary>
-public sealed class ApiKeyAuthenticationHandler
+public sealed partial class ApiKeyAuthenticationHandler
     : AuthenticationHandler<ApiKeyAuthenticationOptions>
 {
     private static readonly JsonSerializerOptions DefaultSerializerOptions =
@@ -54,7 +54,7 @@ public sealed class ApiKeyAuthenticationHandler
     }
 
     /// <inheritdoc />
-    protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+    protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         if (
             !Request.Headers.TryGetValue(
@@ -65,7 +65,7 @@ public sealed class ApiKeyAuthenticationHandler
             || presented.Count == 1 && string.IsNullOrEmpty(presented[0])
         )
         {
-            return Task.FromResult(AuthenticateResult.NoResult());
+            return AuthenticateResult.NoResult();
         }
 
         if (
@@ -73,20 +73,20 @@ public sealed class ApiKeyAuthenticationHandler
             || presented[0]!.Length > Options.MaximumKeyLength
         )
         {
-            return Task.FromResult(AuthenticateResult.Fail("Invalid API key."));
+            return AuthenticateResult.Fail("Invalid API key.");
         }
 
         string key = presented[0]!;
 
         ClaimsPrincipal? principal = ResolvePrincipal(key);
 
-        if (principal is null)
+        if (principal is null || !await AdmittedAsync(principal))
         {
-            return Task.FromResult(AuthenticateResult.Fail("Invalid API key."));
+            return AuthenticateResult.Fail("Invalid API key.");
         }
 
         AuthenticationTicket ticket = new(principal, Scheme.Name);
-        return Task.FromResult(AuthenticateResult.Success(ticket));
+        return AuthenticateResult.Success(ticket);
     }
 
     /// <inheritdoc />
@@ -105,6 +105,41 @@ public sealed class ApiKeyAuthenticationHandler
             ),
             StatusCodes.Status403Forbidden
         );
+
+    // The host's admission check after a match; false or an exception refuses
+    // with the same failure as an unknown key.
+    private async ValueTask<bool> AdmittedAsync(ClaimsPrincipal principal)
+    {
+        if (Options.AdmitAsync is not { } admit)
+        {
+            return true;
+        }
+        CancellationToken cancellationToken = Context.RequestAborted;
+        try
+        {
+            return await admit(Context, principal, cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception error)
+        {
+            LogAdmissionFailed(Logger, error.GetType().FullName);
+            return false;
+        }
+    }
+
+    // The exception message may carry what the hook read; log its type only.
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "The API key admission hook threw {ExceptionType}; the request is refused."
+    )]
+    private static partial void LogAdmissionFailed(
+        ILogger logger,
+        string? exceptionType
+    );
 
     private ClaimsPrincipal? ResolvePrincipal(string key)
     {

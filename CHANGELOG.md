@@ -188,6 +188,13 @@
   refuses it without `PrivateNetwork = AllowPrivate`; `localhost`, `local` and
   `internal` stay refused, and every resolved address still passes the address
   rule and the denials at connect. Webhooks do not expose it (#39).
+- `ApiKeyAuthenticationOptions.AdmitAsync`, null by default, runs after a key
+  matches (through the snapshot, `Validator` or `Keys`) with the request, the
+  principal and the request's cancellation token, and can refuse the request,
+  for products that recheck the client or the credential on every request.
+  `false` or an exception fails as an unknown key does, with the same 401, and
+  an exception logs only its type. Documentation: the API keys section of the
+  request security guide (#35).
 - Upgrade note: `Tasselli.Webhooks` uses internals of `Tasselli.Kernel`,
   `Tasselli.Webhooks.AspNetCore` uses internals of `Tasselli.Webhooks`, and
   `Tasselli.Webhooks.EntityFrameworkCore` and `Tasselli.Search.AspNetCore` use

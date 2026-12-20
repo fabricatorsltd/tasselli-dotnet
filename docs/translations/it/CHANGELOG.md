@@ -209,6 +209,14 @@
   `PrivateNetwork = AllowPrivate`; `localhost`, `local` e `internal` restano
   rifiutati, e ogni indirizzo risolto passa comunque la regola degli indirizzi
   e i divieti alla connessione. I webhook non lo espongono (#39).
+- `ApiKeyAuthenticationOptions.AdmitAsync`, null per impostazione predefinita,
+  viene eseguito dopo che una chiave corrisponde (tramite lo snapshot,
+  `Validator` o `Keys`) con la richiesta, il principal e il token di
+  annullamento della richiesta, e può rifiutare la richiesta, per i prodotti
+  che ricontrollano il client o la credenziale a ogni richiesta. `false` o
+  un'eccezione falliscono come una chiave sconosciuta, con lo stesso 401, e di
+  un'eccezione viene registrato solo il tipo. Documentazione: la sezione sulle
+  chiavi API della guida alla sicurezza delle richieste (#35).
 - Nota di aggiornamento: `Tasselli.Webhooks` usa membri interni di
   `Tasselli.Kernel`, `Tasselli.Webhooks.AspNetCore` usa membri interni di
   `Tasselli.Webhooks`, e `Tasselli.Webhooks.EntityFrameworkCore` e

@@ -33,6 +33,32 @@ may use the last good snapshot only within MaximumStaleAge, then resolution fail
 closed. Cross-replica revocation convergence follows RefreshInterval; immediate
 global invalidation requires product infrastructure.
 
+`ApiKeyAuthenticationOptions.AdmitAsync` is that hook. It runs after a key
+matches, through the snapshot, `Validator` or `Keys`, with the request, the
+principal (consumer and key id claims when the snapshot resolved it) and the
+request's cancellation token, and answers whether the request may go on, for a
+product that rechecks the client or the credential on every request (revoked,
+suspended, plan changed). A missing, oversized or unknown key never reaches it.
+`false` or an exception fails as an unknown key does, with the same 401, and
+an exception logs only its type. It runs on every request with a matching key,
+usually before the rate limiter, so cache what it reads and keep it fast:
+
+```csharp
+builder.Services
+    .AddAuthentication()
+    .AddApiKey(options =>
+        options.AdmitAsync = (context, principal, cancellationToken) =>
+            context.RequestServices
+                .GetRequiredService<IClientStanding>()
+                .IsActiveAsync(
+                    principal.FindFirstValue(TasselliClaimTypes.KeyId),
+                    cancellationToken
+                )
+    );
+```
+
+`IClientStanding` stands for the product's own service.
+
 ## Human sessions
 
 In the released legacy stack, refresh rows and the session counter share one database. Revocation
