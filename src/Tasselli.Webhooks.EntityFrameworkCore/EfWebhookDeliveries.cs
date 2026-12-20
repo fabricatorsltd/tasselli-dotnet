@@ -295,14 +295,13 @@ internal sealed partial class EfWebhookSubscriptions
                 ?? throw new WebhookException(WebhookErrors.NotFound);
             long now = Now();
             long cutoff = now - runtime.Options.Retention.Ticks;
-            long? created = await context
+            var message = await context
                 .Set<WebhookMessageRecord>()
                 .AsNoTracking()
-                .Where(message =>
-                    message.Id == row.MessageId && message.Scope == scope
-                )
-                .Select(message => (long?)message.CreatedUtcTicks)
+                .Where(item => item.Id == row.MessageId && item.Scope == scope)
+                .Select(item => new { item.CreatedUtcTicks, item.Type })
                 .FirstOrDefaultAsync(cancellationToken);
+            long? created = message?.CreatedUtcTicks;
             WebhookSubscriptionRecord? subscription = await context
                 .Set<WebhookSubscriptionRecord>()
                 .AsNoTracking()
@@ -321,6 +320,15 @@ internal sealed partial class EfWebhookSubscriptions
                 || subscription is null
                 || subscription.State != WebhookSubscriptionState.Enabled
                 || created < subscription.UrlChangedUtcTicks
+                // The type as recovery sees it: still selected by the
+                // subscription and still visible to the scope.
+                || !(
+                    subscription.AllTypes
+                    || TypesOf(subscription).Contains(message!.Type)
+                )
+                || !(await TypesCoreAsync(scope, cancellationToken)).Any(type =>
+                    type.Key == message!.Type
+                )
             )
             {
                 throw new WebhookException(WebhookErrors.NotRedeliverable);

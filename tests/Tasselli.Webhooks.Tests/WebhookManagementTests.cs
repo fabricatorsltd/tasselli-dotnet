@@ -98,6 +98,14 @@ public sealed class WebhookManagementTests
         AcrossAsync(true);
 
     [Fact]
+    public Task RedeliveryRefusesATypeNoLongerSelectedOrVisible() =>
+        RedeliverTypeAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerRedeliveryRefusesATypeNoLongerSelectedOrVisible() =>
+        RedeliverTypeAsync(true);
+
+    [Fact]
     public Task ConcurrentTestsQueueOnePing() => TestRaceAsync(false);
 
     [PostgresFact, Trait("Category", "Postgres")]
@@ -2393,6 +2401,82 @@ public sealed class WebhookManagementTests
         internal sealed class Deadlock() : DbException("deadlock victim");
     }
 
+    private static async Task RedeliverTypeAsync(bool server)
+    {
+        var access = new Switchable();
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server, extra: services =>
+                services.AddSingleton<IWebhookTypeAccess>(access)
+            );
+        IWebhookSubscriptions service = Service(fixture);
+        (WebhookSubscription selected, _) = await service.CreateAsync(
+            "tenant",
+            Request(
+                "http://hooks.example.com:8080/selected",
+                false,
+                WebhookStoreFixture.Type,
+                WebhookStoreFixture.OtherType
+            ),
+            default
+        );
+        (WebhookSubscription all, _) = await service.CreateAsync(
+            "tenant",
+            Request("http://hooks.example.com:8080/all"),
+            default
+        );
+        await fixture.PublishAsync(type: WebhookStoreFixture.OtherType);
+        await fixture.PassAsync();
+        WebhookDeliveryRecord[] delivered = await fixture.DeliveriesAsync();
+        Assert.Equal(2, delivered.Length);
+        Assert.All(delivered, row =>
+            Assert.Equal(WebhookDeliveryState.Delivered, row.State)
+        );
+        Guid ofSelected = delivered
+            .Single(row => row.SubscriptionId == selected.Id)
+            .Id;
+        Guid ofAll = delivered.Single(row => row.SubscriptionId == all.Id).Id;
+        fixture.Clock.Advance(TimeSpan.FromMinutes(10));
+        // The subscription no longer selects the type: a types-only change
+        // keeps the URL, so only the type check refuses.
+        await service.UpdateAsync(
+            "tenant",
+            selected.Id,
+            Request(
+                "http://hooks.example.com:8080/selected",
+                false,
+                WebhookStoreFixture.Type
+            ),
+            selected.Version,
+            default
+        );
+        Assert.Equal(
+            WebhookErrors.NotRedeliverable,
+            await CodeAsync(
+                service.RedeliverAsync("tenant", ofSelected, default)
+            )
+        );
+        // The scope can no longer see the type, after a plan change.
+        access.Hidden = WebhookStoreFixture.OtherType;
+        Assert.Equal(
+            WebhookErrors.NotRedeliverable,
+            await CodeAsync(service.RedeliverAsync("tenant", ofAll, default))
+        );
+        access.Hidden = null;
+        await service.RedeliverAsync("tenant", ofAll, default);
+        Assert.Equal(
+            WebhookDeliveryState.Pending,
+            (await fixture.DeliveriesAsync())
+                .Single(row => row.Id == ofAll)
+                .State
+        );
+        Assert.Equal(
+            WebhookDeliveryState.Delivered,
+            (await fixture.DeliveriesAsync())
+                .Single(row => row.Id == ofSelected)
+                .State
+        );
+    }
+
     private static async Task TestRaceAsync(bool server)
     {
         await using WebhookStoreFixture fixture =
@@ -2453,6 +2537,17 @@ public sealed class WebhookManagementTests
             }
             return true;
         }
+    }
+
+    private sealed class Switchable : IWebhookTypeAccess
+    {
+        public string? Hidden { get; set; }
+
+        public ValueTask<bool> VisibleAsync(
+            string scope,
+            string type,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult(type != Hidden);
     }
 
     private sealed class Hide : IWebhookTypeAccess
