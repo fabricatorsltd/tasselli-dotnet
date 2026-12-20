@@ -149,10 +149,15 @@ maintenance.
   secret that does not open is skipped; a delivery with no secret that opens
   ends `Unreadable`. A lease lasts `Timeout` plus 30 seconds and
   is renewed right before the POST.
-- **Fairness.** One batch per database per pass, at most `PerScopeInFlight` (4)
-  deliveries of a scope and `PerSubscriptionInFlight` (2) of a subscription in
-  flight, and the rows are taken round-robin across scopes, so a tenant with a
-  thousand due rows never holds every sending slot. The caps are read from the
+- **Fairness.** A pass claims only what the free sending slots of its database
+  allow (`Parallelism`, 8) and does not wait for the sends it starts, so a slow
+  endpoint holds its own slots and never the next claim. At most
+  `PerScopeInFlight` (4) deliveries of a scope and `PerSubscriptionInFlight` (2)
+  of a subscription are in flight, and the rows are taken round-robin across
+  scopes, the scopes with the fewest deliveries in flight first, so a tenant
+  with a thousand due rows or a slow endpoint never holds every sending slot.
+  The sender keeps up to 256 connections per host, so tenants whose
+  endpoints share a host do not queue behind each other's slow requests. The caps are read from the
   database before each claim, so nodes passing one database at the same moment
   can each fill them: with several dispatcher nodes, up to the caps times the
   number of nodes can be in flight for a short while.
@@ -178,6 +183,13 @@ messages costs a few attempts per pause window and every node honors it. An
 unless `StoreResponseExcerpt` is on: then the first 256 bytes of the raw
 body are kept, decoded as UTF-8 with control characters replaced, and
 sealed.
+
+The excerpt is a read channel into the destination. A tenant who manages a
+subscription can aim it at any POST endpoint your egress address reaches, a
+third party that allow-lists that address included, and read the start of the
+answer, next to the status code the log always shows, in the delivery log that
+every person `IWebhookAccess` lets manage the scope sees. Turn it on only when tenants need
+it, and put the services that trust your egress address in `DeniedNetworks`.
 
 Unlike the detection sink, a 4xx is retried too: a tenant's endpoint answers
 401 while it rotates its secret and 404 during a deploy, and failing those at
@@ -236,6 +248,10 @@ routes (or your own code) ask `IWebhookAccess` first.
   detail. The check is a courtesy: the binding one runs at every connect.
 - **Limits.** 20 subscriptions per scope (`MaximumSubscriptionsPerScope`, up to
   100), 100 types per subscription and 3 live secrets: `Webhooks.LimitReached`.
+  A create counts and inserts in one serializable transaction, so concurrent
+  creates never pass the limit; one that keeps losing to others answers
+  `Webhooks.Conflict`. A description has at most 200 characters, with no
+  control or format character (such as a bidirectional override).
 - **Concurrency.** `UpdateAsync` and `SetEnabledAsync` take the `Version` the
   caller read; a stale one answers `Webhooks.Conflict`.
 - **Secrets.** Tasselli generates them with the signer, stores them sealed per
@@ -266,9 +282,11 @@ routes (or your own code) ask `IWebhookAccess` first.
 ### Test, log, redelivery and recovery
 
 `SendTestAsync` queues a message of the reserved type `tasselli.webhook.ping`
-and returns the delivery id; it works on a disabled subscription, is attempted
-once whatever the pause, never touches the failure state and is refused with
-`Webhooks.TestPending` while another one waits. Nothing waits on the tenant's
+and returns the delivery id; it works on a disabled subscription, waits out the
+subscription's pause like any delivery, is attempted once, never touches the
+failure state and is refused with `Webhooks.TestPending` while another one
+waits or less than a minute after the last one, so a tenant cannot keep a slow
+endpoint busy with tests. Nothing waits on the tenant's
 endpoint: read the result from the log.
 
 `ListDeliveriesAsync` pages the log newest first (state, end reason, type,
@@ -279,8 +297,9 @@ duration.
 `RedeliverAsync` sends a `Delivered` or `Failed` delivery again with the same
 `webhook-id`, due now, with a new age. It is refused with
 `Webhooks.NotRedeliverable` for a pending or leased delivery, a test message, a
-message past retention, a disabled subscription, or a message created before
-the subscription's last URL change.
+message past retention, a disabled subscription, a message created before
+the subscription's last URL change, or a message whose type the subscription
+no longer selects or the scope can no longer see.
 
 `RecoverAsync(subscriptionId, since)` takes the scope's messages created at or
 after `since`, the subscription's creation and its last URL change, within
@@ -428,8 +447,8 @@ refused on these routes.
 | `Webhooks.UnknownType` | 400 | A type not registered or not visible |
 | `Webhooks.Invalid` | 400 | A malformed body, cursor or filter |
 | `Webhooks.LimitReached` | 409 | Subscriptions, types or secrets |
-| `Webhooks.Conflict` | 409 | A stale `version`, or recovery on a disabled subscription |
-| `Webhooks.TestPending` | 409 | A test message of the subscription is pending |
+| `Webhooks.Conflict` | 409 | A stale `version`, recovery on a disabled subscription, or a create that lost to concurrent ones |
+| `Webhooks.TestPending` | 409 | A test message of the subscription is pending or was sent less than a minute ago |
 | `Webhooks.NotRedeliverable` | 409 | See redelivery above |
 | `Webhooks.LastSecret` | 409 | Expiring the only live secret |
 
@@ -457,8 +476,8 @@ audited; it is recommended.
 
 | Rule | Severity | When |
 | --- | --- | --- |
-| `tasselli.webhook.address-refused` | Medium | A delivery's resolution returned a non-public or denied address for a URL that passed the check at create or change: DNS rebinding or a probe. Once per subscription and hour |
-| `tasselli.webhook.url-refused` | Low | A create or change refused for its URL. Once per scope and hour |
+| `tasselli.webhook.address-refused` | Medium | A delivery's resolution returned a non-public or denied address for a URL that passed the check at create or change: DNS rebinding or a probe. The detail names the subscription id. Once per subscription and hour |
+| `tasselli.webhook.url-refused` | Low | A create or change refused for its URL; the detail names the subscription id of a change. Once per scope and hour |
 
 **Counters** on a `Tasselli.Webhooks` meter:
 
@@ -506,7 +525,9 @@ never a URL path or query, a secret or a response body.
   and the other special-purpose blocks. Outside Development, start fails unless
   `AllowedDestinations` is set too: a host on an isolated network then reaches
   private endpoints only through its own list, never any private address a
-  tenant types.
+  tenant types. Those ranges can hold a cloud metadata service, such as
+  `fd00:ec2::254` and `100.100.100.200`: add `fd00:ec2::254/128` and
+  `100.100.100.200/32` to `DeniedNetworks`.
 - The guarded client never follows a redirect and never uses a proxy: a host
   behind a mandatory egress proxy, or one that reaches IPv4 only through NAT64,
   cannot deliver.

@@ -150,11 +150,16 @@ manutenzione.
   segreto che non si apre è saltato; una consegna senza nessun segreto che si
   apra finisce `Unreadable`. Un lease dura `Timeout` più 30 secondi ed è rinnovato
   subito prima del POST.
-- **Equità.** Un lotto per database a ogni passaggio, al massimo
-  `PerScopeInFlight` (4) consegne di uno scope e `PerSubscriptionInFlight` (2) di
-  una sottoscrizione in corso, e le righe sono prese a rotazione tra gli scope,
-  quindi un tenant con mille righe in scadenza non occupa mai tutti gli slot di
-  invio. I limiti sono letti dal database prima di ogni presa, quindi nodi che
+- **Equità.** Un passaggio prende solo quanto consentono gli slot di invio
+  liberi del suo database (`Parallelism`, 8) e non aspetta gli invii che avvia,
+  quindi un endpoint lento occupa i propri slot e mai la presa successiva. Sono
+  in corso al massimo `PerScopeInFlight` (4) consegne di uno scope e
+  `PerSubscriptionInFlight` (2) di una sottoscrizione, e le righe sono prese a
+  rotazione tra gli scope, prima quelli con meno consegne in corso, quindi un
+  tenant con mille righe in scadenza o un endpoint lento non occupa mai tutti
+  gli slot di invio. Il mittente tiene fino a 256 connessioni per host, quindi
+  i tenant i cui endpoint condividono un host non si mettono in coda dietro le
+  richieste lente degli altri. I limiti sono letti dal database prima di ogni presa, quindi nodi che
   passano lo stesso database nello stesso momento possono riempirli ciascuno:
   con più nodi dispatcher, per poco tempo possono essere in corso fino a tante
   volte i limiti quanti sono i nodi.
@@ -180,6 +185,14 @@ rispetta. Un tentativo `Unreachable` non salva nessuna durata, e nessun corpo
 di risposta è salvato a meno che `StoreResponseExcerpt` sia attivo: allora
 sono conservati i primi 256 byte del corpo grezzo, decodificati come UTF-8 con
 i caratteri di controllo sostituiti, e sigillati.
+
+L'estratto è un canale di lettura verso la destinazione. Un tenant che gestisce
+una sottoscrizione può puntarla verso qualunque endpoint POST raggiunto dal tuo
+indirizzo di uscita, incluso un servizio terzo che ammette quell'indirizzo, e
+leggere l'inizio della risposta, accanto al codice di stato che il log mostra
+sempre, nel log delle consegne che vede ogni persona a cui `IWebhookAccess`
+permette di gestire lo scope. Attivalo solo quando i tenant ne hanno bisogno, e
+metti in `DeniedNetworks` i servizi che si fidano del tuo indirizzo di uscita.
 
 A differenza del sink del rilevamento, anche un 4xx è ritentato: l'endpoint di
 un tenant risponde 401 mentre ruota il segreto e 404 durante un deploy, e
@@ -239,6 +252,11 @@ route (o il tuo codice) chiedono prima a `IWebhookAccess`.
   vincolante gira a ogni connessione.
 - **Limiti.** 20 sottoscrizioni per scope (`MaximumSubscriptionsPerScope`, fino
   a 100), 100 tipi per sottoscrizione e 3 segreti attivi: `Webhooks.LimitReached`.
+  Una creazione conta e inserisce in un'unica transazione serializable, quindi
+  creazioni concorrenti non superano mai il limite; una che continua a perdere
+  contro le altre risponde `Webhooks.Conflict`. Una descrizione ha al massimo
+  200 caratteri, senza caratteri di controllo o di formato (come un override
+  bidirezionale).
 - **Concorrenza.** `UpdateAsync` e `SetEnabledAsync` prendono la `Version` letta
   dal chiamante; una versione vecchia risponde `Webhooks.Conflict`.
 - **Segreti.** Tasselli li genera con il firmatario, li conserva sigillati per
@@ -273,9 +291,11 @@ route (o il tuo codice) chiedono prima a `IWebhookAccess`.
 
 `SendTestAsync` mette in coda un messaggio del tipo riservato
 `tasselli.webhook.ping` e restituisce l'id della consegna; funziona su una
-sottoscrizione disabilitata, è tentato una volta qualunque sia la pausa, non
-tocca mai lo stato di fallimento ed è rifiutato con `Webhooks.TestPending`
-finché un altro è in attesa. Nulla aspetta l'endpoint del tenant: leggi il
+sottoscrizione disabilitata, aspetta la fine della pausa della sottoscrizione
+come ogni consegna, è tentato una volta, non tocca mai lo stato di fallimento
+ed è rifiutato con `Webhooks.TestPending` finché un altro è in attesa o meno di
+un minuto dopo l'ultimo, così un tenant non può tenere occupato un endpoint
+lento con i test. Nulla aspetta l'endpoint del tenant: leggi il
 risultato dal log.
 
 `ListDeliveriesAsync` pagina il log dal più recente (stato, motivo di fine,
@@ -286,8 +306,10 @@ durata.
 `RedeliverAsync` invia di nuovo una consegna `Delivered` o `Failed` con lo
 stesso `webhook-id`, in scadenza adesso, con una nuova età. È rifiutata con
 `Webhooks.NotRedeliverable` per una consegna in attesa o in lease, un messaggio
-di test, un messaggio oltre la retention, una sottoscrizione disabilitata o un
-messaggio creato prima dell'ultimo cambio di URL della sottoscrizione.
+di test, un messaggio oltre la retention, una sottoscrizione disabilitata, un
+messaggio creato prima dell'ultimo cambio di URL della sottoscrizione, o un
+messaggio di un tipo che la sottoscrizione non seleziona più o che lo scope non
+può più vedere.
 
 `RecoverAsync(subscriptionId, since)` prende i messaggi dello scope creati a
 partire da `since`, dalla creazione della sottoscrizione e dal suo ultimo cambio
@@ -440,8 +462,8 @@ sessione Tasselli: chi chiama con una API key viene rifiutato su queste route.
 | `Webhooks.UnknownType` | 400 | Un tipo non registrato o non visibile |
 | `Webhooks.Invalid` | 400 | Un corpo, un cursore o un filtro malformato |
 | `Webhooks.LimitReached` | 409 | Sottoscrizioni, tipi o segreti |
-| `Webhooks.Conflict` | 409 | Una `version` vecchia, o un recupero su una sottoscrizione disabilitata |
-| `Webhooks.TestPending` | 409 | Un messaggio di test della sottoscrizione è in attesa |
+| `Webhooks.Conflict` | 409 | Una `version` vecchia, un recupero su una sottoscrizione disabilitata, o una creazione che ha perso contro altre concorrenti |
+| `Webhooks.TestPending` | 409 | Un messaggio di test della sottoscrizione è in attesa o è stato inviato meno di un minuto fa |
 | `Webhooks.NotRedeliverable` | 409 | Vedi la riconsegna sopra |
 | `Webhooks.LastSecret` | 409 | Terminare l'unico segreto attivo |
 
@@ -469,8 +491,8 @@ Senza l'audit trail nulla è registrato; è consigliato.
 
 | Regola | Gravità | Quando |
 | --- | --- | --- |
-| `tasselli.webhook.address-refused` | Medium | La risoluzione di una consegna ha restituito un indirizzo non pubblico o vietato per un URL che aveva passato il controllo alla creazione o al cambio: DNS rebinding o una sonda. Una volta per sottoscrizione e ora |
-| `tasselli.webhook.url-refused` | Low | Una creazione o un cambio rifiutati per l'URL. Una volta per scope e ora |
+| `tasselli.webhook.address-refused` | Medium | La risoluzione di una consegna ha restituito un indirizzo non pubblico o vietato per un URL che aveva passato il controllo alla creazione o al cambio: DNS rebinding o una sonda. Il dettaglio riporta l'id della sottoscrizione. Una volta per sottoscrizione e ora |
+| `tasselli.webhook.url-refused` | Low | Una creazione o un cambio rifiutati per l'URL; il dettaglio riporta l'id della sottoscrizione di un cambio. Una volta per scope e ora |
 
 **Contatori** su un meter `Tasselli.Webhooks`:
 
@@ -521,7 +543,10 @@ una query dell'URL, un segreto o un corpo di risposta.
   link-local e gli altri blocchi a uso speciale. Fuori da Development l'avvio
   fallisce se non c'è anche `AllowedDestinations`: un host su una rete isolata
   raggiunge allora gli endpoint privati solo tramite la propria lista, mai un
-  indirizzo privato qualsiasi digitato da un tenant.
+  indirizzo privato qualsiasi digitato da un tenant. Quelle reti possono
+  contenere un servizio di metadati del cloud, come `fd00:ec2::254` e
+  `100.100.100.200`: aggiungi `fd00:ec2::254/128` e `100.100.100.200/32` a
+  `DeniedNetworks`.
 - Il client protetto non segue mai un redirect e non usa mai un proxy: un host
   dietro un proxy di uscita obbligatorio, o che raggiunge IPv4 solo tramite
   NAT64, non può consegnare.
