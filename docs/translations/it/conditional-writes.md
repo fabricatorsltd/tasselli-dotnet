@@ -33,21 +33,23 @@ programmazione.
 ## Controllare la scrittura
 
 Leggi la versione corrente, passala a `CheckIfMatch` e restituisci l'errore
-prima di scrivere. Passa `null` quando la risorsa non esiste.
+prima di scrivere. Una route che non può creare la risorsa risponde 404 prima
+del controllo: RFC 9110 (13.2.1) ignora le precondizioni quando la risposta
+senza condizioni non sarebbe né un 2xx né 412.
 
 ```csharp
 app.MapPut("/notes/{id:guid}", async (Guid id, NoteInput input, NotesStore store, HttpContext http) =>
 {
     Note? note = await store.FindAsync(id, http.RequestAborted);
-    Result check = http.Request.CheckIfMatch(
-        note?.Version.ToString(CultureInfo.InvariantCulture));
-    if (check.IsFailure)
-    {
-        return check.ToApiResult();
-    }
     if (note is null)
     {
         return Results.NotFound();
+    }
+    Result check = http.Request.CheckIfMatch(
+        note.Version.ToString(CultureInfo.InvariantCulture));
+    if (check.IsFailure)
+    {
+        return check.ToApiResult();
     }
     Note saved = await store.UpdateAsync(note, input, http.RequestAborted);
     http.Response.SetEntityTag(saved.Version.ToString(CultureInfo.InvariantCulture));
@@ -58,6 +60,12 @@ app.MapPut("/notes/{id:guid}", async (Guid id, NoteInput input, NotesStore store
 Gli esempi usano `System.Globalization`, `Tasselli.Kernel.Common` e
 `Tasselli.Kernel.AspNetCore`; `NotesStore`, `Note` e `NoteInput` sono del
 prodotto.
+
+Passa `null` solo su un `PUT` che crea la risorsa quando non esiste; la riga
+`If-Match: *` e la risorsa non esiste qui sotto vale per queste route. Un
+client che vuole creare dovrebbe inviare `If-None-Match: *`, che
+`CheckIfMatch` non legge, quindi tieni `required: false` su una route che può
+creare: `required: true` risponde 428 a una creazione senza `If-Match`.
 
 | Richiesta | Risposta |
 | --- | --- |
