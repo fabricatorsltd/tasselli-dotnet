@@ -129,6 +129,14 @@ public sealed class ErrorWireShapeTests
                 new UsageUnavailableError(),
                 """{"code":"Usage.Unavailable","description":"Usage memory is unavailable; try again later.","type":0}"""
             },
+            {
+                new PreconditionRequiredError(),
+                """{"code":"Precondition.Required","description":"This write needs an If-Match header.","type":0}"""
+            },
+            {
+                new PreconditionFailedError(),
+                """{"code":"Precondition.Failed","description":"The resource has changed; read it again before writing.","type":0}"""
+            },
         };
 
     [Theory]
@@ -214,6 +222,14 @@ public sealed class ErrorWireShapeTests
         Assert.Equal(
             503,
             ErrorHttpStatus.Resolve(new UsageUnavailableError())
+        );
+        Assert.Equal(
+            428,
+            ErrorHttpStatus.Resolve(new PreconditionRequiredError())
+        );
+        Assert.Equal(
+            412,
+            ErrorHttpStatus.Resolve(new PreconditionFailedError())
         );
     }
 

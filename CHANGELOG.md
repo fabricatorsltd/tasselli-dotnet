@@ -195,6 +195,15 @@
   `false` or an exception fails as an unknown key does, with the same 401, and
   an exception logs only its type. Documentation: the API keys section of the
   request security guide (#35).
+- `ConditionalRequests.CheckIfMatch` in `Tasselli.Kernel.AspNetCore` checks
+  the `If-Match` header of a write against the current ETag of the resource
+  (RFC 9110): `*` matches any existing resource, tags compare strongly so a
+  weak tag never matches, a missing header answers 428 when required and no
+  match 412. `SetEntityTag` writes the strong ETag. New
+  `PreconditionRequiredError` (`Precondition.Required`, 428) and
+  `PreconditionFailedError` (`Precondition.Failed`, 412) in the Tasselli error
+  envelope. Endpoints that do not call it see no change (#30).
+- Documentation: the conditional writes guide (#30).
 - Upgrade note: `Tasselli.Webhooks` uses internals of `Tasselli.Kernel`,
   `Tasselli.Webhooks.AspNetCore` uses internals of `Tasselli.Webhooks`, and
   `Tasselli.Webhooks.EntityFrameworkCore` and `Tasselli.Search.AspNetCore` use

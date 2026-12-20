@@ -26,6 +26,8 @@ namespace Tasselli.Kernel.Common;
 [JsonDerivedType(typeof(MfaSetupRequiredError))]
 [JsonDerivedType(typeof(AccountChangeProofRequiredError))]
 [JsonDerivedType(typeof(RecentFactorCooldownError))]
+[JsonDerivedType(typeof(PreconditionRequiredError))]
+[JsonDerivedType(typeof(PreconditionFailedError))]
 public record Error
 {
     public static readonly Error None = new(

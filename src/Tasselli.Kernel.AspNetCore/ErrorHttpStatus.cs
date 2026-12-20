@@ -43,6 +43,8 @@ public static class ErrorHttpStatus
         PresenceUnavailableError => StatusCodes.Status503ServiceUnavailable,
         SearchUnavailableError => StatusCodes.Status503ServiceUnavailable,
         UsageUnavailableError => StatusCodes.Status503ServiceUnavailable,
+        PreconditionRequiredError => StatusCodes.Status428PreconditionRequired,
+        PreconditionFailedError => StatusCodes.Status412PreconditionFailed,
         _ => error.Type switch
         {
             ErrorType.Validation => StatusCodes.Status422UnprocessableEntity,

@@ -217,6 +217,17 @@
   un'eccezione falliscono come una chiave sconosciuta, con lo stesso 401, e di
   un'eccezione viene registrato solo il tipo. Documentazione: la sezione sulle
   chiavi API della guida alla sicurezza delle richieste (#35).
+- `ConditionalRequests.CheckIfMatch` in `Tasselli.Kernel.AspNetCore`
+  confronta l'intestazione `If-Match` di una scrittura con l'ETag corrente
+  della risorsa (RFC 9110): `*` corrisponde a qualsiasi risorsa esistente, i
+  tag si confrontano in modo forte quindi un tag debole non corrisponde mai,
+  un'intestazione mancante risponde 428 quando è richiesta e nessuna
+  corrispondenza 412. `SetEntityTag` scrive l'ETag forte. Nuovi
+  `PreconditionRequiredError` (`Precondition.Required`, 428) e
+  `PreconditionFailedError` (`Precondition.Failed`, 412) nell'envelope di
+  errore di Tasselli. Gli endpoint che non lo chiamano non vedono nessun
+  cambiamento (#30).
+- Documentazione: la guida alle scritture condizionali (#30).
 - Nota di aggiornamento: `Tasselli.Webhooks` usa membri interni di
   `Tasselli.Kernel`, `Tasselli.Webhooks.AspNetCore` usa membri interni di
   `Tasselli.Webhooks`, e `Tasselli.Webhooks.EntityFrameworkCore` e

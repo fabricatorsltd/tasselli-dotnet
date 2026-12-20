@@ -3189,5 +3189,8 @@
   "Verifies the requests of the endpoint with the named receiver before the endpoint binds its parameters, and runs the handler once per message. Over MaximumBodyBytes answers 413; unknown keys or any signature failure 401 Webhooks.InvalidSignature with no detail; a message being processed 409 Webhooks.InProgress with Retry-After: 5; a processed message 200 without the handler; a store failure 503 without the handler. A 2xx of the handler marks the message processed for ReplayWindow; an exception or another status deletes the receipt so the sender's retry runs again. The endpoint fails to build when the receiver is not declared or no IWebhookReceiptStore is registered.",
   "What a claim found.",
   "What the claim found.",
-  "Whether every part follows its grammar."
+  "Whether every part follows its grammar.",
+  "A conditional write arrived without the If-Match header the endpoint requires, so nothing was written. The status is 428; the client reads the resource and sends its ETag.",
+  "Conditional writes with If-Match (RFC 9110). The current ETag is the opaque tag of the resource without quotes, such as its version as invariant text; Tasselli adds the quotes on the wire.",
+  "The If-Match header of a write matches no current version of the resource, so nothing was written. The status is 412; the client reads the resource again before it retries."
 ]
