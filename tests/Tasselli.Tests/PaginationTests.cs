@@ -250,4 +250,80 @@ public sealed class PaginationTests
             CursorPage<int>.FromWindow(request, [1, 2, 3, 4], _ => "next")
         );
     }
+
+    [Fact]
+    public void ChangeFeedPageAlwaysCarriesACursorAndAdvancesWhenEmpty()
+    {
+        CursorRequest first = Assert.IsType<CursorRequest>(
+            PaginationParser.Parse(new(Limit: 2)).Value
+        );
+        var full = ChangeFeedPage<int>.FromWindow(
+            first,
+            [11, 12, 13],
+            value => "row-" + value,
+            "head-20"
+        );
+        Assert.Equal([11, 12], full.Items);
+        Assert.Equal("row-12", full.NextCursor);
+        Assert.True(full.HasMore);
+        Assert.Equal(2, full.Limit);
+        var partial = ChangeFeedPage<int>.FromWindow(
+            first,
+            [13],
+            _ => throw new InvalidOperationException(),
+            "head-20"
+        );
+        Assert.Equal([13], partial.Items);
+        Assert.Equal("head-20", partial.NextCursor);
+        Assert.False(partial.HasMore);
+        CursorRequest later = Assert.IsType<CursorRequest>(
+            PaginationParser.Parse(new(After: "head-20", Limit: 2)).Value
+        );
+        var empty = ChangeFeedPage<int>.FromWindow(
+            later,
+            [],
+            _ => throw new InvalidOperationException(),
+            "head-35"
+        );
+        Assert.Empty(empty.Items);
+        Assert.Equal("head-35", empty.NextCursor);
+        Assert.False(empty.HasMore);
+        using var json = JsonDocument.Parse(
+            JsonSerializer.Serialize(empty, JsonSerializerOptions.Web)
+        );
+        Assert.Equal(
+            ["hasMore", "items", "limit", "nextCursor"],
+            json.RootElement.EnumerateObject()
+                .Select(value => value.Name)
+                .Order()
+        );
+        Assert.False(json.RootElement.GetProperty("hasMore").GetBoolean());
+        Assert.Equal(
+            "head-35",
+            json.RootElement.GetProperty("nextCursor").GetString()
+        );
+        Assert.Throws<ArgumentException>(() =>
+            ChangeFeedPage<int>.FromWindow(later, [], _ => "next", "")
+        );
+        Assert.Throws<ArgumentException>(() =>
+            ChangeFeedPage<int>.FromWindow(later, [], _ => "next", "a b")
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            ChangeFeedPage<int>.FromWindow(later, [], _ => "next", null!)
+        );
+        Assert.Throws<ArgumentException>(() =>
+            ChangeFeedPage<int>.FromWindow(later, [1, 2, 3], _ => "", "head")
+        );
+        Assert.Throws<ArgumentException>(() =>
+            ChangeFeedPage<int>.FromWindow(later, [1, 2, 3], _ => null!, "head")
+        );
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ChangeFeedPage<int>.FromWindow(
+                later,
+                [1, 2, 3, 4],
+                _ => "next",
+                "head"
+            )
+        );
+    }
 }

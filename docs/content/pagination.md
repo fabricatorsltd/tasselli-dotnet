@@ -81,6 +81,34 @@ guaranteed. Empty requests beyond the last offset are supported. The existing
 `PagedResult<T>` constructor/properties/JSON are unchanged for compatibility;
 it remains the legacy int-count response, not the normalized request model.
 
+## Change feeds
+
+A change feed returns the changes after a position, and the client polls it
+with the cursor of the last page. `CursorPage<T>` does not fit: its
+`NextCursor` is null on the last page, so a caller that reached the end has
+nothing to poll from. `ChangeFeedPage<T>` always carries a `NextCursor`, and
+its `HasMore` is stored on its own: true only when the window held the
+look-ahead row, so the client reads the next page at once instead of waiting.
+
+```csharp
+ChangeFeedPage<Change> page = ChangeFeedPage<Change>.FromWindow(
+    request,
+    window,
+    change => Encode(change.Sequence),
+    headCursor: Encode(head));
+```
+
+`headCursor` is the position the read covered, such as the highest sequence
+the query was bounded by. A full window continues after the last returned row,
+as in `CursorPage<T>`. A shorter or empty window continues at `headCursor`, so
+an empty page still advances past positions the caller may not see, such as
+rows filtered out by authorization, and a first read with no `after` returns a
+cursor too. Read the head first and bound the rows by it in the same snapshot;
+a head read after the rows can skip a change committed in between. Both
+cursors pass the same length and character checks as `CursorPage<T>`. The JSON
+shape is `items`, `limit`, `nextCursor` and `hasMore`. `CursorPage<T>` is
+unchanged.
+
 ## Ordering, cursor ownership and freshness
 
 Always include a stable unique tie-breaker: for example `(CreatedAt, Id)`.

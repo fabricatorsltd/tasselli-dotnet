@@ -228,6 +228,13 @@
   errore di Tasselli. Gli endpoint che non lo chiamano non vedono nessun
   cambiamento (#30).
 - Documentazione: la guida alle scritture condizionali (#30).
+- `ChangeFeedPage<T>` in `Tasselli.Kernel.Common.Pagination` per i feed di
+  modifiche: `NextCursor` è sempre presente, `HasMore` è true solo quando la
+  finestra conteneva la riga aggiuntiva, e una pagina corta o vuota continua
+  dal `headCursor` passato dal chiamante, quindi anche una pagina vuota
+  avanza. `CursorPage<T>` resta invariato (#37).
+- Documentazione: la sezione sui feed di modifiche della guida alla
+  paginazione, e la sua copia in italiano (#37).
 - Nota di aggiornamento: `Tasselli.Webhooks` usa membri interni di
   `Tasselli.Kernel`, `Tasselli.Webhooks.AspNetCore` usa membri interni di
   `Tasselli.Webhooks`, e `Tasselli.Webhooks.EntityFrameworkCore` e

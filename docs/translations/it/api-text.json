@@ -3229,7 +3229,18 @@
   "What a claim found.": "Cosa ha trovato una presa.",
   "What the claim found.": "Cosa ha trovato la presa.",
   "Whether every part follows its grammar.": "Se ogni parte segue la sua grammatica.",
+  "A change feed page: NextCursor is always present, HasMore says whether more rows were already waiting, and an empty page still advances the position.": "Una pagina di un feed di modifiche: NextCursor è sempre presente, HasMore indica se altre righe erano già in attesa e anche una pagina vuota fa avanzare la posizione.",
   "A conditional write arrived without the If-Match header the endpoint requires, so nothing was written. The status is 428; the client reads the resource and sends its ETag.": "Una scrittura condizionale è arrivata senza l'intestazione If-Match richiesta dall'endpoint, quindi non è stato scritto nulla. Lo stato è 428; il client legge la risorsa e ne invia l'ETag.",
+  "Builds the page from at most WindowSize ordered rows read up to the feed position of headCursor. A full window continues after the last returned row, never the look-ahead row; a shorter or empty window continues at headCursor.": "Costruisce la pagina da al massimo WindowSize righe ordinate, lette fino alla posizione del feed indicata da headCursor. Una finestra piena continua dopo l'ultima riga restituita, mai dopo la riga aggiuntiva; una finestra più corta o vuota continua da headCursor.",
   "Conditional writes with If-Match (RFC 9110). The current ETag is the opaque tag of the resource without quotes, such as its version as invariant text; Tasselli adds the quotes on the wire.": "Scritture condizionali con If-Match (RFC 9110). L'ETag corrente è il tag opaco della risorsa senza virgolette, per esempio la sua versione come testo invariante; Tasselli aggiunge le virgolette nelle intestazioni HTTP.",
-  "The If-Match header of a write matches no current version of the resource, so nothing was written. The status is 412; the client reads the resource again before it retries.": "L'intestazione If-Match di una scrittura non corrisponde alla versione corrente della risorsa, quindi non è stato scritto nulla. Lo stato è 412; il client rilegge la risorsa prima di riprovare."
+  "Creates the cursor after a returned row.": "Crea il cursore successivo a una riga restituita.",
+  "The If-Match header of a write matches no current version of the resource, so nothing was written. The status is 412; the client reads the resource again before it retries.": "L'intestazione If-Match di una scrittura non corrisponde alla versione corrente della risorsa, quindi non è stato scritto nulla. Lo stato è 412; il client rilegge la risorsa prima di riprovare.",
+  "The cursor of the position the read covered, such as the feed head it was bounded by.": "Il cursore della posizione coperta dalla lettura, per esempio la testa del feed che la delimitava.",
+  "The cursor request.": "La richiesta a cursore.",
+  "The cursor to read the next page from; never null.": "Il cursore da cui leggere la pagina successiva; mai null.",
+  "The ordered rows, including one look-ahead row when more are waiting.": "Le righe ordinate, inclusa una riga aggiuntiva quando altre sono in attesa.",
+  "The page.": "La pagina.",
+  "The requested limit.": "Il limite richiesto.",
+  "The returned rows, at most Limit.": "Le righe restituite, al massimo Limit.",
+  "True when the window held a look-ahead row, so the next page can be read at once.": "True quando la finestra conteneva una riga aggiuntiva, quindi la pagina successiva si può leggere subito."
 }

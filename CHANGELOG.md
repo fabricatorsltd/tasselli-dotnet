@@ -204,6 +204,13 @@
   `PreconditionFailedError` (`Precondition.Failed`, 412) in the Tasselli error
   envelope. Endpoints that do not call it see no change (#30).
 - Documentation: the conditional writes guide (#30).
+- `ChangeFeedPage<T>` in `Tasselli.Kernel.Common.Pagination` for change
+  feeds: `NextCursor` is always present, `HasMore` is true only when the window
+  held the look-ahead row, and a short or empty page continues at the
+  `headCursor` the caller passes, so an empty page still advances.
+  `CursorPage<T>` is unchanged (#37).
+- Documentation: the change feed section of the pagination guide, and its
+  Italian copy (#37).
 - Upgrade note: `Tasselli.Webhooks` uses internals of `Tasselli.Kernel`,
   `Tasselli.Webhooks.AspNetCore` uses internals of `Tasselli.Webhooks`, and
   `Tasselli.Webhooks.EntityFrameworkCore` and `Tasselli.Search.AspNetCore` use
