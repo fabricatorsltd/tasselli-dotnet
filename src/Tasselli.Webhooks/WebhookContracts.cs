@@ -122,6 +122,9 @@ public sealed record WebhookSubscriptionRequest(
 
     /// <summary>At most 200 characters.</summary>
     public string? Description { get; init; }
+
+    /// <summary>Redacted: the URL may carry a token.</summary>
+    public override string ToString() => "[webhook subscription request]";
 }
 
 /// <summary>One signing secret as listed, without its value.</summary>

@@ -14,7 +14,11 @@ public sealed record WebhookDestination(
     string Scope,
     Guid? SubscriptionId,
     Uri Url
-);
+)
+{
+    /// <summary>Redacted: the URL may carry a token.</summary>
+    public override string ToString() => "[webhook destination]";
+}
 
 /// <summary>Trusted host configuration of outbound webhooks. Validated at start.</summary>
 public sealed class WebhookOptions

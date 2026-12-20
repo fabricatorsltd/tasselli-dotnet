@@ -378,6 +378,31 @@ public sealed class WebhookContractTests
         );
     }
 
+    [Fact]
+    public void ARequestAndADestinationHideTheirUrl()
+    {
+        var url = new Uri("https://hooks.example.com/in/path-123?token=abc");
+        string request = new WebhookSubscriptionRequest(url, [])
+        {
+            AllTypes = true,
+        }.ToString();
+        string destination = new WebhookDestination(
+            "tenant",
+            Guid.NewGuid(),
+            url
+        ).ToString();
+        foreach (string text in new[] { request, destination })
+        {
+            Assert.DoesNotContain("path-123", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("token", text, StringComparison.Ordinal);
+            Assert.DoesNotContain(
+                "hooks.example.com",
+                text,
+                StringComparison.Ordinal
+            );
+        }
+    }
+
     [Theory]
     [InlineData(WebhookErrors.NotFound, ErrorType.NotFound)]
     [InlineData(WebhookErrors.InvalidUrl, ErrorType.Failure)]
