@@ -112,10 +112,16 @@ skips every row between them. Read the head first and bound the rows by it in
 the same snapshot; a head read after the rows can skip a change committed in
 between. The head must also be a position below which no row can still
 appear: a sequence number assigned before commit under READ COMMITTED can
-commit later below a head already read, and that row is skipped. Both
-cursors pass the same length and character checks as `CursorPage<T>`. The JSON
-shape is `items`, `limit`, `nextCursor` and `hasMore`. `CursorPage<T>` is
-unchanged.
+commit later below a head already read, and that row is skipped. The caller
+sees the head: an empty page returns it as `NextCursor`. Take it within the
+caller's filter, such as the highest sequence of the tenant's own rows, and not
+from a sequence every tenant shares. A shared head moves whenever any tenant
+writes, so polling an empty feed tells the caller when and how much other
+tenants write. If the head must come from a shared sequence, return it inside a
+scoped token encrypted with a fresh nonce, so the cursor differs on every
+answer and the caller cannot tell when the head moved. Both cursors pass the
+same length and character checks as `CursorPage<T>`. The JSON shape is
+`items`, `limit`, `nextCursor` and `hasMore`. `CursorPage<T>` is unchanged.
 
 ## Ordering, cursor ownership and freshness
 

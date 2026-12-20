@@ -125,7 +125,15 @@ con essa nello stesso snapshot; una testa letta dopo le righe può saltare una
 modifica confermata nel frattempo. La testa deve anche essere una posizione
 sotto la quale nessuna riga può ancora comparire: un numero di sequenza
 assegnato prima del commit in READ COMMITTED può essere confermato più tardi
-sotto una testa già letta, e quella riga viene saltata. Entrambi i cursori
+sotto una testa già letta, e quella riga viene saltata. Il chiamante vede la
+testa: una pagina vuota la restituisce come `NextCursor`. Prendila dentro il
+filtro del chiamante, per esempio la sequenza più alta delle righe del tenant
+stesso, e non da una sequenza condivisa da tutti i tenant. Una testa condivisa
+si sposta ogni volta che un tenant scrive, quindi interrogare un feed vuoto dice
+al chiamante quando e quanto scrivono gli altri tenant. Se la testa deve venire
+da una sequenza condivisa, restituiscila dentro un token legato allo scope e
+cifrato con un nonce nuovo, così il cursore cambia a ogni risposta e il
+chiamante non capisce quando la testa si è spostata. Entrambi i cursori
 superano gli stessi controlli di lunghezza e di caratteri di `CursorPage<T>`. Il
 JSON contiene `items`, `limit`, `nextCursor` e `hasMore`. `CursorPage<T>` resta
 invariato.
