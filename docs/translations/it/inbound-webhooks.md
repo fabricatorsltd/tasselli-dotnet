@@ -29,8 +29,9 @@ app.MapPost("/hooks/billing", HandleBilling).RequireWebhookSignature("billing");
 `AddTasselliWebhookReceiver(name, configure)` dichiara un receiver; il nome ha
 da 1 a 64 caratteri tra `a-z`, `0-9`, `.`, `_` e `-`, e un nome dichiarato due
 volte lancia un'eccezione. `RequireWebhookSignature(name)` protegge un endpoint
-o un gruppo. La costruzione dell'endpoint fallisce quando il receiver non è
-dichiarato o non è registrato nessuno store delle receipt. L'handler viene
+o un gruppo. Un receiver non dichiarato, o uno store delle receipt mancante,
+fallisce quando gli endpoint vengono costruiti la prima volta, di solito alla
+prima richiesta, non all'avvio dell'host. L'handler viene
 eseguito solo per un messaggio valido, recente e visto per la prima volta,
 legge i byte verificati e trova il messaggio in `IWebhookReceiptFeature`
 (receiver, partizione, id e timestamp firmato):
@@ -82,8 +83,15 @@ receiver.SecretsAsync = async (http, ct) =>
 ```
 
 Una partizione contiene da 0 a 200 lettere ASCII, cifre, `.`, `_`, `:`, `/` o
-`-`; le chiavi sono da 1 a 3 array di byte non vuoti.
+`-`; le chiavi sono da 1 a 3 array di byte non vuoti. Una partizione fuori
+dalla sua grammatica risponde 500 senza eseguire l'handler.
 `WebhookReceiverKeys.ToString()` non scrive nessuna chiave.
+
+- `SecretsAsync` viene eseguito prima che il body venga letto. Prendi la
+  partizione dalla route, dall'host o da un header, mai dal body.
+- Delle chiavi si controlla solo che non siano vuote: Tasselli non distingue
+  una chiave debole da una forte. Usa chiavi di almeno 24 byte, il minimo di
+  Standard Webhooks.
 
 ## Schemi
 
@@ -173,8 +181,10 @@ parametri, in quest'ordine:
 
 Se lo store lancia un'eccezione, la richiesta risponde 503 e l'handler non
 viene eseguito: un messaggio non viene mai eseguito senza essere registrato. Se
-lo store fallisce dopo un 2xx, l'errore viene registrato nei log e la receipt
-resta in elaborazione finché il suo lease non finisce.
+lo store non riesce a completare o rilasciare la receipt dopo l'handler, la
+risposta dell'handler resta, l'errore viene registrato nei log e contato
+`store-failed`, e la receipt resta in elaborazione finché il suo lease non
+finisce.
 
 Cosa può sapere un chiamante non autenticato: se una route di ricezione esiste
 (401 o 413 contro 404), nulla su segreti, partizioni o id.

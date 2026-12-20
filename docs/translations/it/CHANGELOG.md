@@ -174,9 +174,9 @@
   `Retry-After: 5`, e un errore dello store 503 senza l'handler. Un 2xx segna
   la receipt come elaborata per `ReplayWindow`; un'eccezione o un altro status
   la elimina, ed entrambe le operazioni sono condizionate dal token del lease.
-  L'handler trova il messaggio in `IWebhookReceiptFeature`. La costruzione
-  dell'endpoint fallisce senza il receiver dichiarato o uno store delle
-  receipt (RFC 0014).
+  L'handler trova il messaggio in `IWebhookReceiptFeature`. Senza il receiver
+  dichiarato o uno store delle receipt, gli endpoint falliscono quando vengono
+  costruiti la prima volta, di solito alla prima richiesta (RFC 0014).
 - Store delle receipt: `AddTasselliWebhookReceipts<TContext>()`
   sulla `IDbContextFactory<TContext>` dell'host, senza il router dei tenant,
   con una pulizia oraria in pagine da 1.000, e

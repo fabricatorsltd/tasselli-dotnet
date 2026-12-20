@@ -26,9 +26,9 @@ app.MapPost("/hooks/billing", HandleBilling).RequireWebhookSignature("billing");
 
 `AddTasselliWebhookReceiver(name, configure)` declares a receiver; the name is
 1 to 64 of `a-z`, `0-9`, `.`, `_` and `-`, and a name declared twice throws.
-`RequireWebhookSignature(name)` protects an endpoint or a group. The endpoint
-fails to build when the receiver is not declared or no receipt store is
-registered. The handler runs only for a valid, fresh, first-seen message, reads
+`RequireWebhookSignature(name)` protects an endpoint or a group. A receiver
+that is not declared, or a missing receipt store, fails when the endpoints are
+first built, usually at the first request, not at host start. The handler runs only for a valid, fresh, first-seen message, reads
 the verified bytes, and finds the message in `IWebhookReceiptFeature`
 (receiver, partition, id and signed timestamp):
 
@@ -78,8 +78,15 @@ receiver.SecretsAsync = async (http, ct) =>
 ```
 
 A partition holds 0 to 200 ASCII letters, digits, `.`, `_`, `:`, `/` or `-`;
-the keys are 1 to 3 non-empty byte arrays. `WebhookReceiverKeys.ToString()`
+the keys are 1 to 3 non-empty byte arrays. A partition outside its grammar
+answers 500 without running the handler. `WebhookReceiverKeys.ToString()`
 writes no key.
+
+- `SecretsAsync` runs before the body is read. Take the partition from the
+  route, the host or a header, never from the body.
+- The keys are only checked to be non-empty: Tasselli cannot tell a weak key
+  from a strong one. Use keys of at least 24 bytes, the Standard Webhooks
+  minimum.
 
 ## Schemes
 
@@ -164,8 +171,10 @@ this order:
    whose lease ended and was reclaimed by a retry changes nothing.
 
 If the store throws, the request answers 503 and the handler does not run: a
-message never runs unrecorded. If the store fails after a 2xx, the error is
-logged and the receipt stays in processing until its lease ends.
+message never runs unrecorded. If the store fails to complete or release the
+receipt after the handler, the handler's answer is kept, the error is logged
+and counted `store-failed`, and the receipt stays in processing until its lease
+ends.
 
 What an unauthenticated caller can learn: whether a receiver route exists (401
 or 413 against 404), nothing about secrets, partitions or ids.

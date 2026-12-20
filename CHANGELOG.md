@@ -159,8 +159,9 @@
   503 without the handler. A 2xx marks the receipt processed for
   `ReplayWindow`; an exception or another status deletes it, and both are
   conditioned on the lease token. The handler finds the message in
-  `IWebhookReceiptFeature`. The endpoint fails to build without the declared
-  receiver or a receipt store (RFC 0014).
+  `IWebhookReceiptFeature`. Without the declared receiver or a receipt store,
+  the endpoints fail when they are first built, usually at the first request
+  (RFC 0014).
 - Receipt stores: `AddTasselliWebhookReceipts<TContext>()` on the
   host's `IDbContextFactory<TContext>`, without the tenant router, with an
   hourly purge in pages of 1,000, and `AddTasselliWebhookMemoryReceipts()` for
