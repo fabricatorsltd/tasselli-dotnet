@@ -418,10 +418,10 @@ The route runs these steps in order:
    verified or locked: one answer, 409 `Authentication.ActionChallengeExpired`.
 2. Refuse during the cooldown of the subject and action: 429
    `Authentication.ActionConfirmationLimit` with `Retry-After`.
-3. Compare the phrase. Both sides are normalized to NFC, lose the
-   bidirectional embeddings, overrides and isolates (U+202A to U+202E, U+2066
-   to U+2069), which only change the order text is shown in, are trimmed, and
-   are upper-cased with the invariant culture unless `PhraseCaseSensitive`. A
+3. Compare the phrase. Both sides lose the bidirectional embeddings,
+   overrides and isolates (U+202A to U+202E, U+2066 to U+2069), which only
+   change the order text is shown in, are then normalized to NFC, are trimmed,
+   and are upper-cased with the invariant culture unless `PhraseCaseSensitive`. A
    mismatch spends an attempt and answers 400 `Authentication.ActionPhraseMismatch`
    with `attemptsLeft`; the last one locks the challenge and starts the
    cooldown (429). The proof is not redeemed on a mismatch.

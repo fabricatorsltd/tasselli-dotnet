@@ -552,6 +552,12 @@ public sealed class ActionPayloadTests
             "A\u200FB",
             ActionDigests.NormalizePhrase("a\u200Fb", false)
         );
+        // A control between a letter and its combining mark: the typed
+        // precomposed letter matches.
+        Assert.Equal(
+            ActionDigests.NormalizePhrase("\u00E9", false),
+            ActionDigests.NormalizePhrase("e\u202C\u0301", false)
+        );
         // Letters still count, in their stored order.
         Assert.NotEqual(
             ActionDigests.PhraseDigest("c1", "\u202Egnp.exe", false),

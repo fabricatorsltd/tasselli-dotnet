@@ -425,14 +425,14 @@ La route esegue questi passi, in ordine:
    `Authentication.ActionChallengeExpired`.
 2. Rifiuta durante il cooldown del soggetto e dell'azione: 429
    `Authentication.ActionConfirmationLimit` con `Retry-After`.
-3. Confronta la frase. Entrambi i lati vengono normalizzati in NFC, privati
-   degli embedding, override e isolate bidirezionali (da U+202A a U+202E, da
-   U+2066 a U+2069), che cambiano solo l'ordine in cui il testo viene mostrato,
-   privati degli spazi ai bordi e, salvo `PhraseCaseSensitive`, portati in maiuscolo con la
-   cultura invariante. Una frase errata consuma un tentativo e risponde 400
-   `Authentication.ActionPhraseMismatch` con `attemptsLeft`; l'ultimo blocca la
-   challenge e avvia il cooldown (429). La prova non viene riscattata in caso di
-   frase errata.
+3. Confronta la frase. Entrambi i lati vengono privati degli embedding,
+   override e isolate bidirezionali (da U+202A a U+202E, da U+2066 a U+2069),
+   che cambiano solo l'ordine in cui il testo viene mostrato, poi normalizzati
+   in NFC, privati degli spazi ai bordi e, salvo `PhraseCaseSensitive`, portati
+   in maiuscolo con la cultura invariante. Una frase errata consuma un
+   tentativo e risponde 400 `Authentication.ActionPhraseMismatch` con
+   `attemptsLeft`; l'ultimo blocca la challenge e avvia il cooldown (429). La
+   prova non viene riscattata in caso di frase errata.
 4. Controlla il livello di garanzia: l'autenticazione propria della sessione, una
    finestra di elevazione quando la challenge la consente, oppure la prova di
    verifica rafforzata, rispetto al requisito registrato nella challenge. Un

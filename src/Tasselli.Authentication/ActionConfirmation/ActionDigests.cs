@@ -121,16 +121,17 @@ internal static class ActionDigests
                 + NormalizePhrase(phrase, caseSensitive)
         );
 
-    // NFC, without the bidirectional embeddings, overrides and isolates
-    // (U+202A to U+202E, U+2066 to U+2069), trimmed and, unless case
+    // Without the bidirectional embeddings, overrides and isolates (U+202A to
+    // U+202E, U+2066 to U+2069), then NFC, trimmed and, unless case
     // sensitive, folded with the invariant culture, on both sides of a
     // comparison. The controls only change the order text is shown in, and the
     // Kit shows the phrase without them, so the person types it without them.
     internal static string NormalizePhrase(string phrase, bool caseSensitive)
     {
-        string text = WithoutBidiControls(
-                phrase.Normalize(NormalizationForm.FormC)
-            )
+        // Removed before NFC, so a control between a letter and its
+        // combining mark does not keep them apart.
+        string text = WithoutBidiControls(phrase)
+            .Normalize(NormalizationForm.FormC)
             .Trim();
         return caseSensitive ? text : text.ToUpperInvariant();
     }
