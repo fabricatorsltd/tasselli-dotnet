@@ -613,6 +613,18 @@ public sealed class AccessPolicyEdgeTests
         Assert.Equal(
             RuleCode,
             Fails(() =>
+                AccessPolicyValidator.ValidateTenantId("tenant-1\nx")
+            ).Code
+        );
+        Assert.Equal(
+            RuleCode,
+            Fails(() =>
+                AccessPolicyValidator.ValidateTenantId("tenant\u0000")
+            ).Code
+        );
+        Assert.Equal(
+            RuleCode,
+            Fails(() =>
                 AccessPolicyValidator.ValidateTenantRules(
                     "",
                     [],

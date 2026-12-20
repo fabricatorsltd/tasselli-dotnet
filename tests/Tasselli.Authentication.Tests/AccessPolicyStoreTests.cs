@@ -174,6 +174,15 @@ public sealed class AccessPolicyStoreTests
                 default
             )
         );
+        await Code(
+            "Authentication.InvalidAccessRule",
+            store.PutZoneAsync(
+                "tenant-1\nforged entry",
+                TenantZone("office", "203.0.113.0/24"),
+                f.ByStaff,
+                default
+            )
+        );
         Assert.Equal(before, f.Creates);
     }
 

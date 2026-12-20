@@ -212,8 +212,9 @@
 - Documentation: the change feed section of the pagination guide, and its
   Italian copy (#37).
 - Tenant network zones: a tenant id with a control character, such as a line
-  break, gets no tenant snapshot and so no relaxation, as an id that is not
-  valid does; it can no longer forge an entry in a text log.
+  break, is now refused like any invalid id, so it can no longer forge an entry
+  in a text log. Writes refuse it with `Authentication.InvalidAccessRule`, and
+  reads give no snapshot, so the tenant's zone points fail closed with 503.
 - Upgrade note: `Tasselli.Webhooks` uses internals of `Tasselli.Kernel`,
   `Tasselli.Webhooks.AspNetCore` uses internals of `Tasselli.Webhooks`, and
   `Tasselli.Webhooks.EntityFrameworkCore` and `Tasselli.Search.AspNetCore` use

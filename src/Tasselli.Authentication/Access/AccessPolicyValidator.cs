@@ -220,10 +220,15 @@ public static class AccessPolicyValidator
         ValidateCountryList(conditions.AllowOnlyCountries);
     }
 
-    /// <summary>Validates a tenant id: 1 to 128 characters of valid UTF-16, the same tenant ids the rest of Tasselli accepts.</summary>
+    /// <summary>Validates a tenant id: 1 to 128 characters of valid UTF-16 without control characters.</summary>
     public static void ValidateTenantId(string? tenantId)
     {
-        if (!IsText(tenantId, 128, plain: false))
+        // A control character, such as a line break, could forge an entry in
+        // a text log wherever the id is logged.
+        if (
+            !IsText(tenantId, 128, plain: false)
+            || tenantId!.Any(char.IsControl)
+        )
         {
             throw RuleError();
         }

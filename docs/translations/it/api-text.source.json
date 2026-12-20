@@ -1995,7 +1995,7 @@
   "Validated provider identity. OAuth API data is not a signed OIDC claim or MFA proof.",
   "Validates a list of runtime blocks as a snapshot: unique ids, every block valid except that an expiry already past is allowed, and at most 256 blocks still in force at now. An expired block no longer matches, so it does not count against the cap until it is purged.",
   "Validates a runtime block at its write: id, reason, networks (no overlap with the host zones, BffPeers and the infrastructure networks, IPv6 at least a /64) and an expiry in the future and at most 90 days away, unless Permanent, which needs no expiry.",
-  "Validates a tenant id: 1 to 128 characters of valid UTF-16, the same tenant ids the rest of Tasselli accepts.",
+  "Validates a tenant id: 1 to 128 characters of valid UTF-16 without control characters.",
   "Validates an opaque audit actor key: 1-128 ASCII letters, digits, '.', '_', ':' or '-'.",
   "Validates country lists: at most 250 uppercase two-letter codes each.",
   "Validates every entry with the runtime block rules (width, IPv6 at least a /64, no overlap with the host zones, BffPeers and the infrastructure networks) and builds the set. One invalid entry throws Authentication.InvalidNetworkZone; the number of entries has no cap.",
