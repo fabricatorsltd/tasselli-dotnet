@@ -23,7 +23,7 @@ public interface IWebhookReceiptFeature
     /// <summary>The receiver name.</summary>
     string Receiver { get; }
 
-    /// <summary>The partition of the keys that verified the message; empty for static secrets.</summary>
+    /// <summary>The partition of the keys that verified the message; empty for static secrets. It is not signed: the handler checks that the tenant the payload names is this partition.</summary>
     string Partition { get; }
 
     /// <summary>The message id, or the lowercase hex SHA-256 of the body for a scheme that carries no id.</summary>
@@ -235,8 +235,10 @@ internal sealed record WebhookReceiptFeature(
 }
 
 // The steps of RequireWebhookSignature, in order: the declared size, the
-// keys, the body read up to the limit, the signature, the receipt, the
-// handler, then the receipt's completion or release.
+// body read up to the limit, the keys, the signature, the receipt, the
+// handler, then the receipt's completion or release. The body is read before
+// the keys so an oversized body answers 413 whether or not the partition
+// exists.
 internal static class WebhookReceiverFilter
 {
     private const string Processed = "processed";
@@ -280,12 +282,21 @@ internal static class WebhookReceiverFilter
             context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
             return;
         }
+        byte[]? body = await ReadAsync(context, options.MaximumBodyBytes);
+        if (body is null)
+        {
+            Count(logger, name, TooLarge);
+            context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+            return;
+        }
         WebhookReceiverKeys? keys = options.SecretsAsync is { } find
             ? await find(context, context.RequestAborted)
             : StaticKeys
                 .GetValue(options, static value => new(value.StaticKeys()))
                 .Value;
-        if (keys is null)
+        // A partition outside its grammar, such as a raw route value with a
+        // trailing space, is answered as unknown keys: a caller can reach it.
+        if (keys is null || !WebhookReceiverText.IsPartition(keys.Partition))
         {
             Count(logger, name, UnknownKeys);
             await RefuseAsync(context);
@@ -296,15 +307,8 @@ internal static class WebhookReceiverFilter
             throw new InvalidOperationException(
                 "SecretsAsync of the webhook receiver "
                     + name
-                    + " returned a partition or keys outside their grammar."
+                    + " returned keys outside their grammar."
             );
-        }
-        byte[]? body = await ReadAsync(context, options.MaximumBodyBytes);
-        if (body is null)
-        {
-            Count(logger, name, TooLarge);
-            context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
-            return;
         }
         // The handler and model binding read the verified bytes.
         context.Request.Body = new MemoryStream(body, writable: false);
@@ -558,7 +562,9 @@ internal static class WebhookReceiverFilter
 }
 
 // The detection signals of receivers, each limited to one per key and hour
-// on this node. The detail names no partition, id or key.
+// on this node. The detail names no partition, id or key. The stale keys are
+// one per declared receiver and kept apart from the source keys, so sources
+// that fill their map cannot silence the stale rule.
 internal sealed class WebhookReceiverSignals(
     IServiceProvider services,
     TimeProvider clock
@@ -579,8 +585,13 @@ internal sealed class WebhookReceiverSignals(
         StringComparer.Ordinal
     );
 
+    private readonly ConcurrentDictionary<string, long> _stale = new(
+        StringComparer.Ordinal
+    );
+
     public void SignatureInvalid(string receiver, string source) =>
         Write(
+            _last,
             SignatureInvalidRule + ":" + receiver + ":" + source,
             SignatureInvalidRule,
             source,
@@ -591,6 +602,7 @@ internal sealed class WebhookReceiverSignals(
 
     public void Stale(string receiver) =>
         Write(
+            _stale,
             StaleRule + ":" + receiver,
             StaleRule,
             null,
@@ -599,7 +611,13 @@ internal sealed class WebhookReceiverSignals(
                 + " had a valid signature and a timestamp outside the tolerance."
         );
 
-    private void Write(string key, string rule, string? source, string detail)
+    private void Write(
+        ConcurrentDictionary<string, long> last,
+        string key,
+        string rule,
+        string? source,
+        string detail
+    )
     {
         if (_writer is not { } writer)
         {
@@ -607,25 +625,25 @@ internal sealed class WebhookReceiverSignals(
         }
         DateTimeOffset now = clock.GetUtcNow();
         long ticks = now.UtcTicks;
-        if (_last.Count >= MaximumKeys)
+        if (last.Count >= MaximumKeys)
         {
             foreach (
-                KeyValuePair<string, long> old in _last.Where(item =>
+                KeyValuePair<string, long> old in last.Where(item =>
                     item.Value < ticks - Hour
                 )
             )
             {
-                _last.TryRemove(old.Key, out _);
+                last.TryRemove(old.Key, out _);
             }
             // Many sources in one hour: a new key is not tracked and raises
             // no signal, so no tracked key loses its limit.
-            if (_last.Count >= MaximumKeys && !_last.ContainsKey(key))
+            if (last.Count >= MaximumKeys && !last.ContainsKey(key))
             {
                 return;
             }
         }
         bool send = false;
-        _last.AddOrUpdate(
+        last.AddOrUpdate(
             key,
             _ =>
             {

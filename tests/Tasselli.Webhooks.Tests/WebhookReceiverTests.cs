@@ -892,27 +892,142 @@ public sealed class WebhookReceiverTests
     }
 
     [Fact]
-    public async Task APartitionOutsideItsGrammarAnswers500WithoutTheHandler()
+    public async Task APartitionOutsideItsGrammarIsAnsweredAsUnknownKeysWithoutLogging()
     {
+        // A lookup that matches the route value loosely, as a case- and
+        // trailing-space-insensitive collation does, but returns the raw
+        // value: a caller reaches a partition outside the grammar.
         byte[] key = StandardKey();
+        using var logs = new WarningLogs();
         await using ReceiverFixture fixture = await ReceiverFixture.CreateAsync(
-            receiver =>
+            name: "tenants",
+            configure: receiver =>
             {
                 receiver.Secrets = [];
-                receiver.SecretsAsync = (_, _) =>
-                    ValueTask.FromResult<WebhookReceiverKeys?>(
-                        new WebhookReceiverKeys("tenant a", [key])
+                receiver.SecretsAsync = (http, _) =>
+                {
+                    string tenant = (string)http.Request.RouteValues["tenant"]!;
+                    return ValueTask.FromResult(
+                        tenant.TrimEnd() == "acme"
+                            ? new WebhookReceiverKeys(tenant, [key])
+                            : null
                     );
-            }
+                };
+            },
+            route: "/hooks/{tenant}",
+            logs: logs
         );
-        using HttpResponseMessage response = await fixture.SendStandardAsync(
-            "/hooks/billing",
-            "msg_1",
-            key: key
+        string unknownText = "";
+        string spacedText = "";
+        HttpStatusCode spacedStatus = 0;
+        List<string> outcomes = await OutcomesAsync(async () =>
+        {
+            using HttpResponseMessage unknown = await fixture.SendStandardAsync(
+                "/hooks/other",
+                "msg_1",
+                key: key
+            );
+            unknownText = await unknown.Content.ReadAsStringAsync();
+            using HttpResponseMessage spaced = await fixture.SendStandardAsync(
+                "/hooks/acme%20",
+                "msg_1",
+                key: key
+            );
+            spacedStatus = spaced.StatusCode;
+            spacedText = await spaced.Content.ReadAsStringAsync();
+        });
+        Assert.Equal(HttpStatusCode.Unauthorized, spacedStatus);
+        Assert.Equal(Strip(unknownText), Strip(spacedText));
+        Assert.Equal(
+            ["outcome=unknown-keys", "outcome=unknown-keys"],
+            outcomes
         );
-        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Empty(logs.Lines);
         Assert.Equal(0, fixture.Runs);
         Assert.Equal(0, await fixture.Receipts.CountAsync());
+    }
+
+    [Fact]
+    public async Task ACanonicalPartitionRunsCaseVariantsOfTheRouteOnce()
+    {
+        // The documented lookup: the route value finds the tenant in any
+        // case, and the partition is the tenant's canonical id.
+        byte[] key = StandardKey();
+        await using ReceiverFixture fixture = await ReceiverFixture.CreateAsync(
+            name: "tenants",
+            configure: receiver =>
+            {
+                receiver.Secrets = [];
+                receiver.SecretsAsync = (http, _) =>
+                    ValueTask.FromResult(
+                        string.Equals(
+                            (string?)http.Request.RouteValues["tenant"],
+                            "acme",
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                            ? new WebhookReceiverKeys("tenant-17", [key])
+                            : null
+                    );
+            },
+            route: "/hooks/{tenant}"
+        );
+        foreach (string path in new[] { "/hooks/acme", "/hooks/ACME" })
+        {
+            using HttpResponseMessage response =
+                await fixture.SendStandardAsync(path, "msg_1", key: key);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+        Assert.Equal(1, fixture.Runs);
+        Assert.Equal("tenant-17", fixture.Features.Single().Partition);
+    }
+
+    [Fact]
+    public async Task AnOversizedBodyAnswersTheSameForAKnownAndAnUnknownPartition()
+    {
+        byte[] key = StandardKey();
+        int lookups = 0;
+        await using ReceiverFixture fixture = await ReceiverFixture.CreateAsync(
+            name: "tenants",
+            configure: receiver =>
+            {
+                receiver.MaximumBodyBytes = 1024;
+                receiver.Secrets = [];
+                receiver.SecretsAsync = (http, _) =>
+                {
+                    Interlocked.Increment(ref lookups);
+                    return ValueTask.FromResult(
+                        (string?)http.Request.RouteValues["tenant"] == "a"
+                            ? new WebhookReceiverKeys("tenant-a", [key])
+                            : null
+                    );
+                };
+            },
+            route: "/hooks/{tenant}"
+        );
+        var statuses = new List<HttpStatusCode>();
+        foreach (string path in new[] { "/hooks/a", "/hooks/unknown" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path)
+            {
+                Content = new StreamContent(
+                    new MemoryStream(new byte[64 * 1024])
+                ),
+            };
+            request.Headers.TransferEncodingChunked = true;
+            using HttpResponseMessage response = await fixture.Client.SendAsync(
+                request
+            );
+            statuses.Add(response.StatusCode);
+        }
+        Assert.Equal(
+            [
+                HttpStatusCode.RequestEntityTooLarge,
+                HttpStatusCode.RequestEntityTooLarge,
+            ],
+            statuses
+        );
+        Assert.Equal(0, lookups);
+        Assert.Equal(0, fixture.Runs);
     }
 
     [Fact]
@@ -978,24 +1093,53 @@ public sealed class WebhookReceiverTests
             .BuildServiceProvider();
         var signals = new WebhookReceiverSignals(provider, clock);
         signals.Stale("billing");
-        for (int index = 1; index < WebhookReceiverSignals.MaximumKeys; index++)
+        for (int index = 0; index < WebhookReceiverSignals.MaximumKeys; index++)
         {
             signals.SignatureInvalid("billing", "ip:10.0." + index);
         }
-        Assert.Equal(WebhookReceiverSignals.MaximumKeys, writer.Written.Count);
+        Assert.Equal(
+            WebhookReceiverSignals.MaximumKeys + 1,
+            writer.Written.Count
+        );
         // The map is full: a new source is not tracked and raises nothing,
         // and the tracked keys keep their limits.
         signals.SignatureInvalid("billing", "ip:192.0.2.1");
         signals.Stale("billing");
         signals.SignatureInvalid("billing", "ip:10.0.1");
-        Assert.Equal(WebhookReceiverSignals.MaximumKeys, writer.Written.Count);
+        Assert.Equal(
+            WebhookReceiverSignals.MaximumKeys + 1,
+            writer.Written.Count
+        );
         // An hour later the old keys go and new ones are tracked again.
         clock.Advance(TimeSpan.FromHours(1) + TimeSpan.FromSeconds(1));
         signals.SignatureInvalid("billing", "ip:192.0.2.1");
         signals.Stale("billing");
         Assert.Equal(
-            WebhookReceiverSignals.MaximumKeys + 2,
+            WebhookReceiverSignals.MaximumKeys + 3,
             writer.Written.Count
+        );
+    }
+
+    [Fact]
+    public void SourcesThatFillTheMapDoNotSilenceTheStaleRule()
+    {
+        var writer = new ReceiverSignals();
+        var clock = new TestClock(WebhookStoreFixture.Start);
+        ServiceProvider provider = new ServiceCollection()
+            .AddSingleton<ISecuritySignalWriter>(writer)
+            .BuildServiceProvider();
+        var signals = new WebhookReceiverSignals(provider, clock);
+        for (int index = 0; index < WebhookReceiverSignals.MaximumKeys; index++)
+        {
+            signals.SignatureInvalid("billing", "ip:10.0." + index);
+        }
+        signals.SignatureInvalid("billing", "ip:192.0.2.1");
+        Assert.Equal(WebhookReceiverSignals.MaximumKeys, writer.Written.Count);
+        signals.Stale("billing");
+        signals.Stale("billing");
+        Assert.Equal(
+            [WebhookReceiverSignals.StaleRule],
+            writer.Rules().Skip(WebhookReceiverSignals.MaximumKeys)
         );
     }
 
@@ -1185,6 +1329,46 @@ public sealed class WebhookReceiverTests
             throw new NotSupportedException();
     }
 
+    // The warnings, errors and exceptions any component logs.
+    private sealed class WarningLogs : ILoggerProvider
+    {
+        public List<string> Lines { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) =>
+            new Capture(this, categoryName);
+
+        public void Dispose() { }
+
+        private sealed class Capture(WarningLogs owner, string category)
+            : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter
+            )
+            {
+                if (logLevel < LogLevel.Warning && exception is null)
+                {
+                    return;
+                }
+                lock (owner.Lines)
+                {
+                    owner.Lines.Add(
+                        category + ": " + formatter(state, exception)
+                    );
+                }
+            }
+        }
+    }
+
     private sealed class ReceiverSignals : ISecuritySignalWriter
     {
         public List<SecuritySignal> Written { get; } = [];
@@ -1242,7 +1426,8 @@ public sealed class WebhookReceiverTests
             IWebhookReceiptStore? store = null,
             ISecuritySignalWriter? signals = null,
             bool memory = false,
-            bool server = false
+            bool server = false,
+            ILoggerProvider? logs = null
         )
         {
             var fixture = new ReceiverFixture
@@ -1257,6 +1442,10 @@ public sealed class WebhookReceiverTests
             );
             builder.WebHost.UseTestServer();
             builder.Logging.ClearProviders();
+            if (logs is not null)
+            {
+                builder.Logging.AddProvider(logs);
+            }
             IServiceCollection services = builder.Services;
             services.AddSingleton<TimeProvider>(fixture.Clock);
             if (signals is not null)
