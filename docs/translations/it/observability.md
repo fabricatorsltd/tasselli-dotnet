@@ -493,8 +493,8 @@ impostazione.
 Il secondo provider esporta solo con l'exporter OTLP delle metriche di
 Tasselli. Un reader o un exporter che aggiungi al provider principale, come
 Prometheus, non riceve quelle metriche, e con l'esportazione OTLP delle
-metriche spenta non vengono raccolte. Le tue view e le opzioni del tuo exporter
-valgono solo per il provider principale.
+metriche spenta non vengono raccolte. Le tue view, le opzioni del tuo exporter e
+gli attributi della tua resource valgono solo per il provider principale.
 
 ## Tenere le destinazioni in uscita fuori dalla telemetria
 

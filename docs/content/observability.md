@@ -454,8 +454,8 @@ two meters stay on the main provider and follow your setting.
 The second provider exports only through Tasselli's OTLP metrics exporter. A
 reader or exporter you add to the main provider, such as Prometheus, does not
 receive those metrics, and with OTLP metrics export off they are not
-collected. Your own views and exporter options apply to the main provider
-only.
+collected. Your own views, exporter options and resource attributes apply
+to the main provider only.
 
 ## Keep outbound destinations out of telemetry
 
