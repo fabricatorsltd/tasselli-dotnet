@@ -301,6 +301,37 @@ public sealed class UsageHttpTests
     }
 
     [Fact]
+    public async Task ARestrictedSessionIsForbiddenEvenWhereTheHostAdmitsIt()
+    {
+        await using ApiHost host = await ApiHost.StartAsync();
+        using HttpClient restricted = host.Client(
+            ApiHost.Caller(restricted: true)
+        );
+
+        using HttpResponseMessage events = await PostAsync(
+            restricted,
+            Events,
+            """{"events":[]}"""
+        );
+        await AssertFailureAsync(
+            events,
+            HttpStatusCode.Forbidden,
+            UsageErrors.Forbidden
+        );
+        foreach (string path in new[] { "/frequent", "/recent", "/settings" })
+        {
+            using HttpResponseMessage read = await restricted.GetAsync(
+                ApiHost.UsagePath + path
+            );
+            await AssertFailureAsync(
+                read,
+                HttpStatusCode.Forbidden,
+                UsageErrors.Forbidden
+            );
+        }
+    }
+
+    [Fact]
     public async Task ANonSessionPrincipalAndANullScopeAnswerForbiddenAndAScopeFailureUnavailable()
     {
         await using ApiHost host = await ApiHost.StartAsync();

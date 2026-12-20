@@ -303,7 +303,8 @@ four decimals, and carries no per-provider counts and no total.
 The search is a POST so that the query never appears in a URL, where access
 logs, proxies and browser history would keep it. The body is read up to its cap
 and no further; a larger body answers 400 `Search.InvalidInput`. The caller is
-the Tasselli session (an API key principal answers 403), the scope comes from
+the Tasselli session (an API key principal and a restricted session answer
+403, even under a group with `AllowRestrictedSession()`), the scope comes from
 the scope source and `IPermissionRequestBinder.BindAsync(user, scope)` receives
 the `WorkScope` as its resource object. Answers are the result envelope with
 `Cache-Control: no-store`:

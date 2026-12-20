@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -10,6 +11,7 @@ using Tasselli.Authentication.AspNetCore;
 using Tasselli.Infrastructure.Search;
 using Tasselli.Infrastructure.Usage;
 using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Security;
 using Tasselli.Kernel.Security.Authorization;
 using Tasselli.Search.AspNetCore;
 using static Tasselli.Search.Tests.SearchHarness;
@@ -350,6 +352,61 @@ public sealed class SearchHttpTests
             InteractiveSessionDefaults.ActorKeyClaim,
             SessionPrincipal.ActorKeyClaim
         );
+        Assert.Equal(
+            InteractiveSessionDefaults.RestrictionClaim,
+            SessionPrincipal.RestrictionClaim
+        );
+    }
+
+    [Fact]
+    public async Task ARestrictedSessionIsForbiddenEvenWhereTheHostAdmitsIt()
+    {
+        await using ApiHost host = await ApiHost.StartAsync();
+        using HttpClient restricted = host.Client(
+            ApiHost.Caller(restricted: true)
+        );
+
+        using HttpResponseMessage answer = await PostAsync(
+            restricted,
+            """{"query":"abcd"}"""
+        );
+
+        await AssertFailureAsync(
+            answer,
+            HttpStatusCode.Forbidden,
+            SearchErrors.Forbidden
+        );
+        Assert.Equal(0, host.Scripts.Of<TagA>().Constructed);
+        // A product's own RecordAsync call refuses it too.
+        Assert.NotNull(UsageCallers.From(Session(restricted: false)));
+        Assert.Null(UsageCallers.From(Session(restricted: true)));
+
+        static ClaimsPrincipal Session(bool restricted) =>
+            new(
+                new ClaimsIdentity(
+                    [
+                        new(
+                            InteractiveSessionDefaults.AuthorityClaim,
+                            Authority
+                        ),
+                        new(TasselliClaimTypes.UserId, Id(1).ToString("D")),
+                        new(
+                            InteractiveSessionDefaults.SessionIdClaim,
+                            Id(2).ToString("N")
+                        ),
+                        .. restricted
+                            ? new Claim[]
+                            {
+                                new(
+                                    InteractiveSessionDefaults.RestrictionClaim,
+                                    "SetupRequired"
+                                ),
+                            }
+                            : [],
+                    ],
+                    InteractiveSessionDefaults.Scheme
+                )
+            );
     }
 
     [Fact]

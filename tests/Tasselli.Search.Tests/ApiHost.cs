@@ -24,7 +24,9 @@ using Tasselli.Search.AspNetCore;
 namespace Tasselli.Search.Tests;
 
 // A web host with the search and usage routes over scripted providers and the
-// memory usage store. X-Caller "user[:imp]" signs in a Tasselli session;
+// memory usage store. X-Caller "user[:imp][:res]" signs in a Tasselli session,
+// impersonated with imp and restricted with res, as a route that admits
+// restricted sessions would;
 // X-ApiKey signs in an API key principal; X-Scope "none" makes the scope
 // source answer null and "fail" makes it throw; X-Bind "none" makes the binder
 // answer null, "fail" makes it throw.
@@ -164,9 +166,14 @@ internal sealed class ApiHost : IAsyncDisposable
         return new ApiHost(app);
     }
 
-    public static string Caller(int user = 1, bool impersonated = false) =>
+    public static string Caller(
+        int user = 1,
+        bool impersonated = false,
+        bool restricted = false
+    ) =>
         user.ToString(CultureInfo.InvariantCulture)
-        + (impersonated ? ":imp" : "");
+        + (impersonated ? ":imp" : "")
+        + (restricted ? ":res" : "");
 
     public HttpClient Client(
         string? caller = null,
@@ -327,9 +334,15 @@ internal sealed class ApiHost : IAsyncDisposable
                     SearchHarness.Id(user * 1000 + 1).ToString("N")
                 )
             );
-            if (parts.Length > 1)
+            if (parts.Contains("imp"))
             {
                 claims.Add(new Claim("tasselli:actor_key", "staff-key-hash"));
+            }
+            if (parts.Contains("res"))
+            {
+                claims.Add(
+                    new Claim("tasselli:session_restriction", "SetupRequired")
+                );
             }
             return Success(new ClaimsIdentity(claims, "TasselliSession"));
         }

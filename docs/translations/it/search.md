@@ -313,7 +313,8 @@ La ricerca è una POST perché la query non compaia mai in un URL, dove log di
 accesso, proxy e cronologia del browser la conserverebbero. Il corpo è letto
 fino al suo limite e non oltre; un corpo più grande risponde 400
 `Search.InvalidInput`. Il chiamante è la sessione Tasselli (un principal con
-chiave API risponde 403), lo scope viene dalla sorgente dello scope e
+chiave API e una sessione con restrizioni rispondono 403, anche sotto un gruppo
+con `AllowRestrictedSession()`), lo scope viene dalla sorgente dello scope e
 `IPermissionRequestBinder.BindAsync(user, scope)` riceve il `WorkScope` come
 oggetto risorsa. Le risposte sono la busta del risultato con
 `Cache-Control: no-store`:
