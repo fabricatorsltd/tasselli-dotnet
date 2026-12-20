@@ -15,7 +15,8 @@ the header needs, on the read and after each write.
 ```csharp
 app.MapGet("/notes/{id:guid}", async (Guid id, NotesStore store, HttpContext http) =>
 {
-    Note? note = await store.FindAsync(id, http.RequestAborted);
+    // Scoped to the caller's tenant or owner: another tenant's note is null.
+    Note? note = await store.FindAsync(id, http.User, http.RequestAborted);
     if (note is null)
     {
         return Results.NotFound();
@@ -33,12 +34,17 @@ anything else throws `ArgumentException`, a programming error.
 Read the current version, pass it to `CheckIfMatch` and return the failure
 before you write. A route that cannot create the resource answers 404 before
 the check: RFC 9110 (13.2.1) ignores preconditions when the unconditional
-answer would be neither a 2xx nor 412.
+answer would be neither a 2xx nor 412. Find the resource within the caller's
+tenant or owner, so a resource the caller may not reach answers 404 before
+`CheckIfMatch`. A route that finds it by id alone and checks ownership only in
+the write answers 412 instead: that tells the caller the resource exists, and
+`If-Match` guesses tell it the current version.
 
 ```csharp
 app.MapPut("/notes/{id:guid}", async (Guid id, NoteInput input, NotesStore store, HttpContext http) =>
 {
-    Note? note = await store.FindAsync(id, http.RequestAborted);
+    // Scoped to the caller's tenant or owner: another tenant's note is null.
+    Note? note = await store.FindAsync(id, http.User, http.RequestAborted);
     if (note is null)
     {
         return Results.NotFound();

@@ -16,7 +16,8 @@ virgolette richieste dall'intestazione, nella lettura e dopo ogni scrittura.
 ```csharp
 app.MapGet("/notes/{id:guid}", async (Guid id, NotesStore store, HttpContext http) =>
 {
-    Note? note = await store.FindAsync(id, http.RequestAborted);
+    // Scoped to the caller's tenant or owner: another tenant's note is null.
+    Note? note = await store.FindAsync(id, http.User, http.RequestAborted);
     if (note is null)
     {
         return Results.NotFound();
@@ -35,12 +36,18 @@ programmazione.
 Leggi la versione corrente, passala a `CheckIfMatch` e restituisci l'errore
 prima di scrivere. Una route che non può creare la risorsa risponde 404 prima
 del controllo: RFC 9110 (13.2.1) ignora le precondizioni quando la risposta
-senza condizioni non sarebbe né un 2xx né 412.
+senza condizioni non sarebbe né un 2xx né 412. Cerca la risorsa dentro il
+tenant o il proprietario del chiamante, così una risorsa che il chiamante non
+può raggiungere risponde 404 prima di `CheckIfMatch`. Una route che la cerca
+solo per id e controlla la proprietà solo nella scrittura risponde invece 412:
+questo dice al chiamante che la risorsa esiste, e i tentativi con `If-Match` gli
+dicono la versione corrente.
 
 ```csharp
 app.MapPut("/notes/{id:guid}", async (Guid id, NoteInput input, NotesStore store, HttpContext http) =>
 {
-    Note? note = await store.FindAsync(id, http.RequestAborted);
+    // Scoped to the caller's tenant or owner: another tenant's note is null.
+    Note? note = await store.FindAsync(id, http.User, http.RequestAborted);
     if (note is null)
     {
         return Results.NotFound();
