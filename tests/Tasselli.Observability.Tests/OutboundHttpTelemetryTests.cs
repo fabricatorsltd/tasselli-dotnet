@@ -375,13 +375,33 @@ public sealed class OutboundHttpTelemetryTests
     }
 
     [Fact]
-    public async Task AHostSubscriptionToARedactedMeterIsStillFiltered()
+    public async Task AHostSubscriptionToARedactedMeterIsDroppedOnTheMainProvider()
+    {
+        using var environment = new EnvironmentScope(
+            ("OTEL_METRICS_EXEMPLAR_FILTER", "always_on")
+        );
+        ExemplarOutcome outcome = await ExemplarCallAsync(meters =>
+            meters.AddHttpClientInstrumentation()
+        );
+        // Exported once, from the provider without exemplars.
+        Assert.DoesNotContain(outcome.Main, x =>
+            x.Meter is HttpMeter or NameResolutionMeter
+        );
+        MetricSnapshot duration = Assert.Single(outcome.Redacted, x =>
+            x.Meter == HttpMeter && x.Name == "http.client.request.duration"
+        );
+        Assert.Empty(duration.Exemplars);
+    }
+
+    [Fact]
+    public async Task WithoutTheRedactedProviderAHostSubscriptionIsFilteredOnTheMainProvider()
     {
         using var environment = new EnvironmentScope(
             ("OTEL_METRICS_EXEMPLAR_FILTER", null)
         );
-        ExemplarOutcome outcome = await ExemplarCallAsync(meters =>
-            meters.AddHttpClientInstrumentation()
+        ExemplarOutcome outcome = await ExemplarCallAsync(
+            meters => meters.AddHttpClientInstrumentation(),
+            redactedProvider: false
         );
         MetricSnapshot duration = Assert.Single(outcome.Main, x =>
             x.Meter == HttpMeter && x.Name == "http.client.request.duration"
@@ -421,7 +441,8 @@ public sealed class OutboundHttpTelemetryTests
     // inside it; meters is the host's own metrics configuration.
     private static async Task<ExemplarOutcome> ExemplarCallAsync(
         Action<MeterProviderBuilder>? meters,
-        bool redact = true
+        bool redact = true,
+        bool redactedProvider = true
     )
     {
         WebApplicationBuilder server = WebApplication.CreateBuilder();
@@ -432,7 +453,8 @@ public sealed class OutboundHttpTelemetryTests
         await app.StartAsync();
         using var probe = new TelemetryProbe(
             options => options.RedactOutboundHttpDestinations = redact,
-            meters
+            meters,
+            redactedProvider
         );
         using var meter = new Meter(InsideMeter);
         string traceId;

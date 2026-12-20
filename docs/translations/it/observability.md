@@ -451,10 +451,12 @@ Il filtro **non protegge** in questi casi, quindi evitali:
   ancora leggere gli eventi di uno span fallito.
 - Una view di metriche che aggiungi sullo stesso strumento del driver crea un
   secondo flusso, con i tag che quella view conserva.
-- Un meter del driver a cui ti iscrivi tu sul provider principale, per nome o
-  con un carattere jolly, vi crea un secondo flusso. La view ne filtra ancora i
-  tag, ma i suoi exemplar seguono la tua impostazione e portano i tag che la
-  view toglie (vedi [Una sola pipeline](doc:observability#one-pipeline)).
+- Con l'esportazione OTLP delle metriche spenta, un meter del driver a cui ti
+  iscrivi tu sul provider principale, per nome o con un carattere jolly, è
+  filtrato dalla view, ma i suoi exemplar seguono la tua impostazione e portano
+  i tag che la view toglie (vedi
+  [Una sola pipeline](doc:observability#one-pipeline)). Con l'esportazione
+  accesa, quell'iscrizione viene scartata.
 
 Gli span dei comandi non dipendono da nessuno di questi casi.
 
@@ -473,28 +475,39 @@ richiesta che l'ha prodotta. Una dashboard lo usa per passare da un picco di
 latenza a una trace che lo ha causato. Tasselli lascia a te la scelta, nel modo
 standard di OpenTelemetry: imposta `OTEL_METRICS_EXEMPLAR_FILTER`
 (`always_on`, `trace_based` o `always_off`), oppure chiama `SetExemplarFilter`
-nel tuo `WithMetrics` dopo Tasselli. Senza nessuno dei due, OpenTelemetry .NET
-1.21.0 non registra exemplar (`AlwaysOff`), mentre il default della specifica è
-`trace_based`.
+nel tuo `WithMetrics` dopo Tasselli. Senza nessuno dei due vale il default
+dell'SDK (`AlwaysOff` in OpenTelemetry .NET 1.21.0), mentre il default della
+specifica è `trace_based`.
 
 Un exemplar porta i tag che una view toglie come attributi filtrati. Per questo
 le metriche i cui tag vengono tolti dalle view di Tasselli non portano mai
 exemplar, qualunque sia la tua scelta: `System.Net.Http` e
 `System.Net.NameResolution` con `RedactOutboundHttpDestinations` attivo, i meter
 dei driver di database e il meter dell'SDK MCP
-(`Experimental.ModelContextProtocol`). Tasselli le esporta da un secondo meter
-provider con gli exemplar spenti. Ha le stesse view, la stessa resource, lo
-stesso exporter OTLP delle metriche e lo stesso intervallo di esportazione del
-provider principale, e viene creato, svuotato e rilasciato insieme a esso. Senza
-`RedactOutboundHttpDestinations` nessuna view toglie un tag dell'HTTP in
-uscita, quindi quei due meter restano sul provider principale e seguono la tua
-impostazione.
+(`Experimental.ModelContextProtocol`). Con l'esportazione OTLP delle metriche
+accesa, Tasselli le esporta da un secondo meter provider con gli exemplar
+spenti. Ha le view di Tasselli e l'intervallo di esportazione, e legge
+endpoint, protocollo e header OTLP e gli attributi della resource
+dall'ambiente o dalla configurazione, come il provider principale. Viene
+costruito insieme al provider principale, e svuotato e rilasciato quando l'host
+rilascia il provider principale; un `ForceFlush` del provider principale non lo
+raggiunge. Senza `RedactOutboundHttpDestinations` nessuna view toglie un tag
+dell'HTTP in uscita, quindi quei due meter restano sul provider principale e
+seguono la tua impostazione.
 
 Il secondo provider esporta solo con l'exporter OTLP delle metriche di
-Tasselli. Un reader o un exporter che aggiungi al provider principale, come
-Prometheus, non riceve quelle metriche, e con l'esportazione OTLP delle
-metriche spenta non vengono raccolte. Le tue view, le opzioni del tuo exporter e
-gli attributi della tua resource valgono solo per il provider principale.
+Tasselli. Finché esiste, il provider principale scarta quei meter: un reader o
+un exporter che aggiungi a esso, come Prometheus, non li riceve, e una tua
+iscrizione a essi lì, come `AddHttpClientInstrumentation`, viene scartata
+invece di essere esportata due volte. Le tue view, le opzioni dell'exporter che
+imposti nel codice o tramite DI (`ConfigureOtlpExporter`,
+`services.Configure<OtlpExporterOptions>`, gli header impostati così) e i tuoi
+resource detector raggiungono solo il provider principale, quindi gli header
+di autenticazione OTLP impostati in DI invece che nell'ambiente o nella
+configurazione non vengono inviati con le esportazioni del secondo provider.
+Con l'esportazione OTLP delle metriche spenta il secondo provider non esiste:
+Tasselli non si iscrive a quei meter, e una tua iscrizione sul provider
+principale è filtrata dalle stesse view.
 
 ## Tenere le destinazioni in uscita fuori dalla telemetria
 
@@ -558,11 +571,13 @@ L'opzione **non protegge** in questi casi:
   conserva. Una view che imposta solo i bucket dell'istogramma conserva ogni
   tag, `server.address` compreso: dalle gli stessi `TagKeys` dell'elenco qui
   sopra.
-- `AddHttpClientInstrumentation` o `AddMeter("System.Net.Http")` nel tuo
-  `WithMetrics` iscrive il meter anche sul provider principale, un secondo
-  flusso. La view toglie ancora la destinazione dai suoi punti, ma i suoi
-  exemplar seguono la tua impostazione e portano `server.address` e
-  `server.port` (vedi [Una sola pipeline](doc:observability#one-pipeline)).
+- Con l'esportazione OTLP delle metriche spenta,
+  `AddHttpClientInstrumentation` o `AddMeter("System.Net.Http")` nel tuo
+  `WithMetrics` iscrive il meter sul provider principale. La view toglie la
+  destinazione dai suoi punti, ma i suoi exemplar seguono la tua impostazione e
+  portano `server.address` e `server.port` (vedi
+  [Una sola pipeline](doc:observability#one-pipeline)). Con l'esportazione
+  accesa, quell'iscrizione viene scartata.
 - `KeepOutboundHttpMetricTags` rifiuta le chiavi di destinazione che conosce,
   non ogni chiave che potrebbe contenerne una. Una chiave che aggiungi e che
   porta l'host con un altro nome, come `url.domain`, `destination.address` o

@@ -229,17 +229,30 @@ public static partial class ObservabilityRegistration
             .WithMetrics(metricsBuilder =>
             {
                 ConfigureMetrics(metricsBuilder, options);
-                // The views also filter a host's own subscription to a
-                // redacted meter.
-                ConfigureRedactingViews(metricsBuilder, options);
-                // Built with the main provider and disposed with it.
-                metricsBuilder.AddInstrumentation(provider =>
-                {
-                    RedactedMeterProvider redacted =
-                        provider.GetRequiredService<RedactedMeterProvider>();
-                    _ = redacted.Provider;
-                    return redacted;
-                });
+                ((IDeferredMeterProviderBuilder)metricsBuilder).Configure(
+                    (provider, builder) =>
+                    {
+                        // Built with the main provider and disposed with it.
+                        RedactedMeterProvider redacted =
+                            provider.GetRequiredService<RedactedMeterProvider>();
+                        builder.AddInstrumentation(() => redacted);
+                        if (redacted.Provider is null)
+                        {
+                            // A host's own subscription to a redacted meter
+                            // is filtered here.
+                            ConfigureRedactingViews(builder, options);
+                            return;
+                        }
+                        // It is exported there, so a host's own subscription
+                        // here is dropped: no second series, no exemplar.
+                        HashSet<string> names = RedactedMeterNames(options);
+                        builder.AddView(instrument =>
+                            names.Contains(instrument.Meter.Name)
+                                ? MetricStreamConfiguration.Drop
+                                : null
+                        );
+                    }
+                );
                 if (metrics.Enabled)
                 {
                     metricsBuilder.AddOtlpExporter(metrics.Configure);
@@ -303,6 +316,21 @@ public static partial class ObservabilityRegistration
         {
             metrics.AddMeter("Microsoft.EntityFrameworkCore");
         }
+    }
+
+    // OpenTelemetry matches meter names ignoring case.
+    private static HashSet<string> RedactedMeterNames(
+        ObservabilityOptions options
+    )
+    {
+        HashSet<string> names = DatabaseTelemetry.DriverMeters(options);
+        names.Add(TelemetryNames.McpSdk);
+        if (options.RedactOutboundHttpDestinations)
+        {
+            names.Add(OutboundHttpTelemetry.HttpSourceName);
+            names.Add(OutboundHttpTelemetry.NameResolutionMeterName);
+        }
+        return names;
     }
 
     private static void ConfigureRedactingViews(

@@ -416,10 +416,11 @@ The filter **fails open** in these cases, so avoid them:
   the events of a failed span.
 - A metric view you add on the same driver instrument creates a second
   stream, with the tags that view keeps.
-- A driver meter you subscribe yourself on the main provider, by its name or
-  a wildcard, creates a second stream there. The view still filters its tags,
-  but its exemplars follow your setting and carry the tags the view drops
-  (see [One pipeline](doc:observability#one-pipeline)).
+- With OTLP metrics export off, a driver meter you subscribe yourself on the
+  main provider, by its name or a wildcard, is filtered by the view, but its
+  exemplars follow your setting and carry the tags the view drops (see
+  [One pipeline](doc:observability#one-pipeline)). With the export on, that
+  subscription is dropped.
 
 Command spans depend on none of these.
 
@@ -437,25 +438,36 @@ produced it. A dashboard uses it to jump from a latency spike to one trace
 behind it. Tasselli leaves the choice to you, the standard OpenTelemetry way:
 set `OTEL_METRICS_EXEMPLAR_FILTER` (`always_on`, `trace_based` or
 `always_off`), or call `SetExemplarFilter` in your own `WithMetrics` after
-Tasselli. With neither, OpenTelemetry .NET 1.21.0 records no exemplar
-(`AlwaysOff`), where the specification's default is `trace_based`.
+Tasselli. With neither, the SDK default applies (`AlwaysOff` in
+OpenTelemetry .NET 1.21.0), where the specification's default is
+`trace_based`.
 
 An exemplar carries the tags a view drops as filtered attributes. The metrics
 whose Tasselli views drop tags therefore never carry exemplars, whatever you
 choose: `System.Net.Http` and `System.Net.NameResolution` when
 `RedactOutboundHttpDestinations` is on, the database driver meters and the MCP
-SDK meter (`Experimental.ModelContextProtocol`). Tasselli exports them from a
-second meter provider with exemplars off. It has the same views, resource,
-OTLP metrics exporter and export interval as the main provider, and it is
-created, flushed and disposed with it. Without
+SDK meter (`Experimental.ModelContextProtocol`). While OTLP metrics export is on,
+Tasselli exports them from a second meter provider with exemplars off. It has
+the Tasselli views and the export interval, and it reads the OTLP endpoint,
+protocol and headers and the resource attributes from the environment or the
+configuration, as the main provider does. It is built with the main provider,
+and flushed and disposed when the host disposes the main provider; a
+`ForceFlush` of the main provider does not reach it. Without
 `RedactOutboundHttpDestinations` no view drops an outbound HTTP tag, so those
 two meters stay on the main provider and follow your setting.
 
-The second provider exports only through Tasselli's OTLP metrics exporter. A
-reader or exporter you add to the main provider, such as Prometheus, does not
-receive those metrics, and with OTLP metrics export off they are not
-collected. Your own views, exporter options and resource attributes apply
-to the main provider only.
+The second provider exports only through Tasselli's OTLP metrics exporter.
+While it exists, the main provider drops those meters: a reader or exporter
+you add to it, such as Prometheus, does not receive them, and your own
+subscription to them there, such as `AddHttpClientInstrumentation`, is dropped
+rather than exported twice. Your own views, the exporter options you set in
+code or through DI (`ConfigureOtlpExporter`,
+`services.Configure<OtlpExporterOptions>`, headers set that way) and your
+resource detectors reach the main provider only, so OTLP authentication
+headers set in DI rather than in the environment or the configuration are not
+sent with the exports of the second provider. With OTLP metrics export off
+there is no second provider: Tasselli does not subscribe those meters, and a
+subscription of yours on the main provider is filtered by the same views.
 
 ## Keep outbound destinations out of telemetry
 
@@ -517,11 +529,12 @@ The option **fails open** in these cases:
   instrument creates a second stream, with the tags that view keeps. A view
   that only sets histogram buckets keeps every tag, `server.address`
   included: give it the same `TagKeys` as the list above.
-- `AddHttpClientInstrumentation` or `AddMeter("System.Net.Http")` in your own
-  `WithMetrics` subscribes the meter on the main provider too, a second
-  stream. The view still removes the destination from its points, but its
-  exemplars follow your setting and carry `server.address` and `server.port`
-  (see [One pipeline](doc:observability#one-pipeline)).
+- With OTLP metrics export off, `AddHttpClientInstrumentation` or
+  `AddMeter("System.Net.Http")` in your own `WithMetrics` subscribes the meter
+  on the main provider. The view removes the destination from its points, but
+  its exemplars follow your setting and carry `server.address` and
+  `server.port` (see [One pipeline](doc:observability#one-pipeline)). With the
+  export on, that subscription is dropped.
 - `KeepOutboundHttpMetricTags` refuses the destination keys it knows, not
   every key that could hold one. A key you add that carries the host under
   another name, such as `url.domain`, `destination.address` or

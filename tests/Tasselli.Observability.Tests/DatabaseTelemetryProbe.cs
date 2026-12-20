@@ -292,6 +292,16 @@ internal sealed class TelemetryProbe : IDisposable
         Action<MeterProviderBuilder>? meters,
         params string[] extraSources
     )
+        : this(configure, meters, true, extraSources) { }
+
+    // Without redactedProvider the provider of the redacted metrics has no
+    // reader and is not built, as when OTLP metrics export is off.
+    public TelemetryProbe(
+        Action<ObservabilityOptions> configure,
+        Action<MeterProviderBuilder>? meters,
+        bool redactedProvider,
+        params string[] extraSources
+    )
     {
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
         builder.AddTasselliObservability(options =>
@@ -316,13 +326,16 @@ internal sealed class TelemetryProbe : IDisposable
                 new BaseExportingMetricReader(new MetricExporter(metrics))
             )
         );
-        builder.Services.AddSingleton(
-            new RedactedMetricsReader(() =>
-                new BaseExportingMetricReader(
-                    new MetricExporter(redactedMetrics)
+        if (redactedProvider)
+        {
+            builder.Services.AddSingleton(
+                new RedactedMetricsReader(() =>
+                    new BaseExportingMetricReader(
+                        new MetricExporter(redactedMetrics)
+                    )
                 )
-            )
-        );
+            );
+        }
         host = builder.Build();
         _ = host.Services.GetRequiredService<MeterProvider>();
         _ = host.Services.GetRequiredService<TracerProvider>();

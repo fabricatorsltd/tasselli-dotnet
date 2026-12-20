@@ -594,8 +594,16 @@ public sealed class ConfigurationResolutionTests
                 x.RedactOutboundHttpDestinations = true;
                 x.AdditionalDatabaseMeters.Add("Test.Driver");
             },
+            // The host also subscribes the redacted meters on the main
+            // provider, which must not export them a second time.
             meters: hostFilter
-                ? x => x.SetExemplarFilter(ExemplarFilterType.AlwaysOn)
+                ? x =>
+                    x.SetExemplarFilter(ExemplarFilterType.AlwaysOn)
+                        .AddHttpClientInstrumentation()
+                        .AddMeter(
+                            "Test.Driver",
+                            "Experimental.ModelContextProtocol"
+                        )
                 : null
         );
         using var meter = new Meter(Category);
@@ -635,6 +643,17 @@ public sealed class ConfigurationResolutionTests
         host.Dispose();
         byte[][] bodies = collector.Bodies("/v1/metrics");
         Assert.All(bodies, x => Assert.True(Has(x, instance)));
+        foreach (
+            string name in (string[])
+                [
+                    "http.client.request.duration",
+                    "test.driver.duration",
+                    "test.mcp.duration",
+                ]
+        )
+        {
+            Assert.Equal(1, bodies.Sum(x => Count(x, name)));
+        }
         byte[][] main = [.. bodies.Where(x => Has(x, "tasselli.test.probe"))];
         byte[][] redacted =
         [
@@ -733,6 +752,9 @@ public sealed class ConfigurationResolutionTests
 
     private static bool Has(byte[] body, byte[] value) =>
         body.AsSpan().IndexOf(value) >= 0;
+
+    private static int Count(byte[] body, string text) =>
+        body.AsSpan().Count(Encoding.UTF8.GetBytes(text));
 
     private static string ServiceNameOf(IHost host) =>
         host

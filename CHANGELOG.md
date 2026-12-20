@@ -177,19 +177,27 @@
   guide.
 - Breaking: the metrics whose Tasselli views drop tags (`System.Net.Http` and
   `System.Net.NameResolution` with `RedactOutboundHttpDestinations`, the
-  database driver meters and the MCP SDK meter) are exported from a second meter
-  provider with exemplars off, because an exemplar carries the tags a view
-  drops, such as `server.address`, as filtered attributes. It has the same
-  views, resource, OTLP metrics exporter and export interval as the main
-  provider and is flushed with it. Every other metric follows
-  `OTEL_METRICS_EXEMPLAR_FILTER` or the host's own `SetExemplarFilter`, as
-  before. A reader or exporter a host adds to the main provider no longer
-  receives those metrics, and with OTLP metrics export off they are not
-  collected at all. The observability guide lists a host's own subscription to
-  one of those meters, a bucket-only view on a `System.Net.Http` instrument,
-  `KeepOutboundHttpMetricTags` keys that carry the host under another name, and
-  `DiagnosticListener` subscribers among the cases where the redaction fails
-  open.
+  database driver meters and the MCP SDK meter) are exported, while OTLP
+  metrics export is on, from a second meter provider with exemplars off,
+  because an exemplar carries the tags a view drops, such as `server.address`,
+  as filtered attributes. It has the Tasselli views and the export interval and
+  reads the OTLP endpoint, protocol, headers and resource attributes from the
+  environment or the configuration. The host's views, exporter options set in
+  code or DI (`ConfigureOtlpExporter`, `services.Configure<OtlpExporterOptions>`)
+  and resource detectors reach only the main provider, so OTLP authentication
+  headers set in DI are not sent with its exports. It is flushed and disposed
+  when the host disposes the main provider; `ForceFlush` on the main provider
+  does not reach it. Meanwhile the main provider drops those meters: a reader
+  or exporter a host adds there no longer receives them, and a host's own
+  subscription to them there is not exported a second time. With OTLP metrics
+  export off there is no second provider, Tasselli does not subscribe those
+  meters, and a host's own subscription is filtered by the views. Every other
+  metric follows `OTEL_METRICS_EXEMPLAR_FILTER` or the host's own
+  `SetExemplarFilter`, as before. The observability guide lists a host's own
+  subscription to one of those meters with the export off, a bucket-only view
+  on a `System.Net.Http` instrument, `KeepOutboundHttpMetricTags` keys that
+  carry the host under another name, and `DiagnosticListener` subscribers among
+  the cases where the redaction fails open.
 - Inbound webhook verification (RFC 0014), off by default. `WebhookScheme`
   holds `Standard`, verified through `StandardWebhookSigner.Verify`, and
   `Hmac`, a provider's own format set on `HmacWebhookScheme`: the `Separate` or
@@ -313,6 +321,13 @@
   the tenant's real id. Once upgraded, the store methods that write or delete
   a tenant's zones and rules refuse the id, so those rows can no longer be
   changed or removed through Tasselli.
+- Upgrade note: while OTLP metrics export is on, a reader you add to the main
+  meter provider, such as Prometheus, no longer receives `System.Net.Http` and
+  `System.Net.NameResolution` (with `RedactOutboundHttpDestinations`), the
+  database driver meters or the MCP SDK meter, and your own subscription to
+  them on the main provider is dropped. Set the OTLP authentication headers in
+  the environment or the configuration (`OTEL_EXPORTER_OTLP_HEADERS`), not in
+  code or DI, so the exports of those meters carry them too.
 
 ## 0.36.0 (2026-12-19)
 

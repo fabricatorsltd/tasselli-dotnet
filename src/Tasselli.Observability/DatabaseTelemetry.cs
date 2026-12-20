@@ -134,23 +134,7 @@ internal static class DatabaseTelemetry
         ObservabilityOptions options
     )
     {
-        // OpenTelemetry matches source and meter names ignoring case.
-        var driverMeters = new HashSet<string>(
-            options.AdditionalDatabaseMeters,
-            StringComparer.OrdinalIgnoreCase
-        );
-        if (options.DatabaseProviders.HasFlag(DatabaseProviderTelemetry.Npgsql))
-        {
-            driverMeters.Add(NpgsqlName);
-        }
-        if (
-            options.DatabaseProviders.HasFlag(
-                DatabaseProviderTelemetry.SqlClient
-            )
-        )
-        {
-            driverMeters.Add(SqlClientName);
-        }
+        HashSet<string> driverMeters = DriverMeters(options);
         if (driverMeters.Count > 0)
         {
             string[] keys = [.. AllowedTags, ConnectionState];
@@ -160,6 +144,28 @@ internal static class DatabaseTelemetry
                     : null
             );
         }
+    }
+
+    // OpenTelemetry matches source and meter names ignoring case.
+    public static HashSet<string> DriverMeters(ObservabilityOptions options)
+    {
+        var names = new HashSet<string>(
+            options.AdditionalDatabaseMeters,
+            StringComparer.OrdinalIgnoreCase
+        );
+        if (options.DatabaseProviders.HasFlag(DatabaseProviderTelemetry.Npgsql))
+        {
+            names.Add(NpgsqlName);
+        }
+        if (
+            options.DatabaseProviders.HasFlag(
+                DatabaseProviderTelemetry.SqlClient
+            )
+        )
+        {
+            names.Add(SqlClientName);
+        }
+        return names;
     }
 
     // No wildcards: the span filter and the metric views match whole names,

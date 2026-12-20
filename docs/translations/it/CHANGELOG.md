@@ -196,19 +196,28 @@
 - Breaking: le metriche i cui tag vengono tolti dalle view di Tasselli
   (`System.Net.Http` e `System.Net.NameResolution` con
   `RedactOutboundHttpDestinations`, i meter dei driver di database e il meter
-  dell'SDK MCP) sono esportate da un secondo meter provider con gli exemplar
-  spenti, perché un exemplar porta come attributi filtrati i tag che una view
-  toglie, come `server.address`. Ha le stesse view, la stessa resource, lo
-  stesso exporter OTLP delle metriche e lo stesso intervallo di esportazione del
-  provider principale e viene svuotato insieme a esso. Ogni altra metrica segue
-  `OTEL_METRICS_EXEMPLAR_FILTER` o il `SetExemplarFilter` dell'host, come prima.
-  Un reader o un exporter che un host aggiunge al provider principale non riceve
-  più quelle metriche, e con l'esportazione OTLP delle metriche spenta non
-  vengono raccolte affatto. La guida all'osservabilità elenca l'iscrizione
-  dell'host a uno di quei meter, una view solo sui bucket di uno strumento di
-  `System.Net.Http`, le chiavi di `KeepOutboundHttpMetricTags` che portano
-  l'host con un altro nome e chi si iscrive a `DiagnosticListener` tra i casi in
-  cui la rimozione non protegge.
+  dell'SDK MCP) sono esportate, con l'esportazione OTLP delle metriche accesa,
+  da un secondo meter provider con gli exemplar spenti, perché un exemplar
+  porta come attributi filtrati i tag che una view toglie, come
+  `server.address`. Ha le view di Tasselli e l'intervallo di esportazione e
+  legge endpoint, protocollo e header OTLP e gli attributi della resource
+  dall'ambiente o dalla configurazione. Le view dell'host, le opzioni
+  dell'exporter impostate nel codice o in DI (`ConfigureOtlpExporter`,
+  `services.Configure<OtlpExporterOptions>`) e i resource detector raggiungono
+  solo il provider principale, quindi gli header di autenticazione OTLP
+  impostati in DI non vengono inviati con le sue esportazioni. Viene svuotato e
+  rilasciato quando l'host rilascia il provider principale; `ForceFlush` sul
+  provider principale non lo raggiunge. Intanto il provider principale scarta
+  quei meter: un reader o un exporter che un host vi aggiunge non li riceve
+  più, e un'iscrizione dell'host a essi lì non viene esportata una seconda
+  volta. Con l'esportazione OTLP delle metriche spenta il secondo provider non
+  esiste, Tasselli non si iscrive a quei meter e un'iscrizione dell'host è
+  filtrata dalle view. Ogni altra metrica segue `OTEL_METRICS_EXEMPLAR_FILTER`
+  o il `SetExemplarFilter` dell'host, come prima. La guida all'osservabilità
+  elenca l'iscrizione dell'host a uno di quei meter con l'esportazione spenta,
+  una view solo sui bucket di uno strumento di `System.Net.Http`, le chiavi di
+  `KeepOutboundHttpMetricTags` che portano l'host con un altro nome e chi si
+  iscrive a `DiagnosticListener` tra i casi in cui la rimozione non protegge.
 - Verifica dei webhook in ingresso (RFC 0014), disattivata per impostazione
   predefinita. `WebhookScheme` contiene `Standard`, verificato con
   `StandardWebhookSigner.Verify`, e `Hmac`, il formato proprio di un provider
@@ -349,6 +358,14 @@
   l'aggiornamento i metodi dello store che scrivono o eliminano zone e regole
   di un tenant rifiutano l'id, quindi quelle righe non si possono più
   modificare o rimuovere tramite Tasselli.
+- Nota di aggiornamento: con l'esportazione OTLP delle metriche accesa, un
+  reader che aggiungi al meter provider principale, come Prometheus, non riceve
+  più `System.Net.Http` e `System.Net.NameResolution` (con
+  `RedactOutboundHttpDestinations`), i meter dei driver di database né il meter
+  dell'SDK MCP, e una tua iscrizione a essi sul provider principale viene
+  scartata. Imposta gli header di autenticazione OTLP nell'ambiente o nella
+  configurazione (`OTEL_EXPORTER_OTLP_HEADERS`), non nel codice o in DI, così
+  anche le esportazioni di quei meter li portano.
 
 ## 0.36.0 (2026-12-19)
 
