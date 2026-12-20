@@ -439,6 +439,8 @@ public sealed class OutboundHttpTelemetryTests
         using (Activity activity = new("exemplar-probe"))
         {
             activity.Start();
+            // Sampled, so a trace based default would keep an exemplar.
+            activity.ActivityTraceFlags = ActivityTraceFlags.Recorded;
             traceId = activity.TraceId.ToHexString();
             meter.CreateCounter<long>(InsideMetric).Add(1);
             using var client = new HttpClient();

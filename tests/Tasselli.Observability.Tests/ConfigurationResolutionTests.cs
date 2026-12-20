@@ -625,9 +625,16 @@ public sealed class ConfigurationResolutionTests
                 new Uri(collector.Address, "probe")
             );
         }
+        // Both providers report the same service instance.
+        string instance = host
+            .Services.GetRequiredService<TracerProvider>()
+            .GetResource()
+            .Attributes.Single(x => x.Key == "service.instance.id")
+            .Value.ToString()!;
         await host.StopAsync();
         host.Dispose();
         byte[][] bodies = collector.Bodies("/v1/metrics");
+        Assert.All(bodies, x => Assert.True(Has(x, instance)));
         byte[][] main = [.. bodies.Where(x => Has(x, "tasselli.test.probe"))];
         byte[][] redacted =
         [
