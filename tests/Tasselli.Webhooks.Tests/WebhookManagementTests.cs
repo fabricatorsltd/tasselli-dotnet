@@ -2341,130 +2341,6 @@ public sealed class WebhookManagementTests
         _ = fresh;
     }
 
-    // Every type is visible; During runs inside the change, between its
-    // read of the row and its update.
-    // Plays a deadlock victim on the subscription lock or the delivery insert
-    // of the next armed commands, and keeps the recovery audit entries of the
-    // transactions that committed.
-    private sealed class RecoveryFaults
-        : DbCommandInterceptor,
-            IDbTransactionInterceptor,
-            IAuditTrail
-    {
-        private readonly List<AuditEntryDraft> _pending = [];
-
-        public int LockFailures { get; set; }
-
-        public int SaveFailures { get; set; }
-
-        public bool RefuseAudit { get; set; }
-
-        public int Failed { get; private set; }
-
-        public List<AuditEntryDraft> Committed { get; } = [];
-
-        public override ValueTask<
-            InterceptionResult<DbDataReader>
-        > ReaderExecutingAsync(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<DbDataReader> result,
-            CancellationToken cancellationToken = default
-        )
-        {
-            Fail(command, eventData);
-            return ValueTask.FromResult(result);
-        }
-
-        public override ValueTask<
-            InterceptionResult<int>
-        > NonQueryExecutingAsync(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<int> result,
-            CancellationToken cancellationToken = default
-        )
-        {
-            Fail(command, eventData);
-            return ValueTask.FromResult(result);
-        }
-
-        public ValueTask<DbTransaction> TransactionStartedAsync(
-            DbConnection connection,
-            TransactionEndEventData eventData,
-            DbTransaction result,
-            CancellationToken cancellationToken = default
-        )
-        {
-            _pending.Clear();
-            return ValueTask.FromResult(result);
-        }
-
-        public Task TransactionCommittedAsync(
-            DbTransaction transaction,
-            TransactionEndEventData eventData,
-            CancellationToken cancellationToken = default
-        )
-        {
-            Committed.AddRange(_pending);
-            _pending.Clear();
-            return Task.CompletedTask;
-        }
-
-        public ValueTask AppendAsync(
-            DbContext context,
-            AuditEntryDraft draft,
-            CancellationToken cancellationToken
-        )
-        {
-            if (draft.Reason?.Code != "webhooks.recovered")
-            {
-                return ValueTask.CompletedTask;
-            }
-            if (RefuseAudit)
-            {
-                throw new AuditException(AuditErrorCodes.ActorMissing);
-            }
-            _pending.Add(draft);
-            return ValueTask.CompletedTask;
-        }
-
-        private void Fail(DbCommand command, CommandEventData eventData)
-        {
-            string text = command.CommandText;
-            if (
-                LockFailures > 0
-                && text.Contains("UPDATE", StringComparison.OrdinalIgnoreCase)
-                && text.Contains(
-                    "webhook_subscriptions",
-                    StringComparison.OrdinalIgnoreCase
-                )
-            )
-            {
-                LockFailures--;
-            }
-            else if (
-                SaveFailures > 0
-                && eventData.CommandSource == CommandSource.SaveChanges
-                && text.Contains(
-                    "webhook_deliveries",
-                    StringComparison.OrdinalIgnoreCase
-                )
-            )
-            {
-                SaveFailures--;
-            }
-            else
-            {
-                return;
-            }
-            Failed++;
-            throw new Deadlock();
-        }
-
-        internal sealed class Deadlock() : DbException("deadlock victim");
-    }
-
     private static async Task RedeliverTypeAsync(bool server)
     {
         var access = new Switchable();
@@ -2641,6 +2517,130 @@ public sealed class WebhookManagementTests
         Assert.Single(await fixture.DeliveriesAsync());
     }
 
+    // Plays a deadlock victim on the subscription lock or the delivery insert
+    // of the next armed commands, and keeps the recovery audit entries of the
+    // transactions that committed.
+    private sealed class RecoveryFaults
+        : DbCommandInterceptor,
+            IDbTransactionInterceptor,
+            IAuditTrail
+    {
+        private readonly List<AuditEntryDraft> _pending = [];
+
+        public int LockFailures { get; set; }
+
+        public int SaveFailures { get; set; }
+
+        public bool RefuseAudit { get; set; }
+
+        public int Failed { get; private set; }
+
+        public List<AuditEntryDraft> Committed { get; } = [];
+
+        public override ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Fail(command, eventData);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<
+            InterceptionResult<int>
+        > NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Fail(command, eventData);
+            return ValueTask.FromResult(result);
+        }
+
+        public ValueTask<DbTransaction> TransactionStartedAsync(
+            DbConnection connection,
+            TransactionEndEventData eventData,
+            DbTransaction result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            _pending.Clear();
+            return ValueTask.FromResult(result);
+        }
+
+        public Task TransactionCommittedAsync(
+            DbTransaction transaction,
+            TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Committed.AddRange(_pending);
+            _pending.Clear();
+            return Task.CompletedTask;
+        }
+
+        public ValueTask AppendAsync(
+            DbContext context,
+            AuditEntryDraft draft,
+            CancellationToken cancellationToken
+        )
+        {
+            if (draft.Reason?.Code != "webhooks.recovered")
+            {
+                return ValueTask.CompletedTask;
+            }
+            if (RefuseAudit)
+            {
+                throw new AuditException(AuditErrorCodes.ActorMissing);
+            }
+            _pending.Add(draft);
+            return ValueTask.CompletedTask;
+        }
+
+        private void Fail(DbCommand command, CommandEventData eventData)
+        {
+            string text = command.CommandText;
+            if (
+                LockFailures > 0
+                && text.Contains("UPDATE", StringComparison.OrdinalIgnoreCase)
+                && text.Contains(
+                    "webhook_subscriptions",
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            {
+                LockFailures--;
+            }
+            else if (
+                SaveFailures > 0
+                && eventData.CommandSource == CommandSource.SaveChanges
+                && text.Contains(
+                    "webhook_deliveries",
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            {
+                SaveFailures--;
+            }
+            else
+            {
+                return;
+            }
+            Failed++;
+            throw new Deadlock();
+        }
+
+        internal sealed class Deadlock() : DbException("deadlock victim");
+    }
+
+    // Every type is visible; During runs inside the change, between its
+    // read of the row and its update.
     private sealed class Interleaved : IWebhookTypeAccess
     {
         public Func<Task>? During { get; set; }
