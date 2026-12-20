@@ -94,6 +94,40 @@ public sealed class UsageErasureTests
     }
 
     [Fact]
+    public async Task TheStoreAloneRegistersTheErasureThatRemovesTheRows()
+    {
+        await using UsageHarness h = await CreateAsync(StoreKind.Sqlite);
+        WorkScope scope = Scope();
+        await h.RecordAsync(Caller(1), scope, Page("a"));
+        await h.RecordAsync(Caller(2), scope, Page("a"));
+        ServiceCollection services = new();
+        services.AddSingleton(h.Database!.Factory());
+        services.AddTasselliUsageStore<UsageContext>();
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        ISubjectErasureStore[] stores =
+        [
+            .. provider.GetServices<ISubjectErasureStore>(),
+        ];
+        Assert.Equal("tasselli.usage", Assert.Single(stores).Name);
+
+        SubjectErasureReport report = await Eraser(
+                h,
+                new FakeIdentity(),
+                stores: stores
+            )
+            .EraseAsync(new(Subject(1), "staff-1"), default);
+
+        Assert.Equal(
+            1,
+            report
+                .Stores.Single(store => store.Store == "usage_entries")
+                .Deleted
+        );
+        Assert.Empty(await h.RowsAsync(1, scope));
+        Assert.Single(await h.RowsAsync(2, scope));
+    }
+
+    [Fact]
     public async Task TheRegistrationIsRefusedWithoutTheStoreOrOverAnotherContext()
     {
         ServiceCollection none = new();
@@ -108,6 +142,11 @@ public sealed class UsageErasureTests
         other.AddTasselliUsageStore<UsageContext>();
         Assert.Throws<InvalidOperationException>(() =>
             other.AddTasselliUsageErasure<OtherContext>()
+        );
+        // A second store over another context adds no erasure over it.
+        other.AddTasselliUsageStore<OtherContext>();
+        Assert.Single(other, item =>
+            item.ServiceType == typeof(ISubjectErasureStore)
         );
 
         ServiceCollection ok = new();
@@ -221,16 +260,19 @@ public sealed class UsageErasureTests
         FakeIdentity identity,
         FakeDecoyCatalog? decoys = null,
         SubjectErasureOptions? options = null,
-        ISubjectErasureParticipant[]? participants = null
+        ISubjectErasureParticipant[]? participants = null,
+        ISubjectErasureStore[]? stores = null
     ) =>
         new(
             identity,
-            [
-                new EfUsageErasure<UsageContext>(
-                    h.Database!.Factory(),
-                    Options.Create(new UsageOptions())
-                ),
-            ],
+            stores
+                ??
+                [
+                    new EfUsageErasure<UsageContext>(
+                        h.Database!.Factory(),
+                        Options.Create(new UsageOptions())
+                    ),
+                ],
             participants ?? [],
             Options.Create(options ?? new SubjectErasureOptions()),
             h.Clock,

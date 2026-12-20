@@ -399,7 +399,6 @@ test it, and takes no dependency on Npgsql.
 builder.Services.AddTasselliUsage(options => options.HalfLife = TimeSpan.FromDays(14));
 builder.Services.AddTasselliUsageStore<AppDbContext>(); // or AddTasselliUsageMemoryStore()
 builder.Services.AddScoped<IUsageItemResolver, AppUsageResolver>();
-builder.Services.AddTasselliUsageErasure<AppDbContext>();
 // OnModelCreating:
 //   modelBuilder.ApplyConfiguration(new UsageEntryConfiguration("app"));
 //   modelBuilder.ApplyConfiguration(new UsageOptOutConfiguration("app"));
@@ -414,7 +413,8 @@ participant, and its rows stay until they expire or the process restarts, so
 it is for development and tests, not for a deployment that must honour an
 erasure. `AddTasselliUsageStore` uses
 `IDbContextFactory<TContext>` and opens a context per operation, so it never
-joins the caller's transaction.
+joins the caller's transaction. It also registers the subject erasure stage
+(see [Subject erasure](doc:search#subject-erasure-tenant-removal-and-export)).
 
 The resolver is called once per read step with every candidate id. It returns
 only the items the person may see now, with their display data, and the ids it
@@ -564,6 +564,8 @@ another shared store.
 
 ### Subject erasure, tenant removal and export
 
+`AddTasselliUsageStore<TContext>` registers the erasure as well; calling
+`AddTasselliUsageErasure<TContext>` too changes nothing.
 `AddTasselliUsageErasure<TContext>` registers the `tasselli.usage` store at the
 `Product` stage, with the stores `usage_entries` and `usage_opt_outs`. It
 deletes the rows whose key equals the account key, throws

@@ -15,9 +15,9 @@ public static class UsageErasureRegistration
     /// Deletes the subject's usage rows and opt-out flag by account key, at
     /// the Product stage, and asks for a rerun after
     /// UsageOptions.ErasureRerunAfter so rows a tab wrote before the Erased
-    /// session end are removed too. Requires AddTasselliUsageStore over the
-    /// same context, registered first; throws InvalidOperationException
-    /// otherwise.
+    /// session end are removed too. AddTasselliUsageStore calls it; a second
+    /// call changes nothing. Requires AddTasselliUsageStore over the same
+    /// context, registered first; throws InvalidOperationException otherwise.
     /// </summary>
     public static IServiceCollection AddTasselliUsageErasure<TContext>(
         this IServiceCollection services

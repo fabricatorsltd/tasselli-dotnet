@@ -851,7 +851,8 @@ public static class UsageStoreRegistration
     /// context. Usage lives in the database of the registered context: a host
     /// with a database per tenant registers its account-level context, so
     /// opt-out and erasure, which are per person across every tenant, are one
-    /// statement that cannot miss a tenant.
+    /// statement that cannot miss a tenant. Also registers the usage stage of
+    /// the subject erasure (AddTasselliUsageErasure).
     /// </summary>
     public static IServiceCollection AddTasselliUsageStore<TContext>(
         this IServiceCollection services
@@ -859,7 +860,8 @@ public static class UsageStoreRegistration
         where TContext : DbContext
     {
         ArgumentNullException.ThrowIfNull(services);
-        UsageStoreState.For(services).Context ??= typeof(TContext);
+        var state = UsageStoreState.For(services);
+        state.Context ??= typeof(TContext);
         services
             .AddOptions<UsageOptions>()
             .Validate<IServiceProvider>(
@@ -872,6 +874,12 @@ public static class UsageStoreRegistration
                 provider.GetRequiredService<IDbContextFactory<TContext>>()
             )
         );
+        // The rows are personal data, so the erasure stage comes with the
+        // store, over the context the store uses.
+        if (state.Context == typeof(TContext))
+        {
+            services.AddTasselliUsageErasure<TContext>();
+        }
         return services;
     }
 

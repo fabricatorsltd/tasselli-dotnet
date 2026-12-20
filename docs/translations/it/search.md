@@ -411,7 +411,6 @@ testa, e non dipende da Npgsql.
 builder.Services.AddTasselliUsage(options => options.HalfLife = TimeSpan.FromDays(14));
 builder.Services.AddTasselliUsageStore<AppDbContext>(); // or AddTasselliUsageMemoryStore()
 builder.Services.AddScoped<IUsageItemResolver, AppUsageResolver>();
-builder.Services.AddTasselliUsageErasure<AppDbContext>();
 // OnModelCreating:
 //   modelBuilder.ApplyConfiguration(new UsageEntryConfiguration("app"));
 //   modelBuilder.ApplyConfiguration(new UsageOptOutConfiguration("app"));
@@ -426,7 +425,9 @@ un partecipante alla cancellazione del soggetto, e le sue righe restano finché
 scadono o il processo si riavvia, quindi serve per sviluppo e test, non per
 un'installazione che deve rispettare una cancellazione.
 `AddTasselliUsageStore` usa `IDbContextFactory<TContext>` e apre un contesto per
-operazione, quindi non entra mai nella transazione del chiamante.
+operazione, quindi non entra mai nella transazione del chiamante. Registra anche
+lo stage della cancellazione del soggetto (vedi
+[Cancellazione del soggetto](doc:search#subject-erasure-tenant-removal-and-export)).
 
 Il resolver è chiamato una volta per passo di lettura con tutti gli id
 candidati. Restituisce solo gli elementi che la persona può vedere ora, con i
@@ -582,6 +583,8 @@ possa fornire un altro store condiviso.
 
 ### Cancellazione del soggetto, rimozione del tenant ed esportazione
 
+`AddTasselliUsageStore<TContext>` registra anche la cancellazione; chiamare
+pure `AddTasselliUsageErasure<TContext>` non cambia nulla.
 `AddTasselliUsageErasure<TContext>` registra lo store `tasselli.usage` allo stage
 `Product`, con gli store `usage_entries` e `usage_opt_outs`. Elimina le righe la
 cui chiave è uguale alla chiave account, lancia `InvalidOperationException` se
