@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
@@ -255,6 +256,36 @@ public sealed class ApiKeyAuthenticationHandlerTests
     }
 
     [Fact]
+    public async Task A_failing_admission_hook_logs_its_type_and_never_its_message()
+    {
+        ApiKeyAuthenticationOptions options = new()
+        {
+            Keys = ["secret"],
+            AdmitAsync = (_, _, _) =>
+                throw new InvalidOperationException("suspended plan-gold"),
+        };
+        using CapturingLoggerFactory logs = new();
+        (ApiKeyAuthenticationHandler handler, DefaultHttpContext context) =
+            CreateHandler(options, resolver: null, logs);
+        context.Request.Headers[ApiKeyDefaults.HeaderName] = "secret";
+
+        Assert.False((await handler.AuthenticateAsync()).Succeeded);
+
+        Assert.Contains(
+            logs.Messages,
+            message => message.Contains(
+                nameof(InvalidOperationException),
+                StringComparison.Ordinal
+            )
+        );
+        Assert.DoesNotContain(
+            logs.Messages,
+            message => message.Contains("suspended", StringComparison.Ordinal)
+        );
+        Assert.All(logs.Exceptions, Assert.Null);
+    }
+
+    [Fact]
     public async Task Admission_hook_runs_with_a_custom_validator_too()
     {
         int calls = 0;
@@ -427,18 +458,20 @@ public sealed class ApiKeyAuthenticationHandlerTests
         DefaultHttpContext Context
     ) CreateHandler(
         ApiKeyAuthenticationOptions options,
-        IApiKeyResolver? resolver
+        IApiKeyResolver? resolver,
+        ILoggerFactory? loggerFactory = null
     )
     {
+        ILoggerFactory logs = loggerFactory ?? NullLoggerFactory.Instance;
         ApiKeyAuthenticationHandler handler = resolver is null
             ? new ApiKeyAuthenticationHandler(
                 new StaticOptionsMonitor(options),
-                NullLoggerFactory.Instance,
+                logs,
                 UrlEncoder.Default
             )
             : new ApiKeyAuthenticationHandler(
                 new StaticOptionsMonitor(options),
-                NullLoggerFactory.Instance,
+                logs,
                 UrlEncoder.Default,
                 resolver
             );
@@ -471,6 +504,40 @@ public sealed class ApiKeyAuthenticationHandlerTests
         public IDisposable? OnChange(
             Action<ApiKeyAuthenticationOptions, string?> listener
         ) => null;
+    }
+
+    // Keeps every rendered message and exception of every category.
+    private sealed class CapturingLoggerFactory : ILoggerFactory, ILogger
+    {
+        public List<string> Messages { get; } = [];
+
+        public List<Exception?> Exceptions { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public void AddProvider(ILoggerProvider provider) { }
+
+        public void Dispose() { }
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        )
+        {
+            lock (Messages)
+            {
+                Messages.Add(formatter(state, exception));
+                Exceptions.Add(exception);
+            }
+        }
     }
 
     private sealed class StaticResolver(Func<string, ApiKeyIdentity?> resolve)
