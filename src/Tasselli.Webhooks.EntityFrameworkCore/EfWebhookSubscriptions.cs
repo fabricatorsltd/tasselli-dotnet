@@ -1081,10 +1081,7 @@ internal sealed partial class EfWebhookSubscriptions(
             || request.Types.IsDefault
             || request.AllTypes && request.Types.Length > 0
             || request.Description is { } description
-                && !WebhookKeys.IsText(
-                    description,
-                    WebhookKeys.MaximumDescriptionLength
-                )
+                && !WebhookKeys.IsDescription(description)
         )
         {
             throw new WebhookException(WebhookErrors.Invalid);

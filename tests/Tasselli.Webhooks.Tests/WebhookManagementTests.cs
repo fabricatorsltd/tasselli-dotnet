@@ -149,6 +149,63 @@ public sealed class WebhookManagementTests
     }
 
     [Fact]
+    public async Task ADescriptionWithAFormatCharacterIsInvalid()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        IWebhookSubscriptions service = Service(fixture);
+        // An early isolate close and a right-to-left override, a zero-width
+        // space and a tag character above U+FFFF: each could reorder or hide
+        // what a co-manager reads around the description.
+        foreach (
+            string text in new[]
+            {
+                "a\u2069\u202Eb",
+                "a\u200Bb",
+                "a\uDB40\uDC41b",
+            }
+        )
+        {
+            Assert.Equal(
+                WebhookErrors.Invalid,
+                await CodeAsync(
+                    service.CreateAsync(
+                        "tenant",
+                        Request() with
+                        {
+                            Description = text,
+                        },
+                        default
+                    )
+                )
+            );
+        }
+        (WebhookSubscription subscription, _) = await service.CreateAsync(
+            "tenant",
+            Request() with
+            {
+                Description = "Billing",
+            },
+            default
+        );
+        Assert.Equal(
+            WebhookErrors.Invalid,
+            await CodeAsync(
+                service.UpdateAsync(
+                    "tenant",
+                    subscription.Id,
+                    Request() with
+                    {
+                        Description = "x\u202Ey",
+                    },
+                    subscription.Version,
+                    default
+                )
+            )
+        );
+    }
+
+    [Fact]
     public async Task RecoveryStopsAtTheCapAndFinishesOnTheNextCall()
     {
         await using WebhookStoreFixture fixture =

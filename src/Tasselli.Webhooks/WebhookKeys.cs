@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using Tasselli.Application.Notifications;
 using Tasselli.Kernel.Webhooks;
 
@@ -79,4 +81,16 @@ public static class WebhookKeys
         && value.Length <= maximum
         && !string.IsNullOrWhiteSpace(value)
         && !value.Any(char.IsControl);
+
+    // A subscription description: a text that also has no format character
+    // (Cf), such as a bidirectional override or isolate, which could reorder
+    // the text a co-manager reads around it. Read by code point, so the tag
+    // characters above U+FFFF are refused too.
+    internal static bool IsDescription(string? value) =>
+        IsText(value, MaximumDescriptionLength)
+        && !value!
+            .EnumerateRunes()
+            .Any(rune =>
+                Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format
+            );
 }

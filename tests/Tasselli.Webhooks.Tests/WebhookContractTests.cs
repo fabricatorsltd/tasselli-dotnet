@@ -403,6 +403,16 @@ public sealed class WebhookContractTests
         }
     }
 
+    [Fact]
+    public void ATypeDescriptionKeepsAcceptingFormatCharacters()
+    {
+        // The host's own text: only a subscription description refuses them.
+        WebhookTypeRegistry registry = new WebhookTypeRegistryBuilder()
+            .Type("invoice.paid", type => type.Describe("Paid \u200D invoice."))
+            .Build();
+        Assert.NotNull(registry.Find("invoice.paid"));
+    }
+
     [Theory]
     [InlineData(WebhookErrors.NotFound, ErrorType.NotFound)]
     [InlineData(WebhookErrors.InvalidUrl, ErrorType.Failure)]
