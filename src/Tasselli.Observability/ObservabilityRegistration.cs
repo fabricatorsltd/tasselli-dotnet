@@ -227,7 +227,11 @@ public static partial class ObservabilityRegistration
             })
             .WithMetrics(metricsBuilder =>
             {
+                // An exemplar carries the tags a view drops as filtered
+                // attributes, so the redacting views below would leak them.
+                // Set in code, it also overrides OTEL_METRICS_EXEMPLAR_FILTER.
                 metricsBuilder
+                    .SetExemplarFilter(ExemplarFilterType.AlwaysOff)
                     .AddMeter([.. TelemetryNames.Meters])
                     .AddHttpClientInstrumentation();
                 if (options.IncludeRuntimeMetrics)

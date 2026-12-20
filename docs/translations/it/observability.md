@@ -451,6 +451,8 @@ Il filtro **non protegge** in questi casi, quindi evitali:
   ancora leggere gli eventi di uno span fallito.
 - Una view di metriche che aggiungi sullo stesso strumento del driver crea un
   secondo flusso, con i tag che quella view conserva.
+- Gli exemplar che riattivi portano i tag che la view toglie (vedi
+  [Una sola pipeline](doc:observability#one-pipeline)).
 
 Gli span dei comandi non dipendono da nessuno di questi casi.
 
@@ -462,6 +464,12 @@ seconda configurazione duplica la telemetria e aggira il filtro e le liste di
 tag consentiti. Per estendere la pipeline, chiama
 `AddOpenTelemetry().WithMetrics(...)` o `.WithTracing(...)` dopo Tasselli
 sullo stesso builder: configura gli stessi provider.
+
+Tasselli imposta il filtro degli exemplar su `AlwaysOff`, che prevale anche su
+`OTEL_METRICS_EXEMPLAR_FILTER`. Un exemplar porta i tag che una view toglie
+come attributi filtrati, quindi le view del driver e dell'HTTP in uscita li
+farebbero uscire lì. Una tua chiamata a `SetExemplarFilter` dopo Tasselli
+riattiva gli exemplar per ogni metrica, con quei tag.
 
 ## Tenere le destinazioni in uscita fuori dalla telemetria
 
@@ -504,7 +512,7 @@ Con l'opzione:
   l'arricchimento delle metriche di HttpClient; gli altri tag vengono tolti. La
   registrazione lancia `ArgumentException` per una chiave vuota o ripetuta e per
   una chiave di destinazione, come `server.address` o `url.full`. I bucket degli
-  istogrammi non cambiano.
+  istogrammi non cambiano; per cambiarli, vedi il caso della view qui sotto.
 - Le metriche di `System.Net.NameResolution` non vengono esportate.
 
 Gli span server di ASP.NET Core, gli span del database e ogni altra sorgente
@@ -522,7 +530,20 @@ L'opzione **non protegge** in questi casi:
   tolti.
 - Una view di metriche che aggiungi su uno strumento di `System.Net.Http` o di
   `System.Net.NameResolution` crea un secondo flusso, con i tag che quella view
-  conserva.
+  conserva. Una view che imposta solo i bucket dell'istogramma conserva ogni
+  tag, `server.address` compreso: dalle gli stessi `TagKeys` dell'elenco qui
+  sopra.
+- Gli exemplar che riattivi con `SetExemplarFilter` portano `server.address` e
+  `server.port` come attributi filtrati (vedi
+  [Una sola pipeline](doc:observability#one-pipeline)).
+- `KeepOutboundHttpMetricTags` rifiuta le chiavi di destinazione che conosce,
+  non ogni chiave che potrebbe contenerne una. Una chiave che aggiungi e che
+  porta l'host con un altro nome, come `url.domain`, `destination.address` o
+  `server.socket.address`, lo esporta.
+- Solo la telemetria OpenTelemetry viene ripulita. Gli eventi
+  `DiagnosticListener` ed `EventSource` di `System.Net.Http` portano la
+  richiesta, URL completo compreso, quindi un agente APM o un profiler che vi
+  si iscrive vede la destinazione e il percorso.
 - Le sorgenti sperimentali `Experimental.System.Net.Http.Connections`,
   `Experimental.System.Net.NameResolution` e `Experimental.System.Net.Sockets`
   portano l'host e l'indirizzo del peer. Tasselli non le aggiunge; un host che

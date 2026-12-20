@@ -249,7 +249,11 @@ internal sealed record MetricSnapshot(
     string Meter,
     string Name,
     List<(string[] TagKeys, double[]? Bounds)> Points
-);
+)
+{
+    // The filtered tag keys of each exported exemplar.
+    public List<string[]> Exemplars { get; init; } = [];
+}
 
 // AddTasselliObservability with capturing exporters registered after it, so
 // they see what the Tasselli processor and views leave.
@@ -267,6 +271,15 @@ internal sealed class TelemetryProbe : IDisposable
         Action<ObservabilityOptions> configure,
         params string[] extraSources
     )
+        : this(configure, null, extraSources) { }
+
+    // meters runs after AddTasselliObservability, as a host's own
+    // WithMetrics would.
+    public TelemetryProbe(
+        Action<ObservabilityOptions> configure,
+        Action<MeterProviderBuilder>? meters,
+        params string[] extraSources
+    )
     {
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
         builder.AddTasselliObservability(options =>
@@ -282,8 +295,12 @@ internal sealed class TelemetryProbe : IDisposable
                     new SimpleActivityExportProcessor(new SpanExporter(spans))
                 )
         );
-        builder.Services.ConfigureOpenTelemetryMeterProvider(meters =>
-            meters.AddReader(
+        if (meters is not null)
+        {
+            builder.Services.ConfigureOpenTelemetryMeterProvider(meters);
+        }
+        builder.Services.ConfigureOpenTelemetryMeterProvider(provider =>
+            provider.AddReader(
                 new BaseExportingMetricReader(new MetricExporter(metrics))
             )
         );
@@ -327,8 +344,30 @@ internal sealed class TelemetryProbe : IDisposable
             foreach (Metric metric in batch)
             {
                 var points = new List<(string[], double[]?)>();
+                var exemplars = new List<string[]>();
                 foreach (MetricPoint point in metric.GetMetricPoints())
                 {
+                    if (
+                        point.TryGetExemplars(
+                            out ReadOnlyExemplarCollection found
+                        )
+                    )
+                    {
+                        foreach (Exemplar exemplar in found)
+                        {
+                            var filtered = new List<string>();
+                            foreach (
+                                KeyValuePair<
+                                    string,
+                                    object?
+                                > tag in exemplar.FilteredTags
+                            )
+                            {
+                                filtered.Add(tag.Key);
+                            }
+                            exemplars.Add([.. filtered]);
+                        }
+                    }
                     var keys = new List<string>();
                     foreach (KeyValuePair<string, object?> tag in point.Tags)
                     {
@@ -350,6 +389,9 @@ internal sealed class TelemetryProbe : IDisposable
                 }
                 sink.Enqueue(
                     new MetricSnapshot(metric.MeterName, metric.Name, points)
+                    {
+                        Exemplars = exemplars,
+                    }
                 );
             }
             return ExportResult.Success;

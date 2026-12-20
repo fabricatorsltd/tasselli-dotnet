@@ -416,6 +416,8 @@ The filter **fails open** in these cases, so avoid them:
   the events of a failed span.
 - A metric view you add on the same driver instrument creates a second
   stream, with the tags that view keeps.
+- Exemplars you turn back on carry the tags the view drops (see
+  [One pipeline](doc:observability#one-pipeline)).
 
 Command spans depend on none of these.
 
@@ -426,6 +428,12 @@ setup or exporter for the same signals. A second setup duplicates telemetry
 and bypasses the filter and the allowlists. To extend the pipeline, call
 `AddOpenTelemetry().WithMetrics(...)` or `.WithTracing(...)` after Tasselli
 on the same builder: it configures the same providers.
+
+Tasselli sets the exemplar filter to `AlwaysOff`, which also overrides
+`OTEL_METRICS_EXEMPLAR_FILTER`. An exemplar carries the tags a view drops as
+filtered attributes, so the driver and outbound HTTP views would leak them
+there. A `SetExemplarFilter` call of yours after Tasselli turns exemplars back
+on for every metric, those tags included.
 
 ## Keep outbound destinations out of telemetry
 
@@ -466,7 +474,8 @@ With the option:
   list in `KeepOutboundHttpMetricTags`, such as tags you add with HttpClient
   metrics enrichment; other tags are dropped. Registration throws
   `ArgumentException` for a blank or repeated key and for a destination key,
-  such as `server.address` or `url.full`. The histogram buckets do not change.
+  such as `server.address` or `url.full`. The histogram buckets do not change;
+  to change them, see the view case below.
 - `System.Net.NameResolution` metrics are not exported.
 
 ASP.NET Core server spans, database spans and every other source keep their
@@ -483,7 +492,20 @@ The option **fails open** in these cases:
   outside the OpenTelemetry providers, sees the span tags before they are
   removed.
 - A metric view you add on a `System.Net.Http` or `System.Net.NameResolution`
-  instrument creates a second stream, with the tags that view keeps.
+  instrument creates a second stream, with the tags that view keeps. A view
+  that only sets histogram buckets keeps every tag, `server.address`
+  included: give it the same `TagKeys` as the list above.
+- Exemplars you turn back on with `SetExemplarFilter` carry `server.address`
+  and `server.port` as filtered attributes (see
+  [One pipeline](doc:observability#one-pipeline)).
+- `KeepOutboundHttpMetricTags` refuses the destination keys it knows, not
+  every key that could hold one. A key you add that carries the host under
+  another name, such as `url.domain`, `destination.address` or
+  `server.socket.address`, exports it.
+- Only OpenTelemetry telemetry is redacted. The `System.Net.Http`
+  `DiagnosticListener` and `EventSource` events carry the request, its full
+  URL included, so an APM agent or a profiler that subscribes to them sees
+  the destination and the path.
 - The experimental sources `Experimental.System.Net.Http.Connections`,
   `Experimental.System.Net.NameResolution` and `Experimental.System.Net.Sockets`
   carry the host and the peer address. Tasselli does not add them; a host that

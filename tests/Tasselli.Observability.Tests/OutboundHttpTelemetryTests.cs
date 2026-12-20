@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using OpenTelemetry.Metrics;
 using Tasselli.Observability;
 
 namespace Tasselli.Integrations.Tests;
@@ -315,6 +316,60 @@ public sealed class OutboundHttpTelemetryTests
                 options.KeepOutboundHttpMetricTags.Add("test.kept");
             })
         );
+    }
+
+    [Fact]
+    public async Task RedactedMetricsExportNoExemplarEvenWhenTheEnvironmentAsksForThem()
+    {
+        // An exemplar would carry server.address and server.port, which the
+        // view drops, as filtered attributes.
+        using var environment = new EnvironmentScope(
+            ("OTEL_METRICS_EXEMPLAR_FILTER", "always_on")
+        );
+        MetricSnapshot[] metrics = await ExemplarCallAsync(null);
+        Assert.Contains(metrics, x =>
+            x.Meter == HttpMeter && x.Name == "http.client.request.duration"
+        );
+        Assert.All(metrics, x => Assert.Empty(x.Exemplars));
+    }
+
+    [Fact]
+    public async Task AHostThatTurnsExemplarsBackOnGetsTheDroppedTagsOnThem()
+    {
+        MetricSnapshot[] metrics = await ExemplarCallAsync(meters =>
+            meters.SetExemplarFilter(ExemplarFilterType.AlwaysOn)
+        );
+        MetricSnapshot duration = Assert.Single(metrics, x =>
+            x.Meter == HttpMeter && x.Name == "http.client.request.duration"
+        );
+        Assert.Contains(duration.Exemplars, x => x.Contains("server.address"));
+    }
+
+    // One redacted request; meters is the host's own metrics configuration.
+    private static async Task<MetricSnapshot[]> ExemplarCallAsync(
+        Action<MeterProviderBuilder>? meters
+    )
+    {
+        WebApplicationBuilder server = WebApplication.CreateBuilder();
+        server.WebHost.UseUrls("http://127.0.0.1:0");
+        server.Logging.ClearProviders();
+        await using WebApplication app = server.Build();
+        app.MapGet("/probe", () => Results.Text("ok"));
+        await app.StartAsync();
+        using var probe = new TelemetryProbe(
+            options => options.RedactOutboundHttpDestinations = true,
+            meters
+        );
+        using (var client = new HttpClient())
+        {
+            using HttpResponseMessage response = await client.GetAsync(
+                new Uri(app.Urls.Single() + "/probe")
+            );
+            response.EnsureSuccessStatusCode();
+        }
+        await app.StopAsync();
+        probe.Flush();
+        return [.. probe.Metrics];
     }
 
     // One request whose metrics a host enriches with test.kept and
