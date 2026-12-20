@@ -79,6 +79,12 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
         {
             return null;
         }
+        // The id reaches the logs below: one with a line break could forge an
+        // entry in a text log, so it fails closed like any other invalid id.
+        if (tenantId.Any(char.IsControl))
+        {
+            return null;
+        }
         Entry entry = _entries.GetOrAdd(tenantId, static _ => new Entry());
         DateTimeOffset now = _time.GetUtcNow();
         if (entry.Current(now) is { } fresh)

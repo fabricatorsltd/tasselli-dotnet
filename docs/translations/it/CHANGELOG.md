@@ -235,6 +235,9 @@
   avanza. `CursorPage<T>` resta invariato (#37).
 - Documentazione: la sezione sui feed di modifiche della guida alla
   paginazione, e la sua copia in italiano (#37).
+- Zone di rete per tenant: un id di tenant con un carattere di controllo, come
+  un a capo, non riceve lo snapshot del tenant e quindi nessun rilassamento,
+  come un id non valido; non può più falsificare una voce in un log testuale.
 - Nota di aggiornamento: `Tasselli.Webhooks` usa membri interni di
   `Tasselli.Kernel`, `Tasselli.Webhooks.AspNetCore` usa membri interni di
   `Tasselli.Webhooks`, e `Tasselli.Webhooks.EntityFrameworkCore` e

@@ -78,6 +78,10 @@ public sealed class AccessTenantSnapshotTests
 
         Assert.Null(await snapshots.GetAsync("", default));
         Assert.Null(await snapshots.GetAsync(new string('t', 129), default));
+        Assert.Null(
+            await snapshots.GetAsync("tenant-1\nforged entry", default)
+        );
+        Assert.Null(await snapshots.GetAsync("tenant-1\u0000", default));
         Assert.Equal(before, f.Creates);
     }
 
