@@ -223,6 +223,21 @@
       ]
     },
     {
+      "id": "conditional-writes",
+      "title": "Refuse stale writes with If-Match",
+      "summary": "Check If-Match against the current ETag and answer 428 or 412 in the Tasselli error envelope.",
+      "group": "Application contracts",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/conditional-writes.md",
+      "keywords": [
+        "If-Match",
+        "ETag",
+        "concurrency",
+        "precondition"
+      ]
+    },
+    {
       "id": "action-confirmation",
       "title": "Confirm a sensitive action and reauthenticate its user",
       "summary": "Declare an action on an endpoint, answer a challenge with a typed phrase and fresh authentication, and spend a one-use ticket in the handler's transaction.",
