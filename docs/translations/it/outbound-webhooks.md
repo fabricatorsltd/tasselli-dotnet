@@ -152,17 +152,25 @@ manutenzione.
   subito prima del POST.
 - **Equità.** Un passaggio prende solo quanto consentono gli slot di invio
   liberi del suo database (`Parallelism`, 8) e non aspetta gli invii che avvia,
-  quindi un endpoint lento occupa i propri slot e mai la presa successiva. Sono
-  in corso al massimo `PerScopeInFlight` (4) consegne di uno scope e
-  `PerSubscriptionInFlight` (2) di una sottoscrizione, e le righe sono prese a
-  rotazione tra gli scope, prima quelli con meno consegne in corso, quindi un
-  tenant con mille righe in scadenza o un endpoint lento non occupa mai tutti
-  gli slot di invio. Il mittente tiene fino a 256 connessioni per host, quindi
-  i tenant i cui endpoint condividono un host non si mettono in coda dietro le
-  richieste lente degli altri. I limiti sono letti dal database prima di ogni presa, quindi nodi che
-  passano lo stesso database nello stesso momento possono riempirli ciascuno:
-  con più nodi dispatcher, per poco tempo possono essere in corso fino a tante
-  volte i limiti quanti sono i nodi.
+  quindi un endpoint lento occupa i propri slot e mai la presa successiva. Un
+  nodo invia al massimo `DatabaseParallelism` per `Parallelism` (32) consegne
+  alla volta su tutti i suoi database, il limite che aveva quando ogni
+  passaggio aspettava i propri invii, e un database rifiutato per quel limite
+  viene ripassato quando si libera uno slot. Un invio che termina fa ripassare
+  il suo database quando è libera almeno metà di `Parallelism`, quindi gli slot
+  liberati sono presi insieme. Sono in corso al massimo `PerScopeInFlight` (4)
+  consegne di uno scope e `PerSubscriptionInFlight` (2) di una sottoscrizione,
+  e le righe sono prese a rotazione tra gli scope, prima quelli con meno
+  consegne in corso, quindi un tenant con mille righe in scadenza o un endpoint
+  lento non occupa mai tutti gli slot di invio. `BatchSize` (50) limita gli
+  scope che una presa legge e le righe che prende; gli slot liberi, al massimo
+  `Parallelism`, di solito ne prendono meno. Il mittente tiene fino a 256
+  connessioni per host, quindi i tenant i cui endpoint condividono un host non
+  si mettono in coda dietro le richieste lente degli altri. I limiti sono letti
+  dal database prima di ogni presa, quindi nodi che passano lo stesso database
+  nello stesso momento possono riempirli ciascuno: con più nodi dispatcher, per
+  poco tempo possono essere in corso fino a tante volte i limiti quanti sono i
+  nodi.
 
 ### Nuovi tentativi
 

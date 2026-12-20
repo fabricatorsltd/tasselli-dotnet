@@ -424,14 +424,23 @@ Per database, one pass through `TenantDatabasePasses`:
      per subscription, counted the same way.
    - Take the rows round-robin across scopes, one per scope per turn, the
      scopes with the fewest rows in flight first and the starting scope
-     rotating between passes among equals, until `BatchSize` rows, or as
-     many as the node's free sending slots of that database (`Parallelism`
-     minus the sends still running), are chosen.
+     rotating between passes among equals, until as many rows as the free
+     sending slots allow are chosen: those of the node for that database
+     (`Parallelism` minus the sends still running), within the node's
+     slots across every database (`DatabaseParallelism` times
+     `Parallelism`, minus the sends still running), and never more than
+     `BatchSize`.
    - Claim each with one conditional `ExecuteUpdate`, as
      `SecurityAlertDispatcher` does
      (`src/Tasselli.Detection.EntityFrameworkCore/SecurityAlertDispatcher.cs:104-135`).
-     `BatchSize` 50, `Parallelism` 8. `PerScopeInFlight` must stay below
-     `Parallelism`, so one scope can never fill every sending slot.
+     `BatchSize` 50, `Parallelism` 8. With the free slots at most
+     `Parallelism` (2 to 64), `BatchSize` caps the rows of a claim only when
+     set below the free slots; it always caps the scopes a claim reads.
+     `PerScopeInFlight` must stay below `Parallelism`, so one scope can never
+     fill every sending slot. The sends run after the pass returns; one that
+     ends with at least half of `Parallelism` free hints its database, and a
+     database that got fewer node slots than it asked for waits in line and
+     is hinted when a node slot frees.
 3. For each claimed row: read the subscription's URL, `UrlChangedAt` and
    live secrets; end the delivery with `UrlChanged` if its message is older
    than `UrlChangedAt` and its `url_accepted` differs from it;

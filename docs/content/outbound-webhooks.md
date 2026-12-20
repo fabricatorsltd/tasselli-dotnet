@@ -151,16 +151,23 @@ maintenance.
   is renewed right before the POST.
 - **Fairness.** A pass claims only what the free sending slots of its database
   allow (`Parallelism`, 8) and does not wait for the sends it starts, so a slow
-  endpoint holds its own slots and never the next claim. At most
-  `PerScopeInFlight` (4) deliveries of a scope and `PerSubscriptionInFlight` (2)
-  of a subscription are in flight, and the rows are taken round-robin across
-  scopes, the scopes with the fewest deliveries in flight first, so a tenant
-  with a thousand due rows or a slow endpoint never holds every sending slot.
-  The sender keeps up to 256 connections per host, so tenants whose
-  endpoints share a host do not queue behind each other's slow requests. The caps are read from the
-  database before each claim, so nodes passing one database at the same moment
-  can each fill them: with several dispatcher nodes, up to the caps times the
-  number of nodes can be in flight for a short while.
+  endpoint holds its own slots and never the next claim. A node sends at most
+  `DatabaseParallelism` times `Parallelism` (32) deliveries at once across all
+  its databases, the bound it had when each pass waited for its sends, and a
+  database refused for it is passed again when a slot frees. A send that ends
+  passes its database again once half of `Parallelism` is free, so the freed
+  slots are claimed together. At most `PerScopeInFlight` (4) deliveries of a
+  scope and `PerSubscriptionInFlight` (2) of a subscription are in flight, and
+  the rows are taken round-robin across scopes, the scopes with the fewest
+  deliveries in flight first, so a tenant with a thousand due rows or a slow
+  endpoint never holds every sending slot. `BatchSize` (50) caps the scopes a
+  claim reads and the rows it takes; the free slots, at most `Parallelism`,
+  usually take fewer. The sender keeps up to 256 connections per host, so
+  tenants whose endpoints share a host do not queue behind each other's slow
+  requests. The caps are read from the database before each claim, so nodes
+  passing one database at the same moment can each fill them: with several
+  dispatcher nodes, up to the caps times the number of nodes can be in flight
+  for a short while.
 
 ### Retries
 

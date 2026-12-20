@@ -86,7 +86,13 @@
   prende solo quanto consentono gli slot di invio liberi del suo database
   (`Parallelism`) e non aspetta gli invii che avvia, quindi l'endpoint lento
   di un tenant occupa solo i propri slot e mai la presa successiva; uno slot
-  che si libera va prima agli scope con meno consegne in corso. Il mittente
+  che si libera va prima agli scope con meno consegne in corso. Un nodo invia
+  al massimo `DatabaseParallelism` per `Parallelism` consegne alla volta sui
+  suoi database, e un database rifiutato per quel limite viene ripassato
+  quando si libera uno slot; un database i cui invii terminano viene ripassato
+  quando è libera almeno metà di `Parallelism`, quindi gli slot liberati sono
+  presi insieme. `BatchSize` limita gli scope che una presa legge e le righe
+  che prende; gli slot liberi di solito ne prendono meno. Il mittente
   tiene fino a 256 connessioni per host (il default del client protetto è 4),
   quindi i tenant i cui endpoint condividono un host non si mettono in coda
   l'uno dietro l'altro entro il timeout. Una riga che fallisce non blocca mai
