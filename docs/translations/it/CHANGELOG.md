@@ -30,6 +30,14 @@
   `Search.Forbidden` (403) e `Search.Unavailable` (503, il nuovo
   `SearchUnavailableError`). La policy di rate limit è obbligatoria e deve
   essere partizionata per sessione o soggetto.
+- Le route di ricerca e di uso rispondono 403 (`Search.Forbidden`,
+  `Usage.Forbidden`) a una sessione con restrizioni anche sotto un gruppo
+  dell'host con `AllowRestrictedSession()`, e `UsageCallers.From` e
+  `SearchCallers.From` restituiscono null per una di esse (RFC 0007).
+- `SearchKeys.IsText` rifiuta anche U+061C, U+200E e U+200F, quindi un
+  risultato di ricerca o un elemento d'uso il cui titolo o sottotitolo ne
+  contiene uno viene scartato, come già uno con un altro controllo
+  bidirezionale (RFC 0007).
 - Memoria d'uso (RFC 0007): `AddTasselliUsage`, `AddTasselliUsageStore<TContext>`
   (o `AddTasselliUsageMemoryStore` per una sola istanza, senza partecipante di
   cancellazione) e `IUsageItemResolver` conservano una riga aggregata per
@@ -46,12 +54,14 @@
   dell'elemento, così id che differiscono solo per le maiuscole restano
   distinti su ogni database, e il taglio al limite non scende mai sotto il
   limite con scritture concorrenti. L'host genera la propria migrazione.
-  `AddTasselliUsageErasure<TContext>` elimina le righe della persona allo stage
-  `Product` della cancellazione del soggetto e chiede una riesecuzione dopo
-  `ErasureRerunAfter` (2 minuti). `IUsageStore.RemoveTenantAsync` percorre i
-  soggetti del tenant con un cursore e `RemoveItemAsync` elimina un elemento
-  da ogni memoria di un tenant, per la rimozione di un tenant e la
-  cancellazione del record di una terza persona. `MapTasselliUsage` serve
+  `AddTasselliUsageStore<TContext>` registra anche lo stage d'uso della
+  cancellazione del soggetto, che elimina le righe della persona allo stage
+  `Product` e chiede una riesecuzione dopo `ErasureRerunAfter` (2 minuti);
+  `AddTasselliUsageErasure<TContext>` resta e, chiamato anche lui, non cambia
+  nulla. `IUsageStore.RemoveTenantAsync` percorre i soggetti del tenant con un
+  cursore e `RemoveItemAsync` elimina un elemento da ogni memoria di un
+  tenant, per la rimozione di un tenant e la cancellazione del record di una
+  terza persona. `MapTasselliUsage` serve
   `events`, `frequent`, `recent`, `forget` e `settings`; `UsageCallers.From`
   costruisce il chiamante con il flag di impersonificazione. Nuovo
   `UsageUnavailableError` (503).
@@ -72,8 +82,15 @@
   protetto, firmato nel layout Standard Webhooks e senza header di trace
   context, con ogni risposta non 2xx ritentata fino a 72 ore con backoff a
   jitter uniforme, una pausa salvata per sottoscrizione, limiti di consegne in
-  corso per scope e sottoscrizione e rotazione tra gli scope. Una riga che
-  fallisce non blocca mai un batch di consegne. Una consegna il cui payload, o
+  corso per scope e sottoscrizione e rotazione tra gli scope. Un passaggio
+  prende solo quanto consentono gli slot di invio liberi del suo database
+  (`Parallelism`) e non aspetta gli invii che avvia, quindi l'endpoint lento
+  di un tenant occupa solo i propri slot e mai la presa successiva; uno slot
+  che si libera va prima agli scope con meno consegne in corso. Il mittente
+  tiene fino a 256 connessioni per host (il default del client protetto è 4),
+  quindi i tenant i cui endpoint condividono un host non si mettono in coda
+  l'uno dietro l'altro entro il timeout. Una riga che fallisce non blocca mai
+  le altre. Una consegna il cui payload, o
   ogni segreto attivo, non si può aprire termina `Failed` con il motivo
   `Unreadable`. `modelBuilder.ApplyTasselliWebhooks(schema?)` mappa le sei
   tabelle `webhook_subscriptions`, `webhook_secrets`, `webhook_messages`,
@@ -93,14 +110,31 @@
   recupero fa commit in batch di 500 messaggi, ciascuno con la propria voce di
   audit, fino a 10.000 messaggi per chiamata; una chiamata che si ferma a metà
   conserva i batch già confermati e la chiamata successiva riprende da lì.
+  `WebhookSubscriptionRequest` e `WebhookDestination` stampano un `ToString`
+  oscurato, perché il loro URL può contenere il token di un tenant.
+- Limiti della gestione dei webhook (RFC 0013): un messaggio di test aspetta
+  la fine della pausa della sottoscrizione come ogni consegna ed è rifiutato
+  con `Webhooks.TestPending` finché un altro è in attesa o meno di un minuto
+  dopo l'ultimo; le richieste di test concorrenti sono serializzate sulla
+  riga della sottoscrizione. Una creazione conta e inserisce in un'unica
+  transazione serializable, quindi creazioni concorrenti non superano mai
+  `MaximumSubscriptionsPerScope`; una creazione che continua a perdere
+  contro altre concorrenti risponde `Webhooks.Conflict`. La riconsegna è
+  rifiutata con `Webhooks.NotRedeliverable` quando la sottoscrizione non
+  seleziona più il tipo del messaggio o lo scope non può più vederlo. La
+  descrizione di una sottoscrizione rifiuta i caratteri di formato (Cf),
+  come override e isolate bidirezionali, con `Webhooks.Invalid`; questo
+  include U+200D, quindi anche le emoji unite da un zero-width joiner sono
+  rifiutate in una descrizione (il BFF del Kit le rifiuta già).
 - `MapTasselliWebhooks` (RFC 0013) mappa le route dei tenant con la policy di
   autorizzazione dell'host e `IWebhookAccess`; il gruppo `Changes` contiene le
   route che possono mandare dati in un posto nuovo, per la conferma dell'host.
   Un corpo, un cursore, un filtro o una sovrapposizione malformati rispondono
-  `Webhooks.Invalid` (400). Sono inclusi voci di audit, i segnali di
-  rilevamento `tasselli.webhook.address-refused` e
-  `tasselli.webhook.url-refused`, e un meter `Tasselli.Webhooks`, aggiunto ai
-  nomi di telemetria di Tasselli.
+  `Webhooks.Invalid` (400). Anche un corpo con una proprietà ripetuta è
+  malformato. Sono inclusi voci di audit, i segnali di rilevamento
+  `tasselli.webhook.address-refused` e `tasselli.webhook.url-refused`, il cui
+  dettaglio riporta l'id della sottoscrizione quando c'è, e un meter
+  `Tasselli.Webhooks`, aggiunto ai nomi di telemetria di Tasselli.
 - Conferma RFC 0001 sulle modifiche dei webhook (RFC 0013): `WebhookRoutes`
   espone anche `Create`, `Update`, `RotateSecret` e `RecoverAcrossUrlChange`,
   così ognuna prende il proprio nome di azione; un solo nome sul gruppo
@@ -122,6 +156,12 @@
 - Documentazione: la guida ai webhook in uscita, e le sue righe nelle guide
   alla cancellazione del soggetto, all'osservabilità e al rilevamento delle
   intrusioni (RFC 0013).
+- Documentazione: la guida ai webhook in uscita dice che l'estratto della
+  risposta è un canale di lettura verso la destinazione, visibile a chiunque
+  gestisca lo scope; le guide al client HTTP protetto e ai webhook in uscita
+  dicono che `AllowPrivate` può aprire un indirizzo di metadati del cloud e
+  consigliano di vietare `fd00:ec2::254/128` e `100.100.100.200/32` in
+  `DeniedNetworks`.
 - `GuardedHttpOptions.DeniedNetworks` (reti CIDR, `System.Net.IPNetwork`) e
   `GuardedHttpOptions.DenyAddress` rifiutano altri indirizzi oltre alla regola
   degli indirizzi, come l'indirizzo pubblico di uscita dell'host. Sono
@@ -147,6 +187,16 @@
   vi rifiuta una chiave di destinazione.
   Consigliata per gli host che chiamano URL scelti da tenant o clienti, come i
   webhook in uscita; vedi la guida all'osservabilità.
+- Breaking: `AddTasselliObservability` imposta il filtro degli exemplar su
+  `AlwaysOff`, che prevale anche su `OTEL_METRICS_EXEMPLAR_FILTER`. Un exemplar
+  porta i tag che una view toglie come attributi filtrati, quindi con gli
+  exemplar attivi la view dell'HTTP in uscita esportava lì `server.address` e
+  `server.port`, e le view del driver e di MCP i tag che tolgono. Un host che
+  vuole gli exemplar chiama `SetExemplarFilter` dopo Tasselli e accetta quei
+  tag su di essi; la guida all'osservabilità elenca questo caso, una view solo
+  sui bucket di uno strumento di `System.Net.Http`, le chiavi di
+  `KeepOutboundHttpMetricTags` che portano l'host con un altro nome e chi si
+  iscrive a `DiagnosticListener` tra i casi in cui la rimozione non protegge.
 - Verifica dei webhook in ingresso (RFC 0014), disattivata per impostazione
   predefinita. `WebhookScheme` contiene `Standard`, verificato con
   `StandardWebhookSigner.Verify`, e `Hmac`, il formato proprio di un provider
@@ -196,6 +246,28 @@
 - Documentazione: le sezioni su replay, lease e store della guida alla
   ricezione dei webhook, e le sue righe nella guida al rilevamento delle
   intrusioni e nelle regole di persistenza (RFC 0014).
+- Il receiver dei webhook in ingresso legge il body, fino a
+  `MaximumBodyBytes`, prima di chiamare `SecretsAsync`, quindi un body troppo
+  grande risponde 413 sia per una partizione nota sia per una sconosciuta e lo
+  status non dice più se una partizione esiste. Un tenant sconosciuto ora
+  costa una lettura del body fino al limite (RFC 0014).
+- Una partizione fuori dalla sua grammatica restituita da `SecretsAsync`, come
+  un valore grezzo della route con uno spazio finale, risponde lo stesso 401
+  delle chiavi sconosciute ed è contata `unknown-keys`, invece di un 500 con
+  un'eccezione nei log a ogni richiesta (RFC 0014).
+- La regola `tasselli.webhook.receiver.stale` è tenuta a parte dalle chiavi
+  per origine di `signature-invalid`, quindi richieste contraffatte da molte
+  reti non possono più riempire la mappa da 4.096 chiavi e silenziarla
+  (RFC 0014).
+- L'avvio rifiuta una `ReplayWindow` inferiore al doppio di `Tolerance` più
+  1 minuto, e una voce di `Secrets` statici di uno schema HMAC inferiore a
+  24 byte UTF-8 (RFC 0014).
+- Documentazione: la partizione di un webhook è l'id canonico restituito dalla
+  ricerca, mai il valore grezzo della route, con un insieme di chiavi per
+  partizione, e l'handler controlla il tenant del payload rispetto a
+  `receipt.Partition`; la deduplicazione lato host usa come chiave la
+  partizione e l'id insieme; le receipt per partizione si limitano con un
+  limiter nell'handler (RFC 0014).
 - Breaking: `AddTasselliObservability` rifiuta anche un `OtlpEndpoint` e un
   valore di `OTEL_EXPORTER_OTLP_ENDPOINT` o
   `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT` con informazioni utente, una query o un
@@ -235,11 +307,14 @@
   avanza. `CursorPage<T>` resta invariato (#37).
 - Documentazione: la sezione sui feed di modifiche della guida alla
   paginazione, e la sua copia in italiano (#37).
-- Zone di rete per tenant: un id di tenant con un carattere di controllo, come
-  un a capo, ora viene rifiutato come ogni id non valido, quindi non può più
-  falsificare una voce in un log testuale. Le scritture lo rifiutano con
-  `Authentication.InvalidAccessRule`, e le letture non restituiscono alcuno
-  snapshot, quindi i punti di zona del tenant falliscono in modo chiuso con 503.
+- Zone di rete per tenant: un id di tenant con un carattere di controllo, un
+  separatore di riga o di paragrafo (U+2028, U+2029) o un carattere di formato
+  (Cf, come un controllo bidirezionale, uno spazio a larghezza zero o un
+  carattere tag) ora viene rifiutato come ogni id non valido, quindi non può
+  più falsificare o nascondere una voce in un log testuale. Le scritture lo
+  rifiutano con `Authentication.InvalidAccessRule`, e le letture non
+  restituiscono alcuno snapshot, quindi i punti di zona del tenant falliscono
+  in modo chiuso con 503.
 - Nota di aggiornamento: `Tasselli.Webhooks` usa membri interni di
   `Tasselli.Kernel`, `Tasselli.Webhooks.AspNetCore` usa membri interni di
   `Tasselli.Webhooks`, e `Tasselli.Webhooks.EntityFrameworkCore` e
@@ -247,6 +322,15 @@
   Tienili, insieme a `Tasselli.Webhooks.AspNetCore` e a ogni altro pacchetto
   Tasselli, sulla stessa versione: un insieme misto può fallire a runtime per
   un membro mancante.
+- Nota di aggiornamento: prima di aggiornare, quando sei ancora sulla release
+  precedente, cerca gli id di tenant con questi caratteri in
+  `authentication_network_zones` e `authentication_access_rules`, elimina le
+  loro zone e regole con `DeleteZoneAsync` e `DeleteRuleAsync` dello store
+  delle policy di accesso (o con le route che li chiamano), che registra la
+  modifica nell'audit, e rimettile sotto l'id reale del tenant. Dopo
+  l'aggiornamento i metodi dello store che scrivono o eliminano zone e regole
+  di un tenant rifiutano l'id, quindi quelle righe non si possono più
+  modificare o rimuovere tramite Tasselli.
 
 ## 0.36.0 (2026-12-19)
 
