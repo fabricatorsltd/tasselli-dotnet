@@ -246,7 +246,10 @@ rule that applies wins:
 5. Nothing: the signal has no exporter. Serilog then writes to the logging
    providers only when logs export is on.
 
-An endpoint must be an absolute `http` or `https` URI, or startup throws. The
+An endpoint must be an absolute `http` or `https` URI without user info, a
+query or a fragment, or startup throws, so no credential rides in the
+endpoint and the signal path appended to it stays intact. Send credentials
+with `OTEL_EXPORTER_OTLP_HEADERS`. The
 variables enable export: a platform that injects one starts sending logs,
 traces and metrics to that address. `ServiceName` falls back to
 `OTEL_SERVICE_NAME` when you leave it blank. Headers, protocol, timeout,

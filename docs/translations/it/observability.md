@@ -270,8 +270,10 @@ segreti. Per ogni segnale vince la prima regola applicabile:
 5. Nulla: il segnale non ha exporter. Serilog scrive allora sui provider di
    logging solo se l'esportazione dei log è attiva.
 
-Un endpoint deve essere un URI assoluto `http` o `https`, altrimenti l'avvio
-genera un'eccezione. Le variabili abilitano l'esportazione: una piattaforma
+Un endpoint deve essere un URI assoluto `http` o `https` senza informazioni
+utente, query o frammento, altrimenti l'avvio genera un'eccezione, così
+nessuna credenziale viaggia nell'endpoint e il percorso del segnale aggiunto
+all'endpoint resta intatto. Invia le credenziali con `OTEL_EXPORTER_OTLP_HEADERS`. Le variabili abilitano l'esportazione: una piattaforma
 che ne inietta una avvia l'invio di log, tracce e metriche a quell'indirizzo.
 `ServiceName` ripiega su `OTEL_SERVICE_NAME` se lo lasci vuoto.
 Intestazioni, protocollo, timeout, compressione e certificati restano

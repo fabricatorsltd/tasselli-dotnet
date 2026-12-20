@@ -196,6 +196,13 @@
 - Documentazione: le sezioni su replay, lease e store della guida alla
   ricezione dei webhook, e le sue righe nella guida al rilevamento delle
   intrusioni e nelle regole di persistenza (RFC 0014).
+- Breaking: `AddTasselliObservability` rifiuta anche un `OtlpEndpoint` e un
+  valore di `OTEL_EXPORTER_OTLP_ENDPOINT` o `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT`
+  con informazioni utente, una query o un frammento, anche un `?` o un `#`
+  vuoto, così una credenziale non può viaggiare nell'endpoint e il percorso
+  del segnale resta intatto. Un valore simile ora
+  ferma l'avvio con la `ArgumentException` già esistente; invia le credenziali
+  con `OTEL_EXPORTER_OTLP_HEADERS` (#34).
 - Nota di aggiornamento: `Tasselli.Webhooks` usa membri interni di
   `Tasselli.Kernel`, `Tasselli.Webhooks.AspNetCore` usa membri interni di
   `Tasselli.Webhooks`, e `Tasselli.Webhooks.EntityFrameworkCore` e

@@ -202,6 +202,22 @@ public sealed class ConfigurationResolutionTests
     [InlineData(TracesVariable + "=collector.example:4318")]
     [InlineData("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=file:///tmp/x")]
     [InlineData("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=grpc://collector.example")]
+    [InlineData(General + "=http://user:secret@collector.example:4318")]
+    [InlineData(General + "=http://token@collector.example:4318")]
+    [InlineData(General + "=http://collector.example:4318/?key=value")]
+    [InlineData(General + "=http://collector.example:4318/?")]
+    [InlineData(General + "=http://collector.example:4318/#part")]
+    [InlineData(General + "=http://collector.example:4318/#")]
+    [InlineData(
+        TracesVariable + "=https://user:secret@collector.example/v1/traces"
+    )]
+    [InlineData(TracesVariable + "=https://collector.example/v1/traces?x=1")]
+    [InlineData(
+        "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=https://collector.example/v1/metrics#x"
+    )]
+    [InlineData(
+        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=https://collector.example/v1/logs?"
+    )]
     public void InvalidEndpointVariableThrows(string values)
     {
         Assert.Throws<ArgumentException>(() =>
@@ -209,17 +225,41 @@ public sealed class ConfigurationResolutionTests
         );
     }
 
-    [Fact]
-    public void InvalidEndpointOptionThrows()
+    [Theory]
+    [InlineData("ftp://collector.example")]
+    [InlineData("http://user:secret@collector.example:4318")]
+    [InlineData("http://token@collector.example:4318")]
+    [InlineData("http://collector.example:4318/?key=value")]
+    [InlineData("http://collector.example:4318/?")]
+    [InlineData("http://collector.example:4318/#part")]
+    [InlineData("http://collector.example:4318/#")]
+    [InlineData("/relative/path")]
+    public void InvalidEndpointOptionThrows(string endpoint)
     {
         Assert.Throws<ArgumentException>(() =>
             Builder("")
                 .AddTasselliObservability(x =>
                 {
                     x.ServiceName = "svc";
-                    x.OtlpEndpoint = new Uri("ftp://collector.example");
+                    x.OtlpEndpoint = new Uri(
+                        endpoint,
+                        UriKind.RelativeOrAbsolute
+                    );
                 })
         );
+    }
+
+    [Theory]
+    [InlineData("http://collector.example:4318")]
+    [InlineData("https://collector.example/otlp/")]
+    public void EndpointOptionWithAPathIsAccepted(string endpoint)
+    {
+        Builder("")
+            .AddTasselliObservability(x =>
+            {
+                x.ServiceName = "svc";
+                x.OtlpEndpoint = new Uri(endpoint);
+            });
     }
 
     [Fact]
@@ -285,7 +325,7 @@ public sealed class ConfigurationResolutionTests
     }
 
     [Fact]
-    public async Task StartupEventNeverCarriesCredentialsPathOrQuery()
+    public async Task StartupEventNeverCarriesThePath()
     {
         var sink = new CapturingSink();
         using IHost host = await StartAsync(
@@ -294,7 +334,7 @@ public sealed class ConfigurationResolutionTests
             {
                 x.ServiceName = "svc";
                 x.OtlpEndpoint = new Uri(
-                    "https://user:secret@collector.example:4318/tenant-9/path?token=abc"
+                    "https://collector.example:4318/tenant-9/path"
                 );
             },
             sink
@@ -306,9 +346,7 @@ public sealed class ConfigurationResolutionTests
                 + string.Join(",", x.Properties.Select(p => p.Value))
             )
         );
-        Assert.DoesNotContain("secret", text);
         Assert.DoesNotContain("tenant-9", text);
-        Assert.DoesNotContain("abc", text);
         Assert.Contains("collector.example", text);
     }
 

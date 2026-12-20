@@ -167,10 +167,7 @@ public static partial class ObservabilityRegistration
             || options.TraceSamplingRatio is < 0 or > 1
             || double.IsNaN(options.TraceSamplingRatio)
             || options.OtlpEndpoint is not null
-                && (
-                    !options.OtlpEndpoint.IsAbsoluteUri
-                    || options.OtlpEndpoint.Scheme is not ("http" or "https")
-                )
+                && !EndpointAcceptable(options.OtlpEndpoint)
         )
         {
             throw new ArgumentException("Invalid observability configuration.");
@@ -339,7 +336,7 @@ public static partial class ObservabilityRegistration
             }
             if (
                 !Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? uri)
-                || uri.Scheme is not ("http" or "https")
+                || !EndpointAcceptable(uri)
             )
             {
                 throw new ArgumentException(
@@ -355,6 +352,16 @@ public static partial class ObservabilityRegistration
         }
         return SignalExport.Off(signal, "no endpoint");
     }
+
+    // An absolute http or https URI without user info, query or fragment, so
+    // no credential rides in the endpoint and the signal path appended to it
+    // stays intact.
+    private static bool EndpointAcceptable(Uri endpoint) =>
+        endpoint.IsAbsoluteUri
+        && endpoint.Scheme is "http" or "https"
+        && endpoint.UserInfo.Length == 0
+        && endpoint.Query.Length == 0
+        && endpoint.Fragment.Length == 0;
 
     private static void RemoveUrl(Activity activity)
     {
