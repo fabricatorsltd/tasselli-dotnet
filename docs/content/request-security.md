@@ -34,18 +34,17 @@ closed. Cross-replica revocation convergence follows RefreshInterval; immediate
 global invalidation requires product infrastructure.
 
 `ApiKeyAuthenticationOptions.AdmitAsync` is where the product plugs that check
-in. It runs after a key
-matches, through the snapshot, `Validator` or `Keys`, with the request, the
-principal (consumer and key id claims when the snapshot resolved it) and the
-request's cancellation token, and answers whether the request may go on, for a
-product that rechecks the client or the credential on every request (revoked,
-suspended, plan changed). A missing, oversized or unknown key never reaches it.
-`false` or an exception fails as an unknown key does, with the same 401, and
-an exception logs only its type. The snapshot records usage when the key
-matches, before the hook, so a refused key still updates its last-used time. The hook
-runs on every request with a matching key, before the rate limiter, so a
-refused client can still drive the hook's backing store at full request rate:
-cache what it reads and keep it fast:
+in. It runs after a key matches, through the snapshot, `Validator` or `Keys`,
+with the request, the principal (consumer and key id claims when the snapshot
+resolved it) and the request's cancellation token, and answers whether the
+request may go on, for a product that rechecks the client or the credential on
+every request (revoked, suspended, plan changed). A missing, oversized or
+unknown key never reaches it. `false` or an exception fails as an unknown key
+does, with the same 401, and an exception logs only its type. The snapshot
+records usage when the key matches, before the hook, so a refused key still
+updates its last-used time. The hook runs on every request with a matching key,
+before the rate limiter, so a refused client can still drive the hook's backing
+store at full request rate: cache what it reads and keep it fast:
 
 ```csharp
 builder.Services

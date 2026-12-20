@@ -181,8 +181,9 @@
 - Breaking: `AddTasselliObservability` also refuses an `OtlpEndpoint` and an
   `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT` value
   with user info, a query or a fragment, even an empty `?` or `#`, so a
-  credential cannot ride in the endpoint and the signal path stays intact. Such a value now stops startup with the existing
-  `ArgumentException`; send credentials with `OTEL_EXPORTER_OTLP_HEADERS` (#34).
+  credential cannot ride in the endpoint and the signal path stays intact. Such
+  a value now stops startup with the existing `ArgumentException`; send
+  credentials with `OTEL_EXPORTER_OTLP_HEADERS` (#34).
 - `GuardedHttpOptions.AllowSingleLabelNames`, off by default, accepts a
   single-label host name such as a container or staging service name. `Create`
   refuses it without `PrivateNetwork = AllowPrivate`; `localhost`, `local` and

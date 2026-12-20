@@ -47,14 +47,14 @@ mode, fails `Create`.
 
 ## What a request goes through
 
-1. **Before the network.** The URL is absolute, at most 2048 characters,
-   without user info or fragment, `https` (unless `RequireHttps` is off) and on
-   an allowed port. The host is at most 253 characters, not a single label
-   (`intranet`) unless `AllowSingleLabelNames` is on, and does not end in `.localhost`, `.local`, `.internal` or `.home.arpa`. The request sets
-   no `Host` header, asks HTTP/2 at most and never `RequestVersionOrHigher`. An
-   IP literal host must pass the address rule and your denials. In
-   `AllowList` mode,
-   `AllowAsync` answers.
+1. **Before the network.** The URL is absolute, at most 2048 characters, without
+   user info or fragment, `https` (unless `RequireHttps` is off) and on an
+   allowed port. The host is at most 253 characters, not a single label
+   (`intranet`) unless `AllowSingleLabelNames` is on, and does not end in
+   `.localhost`, `.local`, `.internal` or `.home.arpa`. The request sets no
+   `Host` header, asks HTTP/2 at most and never `RequestVersionOrHigher`. An IP
+   literal host must pass the address rule and your denials. In `AllowList`
+   mode, `AllowAsync` answers.
 2. **Connect.** The name is resolved once. When **any** answer fails the
    address rule or your denials, the request is refused, so a name that mixes a public and a
    private address cannot be used. At most `MaximumCandidates` addresses of the

@@ -120,14 +120,15 @@ La finestra deve essere il risultato grezzo di una sola query che applica già
 ogni filtro, autorizzazione compresa, è delimitata dalla testa ed è limitata a
 `WindowSize`. Non filtrarla mai dopo in memoria: una finestra che torna più
 corta perché alcune righe sono state scartate sposta `NextCursor` alla testa e
-salta in silenzio ogni riga nel mezzo. Leggi prima la testa e delimita le
-righe con essa nello stesso snapshot; una testa letta dopo le righe può saltare
-una modifica confermata nel frattempo. La testa deve anche essere una
-posizione sotto la quale nessuna riga può ancora comparire: un numero di
-sequenza assegnato prima del commit in READ COMMITTED può essere confermato
-più tardi sotto una testa già letta, e quella riga viene saltata. Entrambi i cursori superano gli stessi
-controlli di lunghezza e di caratteri di `CursorPage<T>`. Il JSON contiene
-`items`, `limit`, `nextCursor` e `hasMore`. `CursorPage<T>` resta invariato.
+salta in silenzio ogni riga nel mezzo. Leggi prima la testa e delimita le righe
+con essa nello stesso snapshot; una testa letta dopo le righe può saltare una
+modifica confermata nel frattempo. La testa deve anche essere una posizione
+sotto la quale nessuna riga può ancora comparire: un numero di sequenza
+assegnato prima del commit in READ COMMITTED può essere confermato più tardi
+sotto una testa già letta, e quella riga viene saltata. Entrambi i cursori
+superano gli stessi controlli di lunghezza e di caratteri di `CursorPage<T>`. Il
+JSON contiene `items`, `limit`, `nextCursor` e `hasMore`. `CursorPage<T>` resta
+invariato.
 
 ## Ordinamento, gestione dei cursori e aggiornamento dei dati
 

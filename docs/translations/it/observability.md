@@ -271,13 +271,14 @@ segreti. Per ogni segnale vince la prima regola applicabile:
    logging solo se l'esportazione dei log è attiva.
 
 Un endpoint deve essere un URI assoluto `http` o `https` senza informazioni
-utente, query o frammento, altrimenti l'avvio genera un'eccezione, così
-nessuna credenziale viaggia nell'endpoint e il percorso del segnale aggiunto
-all'endpoint resta intatto. Invia le credenziali con `OTEL_EXPORTER_OTLP_HEADERS`. Le variabili abilitano l'esportazione: una piattaforma
-che ne inietta una avvia l'invio di log, tracce e metriche a quell'indirizzo.
-`ServiceName` ripiega su `OTEL_SERVICE_NAME` se lo lasci vuoto.
-Intestazioni, protocollo, timeout, compressione e certificati restano
-all'SDK, con le sue variabili `OTEL_EXPORTER_OTLP_*`, e il campionatore resta
+utente, query o frammento, altrimenti l'avvio genera un'eccezione, così nessuna
+credenziale viaggia nell'endpoint e il percorso del segnale aggiunto
+all'endpoint resta intatto. Invia le credenziali con
+`OTEL_EXPORTER_OTLP_HEADERS`. Le variabili abilitano l'esportazione: una
+piattaforma che ne inietta una avvia l'invio di log, tracce e metriche a
+quell'indirizzo. `ServiceName` ripiega su `OTEL_SERVICE_NAME` se lo lasci vuoto.
+Intestazioni, protocollo, timeout, compressione e certificati restano all'SDK,
+con le sue variabili `OTEL_EXPORTER_OTLP_*`, e il campionatore resta
 `TraceSamplingRatio`.
 
 Il campionatore segue lo span padre e applica `TraceSamplingRatio` a una

@@ -50,13 +50,12 @@ comunque per gli endpoint che ammette. `AllowList` senza `AllowAsync`, o
 
 1. **Prima della rete.** L'URL è assoluto, al massimo di 2048 caratteri, senza
    informazioni utente né frammento, `https` (salvo che `RequireHttps` sia
-   spento) e su una porta ammessa. L'host è al massimo di 253 caratteri,
-   non è un'etichetta singola (`intranet`) salvo che `AllowSingleLabelNames`
-   sia attivo, e non termina in `.localhost`, `.local`, `.internal` o
-   `.home.arpa`. La richiesta non imposta un header `Host`, chiede al massimo
-   HTTP/2 e mai `RequestVersionOrHigher`. Un host IP letterale deve superare la
-   regola degli indirizzi e i tuoi divieti. In modalità `AllowList` risponde
-   `AllowAsync`.
+   spento) e su una porta ammessa. L'host è al massimo di 253 caratteri, non è
+   un'etichetta singola (`intranet`) salvo che `AllowSingleLabelNames` sia
+   attivo, e non termina in `.localhost`, `.local`, `.internal` o `.home.arpa`.
+   La richiesta non imposta un header `Host`, chiede al massimo HTTP/2 e mai
+   `RequestVersionOrHigher`. Un host IP letterale deve superare la regola degli
+   indirizzi e i tuoi divieti. In modalità `AllowList` risponde `AllowAsync`.
 2. **Connessione.** Il nome viene risolto una sola volta. Quando **una
    qualsiasi** risposta non supera la regola degli indirizzi o i tuoi divieti,
    la richiesta è rifiutata, quindi un nome che mescola un indirizzo pubblico e uno privato non
