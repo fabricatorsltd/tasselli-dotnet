@@ -203,6 +203,12 @@
   del segnale resta intatto. Un valore simile ora
   ferma l'avvio con la `ArgumentException` già esistente; invia le credenziali
   con `OTEL_EXPORTER_OTLP_HEADERS` (#34).
+- `GuardedHttpOptions.AllowSingleLabelNames`, spento per impostazione
+  predefinita, accetta un nome host a etichetta singola come il nome di un
+  servizio in un container o in staging. `Create` lo rifiuta senza
+  `PrivateNetwork = AllowPrivate`; `localhost`, `local` e `internal` restano
+  rifiutati, e ogni indirizzo risolto passa comunque la regola degli indirizzi
+  e i divieti alla connessione. I webhook non lo espongono (#39).
 - Nota di aggiornamento: `Tasselli.Webhooks` usa membri interni di
   `Tasselli.Kernel`, `Tasselli.Webhooks.AspNetCore` usa membri interni di
   `Tasselli.Webhooks`, e `Tasselli.Webhooks.EntityFrameworkCore` e

@@ -253,6 +253,7 @@ public sealed class GuardedHttpClientTests
                 options.DeniedNetworks = [
                     IPNetwork.Parse("::ffff:203.0.112.0/120"),
                 ],
+            options => options.AllowSingleLabelNames = true,
         ];
         foreach (Action<GuardedHttpOptions> configure in refused)
         {
@@ -295,6 +296,11 @@ public sealed class GuardedHttpClientTests
                     IPNetwork.Parse("2606:2800::/32"),
                 ],
             options => options.DenyAddress = _ => false,
+            options =>
+            {
+                options.PrivateNetwork = GuardedPrivateNetwork.AllowPrivate;
+                options.AllowSingleLabelNames = true;
+            },
         ];
         foreach (Action<GuardedHttpOptions> configure in accepted)
         {
@@ -353,6 +359,101 @@ public sealed class GuardedHttpClientTests
         AssertRefused(
             await Assert.ThrowsAsync<GuardedDestinationException>(() =>
                 client.GetAsync(new Uri(target))
+            ),
+            GuardedRefusal.Url
+        );
+        Assert.Equal(0, network.Resolutions);
+    }
+
+    [Theory]
+    [InlineData("https://intranet/")]
+    [InlineData("https://intranet./")]
+    [InlineData("https://receiver:8443/hooks")]
+    public async Task A_single_label_name_reaches_the_resolver_when_allowed(
+        string target
+    )
+    {
+        var network = new Network(IPAddress.Parse("10.1.2.3"));
+        using HttpClient client = network.Create(SingleLabel());
+
+        // The stub connector refuses every connect, so an admitted address
+        // ends as Unreachable after it was tried.
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                client.GetAsync(new Uri(target))
+            ),
+            GuardedRefusal.Unreachable
+        );
+        Assert.Equal(1, network.Resolutions);
+        Assert.Equal(new[] { IPAddress.Parse("10.1.2.3") }, network.Connects);
+    }
+
+    [Theory]
+    [InlineData("https://localhost/")]
+    [InlineData("https://LOCALHOST./")]
+    [InlineData("https://local/")]
+    [InlineData("https://internal/")]
+    [InlineData("https://api.localhost/")]
+    [InlineData("https://printer.local/")]
+    public async Task Local_names_stay_refused_with_single_label_names(
+        string target
+    )
+    {
+        var network = new Network(IPAddress.Parse("10.1.2.3"));
+        using HttpClient client = network.Create(SingleLabel());
+
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                client.GetAsync(new Uri(target))
+            ),
+            GuardedRefusal.Url
+        );
+        Assert.Equal(0, network.Resolutions);
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("169.254.169.254")]
+    [InlineData("::1")]
+    [InlineData("fe80::1")]
+    [InlineData("93.184.216.34")]
+    public async Task A_single_label_name_still_passes_the_address_rule_and_denials(
+        string address
+    )
+    {
+        var network = new Network(
+            IPAddress.Parse("10.1.2.3"),
+            IPAddress.Parse(address)
+        );
+        using HttpClient client = network.Create(
+            SingleLabel(options =>
+                options.DeniedNetworks = [IPNetwork.Parse("93.184.216.0/24")]
+            )
+        );
+
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                client.GetAsync(new Uri("https://intranet/"))
+            ),
+            GuardedRefusal.NonPublicAddress
+        );
+        Assert.Empty(network.Connects);
+    }
+
+    [Fact]
+    public async Task AllowPrivate_alone_still_refuses_a_single_label_name()
+    {
+        var network = new Network(IPAddress.Parse("10.1.2.3"));
+        using HttpClient client = network.Create(
+            new GuardedHttpOptions
+            {
+                PrivateNetwork = GuardedPrivateNetwork.AllowPrivate,
+            }
+        );
+
+        AssertRefused(
+            await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+                client.GetAsync(new Uri("https://intranet/"))
             ),
             GuardedRefusal.Url
         );
@@ -1170,6 +1271,19 @@ public sealed class GuardedHttpClientTests
                 IPNetwork.Parse("2606:2800::/32"),
             ],
         };
+
+    private static GuardedHttpOptions SingleLabel(
+        Action<GuardedHttpOptions>? configure = null
+    )
+    {
+        var options = new GuardedHttpOptions
+        {
+            PrivateNetwork = GuardedPrivateNetwork.AllowPrivate,
+            AllowSingleLabelNames = true,
+        };
+        configure?.Invoke(options);
+        return options;
+    }
 
     private static string Literal(IPAddress address) =>
         address.AddressFamily == AddressFamily.InterNetworkV6

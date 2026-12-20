@@ -97,6 +97,9 @@ public sealed class GuardedHttpOptions
     /// <summary>Refuse by default; AllowPrivate opens the private-use, shared and unique-local blocks.</summary>
     public GuardedPrivateNetwork PrivateNetwork { get; set; }
 
+    /// <summary>False by default: a host name needs a dot. True accepts a single-label name such as a container service name, only with PrivateNetwork AllowPrivate. localhost, local and internal stay refused, and every resolved address still passes the address rule and the denials.</summary>
+    public bool AllowSingleLabelNames { get; set; }
+
     /// <summary>Further networks refused on top of the address rule, empty by default. An address in one is refused as a non-public one. IPv4 networks match IPv4-mapped IPv6 addresses; an IPv4-mapped prefix is refused at create.</summary>
     public ImmutableArray<IPNetwork> DeniedNetworks { get; set; } = [];
 

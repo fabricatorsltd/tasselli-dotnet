@@ -163,13 +163,14 @@ public static class GuardedHttpClientFactory
 
     // The pre-network rules of the guard handler on a URL: absolute, short,
     // no user info or fragment, the scheme and port allowed, a host name that
-    // is not a single label or a local suffix, an IP literal that passes
-    // admit. The webhook subscription check shares it.
+    // is not a local suffix nor, unless allowed, a single label, an IP literal
+    // that passes admit. The webhook subscription check shares it.
     internal static bool UrlAcceptable(
         Uri? uri,
         bool requireHttps,
         ImmutableArray<int> allowedPorts,
-        Func<IPAddress, bool>? admit
+        Func<IPAddress, bool>? admit,
+        bool allowSingleLabelNames = false
     )
     {
         if (
@@ -193,7 +194,10 @@ public static class GuardedHttpClientFactory
                 host.Trim('[', ']'),
                 out IPAddress? literal
             ) && (admit is null || admit(literal)),
-            UriHostNameType.Dns => NameAcceptable(uri.IdnHost),
+            UriHostNameType.Dns => NameAcceptable(
+                uri.IdnHost,
+                allowSingleLabelNames
+            ),
             _ => false,
         };
     }
@@ -273,11 +277,13 @@ public static class GuardedHttpClientFactory
             && network.BaseAddress is { IsIPv4MappedToIPv6: false }
         );
 
-    private static bool NameAcceptable(string host)
+    private static bool NameAcceptable(string host, bool allowSingleLabel)
     {
         string name = host.TrimEnd('.');
         return name.Length <= MaximumHostLength
-            && name.Contains('.', StringComparison.Ordinal)
+            && (
+                allowSingleLabel || name.Contains('.', StringComparison.Ordinal)
+            )
             && !LocalSuffixes.Any(suffix =>
                 name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
                 || name.Equals(suffix[1..], StringComparison.OrdinalIgnoreCase)
@@ -341,6 +347,7 @@ public static class GuardedHttpClientFactory
         ImmutableArray<int> AllowedPorts,
         GuardedAddressFamilies AddressFamilies,
         GuardedPrivateNetwork PrivateNetwork,
+        bool AllowSingleLabelNames,
         int MaximumCandidates,
         TimeSpan ConnectTimeoutPerCandidate,
         TimeSpan Timeout,
@@ -364,6 +371,7 @@ public static class GuardedHttpClientFactory
                 options.AllowedPorts,
                 options.AddressFamilies,
                 options.PrivateNetwork,
+                options.AllowSingleLabelNames,
                 options.MaximumCandidates,
                 options.ConnectTimeoutPerCandidate,
                 options.Timeout,
@@ -399,6 +407,12 @@ public static class GuardedHttpClientFactory
                     && Enum.IsDefined(snapshot.PrivateNetwork)
                     && Enum.IsDefined(snapshot.ResponseOverflow),
                 "AddressFamilies, PrivateNetwork and ResponseOverflow take a defined value."
+            );
+            Check(
+                !snapshot.AllowSingleLabelNames
+                    || snapshot.PrivateNetwork
+                        == GuardedPrivateNetwork.AllowPrivate,
+                "AllowSingleLabelNames needs PrivateNetwork AllowPrivate."
             );
             Check(
                 snapshot.MaximumCandidates is >= 1 and <= 16,
@@ -536,7 +550,8 @@ public static class GuardedHttpClientFactory
                 request.RequestUri,
                 snapshot.RequireHttps,
                 snapshot.AllowedPorts,
-                admit
+                admit,
+                snapshot.AllowSingleLabelNames
             );
 
         // At most MaximumResponseBytes of the body are read; the rest is

@@ -51,7 +51,8 @@ comunque per gli endpoint che ammette. `AllowList` senza `AllowAsync`, o
 1. **Prima della rete.** L'URL è assoluto, al massimo di 2048 caratteri, senza
    informazioni utente né frammento, `https` (salvo che `RequireHttps` sia
    spento) e su una porta ammessa. L'host è al massimo di 253 caratteri,
-   non è un'etichetta singola (`intranet`) e non termina in `.localhost`, `.local`, `.internal` o
+   non è un'etichetta singola (`intranet`) salvo che `AllowSingleLabelNames`
+   sia attivo, e non termina in `.localhost`, `.local`, `.internal` o
    `.home.arpa`. La richiesta non imposta un header `Host`, chiede al massimo
    HTTP/2 e mai `RequestVersionOrHigher`. Un host IP letterale deve superare la
    regola degli indirizzi e i tuoi divieti. In modalità `AllowList` risponde
@@ -87,6 +88,7 @@ obbligatorio non possono usarlo.
 | `AllowedPorts` | 443, 8443 | Porte da 1 a 65535; vuoto accetta ogni porta |
 | `AddressFamilies` | `Any` | `Any`, `IPv4Only`, `IPv6Only` |
 | `PrivateNetwork` | `Refuse` | `Refuse`, `AllowPrivate` |
+| `AllowSingleLabelNames` | `false` | `true` solo con `AllowPrivate` |
 | `DeniedNetworks` | vuoto | Reti rifiutate oltre alla regola; nessun prefisso IPv4 mappato, nessun `0.0.0.0/0` |
 | `DenyAddress` | nessuno | `true` o un'eccezione rifiutano l'indirizzo |
 | `MaximumCandidates` | 4 | Da 1 a 16 |
@@ -135,6 +137,19 @@ una rete isolata. 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, ::/128, ::1/128,
 fe80::/10 e ogni altro blocco della tabella restano rifiutati. Preferisci
 `AllowList` con gli endpoint esatti, così un tenant non può raggiungere ogni
 servizio privato.
+
+Anche così un nome host deve contenere un punto. `AllowSingleLabelNames = true`
+accetta anche un'etichetta singola come `receiver`, il nome di un servizio in
+un container o in staging, e `Create` lo rifiuta senza `AllowPrivate`.
+`localhost`, `local` e `internal` restano rifiutati. Il resolver può
+completare un'etichetta singola con i domini di ricerca della macchina e, su
+alcuni sistemi, chiedere alla rete locale con la risoluzione dei nomi
+multicast, a cui può rispondere qualunque macchina del segmento, quindi il
+nome può arrivare a un indirizzo diverso da quello che ti aspetti. Ogni
+risposta passa comunque la regola degli indirizzi e i tuoi divieti alla
+connessione, quindi un'etichetta singola non raggiunge alcun indirizzo che
+`AllowPrivate` non apra già, e mai loopback, link-local o l'indirizzo dei
+metadati. Un punto finale (`receiver.`) salta i domini di ricerca.
 
 ## Vietare altri indirizzi
 

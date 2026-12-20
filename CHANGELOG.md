@@ -183,6 +183,11 @@
   with user info, a query or a fragment, even an empty `?` or `#`, so a
   credential cannot ride in the endpoint and the signal path stays intact. Such a value now stops startup with the existing
   `ArgumentException`; send credentials with `OTEL_EXPORTER_OTLP_HEADERS` (#34).
+- `GuardedHttpOptions.AllowSingleLabelNames`, off by default, accepts a
+  single-label host name such as a container or staging service name. `Create`
+  refuses it without `PrivateNetwork = AllowPrivate`; `localhost`, `local` and
+  `internal` stay refused, and every resolved address still passes the address
+  rule and the denials at connect. Webhooks do not expose it (#39).
 - Upgrade note: `Tasselli.Webhooks` uses internals of `Tasselli.Kernel`,
   `Tasselli.Webhooks.AspNetCore` uses internals of `Tasselli.Webhooks`, and
   `Tasselli.Webhooks.EntityFrameworkCore` and `Tasselli.Search.AspNetCore` use

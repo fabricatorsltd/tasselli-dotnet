@@ -26,6 +26,7 @@
   "The ports a URL may name, 443 and 8443 by default; empty accepts 1 to 65535.",
   "Which resolved addresses are tried; Any by default.",
   "Refuse by default; AllowPrivate opens the private-use, shared and unique-local blocks.",
+  "False by default: a host name needs a dot. True accepts a single-label name such as a container service name, only with PrivateNetwork AllowPrivate. localhost, local and internal stay refused, and every resolved address still passes the address rule and the denials.",
   "Further networks refused on top of the address rule, empty by default. An address in one is refused as a non-public one. IPv4 networks match IPv4-mapped IPv6 addresses; an IPv4-mapped prefix is refused at create.",
   "Answers true for an address to refuse on top of the address rule, null by default. It sees each IP literal host and each resolved address, IPv4-mapped ones as IPv4; true or an exception refuses it as a non-public address.",
   "How many resolved addresses are tried, in order, 1 to 16; 4 by default.",

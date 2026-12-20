@@ -50,7 +50,7 @@ mode, fails `Create`.
 1. **Before the network.** The URL is absolute, at most 2048 characters,
    without user info or fragment, `https` (unless `RequireHttps` is off) and on
    an allowed port. The host is at most 253 characters, not a single label
-   (`intranet`), and does not end in `.localhost`, `.local`, `.internal` or `.home.arpa`. The request sets
+   (`intranet`) unless `AllowSingleLabelNames` is on, and does not end in `.localhost`, `.local`, `.internal` or `.home.arpa`. The request sets
    no `Host` header, asks HTTP/2 at most and never `RequestVersionOrHigher`. An
    IP literal host must pass the address rule and your denials. In
    `AllowList` mode,
@@ -84,6 +84,7 @@ which a proxy would bypass. Hosts behind a mandatory egress proxy cannot use it.
 | `AllowedPorts` | 443, 8443 | Ports 1 to 65535; empty accepts every port |
 | `AddressFamilies` | `Any` | `Any`, `IPv4Only`, `IPv6Only` |
 | `PrivateNetwork` | `Refuse` | `Refuse`, `AllowPrivate` |
+| `AllowSingleLabelNames` | `false` | `true` only with `AllowPrivate` |
 | `DeniedNetworks` | empty | Networks refused on top of the rule; no IPv4-mapped prefix, no `0.0.0.0/0` |
 | `DenyAddress` | none | `true` or an exception refuses the address |
 | `MaximumCandidates` | 4 | 1 to 16 |
@@ -131,6 +132,18 @@ call failed, nothing more.
 isolated network. 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, ::/128, ::1/128,
 fe80::/10 and every other block of the table stay refused. Prefer `AllowList`
 with the exact endpoints, so a tenant cannot reach every private service.
+
+A host name needs a dot even then. `AllowSingleLabelNames = true` also accepts
+a single label such as `receiver`, a container or staging service name, and
+`Create` refuses it without `AllowPrivate`. `localhost`, `local` and
+`internal` stay refused. The resolver may complete a single label with the
+machine's search domains, and on some systems ask the local network by
+multicast name resolution, which any machine on the segment can answer, so the
+name can land on another address than you expect. Every answer still passes
+the address rule and your denials at connect, so a single label reaches no
+address that `AllowPrivate` does not already open, and never loopback,
+link-local or the metadata address. A trailing dot (`receiver.`) skips the
+search domains.
 
 ## Deny more addresses
 
