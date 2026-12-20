@@ -86,7 +86,9 @@ was processed.
 
 ## Reference-level explanation
 
-Not implemented. Line references are to `main` at `37a0a967`.
+Line references are to `main` at `37a0a967`. Where the implementation
+differs, this section is updated and
+[Implementation notes](#implementation-notes) gives the reason.
 
 ### Decisions
 
@@ -102,10 +104,10 @@ Not implemented. Line references are to `main` at `37a0a967`.
 
 ### Packages
 
-- `Tasselli.Webhooks`: `WebhookReceiverOptions`, the HMAC schemes and the
-  verifier core.
-- `Tasselli.Webhooks.AspNetCore`: `AddTasselliWebhookReceiver` and
-  `RequireWebhookSignature`.
+- `Tasselli.Webhooks`: the schemes, `WebhookReceiverKeys`, the receipt
+  store contract and the verifier core.
+- `Tasselli.Webhooks.AspNetCore`: `WebhookReceiverOptions`,
+  `AddTasselliWebhookReceiver` and `RequireWebhookSignature`.
 - `Tasselli.Webhooks.EntityFrameworkCore`: the EF receipt store.
 
 These are the packages RFC 0013 proposes; if this RFC ships first, it
@@ -125,13 +127,13 @@ public sealed class WebhookReceiverOptions
     public int MaximumBodyBytes { get; set; } = 262_144;                    // 1 KiB to 4 MiB
 }
 
-/// <summary>Partition: 1 to 200 ASCII letters, digits, '.', '_', ':', '/' or '-'; Keys: 1 to 3.</summary>
+/// <summary>Partition: 0 to 200 ASCII letters, digits, '.', '_', ':', '/' or '-'; Keys: 1 to 3.</summary>
 public sealed record WebhookReceiverKeys(string Partition, IReadOnlyList<byte[]> Keys)
 {
     public override string ToString() => "[webhook receiver keys]";
 }
 
-public static class WebhookScheme
+public sealed class WebhookScheme
 {
     public static WebhookScheme Standard { get; }
     public static WebhookScheme Hmac(Action<HmacWebhookScheme> configure);
@@ -152,8 +154,9 @@ public sealed class HmacWebhookScheme
 }
 ```
 
-- Static `Secrets` use the empty partition. `SecretsAsync` returning null
-  answers 401 before any body is read beyond the limit check.
+- Static `Secrets` use the empty partition. `SecretsAsync` runs before
+  the body is read, so it resolves the partition from the route, host or
+  headers, never the body; returning null answers 401.
 - `Separate` reads one signature from `SignatureHeader` after
   `SignaturePrefix`, and the timestamp from `TimestampHeader`.
 - `Combined` reads one header of comma-separated `key=value` pairs: the
@@ -163,17 +166,21 @@ public sealed class HmacWebhookScheme
 - Timestamps parse with `NumberStyles.None`, as in RFC 0012.
 - Options are validated at start: a `TimestampDotBody` or
   `IdDotTimestampDotBody` scheme needs a timestamp source; an
-  `IdDotTimestampDotBody` scheme needs `IdHeader`.
+  `IdDotTimestampDotBody` scheme needs `IdHeader`. `IdHeader` is refused
+  with any other signed content, and `TimestampHeader` is refused with
+  `Body`: an id or timestamp outside the signed content would let a
+  captured request run again under a fresh value.
 
 ### The filter
 
 `RequireWebhookSignature(name)` on an endpoint, in order:
 
 1. **Size.** A declared `Content-Length` over `MaximumBodyBytes` answers
-   413 before reading; otherwise the body is buffered, stopping at the
-   limit plus one byte (413). The request is rewound, so model binding
-   reads the same bytes.
-2. **Keys.** `Secrets`, or `SecretsAsync`; null answers 401.
+   413 before reading.
+2. **Keys.** `Secrets`, or `SecretsAsync`; null answers 401. The body is
+   then buffered, stopping at the limit plus one byte (413), and the
+   request body is replaced with the buffer, so model binding reads the
+   same bytes.
 3. **Verify.** `Standard` through `StandardWebhookSigner.Verify`; `Hmac`
    by computing the MAC once per key and comparing each candidate
    signature with `CryptographicOperations.FixedTimeEquals`. As in RFC
@@ -181,8 +188,8 @@ public sealed class HmacWebhookScheme
    `NoMatch`, a match outside the tolerance is `OutsideTolerance`. Any
    failure answers `401 Webhooks.InvalidSignature` with no detail.
 4. **Receipt key.** (receiver name, partition, id). The id is the message
-   id header for `Standard` and for HMAC schemes with `IdHeader`. Without
-   one, it is the SHA-256 of the body: a timestamped scheme signs each
+   id header for `Standard` and for `IdDotTimestampDotBody` schemes, the
+   only ones that sign it. Otherwise it is the SHA-256 of the body: a timestamped scheme signs each
    retry differently, so the signature cannot serve, and the cost is that
    two distinct events with identical bodies inside the window run once.
    The guide names this for such providers.
@@ -233,18 +240,21 @@ public interface IWebhookReceiptStore
   to register a router. The package still references
   `Tasselli.Tenancy.EntityFrameworkCore` for RFC 0013's dispatcher.
 - Table `webhook_receipts`: receiver (at most 64 characters, the
-  registration grammar `[a-z0-9._-]`), partition (at most 200), receipt_id
-  (at most 256), state, lease_token, lease_expires, created, expires.
-  Unique (receiver, partition, receipt_id), at most 520 ASCII characters,
-  under SQL Server's 900-byte key limit; an index on (expires). No
-  filtered index, no hand-written SQL.
-- The insert race is decided by the unique index, as in
+  registration grammar `[a-z0-9._-]`), partition (at most 200), receipt
+  id (at most 256), state, lease token, lease expiry, created, expiry.
+  The primary key is the lowercase hex SHA-256 of the length-prefixed
+  receiver, partition and id, so a case-insensitive SQL Server collation
+  cannot merge two ids that differ only in case; an index on the expiry.
+  No filtered index, no hand-written SQL.
+- The insert race is decided by the primary key, as in
   `EfOneTimeIntentStore`
   (`src/Tasselli.Authentication.EntityFrameworkCore/EfOneTimeIntentStore.cs:54`);
   reclaim, complete and release are conditional `ExecuteUpdate` and
-  `ExecuteDelete` statements keyed by the unique key and the token.
-- A hosted purge deletes rows past `expires`, and `Processing` rows whose
-  lease ended more than a day ago, in pages of 1,000.
+  `ExecuteDelete` statements keyed by the hash and the token. A claim
+  also reclaims a `Processed` row past its expiry, so a replay after the
+  window runs again before the purge.
+- A `Processing` row expires a day after its lease ends; a hosted purge
+  deletes rows past their expiry, every hour, in pages of 1,000.
 - An in-memory store exists for tests; the start refuses it outside the
   Development environment.
 - The store gets a row in `docs/engineering/persistence-rules.md`.
@@ -253,7 +263,7 @@ public interface IWebhookReceiptStore
 
 | Rule | Severity | When |
 | --- | --- | --- |
-| `tasselli.webhook.receiver.signature-invalid` | Low | `NoMatch` or `Malformed`. Once per receiver and source partition per hour |
+| `tasselli.webhook.receiver.signature-invalid` | Low | `NoMatch`, `Malformed` or a missing or repeated header. Once per receiver and client IP partition per hour |
 | `tasselli.webhook.receiver.stale` | Low | `OutsideTolerance`: a valid signature with an old timestamp, an authenticated replay. Once per receiver and hour |
 
 Counter `tasselli.webhooks.receiver.requests{outcome}`: `processed`,
@@ -322,6 +332,45 @@ Each slice carries its guide changes, the Italian copies and its
 2. **Filter and store.** `RequireWebhookSignature`, the EF receipt store,
    the purge, signals and the counter; the guide's replay and lease
    sections; a row in `docs/engineering/persistence-rules.md`.
+
+## Implementation notes
+
+The implementation follows the RFC. These are the places where it differs or
+adds to it; the sections above are updated to match.
+
+- **Signed ids and timestamps only.** `IdHeader` is accepted only with
+  `IdDotTimestampDotBody`, and `TimestampHeader` is refused with `Body`. An
+  unsigned id would let a captured request run again within the tolerance,
+  or forever for a body-only scheme, by changing the id; an unsigned
+  timestamp proves nothing. Providers that send an unsigned id deduplicate
+  on the body hash, so a provider whose retry bodies differ gets no
+  deduplication across retries.
+- **Options package.** `WebhookReceiverOptions` is in
+  `Tasselli.Webhooks.AspNetCore`, since `SecretsAsync` takes an
+  `HttpContext`. `WebhookScheme` is a sealed class.
+- **Keys.** HMAC secrets are used as their UTF-8 bytes; `Standard` secrets
+  parse as `whsec_` values. Keys from `SecretsAsync` are only checked for
+  being non-empty; the guide recommends at least 24 bytes. Static keys are
+  parsed once per options instance.
+- **Grammar.** The partition is 0 to 200 characters, since static secrets
+  use the empty partition. Ids are 1 to 256 printable ASCII characters,
+  for `Standard` too.
+- **Order.** Keys are resolved before the body is read, so an unknown
+  tenant costs no body read. A chunked oversize body with unknown keys
+  answers 401, not 413.
+- **Store failures.** A failed complete or release keeps the handler's
+  answer, is logged and counted `store-failed`, and leaves the row
+  `Processing` until its lease ends.
+- **Signals.** The hourly limit tracks at most 4,096 keys; a new key past
+  that is not tracked and raises no signal, so tracked keys keep their
+  limits. Unknown keys raise no signal.
+- **Registration.** `AddTasselliWebhookMemoryReceipts()` registers the
+  in-memory store, refused outside Development at start.
+  `ApplyTasselliWebhookReceipts()` maps the table; `ApplyTasselliWebhooks()`
+  does not. A missing receiver or store fails when the endpoints are first
+  built, usually at the first request, not at host start.
+- **Responses.** A processed duplicate answers 200 with an empty body; a
+  live lease answers 409 `Webhooks.InProgress` with `Retry-After: 5`.
 
 ## Security considerations
 
