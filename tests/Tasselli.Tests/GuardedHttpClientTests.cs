@@ -388,6 +388,18 @@ public sealed class GuardedHttpClientTests
         Assert.Equal(new[] { IPAddress.Parse("10.1.2.3") }, network.Connects);
     }
 
+    [Fact]
+    public async Task A_trailing_dot_reaches_the_resolver()
+    {
+        var network = new Network(IPAddress.Parse("10.1.2.3"));
+        using HttpClient client = network.Create(SingleLabel());
+
+        await Assert.ThrowsAsync<GuardedDestinationException>(() =>
+            client.GetAsync(new Uri("https://intranet./"))
+        );
+        Assert.Equal("intranet.", Assert.Single(network.Hosts));
+    }
+
     [Theory]
     [InlineData("https://localhost/")]
     [InlineData("https://LOCALHOST./")]
@@ -1350,6 +1362,8 @@ public sealed class GuardedHttpClientTests
 
         public List<IPAddress> Connects { get; } = [];
 
+        public List<string> Hosts { get; } = [];
+
         public bool HangCancelled { get; private set; }
 
         public int Resolutions => Volatile.Read(ref _resolutions);
@@ -1370,6 +1384,10 @@ public sealed class GuardedHttpClientTests
         )
         {
             int count = Interlocked.Increment(ref _resolutions);
+            lock (Hosts)
+            {
+                Hosts.Add(host);
+            }
             return Failure is not null
                 ? Task.FromException<IPAddress[]>(Failure)
                 : Task.FromResult(
