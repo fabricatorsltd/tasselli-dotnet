@@ -135,7 +135,10 @@ Mostra al tenant che la chiamata è fallita, niente di più.
 una rete isolata. 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, ::/128, ::1/128,
 fe80::/10 e ogni altro blocco della tabella restano rifiutati. Preferisci
 `AllowList` con gli endpoint esatti, così un tenant non può raggiungere ogni
-servizio privato.
+servizio privato. Alcuni cloud servono i metadati dell'istanza dentro le reti
+che `AllowPrivate` apre, come `fd00:ec2::254` in fc00::/7 e `100.100.100.200` in
+100.64.0.0/10: con `AllowPrivate`, aggiungi `fd00:ec2::254/128` e
+`100.100.100.200/32` a `DeniedNetworks`.
 
 Anche così un nome host deve contenere un punto. `AllowSingleLabelNames = true`
 accetta anche un'etichetta singola come `receiver`, il nome di un servizio in
@@ -147,8 +150,9 @@ multicast, a cui può rispondere qualunque macchina del segmento, quindi il
 nome può arrivare a un indirizzo diverso da quello che ti aspetti. Ogni
 risposta passa comunque la regola degli indirizzi e i tuoi divieti alla
 connessione, quindi un'etichetta singola non raggiunge alcun indirizzo che
-`AllowPrivate` non apra già, e mai loopback, link-local o l'indirizzo dei
-metadati. Un punto finale (`receiver.`) salta i domini di ricerca.
+`AllowPrivate` non apra già, e mai loopback o link-local, dove si trova
+169.254.169.254. Un indirizzo di metadati dentro una rete che `AllowPrivate`
+apre resta raggiungibile, a meno che `DeniedNetworks` non lo rifiuti. Un punto finale (`receiver.`) salta i domini di ricerca.
 
 ## Vietare altri indirizzi
 

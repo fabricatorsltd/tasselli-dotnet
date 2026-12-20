@@ -132,6 +132,10 @@ call failed, nothing more.
 isolated network. 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, ::/128, ::1/128,
 fe80::/10 and every other block of the table stay refused. Prefer `AllowList`
 with the exact endpoints, so a tenant cannot reach every private service.
+Some clouds serve their instance metadata inside the ranges `AllowPrivate`
+opens, such as `fd00:ec2::254` in fc00::/7 and `100.100.100.200` in
+100.64.0.0/10: with `AllowPrivate`, add `fd00:ec2::254/128` and
+`100.100.100.200/32` to `DeniedNetworks`.
 
 A host name needs a dot even then. `AllowSingleLabelNames = true` also accepts
 a single label such as `receiver`, a container or staging service name, and
@@ -141,8 +145,9 @@ machine's search domains, and on some systems ask the local network by
 multicast name resolution, which any machine on the segment can answer, so the
 name can land on another address than you expect. Every answer still passes
 the address rule and your denials at connect, so a single label reaches no
-address that `AllowPrivate` does not already open, and never loopback,
-link-local or the metadata address. A trailing dot (`receiver.`) skips the
+address that `AllowPrivate` does not already open, and never loopback or
+link-local, where 169.254.169.254 lives. A metadata address inside a range
+`AllowPrivate` opens stays reachable unless `DeniedNetworks` refuses it. A trailing dot (`receiver.`) skips the
 search domains.
 
 ## Deny more addresses
