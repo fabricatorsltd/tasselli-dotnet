@@ -99,4 +99,4 @@ Proposed until a change accepts it.
 | [0011](0011-device-key-qr-approval.md) | QR approval with the device key | Proposed | Not scheduled |
 | [0012](0012-webhook-signing-and-guarded-http.md) | Webhook signing and a guarded outbound HTTP client | Implemented | 0.36.0 |
 | [0013](0013-outbound-webhooks.md) | Outbound webhooks | Accepted | 0.37.0 |
-| [0014](0014-inbound-webhook-verification.md) | Inbound webhook verification | Proposed | Not scheduled |
+| [0014](0014-inbound-webhook-verification.md) | Inbound webhook verification | Accepted | 0.37.0 |

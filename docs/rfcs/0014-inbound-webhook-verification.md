@@ -1,10 +1,10 @@
 # RFC 0014: Inbound webhook verification
 
-- Status: Proposed
-- Target version: Not scheduled
+- Status: Accepted
+- Target version: 0.37.0
 - Created: 2026-12-18
 - Discussion: [#22](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/22)
-- Tracking issue: None
+- Tracking issue: [#28](https://github.com/fabricatorsltd/tasselli-dotnet/issues/28)
 - Supersedes: None
 - Superseded by: None
 
@@ -371,14 +371,14 @@ What an unauthenticated caller can learn: whether a receiver route exists
 
 ## Unresolved questions
 
-1. **In-progress duplicates.** 409 with `Retry-After`, or 503.
-   Recommendation: 409; both are retried by Standard Webhooks senders,
-   and 409 is not mistaken for an outage in monitoring.
-2. **Default replay window.** 24 hours, or longer for body-only schemes.
-   Recommendation: 24 hours by default, and the guide asks for the
-   sender's maximum retry age plus a margin for body-only providers.
-3. **Body-hash deduplication.** On by default for schemes without an id,
-   or off. Recommendation: on, with the trade-off documented.
+None. The questions raised while the RFC was Proposed were settled at
+acceptance:
+
+1. **In-progress duplicates:** `409` with `Retry-After`, not 503.
+2. **Default replay window:** 24 hours. The guide asks for the sender's
+   maximum retry age plus a margin for body-only providers.
+3. **Body-hash deduplication:** on for schemes without an id, with the
+   trade-off documented.
 
 ## Future possibilities
 
