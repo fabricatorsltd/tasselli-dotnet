@@ -111,18 +111,9 @@ internal static class DatabaseTelemetry
         ObservabilityOptions options
     )
     {
-        if (options.IncludeDatabaseMetrics)
-        {
-            metrics.AddMeter("Microsoft.EntityFrameworkCore");
-        }
-        // OpenTelemetry matches source and meter names ignoring case.
-        var driverMeters = new HashSet<string>(
-            StringComparer.OrdinalIgnoreCase
-        );
         if (options.DatabaseProviders.HasFlag(DatabaseProviderTelemetry.Npgsql))
         {
             metrics.AddMeter(NpgsqlName);
-            driverMeters.Add(NpgsqlName);
         }
         if (
             options.DatabaseProviders.HasFlag(
@@ -131,12 +122,34 @@ internal static class DatabaseTelemetry
         )
         {
             metrics.AddSqlClientInstrumentation();
-            driverMeters.Add(SqlClientName);
         }
         foreach (string meter in options.AdditionalDatabaseMeters)
         {
             metrics.AddMeter(meter);
-            driverMeters.Add(meter);
+        }
+    }
+
+    public static void ConfigureMetricView(
+        MeterProviderBuilder metrics,
+        ObservabilityOptions options
+    )
+    {
+        // OpenTelemetry matches source and meter names ignoring case.
+        var driverMeters = new HashSet<string>(
+            options.AdditionalDatabaseMeters,
+            StringComparer.OrdinalIgnoreCase
+        );
+        if (options.DatabaseProviders.HasFlag(DatabaseProviderTelemetry.Npgsql))
+        {
+            driverMeters.Add(NpgsqlName);
+        }
+        if (
+            options.DatabaseProviders.HasFlag(
+                DatabaseProviderTelemetry.SqlClient
+            )
+        )
+        {
+            driverMeters.Add(SqlClientName);
         }
         if (driverMeters.Count > 0)
         {

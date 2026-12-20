@@ -572,6 +572,110 @@ public sealed class ConfigurationResolutionTests
         Assert.Equal(include, body.Contains("hello \"world\""));
     }
 
+    // The environment variable or a host's own filter turns exemplars on; the
+    // redacted metrics go to a second provider that exports none.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RedactedMetricsLeaveOnAProviderWithoutExemplars(
+        bool hostFilter
+    )
+    {
+        await using Collector collector = await Collector.StartAsync(
+            HttpProtocols.Http1
+        );
+        // An hour between exports: only the flush at shutdown sends them.
+        IHost host = await StartAsync(
+            "OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf;OTEL_METRIC_EXPORT_INTERVAL=3600000;OTEL_TRACES_EXPORTER=none;OTEL_LOGS_EXPORTER=none"
+                + (hostFilter ? "" : ";OTEL_METRICS_EXEMPLAR_FILTER=always_on"),
+            x =>
+            {
+                x.OtlpEndpoint = collector.Address;
+                x.RedactOutboundHttpDestinations = true;
+                x.AdditionalDatabaseMeters.Add("Test.Driver");
+            },
+            meters: hostFilter
+                ? x => x.SetExemplarFilter(ExemplarFilterType.AlwaysOn)
+                : null
+        );
+        using var meter = new Meter(Category);
+        using var driver = new Meter("Test.Driver");
+        using var mcp = new Meter("Experimental.ModelContextProtocol");
+        byte[] traceId = new byte[16];
+        using (Activity activity = new("exemplar-probe"))
+        {
+            activity.Start();
+            activity.TraceId.CopyTo(traceId);
+            meter.CreateCounter<long>("tasselli.test.probe").Add(1);
+            driver
+                .CreateHistogram<double>("test.driver.duration")
+                .Record(
+                    1,
+                    new("db.system.name", "test"),
+                    new("test.dropped", "secret")
+                );
+            mcp.CreateHistogram<double>("test.mcp.duration")
+                .Record(
+                    1,
+                    new("error.type", "x"),
+                    new("test.dropped", "secret")
+                );
+            using var client = new HttpClient();
+            using HttpResponseMessage response = await client.GetAsync(
+                new Uri(collector.Address, "probe")
+            );
+        }
+        await host.StopAsync();
+        host.Dispose();
+        byte[][] bodies = collector.Bodies("/v1/metrics");
+        byte[][] main = [.. bodies.Where(x => Has(x, "tasselli.test.probe"))];
+        byte[][] redacted =
+        [
+            .. bodies.Where(x => Has(x, "http.client.request.duration")),
+        ];
+        Assert.NotEmpty(main);
+        Assert.NotEmpty(redacted);
+        Assert.All(main, x => Assert.True(Has(x, traceId)));
+        Assert.All(main, x =>
+            Assert.False(
+                Has(x, "System.Net.Http")
+                    || Has(x, "test.driver.duration")
+                    || Has(x, "test.mcp.duration")
+            )
+        );
+        Assert.All(redacted, x =>
+            Assert.True(
+                Has(x, "test.driver.duration")
+                    && Has(x, "test.mcp.duration")
+                    && !Has(x, "tasselli.test.probe")
+                    && !Has(x, traceId)
+            )
+        );
+        Assert.All(bodies, x =>
+            Assert.False(Has(x, "server.address") || Has(x, "test.dropped"))
+        );
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("OTEL_METRICS_EXPORTER=none", false)]
+    [InlineData("OTEL_SDK_DISABLED=true", false)]
+    public async Task TheRedactedMetricsProviderExistsOnlyWithMetricsExport(
+        string values,
+        bool expected
+    )
+    {
+        using IHost host = await StartAsync(values, x =>
+            x.OtlpEndpoint = new Uri("http://127.0.0.1:1")
+        );
+        _ = host.Services.GetRequiredService<MeterProvider>();
+        Assert.Equal(
+            expected,
+            host.Services.GetRequiredService<RedactedMeterProvider>().Provider
+                is not null
+        );
+    }
+
     [Fact]
     public async Task IncludeRuntimeMetricsSubscribesSystemRuntime()
     {
@@ -616,6 +720,12 @@ public sealed class ConfigurationResolutionTests
         await host.StopAsync();
         host.Dispose();
     }
+
+    private static bool Has(byte[] body, string text) =>
+        Has(body, Encoding.UTF8.GetBytes(text));
+
+    private static bool Has(byte[] body, byte[] value) =>
+        body.AsSpan().IndexOf(value) >= 0;
 
     private static string ServiceNameOf(IHost host) =>
         host
@@ -681,7 +791,8 @@ public sealed class ConfigurationResolutionTests
         string values,
         Action<ObservabilityOptions> configure,
         CapturingSink? sink = null,
-        bool reader = false
+        bool reader = false,
+        Action<MeterProviderBuilder>? meters = null
     )
     {
         HostApplicationBuilder builder = Builder(values);
@@ -700,6 +811,10 @@ public sealed class ConfigurationResolutionTests
                 }
             }
         );
+        if (meters is not null)
+        {
+            builder.Services.ConfigureOpenTelemetryMeterProvider(meters);
+        }
         if (reader)
         {
             // Without a reader the meter provider subscribes to nothing.
@@ -748,6 +863,9 @@ public sealed class ConfigurationResolutionTests
             this.app = app;
             Address = address;
         }
+
+        public byte[][] Bodies(string path) =>
+            [.. requests.Where(x => x.Path == path).Select(x => x.Body)];
 
         public string Body(string path) =>
             string.Concat(

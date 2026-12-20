@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Metrics;
@@ -24,6 +25,8 @@ public sealed class OutboundHttpTelemetryTests
     private const string NameResolutionMeter = "System.Net.NameResolution";
     private const string HttpSourceName = "System.Net.Http";
     private const string CallerSourceName = "Test.Outbound.Caller";
+    private const string InsideMeter = ObservabilityRegistration.SourceName;
+    private const string InsideMetric = "tasselli.test.inside";
 
     private static readonly string[] DestinationTags =
     [
@@ -326,28 +329,99 @@ public sealed class OutboundHttpTelemetryTests
         using var environment = new EnvironmentScope(
             ("OTEL_METRICS_EXEMPLAR_FILTER", "always_on")
         );
-        MetricSnapshot[] metrics = await ExemplarCallAsync(null);
-        Assert.Contains(metrics, x =>
-            x.Meter == HttpMeter && x.Name == "http.client.request.duration"
-        );
-        Assert.All(metrics, x => Assert.Empty(x.Exemplars));
+        AssertExemplarsOnlyOnTheMainProvider(await ExemplarCallAsync(null));
     }
 
     [Fact]
-    public async Task AHostThatTurnsExemplarsBackOnGetsTheDroppedTagsOnThem()
+    public async Task AHostThatTurnsExemplarsOnGetsNoneOnTheRedactedMetrics()
     {
-        MetricSnapshot[] metrics = await ExemplarCallAsync(meters =>
-            meters.SetExemplarFilter(ExemplarFilterType.AlwaysOn)
+        using var environment = new EnvironmentScope(
+            ("OTEL_METRICS_EXEMPLAR_FILTER", null)
         );
-        MetricSnapshot duration = Assert.Single(metrics, x =>
-            x.Meter == HttpMeter && x.Name == "http.client.request.duration"
+        AssertExemplarsOnlyOnTheMainProvider(
+            await ExemplarCallAsync(meters =>
+                meters.SetExemplarFilter(ExemplarFilterType.AlwaysOn)
+            )
         );
-        Assert.Contains(duration.Exemplars, x => x.Contains("server.address"));
     }
 
-    // One redacted request; meters is the host's own metrics configuration.
-    private static async Task<MetricSnapshot[]> ExemplarCallAsync(
-        Action<MeterProviderBuilder>? meters
+    [Fact]
+    public async Task WithoutAnExemplarFilterTheSdkDefaultRecordsNone()
+    {
+        // OpenTelemetry .NET 1.21.0 defaults to AlwaysOff.
+        using var environment = new EnvironmentScope(
+            ("OTEL_METRICS_EXEMPLAR_FILTER", null)
+        );
+        ExemplarOutcome outcome = await ExemplarCallAsync(null);
+        Assert.Contains(outcome.Main, x => x.Name == InsideMetric);
+        Assert.All(outcome.Main, x => Assert.Empty(x.Exemplars));
+        Assert.All(outcome.Redacted, x => Assert.Empty(x.Exemplars));
+    }
+
+    [Fact]
+    public async Task UnredactedOutboundMetricsStayOnTheMainProvider()
+    {
+        using var environment = new EnvironmentScope(
+            ("OTEL_METRICS_EXEMPLAR_FILTER", "always_on")
+        );
+        ExemplarOutcome outcome = await ExemplarCallAsync(null, redact: false);
+        Assert.DoesNotContain(outcome.Redacted, x => x.Meter == HttpMeter);
+        // No view drops a tag, so the exemplars carry nothing filtered.
+        MetricSnapshot duration = Assert.Single(outcome.Main, x =>
+            x.Meter == HttpMeter && x.Name == "http.client.request.duration"
+        );
+        Assert.Contains(outcome.TraceId, duration.ExemplarTraceIds);
+        Assert.All(duration.Exemplars, Assert.Empty);
+    }
+
+    [Fact]
+    public async Task AHostSubscriptionToARedactedMeterIsStillFiltered()
+    {
+        using var environment = new EnvironmentScope(
+            ("OTEL_METRICS_EXEMPLAR_FILTER", null)
+        );
+        ExemplarOutcome outcome = await ExemplarCallAsync(meters =>
+            meters.AddHttpClientInstrumentation()
+        );
+        MetricSnapshot duration = Assert.Single(outcome.Main, x =>
+            x.Meter == HttpMeter && x.Name == "http.client.request.duration"
+        );
+        Assert.All(duration.Points, x =>
+            Assert.DoesNotContain("server.address", x.TagKeys)
+        );
+    }
+
+    // The main provider keeps the exemplars of the Tasselli metric; the
+    // outbound HTTP metrics are only on the redacted provider, without any.
+    private static void AssertExemplarsOnlyOnTheMainProvider(
+        ExemplarOutcome outcome
+    )
+    {
+        Assert.Contains(
+            outcome.TraceId,
+            Assert
+                .Single(outcome.Main, x => x.Name == InsideMetric)
+                .ExemplarTraceIds
+        );
+        Assert.DoesNotContain(outcome.Main, x =>
+            x.Meter is HttpMeter or NameResolutionMeter
+        );
+        Assert.Contains(outcome.Redacted, x =>
+            x.Meter == HttpMeter && x.Name == "http.client.request.duration"
+        );
+        Assert.DoesNotContain(outcome.Redacted, x => x.Meter == InsideMeter);
+        Assert.All(outcome.Redacted, x => Assert.Empty(x.Exemplars));
+        Assert.DoesNotContain(
+            outcome.Main.Concat(outcome.Redacted).SelectMany(x => x.Exemplars),
+            x => x.Contains("server.address")
+        );
+    }
+
+    // One request inside an activity, with a Tasselli counter measured
+    // inside it; meters is the host's own metrics configuration.
+    private static async Task<ExemplarOutcome> ExemplarCallAsync(
+        Action<MeterProviderBuilder>? meters,
+        bool redact = true
     )
     {
         WebApplicationBuilder server = WebApplication.CreateBuilder();
@@ -357,11 +431,17 @@ public sealed class OutboundHttpTelemetryTests
         app.MapGet("/probe", () => Results.Text("ok"));
         await app.StartAsync();
         using var probe = new TelemetryProbe(
-            options => options.RedactOutboundHttpDestinations = true,
+            options => options.RedactOutboundHttpDestinations = redact,
             meters
         );
-        using (var client = new HttpClient())
+        using var meter = new Meter(InsideMeter);
+        string traceId;
+        using (Activity activity = new("exemplar-probe"))
         {
+            activity.Start();
+            traceId = activity.TraceId.ToHexString();
+            meter.CreateCounter<long>(InsideMetric).Add(1);
+            using var client = new HttpClient();
             using HttpResponseMessage response = await client.GetAsync(
                 new Uri(app.Urls.Single() + "/probe")
             );
@@ -369,7 +449,11 @@ public sealed class OutboundHttpTelemetryTests
         }
         await app.StopAsync();
         probe.Flush();
-        return [.. probe.Metrics];
+        return new ExemplarOutcome(
+            [.. probe.MainMetrics],
+            [.. probe.RedactedMetrics],
+            traceId
+        );
     }
 
     // One request whose metrics a host enriches with test.kept and
@@ -524,6 +608,12 @@ public sealed class OutboundHttpTelemetryTests
             )
             .Points.First()
             .Bounds;
+
+    private sealed record ExemplarOutcome(
+        MetricSnapshot[] Main,
+        MetricSnapshot[] Redacted,
+        string TraceId
+    );
 
     private sealed record Outcome(
         SpanSnapshot[] Spans,

@@ -82,7 +82,6 @@ public sealed class McpSdkTelemetryTests
 
         TracerProvider tracer =
             app.Services.GetRequiredService<TracerProvider>();
-        MeterProvider meter = app.Services.GetRequiredService<MeterProvider>();
         // The SDK ends its span just after the response is written.
         string[] expected =
         [
@@ -104,7 +103,7 @@ public sealed class McpSdkTelemetryTests
             await Task.Delay(50);
             tracer.ForceFlush();
         }
-        meter.ForceFlush();
+        FlushMetrics(app.Services);
 
         SpanSnapshot[] sdk = [.. spans.Where(x => x.Source == Sdk)];
         SpanSnapshot call = Assert.Single(sdk, x =>
@@ -181,7 +180,7 @@ public sealed class McpSdkTelemetryTests
             new KeyValuePair<string, object?>("mcp.protocol.version", sent)
         );
         app.Services.GetRequiredService<TracerProvider>().ForceFlush();
-        app.Services.GetRequiredService<MeterProvider>().ForceFlush();
+        FlushMetrics(app.Services);
 
         SpanSnapshot span = Assert.Single(spans, x => x.Source == Sdk);
         Assert.Equal(kept, span.Tags["mcp.protocol.version"]);
@@ -566,6 +565,14 @@ public sealed class McpSdkTelemetryTests
         _ = await response.Content.ReadAsStringAsync();
     }
 
+    private static void FlushMetrics(IServiceProvider services)
+    {
+        services.GetRequiredService<MeterProvider>().ForceFlush();
+        services
+            .GetRequiredService<RedactedMeterProvider>()
+            .Provider?.ForceFlush();
+    }
+
     private static async Task<WebApplication> StartAsync(
         ConcurrentQueue<SpanSnapshot> spans,
         ConcurrentQueue<MetricPoints> metrics,
@@ -600,6 +607,12 @@ public sealed class McpSdkTelemetryTests
         );
         builder.Services.ConfigureOpenTelemetryMeterProvider(meters =>
             meters.AddReader(
+                new BaseExportingMetricReader(new MetricExporter(metrics))
+            )
+        );
+        // The SDK meter is on the provider of the redacted metrics.
+        builder.Services.AddSingleton(
+            new RedactedMetricsReader(() =>
                 new BaseExportingMetricReader(new MetricExporter(metrics))
             )
         );

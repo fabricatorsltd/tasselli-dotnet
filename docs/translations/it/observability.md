@@ -451,8 +451,10 @@ Il filtro **non protegge** in questi casi, quindi evitali:
   ancora leggere gli eventi di uno span fallito.
 - Una view di metriche che aggiungi sullo stesso strumento del driver crea un
   secondo flusso, con i tag che quella view conserva.
-- Gli exemplar che riattivi portano i tag che la view toglie (vedi
-  [Una sola pipeline](doc:observability#one-pipeline)).
+- Un meter del driver a cui ti iscrivi tu sul provider principale, per nome o
+  con un carattere jolly, vi crea un secondo flusso. La view ne filtra ancora i
+  tag, ma i suoi exemplar seguono la tua impostazione e portano i tag che la
+  view toglie (vedi [Una sola pipeline](doc:observability#one-pipeline)).
 
 Gli span dei comandi non dipendono da nessuno di questi casi.
 
@@ -468,14 +470,31 @@ sullo stesso builder: configura gli stessi provider.
 Un exemplar è una singola misura campione che l'SDK tiene accanto a un punto
 di una metrica, con il suo orario, i suoi tag e gli id di trace e di span della
 richiesta che l'ha prodotta. Una dashboard lo usa per passare da un picco di
-latenza a una trace che lo ha causato. Tasselli imposta il filtro degli
-exemplar su `AlwaysOff`, che prevale anche su `OTEL_METRICS_EXEMPLAR_FILTER`.
-Metriche e trace sono esportate come prima; manca solo quel collegamento da un
-punto della metrica a una trace, quindi la trace si cerca per orario e tag.
-Un exemplar porta i tag che una view toglie
-come attributi filtrati, quindi le view del driver e dell'HTTP in uscita li
-farebbero uscire lì. Una tua chiamata a `SetExemplarFilter` dopo Tasselli
-riattiva gli exemplar per ogni metrica, con quei tag.
+latenza a una trace che lo ha causato. Tasselli lascia a te la scelta, nel modo
+standard di OpenTelemetry: imposta `OTEL_METRICS_EXEMPLAR_FILTER`
+(`always_on`, `trace_based` o `always_off`), oppure chiama `SetExemplarFilter`
+nel tuo `WithMetrics` dopo Tasselli. Senza nessuno dei due, OpenTelemetry .NET
+1.21.0 non registra exemplar (`AlwaysOff`), mentre il default della specifica è
+`trace_based`.
+
+Un exemplar porta i tag che una view toglie come attributi filtrati. Per questo
+le metriche i cui tag vengono tolti dalle view di Tasselli non portano mai
+exemplar, qualunque sia la tua scelta: `System.Net.Http` e
+`System.Net.NameResolution` con `RedactOutboundHttpDestinations` attivo, i meter
+dei driver di database e il meter dell'SDK MCP
+(`Experimental.ModelContextProtocol`). Tasselli le esporta da un secondo meter
+provider con gli exemplar spenti. Ha le stesse view, la stessa resource, lo
+stesso exporter OTLP delle metriche e lo stesso intervallo di esportazione del
+provider principale, e viene creato, svuotato e rilasciato insieme a esso. Senza
+`RedactOutboundHttpDestinations` nessuna view toglie un tag dell'HTTP in
+uscita, quindi quei due meter restano sul provider principale e seguono la tua
+impostazione.
+
+Il secondo provider esporta solo con l'exporter OTLP delle metriche di
+Tasselli. Un reader o un exporter che aggiungi al provider principale, come
+Prometheus, non riceve quelle metriche, e con l'esportazione OTLP delle
+metriche spenta non vengono raccolte. Le tue view e le opzioni del tuo exporter
+valgono solo per il provider principale.
 
 ## Tenere le destinazioni in uscita fuori dalla telemetria
 
@@ -539,9 +558,11 @@ L'opzione **non protegge** in questi casi:
   conserva. Una view che imposta solo i bucket dell'istogramma conserva ogni
   tag, `server.address` compreso: dalle gli stessi `TagKeys` dell'elenco qui
   sopra.
-- Gli exemplar che riattivi con `SetExemplarFilter` portano `server.address` e
-  `server.port` come attributi filtrati (vedi
-  [Una sola pipeline](doc:observability#one-pipeline)).
+- `AddHttpClientInstrumentation` o `AddMeter("System.Net.Http")` nel tuo
+  `WithMetrics` iscrive il meter anche sul provider principale, un secondo
+  flusso. La view toglie ancora la destinazione dai suoi punti, ma i suoi
+  exemplar seguono la tua impostazione e portano `server.address` e
+  `server.port` (vedi [Una sola pipeline](doc:observability#one-pipeline)).
 - `KeepOutboundHttpMetricTags` rifiuta le chiavi di destinazione che conosce,
   non ogni chiave che potrebbe contenerne una. Una chiave che aggiungi e che
   porta l'host con un altro nome, come `url.domain`, `destination.address` o

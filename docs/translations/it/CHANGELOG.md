@@ -193,19 +193,20 @@
   vi rifiuta una chiave di destinazione.
   Consigliata per gli host che chiamano URL scelti da tenant o clienti, come i
   webhook in uscita; vedi la guida all'osservabilità.
-- Breaking: `AddTasselliObservability` imposta il filtro degli exemplar su
-  `AlwaysOff`, che prevale anche su `OTEL_METRICS_EXEMPLAR_FILTER`. Metriche e
-  trace sono esportate come prima, ma un punto di una metrica non rimanda più a
-  una trace campione, quindi una dashboard non può passare da un picco a una
-  richiesta che lo ha causato. Un exemplar porta i tag che una view toglie come
-  attributi filtrati, quindi con gli exemplar attivi la view dell'HTTP in uscita
-  esportava lì `server.address` e `server.port`, e le view del driver e di MCP i
-  tag che tolgono. Un host che vuole gli exemplar chiama `SetExemplarFilter`
-  dopo Tasselli e accetta quei tag su di essi; la guida all'osservabilità elenca
-  questo caso, una view solo sui bucket di uno strumento di `System.Net.Http`,
-  le chiavi di `KeepOutboundHttpMetricTags` che portano l'host con un altro nome
-  e chi si iscrive a `DiagnosticListener` tra i casi in cui la rimozione non
-  protegge.
+- Le metriche i cui tag vengono tolti dalle view di Tasselli (`System.Net.Http`
+  e `System.Net.NameResolution` con `RedactOutboundHttpDestinations`, i meter
+  dei driver di database e il meter dell'SDK MCP) sono esportate da un secondo
+  meter provider con gli exemplar spenti, perché un exemplar porta come
+  attributi filtrati i tag che una view toglie, come `server.address`. Ha le
+  stesse view, la stessa resource, lo stesso exporter OTLP delle metriche e lo
+  stesso intervallo di esportazione del provider principale e viene svuotato
+  insieme a esso. Ogni altra metrica segue `OTEL_METRICS_EXEMPLAR_FILTER` o il
+  `SetExemplarFilter` dell'host, come prima. Un reader o un exporter che un host
+  aggiunge al provider principale non riceve più quelle metriche. La guida
+  all'osservabilità elenca l'iscrizione dell'host a uno di quei meter, una view
+  solo sui bucket di uno strumento di `System.Net.Http`, le chiavi di
+  `KeepOutboundHttpMetricTags` che portano l'host con un altro nome e chi si
+  iscrive a `DiagnosticListener` tra i casi in cui la rimozione non protegge.
 - Verifica dei webhook in ingresso (RFC 0014), disattivata per impostazione
   predefinita. `WebhookScheme` contiene `Standard`, verificato con
   `StandardWebhookSigner.Verify`, e `Hmac`, il formato proprio di un provider

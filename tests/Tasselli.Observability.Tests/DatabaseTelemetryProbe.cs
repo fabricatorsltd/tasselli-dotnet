@@ -253,6 +253,9 @@ internal sealed record MetricSnapshot(
 {
     // The filtered tag keys of each exported exemplar.
     public List<string[]> Exemplars { get; init; } = [];
+
+    // The trace id of each exported exemplar.
+    public List<string> ExemplarTraceIds { get; init; } = [];
 }
 
 // AddTasselliObservability with capturing exporters registered after it, so
@@ -262,10 +265,19 @@ internal sealed class TelemetryProbe : IDisposable
     private readonly IHost host;
     private readonly ConcurrentQueue<SpanSnapshot> spans = new();
     private readonly ConcurrentQueue<MetricSnapshot> metrics = new();
+    private readonly ConcurrentQueue<MetricSnapshot> redactedMetrics = new();
 
     public IReadOnlyCollection<SpanSnapshot> Spans => spans;
 
-    public IReadOnlyCollection<MetricSnapshot> Metrics => metrics;
+    // What both meter providers export.
+    public IReadOnlyCollection<MetricSnapshot> Metrics =>
+        [.. metrics, .. redactedMetrics];
+
+    public IReadOnlyCollection<MetricSnapshot> MainMetrics => metrics;
+
+    // What the provider of the metrics whose views drop tags exports.
+    public IReadOnlyCollection<MetricSnapshot> RedactedMetrics =>
+        redactedMetrics;
 
     public TelemetryProbe(
         Action<ObservabilityOptions> configure,
@@ -304,6 +316,13 @@ internal sealed class TelemetryProbe : IDisposable
                 new BaseExportingMetricReader(new MetricExporter(metrics))
             )
         );
+        builder.Services.AddSingleton(
+            new RedactedMetricsReader(() =>
+                new BaseExportingMetricReader(
+                    new MetricExporter(redactedMetrics)
+                )
+            )
+        );
         host = builder.Build();
         _ = host.Services.GetRequiredService<MeterProvider>();
         _ = host.Services.GetRequiredService<TracerProvider>();
@@ -313,12 +332,15 @@ internal sealed class TelemetryProbe : IDisposable
     {
         spans.Clear();
         metrics.Clear();
+        redactedMetrics.Clear();
     }
 
     public void Flush()
     {
         host.Services.GetRequiredService<TracerProvider>().ForceFlush();
         host.Services.GetRequiredService<MeterProvider>().ForceFlush();
+        host.Services.GetRequiredService<RedactedMeterProvider>()
+            .Provider?.ForceFlush();
     }
 
     public void Dispose() => host.Dispose();
@@ -345,6 +367,7 @@ internal sealed class TelemetryProbe : IDisposable
             {
                 var points = new List<(string[], double[]?)>();
                 var exemplars = new List<string[]>();
+                var traceIds = new List<string>();
                 foreach (MetricPoint point in metric.GetMetricPoints())
                 {
                     if (
@@ -366,6 +389,7 @@ internal sealed class TelemetryProbe : IDisposable
                                 filtered.Add(tag.Key);
                             }
                             exemplars.Add([.. filtered]);
+                            traceIds.Add(exemplar.TraceId.ToHexString());
                         }
                     }
                     var keys = new List<string>();
@@ -391,6 +415,7 @@ internal sealed class TelemetryProbe : IDisposable
                     new MetricSnapshot(metric.MeterName, metric.Name, points)
                     {
                         Exemplars = exemplars,
+                        ExemplarTraceIds = traceIds,
                     }
                 );
             }

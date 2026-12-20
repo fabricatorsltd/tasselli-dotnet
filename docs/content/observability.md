@@ -416,8 +416,10 @@ The filter **fails open** in these cases, so avoid them:
   the events of a failed span.
 - A metric view you add on the same driver instrument creates a second
   stream, with the tags that view keeps.
-- Exemplars you turn back on carry the tags the view drops (see
-  [One pipeline](doc:observability#one-pipeline)).
+- A driver meter you subscribe yourself on the main provider, by its name or
+  a wildcard, creates a second stream there. The view still filters its tags,
+  but its exemplars follow your setting and carry the tags the view drops
+  (see [One pipeline](doc:observability#one-pipeline)).
 
 Command spans depend on none of these.
 
@@ -432,13 +434,28 @@ on the same builder: it configures the same providers.
 An exemplar is one sample measurement that the SDK keeps next to a metric
 point, with its time, its tags and the trace and span ids of the request that
 produced it. A dashboard uses it to jump from a latency spike to one trace
-behind it. Tasselli sets the exemplar filter to `AlwaysOff`, which also
-overrides `OTEL_METRICS_EXEMPLAR_FILTER`. Metrics and traces are exported as
-before; only that link from a metric point to a trace is gone, so you find the
-trace by time and tags instead. An exemplar carries the tags a view drops as
-filtered attributes, so the driver and outbound HTTP views would leak them
-there. A `SetExemplarFilter` call of yours after Tasselli turns exemplars back
-on for every metric, those tags included.
+behind it. Tasselli leaves the choice to you, the standard OpenTelemetry way:
+set `OTEL_METRICS_EXEMPLAR_FILTER` (`always_on`, `trace_based` or
+`always_off`), or call `SetExemplarFilter` in your own `WithMetrics` after
+Tasselli. With neither, OpenTelemetry .NET 1.21.0 records no exemplar
+(`AlwaysOff`), where the specification's default is `trace_based`.
+
+An exemplar carries the tags a view drops as filtered attributes. The metrics
+whose Tasselli views drop tags therefore never carry exemplars, whatever you
+choose: `System.Net.Http` and `System.Net.NameResolution` when
+`RedactOutboundHttpDestinations` is on, the database driver meters and the MCP
+SDK meter (`Experimental.ModelContextProtocol`). Tasselli exports them from a
+second meter provider with exemplars off. It has the same views, resource,
+OTLP metrics exporter and export interval as the main provider, and it is
+created, flushed and disposed with it. Without
+`RedactOutboundHttpDestinations` no view drops an outbound HTTP tag, so those
+two meters stay on the main provider and follow your setting.
+
+The second provider exports only through Tasselli's OTLP metrics exporter. A
+reader or exporter you add to the main provider, such as Prometheus, does not
+receive those metrics, and with OTLP metrics export off they are not
+collected. Your own views and exporter options apply to the main provider
+only.
 
 ## Keep outbound destinations out of telemetry
 
@@ -500,9 +517,11 @@ The option **fails open** in these cases:
   instrument creates a second stream, with the tags that view keeps. A view
   that only sets histogram buckets keeps every tag, `server.address`
   included: give it the same `TagKeys` as the list above.
-- Exemplars you turn back on with `SetExemplarFilter` carry `server.address`
-  and `server.port` as filtered attributes (see
-  [One pipeline](doc:observability#one-pipeline)).
+- `AddHttpClientInstrumentation` or `AddMeter("System.Net.Http")` in your own
+  `WithMetrics` subscribes the meter on the main provider too, a second
+  stream. The view still removes the destination from its points, but its
+  exemplars follow your setting and carry `server.address` and `server.port`
+  (see [One pipeline](doc:observability#one-pipeline)).
 - `KeepOutboundHttpMetricTags` refuses the destination keys it knows, not
   every key that could hold one. A key you add that carries the host under
   another name, such as `url.domain`, `destination.address` or

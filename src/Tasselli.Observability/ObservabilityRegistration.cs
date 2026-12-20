@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using OpenTelemetry;
 using OpenTelemetry.Exporter;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
@@ -227,25 +228,26 @@ public static partial class ObservabilityRegistration
             })
             .WithMetrics(metricsBuilder =>
             {
-                // An exemplar carries the tags a view drops as filtered
-                // attributes, so the redacting views below would leak them.
-                // Set in code, it also overrides OTEL_METRICS_EXEMPLAR_FILTER.
-                metricsBuilder
-                    .SetExemplarFilter(ExemplarFilterType.AlwaysOff)
-                    .AddMeter([.. TelemetryNames.Meters])
-                    .AddHttpClientInstrumentation();
-                if (options.IncludeRuntimeMetrics)
+                ConfigureMetrics(metricsBuilder, options);
+                // The views also filter a host's own subscription to a
+                // redacted meter.
+                ConfigureRedactingViews(metricsBuilder, options);
+                // Built with the main provider and disposed with it.
+                metricsBuilder.AddInstrumentation(provider =>
                 {
-                    metricsBuilder.AddMeter("System.Runtime");
-                }
-                OutboundHttpTelemetry.ConfigureMetrics(metricsBuilder, options);
-                DatabaseTelemetry.ConfigureMetrics(metricsBuilder, options);
-                McpSdkTelemetry.ConfigureMetrics(metricsBuilder);
+                    RedactedMeterProvider redacted =
+                        provider.GetRequiredService<RedactedMeterProvider>();
+                    _ = redacted.Provider;
+                    return redacted;
+                });
                 if (metrics.Enabled)
                 {
                     metricsBuilder.AddOtlpExporter(metrics.Configure);
                 }
             });
+        services.TryAddSingleton(provider => new RedactedMeterProvider(() =>
+            BuildRedactedMeterProvider(provider, serviceName, options, metrics)
+        ));
         // Once, even when AddTasselliObservability runs twice.
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IHostedService, ExportStartupLog>(
@@ -277,6 +279,91 @@ public static partial class ObservabilityRegistration
                 })
             );
         }
+    }
+
+    // The metrics that no view filters, which follow the host's exemplar
+    // filter.
+    private static void ConfigureMetrics(
+        MeterProviderBuilder metrics,
+        ObservabilityOptions options
+    )
+    {
+        metrics.AddMeter([
+            .. TelemetryNames.Meters.Where(x => x != TelemetryNames.McpSdk),
+        ]);
+        if (!options.RedactOutboundHttpDestinations)
+        {
+            metrics.AddHttpClientInstrumentation();
+        }
+        if (options.IncludeRuntimeMetrics)
+        {
+            metrics.AddMeter("System.Runtime");
+        }
+        if (options.IncludeDatabaseMetrics)
+        {
+            metrics.AddMeter("Microsoft.EntityFrameworkCore");
+        }
+    }
+
+    private static void ConfigureRedactingViews(
+        MeterProviderBuilder metrics,
+        ObservabilityOptions options
+    )
+    {
+        OutboundHttpTelemetry.ConfigureMetrics(metrics, options);
+        DatabaseTelemetry.ConfigureMetricView(metrics, options);
+        McpSdkTelemetry.ConfigureMetrics(metrics);
+    }
+
+    // The metrics whose views drop tags get a provider of their own with
+    // exemplars off: an exemplar carries the tags a view drops as filtered
+    // attributes. It reads the host configuration, as the main provider does,
+    // for the exporter, the export interval and the resource. Without a
+    // reader it is not built.
+    private static MeterProvider? BuildRedactedMeterProvider(
+        IServiceProvider services,
+        string serviceName,
+        ObservabilityOptions options,
+        SignalExport metrics
+    )
+    {
+        MetricReader[] readers =
+        [
+            .. services
+                .GetServices<RedactedMetricsReader>()
+                .Select(x => x.Create()),
+        ];
+        if (!metrics.Enabled && readers.Length == 0)
+        {
+            return null;
+        }
+        IConfiguration configuration =
+            services.GetRequiredService<IConfiguration>();
+        MeterProviderBuilder builder = Sdk.CreateMeterProviderBuilder()
+            .ConfigureServices(x => x.AddSingleton(configuration))
+            .ConfigureResource(resource =>
+                resource.AddService(
+                    serviceName,
+                    serviceVersion: options.ServiceVersion
+                )
+            )
+            .SetExemplarFilter(ExemplarFilterType.AlwaysOff)
+            .AddMeter(TelemetryNames.McpSdk);
+        if (options.RedactOutboundHttpDestinations)
+        {
+            builder.AddHttpClientInstrumentation();
+        }
+        DatabaseTelemetry.ConfigureMetrics(builder, options);
+        ConfigureRedactingViews(builder, options);
+        foreach (MetricReader reader in readers)
+        {
+            builder.AddReader(reader);
+        }
+        if (metrics.Enabled)
+        {
+            builder.AddOtlpExporter(metrics.Configure);
+        }
+        return builder.Build();
     }
 
     private static string ResolveServiceName(
