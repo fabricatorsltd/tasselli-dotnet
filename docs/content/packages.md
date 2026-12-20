@@ -31,6 +31,7 @@ only in the integration layer that actually needs it.
 | Document presence routes and hub, with the service and stores in `Tasselli.Infrastructure` | `Tasselli.Presence.AspNetCore` | [Document presence](doc:presence#http-routes) |
 | Search across modules and usage memory routes, with the services and stores in `Tasselli.Infrastructure` | `Tasselli.Search.AspNetCore` | [Search and usage memory](doc:search#register-search) |
 | Outbound webhooks to tenants | `Tasselli.Webhooks`, `Tasselli.Webhooks.EntityFrameworkCore`, `Tasselli.Webhooks.AspNetCore` | [Send webhooks to your tenants](doc:outbound-webhooks) |
+| Inbound webhook verification and receipts | `Tasselli.Webhooks`, `Tasselli.Webhooks.AspNetCore`, `Tasselli.Webhooks.EntityFrameworkCore` | [Receive webhooks](doc:inbound-webhooks) |
 | Intrusion detection | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoys and alerts](doc:intrusion-detection) |
 | Security drill CLI | `Tasselli.Detection.Drill.Tool` | [Drill](doc:security-drill) |
 | Offline audit export verification CLI | `Tasselli.Auditing.Tool` | [Verify an export](doc:audit-trail#verify-an-export) |

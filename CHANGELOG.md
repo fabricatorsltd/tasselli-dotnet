@@ -147,7 +147,38 @@
   `ReplayWindow`, `ProcessingLease`, `MaximumBodyBytes`) is validated at start,
   which refuses a timestamp or an id the format does not sign. Documentation:
   the receiving webhooks guide (RFC 0014).
-- Upgrade note: `Tasselli.Webhooks` uses internals of `Tasselli.Kernel`, and
+- `AddTasselliWebhookReceiver(name, configure)` and
+  `RequireWebhookSignature(name)` verify an endpoint's requests
+  before it binds its parameters: 413 on a declared length over
+  `MaximumBodyBytes` and on a body read past it, then one answer, 401
+  `Webhooks.InvalidSignature` with no detail, for unknown keys and every
+  signature failure. Model binding reads the verified bytes. Each message runs
+  once per receiver, partition and id (the SHA-256 of the body for a scheme
+  without an id): a processed duplicate answers 200 without the handler, a live
+  lease 409 `Webhooks.InProgress` with `Retry-After: 5`, and a store failure
+  503 without the handler. A 2xx marks the receipt processed for
+  `ReplayWindow`; an exception or another status deletes it, and both are
+  conditioned on the lease token. The handler finds the message in
+  `IWebhookReceiptFeature`. The endpoint fails to build without the declared
+  receiver or a receipt store (RFC 0014).
+- Receipt stores: `AddTasselliWebhookReceipts<TContext>()` on the
+  host's `IDbContextFactory<TContext>`, without the tenant router, with an
+  hourly purge in pages of 1,000, and `AddTasselliWebhookMemoryReceipts()` for
+  Development only. `modelBuilder.ApplyTasselliWebhookReceipts(schema?)` maps
+  `webhook_receipts`, keyed by the lowercase hex SHA-256 of receiver, partition
+  and id, so ids that differ only in case stay apart on every database;
+  `ApplyTasselliWebhooks` does not map it. Apply it and generate your
+  migration, Tasselli ships none. `IWebhookReceiptStore`, `WebhookReceiptKey`
+  and `WebhookReceiptClaim` let a host bring its own store (RFC 0014).
+- Detection rules `tasselli.webhook.receiver.signature-invalid` and
+  `tasselli.webhook.receiver.stale` (Low), and the counter
+  `tasselli.webhooks.receiver.requests{outcome}` on the `Tasselli.Webhooks`
+  meter, whose tags carry no partition, id or address (RFC 0014).
+- Documentation: the replay, lease and store sections of the receiving
+  webhooks guide, and its rows in the intrusion detection guide and the
+  persistence rules (RFC 0014).
+- Upgrade note: `Tasselli.Webhooks` uses internals of `Tasselli.Kernel`,
+  `Tasselli.Webhooks.AspNetCore` uses internals of `Tasselli.Webhooks`, and
   `Tasselli.Webhooks.EntityFrameworkCore` and `Tasselli.Search.AspNetCore` use
   internals of `Tasselli.Application`. Keep them, `Tasselli.Webhooks.AspNetCore`
   and every other Tasselli package on the same version: a mixed set can fail

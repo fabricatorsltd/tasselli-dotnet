@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Description>EF Core storage for outbound webhooks: outbox tables, writer and publisher, fan-out and delivery dispatcher, subscription management, retention and subject erasure.</Description>
+    <Description>EF Core storage for outbound webhooks: outbox tables, writer and publisher, fan-out and delivery dispatcher, subscription management, retention and subject erasure, and the inbound webhook receipt store.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Tasselli.Webhooks/Tasselli.Webhooks.csproj" />

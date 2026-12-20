@@ -28,6 +28,12 @@ internal static class WebhookTelemetry
         description: "Subscriptions disabled, by reason: person, failing or gone."
     );
 
+    public static readonly Counter<long> ReceiverRequests =
+        Meter.CreateCounter<long>(
+            "tasselli.webhooks.receiver.requests",
+            description: "Inbound webhook requests, by outcome: processed, duplicate, in-progress, invalid, stale, too-large, unknown-keys or store-failed."
+        );
+
     public static readonly Histogram<double> AttemptDuration =
         Meter.CreateHistogram<double>(
             "tasselli.webhooks.attempt.duration",

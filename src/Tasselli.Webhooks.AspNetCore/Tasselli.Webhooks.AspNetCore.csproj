@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Description>Optional ASP.NET Core routes for tenants to manage their outbound webhook subscriptions.</Description>
+    <Description>Optional ASP.NET Core routes for tenants to manage their outbound webhook subscriptions, and the inbound webhook receiver that verifies signatures before binding.</Description>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

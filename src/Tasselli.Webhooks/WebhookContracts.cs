@@ -433,6 +433,12 @@ public static class WebhookErrors
 
     /// <summary>The writer got a context of another database: a programming error.</summary>
     public const string WrongStore = "Webhooks.WrongStore";
+
+    /// <summary>An inbound webhook was refused: a missing, malformed, wrong or stale signature, or unknown keys. Answered 401 with no detail.</summary>
+    public const string InvalidSignature = "Webhooks.InvalidSignature";
+
+    /// <summary>Another request is processing the same inbound message. Answered 409 with Retry-After.</summary>
+    public const string InProgress = "Webhooks.InProgress";
 }
 
 /// <summary>A webhook operation refused with a stable code.</summary>

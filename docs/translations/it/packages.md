@@ -32,6 +32,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | Route e hub della presenza sui documenti, con il servizio e gli store in `Tasselli.Infrastructure` | `Tasselli.Presence.AspNetCore` | [Presenza sui documenti](doc:presence#http-routes) |
 | Route di ricerca tra i moduli e di memoria d'uso, con servizi e store in `Tasselli.Infrastructure` | `Tasselli.Search.AspNetCore` | [Ricerca e memoria d'uso](doc:search#register-search) |
 | Webhook in uscita verso i tenant | `Tasselli.Webhooks`, `Tasselli.Webhooks.EntityFrameworkCore`, `Tasselli.Webhooks.AspNetCore` | [Inviare webhook ai tuoi tenant](doc:outbound-webhooks) |
+| Verifica e receipt dei webhook in ingresso | `Tasselli.Webhooks`, `Tasselli.Webhooks.AspNetCore`, `Tasselli.Webhooks.EntityFrameworkCore` | [Ricevere webhook](doc:inbound-webhooks) |
 | Rilevamento delle intrusioni | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoy e avvisi](doc:intrusion-detection) |
 | CLI dell'esercitazione di sicurezza | `Tasselli.Detection.Drill.Tool` | [Esercitazione](doc:security-drill) |
 | CLI di verifica offline degli export di audit | `Tasselli.Auditing.Tool` | [Verificare un'esportazione](doc:audit-trail#verify-an-export) |

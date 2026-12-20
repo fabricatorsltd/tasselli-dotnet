@@ -754,6 +754,8 @@ stessi limiti.
 | Lo store dei grant del provider elimina un grant che non ha revocato, o trova una riga che non riesce a leggere | La cancellazione, lo scollegamento o la pulizia proseguono; la riga viene eliminata o conservata come descritto | `tasselli.provider-token.abandoned` | Medium |
 | Una consegna webhook risolve un indirizzo non pubblico per un URL che aveva superato il controllo alla creazione o alla modifica (una volta per sottoscrizione e ora) | Il tentativo è `Unreachable` e viene ritentato | `tasselli.webhook.address-refused` | Medium |
 | Creazione o modifica di una sottoscrizione webhook rifiutata per il suo URL (una volta per scope e ora) | 400 `Webhooks.InvalidUrl` | `tasselli.webhook.url-refused` | Low |
+| Un webhook in ingresso con una firma mancante, malformata o sbagliata (una volta per receiver e partizione di rete del client ogni ora) | 401 `Webhooks.InvalidSignature` | `tasselli.webhook.receiver.signature-invalid` | Low |
+| Un webhook in ingresso con una firma valida e un timestamp fuori tolleranza (una volta per receiver ogni ora) | 401 `Webhooks.InvalidSignature` | `tasselli.webhook.receiver.stale` | Low |
 
 Note:
 
