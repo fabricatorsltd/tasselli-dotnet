@@ -422,35 +422,47 @@ public sealed class WebhookReceiverTests
             ],
             signals.Rules()
         );
+        // Both rules are limited to one signal per hour.
+        using (
+            HttpResponseMessage throttled = await fixture.SendAsync(
+                "/hooks/billing",
+                Body,
+                Signed("m8", stale, fixture.Key)
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, throttled.StatusCode);
+        }
+        Assert.Equal(2, signals.Written.Count);
+        // An hour later both limits have ended: a stale timestamp with a
+        // wrong signature raises signature-invalid, not stale.
+        fixture.Clock.Advance(TimeSpan.FromHours(1));
+        string later = (
+            fixture.Clock.GetUtcNow().ToUnixTimeSeconds() - 301
+        ).ToString(CultureInfo.InvariantCulture);
         using (
             HttpResponseMessage wrong = await fixture.SendAsync(
                 "/hooks/billing",
                 Body,
-                Signed("m8", stale, StandardKey())
+                Signed("m9", later, StandardKey())
             )
         )
         {
             Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
         }
-        // Both rules are limited to one signal per hour.
-        Assert.Equal(2, signals.Written.Count);
+        Assert.Equal(
+            [
+                WebhookReceiverSignals.SignatureInvalidRule,
+                WebhookReceiverSignals.StaleRule,
+                WebhookReceiverSignals.SignatureInvalidRule,
+            ],
+            signals.Rules()
+        );
         Assert.All(signals.Written, signal =>
             Assert.Equal(SecuritySeverity.Low, signal.Severity)
         );
         Assert.Equal(0, fixture.Runs);
         Assert.Equal(0, await fixture.Receipts.CountAsync());
-        fixture.Clock.Advance(TimeSpan.FromHours(1));
-        using (
-            HttpResponseMessage later = await fixture.SendAsync(
-                "/hooks/billing",
-                Body,
-                []
-            )
-        )
-        {
-            Assert.Equal(HttpStatusCode.Unauthorized, later.StatusCode);
-        }
-        Assert.Equal(3, signals.Written.Count);
     }
 
     [Fact]
@@ -512,10 +524,20 @@ public sealed class WebhookReceiverTests
     }
 
     [Fact]
-    public async Task ADeclaredLengthOverTheLimitIsRefusedBeforeReading()
+    public async Task ADeclaredLengthOverTheLimitIsRefusedBeforeReadingOrLookingUpKeys()
     {
+        int lookups = 0;
         await using ReceiverFixture fixture = await ReceiverFixture.CreateAsync(
-            receiver => receiver.MaximumBodyBytes = 1024
+            receiver =>
+            {
+                receiver.MaximumBodyBytes = 1024;
+                receiver.Secrets = [];
+                receiver.SecretsAsync = (_, _) =>
+                {
+                    Interlocked.Increment(ref lookups);
+                    return ValueTask.FromResult<WebhookReceiverKeys?>(null);
+                };
+            }
         );
         using var request = new HttpRequestMessage(
             HttpMethod.Post,
@@ -528,6 +550,8 @@ public sealed class WebhookReceiverTests
             request
         );
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.Equal(0, fixture.LastBody!.Consumed);
+        Assert.Equal(0, lookups);
         Assert.Equal(0, fixture.Runs);
     }
 
@@ -542,13 +566,17 @@ public sealed class WebhookReceiverTests
             "/hooks/billing"
         )
         {
-            Content = new StreamContent(new MemoryStream(new byte[64 * 1024])),
+            Content = new StreamContent(
+                new CountingStream(new MemoryStream(new byte[64 * 1024]))
+            ),
         };
         request.Headers.TransferEncodingChunked = true;
         using HttpResponseMessage response = await fixture.Client.SendAsync(
             request
         );
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.Null(request.Content.Headers.ContentLength);
+        Assert.Equal(1025, fixture.LastBody!.Consumed);
         Assert.Equal(0, fixture.Runs);
 
         // A body of exactly the limit is read and verified.
@@ -815,6 +843,196 @@ public sealed class WebhookReceiverTests
         );
     }
 
+    [Fact]
+    public async Task AGroupLevelSignatureProtectsEveryEndpointOfTheGroup()
+    {
+        await using ReceiverFixture fixture =
+            await ReceiverFixture.CreateAsync();
+        using (
+            HttpResponseMessage signed = await fixture.SendStandardAsync(
+                "/group/hooks",
+                "msg_1"
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.OK, signed.StatusCode);
+        }
+        using HttpResponseMessage unsigned = await fixture.SendAsync(
+            "/group/hooks",
+            Body,
+            []
+        );
+        Assert.Equal(HttpStatusCode.Unauthorized, unsigned.StatusCode);
+        Assert.Equal(1, fixture.Runs);
+        Assert.Equal("billing", fixture.Features.Single().Receiver);
+    }
+
+    [Fact]
+    public async Task TwoSignatureRequirementsOnOneEndpointFailTheEndpoint()
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddTasselliWebhookReceiver("billing", receiver =>
+            receiver.Secrets = [StandardWebhookSigner.GenerateSecret()]
+        );
+        builder.Services.AddTasselliWebhookReceiver("other", receiver =>
+            receiver.Secrets = [StandardWebhookSigner.GenerateSecret()]
+        );
+        builder.Services.AddTasselliWebhookMemoryReceipts();
+        await using WebApplication app = builder.Build();
+        app.MapGroup("/group")
+            .RequireWebhookSignature("other")
+            .MapPost("/hooks", () => Results.Ok())
+            .RequireWebhookSignature("billing");
+        Assert.Throws<InvalidOperationException>(() =>
+            ((IEndpointRouteBuilder)app)
+                .DataSources.SelectMany(source => source.Endpoints)
+                .ToList()
+        );
+    }
+
+    [Fact]
+    public async Task APartitionOutsideItsGrammarAnswers500WithoutTheHandler()
+    {
+        byte[] key = StandardKey();
+        await using ReceiverFixture fixture = await ReceiverFixture.CreateAsync(
+            receiver =>
+            {
+                receiver.Secrets = [];
+                receiver.SecretsAsync = (_, _) =>
+                    ValueTask.FromResult<WebhookReceiverKeys?>(
+                        new WebhookReceiverKeys("tenant a", [key])
+                    );
+            }
+        );
+        using HttpResponseMessage response = await fixture.SendStandardAsync(
+            "/hooks/billing",
+            "msg_1",
+            key: key
+        );
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal(0, fixture.Runs);
+        Assert.Equal(0, await fixture.Receipts.CountAsync());
+    }
+
+    [Fact]
+    public async Task ACompleteThatFailsKeepsTheAnswerAndLeavesTheReceiptProcessing()
+    {
+        var store = new FailingStore();
+        await using ReceiverFixture fixture = await ReceiverFixture.CreateAsync(
+            store: store
+        );
+        store.Inner = fixture.Receipts.Store;
+        store.FailComplete = true;
+        HttpStatusCode status = 0;
+        string text = "";
+        List<string> outcomes = await OutcomesAsync(async () =>
+        {
+            using HttpResponseMessage response =
+                await fixture.SendStandardAsync("/hooks/billing", "msg_1");
+            status = response.StatusCode;
+            text = await response.Content.ReadAsStringAsync();
+        });
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("handled", text);
+        Assert.Equal(["outcome=store-failed"], outcomes);
+        Assert.Equal(1, fixture.Runs);
+        Assert.Equal(
+            WebhookReceiptState.Processing,
+            (await fixture.Receipts.RowAsync()).State
+        );
+    }
+
+    [Fact]
+    public async Task AReleaseThatFailsIsCountedAndLeavesTheReceiptProcessing()
+    {
+        var store = new FailingStore();
+        await using ReceiverFixture fixture = await ReceiverFixture.CreateAsync(
+            store: store
+        );
+        store.Inner = fixture.Receipts.Store;
+        store.FailRelease = true;
+        fixture.Answer = _ => Results.StatusCode(500);
+        HttpStatusCode status = 0;
+        List<string> outcomes = await OutcomesAsync(async () =>
+        {
+            using HttpResponseMessage response =
+                await fixture.SendStandardAsync("/hooks/billing", "msg_1");
+            status = response.StatusCode;
+        });
+        Assert.Equal(HttpStatusCode.InternalServerError, status);
+        Assert.Equal(["outcome=store-failed"], outcomes);
+        Assert.Equal(
+            WebhookReceiptState.Processing,
+            (await fixture.Receipts.RowAsync()).State
+        );
+    }
+
+    [Fact]
+    public void SignalsAreLimitedWithoutResettingAnyLimitWhenManySourcesAppear()
+    {
+        var writer = new ReceiverSignals();
+        var clock = new TestClock(WebhookStoreFixture.Start);
+        ServiceProvider provider = new ServiceCollection()
+            .AddSingleton<ISecuritySignalWriter>(writer)
+            .BuildServiceProvider();
+        var signals = new WebhookReceiverSignals(provider, clock);
+        signals.Stale("billing");
+        for (int index = 1; index < WebhookReceiverSignals.MaximumKeys; index++)
+        {
+            signals.SignatureInvalid("billing", "ip:10.0." + index);
+        }
+        Assert.Equal(WebhookReceiverSignals.MaximumKeys, writer.Written.Count);
+        // The map is full: a new source is not tracked and raises nothing,
+        // and the tracked keys keep their limits.
+        signals.SignatureInvalid("billing", "ip:192.0.2.1");
+        signals.Stale("billing");
+        signals.SignatureInvalid("billing", "ip:10.0.1");
+        Assert.Equal(WebhookReceiverSignals.MaximumKeys, writer.Written.Count);
+        // An hour later the old keys go and new ones are tracked again.
+        clock.Advance(TimeSpan.FromHours(1) + TimeSpan.FromSeconds(1));
+        signals.SignatureInvalid("billing", "ip:192.0.2.1");
+        signals.Stale("billing");
+        Assert.Equal(
+            WebhookReceiverSignals.MaximumKeys + 2,
+            writer.Written.Count
+        );
+    }
+
+    private static async Task<List<string>> OutcomesAsync(Func<Task> action)
+    {
+        var seen = new List<string>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Name == "tasselli.webhooks.receiver.requests")
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, _, tags, _) =>
+            {
+                lock (seen)
+                {
+                    seen.Add(
+                        string.Join(
+                            ",",
+                            tags.ToArray()
+                                .Select(tag => tag.Key + "=" + tag.Value)
+                        )
+                    );
+                }
+            }
+        );
+        listener.Start();
+        await action();
+        lock (seen)
+        {
+            return [.. seen];
+        }
+    }
+
     private static byte[] StandardKey()
     {
         Assert.True(
@@ -867,6 +1085,106 @@ public sealed class WebhookReceiverTests
         ) => throw new InvalidOperationException("The store is down.");
     }
 
+    // The EF store, with a complete or a release that can fail.
+    private sealed class FailingStore : IWebhookReceiptStore
+    {
+        public EfWebhookReceiptStore<WebhookReceiptFixture.ReceiptContext> Inner { get; set; } =
+            null!;
+
+        public bool FailComplete { get; set; }
+
+        public bool FailRelease { get; set; }
+
+        public Task<WebhookReceiptClaim> ClaimAsync(
+            WebhookReceiptKey key,
+            TimeSpan lease,
+            CancellationToken cancellationToken
+        ) => Inner.ClaimAsync(key, lease, cancellationToken);
+
+        public Task CompleteAsync(
+            WebhookReceiptKey key,
+            Guid leaseToken,
+            DateTimeOffset expires,
+            CancellationToken cancellationToken
+        ) =>
+            FailComplete
+                ? throw new InvalidOperationException("The store is down.")
+                : Inner.CompleteAsync(
+                    key,
+                    leaseToken,
+                    expires,
+                    cancellationToken
+                );
+
+        public Task ReleaseAsync(
+            WebhookReceiptKey key,
+            Guid leaseToken,
+            CancellationToken cancellationToken
+        ) =>
+            FailRelease
+                ? throw new InvalidOperationException("The store is down.")
+                : Inner.ReleaseAsync(key, leaseToken, cancellationToken);
+    }
+
+    // A request body that counts the bytes the server side read from it.
+    private sealed class CountingStream(Stream inner) : Stream
+    {
+        private long _consumed;
+
+        public long Consumed => Interlocked.Read(ref _consumed);
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int read = inner.Read(buffer, offset, count);
+            Interlocked.Add(ref _consumed, read);
+            return read;
+        }
+
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default
+        )
+        {
+            int read = await inner.ReadAsync(buffer, cancellationToken);
+            Interlocked.Add(ref _consumed, read);
+            return read;
+        }
+
+        public override Task<int> ReadAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken
+        ) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken)
+                .AsTask();
+
+        public override void Flush() { }
+
+        public override long Seek(long offset, SeekOrigin origin) =>
+            throw new NotSupportedException();
+
+        public override void SetLength(long value) =>
+            throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) =>
+            throw new NotSupportedException();
+    }
+
     private sealed class ReceiverSignals : ISecuritySignalWriter
     {
         public List<SecuritySignal> Written { get; } = [];
@@ -914,6 +1232,8 @@ public sealed class WebhookReceiverTests
         public Func<HttpContext, IResult>? Answer { get; set; }
 
         public Func<Task>? Wait { get; set; }
+
+        public CountingStream? LastBody { get; private set; }
 
         public static async Task<ReceiverFixture> CreateAsync(
             Action<WebhookReceiverOptions>? configure = null,
@@ -965,6 +1285,15 @@ public sealed class WebhookReceiverTests
                 configure?.Invoke(receiver);
             });
             fixture._app = builder.Build();
+            fixture._app.Use(
+                (http, next) =>
+                {
+                    var counting = new CountingStream(http.Request.Body);
+                    fixture.LastBody = counting;
+                    http.Request.Body = counting;
+                    return next(http);
+                }
+            );
             fixture
                 ._app.MapPost(route, async (HttpContext http) =>
                 {
@@ -998,6 +1327,20 @@ public sealed class WebhookReceiverTests
                     return Results.Text(payload.Type + ":" + payload.Amount);
                 })
                 .RequireWebhookSignature(name);
+            fixture
+                ._app.MapGroup("/group")
+                .RequireWebhookSignature(name)
+                .MapPost("/hooks", (HttpContext http) =>
+                {
+                    Interlocked.Increment(ref fixture._runs);
+                    lock (fixture.Features)
+                    {
+                        fixture.Features.Add(
+                            http.Features.Get<IWebhookReceiptFeature>()!
+                        );
+                    }
+                    return Results.Text("handled");
+                });
             await fixture._app.StartAsync();
             fixture.Client = fixture._app.GetTestClient();
             return fixture;
