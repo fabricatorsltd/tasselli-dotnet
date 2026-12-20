@@ -154,7 +154,7 @@ maintenance.
   endpoint holds its own slots and never the next claim. A node sends at most
   `DatabaseParallelism` times `Parallelism` (32) deliveries at once across all
   its databases, the bound it had when each pass waited for its sends, and a
-  database refused for it is passed again when a slot frees. A send that ends
+  database refused for it is woken when a slot frees. A send that ends
   passes its database again once half of `Parallelism` is free, so the freed
   slots are claimed together. At most `PerScopeInFlight` (4) deliveries of a
   scope and `PerSubscriptionInFlight` (2) of a subscription are in flight, and

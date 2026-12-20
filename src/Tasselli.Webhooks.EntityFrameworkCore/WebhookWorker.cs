@@ -57,9 +57,10 @@ internal sealed class WebhookRuntime(
     public ILogger Logger { get; } = logger;
 
     // Takes up to wanted node slots and returns how many it took. A database
-    // that gets fewer waits in line: each slot that frees wakes the first
-    // one, so a database refused while the node was full is passed again
-    // when a slot frees rather than at its idle interval.
+    // that gets fewer is woken when a slot frees, so it is passed again then
+    // rather than at its idle interval. The wakes keep no order: an entry can
+    // be stale, a wake can find the slot already taken, and another pass can
+    // take it first.
     public int TakeSlots(int wanted, short index, Action? wake)
     {
         int taken = TryTake(wanted);
@@ -74,7 +75,7 @@ internal sealed class WebhookRuntime(
                 _waiting.Enqueue((index, wake));
             }
         }
-        // A slot that freed before the database was in line woke no one.
+        // A slot that freed before the database was registered woke no one.
         return taken + TryTake(wanted - taken);
     }
 

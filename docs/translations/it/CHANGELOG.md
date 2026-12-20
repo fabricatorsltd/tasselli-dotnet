@@ -88,7 +88,7 @@
   di un tenant occupa solo i propri slot e mai la presa successiva; uno slot
   che si libera va prima agli scope con meno consegne in corso. Un nodo invia
   al massimo `DatabaseParallelism` per `Parallelism` consegne alla volta sui
-  suoi database, e un database rifiutato per quel limite viene ripassato
+  suoi database, e un database rifiutato per quel limite viene risvegliato
   quando si libera uno slot; un database i cui invii terminano viene ripassato
   quando è libera almeno metà di `Parallelism`, quindi gli slot liberati sono
   presi insieme. `BatchSize` limita gli scope che una presa legge e le righe

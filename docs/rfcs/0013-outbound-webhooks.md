@@ -439,8 +439,8 @@ Per database, one pass through `TenantDatabasePasses`:
      `PerScopeInFlight` must stay below `Parallelism`, so one scope can never
      fill every sending slot. The sends run after the pass returns; one that
      ends with at least half of `Parallelism` free hints its database, and a
-     database that got fewer node slots than it asked for waits in line and
-     is hinted when a node slot frees.
+     database that got fewer node slots than it asked for is woken when a
+     node slot frees, in no guaranteed order.
 3. For each claimed row: read the subscription's URL, `UrlChangedAt` and
    live secrets; end the delivery with `UrlChanged` if its message is older
    than `UrlChangedAt` and its `url_accepted` differs from it;

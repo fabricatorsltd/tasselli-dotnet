@@ -156,7 +156,7 @@ manutenzione.
   nodo invia al massimo `DatabaseParallelism` per `Parallelism` (32) consegne
   alla volta su tutti i suoi database, il limite che aveva quando ogni
   passaggio aspettava i propri invii, e un database rifiutato per quel limite
-  viene ripassato quando si libera uno slot. Un invio che termina fa ripassare
+  viene risvegliato quando si libera uno slot. Un invio che termina fa ripassare
   il suo database quando è libera almeno metà di `Parallelism`, quindi gli slot
   liberati sono presi insieme. Sono in corso al massimo `PerScopeInFlight` (4)
   consegne di uno scope e `PerSubscriptionInFlight` (2) di una sottoscrizione,

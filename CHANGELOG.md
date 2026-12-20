@@ -81,8 +81,8 @@
   only its own slots and never the next claim; a freed slot goes first to the
   scopes with the fewest deliveries in flight. A node sends at most
   `DatabaseParallelism` times `Parallelism` deliveries at once across its
-  databases, and a database refused for that bound is passed again when a
-  slot frees; a database whose sends end is passed again once half of
+  databases, and a database refused for that bound is woken when a slot
+  frees; a database whose sends end is passed again once half of
   `Parallelism` is free, so the freed slots are claimed together. `BatchSize`
   caps the scopes a claim reads and the rows it takes; the free slots usually
   take fewer. The sender keeps up to 256 connections per host (the guarded
