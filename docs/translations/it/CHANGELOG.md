@@ -193,20 +193,22 @@
   vi rifiuta una chiave di destinazione.
   Consigliata per gli host che chiamano URL scelti da tenant o clienti, come i
   webhook in uscita; vedi la guida all'osservabilità.
-- Le metriche i cui tag vengono tolti dalle view di Tasselli (`System.Net.Http`
-  e `System.Net.NameResolution` con `RedactOutboundHttpDestinations`, i meter
-  dei driver di database e il meter dell'SDK MCP) sono esportate da un secondo
-  meter provider con gli exemplar spenti, perché un exemplar porta come
-  attributi filtrati i tag che una view toglie, come `server.address`. Ha le
-  stesse view, la stessa resource, lo stesso exporter OTLP delle metriche e lo
-  stesso intervallo di esportazione del provider principale e viene svuotato
-  insieme a esso. Ogni altra metrica segue `OTEL_METRICS_EXEMPLAR_FILTER` o il
-  `SetExemplarFilter` dell'host, come prima. Un reader o un exporter che un host
-  aggiunge al provider principale non riceve più quelle metriche. La guida
-  all'osservabilità elenca l'iscrizione dell'host a uno di quei meter, una view
-  solo sui bucket di uno strumento di `System.Net.Http`, le chiavi di
-  `KeepOutboundHttpMetricTags` che portano l'host con un altro nome e chi si
-  iscrive a `DiagnosticListener` tra i casi in cui la rimozione non protegge.
+- Breaking: le metriche i cui tag vengono tolti dalle view di Tasselli
+  (`System.Net.Http` e `System.Net.NameResolution` con
+  `RedactOutboundHttpDestinations`, i meter dei driver di database e il meter
+  dell'SDK MCP) sono esportate da un secondo meter provider con gli exemplar
+  spenti, perché un exemplar porta come attributi filtrati i tag che una view
+  toglie, come `server.address`. Ha le stesse view, la stessa resource, lo
+  stesso exporter OTLP delle metriche e lo stesso intervallo di esportazione del
+  provider principale e viene svuotato insieme a esso. Ogni altra metrica segue
+  `OTEL_METRICS_EXEMPLAR_FILTER` o il `SetExemplarFilter` dell'host, come prima.
+  Un reader o un exporter che un host aggiunge al provider principale non riceve
+  più quelle metriche, e con l'esportazione OTLP delle metriche spenta non
+  vengono raccolte affatto. La guida all'osservabilità elenca l'iscrizione
+  dell'host a uno di quei meter, una view solo sui bucket di uno strumento di
+  `System.Net.Http`, le chiavi di `KeepOutboundHttpMetricTags` che portano
+  l'host con un altro nome e chi si iscrive a `DiagnosticListener` tra i casi in
+  cui la rimozione non protegge.
 - Verifica dei webhook in ingresso (RFC 0014), disattivata per impostazione
   predefinita. `WebhookScheme` contiene `Standard`, verificato con
   `StandardWebhookSigner.Verify`, e `Hmac`, il formato proprio di un provider

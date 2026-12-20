@@ -175,20 +175,21 @@
   registration refuses a destination key in it. Recommended for hosts that call tenant-
   or customer-chosen URLs, such as outbound webhooks; see the observability
   guide.
-- The metrics whose Tasselli views drop tags (`System.Net.Http` and
+- Breaking: the metrics whose Tasselli views drop tags (`System.Net.Http` and
   `System.Net.NameResolution` with `RedactOutboundHttpDestinations`, the
-  database driver meters and the MCP SDK meter) are exported from a second
-  meter provider with exemplars off, because an exemplar carries the tags a view
+  database driver meters and the MCP SDK meter) are exported from a second meter
+  provider with exemplars off, because an exemplar carries the tags a view
   drops, such as `server.address`, as filtered attributes. It has the same
   views, resource, OTLP metrics exporter and export interval as the main
   provider and is flushed with it. Every other metric follows
   `OTEL_METRICS_EXEMPLAR_FILTER` or the host's own `SetExemplarFilter`, as
   before. A reader or exporter a host adds to the main provider no longer
-  receives those metrics. The observability guide lists a host's own
-  subscription to one of those meters, a bucket-only view on a
-  `System.Net.Http` instrument, `KeepOutboundHttpMetricTags` keys that carry
-  the host under another name, and `DiagnosticListener` subscribers among the
-  cases where the redaction fails open.
+  receives those metrics, and with OTLP metrics export off they are not
+  collected at all. The observability guide lists a host's own subscription to
+  one of those meters, a bucket-only view on a `System.Net.Http` instrument,
+  `KeepOutboundHttpMetricTags` keys that carry the host under another name, and
+  `DiagnosticListener` subscribers among the cases where the redaction fails
+  open.
 - Inbound webhook verification (RFC 0014), off by default. `WebhookScheme`
   holds `Standard`, verified through `StandardWebhookSigner.Verify`, and
   `Hmac`, a provider's own format set on `HmacWebhookScheme`: the `Separate` or
