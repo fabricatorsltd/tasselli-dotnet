@@ -42,7 +42,9 @@ public sealed class ApiKeyAuthenticationOptions : AuthenticationSchemeOptions
     /// authenticates as and the request's cancellation token, and answers whether the request may go on,
     /// for a check of the current state of the client or the credential (revoked, suspended, plan changed).
     /// False or an exception fails authentication as an unknown key does, so the client learns nothing
-    /// more. It runs on every request with a matching key; cache what it reads.
+    /// more. The snapshot resolver records usage when the key matches, before this check, so a refused key
+    /// still updates its last-used time. It runs on every request with a matching key, before the rate
+    /// limiter, so a refused client can drive what it reads at full request rate; cache what it reads.
     /// </summary>
     public Func<
         HttpContext,
