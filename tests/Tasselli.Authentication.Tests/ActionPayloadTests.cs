@@ -527,6 +527,39 @@ public sealed class ActionPayloadTests
     }
 
     [Fact]
+    public void PhrasesCompareWithoutTheirBidiEmbeddingsOverridesAndIsolates()
+    {
+        // As the Kit shows it: the override and the isolate are gone.
+        Assert.Equal(
+            ActionDigests.PhraseDigest(
+                "c1",
+                "\u2066\u202Egnp.exe\u2069",
+                false
+            ),
+            ActionDigests.PhraseDigest("c1", "gnp.exe", false)
+        );
+        foreach (
+            char control in "\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069"
+        )
+        {
+            Assert.Equal(
+                "AB",
+                ActionDigests.NormalizePhrase("a" + control + "b", false)
+            );
+        }
+        // The marks are not removed: they are not what the Kit strips.
+        Assert.Equal(
+            "A\u200FB",
+            ActionDigests.NormalizePhrase("a\u200Fb", false)
+        );
+        // Letters still count, in their stored order.
+        Assert.NotEqual(
+            ActionDigests.PhraseDigest("c1", "\u202Egnp.exe", false),
+            ActionDigests.PhraseDigest("c1", "exe.png", false)
+        );
+    }
+
+    [Fact]
     public void ThePhraseDigestIsBoundToTheChallenge()
     {
         string digest = ActionDigests.PhraseDigest("c1", "x", false);

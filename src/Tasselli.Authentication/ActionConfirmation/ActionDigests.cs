@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Immutable;
 using System.Text;
 
@@ -8,6 +9,11 @@ namespace Tasselli.Authentication.ActionConfirmation;
 // assumed valid: the caller checks the records with ActionRules first.
 internal static class ActionDigests
 {
+    private static readonly SearchValues<char> BidiControls =
+        SearchValues.Create(
+            "\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069"
+        );
+
     internal static string Request(
         string authority,
         string user,
@@ -115,11 +121,17 @@ internal static class ActionDigests
                 + NormalizePhrase(phrase, caseSensitive)
         );
 
-    // NFC, trimmed and, unless case sensitive, folded with the invariant
-    // culture, on both sides of a comparison.
+    // NFC, without the bidirectional embeddings, overrides and isolates
+    // (U+202A to U+202E, U+2066 to U+2069), trimmed and, unless case
+    // sensitive, folded with the invariant culture, on both sides of a
+    // comparison. The controls only change the order text is shown in, and the
+    // Kit shows the phrase without them, so the person types it without them.
     internal static string NormalizePhrase(string phrase, bool caseSensitive)
     {
-        string text = phrase.Normalize(NormalizationForm.FormC).Trim();
+        string text = WithoutBidiControls(
+                phrase.Normalize(NormalizationForm.FormC)
+            )
+            .Trim();
         return caseSensitive ? text : text.ToUpperInvariant();
     }
 
@@ -131,4 +143,21 @@ internal static class ActionDigests
                 .OrderBy(t => t.Kind, StringComparer.Ordinal)
                 .ThenBy(t => t.Id, StringComparer.Ordinal),
         ];
+
+    private static string WithoutBidiControls(string text)
+    {
+        if (!text.AsSpan().ContainsAny(BidiControls))
+        {
+            return text;
+        }
+        var builder = new StringBuilder(text.Length);
+        foreach (char c in text)
+        {
+            if (!BidiControls.Contains(c))
+            {
+                builder.Append(c);
+            }
+        }
+        return builder.ToString();
+    }
 }

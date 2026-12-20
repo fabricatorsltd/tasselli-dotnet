@@ -324,6 +324,12 @@
   rifiutano con `Authentication.InvalidAccessRule`, e le letture non
   restituiscono alcuno snapshot, quindi i punti di zona del tenant falliscono
   in modo chiuso con 503.
+- La conferma delle azioni confronta la frase digitata senza gli embedding,
+  gli override e gli isolate bidirezionali (da U+202A a U+202E, da U+2066 a
+  U+2069) su entrambi i lati, come la mostra il Kit. Una frase del resolver,
+  come un nome visualizzato con un override da destra a sinistra, veniva
+  mostrata riordinata e non si poteva digitare; le lettere e il loro ordine
+  devono comunque coincidere.
 - Nota di aggiornamento: `Tasselli.Webhooks` usa membri interni di
   `Tasselli.Kernel`, `Tasselli.Webhooks.AspNetCore` usa membri interni di
   `Tasselli.Webhooks`, e `Tasselli.Webhooks.EntityFrameworkCore` e

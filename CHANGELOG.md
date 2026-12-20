@@ -291,6 +291,11 @@
   like any invalid id, so it can no longer forge or hide an entry in a text
   log. Writes refuse it with `Authentication.InvalidAccessRule`, and reads give
   no snapshot, so the tenant's zone points fail closed with 503.
+- Action confirmation compares the typed phrase without the bidirectional
+  embeddings, overrides and isolates (U+202A to U+202E, U+2066 to U+2069) on
+  both sides, as the Kit shows it. A resolver phrase such as a display name
+  with a right-to-left override was shown reordered and could not be typed;
+  the letters and their order still have to match.
 - Upgrade note: `Tasselli.Webhooks` uses internals of `Tasselli.Kernel`,
   `Tasselli.Webhooks.AspNetCore` uses internals of `Tasselli.Webhooks`, and
   `Tasselli.Webhooks.EntityFrameworkCore` and `Tasselli.Search.AspNetCore` use
