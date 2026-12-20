@@ -644,7 +644,7 @@
   "Client data of the current request, server-observed or validated by the service that received it. Descriptive only: never identity or assurance proof, and Tasselli never derives a location from an IP address.",
   "Client input from the login request. Untrusted: verify anything in it (an invite code against the subject's verified email) before acting on it.",
   "Combines packages loaded from several assemblies or directories, such as one per module. The same (app, key, locale) may appear in only one package; locales are compared without case.",
-  "Compares a typed phrase with the stored digest in constant time, after NFC, trimming and, unless case sensitive, invariant case folding. Without a required phrase only a null or empty one matches.",
+  "Compares a typed phrase with the stored digest in constant time, after removing the bidirectional embeddings, overrides and isolates, NFC, trimming and, unless case sensitive, invariant case folding. Without a required phrase only a null or empty one matches.",
   "Compares the phrase without case folding.",
   "Compiles reviewed documentation; does not execute source or Markdown.",
   "Compose with host-configured bounds.",

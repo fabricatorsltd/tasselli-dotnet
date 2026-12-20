@@ -324,10 +324,13 @@
 - Upgrade note: while OTLP metrics export is on, a reader you add to the main
   meter provider, such as Prometheus, no longer receives `System.Net.Http` and
   `System.Net.NameResolution` (with `RedactOutboundHttpDestinations`), the
-  database driver meters or the MCP SDK meter, and your own subscription to
-  them on the main provider is dropped. Set the OTLP authentication headers in
-  the environment or the configuration (`OTEL_EXPORTER_OTLP_HEADERS`), not in
-  code or DI, so the exports of those meters carry them too.
+  database driver meters or the MCP SDK meter, and your own subscription to them
+  on the main provider is dropped, unless a view of yours also matches the
+  instrument (such as histogram buckets for `http.client.request.duration`),
+  which still makes its own stream there with every tag; remove that view or
+  move the buckets out of it. Set the OTLP authentication headers in the
+  environment or the configuration (`OTEL_EXPORTER_OTLP_HEADERS`), not in code
+  or DI, so the exports of those meters carry them too.
 
 ## 0.36.0 (2026-12-19)
 

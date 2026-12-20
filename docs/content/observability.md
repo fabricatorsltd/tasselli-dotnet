@@ -456,18 +456,20 @@ and flushed and disposed when the host disposes the main provider; a
 `RedactOutboundHttpDestinations` no view drops an outbound HTTP tag, so those
 two meters stay on the main provider and follow your setting.
 
-The second provider exports only through Tasselli's OTLP metrics exporter.
-While it exists, the main provider drops those meters: a reader or exporter
-you add to it, such as Prometheus, does not receive them, and your own
-subscription to them there, such as `AddHttpClientInstrumentation`, is dropped
-rather than exported twice. Your own views, the exporter options you set in
-code or through DI (`ConfigureOtlpExporter`,
+The second provider exports only through Tasselli's OTLP metrics exporter. While
+it exists, the main provider drops those meters: a reader or exporter you add to
+it, such as Prometheus, does not receive them, and your own subscription to them
+there, such as `AddHttpClientInstrumentation`, is dropped rather than exported
+twice, unless a view of yours also matches the instrument, such as a bucket-only
+view on `http.client.request.duration`: that view still makes its own stream on
+the main provider, with every tag and with exemplars. Your own views, the
+exporter options you set in code or through DI (`ConfigureOtlpExporter`,
 `services.Configure<OtlpExporterOptions>`, headers set that way) and your
-resource detectors reach the main provider only, so OTLP authentication
-headers set in DI rather than in the environment or the configuration are not
-sent with the exports of the second provider. With OTLP metrics export off
-there is no second provider: Tasselli does not subscribe those meters, and a
-subscription of yours on the main provider is filtered by the same views.
+resource detectors reach the main provider only, so OTLP authentication headers
+set in DI rather than in the environment or the configuration are not sent with
+the exports of the second provider. With OTLP metrics export off there is no
+second provider: Tasselli does not subscribe those meters, and a subscription of
+yours on the main provider is filtered by the same views.
 
 ## Keep outbound destinations out of telemetry
 

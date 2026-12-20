@@ -495,19 +495,21 @@ raggiunge. Senza `RedactOutboundHttpDestinations` nessuna view toglie un tag
 dell'HTTP in uscita, quindi quei due meter restano sul provider principale e
 seguono la tua impostazione.
 
-Il secondo provider esporta solo con l'exporter OTLP delle metriche di
-Tasselli. Finché esiste, il provider principale scarta quei meter: un reader o
-un exporter che aggiungi a esso, come Prometheus, non li riceve, e una tua
-iscrizione a essi lì, come `AddHttpClientInstrumentation`, viene scartata
-invece di essere esportata due volte. Le tue view, le opzioni dell'exporter che
-imposti nel codice o tramite DI (`ConfigureOtlpExporter`,
-`services.Configure<OtlpExporterOptions>`, gli header impostati così) e i tuoi
-resource detector raggiungono solo il provider principale, quindi gli header
-di autenticazione OTLP impostati in DI invece che nell'ambiente o nella
-configurazione non vengono inviati con le esportazioni del secondo provider.
-Con l'esportazione OTLP delle metriche spenta il secondo provider non esiste:
-Tasselli non si iscrive a quei meter, e una tua iscrizione sul provider
-principale è filtrata dalle stesse view.
+Il secondo provider esporta solo con l'exporter OTLP delle metriche di Tasselli.
+Finché esiste, il provider principale scarta quei meter: un reader o un exporter
+che aggiungi a esso, come Prometheus, non li riceve, e una tua iscrizione a essi
+lì, come `AddHttpClientInstrumentation`, viene scartata invece di essere
+esportata due volte, a meno che una tua view corrisponda anche allo strumento,
+come una view solo sui bucket di `http.client.request.duration`: quella view
+crea comunque un suo stream sul provider principale, con tutti i tag e con gli
+exemplar. Le tue view, le opzioni dell'exporter che imposti nel codice o tramite
+DI (`ConfigureOtlpExporter`, `services.Configure<OtlpExporterOptions>`, gli
+header impostati così) e i tuoi resource detector raggiungono solo il provider
+principale, quindi gli header di autenticazione OTLP impostati in DI invece che
+nell'ambiente o nella configurazione non vengono inviati con le esportazioni del
+secondo provider. Con l'esportazione OTLP delle metriche spenta il secondo
+provider non esiste: Tasselli non si iscrive a quei meter, e una tua iscrizione
+sul provider principale è filtrata dalle stesse view.
 
 ## Tenere le destinazioni in uscita fuori dalla telemetria
 

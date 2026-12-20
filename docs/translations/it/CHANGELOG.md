@@ -363,9 +363,12 @@
   più `System.Net.Http` e `System.Net.NameResolution` (con
   `RedactOutboundHttpDestinations`), i meter dei driver di database né il meter
   dell'SDK MCP, e una tua iscrizione a essi sul provider principale viene
-  scartata. Imposta gli header di autenticazione OTLP nell'ambiente o nella
-  configurazione (`OTEL_EXPORTER_OTLP_HEADERS`), non nel codice o in DI, così
-  anche le esportazioni di quei meter li portano.
+  scartata, a meno che una tua view corrisponda anche allo strumento (come i
+  bucket dell'istogramma di `http.client.request.duration`), che crea comunque
+  lì un suo stream con tutti i tag; rimuovi quella view o togline i bucket.
+  Imposta gli header di autenticazione OTLP nell'ambiente o nella configurazione
+  (`OTEL_EXPORTER_OTLP_HEADERS`), non nel codice o in DI, così anche le
+  esportazioni di quei meter li portano.
 
 ## 0.36.0 (2026-12-19)
 
