@@ -1,6 +1,6 @@
 # RFC 0014: Inbound webhook verification
 
-- Status: Accepted
+- Status: Implemented
 - Target version: 0.37.0
 - Created: 2026-12-18
 - Discussion: [#22](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/22)

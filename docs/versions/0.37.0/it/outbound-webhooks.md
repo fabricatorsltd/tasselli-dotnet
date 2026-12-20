@@ -1,0 +1,581 @@
+# Inviare webhook ai tuoi tenant
+
+Un'applicazione costruita su Tasselli può inviare webhook ai suoi tenant.
+L'applicazione dichiara i tipi di evento e pubblica gli eventi dentro la
+propria transazione di database. Tasselli distribuisce ogni evento alle
+sottoscrizioni del tenant e lo consegna tramite un outbox: firmato nel layout
+[Standard Webhooks](https://www.standardwebhooks.com), ritentato con backoff
+esponenziale e jitter fino a un'età massima, messo in pausa per endpoint,
+registrato per tentativo, riconsegnabile, recuperabile da una data e
+disabilitato automaticamente quando un endpoint continua a fallire.
+
+Lo contengono tre pacchetti: `Tasselli.Webhooks` (tipi, opzioni, contratti e
+mittente delle consegne), `Tasselli.Webhooks.EntityFrameworkCore` (tabelle,
+writer, dispatcher e gestione) e `Tasselli.Webhooks.AspNetCore` (le route per i
+tenant). Dipende dal [firmatario](/tasselli-dotnet/0.37.0/en/webhook-signing) e dal [client
+protetto](/tasselli-dotnet/0.37.0/en/guarded-http). Un host che non lo registra non vede nessun
+cambiamento: nessun servizio, nessun servizio ospitato, nessuna tabella e
+nessuna route. Per ricevere webhook, vedi [Ricevere webhook](/tasselli-dotnet/0.37.0/en/inbound-webhooks).
+
+## Termini
+
+- **Tipo di evento:** una chiave come `invoice.paid`, dichiarata all'avvio con
+  una descrizione. Le chiavi sotto `tasselli.` appartengono a Tasselli.
+- **Evento:** un'occorrenza di un tipo in uno scope, con un oggetto JSON `data`
+  e una chiave di origine che rende idempotente la pubblicazione.
+- **Scope:** il tenant. La stessa stringa che usano le notifiche; gli scope
+  sotto `tasselli:` sono rifiutati. Il router dei database dei tenant indica il
+  database che contiene le righe dello scope.
+- **Sottoscrizione:** l'URL di un endpoint di uno scope, i tipi di evento che
+  seleziona, da uno a tre segreti di firma e uno stato.
+- **Messaggio:** ciò che Tasselli conserva per un evento pubblicato. Il suo id
+  è il `webhook-id` che vede il ricevente.
+- **Consegna:** un messaggio per una sottoscrizione, con i suoi tentativi.
+
+## Dichiarare i tipi
+
+```csharp
+builder.Services.AddTasselliWebhooks(webhooks =>
+{
+    webhooks.Type("invoice.paid", type => type.Describe("An invoice was paid in full."));
+    webhooks.Type("invoice.voided", type => type.Describe("An invoice was voided."));
+});
+```
+
+Una descrizione ha da 1 a 500 caratteri. `Example` mostra nel catalogo un
+oggetto `data` di esempio (al massimo 4 KiB) e `Deprecated("invoice.paid.v2")`
+indica il tipo che sostituisce questo. Il `data` di un tipo può solo ottenere
+nuovi membri: una modifica incompatibile riceve una nuova chiave e
+l'applicazione pubblica entrambe finché la vecchia è deprecata.
+
+Un `IWebhookTypeAccess` facoltativo nasconde tipi a uno scope, per un piano
+senza la funzione: sottoscrivere un tipo nascosto risponde
+`Webhooks.UnknownType` e la distribuzione lo salta.
+
+## Il payload
+
+Tasselli scrive il payload e lo firma con i segreti della sottoscrizione:
+
+```json
+{"type":"invoice.paid","timestamp":"2026-12-18T10:00:00.000Z","data":{ }}
+```
+
+`timestamp` è l'`OccurredAt` dell'evento (di default l'istante di
+pubblicazione), in UTC con precisione al millisecondo. `data` è un oggetto JSON
+di al massimo `MaximumDataBytes` (64 KiB di default, fino a 1 MiB). Il payload
+non contiene scope, id della sottoscrizione né versione di Tasselli.
+
+## Cosa riceve il ricevente
+
+```http
+POST /hooks/billing HTTP/1.1
+Content-Type: application/json
+webhook-id: msg_2c8a0d8f6e0b4a77b3b1f0c5a9e4d210
+webhook-timestamp: 1797588000
+webhook-signature: v1,<base64 of the HMAC-SHA256>
+```
+
+## Aggiungere lo store e pubblicare
+
+```csharp
+builder.Services.AddTasselliSingleTenantDatabase<AppDbContext>();
+builder.Services.AddTasselliWebhookStore<AppDbContext>();
+
+// in OnModelCreating, in every database that holds a scope's webhooks
+modelBuilder.ApplyTasselliWebhooks();
+```
+
+`AddTasselliWebhookStore` registra il writer, il publisher, il dispatcher
+ospitato, il suggerimento di lavoro e la cancellazione del soggetto. Richiede un
+`ITenantDatabaseRouter` (un host con un solo database registra
+`AddTasselliSingleTenantDatabase`), un `ISecretProtector` e un
+`IBinarySecretProtector`; l'avvio fallisce senza. Le migrazioni le generi tu:
+Tasselli mappa sei tabelle (`webhook_subscriptions`, `webhook_secrets`,
+`webhook_messages`, `webhook_message_subjects`, `webhook_deliveries` e
+`webhook_attempts`) e non ne distribuisce nessuna.
+
+Pubblica dentro la transazione che modifica il record, come per una
+notifica:
+
+```csharp
+WebhookEvent paid = new(
+    Scope: tenant.Scope,
+    Type: "invoice.paid",
+    Data: JsonSerializer.SerializeToElement(new { invoiceId = invoice.Id, amount = invoice.Total }),
+    SourceKey: $"invoice:{invoice.Id}:paid")
+{
+    SubjectKeys = [account.Key],
+};
+
+PreparedWebhookEvent prepared = await webhookWriter.PrepareAsync(paid, ct);
+await using var tx = await db.Database.BeginTransactionAsync(ct);
+invoice.MarkPaid();
+await webhookWriter.PublishAsync(prepared, db, ct);
+await db.SaveChangesAsync(ct);
+await tx.CommitAsync(ct);
+```
+
+Un rollback non invia nulla. La stessa chiave di origine pubblicata di nuovo
+nello stesso scope restituisce `Duplicate` con l'id salvato; le chiavi sono
+confrontate in modo esatto, quindi `invoice:abc` e `invoice:ABC` sono due
+messaggi su ogni database. `PrepareAsync`
+controlla la forma e non legge nulla dal database; un errore di forma lancia
+`ArgumentException`, e un contesto che non è il database dello scope lancia una
+`WebhookException` con `Webhooks.WrongStore`. Le chiavi di origine sotto
+`tasselli:` appartengono a Tasselli. `IWebhookPublisher.PublishAndSaveAsync`
+salva in un contesto proprio, per chi non ha una transazione di business.
+
+Il payload è sigillato nel database sotto lo scope, il database e l'id del
+messaggio, quindi un payload copiato in un'altra riga non si apre. Imposta
+`SubjectKeys` (chiavi account, al massimo 8) ogni volta che `data` nomina una
+persona: la cancellazione del soggetto trova i messaggi da esse.
+
+## Consegna
+
+Un dispatcher per host passa ogni database del router. Un passaggio distribuisce
+i nuovi messaggi, invia le consegne in scadenza e, ogni cinque minuti, esegue la
+manutenzione.
+
+- **Distribuzione.** Pubblicare scrive una riga di messaggio e non legge nessuna
+  sottoscrizione. Il dispatcher prende il messaggio con un lease, inserisce una
+  consegna per ogni sottoscrizione abilitata dello scope creata prima del
+  messaggio che ne seleziona il tipo, e lo segna distribuito nella stessa
+  transazione. Un messaggio senza corrispondenze resta fino alla retention, così
+  il recupero può raggiungerlo.
+- **Invio.** Ogni consegna passa dal [client protetto](/tasselli-dotnet/0.37.0/en/guarded-http) costruito
+  dalle tue opzioni: nessun proxy, nessun redirect, ogni connessione
+  controllata. La richiesta porta `webhook-id`, `webhook-timestamp`,
+  `webhook-signature` (una firma per ogni segreto attivo) e `user-agent:
+  Tasselli-Webhooks`, e nessun header di contesto di trace o di baggage. Un
+  segreto che non si apre è saltato; una consegna senza nessun segreto che si
+  apra finisce `Unreadable`. Un lease dura `Timeout` più 30 secondi ed è rinnovato
+  subito prima del POST.
+- **Equità.** Un passaggio prende solo quanto consentono gli slot di invio
+  liberi del suo database (`Parallelism`, 8) e non aspetta gli invii che avvia,
+  quindi un endpoint lento occupa i propri slot e mai la presa successiva. Un
+  nodo invia al massimo `DatabaseParallelism` per `Parallelism` (32) consegne
+  alla volta su tutti i suoi database, il limite che aveva quando ogni
+  passaggio aspettava i propri invii, e un database rifiutato per quel limite
+  viene risvegliato quando si libera uno slot. Un invio che termina fa ripassare
+  il suo database quando è libera almeno metà di `Parallelism`, quindi gli slot
+  liberati sono presi insieme. Sono in corso al massimo `PerScopeInFlight` (4)
+  consegne di uno scope e `PerSubscriptionInFlight` (2) di una sottoscrizione,
+  e le righe sono prese a rotazione tra gli scope, prima quelli con meno
+  consegne in corso, quindi un tenant con mille righe in scadenza o un endpoint
+  lento non occupa mai tutti gli slot di invio. `BatchSize` (50) limita gli
+  scope che una presa legge e le righe che prende; gli slot liberi, al massimo
+  `Parallelism`, di solito ne prendono meno. Il mittente tiene fino a 256
+  connessioni per host, quindi i tenant i cui endpoint condividono un host non
+  si mettono in coda dietro le richieste lente degli altri. I limiti sono letti
+  dal database prima di ogni presa, quindi nodi che passano lo stesso database
+  nello stesso momento possono riempirli ciascuno: con più nodi dispatcher, per
+  poco tempo possono essere in corso fino a tante volte i limiti quanti sono i
+  nodi.
+
+### Nuovi tentativi
+
+| Classe | Esito | Poi |
+| --- | --- | --- |
+| `Delivered` | 2xx | Finita |
+| `Gone` | 410 | Ritentata; tre di fila nell'arco di almeno un'ora disabilitano la sottoscrizione |
+| `Status` | Qualsiasi altro stato, redirect inclusi | Ritentata |
+| `Timeout` | Nessuna risposta entro `Timeout` | Ritentata |
+| `Unreachable` | Un indirizzo rifiutato, un errore DNS, di connessione o TLS | Ritentata |
+
+Ogni risposta non 2xx è ritentata finché la consegna ha più di `MaximumAge` (72
+ore di default), poi finisce `Failed` con `Expired`. Il ritardo dopo il tentativo
+`n` è `uniform(ceiling / 2, ceiling)` con `ceiling = min(MaximumBackoff,
+FirstBackoff * 2^(n-1))`; una risposta `Retry-After` lo sostituisce, tra
+`FirstBackoff` e un'ora. Un tentativo fallito mette in pausa la sottoscrizione
+fino al prossimo tentativo, nel database, quindi un endpoint morto con mille
+messaggi in coda costa pochi tentativi per finestra di pausa e ogni nodo la
+rispetta. Un tentativo `Unreachable` non salva nessuna durata, e nessun corpo
+di risposta è salvato a meno che `StoreResponseExcerpt` sia attivo: allora
+sono conservati i primi 256 byte del corpo grezzo, decodificati come UTF-8 con
+i caratteri di controllo sostituiti, e sigillati.
+
+L'estratto è un canale di lettura verso la destinazione. Un tenant che gestisce
+una sottoscrizione può puntarla verso qualunque endpoint POST raggiunto dal tuo
+indirizzo di uscita, incluso un servizio terzo che ammette quell'indirizzo, e
+leggere l'inizio della risposta, accanto al codice di stato che il log mostra
+sempre, nel log delle consegne che vede ogni persona a cui `IWebhookAccess`
+permette di gestire lo scope. Attivalo solo quando i tenant ne hanno bisogno, e
+metti in `DeniedNetworks` i servizi che si fidano del tuo indirizzo di uscita.
+
+A differenza del sink del rilevamento, anche un 4xx è ritentato: l'endpoint di
+un tenant risponde 401 mentre ruota il segreto e 404 durante un deploy, e
+fallire subito queste risposte perde eventi che il tenant non può riavere.
+
+### Manutenzione e retention
+
+Ogni `MaintenanceInterval` per database: una sottoscrizione che fallisce da
+`DisableAfter` con almeno dieci tentativi falliti è disabilitata con `Failing`, e
+una con una serie completa di 410 con `Gone`; le consegne in attesa di una
+sottoscrizione disabilitata finiscono `Disabled`; le consegne oltre la loro età
+finiscono `Expired` anche se la sottoscrizione è in pausa; i segreti scaduti
+sono eliminati; e i messaggi più vecchi di `Retention` (14 giorni) sono
+eliminati con soggetti, consegne e tentativi, a meno che il messaggio non sia
+ancora distribuito o una consegna sia ancora in attesa.
+`IWebhookSubscriptionObserver` è avvisato una volta quando una sottoscrizione
+fallisce da `WarnAfter` e una volta quando è disabilitata; l'observer gira dopo
+il commit, con un budget di 10 secondi, e un errore è registrato, non ritentato.
+
+## Tenancy e cancellazione
+
+Tutte le righe di uno scope stanno nel database che il router indica per esso, e
+il dispatcher apre i contesti solo tramite `router.OpenAsync`. La distribuzione
+legge le sottoscrizioni dello scope del messaggio, quindi un evento di un tenant
+non raggiunge mai l'endpoint di un altro tenant.
+
+La cancellazione del soggetto ha un partecipante chiamato `tasselli.webhooks`
+nella fase delle notifiche. In ogni database del router elimina i messaggi le
+cui righe soggetto nominano la chiave account, con le loro consegne e i loro
+tentativi, consegnati o no, e sostituisce i campi autore delle sottoscrizioni
+che nominano il soggetto. Un messaggio pubblicato senza `SubjectKeys` non può
+essere trovato per soggetto; il suo limite è `Retention`.
+
+## Gestire le sottoscrizioni
+
+`IWebhookSubscriptions` contiene le operazioni di cui un tenant ha bisogno. Ogni
+membro prende lo scope e legge e scrive solo righe di quello scope, quindi un id
+di un altro scope risponde `Webhooks.NotFound`. Il servizio non autorizza: le
+route (o il tuo codice) chiedono prima a `IWebhookAccess`.
+
+```csharp
+(WebhookSubscription subscription, WebhookSecretIssued secret) = await subscriptions.CreateAsync(
+    tenant.Scope,
+    new WebhookSubscriptionRequest(new Uri("https://hooks.example.com/billing"), ["invoice.paid"]),
+    ct);
+// secret.Secret is shown once; it is stored sealed and never returned again.
+```
+
+- **Controllo dell'URL.** La creazione e i cambi di URL applicano le regole
+  pre-rete del client protetto con le tue opzioni (schema, porta, lunghezza,
+  niente user info né frammento, niente host a etichetta singola, niente
+  `.localhost`, `.local`, `.internal` o `.home.arpa`, indirizzi letterali
+  tramite la regola degli indirizzi), poi una risoluzione i cui indirizzi devono
+  passare tutti la regola, `DeniedNetworks` e `DenyAddress`, e la tua callback
+  `AllowedDestinations`. Ogni errore, DNS incluso, è lo stesso
+  `Webhooks.InvalidUrl` senza dettagli. Il controllo è una cortesia: quello
+  vincolante gira a ogni connessione.
+- **Limiti.** 20 sottoscrizioni per scope (`MaximumSubscriptionsPerScope`, fino
+  a 100), 100 tipi per sottoscrizione e 3 segreti attivi: `Webhooks.LimitReached`.
+  Una creazione conta e inserisce in un'unica transazione serializable, quindi
+  creazioni concorrenti non superano mai il limite; una che continua a perdere
+  contro le altre risponde `Webhooks.Conflict`. Una descrizione ha al massimo
+  200 caratteri, senza caratteri di controllo o di formato (come un override
+  bidirezionale).
+- **Concorrenza.** `UpdateAsync` e `SetEnabledAsync` prendono la `Version` letta
+  dal chiamante; una versione vecchia risponde `Webhooks.Conflict`.
+- **Segreti.** Tasselli li genera con il firmatario, li conserva sigillati per
+  database, sottoscrizione e segreto, e mostra ciascuno una sola volta.
+  `RotateSecretAsync` aggiunge un segreto e dà a ogni segreto più vecchio una
+  scadenza di `overlap` (24 ore di default, da zero a 7 giorni), e fino ad
+  allora ogni consegna porta una firma per ogni segreto attivo.
+  `ExpireSecretAsync` ne termina uno subito, per un segreto trapelato, e
+  rifiuta l'ultimo attivo con `Webhooks.LastSecret`. Un host può portare un
+  segreto da un altro sistema con `ImportSecretAsync`; l'importazione non è una
+  route.
+- **Abilitare e disabilitare.** Una persona disabilita (`Person`); la
+  manutenzione disabilita (`Failing`, `Gone`). Abilitare azzera lo stato di
+  fallimento e la pausa.
+- **Cambio di URL.** In una transazione cambiano l'URL, `UrlChangedAt` e la
+  versione, e le consegne in attesa e in lease della sottoscrizione finiscono
+  `Failed` con `UrlChanged`. Una consegna presa prima del cambio e rinnovata
+  dopo finisce allo stesso modo senza POST, e un POST già in volo raggiunge il
+  vecchio URL, quello a cui era indirizzato. Il nuovo URL riparte da capo: la
+  pausa, lo stato di fallimento e la serie di 410 sono azzerati. Cambiare solo
+  i tipi o la descrizione lascia com'erano `UrlChangedAt`, la pausa e lo stato
+  di fallimento. Un messaggio è confrontato con il cambio tramite la sua ora di
+  creazione, scritta dal nodo che lo ha pubblicato, e l'ora del cambio, scritta
+  dal nodo che lo ha servito: tieni sincronizzati gli orologi dei nodi con NTP,
+  perché un messaggio pubblicato entro lo scarto dal cambio può cadere da
+  entrambe le parti.
+- **Eliminare** rimuove la sottoscrizione con i suoi segreti, le consegne e i
+  tentativi. `PurgeScopeAsync(scope)` elimina ogni riga di uno scope: chiamala
+  dalla procedura di rimozione dei tenant del tuo host.
+
+### Test, log, riconsegna e recupero
+
+`SendTestAsync` mette in coda un messaggio del tipo riservato
+`tasselli.webhook.ping` e restituisce l'id della consegna; funziona su una
+sottoscrizione disabilitata, aspetta la fine della pausa della sottoscrizione
+come ogni consegna, è tentato una volta, non tocca mai lo stato di fallimento
+ed è rifiutato con `Webhooks.TestPending` finché un altro è in attesa o meno di
+un minuto dopo l'ultimo, così un tenant non può tenere occupato un endpoint
+lento con i test. Nulla aspetta l'endpoint del tenant: leggi il
+risultato dal log.
+
+`ListDeliveriesAsync` pagina il log dal più recente (stato, motivo di fine,
+tipo, id del messaggio, tentativi, prossima scadenza, ultima classe e codice di
+stato) e `GetDeliveryAsync` aggiunge i tentativi: numero, ora, classe, stato e
+durata.
+
+`RedeliverAsync` invia di nuovo una consegna `Delivered` o `Failed` con lo
+stesso `webhook-id`, in scadenza adesso, con una nuova età. È rifiutata con
+`Webhooks.NotRedeliverable` per una consegna in attesa o in lease, un messaggio
+di test, un messaggio oltre la retention, una sottoscrizione disabilitata, un
+messaggio creato prima dell'ultimo cambio di URL della sottoscrizione, o un
+messaggio di un tipo che la sottoscrizione non seleziona più o che lo scope non
+può più vedere.
+
+`RecoverAsync(subscriptionId, since)` prende i messaggi dello scope creati a
+partire da `since`, dalla creazione della sottoscrizione e dal suo ultimo cambio
+di URL, entro la retention, che la sottoscrizione seleziona. Crea la consegna
+che un messaggio non ha mai avuto, invia di nuovo una consegna `Failed`, per
+qualsiasi motivo, e lascia stare quelle `Delivered`, `Pending` e `Leased`.
+Gestisce al massimo 10.000 messaggi a chiamata e dice se ne restano: chiamala di
+nuovo. Conferma ogni 500 messaggi con la propria voce di audit, quindi una
+chiamata che fallisce a metà tiene quello che ha fatto e la chiamata dopo
+riparte da lì. Funziona solo su una sottoscrizione abilitata.
+
+Un tenant che ha risolto un endpoint rotto passando a un nuovo URL ha bisogno del
+lavoro fallito sul vecchio: `RecoverAsync(..., acrossUrlChange: true)` toglie il
+limite dell'ultimo cambio di URL e invia di nuovo anche le consegne finite
+`UrlChanged`. La riconsegna semplice e il recupero semplice non raggiungono mai
+un messaggio più vecchio dell'ultimo cambio di URL, quindi una sessione rubata
+che cambia l'URL non può portare lo storico a un nuovo endpoint senza passare
+da ciò che metti sulle route del gruppo `Changes` (vedi [le
+route](/tasselli-dotnet/0.37.0/en/outbound-webhooks#routes)).
+
+## Route
+
+`Tasselli.Webhooks.AspNetCore` mappa le route di cui ha bisogno la pagina di un
+amministratore del tenant. L'autorizzazione resta all'host: Tasselli non decide
+mai chi può gestire i webhook di uno scope.
+
+```csharp
+builder.Services.AddScoped<IWebhookAccess, TenantAdminWebhookAccess>();
+
+WebhookRoutes routes = app.MapTasselliWebhooks("/webhooks", "tenant-admin", "webhooks");
+```
+
+Ogni route prende `?scope=`, richiede le policy di autorizzazione e di rate
+limiting indicate, e poi chiede a `IWebhookAccess.CanManageAsync`. Una risposta
+falsa, uno scope mancante o ripetuto, un id sconosciuto, un id di un altro scope
+e un id malformato sono lo stesso `404 Webhooks.NotFound` con lo stesso corpo.
+Ogni risposta porta `Cache-Control: no-store`; le risposte che contengono un
+segreto (creazione e rotazione) lo mostrano una sola volta. I corpi sono oggetti
+JSON di al massimo 8 KiB nella busta dei risultati di Tasselli, e il gestore di
+sessione controlla l'header CSRF sulle scritture da browser prima di ogni
+route.
+
+| Metodo e percorso | Gruppo | Risposta |
+| --- | --- | --- |
+| `GET {prefix}/types` | Group | Tipi visibili con descrizione, esempio, deprecazione |
+| `GET {prefix}/subscriptions` | Group | Sottoscrizioni, senza segreto |
+| `POST {prefix}/subscriptions` | Changes | 201, la sottoscrizione e il suo segreto, una volta |
+| `GET {prefix}/subscriptions/{id}` | Group | La sottoscrizione |
+| `PATCH {prefix}/subscriptions/{id}` | Changes | URL, tipi, descrizione; `version` nel corpo |
+| `POST {prefix}/subscriptions/{id}/enable` | Group | La sottoscrizione; `version` nel corpo |
+| `POST {prefix}/subscriptions/{id}/disable` | Group | La sottoscrizione; `version` nel corpo |
+| `DELETE {prefix}/subscriptions/{id}` | Group | 204 |
+| `POST {prefix}/subscriptions/{id}/secrets` | Changes | 201, un nuovo segreto, una volta |
+| `DELETE {prefix}/subscriptions/{id}/secrets/{secretId}` | Group | 204 |
+| `POST {prefix}/subscriptions/{id}/test` | Group | 202, l'id della consegna |
+| `POST {prefix}/subscriptions/{id}/recover` | Group | Conteggi e se ne restano; `since` nel corpo |
+| `POST {prefix}/subscriptions/{id}/recover-across-url-change` | Changes | Lo stesso, oltre l'ultimo cambio di URL |
+| `GET {prefix}/subscriptions/{id}/deliveries?state=&type=&after=&limit=` | Group | Una pagina di consegne |
+| `GET {prefix}/deliveries/{id}` | Group | La consegna e i suoi tentativi |
+| `POST {prefix}/deliveries/{id}/redeliver` | Group | 202 |
+
+Ogni route prende anche `scope` nella query string; la tabella lo omette.
+
+`routes.Changes` contiene le route che possono mandare dati in un posto nuovo:
+creazione, aggiornamento, rotazione del segreto e recupero oltre un cambio di
+URL. Ci sono tutte le `PATCH`, anche quella che cambia solo i tipi o la
+descrizione. Metti su queste route il tuo step-up o la tua conferma: una
+sessione rubata che cambia l'URL può altrimenti puntare una sottoscrizione
+altrove. Le funzioni di Tasselli sono opt-in, quindi non ne aggiunge nessuna da
+sé. Hai due scelte:
+
+- **Step-up sul gruppo.** `RequireTasselliAssurance` è una convenzione di
+  gruppo, quindi `routes.Changes.RequireTasselliAssurance(AuthenticationAssurance.MultiFactor,
+  TimeSpan.FromMinutes(5))` chiede a ogni modifica un secondo fattore recente.
+- **[Conferma delle azioni](/tasselli-dotnet/0.37.0/en/action-confirmation) per route.** Prende un nome
+  di azione per endpoint e rifiuta un nome usato due volte, quindi non
+  dichiararla mai su `routes.Changes`: metterebbe un nome su quattro endpoint e
+  ogni richiesta fallirebbe all'avvio dell'host. Dichiarala su `routes.Create`,
+  `routes.Update`, `routes.RotateSecret` e `routes.RecoverAcrossUrlChange`,
+  ognuna con il suo nome.
+
+```csharp
+routes.Create.RequireTasselliActionConfirmation("webhooks.create", ConfirmWebhookChange);
+routes.Update.RequireTasselliActionConfirmation("webhooks.update", ConfirmWebhookChange);
+routes.RotateSecret.RequireTasselliActionConfirmation("webhooks.rotate-secret", ConfirmWebhookChange);
+routes.RecoverAcrossUrlChange.RequireTasselliActionConfirmation(
+    "webhooks.recover-across-url-change", ConfirmWebhookChange);
+
+static void ConfirmWebhookChange(ActionConfirmationPolicy action)
+{
+    action.Assurance = new AssuranceRequirement(
+        AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(5));
+    // The scope and the body as sent are bound to the ticket.
+    action.Describe = context =>
+    {
+        WebhookWriteInput input = context.Argument<WebhookWriteInput>(0);
+        return new ActionRequest(
+            [new("webhook", input.SubscriptionId?.ToString() ?? "new")],
+            ActionPayload.Create().Add("scope", input.Scope).Add("body", input.Body));
+    };
+    // Null when the caller may not manage the scope or the id is unknown.
+    action.Resolve = async (context, request, cancellationToken) =>
+        await context.Argument<WebhookWriteInput>(0)
+                .ResolveAsync(context.User, cancellationToken) is { } target
+            ? new ActionState([new(target.Version, target.DisplayName)])
+            : null;
+}
+```
+
+Ogni route di `Changes` prende `WebhookWriteInput` come primo parametro. È letto
+prima dei filtri dell'endpoint, quindi `Describe` vede lo `scope` singolo e
+valido, l'id della sottoscrizione e l'oggetto JSON così come è stato inviato
+(`Body`, null quando non è un oggetto JSON di al massimo 8 KiB).
+`ResolveAsync` controlla ciò che controllano le route: lo scope,
+`IWebhookAccess.CanManageAsync` con il principal della sessione, e che la
+sottoscrizione appartenga allo scope. Restituisce la versione della
+sottoscrizione e l'host del suo URL, oppure lo scope con versione `0` sulla
+creazione. Un `Resolve` che saltasse questi controlli farebbe nominare a una
+challenge una sottoscrizione che il chiamante non può gestire.
+
+Con questo `Describe`, il client ripete la richiesta confermata con la stessa
+query e lo stesso corpo, byte per byte, e il ticket in
+`X-Tasselli-Action-Ticket`; un altro corpo riceve una nuova challenge. Il corpo
+viene legato come testo, quindi l'escaping JSON può rendere il payload canonico
+più grande degli 8 KiB che la route accetta: oltre `MaximumPayloadBytes` di
+`TasselliActionConfirmationOptions`, 16 KiB di default, il filtro risponde 400
+`Authentication.InvalidInput` per un corpo che la route da sola accetterebbe. Se
+ti aspetti corpi vicini a 8 KiB, alza `MaximumPayloadBytes`, per esempio a 24 KiB.
+
+Le route spendono il ticket da sole, dopo i propri controlli (scope, accesso,
+corpo, id, `version`, `since`) e subito prima della chiamata al servizio, e solo
+quando l'endpoint dichiara un'azione. La challenge arriva prima di quei
+controlli; una richiesta che rifiutano dopo la conferma risponde come prima e
+non spende nulla. La route non apre una transazione attorno al consumo, quindi
+il ticket si spende in una transazione a parte prima che giri il servizio: un
+rifiuto del servizio dopo, come `Webhooks.InvalidUrl` o `Webhooks.Conflict`,
+spende comunque il ticket. Il client allora avvia una nuova conferma e non
+invia mai più quel ticket: lo stesso corpo con quel ticket risponde
+`409 Authentication.ActionAlreadyCompleted`, che qui non significa che la
+modifica sia avvenuta, e un altro corpo con quel ticket genera un segnale
+`tasselli.action.ticket.replay` di gravità High. Con la conferma attiva, uno scope che il chiamante
+non può gestire o un id sconosciuto rispondono con il `404` vuoto del filtro di
+conferma, non con `Webhooks.NotFound`. Entrambe le scelte richiedono una
+sessione Tasselli: chi chiama con una API key viene rifiutato su queste route.
+
+| Codice | Stato | Quando |
+| --- | --- | --- |
+| `Webhooks.NotFound` | 404 | Sconosciuto, altro scope, o accesso rifiutato |
+| `Webhooks.InvalidUrl` | 400 | Qualsiasi rifiuto dell'URL, senza dettagli |
+| `Webhooks.UnknownType` | 400 | Un tipo non registrato o non visibile |
+| `Webhooks.Invalid` | 400 | Un corpo, un cursore o un filtro malformato |
+| `Webhooks.LimitReached` | 409 | Sottoscrizioni, tipi o segreti |
+| `Webhooks.Conflict` | 409 | Una `version` vecchia, un recupero su una sottoscrizione disabilitata, o una creazione che ha perso contro altre concorrenti |
+| `Webhooks.TestPending` | 409 | Un messaggio di test della sottoscrizione è in attesa o è stato inviato meno di un minuto fa |
+| `Webhooks.NotRedeliverable` | 409 | Vedi la riconsegna sopra |
+| `Webhooks.LastSecret` | 409 | Terminare l'unico segreto attivo |
+
+`Webhooks.WrongStore` è un'eccezione, un errore di programmazione: il writer ha
+ricevuto un contesto di un altro database.
+
+## Audit, segnali e metriche
+
+**Audit.** Con `IAuditTrail` registrato, ogni modifica di gestione aggiunge una
+voce nella stessa transazione, con tipo di entità `tasselli.webhook-subscription`,
+chiave l'id della sottoscrizione (lo scope per un'eliminazione dello scope) e un
+codice motivo: `webhooks.subscription-created`, `-updated`, `webhooks.url-changed`,
+`webhooks.subscription-enabled`, `-disabled`, `-deleted`,
+`webhooks.secret-rotated`, `-imported`, `-expired`, `webhooks.test-sent`,
+`webhooks.redelivered`, `webhooks.recovered`,
+`webhooks.recovered-across-url-change`, `webhooks.scope-purged`, e
+`webhooks.subscription-auto-disabled` con un attore di sistema. Le modifiche ai
+campi registrano l'origine dell'URL (schema, host, porta), mai il percorso né la
+query, che possono contenere un token, e mai un segreto. La chiave dell'autore in
+`created_by` e `updated_by` viene dall'`IAuditActorSource` dell'host quando ne è
+registrato uno; è la chiave account che la cancellazione del soggetto cerca.
+Senza l'audit trail nulla è registrato; è consigliato.
+
+**Segnali,** tramite `ISecuritySignalWriter` quando ne è registrato uno:
+
+| Regola | Gravità | Quando |
+| --- | --- | --- |
+| `tasselli.webhook.address-refused` | Medium | La risoluzione di una consegna ha restituito un indirizzo non pubblico o vietato per un URL che aveva passato il controllo alla creazione o al cambio: DNS rebinding o una sonda. Il dettaglio riporta l'id della sottoscrizione. Una volta per sottoscrizione e ora |
+| `tasselli.webhook.url-refused` | Low | Una creazione o un cambio rifiutati per l'URL; il dettaglio riporta l'id della sottoscrizione di un cambio. Una volta per scope e ora |
+
+**Contatori** su un meter `Tasselli.Webhooks`:
+
+- `tasselli.webhooks.published{outcome}`: `stored`, `duplicate`;
+- `tasselli.webhooks.attempts{class}`: `delivered`, `gone`, `status`, `timeout`,
+  `unreachable`;
+- `tasselli.webhooks.deliveries.completed{reason}`: `delivered`, `expired`,
+  `disabled`, `url-changed`, `attempted`, `unreadable`;
+- `tasselli.webhooks.subscriptions.disabled{reason}`: `person`, `failing`,
+  `gone`;
+- `tasselli.webhooks.attempt.duration`, un istogramma in secondi, per ogni classe
+  tranne `unreachable`.
+
+I tag non portano mai uno scope, un URL, un host, un id di sottoscrizione o di
+messaggio. I log portano l'id della consegna, l'id della sottoscrizione,
+l'indice del database, il numero del tentativo e la classe, mai un percorso o
+una query dell'URL, un segreto o un corpo di risposta.
+
+## Operazioni e sicurezza
+
+- Invia i webhook da un indirizzo IP di uscita dedicato, senza accesso alle reti
+  interne e che i tenant possano mettere in allow list.
+- Quando un servizio si fida di uno dei tuoi indirizzi pubblici, come
+  quell'indirizzo di uscita, mettilo in `DeniedNetworks` (CIDR, le reti IPv4 in
+  forma IPv4) o rispondi `true` per lui in `DenyAddress`. Il controllo
+  dell'URL alla creazione e al cambio e ogni consegna lo rifiutano allora come
+  un indirizzo privato: lo stesso `Webhooks.InvalidUrl` e, alla consegna, lo
+  stesso tentativo `Unreachable` e lo stesso segnale
+  `tasselli.webhook.address-refused`. I divieti non aprono mai un indirizzo che
+  la regola rifiuta. Le consegne copiano entrambe le opzioni quando il sender
+  viene creato, mentre il controllo dell'URL le legge a ogni chiamata: un
+  elenco che `DenyAddress` legge e che cambia dietro di lei vale per entrambi,
+  ma sostituire `DenyAddress` o `DeniedNetworks` sull'oggetto delle opzioni
+  cambia solo il controllo dell'URL.
+- La telemetria di HttpClient registra ogni consegna con l'host del tenant: gli
+  span e le metriche di `System.Net.Http` etichettano `server.address` e
+  `server.port`, l'evento di eccezione di una consegna fallita cita host e
+  porta, e `System.Net.NameResolution` etichetta il nome che ha risolto.
+  Imposta `ObservabilityOptions.RedactOutboundHttpDestinations` per toglierli
+  (vedi [destinazioni in uscita](/tasselli-dotnet/0.37.0/en/observability#keep-outbound-destinations-out-of-telemetry)).
+  `AddTasselliObservability` toglie sempre `url.full`, l'URL della
+  sottoscrizione con il suo percorso, che può contenere un token del tenant;
+  una pipeline di telemetria tua deve toglierlo da sé.
+- Imposta `HostOptions.ShutdownTimeout` ad almeno `WebhookOptions.Timeout` più 30
+  secondi, così una consegna già partita può finire e segnarsi.
+- `AllowPrivateNetwork` rende raggiungibili 10.0.0.0/8, 100.64.0.0/10,
+  172.16.0.0/12, 192.168.0.0/16 e fc00::/7 e continua a rifiutare loopback,
+  link-local e gli altri blocchi a uso speciale. Fuori da Development l'avvio
+  fallisce se non c'è anche `AllowedDestinations`: un host su una rete isolata
+  raggiunge allora gli endpoint privati solo tramite la propria lista, mai un
+  indirizzo privato qualsiasi digitato da un tenant. Quelle reti possono
+  contenere un servizio di metadati del cloud, come `fd00:ec2::254` e
+  `100.100.100.200`: aggiungi `fd00:ec2::254/128` e `100.100.100.200/32` a
+  `DeniedNetworks`.
+- Il client protetto non segue mai un redirect e non usa mai un proxy: un host
+  dietro un proxy di uscita obbligatorio, o che raggiunge IPv4 solo tramite
+  NAT64, non può consegnare.
+- Tratta il log delle consegne come dato visibile al tenant: un tentativo
+  `Unreachable` non mostra né motivo di rifiuto né durata, quindi il log non è
+  una mappa della tua rete.
+- Chiama `PurgeScopeAsync` quando rimuovi un tenant, e imposta `SubjectKeys` su
+  ogni evento il cui `data` nomina una persona.
+
+## Consigli per i consumatori
+
+Tasselli non garantisce né l'ordine né la consegna singola: le consegne girano
+in parallelo su più nodi, il nuovo tentativo di un messaggio più vecchio può
+arrivare dopo uno più recente, e un lease scaduto, una riconsegna o un recupero
+inviano di nuovo lo stesso `webhook-id`. Di' ai tuoi consumatori di:
+
+1. verificare la firma e la tolleranza del timestamp;
+2. registrare `webhook-id` nella stessa transazione della loro elaborazione, e
+   solo dopo di essa;
+3. non fare mai affidamento sull'ordine di arrivo: confrontare il `timestamp`
+   del payload con l'ultimo applicato allo stesso oggetto, oppure leggere lo
+   stato corrente dell'oggetto e trattare l'evento come un suggerimento;
+4. rispondere 2xx in fretta ed elaborare in modo asincrono quando
+   l'elaborazione è lenta.

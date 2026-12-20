@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.37.0 (non rilasciata)
+## 0.37.0 (2026-12-21)
 
 - Ricerca e memoria d'uso (RFC 0007), entrambe opt-in. `AddTasselliSearch`
   invia una query in parallelo ai provider che il prodotto registra con

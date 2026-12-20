@@ -1,0 +1,559 @@
+# Send webhooks to your tenants
+
+An application built on Tasselli can send webhooks to its tenants. The
+application declares event types and publishes events inside its own database
+transaction. Tasselli fans each event out to the tenant's subscriptions and
+delivers it through an outbox: signed in the
+[Standard Webhooks](https://www.standardwebhooks.com) layout, retried with
+exponential backoff and jitter up to a maximum age, paused per endpoint, logged
+per attempt, redeliverable, recoverable since a date, and disabled
+automatically when an endpoint keeps failing.
+
+Three packages hold it: `Tasselli.Webhooks` (types, options, contracts and the
+delivery sender), `Tasselli.Webhooks.EntityFrameworkCore` (tables, writer,
+dispatcher and management) and `Tasselli.Webhooks.AspNetCore` (the tenant
+routes). It depends on the [signer](/tasselli-dotnet/0.37.0/en/webhook-signing) and the
+[guarded client](/tasselli-dotnet/0.37.0/en/guarded-http). A host that does not register it sees no
+change: no service, no hosted service, no table and no route. To receive
+webhooks, see [Receive webhooks](/tasselli-dotnet/0.37.0/en/inbound-webhooks).
+
+## Terms
+
+- **Event type:** a key such as `invoice.paid`, declared at start with a
+  description. Keys under `tasselli.` belong to Tasselli.
+- **Event:** one occurrence of a type in one scope, with a JSON `data` object
+  and a source key that makes publication idempotent.
+- **Scope:** the tenant. The same string notifications use; scopes under
+  `tasselli:` are refused. The tenant database router names the database that
+  holds the scope's rows.
+- **Subscription:** an endpoint URL of a scope, the event types it selects, one
+  to three signing secrets and a state.
+- **Message:** what Tasselli stores for a published event. Its id is the
+  `webhook-id` the receiver sees.
+- **Delivery:** one message for one subscription, with its attempts.
+
+## Declare types
+
+```csharp
+builder.Services.AddTasselliWebhooks(webhooks =>
+{
+    webhooks.Type("invoice.paid", type => type.Describe("An invoice was paid in full."));
+    webhooks.Type("invoice.voided", type => type.Describe("An invoice was voided."));
+});
+```
+
+A description has 1 to 500 characters. `Example` shows a sample `data` object in
+the catalog (at most 4 KiB) and `Deprecated("invoice.paid.v2")` names the type
+that replaces this one. A type's `data` may only gain members: a breaking
+change gets a new key, and the application publishes both while the old one is
+deprecated.
+
+An optional `IWebhookTypeAccess` hides types from a scope, for a plan without
+the feature: subscribing to a hidden type answers `Webhooks.UnknownType` and
+the fan-out skips it.
+
+## The payload
+
+Tasselli writes the payload and signs it with the secrets of the subscription:
+
+```json
+{"type":"invoice.paid","timestamp":"2026-12-18T10:00:00.000Z","data":{ }}
+```
+
+`timestamp` is the event's `OccurredAt` (the publish time by default), in UTC
+with millisecond precision. `data` is a JSON object of at most
+`MaximumDataBytes` (64 KiB by default, up to 1 MiB). The payload carries no
+scope, subscription id or Tasselli version.
+
+## What the receiver gets
+
+```http
+POST /hooks/billing HTTP/1.1
+Content-Type: application/json
+webhook-id: msg_2c8a0d8f6e0b4a77b3b1f0c5a9e4d210
+webhook-timestamp: 1797588000
+webhook-signature: v1,<base64 of the HMAC-SHA256>
+```
+
+## Add the store and publish
+
+```csharp
+builder.Services.AddTasselliSingleTenantDatabase<AppDbContext>();
+builder.Services.AddTasselliWebhookStore<AppDbContext>();
+
+// in OnModelCreating, in every database that holds a scope's webhooks
+modelBuilder.ApplyTasselliWebhooks();
+```
+
+`AddTasselliWebhookStore` registers the writer, the publisher, the hosted
+dispatcher, the work hint and the subject erasure. It needs an
+`ITenantDatabaseRouter` (a host with one database registers
+`AddTasselliSingleTenantDatabase`), an `ISecretProtector` and an
+`IBinarySecretProtector`; start fails without them. You generate your own
+migrations: Tasselli maps six tables (`webhook_subscriptions`,
+`webhook_secrets`, `webhook_messages`, `webhook_message_subjects`,
+`webhook_deliveries` and `webhook_attempts`) and ships none.
+
+Publish inside the transaction that changes the record, as with a
+notification:
+
+```csharp
+WebhookEvent paid = new(
+    Scope: tenant.Scope,
+    Type: "invoice.paid",
+    Data: JsonSerializer.SerializeToElement(new { invoiceId = invoice.Id, amount = invoice.Total }),
+    SourceKey: $"invoice:{invoice.Id}:paid")
+{
+    SubjectKeys = [account.Key],
+};
+
+PreparedWebhookEvent prepared = await webhookWriter.PrepareAsync(paid, ct);
+await using var tx = await db.Database.BeginTransactionAsync(ct);
+invoice.MarkPaid();
+await webhookWriter.PublishAsync(prepared, db, ct);
+await db.SaveChangesAsync(ct);
+await tx.CommitAsync(ct);
+```
+
+A rollback sends nothing. The same source key published again in the same
+scope returns `Duplicate` with the stored id; keys are compared exactly, so
+`invoice:abc` and `invoice:ABC` are two messages on every database.
+`PrepareAsync` checks the shape
+and reads nothing from the database; a shape error throws `ArgumentException`,
+and a context that is not the database of the scope throws a
+`WebhookException` with `Webhooks.WrongStore`. Source keys under `tasselli:`
+belong to Tasselli. `IWebhookPublisher.PublishAndSaveAsync` saves in a context
+of its own, for a caller with no business transaction.
+
+The payload is sealed in the database under the scope, the database and the
+message id, so a payload copied to another row does not open. Set
+`SubjectKeys` (account keys, at most 8) whenever `data` names a person: the
+subject erasure finds messages by them.
+
+## Delivery
+
+One dispatcher per host passes every database of the router. A pass fans out
+the new messages, sends the due deliveries and, every five minutes, runs the
+maintenance.
+
+- **Fan-out.** Publishing writes one message row and reads no subscription.
+  The dispatcher claims the message with a lease, inserts one delivery for each
+  enabled subscription of the scope that was created before the message and
+  selects its type, and marks it fanned out in the same transaction. A
+  message with no match is kept until retention, so recovery can reach it.
+- **Sending.** Every delivery goes through the
+  [guarded client](/tasselli-dotnet/0.37.0/en/guarded-http) built from your options: no proxy, no
+  redirects, every connect checked. The request carries `webhook-id`,
+  `webhook-timestamp`, `webhook-signature` (one signature per live secret) and
+  `user-agent: Tasselli-Webhooks`, and no trace context or baggage header. A
+  secret that does not open is skipped; a delivery with no secret that opens
+  ends `Unreadable`. A lease lasts `Timeout` plus 30 seconds and is renewed
+  right before the POST.
+- **Fairness.** A pass claims only what the free sending slots of its database
+  allow (`Parallelism`, 8) and does not wait for the sends it starts, so a slow
+  endpoint holds its own slots and never the next claim. A node sends at most
+  `DatabaseParallelism` times `Parallelism` (32) deliveries at once across all
+  its databases, the bound it had when each pass waited for its sends, and a
+  database refused for it is woken when a slot frees. A send that ends
+  passes its database again once half of `Parallelism` is free, so the freed
+  slots are claimed together. At most `PerScopeInFlight` (4) deliveries of a
+  scope and `PerSubscriptionInFlight` (2) of a subscription are in flight, and
+  the rows are taken round-robin across scopes, the scopes with the fewest
+  deliveries in flight first, so a tenant with a thousand due rows or a slow
+  endpoint never holds every sending slot. `BatchSize` (50) caps the scopes a
+  claim reads and the rows it takes; the free slots, at most `Parallelism`,
+  usually take fewer. The sender keeps up to 256 connections per host, so
+  tenants whose endpoints share a host do not queue behind each other's slow
+  requests. The caps are read from the database before each claim, so nodes
+  passing one database at the same moment can each fill them: with several
+  dispatcher nodes, up to the caps times the number of nodes can be in flight
+  for a short while.
+
+### Retries
+
+| Class | Outcome | Next |
+| --- | --- | --- |
+| `Delivered` | 2xx | Done |
+| `Gone` | 410 | Retried; three in a row over at least an hour disable the subscription |
+| `Status` | Any other status, redirects included | Retried |
+| `Timeout` | No answer within `Timeout` | Retried |
+| `Unreachable` | A refused address, a DNS, connect or TLS failure | Retried |
+
+Every non-2xx is retried until the delivery is older than `MaximumAge` (72
+hours by default), then it ends `Failed` with `Expired`. The delay after
+attempt `n` is `uniform(ceiling / 2, ceiling)` with `ceiling = min(MaximumBackoff,
+FirstBackoff * 2^(n-1))`; a `Retry-After` answer replaces it, within
+`FirstBackoff` and one hour. A failed attempt pauses the subscription until
+its next attempt, in the database, so a dead endpoint with a thousand queued
+messages costs a few attempts per pause window and every node honors it. An
+`Unreachable` attempt stores no duration, and no response body is stored
+unless `StoreResponseExcerpt` is on: then the first 256 bytes of the raw
+body are kept, decoded as UTF-8 with control characters replaced, and
+sealed.
+
+The excerpt is a read channel into the destination. A tenant who manages a
+subscription can aim it at any POST endpoint your egress address reaches, a
+third party that allow-lists that address included, and read the start of the
+answer, next to the status code the log always shows, in the delivery log that
+every person `IWebhookAccess` lets manage the scope sees. Turn it on only when tenants need
+it, and put the services that trust your egress address in `DeniedNetworks`.
+
+Unlike the detection sink, a 4xx is retried too: a tenant's endpoint answers
+401 while it rotates its secret and 404 during a deploy, and failing those at
+once loses events the tenant cannot get back.
+
+### Maintenance and retention
+
+Every `MaintenanceInterval` per database: a subscription failing for
+`DisableAfter` with at least ten failed attempts is disabled with `Failing`,
+and one with a complete 410 streak with `Gone`; the pending deliveries of a
+disabled subscription end `Disabled`; deliveries past their age end `Expired`
+even when their subscription is paused; expired secrets are deleted; and
+messages older than `Retention` (14 days) are deleted with their subjects,
+deliveries and attempts, unless the message is not fanned out yet or a
+delivery still waits. `IWebhookSubscriptionObserver` is told once when a
+subscription has been failing for `WarnAfter` and once when it is disabled;
+the observer runs after the change committed, with a 10 second budget, and a
+failure is logged, not retried.
+
+## Tenancy and erasure
+
+All rows of a scope live in the database the router names for it, and the
+dispatcher opens contexts only through `router.OpenAsync`. Fan-out reads the
+subscriptions of the message's scope, so an event of one tenant never reaches
+another tenant's endpoint.
+
+The subject erasure has a participant named `tasselli.webhooks` in the
+notification stage. In every database of the router it deletes the messages
+whose subject rows name the account key, with their deliveries and attempts,
+delivered or not, and replaces the author fields of subscriptions that name
+the subject. A message published without `SubjectKeys` cannot be found by
+subject; its bound is `Retention`.
+
+## Manage subscriptions
+
+`IWebhookSubscriptions` holds the operations a tenant needs. Every member takes
+the scope and reads and writes rows of that scope only, so an id of another
+scope answers `Webhooks.NotFound`. The service does no authorization: the
+routes (or your own code) ask `IWebhookAccess` first.
+
+```csharp
+(WebhookSubscription subscription, WebhookSecretIssued secret) = await subscriptions.CreateAsync(
+    tenant.Scope,
+    new WebhookSubscriptionRequest(new Uri("https://hooks.example.com/billing"), ["invoice.paid"]),
+    ct);
+// secret.Secret is shown once; it is stored sealed and never returned again.
+```
+
+- **URL check.** Create and URL changes apply the guarded client's pre-network
+  rules with your options (scheme, port, length, no user info or fragment, no
+  single-label host, no `.localhost`, `.local`, `.internal` or `.home.arpa`,
+  address literals through the address rule), then one resolution whose
+  addresses must all pass the rule, `DeniedNetworks` and `DenyAddress`, and
+  your `AllowedDestinations` callback.
+  Every failure, DNS included, is the same `Webhooks.InvalidUrl` with no
+  detail. The check is a courtesy: the binding one runs at every connect.
+- **Limits.** 20 subscriptions per scope (`MaximumSubscriptionsPerScope`, up to
+  100), 100 types per subscription and 3 live secrets: `Webhooks.LimitReached`.
+  A create counts and inserts in one serializable transaction, so concurrent
+  creates never pass the limit; one that keeps losing to others answers
+  `Webhooks.Conflict`. A description has at most 200 characters, with no
+  control or format character (such as a bidirectional override).
+- **Concurrency.** `UpdateAsync` and `SetEnabledAsync` take the `Version` the
+  caller read; a stale one answers `Webhooks.Conflict`.
+- **Secrets.** Tasselli generates them with the signer, stores them sealed per
+  database, subscription and secret, and shows each once. `RotateSecretAsync`
+  adds a secret and gives every older one an expiry of `overlap` (24 hours by
+  default, zero to 7 days), and until then each delivery carries one signature
+  per live secret. `ExpireSecretAsync` ends one at once, for a leaked secret,
+  and refuses the last live one with `Webhooks.LastSecret`. A host can bring a
+  secret from another system with `ImportSecretAsync`; importing is not a route.
+- **Enable and disable.** A person disables (`Person`); maintenance disables
+  (`Failing`, `Gone`). Enabling clears the failure state and the pause.
+- **URL change.** In one transaction the URL changes, `UrlChangedAt` moves, the
+  version goes up and the subscription's pending and leased deliveries end
+  `Failed` with `UrlChanged`. A delivery claimed before the change and renewed
+  after it ends the same way without a POST, and a POST already on the wire
+  reaches the old URL, the one it was addressed to. The new URL gets a fresh
+  chance: the pause, the failure state and the 410 streak are cleared. Changing
+  only the types or the description leaves `UrlChangedAt`, the pause and the
+  failure state alone. A message is matched against the change by comparing
+  its creation time, set by the node that published it, with the change time,
+  set by the node that served the change: keep the clocks of your nodes in
+  sync with NTP, since a message published within the skew of the change can
+  fall on either side of it.
+- **Delete** removes the subscription with its secrets, deliveries and
+  attempts. `PurgeScopeAsync(scope)` deletes every row of a scope: call it from
+  the host's tenant removal procedure.
+
+### Test, log, redelivery and recovery
+
+`SendTestAsync` queues a message of the reserved type `tasselli.webhook.ping`
+and returns the delivery id; it works on a disabled subscription, waits out the
+subscription's pause like any delivery, is attempted once, never touches the
+failure state and is refused with `Webhooks.TestPending` while another one
+waits or less than a minute after the last one, so a tenant cannot keep a slow
+endpoint busy with tests. Nothing waits on the tenant's
+endpoint: read the result from the log.
+
+`ListDeliveriesAsync` pages the log newest first (state, end reason, type,
+message id, attempts, next due, last class and status code) and
+`GetDeliveryAsync` adds the attempts: number, time, class, status and
+duration.
+
+`RedeliverAsync` sends a `Delivered` or `Failed` delivery again with the same
+`webhook-id`, due now, with a new age. It is refused with
+`Webhooks.NotRedeliverable` for a pending or leased delivery, a test message, a
+message past retention, a disabled subscription, a message created before
+the subscription's last URL change, or a message whose type the subscription
+no longer selects or the scope can no longer see.
+
+`RecoverAsync(subscriptionId, since)` takes the scope's messages created at or
+after `since`, the subscription's creation and its last URL change, within
+retention, that the subscription selects. It creates the delivery a message
+never got, sends a `Failed` one again, whatever its reason, and leaves
+`Delivered`, `Pending` and `Leased` ones. It handles at most 10,000 messages a
+call and says whether more remain; call it again. It commits every 500
+messages with its own audit entry, so a call that fails half way keeps what it
+did and the next call goes on from there. It works on an enabled subscription
+only.
+
+A tenant that fixed a broken endpoint by moving to a new URL needs the work that
+failed at the old one: `RecoverAsync(..., acrossUrlChange: true)` drops the
+last-URL-change bound and also sends again the deliveries that ended
+`UrlChanged`. Plain redelivery and recovery never reach a message older than the
+last URL change, so a stolen manager session that changes the URL cannot pull
+the history to a new endpoint without passing whatever you put on the routes of
+the `Changes` group (see [the routes](/tasselli-dotnet/0.37.0/en/outbound-webhooks#routes)).
+
+## Routes
+
+`Tasselli.Webhooks.AspNetCore` maps the routes a tenant administrator's page
+needs. Authorization stays with the host: Tasselli never decides who may manage
+a scope's webhooks.
+
+```csharp
+builder.Services.AddScoped<IWebhookAccess, TenantAdminWebhookAccess>();
+
+WebhookRoutes routes = app.MapTasselliWebhooks("/webhooks", "tenant-admin", "webhooks");
+```
+
+Every route takes `?scope=`, requires the named authorization and rate limiting
+policies, and then asks `IWebhookAccess.CanManageAsync`. A false answer, a
+missing or repeated scope, an unknown id, an id of another scope and a malformed
+id are the same `404 Webhooks.NotFound` with the same body. Every answer carries
+`Cache-Control: no-store`; the answers that hold a secret (create and rotate)
+show it once. Bodies are JSON objects of at most 8 KiB in the Tasselli result
+envelope, and the session handler checks the CSRF header on browser writes
+before any route runs.
+
+| Method and path | Group | Answer |
+| --- | --- | --- |
+| `GET {prefix}/types` | Group | Visible types with description, example, deprecation |
+| `GET {prefix}/subscriptions` | Group | Subscriptions, no secret |
+| `POST {prefix}/subscriptions` | Changes | 201, the subscription and its secret, once |
+| `GET {prefix}/subscriptions/{id}` | Group | The subscription |
+| `PATCH {prefix}/subscriptions/{id}` | Changes | URL, types, description; body `version` |
+| `POST {prefix}/subscriptions/{id}/enable` | Group | The subscription; body `version` |
+| `POST {prefix}/subscriptions/{id}/disable` | Group | The subscription; body `version` |
+| `DELETE {prefix}/subscriptions/{id}` | Group | 204 |
+| `POST {prefix}/subscriptions/{id}/secrets` | Changes | 201, a new secret, once |
+| `DELETE {prefix}/subscriptions/{id}/secrets/{secretId}` | Group | 204 |
+| `POST {prefix}/subscriptions/{id}/test` | Group | 202, the delivery id |
+| `POST {prefix}/subscriptions/{id}/recover` | Group | Counts and whether more remain; body `since` |
+| `POST {prefix}/subscriptions/{id}/recover-across-url-change` | Changes | The same, across the last URL change |
+| `GET {prefix}/subscriptions/{id}/deliveries?state=&type=&after=&limit=` | Group | A page of deliveries |
+| `GET {prefix}/deliveries/{id}` | Group | The delivery and its attempts |
+| `POST {prefix}/deliveries/{id}/redeliver` | Group | 202 |
+
+Every route also takes `scope` in its query string; the table leaves it out.
+
+`routes.Changes` holds the routes that can send data to a new place: create,
+update, secret rotation and recovery across a URL change. Every `PATCH` is in
+it, also one that changes only the types or the description. Put your step-up
+or confirmation on these routes: a stolen manager session that changes the URL
+can otherwise point a subscription elsewhere. Tasselli features are opt-in, so
+it adds none itself. You have two choices:
+
+- **Step-up on the group.** `RequireTasselliAssurance` is a group convention,
+  so `routes.Changes.RequireTasselliAssurance(AuthenticationAssurance.MultiFactor,
+  TimeSpan.FromMinutes(5))` asks every change for a recent second factor.
+- **[Action confirmation](/tasselli-dotnet/0.37.0/en/action-confirmation) per route.** It takes one
+  action name per endpoint and refuses a name used twice, so never declare it
+  on `routes.Changes`: that puts one name on four endpoints and every request
+  fails once the host starts. Declare it on `routes.Create`, `routes.Update`,
+  `routes.RotateSecret` and `routes.RecoverAcrossUrlChange`, each with its own
+  name.
+
+```csharp
+routes.Create.RequireTasselliActionConfirmation("webhooks.create", ConfirmWebhookChange);
+routes.Update.RequireTasselliActionConfirmation("webhooks.update", ConfirmWebhookChange);
+routes.RotateSecret.RequireTasselliActionConfirmation("webhooks.rotate-secret", ConfirmWebhookChange);
+routes.RecoverAcrossUrlChange.RequireTasselliActionConfirmation(
+    "webhooks.recover-across-url-change", ConfirmWebhookChange);
+
+static void ConfirmWebhookChange(ActionConfirmationPolicy action)
+{
+    action.Assurance = new AssuranceRequirement(
+        AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(5));
+    // The scope and the body as sent are bound to the ticket.
+    action.Describe = context =>
+    {
+        WebhookWriteInput input = context.Argument<WebhookWriteInput>(0);
+        return new ActionRequest(
+            [new("webhook", input.SubscriptionId?.ToString() ?? "new")],
+            ActionPayload.Create().Add("scope", input.Scope).Add("body", input.Body));
+    };
+    // Null when the caller may not manage the scope or the id is unknown.
+    action.Resolve = async (context, request, cancellationToken) =>
+        await context.Argument<WebhookWriteInput>(0)
+                .ResolveAsync(context.User, cancellationToken) is { } target
+            ? new ActionState([new(target.Version, target.DisplayName)])
+            : null;
+}
+```
+
+Each route of `Changes` takes `WebhookWriteInput` as its first parameter. It is
+read before the endpoint filters, so `Describe` sees the single valid `scope`,
+the subscription id and the JSON object as sent (`Body`, null when it is not a
+JSON object of at most 8 KiB). `ResolveAsync` checks what the routes check:
+the scope, `IWebhookAccess.CanManageAsync` with the session principal, and that
+the subscription belongs to the scope. It returns the subscription version and
+the host of its URL, or the scope with version `0` on create. A `Resolve` that
+skipped these checks would let a challenge name a subscription the caller may
+not manage.
+
+With this `Describe`, the client repeats the confirmed request with the same
+query and the same body, byte for byte, and the ticket in
+`X-Tasselli-Action-Ticket`; any other body gets a fresh challenge. The body is
+bound as text, so JSON escaping can make the canonical payload larger than the
+8 KiB the route accepts: above `MaximumPayloadBytes` of
+`TasselliActionConfirmationOptions`, 16 KiB by default, the filter answers 400
+`Authentication.InvalidInput` for a body the route alone would take. If you
+expect bodies near 8 KiB, raise `MaximumPayloadBytes`, for example to 24 KiB.
+
+The routes spend the ticket themselves, after their own checks (scope, access,
+body, id, `version`, `since`) and just before the service call, and only when
+the endpoint declares an action. The challenge comes before those checks; a
+request they refuse once confirmed answers as before and spends nothing. The
+route opens no transaction around the consume, so the ticket is spent in a
+transaction of its own before the service runs: a refusal of the service after
+it, such as `Webhooks.InvalidUrl` or `Webhooks.Conflict`, still spends the
+ticket. The client then starts a new confirmation and never resends that
+ticket: the same body with it answers `409 Authentication.ActionAlreadyCompleted`,
+which here does not mean the change happened, and another body with it raises a
+High `tasselli.action.ticket.replay` signal. With confirmation on, a scope the caller may not manage
+or an unknown id answers the empty `404` of the confirmation filter, not
+`Webhooks.NotFound`. Both choices need a Tasselli session: an API key caller is
+refused on these routes.
+
+| Code | Status | When |
+| --- | --- | --- |
+| `Webhooks.NotFound` | 404 | Unknown, another scope, or access refused |
+| `Webhooks.InvalidUrl` | 400 | Any URL refusal, with no detail |
+| `Webhooks.UnknownType` | 400 | A type not registered or not visible |
+| `Webhooks.Invalid` | 400 | A malformed body, cursor or filter |
+| `Webhooks.LimitReached` | 409 | Subscriptions, types or secrets |
+| `Webhooks.Conflict` | 409 | A stale `version`, recovery on a disabled subscription, or a create that lost to concurrent ones |
+| `Webhooks.TestPending` | 409 | A test message of the subscription is pending or was sent less than a minute ago |
+| `Webhooks.NotRedeliverable` | 409 | See redelivery above |
+| `Webhooks.LastSecret` | 409 | Expiring the only live secret |
+
+`Webhooks.WrongStore` is an exception, a programming error: the writer got a
+context of another database.
+
+## Audit, signals and metrics
+
+**Audit.** With `IAuditTrail` registered, each management change appends an
+entry in the same transaction, entity type `tasselli.webhook-subscription`, key
+the subscription id (the scope for a purge), and a reason code:
+`webhooks.subscription-created`, `-updated`, `webhooks.url-changed`,
+`webhooks.subscription-enabled`, `-disabled`, `-deleted`,
+`webhooks.secret-rotated`, `-imported`, `-expired`, `webhooks.test-sent`,
+`webhooks.redelivered`, `webhooks.recovered`,
+`webhooks.recovered-across-url-change`, `webhooks.scope-purged`, and
+`webhooks.subscription-auto-disabled` with a system actor. Field changes record
+the URL origin (scheme, host, port), never the path or query, which can carry a
+token, and never a secret. The author's key in `created_by` and `updated_by`
+comes from the host's `IAuditActorSource` when one is registered; it is the
+account key the subject erasure looks for. Without the audit trail nothing is
+audited; it is recommended.
+
+**Signals,** through `ISecuritySignalWriter` when one is registered:
+
+| Rule | Severity | When |
+| --- | --- | --- |
+| `tasselli.webhook.address-refused` | Medium | A delivery's resolution returned a non-public or denied address for a URL that passed the check at create or change: DNS rebinding or a probe. The detail names the subscription id. Once per subscription and hour |
+| `tasselli.webhook.url-refused` | Low | A create or change refused for its URL; the detail names the subscription id of a change. Once per scope and hour |
+
+**Counters** on a `Tasselli.Webhooks` meter:
+
+- `tasselli.webhooks.published{outcome}`: `stored`, `duplicate`;
+- `tasselli.webhooks.attempts{class}`: `delivered`, `gone`, `status`, `timeout`,
+  `unreachable`;
+- `tasselli.webhooks.deliveries.completed{reason}`: `delivered`, `expired`,
+  `disabled`, `url-changed`, `attempted`, `unreadable`;
+- `tasselli.webhooks.subscriptions.disabled{reason}`: `person`, `failing`,
+  `gone`;
+- `tasselli.webhooks.attempt.duration`, a histogram in seconds, for every class
+  except `unreachable`.
+
+Tags never carry a scope, URL, host, subscription id or message id. Logs carry
+the delivery id, subscription id, database index, attempt number and class,
+never a URL path or query, a secret or a response body.
+
+## Operations and security
+
+- Send webhooks from a dedicated egress IP address that has no access to
+  internal networks and that tenants can allow-list.
+- When a service trusts one of your own public addresses, such as that egress
+  address, put it in `DeniedNetworks` (CIDR, IPv4 networks in IPv4 form) or
+  answer `true` for it in `DenyAddress`. The URL check at create and change and
+  every delivery then refuse it as a private address: the same
+  `Webhooks.InvalidUrl`, and at delivery the same `Unreachable` attempt and
+  `tasselli.webhook.address-refused` signal. Denials never open an address the
+  rule refuses. Deliveries copy both options when the sender is built, while
+  the URL check reads them on each call: a list that `DenyAddress` reads and
+  that changes behind it applies to both, but replacing `DenyAddress` or
+  `DeniedNetworks` on the options object changes only the URL check.
+- HttpClient telemetry records each delivery with the tenant's host: spans and
+  `System.Net.Http` metrics tag `server.address` and `server.port`, the
+  exception event of a failed delivery quotes host and port, and
+  `System.Net.NameResolution` tags the name it looked up. Set
+  `ObservabilityOptions.RedactOutboundHttpDestinations` to remove them (see
+  [outbound destinations](/tasselli-dotnet/0.37.0/en/observability#keep-outbound-destinations-out-of-telemetry)).
+  `AddTasselliObservability` always removes `url.full`, the subscription URL
+  with its path, which can carry a tenant's token; a telemetry pipeline of
+  your own must remove it itself.
+- Set `HostOptions.ShutdownTimeout` to at least `WebhookOptions.Timeout` plus 30
+  seconds, so a delivery that started can finish and mark itself.
+- `AllowPrivateNetwork` makes 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12,
+  192.168.0.0/16 and fc00::/7 reachable and still refuses loopback, link-local
+  and the other special-purpose blocks. Outside Development, start fails unless
+  `AllowedDestinations` is set too: a host on an isolated network then reaches
+  private endpoints only through its own list, never any private address a
+  tenant types. Those ranges can hold a cloud metadata service, such as
+  `fd00:ec2::254` and `100.100.100.200`: add `fd00:ec2::254/128` and
+  `100.100.100.200/32` to `DeniedNetworks`.
+- The guarded client never follows a redirect and never uses a proxy: a host
+  behind a mandatory egress proxy, or one that reaches IPv4 only through NAT64,
+  cannot deliver.
+- Treat the delivery log as tenant-visible data: an `Unreachable` attempt shows
+  no refusal reason and no duration, so the log is not a map of your network.
+- Call `PurgeScopeAsync` when you remove a tenant, and set `SubjectKeys` on every
+  event whose `data` names a person.
+
+## Advice for consumers
+
+Tasselli guarantees neither order nor single delivery: deliveries run in
+parallel on several nodes, a retry of an older message can arrive after a newer
+one, and an expired lease, a redelivery or a recovery sends a `webhook-id`
+again. Tell your consumers to:
+
+1. verify the signature and the timestamp tolerance;
+2. record `webhook-id` in the same transaction as their processing, and only
+   after it;
+3. never rely on arrival order: compare the payload `timestamp` with the last
+   one applied to the same object, or fetch the object's current state and
+   treat the event as a hint;
+4. answer 2xx quickly and process asynchronously when processing is slow.

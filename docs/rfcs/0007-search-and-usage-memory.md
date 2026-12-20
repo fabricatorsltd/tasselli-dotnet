@@ -1,6 +1,6 @@
 # RFC 0007: Search and usage memory
 
-- Status: Accepted
+- Status: Implemented
 - Target version: 0.37.0
 - Created: 2026-12-14
 - Discussion: [#12](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/12)

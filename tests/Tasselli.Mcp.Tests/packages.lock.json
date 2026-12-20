@@ -379,34 +379,34 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.36.0, )"
+          "Tasselli.Kernel": "[0.37.0, )"
         }
       },
       "tasselli.auditing": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.36.0, )"
+          "Tasselli.Application": "[0.37.0, )"
         }
       },
       "tasselli.authentication": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.36.0, )"
+          "Tasselli.Application": "[0.37.0, )"
         }
       },
       "tasselli.authentication.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Authentication": "[0.36.0, )",
-          "Tasselli.Kernel.AspNetCore": "[0.36.0, )"
+          "Tasselli.Authentication": "[0.37.0, )",
+          "Tasselli.Kernel.AspNetCore": "[0.37.0, )"
         }
       },
       "tasselli.authentication.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )",
-          "Tasselli.Auditing": "[0.36.0, )",
-          "Tasselli.Authentication": "[0.36.0, )"
+          "Tasselli.Auditing": "[0.37.0, )",
+          "Tasselli.Authentication": "[0.37.0, )"
         }
       },
       "tasselli.kernel": {
@@ -415,21 +415,21 @@
       "tasselli.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.36.0, )"
+          "Tasselli.Kernel": "[0.37.0, )"
         }
       },
       "tasselli.mcp": {
         "type": "Project",
         "dependencies": {
           "ModelContextProtocol": "[2.4.0, )",
-          "Tasselli.Mcp.Contracts": "[0.36.0, )"
+          "Tasselli.Mcp.Contracts": "[0.37.0, )"
         }
       },
       "tasselli.mcp.aspnetcore": {
         "type": "Project",
         "dependencies": {
           "ModelContextProtocol.AspNetCore": "[2.4.0, )",
-          "Tasselli.Mcp": "[0.36.0, )"
+          "Tasselli.Mcp": "[0.37.0, )"
         }
       },
       "tasselli.mcp.contracts": {

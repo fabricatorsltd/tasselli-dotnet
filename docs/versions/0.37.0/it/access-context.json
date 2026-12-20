@@ -1,0 +1,5 @@
+{
+  "title": "Registrare da dove arrivano gli accessi",
+  "summary": "Raccogli IP, user agent e posizione riportata dal client degli eventi di autenticazione, con consenso, precisione ridotta, conservazione e cancellazione.",
+  "group": "Sicurezza"
+}

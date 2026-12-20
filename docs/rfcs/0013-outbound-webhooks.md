@@ -1,6 +1,6 @@
 # RFC 0013: Outbound webhooks
 
-- Status: Accepted
+- Status: Implemented
 - Target version: 0.37.0
 - Created: 2026-12-18
 - Discussion: [#21](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/21)

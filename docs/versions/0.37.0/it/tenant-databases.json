@@ -1,0 +1,5 @@
+{
+  "title": "Instradare il lavoro verso i database dei tenant",
+  "summary": "Registra un database o implementa il router dei database dei tenant condiviso da notifiche e audit, con controlli degli indici all'avvio, passaggi per database e suggerimenti di lavoro.",
+  "group": "Contratti applicativi"
+}
