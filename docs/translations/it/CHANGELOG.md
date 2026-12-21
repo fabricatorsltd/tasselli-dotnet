@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- Correzione degli osservatori del contesto di accesso con una factory di
+  contesti in pool: in un host con `AddPooledDbContextFactory` e un
+  `IAccessContextObserver`, l'evento di un salvataggio fallito o ripetuto
+  restava sul contesto in pool, e un osservatore poteva riceverlo con una
+  richiesta successiva, con la chiave dell'account e i dati del client della
+  prima. L'evento viene ora scartato insieme all'uso del contesto che lo ha
+  scritto. Gli host con una factory senza pool, o senza osservatori, non erano
+  interessati.
+- Correzione degli interruttori di cattura con una factory di contesti in pool:
+  un interruttore scritto con `IAuditCaptureSwitch` in una transazione mai
+  confermata restava in sospeso sul contesto in pool, quindi un salvataggio
+  successivo poteva registrare un tipo la cui cattura è spenta. Nessuna voce è
+  andata persa.
+- I simboli dei pacchetti contengono percorsi dei sorgenti normalizzati, quindi
+  un debugger trova i sorgenti tramite SourceLink.
+- Documentazione: una guida per eseguire Tasselli in produzione, con impostazioni
+  del runtime, memoria del container, modalità non supportate, limiti delle
+  connessioni, contesti in pool, timeout dei comandi e nuovi tentativi.
+
 ## 0.37.0 (2026-12-21)
 
 - Ricerca e memoria d'uso (RFC 0007), entrambe opt-in. `AddTasselliSearch`

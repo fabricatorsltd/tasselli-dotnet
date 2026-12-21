@@ -92,23 +92,9 @@ pool un contesto il cui costruttore riceve altro oltre alle sue opzioni.
 
 | Contesto | In pool |
 | --- | --- |
-| Store di sessioni, password e altri store di autenticazione | Sì, a meno che tu non registri un `IAccessContextObserver` |
-| Record con [audit](doc:audit-trail) | Sì, a meno che tu non passi il contesto a `IAuditCaptureSwitch.RecordAsync` |
-| Webhook, outbox della posta, notifiche, ricerca, presenza, rilevamento e tracciamento del database | Sì |
+| Sessioni, password e gli altri store di autenticazione, record con [audit](doc:audit-trail), webhook, outbox della posta, notifiche, ricerca, presenza, rilevamento e tracciamento del database | Sì |
 | Contesto con un campo tenant o utente, per esempio per un filtro delle query | No |
 | Contesti che un `ITenantDatabaseRouter` apre per [un database per tenant](doc:tenant-databases#a-database-per-tenant) | No: la connessione e l'etichetta del tenant appartengono a un solo tenant |
-
-Le due eccezioni tengono un'annotazione per ogni istanza del contesto finché il
-suo salvataggio non è confermato. Se il salvataggio fallisce, l'annotazione
-sopravvive alla richiesta:
-
-- Con un [osservatore degli accessi](doc:access-context#react-to-events),
-  l'evento del salvataggio fallito può arrivare all'osservatore più tardi,
-  insieme a un evento di un'altra richiesta.
-- Con un interruttore di cattura, il salvataggio successivo su quell'istanza può
-  registrare un tipo la cui cattura è spenta.
-
-Per questi contesti usa `AddDbContextFactory`.
 
 ## Timeout dei comandi e nuovi tentativi
 

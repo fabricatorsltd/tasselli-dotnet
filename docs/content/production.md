@@ -87,22 +87,9 @@ anything besides its options.
 
 | Context | Pooled |
 | --- | --- |
-| Session, password and other authentication stores | Yes, unless you register an `IAccessContextObserver` |
-| [Audited](doc:audit-trail) records | Yes, unless you pass the context to `IAuditCaptureSwitch.RecordAsync` |
-| Webhooks, mail outbox, notifications, search, presence, detection and database tracing | Yes |
+| Sessions, passwords and the other authentication stores, [audited](doc:audit-trail) records, webhooks, mail outbox, notifications, search, presence, detection and database tracing | Yes |
 | Context with a tenant or user field, for example for a query filter | No |
 | Contexts that an `ITenantDatabaseRouter` opens for [a database per tenant](doc:tenant-databases#a-database-per-tenant) | No: the connection and the tenant tag belong to one tenant |
-
-The two exceptions keep a note for each context instance until its save commits.
-If the save fails, the note outlives the request:
-
-- With an [access observer](doc:access-context#react-to-events), the event of the
-  failed save can reach the observer later, together with an event of another
-  request.
-- With a capture switch, the next save on that instance can record a type whose
-  capture is off.
-
-Use `AddDbContextFactory` for those contexts.
 
 ## Command timeouts and retries
 

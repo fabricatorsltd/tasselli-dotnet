@@ -263,6 +263,22 @@
   (RFC 0015).
 - `MapTasselliWebhooks` now reads `WebhookOptions` while it maps, so invalid
   options throw there instead of at start (RFC 0015).
+- Fix the access context observers over a pooled context factory: in a host with
+  `AddPooledDbContextFactory` and an `IAccessContextObserver`, the event of a
+  save that failed or was retried stayed on the pooled context, and an observer
+  could receive it with a later request, with the account key and the client
+  data of the first one. The event is now dropped with the lease of the context
+  that wrote it. Hosts with a context factory without a pool, or without an
+  observer, were not affected.
+- Fix the capture switches over a pooled context factory: a switch written with
+  `IAuditCaptureSwitch` in a transaction that never committed stayed pending on
+  the pooled context, so a later save could record a type whose capture is off.
+  No entry was lost.
+- The symbols of the packages carry normalised source paths, so a debugger finds
+  the sources through SourceLink.
+- Documentation: a guide to run Tasselli in production, with runtime settings,
+  container memory, unsupported modes, connection limits, pooled contexts,
+  command timeouts and retries.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to
