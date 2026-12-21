@@ -873,9 +873,33 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
     // Records the text and parameter values of commands while Recording,
     // failed ones in Failed, and every error message in Errors; AfterReader
-    // runs once a query has executed.
-    internal sealed class CommandLog : DbCommandInterceptor
+    // runs once a query has executed. Savepoints counts the ones created, and
+    // Flags keeps, while Recording, whether each command ran in a transaction
+    // and with AutoSavepointsEnabled.
+    internal sealed class CommandLog
+        : DbCommandInterceptor,
+            IDbTransactionInterceptor
     {
+        private int _savepoints;
+
+        public int Savepoints => Volatile.Read(ref _savepoints);
+
+        public ConcurrentQueue<(
+            bool InTransaction,
+            bool Automatic
+        )> Flags { get; } = [];
+
+        public ValueTask<InterceptionResult> CreatingSavepointAsync(
+            DbTransaction transaction,
+            TransactionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Interlocked.Increment(ref _savepoints);
+            return ValueTask.FromResult(result);
+        }
+
         public bool Recording { get; set; }
 
         public ConcurrentQueue<(
@@ -897,7 +921,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             CancellationToken cancellationToken = default
         )
         {
-            Record(command);
+            Record(command, eventData);
             if (AfterReader is { } hook)
             {
                 await hook(command);
@@ -912,7 +936,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             CancellationToken cancellationToken = default
         )
         {
-            Record(command);
+            Record(command, eventData);
             return ValueTask.FromResult(result);
         }
 
@@ -930,10 +954,16 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             return Task.CompletedTask;
         }
 
-        private void Record(DbCommand command)
+        private void Record(DbCommand command, CommandEventData eventData)
         {
             if (Recording)
             {
+                Flags.Enqueue(
+                    (
+                        command.Transaction is not null,
+                        eventData.Context!.Database.AutoSavepointsEnabled
+                    )
+                );
                 Executed.Enqueue(
                     (
                         command.CommandText,

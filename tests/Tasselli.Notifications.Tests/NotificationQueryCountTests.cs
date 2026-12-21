@@ -180,10 +180,13 @@ public sealed class NotificationQueryCountTests
                 StringComparison.Ordinal
             )
         );
+        Assert.Equal(10, fixture.Commands.Executed.Count);
         while (fixture.Commands.Executed.TryDequeue(out _)) { }
 
         await dispatcher.MaintainAsync(Database, default);
 
+        // The figure the guide gives for an idle database.
+        Assert.Equal(8, fixture.Commands.Executed.Count);
         Assert.DoesNotContain(fixture.Commands.Executed, command =>
             command.Text.Contains(
                 "notification_reads",
@@ -265,6 +268,53 @@ public sealed class NotificationQueryCountTests
         await cache.ReadAsync("hot", null, "en", default);
         Assert.Equal(reads, catalog.Reads);
         await cache.ReadAsync("app", "t0", "en", default);
+        Assert.Equal(reads + 1, catalog.Reads);
+    }
+
+    [Fact]
+    public async Task TheCatalogCacheDropsTheLeastRecentlyUsedEntryFirst()
+    {
+        var catalog = new NotificationStoreFixture.FakeCatalog();
+        var clock = new NotificationStoreFixture.ManualClock();
+        var cache = new NotificationCatalogCache(
+            catalog,
+            Microsoft.Extensions.Options.Options.Create(
+                new NotificationOptions
+                {
+                    CatalogCacheDuration = TimeSpan.FromHours(1),
+                }
+            ),
+            clock,
+            Microsoft
+                .Extensions
+                .Logging
+                .Abstractions
+                .NullLogger<NotificationCatalogCache>
+                .Instance
+        );
+        async Task ReadAsync(int tenant)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(100));
+            await cache.ReadAsync("app", "t" + tenant, "en", default);
+        }
+        // All within the idle limit, so only the order of use decides.
+        for (
+            int tenant = 0;
+            tenant < NotificationCatalogCache.MaximumEntries;
+            tenant++
+        )
+        {
+            await ReadAsync(tenant);
+        }
+        await ReadAsync(0);
+
+        await ReadAsync(NotificationCatalogCache.MaximumEntries);
+
+        int reads = catalog.Reads;
+        await ReadAsync(0);
+        await ReadAsync(2);
+        Assert.Equal(reads, catalog.Reads);
+        await ReadAsync(1);
         Assert.Equal(reads + 1, catalog.Reads);
     }
 

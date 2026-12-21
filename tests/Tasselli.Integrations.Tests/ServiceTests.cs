@@ -95,6 +95,22 @@ public sealed class ServiceTests
     }
 
     [Fact]
+    public async Task CacheAdapterAddsADefaultCacheNextToAKeyedOneOfTheHost()
+    {
+        var services = new ServiceCollection();
+        using var keyed = new FusionCache(new FusionCacheOptions());
+        services.AddKeyedSingleton<IFusionCache>("host", keyed);
+        services.AddTasselliCache();
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        ICacheService cache = provider.GetRequiredService<ICacheService>();
+        await cache.SetAsync("probe", 5, TimeSpan.FromMinutes(1));
+
+        Assert.Equal(5, await cache.GetOrDefaultAsync<int>("probe"));
+        Assert.Equal(0, await keyed.GetOrDefaultAsync<int>("probe"));
+    }
+
+    [Fact]
     public void CronCalculationUsesExplicitTimeZoneAndUtcAcrossDst()
     {
         var calculator = new CronScheduleCalculator();

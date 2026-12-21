@@ -270,6 +270,28 @@ public sealed class ApiKeyInfrastructureTests
     }
 
     [Fact]
+    public async Task Snapshot_cache_reads_the_filtered_load_when_the_store_has_one()
+    {
+        ApiKeyProviderOptions providerOptions = new();
+        UsableStore store = new()
+        {
+            LoadException = new InvalidOperationException("full load"),
+        };
+        using ApiKeySnapshotCache cache = new(
+            store,
+            new Sha256ApiKeyHasher(),
+            new ChannelApiKeyUsageSink(providerOptions),
+            providerOptions,
+            TimeProvider.System
+        );
+
+        await cache.InitializeAsync();
+
+        Assert.True(cache.IsUsable);
+        Assert.Equal(0, store.LoadCount);
+    }
+
+    [Fact]
     public async Task Hosted_lifecycle_fails_startup_when_initial_hydration_fails()
     {
         MaintenanceStore store = new()
@@ -491,7 +513,16 @@ public sealed class ApiKeyInfrastructureTests
         ) => Task.FromResult(CreateDbContext());
     }
 
-    private sealed class MaintenanceStore : IApiConsumerStore
+    private sealed class UsableStore
+        : MaintenanceStore,
+            IUsableApiKeySnapshotSource
+    {
+        public Task<IReadOnlyList<ApiKeySnapshotEntry>> LoadUsableSnapshotAsync(
+            CancellationToken cancellationToken
+        ) => Task.FromResult<IReadOnlyList<ApiKeySnapshotEntry>>([]);
+    }
+
+    private class MaintenanceStore : IApiConsumerStore
     {
         private int _loadCount;
 

@@ -2,6 +2,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
 using Tasselli.Application.Security.Secrets;
@@ -322,6 +324,101 @@ public sealed class NotificationMailBatchTests
         fixture.Clock.Advance(TimeSpan.FromMinutes(3));
         await DrainAsync(fixture);
         Assert.Equal(5, await fixture.CountAsync<MailOutboxRecord>(0));
+    }
+
+    [Fact]
+    public async Task TheFanOutAndItsBatchAddNoSavepointAndRestoreTheFlag()
+    {
+        await using NotificationStoreFixture fixture = await GroupAsync(
+            3,
+            real: true
+        );
+        fixture.Commands.Recording = true;
+
+        await DrainAsync(fixture);
+
+        Assert.Equal(3, await fixture.CountAsync<MailOutboxRecord>(0));
+        Assert.Equal(0, fixture.Commands.Savepoints);
+        Assert.Contains((true, false), fixture.Commands.Flags);
+        Assert.DoesNotContain((false, false), fixture.Commands.Flags);
+    }
+
+    [Fact]
+    public async Task ASkipNeverOverwritesARecipientThatWasSentMeanwhile()
+    {
+        await using NotificationStoreFixture fixture = await GroupAsync(2);
+        fixture.Directory.Addresses.TryRemove(Subject(2), out _);
+        string key = NotificationSubjects.Key(Subject(2));
+        var sent = Guid.NewGuid();
+        fixture.Outbox.OnEnqueue = async _ =>
+        {
+            await using DbContext context = fixture.Open(0);
+            Assert.Equal(
+                1,
+                await context
+                    .Set<NotificationRecipientRecord>()
+                    .Where(row => row.SubjectKey == key)
+                    .ExecuteUpdateAsync(update =>
+                        update
+                            .SetProperty(
+                                row => row.State,
+                                NotificationRecipientState.Done
+                            )
+                            .SetProperty(row => row.MailItemId, sent)
+                    )
+            );
+        };
+
+        await DrainAsync(fixture);
+
+        NotificationRecipientRecord other = Assert.Single(
+            await Recipients(fixture),
+            row => row.SubjectKey == key
+        );
+        Assert.Equal(NotificationRecipientState.Done, other.State);
+        Assert.Equal(sent, other.MailItemId);
+    }
+
+    // Only a payload with attachments names its database.
+    [Fact]
+    public async Task ABatchWritesTheDatabaseIndexIntoThePayload()
+    {
+        await using NotificationStoreFixture fixture = await GroupAsync(
+            1,
+            real: true
+        );
+        MailOutboxItem item = Item("a@example.test", "k-1") with
+        {
+            Attachments =
+            [
+                MailAttachment.FromContent("a.csv", "text/csv", [1, 2, 3]),
+            ],
+        };
+
+        await Batch(fixture).EnqueueManyAndSaveAsync([item], default);
+
+        await using DbContext context = fixture.Open(0);
+        MailOutboxRecord row = await context
+            .Set<MailOutboxRecord>()
+            .SingleAsync();
+        MailOutboxOptions options = fixture
+            .Services.GetRequiredService<IOptions<MailOutboxOptions>>()
+            .Value;
+        MailOutboxEnvelope.ModelContent content = MailOutboxEnvelope.ReadModel(
+            row.Id,
+            fixture
+                .Services.GetRequiredService<IBinarySecretProtector>()
+                .Unprotect(
+                    MailOutboxEnvelope.ModelScope(options),
+                    row.Payload!,
+                    options.MaximumPayloadBytes
+                ),
+            row.Recipient,
+            row.FromAddress,
+            row.Sender
+        );
+        Assert.True(content.Versioned);
+        Assert.Equal((short)0, content.Database);
     }
 
     // Only the mail in flight can be sent twice when the writer ignores the
