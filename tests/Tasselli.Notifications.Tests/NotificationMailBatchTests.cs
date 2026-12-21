@@ -40,15 +40,20 @@ public sealed class NotificationMailBatchTests
             .AsNoTracking()
             .ToArrayAsync();
         Assert.Equal(120, mails.Length);
-        Assert.Equal(120, await context.Set<MailOutboxMarkerRecord>().CountAsync());
+        Assert.Equal(
+            120,
+            await context.Set<MailOutboxMarkerRecord>().CountAsync()
+        );
         Assert.All(recipients, row =>
         {
             Assert.Equal(NotificationRecipientState.Done, row.State);
             Assert.Equal(
                 row.MailItemId,
-                mails.Single(mail =>
-                    mail.DeduplicationKey == "tn:" + row.Id.ToString("N")
-                ).Id
+                mails
+                    .Single(mail =>
+                        mail.DeduplicationKey == "tn:" + row.Id.ToString("N")
+                    )
+                    .Id
             );
         });
         string[] texts = [.. fixture.Commands.Executed.Select(c => c.Text)];
@@ -58,12 +63,16 @@ public sealed class NotificationMailBatchTests
         Assert.True(
             texts.Count(text =>
                 !text.StartsWith("INSERT", StringComparison.Ordinal)
-            ) <= 120 + 40
+            )
+                <= 120 + 40
         );
         Assert.True(
             texts.Count(text =>
                 text.StartsWith("SELECT", StringComparison.Ordinal)
-                && text.Contains("mail_outbox_markers", StringComparison.Ordinal)
+                && text.Contains(
+                    "mail_outbox_markers",
+                    StringComparison.Ordinal
+                )
             ) <= 6
         );
     }
@@ -91,9 +100,8 @@ public sealed class NotificationMailBatchTests
 
         Assert.Equal(1, crash.Calls);
         Assert.Equal(5, await fixture.CountAsync<MailOutboxRecord>(0));
-        Assert.DoesNotContain(
-            await Recipients(fixture),
-            row => row.State == NotificationRecipientState.Done
+        Assert.DoesNotContain(await Recipients(fixture), row =>
+            row.State == NotificationRecipientState.Done
         );
         fixture.Clock.Advance(TimeSpan.FromMinutes(3));
 
@@ -111,9 +119,11 @@ public sealed class NotificationMailBatchTests
             Assert.Equal(NotificationRecipientState.Done, row.State);
             Assert.Equal(
                 row.MailItemId,
-                mails.Single(mail =>
-                    mail.DeduplicationKey == "tn:" + row.Id.ToString("N")
-                ).Id
+                mails
+                    .Single(mail =>
+                        mail.DeduplicationKey == "tn:" + row.Id.ToString("N")
+                    )
+                    .Id
             );
         });
     }
@@ -132,15 +142,16 @@ public sealed class NotificationMailBatchTests
         NotificationRecipientRecord[] recipients = await Recipients(fixture);
         Assert.Equal(49, await fixture.CountAsync<MailOutboxRecord>(0));
         Assert.Equal(49, await fixture.CountAsync<MailOutboxMarkerRecord>(0));
-        NotificationRecipientRecord skipped = Assert.Single(
-            recipients,
-            row => row.State == NotificationRecipientState.Skipped
+        NotificationRecipientRecord skipped = Assert.Single(recipients, row =>
+            row.State == NotificationRecipientState.Skipped
         );
         Assert.Equal(NotificationSubjects.Key(Subject(7)), skipped.SubjectKey);
         Assert.Null(skipped.MailItemId);
         Assert.Equal(
             49,
-            recipients.Count(row => row.State == NotificationRecipientState.Done)
+            recipients.Count(row =>
+                row.State == NotificationRecipientState.Done
+            )
         );
     }
 
@@ -155,7 +166,11 @@ public sealed class NotificationMailBatchTests
 
         IReadOnlyList<MailEnqueueResult?> results =
             await outbox.EnqueueManyAndSaveAsync(
-                [Item("a@example.test", "k-1"), Item("bad\u0001@x", "k-2"), Item("c@example.test", "k-3")],
+                [
+                    Item("a@example.test", "k-1"),
+                    Item("bad\u0001@x", "k-2"),
+                    Item("c@example.test", "k-3"),
+                ],
                 default
             );
 
@@ -219,9 +234,8 @@ public sealed class NotificationMailBatchTests
 
         Assert.True(crash.Calls >= 1);
         Assert.Equal(60, await fixture.CountAsync<MailOutboxRecord>(0));
-        Assert.All(
-            await Recipients(fixture),
-            row => Assert.Equal(NotificationRecipientState.Done, row.State)
+        Assert.All(await Recipients(fixture), row =>
+            Assert.Equal(NotificationRecipientState.Done, row.State)
         );
     }
 
@@ -229,7 +243,8 @@ public sealed class NotificationMailBatchTests
     public async Task ACustomOutboxIsCalledOncePerRecipientAndARefusalSkipsOnlyIt()
     {
         await using NotificationStoreFixture fixture = await GroupAsync(60);
-        string refused = "a" + Subject(9).UserId.ToString("N")[..8] + "@example.com";
+        string refused =
+            "a" + Subject(9).UserId.ToString("N")[..8] + "@example.com";
         fixture.Outbox.OnEnqueue = item =>
             item.Recipient == refused
                 ? throw new ArgumentException("refused")
@@ -239,13 +254,14 @@ public sealed class NotificationMailBatchTests
 
         Assert.Equal(60, fixture.Outbox.Items.Count);
         NotificationRecipientRecord[] recipients = await Recipients(fixture);
-        Assert.Single(
-            recipients,
-            row => row.State == NotificationRecipientState.Skipped
+        Assert.Single(recipients, row =>
+            row.State == NotificationRecipientState.Skipped
         );
         Assert.Equal(
             59,
-            recipients.Count(row => row.State == NotificationRecipientState.Done)
+            recipients.Count(row =>
+                row.State == NotificationRecipientState.Done
+            )
         );
     }
 
@@ -270,10 +286,17 @@ public sealed class NotificationMailBatchTests
             fixture.Directory.Addresses[members[index]] =
                 bad?.Contains(index + 1) == true
                     ? "bad\u0001@example.com"
-                    : "a" + members[index].UserId.ToString("N")[..8] + "@example.com";
+                    : "a"
+                        + members[index].UserId.ToString("N")[..8]
+                        + "@example.com";
         }
         await fixture.PublishAsync(
-            Publication("a/1", "s-1", InboxAudience.ForGroup("team"), type: MailType)
+            Publication(
+                "a/1",
+                "s-1",
+                InboxAudience.ForGroup("team"),
+                type: MailType
+            )
         );
         return fixture;
     }
@@ -334,7 +357,9 @@ public sealed class NotificationMailBatchTests
             : IMailOutbox,
                 IBatchMailOutbox
         {
-            public async Task<IReadOnlyList<MailEnqueueResult?>> EnqueueManyAndSaveAsync(
+            public async Task<
+                IReadOnlyList<MailEnqueueResult?>
+            > EnqueueManyAndSaveAsync(
                 IReadOnlyList<MailOutboxItem> items,
                 CancellationToken cancellationToken
             )
@@ -344,14 +369,14 @@ public sealed class NotificationMailBatchTests
                 {
                     throw new DbUpdateException("conflict");
                 }
-                IReadOnlyList<MailEnqueueResult?> results =
-                    await ((IBatchMailOutbox)inner).EnqueueManyAndSaveAsync(
-                        items,
-                        cancellationToken
-                    );
+                IReadOnlyList<MailEnqueueResult?> results = await (
+                    (IBatchMailOutbox)inner
+                ).EnqueueManyAndSaveAsync(items, cancellationToken);
                 if (first)
                 {
-                    throw new InvalidOperationException("crash before the mark");
+                    throw new InvalidOperationException(
+                        "crash before the mark"
+                    );
                 }
                 return results;
             }

@@ -53,9 +53,7 @@ public sealed class NotificationQueryCountTests
     {
         await using NotificationStoreFixture fixture = await CreateAsync();
         fixture.Directory.Addresses[Subject(1)] = "ada@example.com";
-        await fixture.PublishAsync(
-            Publication("a/1", "s-1", type: DigestType)
-        );
+        await fixture.PublishAsync(Publication("a/1", "s-1", type: DigestType));
         fixture.Commands.Recording = true;
 
         await DrainAsync(fixture);
@@ -113,10 +111,18 @@ public sealed class NotificationQueryCountTests
         InboxPublishResult published = await fixture.PublishAsync(
             Publication("a/1", "s-1")
         );
-        ClaimsPrincipal reader = fixture.Access.Reader("ada", "a/1", Subject(1));
+        ClaimsPrincipal reader = fixture.Access.Reader(
+            "ada",
+            "a/1",
+            Subject(1)
+        );
         fixture.Commands.Recording = true;
 
-        await fixture.Inbox.MarkReadAsync(reader, "a/1", published.NotificationId);
+        await fixture.Inbox.MarkReadAsync(
+            reader,
+            "a/1",
+            published.NotificationId
+        );
 
         // One read of visibility and the read row together, then the insert.
         Assert.Equal(2, fixture.Commands.Executed.Count);
@@ -131,8 +137,16 @@ public sealed class NotificationQueryCountTests
             Publication("a/1", "s-1")
         );
         await fixture.PublishAsync(Publication("a/1", "s-2"));
-        ClaimsPrincipal reader = fixture.Access.Reader("ada", "a/1", Subject(1));
-        await fixture.Inbox.MarkReadAsync(reader, "a/1", published.NotificationId);
+        ClaimsPrincipal reader = fixture.Access.Reader(
+            "ada",
+            "a/1",
+            Subject(1)
+        );
+        await fixture.Inbox.MarkReadAsync(
+            reader,
+            "a/1",
+            published.NotificationId
+        );
         fixture.Commands.Recording = true;
 
         InboxPage page = await fixture.Inbox.ListAsync(reader, "a/1", null, 10);
@@ -153,44 +167,36 @@ public sealed class NotificationQueryCountTests
 
         await dispatcher.MaintainAsync(Database, default);
 
-        Assert.DoesNotContain(
-            fixture.Commands.Executed,
-            command =>
-                command.Text.StartsWith("DELETE", StringComparison.Ordinal)
-                && command.Text.Contains(
-                    "notification_texts",
-                    StringComparison.Ordinal
-                )
+        Assert.DoesNotContain(fixture.Commands.Executed, command =>
+            command.Text.StartsWith("DELETE", StringComparison.Ordinal)
+            && command.Text.Contains(
+                "notification_texts",
+                StringComparison.Ordinal
+            )
         );
-        Assert.Contains(
-            fixture.Commands.Executed,
-            command =>
-                command.Text.Contains(
-                    "notification_reads",
-                    StringComparison.Ordinal
-                )
+        Assert.Contains(fixture.Commands.Executed, command =>
+            command.Text.Contains(
+                "notification_reads",
+                StringComparison.Ordinal
+            )
         );
         while (fixture.Commands.Executed.TryDequeue(out _)) { }
 
         await dispatcher.MaintainAsync(Database, default);
 
-        Assert.DoesNotContain(
-            fixture.Commands.Executed,
-            command =>
-                command.Text.Contains(
-                    "notification_reads",
-                    StringComparison.Ordinal
-                )
+        Assert.DoesNotContain(fixture.Commands.Executed, command =>
+            command.Text.Contains(
+                "notification_reads",
+                StringComparison.Ordinal
+            )
         );
         fixture.Clock.Advance(TimeSpan.FromDays(1) + TimeSpan.FromMinutes(1));
         await dispatcher.MaintainAsync(Database, default);
-        Assert.Contains(
-            fixture.Commands.Executed,
-            command =>
-                command.Text.Contains(
-                    "notification_reads",
-                    StringComparison.Ordinal
-                )
+        Assert.Contains(fixture.Commands.Executed, command =>
+            command.Text.Contains(
+                "notification_reads",
+                StringComparison.Ordinal
+            )
         );
     }
 
@@ -208,10 +214,19 @@ public sealed class NotificationQueryCountTests
                 }
             ),
             clock,
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<NotificationCatalogCache>.Instance
+            Microsoft
+                .Extensions
+                .Logging
+                .Abstractions
+                .NullLogger<NotificationCatalogCache>
+                .Instance
         );
         await cache.ReadAsync("hot", null, "en", default);
-        for (int tenant = 0; tenant < NotificationCatalogCache.MaximumEntries + 50; tenant++)
+        for (
+            int tenant = 0;
+            tenant < NotificationCatalogCache.MaximumEntries + 50;
+            tenant++
+        )
         {
             clock.Advance(TimeSpan.FromSeconds(1));
             await cache.ReadAsync("hot", null, "en", default);
@@ -321,11 +336,9 @@ public sealed class NotificationQueryCountTests
 
         Assert.Equal(5, await dispatcher.SendDigestsAsync(Database, default));
 
-        Assert.Single(
-            Reads(fixture, "notification_digests"),
-            text =>
-                text.Contains("ORDER BY", StringComparison.Ordinal)
-                && !text.Contains("Attempts", StringComparison.Ordinal)
+        Assert.Single(Reads(fixture, "notification_digests"), text =>
+            text.Contains("ORDER BY", StringComparison.Ordinal)
+            && !text.Contains("Attempts", StringComparison.Ordinal)
         );
     }
 
@@ -367,7 +380,9 @@ public sealed class NotificationQueryCountTests
         {
             int[] counts = await Task.WhenAll(
                 dispatchers.Select(dispatcher =>
-                    Task.Run(() => dispatcher.SendDigestsAsync(Database, default))
+                    Task.Run(() =>
+                        dispatcher.SendDigestsAsync(Database, default)
+                    )
                 )
             );
             claimed += counts.Sum();
@@ -381,7 +396,9 @@ public sealed class NotificationQueryCountTests
             .AsNoTracking()
             .ToArrayAsync();
         Assert.Equal(45, rows.Length);
-        Assert.All(rows, row => Assert.NotEqual(NotificationDigestState.Pending, row.State));
+        Assert.All(rows, row =>
+            Assert.NotEqual(NotificationDigestState.Pending, row.State)
+        );
         Assert.Equal(45, claimed);
         Assert.All(rows, row => Assert.Equal(1, row.Attempts));
     }
@@ -389,16 +406,22 @@ public sealed class NotificationQueryCountTests
     private static string[] Counts(NotificationStoreFixture fixture) =>
         [
             .. Reads(fixture, "notification_recipients")
-                .Where(text => text.Contains("COUNT(", StringComparison.Ordinal)),
+                .Where(text =>
+                    text.Contains("COUNT(", StringComparison.Ordinal)
+                ),
         ];
 
-    private static string[] Reads(NotificationStoreFixture fixture, string table) =>
+    private static string[] Reads(
+        NotificationStoreFixture fixture,
+        string table
+    ) =>
         [
             .. fixture
                 .Commands.Executed.Select(command => command.Text)
                 .Where(text =>
                     text.Contains(table, StringComparison.Ordinal)
-                    && text.TrimStart().StartsWith("SELECT", StringComparison.Ordinal)
+                    && text.TrimStart()
+                        .StartsWith("SELECT", StringComparison.Ordinal)
                 ),
         ];
 
