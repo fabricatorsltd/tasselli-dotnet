@@ -85,6 +85,23 @@ internal sealed class MailOutboxStore(
     )
     {
         ArgumentNullException.ThrowIfNull(items);
+        if (writer is not EfMailOutboxWriter)
+        {
+            // A host's own writer keeps one transaction per item.
+            var each = new MailEnqueueResult?[items.Count];
+            for (int index = 0; index < items.Count; index++)
+            {
+                try
+                {
+                    each[index] = await EnqueueAndSaveAsync(
+                        items[index],
+                        cancellationToken
+                    );
+                }
+                catch (ArgumentException) { }
+            }
+            return each;
+        }
         await using DbContext strategyContext = await open(cancellationToken);
         return await strategyContext
             .Database.CreateExecutionStrategy()
@@ -97,33 +114,25 @@ internal sealed class MailOutboxStore(
                     await context.Database.BeginTransactionAsync(
                         cancellationToken
                     );
-                var batching = writer as EfMailOutboxWriter;
-                EfMailOutboxWriter.Batch? batch =
-                    batching is null
-                        ? null
-                        : await batching.BeginBatchAsync(
-                            items,
-                            context,
-                            cancellationToken
-                        );
+                var batching = (EfMailOutboxWriter)writer;
+                EfMailOutboxWriter.Batch batch =
+                    await batching.BeginBatchAsync(
+                        items,
+                        context,
+                        cancellationToken
+                    );
                 var results = new MailEnqueueResult?[items.Count];
                 for (int index = 0; index < items.Count; index++)
                 {
                     try
                     {
                         MailOutboxEnqueueResult added =
-                            batching is null
-                                ? await writer.EnqueueAsync(
-                                    items[index],
-                                    context,
-                                    cancellationToken
-                                )
-                                : await batching.EnqueueCoreAsync(
-                                    items[index],
-                                    context,
-                                    batch,
-                                    cancellationToken
-                                );
+                            await batching.EnqueueCoreAsync(
+                                items[index],
+                                context,
+                                batch,
+                                cancellationToken
+                            );
                         results[index] = new MailEnqueueResult(
                             added.ItemId,
                             added.MessageId,
