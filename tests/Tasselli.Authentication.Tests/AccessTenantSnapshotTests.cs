@@ -104,6 +104,40 @@ public sealed class AccessTenantSnapshotTests
         Assert.Single((await snapshots.GetAsync(Tenant, default))!.Zones);
     }
 
+    // A case-insensitive collation stores one tenant for two spellings, so a
+    // write of one ends the snapshot of the other. SQLite keeps them apart:
+    // the change another node made to the other spelling shows the reload.
+    [Fact]
+    public async Task AWriteEndsTheSnapshotOfEveryCaseOfTheId()
+    {
+        const string upper = "TENANT-1";
+        await using var f = new AccessStoreFixture(false);
+        await f.InitializeAsync();
+        EfAccessPolicyStore<AccessStoreContext> store = f.Store();
+        EfAccessTenantSnapshots<AccessStoreContext> snapshots = Snapshots(
+            f,
+            store: store
+        );
+        AccessTenantSnapshot? cached = await snapshots.GetAsync(upper, default);
+        await PutAsync(f.Store(), upper);
+        Assert.Same(cached, await snapshots.GetAsync(upper, default));
+
+        await PutAsync(store, Tenant);
+
+        Assert.Single((await snapshots.GetAsync(upper, default))!.Zones);
+
+        Task PutAsync(
+            EfAccessPolicyStore<AccessStoreContext> node,
+            string tenant
+        ) =>
+            node.PutZoneAsync(
+                tenant,
+                TenantZone("banned", "203.0.113.0/24", deny: true),
+                f.ByStaff,
+                default
+            );
+    }
+
     // The load reads the stored policy, then waits for the source; a write
     // commits meanwhile. The caller that waited gets the policy it read, and
     // the next one does not.

@@ -121,12 +121,23 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
     }
 
     // As if the 30 seconds had passed: the last result stays only as the
-    // good snapshot a failing zone source falls back to.
+    // good snapshot a failing zone source falls back to. Ids that differ only
+    // in case are two entries here but the same rows under a case-insensitive
+    // collation, so a write of one ends them all; each reloads its own.
     private void Evict(string tenantId)
     {
-        if (_entries.TryGetValue(tenantId, out Entry? entry))
+        foreach (KeyValuePair<string, Entry> pair in _entries)
         {
-            entry.Advance();
+            if (
+                string.Equals(
+                    pair.Key,
+                    tenantId,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            {
+                pair.Value.Advance();
+            }
         }
     }
 
