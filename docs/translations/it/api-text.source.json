@@ -2456,6 +2456,7 @@
   "Interval of a database whose last pass sealed entries, or after a work hint; default 2 seconds.",
   "Ceiling of the doubling interval of a database without entries to seal; default 60 seconds.",
   "How often a database is scanned for idle chains due a checkpoint and legacy chains to close; default 5 minutes.",
+  "How often the hosted sealer scans for idle chains due a checkpoint; default 5 minutes. SealPendingAsync always scans.",
   "Seals the Records chains of every database of the tenant database router, each through the Sealer role: pending chains oldest first, then idle chains due a checkpoint and the maintenance, staggered by index. A chain whose s{Index}. prefix names another database is never sealed there; an unprefixed legacy chain is sealed, then closed with an anchored final checkpoint. It also seals the registered sealing targets, such as the access chain.",
   "One pass over a database, for hosts with their own scheduler: seals its pending chains and, every CheckpointScanInterval, checkpoints its idle chains and closes its legacy chains. Returns the entries sealed.",
   "Reports the orphaned entries of a database and removes its pending rows that match no entry: the count runs as Application, the cleanup as Sealer.",

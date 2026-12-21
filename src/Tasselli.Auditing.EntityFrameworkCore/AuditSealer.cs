@@ -18,6 +18,10 @@ public sealed class AuditSealerOptions
 
     public TimeSpan CheckpointInterval { get; set; } = TimeSpan.FromHours(1);
 
+    /// <summary>How often the hosted sealer scans for idle chains due a checkpoint; default 5 minutes. SealPendingAsync always scans.</summary>
+    public TimeSpan CheckpointScanInterval { get; set; } =
+        TimeSpan.FromMinutes(5);
+
     /// <summary>Orphan check and pending cleanup cadence.</summary>
     public TimeSpan MaintenanceInterval { get; set; } = TimeSpan.FromDays(1);
 
@@ -44,6 +48,7 @@ public sealed class AuditSealerOptions
     public bool IsValid() =>
         Settings().IsValid()
         && PollInterval >= TimeSpan.FromMilliseconds(10)
+        && CheckpointScanInterval >= TimeSpan.FromSeconds(1)
         && MaintenanceInterval >= TimeSpan.FromMinutes(1)
         && OrphanAge >= TimeSpan.FromMinutes(1)
         && OrphanWindow > OrphanAge
@@ -97,6 +102,7 @@ public sealed class AuditSealer(
         clock,
         keys?.Keys
     );
+    private readonly CheckpointScanGate _scan = new();
 
     /// <summary>Unique per sealer instance; the lease owner.</summary>
     public string Owner { get; } =
@@ -105,46 +111,9 @@ public sealed class AuditSealer(
         + Guid.NewGuid().ToString("N");
 
     /// <summary>Seals every chain with pending entries in every target; returns entries sealed.</summary>
-    public async Task<long> SealPendingAsync(
+    public Task<long> SealPendingAsync(
         CancellationToken cancellationToken = default
-    )
-    {
-        long total = 0;
-        foreach (AuditSealingTarget target in _targets)
-        {
-            foreach (
-                string chain in await target.Source.ListPendingChainsAsync(
-                    options.Value.ChainsPerPass,
-                    cancellationToken
-                )
-            )
-            {
-                total += await _sealer.SealAsync(
-                    target.Source,
-                    chain,
-                    Owner,
-                    cancellationToken
-                );
-            }
-
-            // A chain that went quiet still gets its interval checkpoint, so
-            // its last entries do not stay unsigned.
-            foreach (
-                string chain in await target.Source.ListUncheckpointedChainsAsync(
-                    options.Value.ChainsPerPass,
-                    cancellationToken
-                )
-            )
-            {
-                await _sealer.CheckpointAsync(
-                    target.Source,
-                    chain,
-                    cancellationToken
-                );
-            }
-        }
-        return total;
-    }
+    ) => SealPassAsync(true, cancellationToken);
 
     /// <summary>Seals one chain of the given source (database per tenant: one source per tenant factory).</summary>
     public Task<long> SealAsync(
@@ -195,7 +164,13 @@ public sealed class AuditSealer(
             {
                 try
                 {
-                    await SealPendingAsync(stoppingToken);
+                    await SealPassAsync(
+                        _scan.Take(
+                            clock.GetUtcNow().UtcTicks,
+                            settings.CheckpointScanInterval.Ticks
+                        ),
+                        stoppingToken
+                    );
                     if (clock.GetUtcNow().UtcTicks >= maintenance)
                     {
                         maintenance =
@@ -221,6 +196,54 @@ public sealed class AuditSealer(
         {
             // Normal host shutdown.
         }
+    }
+
+    // The hosted loop scans for idle chains every CheckpointScanInterval
+    // only; a batch that is sealed still checkpoints when due.
+    private async Task<long> SealPassAsync(
+        bool scan,
+        CancellationToken cancellationToken
+    )
+    {
+        long total = 0;
+        foreach (AuditSealingTarget target in _targets)
+        {
+            foreach (
+                string chain in await target.Source.ListPendingChainsAsync(
+                    options.Value.ChainsPerPass,
+                    cancellationToken
+                )
+            )
+            {
+                total += await _sealer.SealAsync(
+                    target.Source,
+                    chain,
+                    Owner,
+                    cancellationToken
+                );
+            }
+
+            // A chain that went quiet still gets its interval checkpoint, so
+            // its last entries do not stay unsigned.
+            if (!scan)
+            {
+                continue;
+            }
+            foreach (
+                string chain in await target.Source.ListUncheckpointedChainsAsync(
+                    options.Value.ChainsPerPass,
+                    cancellationToken
+                )
+            )
+            {
+                await _sealer.CheckpointAsync(
+                    target.Source,
+                    chain,
+                    cancellationToken
+                );
+            }
+        }
+        return total;
     }
 }
 
@@ -402,5 +425,25 @@ internal sealed class AuditRecordsMaintenance(
                 && !pending.Any(row => row.EntryId == entry.Id)
                 && !seals.Any(seal => seal.EntryId == entry.Id)
             );
+    }
+}
+
+/// <summary>Due once per interval; the first call is due, so a restart scans at once.</summary>
+internal sealed class CheckpointScanGate
+{
+    private readonly Lock _gate = new();
+    private long _next;
+
+    public bool Take(long now, long interval)
+    {
+        lock (_gate)
+        {
+            if (now < _next)
+            {
+                return false;
+            }
+            _next = now + interval;
+            return true;
+        }
     }
 }

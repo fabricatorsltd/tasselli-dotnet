@@ -795,7 +795,16 @@ su NTP.
 predefinita, sia su `AuditSealerOptions` sia su `AuditTenantSealerOptions`. Una
 chain ha un checkpoint dovuto quando ha voci dopo l'ultimo e uno dei due limiti
 è raggiunto, quindi una chain senza voci nuove non ne scrive. Una chain che non
-ha mai avuto un checkpoint è dovuta appena ha una voce.
+ha mai avuto un checkpoint è dovuta appena ha una voce e viene firmata nella
+passata che la sigilla.
+
+Una chain rimasta inattiva riceve il checkpoint a intervallo da una scansione
+che i sealer ospitati eseguono ogni `CheckpointScanInterval` (5 minuti per
+impostazione predefinita, sia su `AuditSealerOptions` sia su
+`AuditTenantSealerOptions`; la prima scansione avviene all'avvio). Il
+checkpoint di una chain inattiva può quindi arrivare fino a
+`CheckpointInterval` più `CheckpointScanInterval` dopo l'ultimo.
+`SealPendingAsync` e `SealTargetsAsync` eseguono la scansione a ogni chiamata.
 
 Per le chain dei registri delle modifiche, imposta `CheckpointInterval` a 24
 ore. Un host con un database per tenant ha una chain Records per azienda, e una

@@ -741,7 +741,15 @@ Protect the credentials, and keep database and application hosts on NTP.
 default, on both `AuditSealerOptions` and `AuditTenantSealerOptions`. A chain
 is due a checkpoint when it has entries after its last one and either limit is
 reached, so a chain with no new entries writes none. A chain that never had a
-checkpoint is due as soon as it has an entry.
+checkpoint is due as soon as it has an entry, and is signed in the pass that
+seals it.
+
+A chain that went quiet gets its interval checkpoint from a scan that the
+hosted sealers run every `CheckpointScanInterval` (5 minutes by default, and on
+`AuditSealerOptions` as well as `AuditTenantSealerOptions`; the first scan runs
+at start). The checkpoint of a quiet chain can therefore arrive up to
+`CheckpointInterval` plus `CheckpointScanInterval` after its last one.
+`SealPendingAsync` and `SealTargetsAsync` scan on every call.
 
 For change-log chains, set `CheckpointInterval` to 24 hours. A host with a
 database per tenant has one Records chain per company, and one more per

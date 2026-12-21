@@ -310,8 +310,23 @@ public sealed class AuditTenantSealer : BackgroundService
     }
 
     /// <summary>Seals every chain with pending entries of the registered sealing targets, such as the access chain; returns entries sealed.</summary>
-    public async Task<long> SealTargetsAsync(
+    public Task<long> SealTargetsAsync(
         CancellationToken cancellationToken = default
+    ) => SealTargetsPassAsync(true, cancellationToken);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        Task targets =
+            _targets.Length == 0 && _maintenance.Length == 0
+                ? Task.CompletedTask
+                : RunTargetsAsync(stoppingToken);
+        await Task.WhenAll(Passes.RunAsync(stoppingToken), targets);
+    }
+
+    // The hosted loop scans for idle chains every CheckpointScanInterval only.
+    private async Task<long> SealTargetsPassAsync(
+        bool scan,
+        CancellationToken cancellationToken
     )
     {
         long total = 0;
@@ -331,6 +346,10 @@ public sealed class AuditTenantSealer : BackgroundService
                     cancellationToken
                 );
             }
+            if (!scan)
+            {
+                continue;
+            }
             foreach (
                 string chain in await target.Source.ListUncheckpointedChainsAsync(
                     _options.ChainsPerPass,
@@ -346,15 +365,6 @@ public sealed class AuditTenantSealer : BackgroundService
             }
         }
         return total;
-    }
-
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        Task targets =
-            _targets.Length == 0 && _maintenance.Length == 0
-                ? Task.CompletedTask
-                : RunTargetsAsync(stoppingToken);
-        await Task.WhenAll(Passes.RunAsync(stoppingToken), targets);
     }
 
     private static KeyValuePair<string, object?> Tag(short index) =>
@@ -527,6 +537,7 @@ public sealed class AuditTenantSealer : BackgroundService
     private async Task RunTargetsAsync(CancellationToken stoppingToken)
     {
         long maintenance = Now() + _options.OrphanAge.Ticks;
+        CheckpointScanGate targetScan = new();
         using PeriodicTimer timer = new(_options.PollInterval, _clock);
         try
         {
@@ -534,7 +545,13 @@ public sealed class AuditTenantSealer : BackgroundService
             {
                 try
                 {
-                    await SealTargetsAsync(stoppingToken);
+                    await SealTargetsPassAsync(
+                        targetScan.Take(
+                            Now(),
+                            _options.CheckpointScanInterval.Ticks
+                        ),
+                        stoppingToken
+                    );
                     if (Now() >= maintenance)
                     {
                         maintenance =

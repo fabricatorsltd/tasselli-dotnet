@@ -429,8 +429,9 @@ public sealed class AuditChainTests
             using var timeout = new CancellationTokenSource(
                 TimeSpan.FromSeconds(2)
             );
-            // A pass without work opens two contexts: three more opens mean
-            // a whole pass, maintenance check included, ran in between.
+            // A pass without work opens one context once the first scan ran:
+            // three more opens mean whole passes, maintenance check included,
+            // ran in between.
             while (opened.Opened < 3)
             {
                 await Task.Delay(10, timeout.Token);
@@ -452,6 +453,88 @@ public sealed class AuditChainTests
         {
             await hosted.StopAsync(default);
         }
+    }
+
+    [Fact]
+    public async Task TheHostedSealerScansForIdleChainsOncePerScanInterval()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a");
+        var counting = new ScanCountingSource(f.Source);
+        using var hosted = new AuditSealer(
+            [new AuditSealingTarget(counting)],
+            [],
+            Microsoft.Extensions.Options.Options.Create(
+                new AuditSealerOptions
+                {
+                    PollInterval = TimeSpan.FromMilliseconds(10),
+                }
+            ),
+            f.Signer,
+            [],
+            f.Clock,
+            Microsoft
+                .Extensions
+                .Logging
+                .Abstractions
+                .NullLogger<AuditSealer>
+                .Instance
+        );
+        await hosted.StartAsync(default);
+        try
+        {
+            using var timeout = new CancellationTokenSource(
+                TimeSpan.FromSeconds(5)
+            );
+            while (counting.Passes < 5)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+            // The first pass scans at once, so a restart signs a quiet chain.
+            Assert.Equal(1, counting.Lists);
+            Assert.NotNull(
+                await f.Source.LastCheckpointAsync("Records:default", default)
+            );
+
+            f.Clock.Advance(new AuditSealerOptions().CheckpointScanInterval);
+            while (counting.Lists < 2)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+            int passes = counting.Passes;
+            while (counting.Passes < passes + 5)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+            Assert.Equal(2, counting.Lists);
+        }
+        finally
+        {
+            await hosted.StopAsync(default);
+        }
+
+        // The public pass is never gated.
+        var direct = new ScanCountingSource(f.Source);
+        using var manual = new AuditSealer(
+            [new AuditSealingTarget(direct)],
+            [],
+            Microsoft.Extensions.Options.Options.Create(
+                new AuditSealerOptions()
+            ),
+            f.Signer,
+            [],
+            f.Clock,
+            Microsoft
+                .Extensions
+                .Logging
+                .Abstractions
+                .NullLogger<AuditSealer>
+                .Instance
+        );
+        await manual.SealPendingAsync();
+        await manual.SealPendingAsync();
+        Assert.Equal(2, direct.Lists);
     }
 
     [Fact]
@@ -3464,17 +3547,29 @@ public sealed class AuditChainTests
     {
         public int Scans { get; private set; }
 
+        public int Passes { get; private set; }
+
+        public int Lists { get; private set; }
+
         public AuditStream Stream => inner.Stream;
 
         public Task<IReadOnlyList<string>> ListPendingChainsAsync(
             int limit,
             CancellationToken cancellationToken
-        ) => inner.ListPendingChainsAsync(limit, cancellationToken);
+        )
+        {
+            Passes++;
+            return inner.ListPendingChainsAsync(limit, cancellationToken);
+        }
 
         public Task<IReadOnlyList<string>> ListUncheckpointedChainsAsync(
             int limit,
             CancellationToken cancellationToken
-        ) => inner.ListUncheckpointedChainsAsync(limit, cancellationToken);
+        )
+        {
+            Lists++;
+            return inner.ListUncheckpointedChainsAsync(limit, cancellationToken);
+        }
 
         public Task<AuditChainHead?> TryLeaseAsync(
             string chainId,
