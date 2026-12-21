@@ -701,7 +701,10 @@ builder.Services.AddTasselliAuditSealer<AppDbContext>(
   longer). An entry written after a quiet period can therefore stay unsealed
   for up to 5 seconds before a pass finds it. A pass that finds entries, or
   that fails, brings `PollInterval` back. Set `IdleInterval` to `PollInterval`
-  to poll at a constant pace; a shorter value fails at startup.
+  to poll at a constant pace; a shorter value fails at startup. The search for
+  due checkpoints runs in these passes: once the sealer has slowed down, it runs
+  at most once per `IdleInterval`, even when `CheckpointScanInterval` is
+  shorter.
 - If an entry's stored hash differs from the recomputed one, the sealer still
   seals it, flags it `ContentMismatch`, links the recomputed hash and increments
   `tasselli.audit.content_mismatches`. The seal status is part of the chain

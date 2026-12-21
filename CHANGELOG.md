@@ -188,10 +188,16 @@
   Set the new `AuditSealerOptions.IdleInterval` to `PollInterval` to keep the
   previous pace; a value below `PollInterval` fails at startup. The registered
   sealing targets of `AuditTenantSealer` slow down to 5 seconds too, or to its
-  `IdleInterval` when that is shorter.
-- Webhook signing and receiver verification no longer copy the body, and they
-  clear the signing keys they decode. The receiver reads a body into a buffer
+  `IdleInterval` when that is shorter. While idle, either sealer looks for due
+  checkpoints of its targets at most once per wait, also when
+  `CheckpointScanInterval` is shorter.
+- Webhook signing and receiver verification no longer copy the body. The
+  signing keys decoded for a delivery, an imported secret or a refused receiver
+  configuration are cleared after use. The receiver reads a body into a buffer
   that grows only as bytes arrive, never from the declared length alone.
+- Publishing a webhook writes its payload once instead of three times, and a
+  fan-out matches the type list of a subscription without splitting it. The
+  payload bytes and the data limit are unchanged.
 - Audit checkpoints, verification and sealing use much less memory on large
   entries. The hashes are unchanged.
 - Microsoft Graph mail is encoded in one buffer, and a large draft no longer

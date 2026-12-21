@@ -648,8 +648,6 @@ public sealed class EfAccessChainSource<TContext>(
         }
     }
 
-    // Inspection details are part of an inspection event's content; a
-    // deleted or edited details row changes the recomputed hash.
     // Without content, for the walks that compare hashes only.
     private async IAsyncEnumerable<AuditChainItem> ReadSealedAsync(
         string chainId,
@@ -764,6 +762,8 @@ public sealed class EfAccessChainSource<TContext>(
         }
     }
 
+    // Inspection details are part of an inspection event's content; a
+    // deleted or edited details row changes the recomputed hash.
     private static async Task<
         Dictionary<Guid, AuthenticationAuditInspectionRecord>
     > InspectionsAsync(

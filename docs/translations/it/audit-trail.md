@@ -750,7 +750,9 @@ builder.Services.AddTasselliAuditSealer<AppDbContext>(
   sigillata fino a 5 secondi prima che una passata la trovi. Una passata che
   trova voci, o che fallisce, ripristina `PollInterval`. Imposta `IdleInterval`
   uguale a `PollInterval` per un polling a ritmo costante; un valore più breve
-  fa fallire l'avvio.
+  fa fallire l'avvio. La ricerca dei checkpoint dovuti avviene in queste
+  passate: quando il sealer ha rallentato, viene eseguita al massimo una volta
+  per `IdleInterval`, anche se `CheckpointScanInterval` è più breve.
 - Se l'hash salvato di una voce differisce da quello ricalcolato, il sealer la
   sigilla comunque, la marca `ContentMismatch`, collega l'hash ricalcolato e
   incrementa `tasselli.audit.content_mismatches`. Lo stato del sigillo fa
