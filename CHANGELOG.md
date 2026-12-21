@@ -298,6 +298,46 @@
   `DrillLoopback` or, for the client credentials route, `TimeProvider`, and the
   routes that need them failed when called. The `Add` methods of Tasselli
   register all of them.
+- `Argon2idPasswordHasher` computes Argon2id with libsodium instead of a managed
+  library. A password check takes less CPU and almost no managed memory.
+  Parameters and the hashes it writes do not change, and a rollback needs
+  nothing (RFC 0016).
+- Breaking: `Argon2idPasswordHasher` runs only on Linux (glibc or musl; x64,
+  arm64, arm), macOS (x64, arm64) and Windows (x64, x86, arm64). On any other
+  platform register your own `IPasswordHasher` before the Tasselli
+  registrations (RFC 0016).
+- Breaking: `Argon2idPasswordHasher.Verify` answers `Failed` for every value
+  `IsSupportedHash` refuses. It accepts argon2id and argon2i at version 19, m
+  from 4096 to 77824 KiB, t and p from 1 to 4, a salt of at least 8 bytes, a
+  hash of 16 to 64 bytes and at most 512 characters. Hashes such as m=1024,
+  m=80000 or t=5 verified before when a host called `Verify` itself. If you do,
+  run `IsSupportedHash` over your stored values before upgrading, and reset or
+  verify the refused ones by other means (RFC 0016).
+- Breaking: `IsSupportedHash` refuses an Argon2 string with a `data=` parameter,
+  which the version before accepts, and one with non-ASCII characters. If you
+  keep hashes in your own table, look for `,data=` in it before upgrading. The
+  rows of Tasselli are encrypted and cannot be searched: after the upgrade the
+  counter `tasselli.password_login.unsupported_hashes` shows logins to accounts
+  with such a hash, which need a password reset (RFC 0016).
+- Behavior change: `MaximumConcurrentVerifications` defaults to the smaller of
+  the processor count and what fits in an eighth of the memory .NET reports, at
+  19 MiB per check or the memory of `DummyHash` when that is larger. A small
+  container with many processors runs fewer checks at a time. A value you set is
+  kept, with a warning at start when it does not fit (RFC 0016).
+- Upgrade note: password checks use native memory, which the .NET heap limit
+  does not count. Leave `MaximumConcurrentVerifications` times 19 MiB of the
+  container outside the heap, or 76 MiB each while imported hashes at the memory
+  ceiling remain (RFC 0016).
+- Upgrade note: on Windows, install the Microsoft Visual C++ Redistributable, or
+  the hasher cannot load libsodium (RFC 0016).
+- Upgrade note: a single-file publish leaves libsodium beside the executable.
+  Ship both, or set `IncludeNativeLibrariesForSelfExtract` (RFC 0016).
+- Upgrade note: a host that also uses NSec 25.4 gets the restore warning NU1608,
+  an error where warnings are errors, because NSec 25.4 allows only libsodium
+  1.0.20.x. Move to NSec 26.4 or later (RFC 0016).
+- Upgrade note: a host that uses `Argon2idPasswordHasher` without
+  `AddTasselliPasswords` learns that libsodium is missing at the first login,
+  not at start. Call `Hash` once at start to find out earlier (RFC 0016).
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to
