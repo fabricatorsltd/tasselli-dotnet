@@ -1,4 +1,6 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Tasselli.Kernel.Webhooks;
 using Tasselli.Webhooks;
 using Tasselli.Webhooks.EntityFrameworkCore;
@@ -25,5 +27,129 @@ public sealed class WebhookRoundTripTests
             Assert.Single(await fixture.DeliveriesAsync()).State
         );
         Assert.Equal(0, savepoints.Created);
+    }
+
+    [Fact]
+    public async Task AClaimStopsReadingScopesOnceEnoughHaveRows()
+    {
+        var commands = new CommandCounter();
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(interceptors: [commands]);
+        long due = fixture.Clock.GetUtcNow().AddMinutes(-1).UtcTicks;
+        string[] scopes = [.. Enumerable.Range(0, 10).Select(i => "s" + i)];
+        for (int index = 0; index < scopes.Length; index++)
+        {
+            Guid subscription = await fixture.SubscribeAsync(scopes[index]);
+            await InsertAsync(fixture, scopes[index], subscription, 3, due);
+        }
+
+        commands.Reset();
+        WebhookDeliveryRecord[] first = await fixture
+            .Worker()
+            .ClaimAsync(default, 2);
+
+        // Two rows need two scopes: the scope list, the deliveries in flight,
+        // two reads for each of two scopes and the claimed rows, not two for
+        // each of the ten scopes.
+        Assert.Equal(2, first.Length);
+        Assert.Equal(2, first.Select(row => row.Scope).Distinct().Count());
+        Assert.True(commands.Reads <= 8, commands.Reads + " reads");
+
+        // The scopes left out of a pass are served in the later ones: the
+        // scopes with nothing in flight go first.
+        var seen = new HashSet<string>(first.Select(row => row.Scope));
+        for (int pass = 0; pass < 4; pass++)
+        {
+            WebhookDeliveryRecord[] next = await fixture
+                .Worker()
+                .ClaimAsync(default, 2);
+            Assert.Equal(2, next.Length);
+            Assert.DoesNotContain(next, row => seen.Contains(row.Scope));
+            seen.UnionWith(next.Select(row => row.Scope));
+        }
+        Assert.Equal(scopes.Length, seen.Count);
+    }
+
+    private static async Task InsertAsync(
+        WebhookStoreFixture fixture,
+        string scope,
+        Guid subscription,
+        int count,
+        long due
+    )
+    {
+        await using WebhookStoreFixture.WebhookContext context = fixture.Open();
+        for (int index = 0; index < count; index++)
+        {
+            context
+                .Set<WebhookDeliveryRecord>()
+                .Add(
+                    new()
+                    {
+                        Id = Guid.NewGuid(),
+                        MessageId = "msg_" + Guid.NewGuid().ToString("N"),
+                        SubscriptionId = subscription,
+                        Scope = scope,
+                        State = WebhookDeliveryState.Pending,
+                        CreatedUtcTicks = due,
+                        DueUtcTicks = due + index,
+                        AgeFromUtcTicks = due,
+                    }
+                );
+        }
+        await context.SaveChangesAsync();
+    }
+
+    // Counts the reads and the writes the contexts of a fixture send.
+    private sealed class CommandCounter : DbCommandInterceptor
+    {
+        private int _reads;
+        private int _writes;
+
+        public int Reads => Volatile.Read(ref _reads);
+
+        public int Writes => Volatile.Read(ref _writes);
+
+        public void Reset()
+        {
+            Volatile.Write(ref _reads, 0);
+            Volatile.Write(ref _writes, 0);
+        }
+
+        public override ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Interlocked.Increment(ref _reads);
+            return base.ReaderExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+
+        public override ValueTask<
+            InterceptionResult<int>
+        > NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Interlocked.Increment(ref _writes);
+            return base.NonQueryExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
     }
 }

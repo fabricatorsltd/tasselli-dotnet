@@ -786,13 +786,35 @@ internal sealed partial class WebhookWorker(
                 Count = group.Count(),
             })
             .ToArrayAsync(cancellationToken);
-        var perScope = new List<(int Flying, Queue<Guid> Ids)>();
-        foreach (var item in scopes)
+        // The order the rows are taken in: fewest in flight first, then from
+        // a start that moves by one scope on each pass. The first round takes
+        // one row from each scope, so once take scopes have rows the rest
+        // cannot be chosen and are not read; they come first in a later pass,
+        // as the start moves and the chosen scopes gain deliveries in flight.
+        int count = scopes.Length;
+        int start = Interlocked.Increment(ref _rotation) % count;
+        (string Scope, int InFlight, int Index)[] ordered = scopes
+            .Select(
+                (item, index) =>
+                    (
+                        item.Scope,
+                        InFlight: flying
+                            .Where(row => row.Scope == item.Scope)
+                            .Sum(row => row.Count),
+                        Index: index
+                    )
+            )
+            .OrderBy(item => item.InFlight)
+            .ThenBy(item => (item.Index - start + count) % count)
+            .ToArray();
+        var turns = new List<Queue<Guid>>();
+        foreach ((string Scope, int InFlight, int Index) item in ordered)
         {
-            int inFlight = flying
-                .Where(row => row.Scope == item.Scope)
-                .Sum(row => row.Count);
-            int room = Settings.PerScopeInFlight - inFlight;
+            if (turns.Count >= take)
+            {
+                break;
+            }
+            int room = Settings.PerScopeInFlight - item.InFlight;
             var ids = new Queue<Guid>();
             if (room > 0)
             {
@@ -841,24 +863,10 @@ internal sealed partial class WebhookWorker(
             }
             if (ids.Count > 0)
             {
-                perScope.Add((inFlight, ids));
+                turns.Add(ids);
             }
         }
         var chosen = new List<Guid>();
-        if (perScope.Count == 0)
-        {
-            return chosen;
-        }
-        int count = perScope.Count;
-        int start = Interlocked.Increment(ref _rotation) % count;
-        Queue<Guid>[] turns =
-        [
-            .. perScope
-                .Select((entry, index) => (entry, index))
-                .OrderBy(item => item.entry.Flying)
-                .ThenBy(item => (item.index - start + count) % count)
-                .Select(item => item.entry.Ids),
-        ];
         while (chosen.Count < take && turns.Any(queue => queue.Count > 0))
         {
             foreach (Queue<Guid> queue in turns)
