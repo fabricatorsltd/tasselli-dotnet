@@ -153,6 +153,7 @@ internal sealed partial class WebhookWorker(
     private static readonly TimeSpan MarkTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan LeaseMargin = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ObserverBudget = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan GateBudget = TimeSpan.FromSeconds(5);
 
     private readonly HashSet<Task> _sends = [];
     private int _rotation;
@@ -494,6 +495,13 @@ internal sealed partial class WebhookWorker(
         if (keys.Count == 0)
         {
             await EndAsync(row, token, WebhookDeliveryEndReason.Unreadable);
+            return;
+        }
+        if (
+            runtime.Ports.Gate is { } gate
+            && !await PassesGateAsync(gate, row, token, loaded)
+        )
+        {
             return;
         }
         // Host shutdown never cancels a delivery that started: the send has
@@ -1007,6 +1015,8 @@ internal sealed partial class WebhookWorker(
                 subscription.State,
                 subscription.Url,
                 subscription.UrlChangedUtcTicks,
+                subscription.Version,
+                message.Type,
                 message.CreatedUtcTicks,
                 message.Sealed,
             }
@@ -1032,10 +1042,205 @@ internal sealed partial class WebhookWorker(
             loaded.State,
             new Uri(loaded.Url),
             loaded.UrlChangedUtcTicks,
+            loaded.Version,
+            loaded.Type,
             loaded.CreatedUtcTicks,
             loaded.Sealed,
             secrets
         );
+    }
+
+    // ---- Gate ------------------------------------------------------------
+
+    // Asks the host whether this attempt may leave and applies any other
+    // answer. It runs outside a transaction and before the renewal, so a
+    // refused delivery counts no attempt.
+    private async Task<bool> PassesGateAsync(
+        IWebhookDeliveryGate gate,
+        WebhookDeliveryRecord row,
+        Guid token,
+        Loaded loaded
+    )
+    {
+        WebhookGateDecision? decision = await AskGateAsync(gate, row, loaded);
+        WebhookTelemetry.Count(
+            WebhookTelemetry.Gate,
+            "decision",
+            decision switch
+            {
+                WebhookGateDecision.Send => "send",
+                WebhookGateDecision.Skip => "skip",
+                WebhookGateDecision.Disable => "disable",
+                _ => "failed",
+            }
+        );
+        switch (decision)
+        {
+            case WebhookGateDecision.Send:
+                return true;
+            case WebhookGateDecision.Disable
+                when loaded.State == WebhookSubscriptionState.Enabled:
+                await RefuseAndDisableAsync(row, token, loaded.Version);
+                return false;
+            case WebhookGateDecision.Skip or WebhookGateDecision.Disable:
+                await EndAsync(row, token, WebhookDeliveryEndReason.Refused);
+                return false;
+            default:
+                await (
+                    row.Ping
+                        ? EndAsync(
+                            row,
+                            token,
+                            WebhookDeliveryEndReason.Attempted
+                        )
+                        : DeferAsync(row, token)
+                );
+                return false;
+        }
+    }
+
+    // Null when the check failed: an exception, a cancellation included, no
+    // answer within the budget or an undefined value. The budget is not tied
+    // to host shutdown, and the call runs apart, so a gate that ignores its
+    // token or blocks its thread is abandoned.
+    private async Task<WebhookGateDecision?> AskGateAsync(
+        IWebhookDeliveryGate gate,
+        WebhookDeliveryRecord row,
+        Loaded loaded
+    )
+    {
+        var check = new WebhookDeliveryCheck(
+            row.Scope,
+            row.SubscriptionId,
+            row.MessageId,
+            loaded.Type,
+            new DateTimeOffset(loaded.MessageCreated, TimeSpan.Zero)
+        );
+        string failure;
+        using var budget = new CancellationTokenSource(
+            GateBudget,
+            runtime.Clock
+        );
+        CancellationToken cancel = budget.Token;
+        try
+        {
+            WebhookGateDecision decision = await Task.Run(
+                    async () => await gate.CheckAsync(check, cancel),
+                    CancellationToken.None
+                )
+                .WaitAsync(cancel);
+            if (Enum.IsDefined(decision))
+            {
+                return decision;
+            }
+            failure = "an undefined decision";
+        }
+        catch (Exception error)
+        {
+            failure = error.GetType().Name;
+        }
+        runtime.Logger.LogWarning(
+            "The gate check of webhook delivery {DeliveryId} of subscription {SubscriptionId} on database {Index} failed with {ErrorType}.",
+            row.Id,
+            row.SubscriptionId,
+            databaseIndex,
+            failure
+        );
+        return null;
+    }
+
+    // Keeps the lease, which spaces the next check, and puts the row behind
+    // the others of its subscription and scope.
+    private async Task DeferAsync(WebhookDeliveryRecord row, Guid token)
+    {
+        long now = Now();
+        await MarkAsync(
+            async (context, cancel) =>
+                await context
+                    .Set<WebhookDeliveryRecord>()
+                    .Where(item =>
+                        item.Id == row.Id
+                        && item.LeaseToken == token
+                        && item.State == WebhookDeliveryState.Leased
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update.SetProperty(item => item.DueUtcTicks, now),
+                        cancel
+                    )
+        );
+    }
+
+    // The subscription and the delivery in one transaction, in that order.
+    // Either update changing nothing rolls both back: a person acted since
+    // the read, or the lease is gone. The delivery then keeps what it has and
+    // the gate is asked again.
+    private async Task RefuseAndDisableAsync(
+        WebhookDeliveryRecord row,
+        Guid token,
+        long version
+    )
+    {
+        long now = Now();
+        int changed = await MarkAsync(
+            (context, cancel) => WebhookStrategy.RunAsync(context, async () =>
+                {
+                    context.ChangeTracker.Clear();
+                    await using IDbContextTransaction transaction =
+                        await context.Database.BeginTransactionAsync(cancel);
+                    if (
+                        await SetDisabledAsync(
+                            context,
+                            row.SubscriptionId,
+                            item => item.Version == version,
+                            WebhookDisableReason.Host,
+                            cancel
+                        ) != 1
+                        || await EndRowAsync(
+                            context,
+                            row.Id,
+                            token,
+                            WebhookDeliveryEndReason.Refused,
+                            now,
+                            cancel
+                        ) != 1
+                    )
+                    {
+                        await transaction.RollbackAsync(cancel);
+                        return 0;
+                    }
+                    await AuditDisabledAsync(
+                        context,
+                        row.SubscriptionId,
+                        WebhookDisableReason.Host,
+                        cancel
+                    );
+                    await context.SaveChangesAsync(cancel);
+                    await transaction.CommitAsync(cancel);
+                    return 1;
+                })
+        );
+        if (changed == 0)
+        {
+            return;
+        }
+        WebhookTelemetry.Count(
+            WebhookTelemetry.Completed,
+            "reason",
+            WebhookTelemetry.Name(WebhookDeliveryEndReason.Refused)
+        );
+        await AnnounceAsync(row.SubscriptionId, WebhookDisableReason.Host);
+    }
+
+    // The announcement of a disable made by a send, which has no token of the
+    // host: the read of the notice, then the observer.
+    private async Task AnnounceAsync(Guid id, WebhookDisableReason reason)
+    {
+        using var budget = new CancellationTokenSource(
+            MarkTimeout + ObserverBudget,
+            runtime.Clock
+        );
+        await AnnounceDisabledAsync(id, reason, budget.Token);
     }
 
     // ---- Marks -----------------------------------------------------------
@@ -1049,39 +1254,8 @@ internal sealed partial class WebhookWorker(
     {
         long now = Now();
         int changed = await MarkAsync(
-            async (context, cancel) =>
-                await context
-                    .Set<WebhookDeliveryRecord>()
-                    .Where(item =>
-                        item.Id == row.Id
-                        && item.LeaseToken == token
-                        && item.State == WebhookDeliveryState.Leased
-                    )
-                    .ExecuteUpdateAsync(
-                        update =>
-                            update
-                                .SetProperty(
-                                    item => item.State,
-                                    WebhookDeliveryState.Failed
-                                )
-                                .SetProperty(
-                                    item => item.EndReason,
-                                    (WebhookDeliveryEndReason?)reason
-                                )
-                                .SetProperty(
-                                    item => item.CompletedUtcTicks,
-                                    (long?)now
-                                )
-                                .SetProperty(
-                                    item => item.LeaseToken,
-                                    (Guid?)null
-                                )
-                                .SetProperty(
-                                    item => item.LeaseExpiresUtcTicks,
-                                    (long?)null
-                                ),
-                        cancel
-                    )
+            (context, cancel) =>
+                EndRowAsync(context, row.Id, token, reason, now, cancel)
         );
         if (changed == 0)
         {
@@ -1093,6 +1267,41 @@ internal sealed partial class WebhookWorker(
             WebhookTelemetry.Name(reason)
         );
     }
+
+    private static Task<int> EndRowAsync(
+        DbContext context,
+        Guid id,
+        Guid token,
+        WebhookDeliveryEndReason reason,
+        long now,
+        CancellationToken cancellationToken
+    ) =>
+        context
+            .Set<WebhookDeliveryRecord>()
+            .Where(item =>
+                item.Id == id
+                && item.LeaseToken == token
+                && item.State == WebhookDeliveryState.Leased
+            )
+            .ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(
+                            item => item.State,
+                            WebhookDeliveryState.Failed
+                        )
+                        .SetProperty(
+                            item => item.EndReason,
+                            (WebhookDeliveryEndReason?)reason
+                        )
+                        .SetProperty(item => item.CompletedUtcTicks, (long?)now)
+                        .SetProperty(item => item.LeaseToken, (Guid?)null)
+                        .SetProperty(
+                            item => item.LeaseExpiresUtcTicks,
+                            (long?)null
+                        ),
+                cancellationToken
+            );
 
     // The attempt, the delivery's new state and the subscription's counters
     // in one transaction. A delivery whose lease is gone changes nothing.
@@ -1454,6 +1663,8 @@ internal sealed partial class WebhookWorker(
         WebhookSubscriptionState State,
         Uri Url,
         long UrlChanged,
+        long Version,
+        string Type,
         long MessageCreated,
         byte[] Sealed,
         IReadOnlyList<WebhookSecretRecord> Secrets

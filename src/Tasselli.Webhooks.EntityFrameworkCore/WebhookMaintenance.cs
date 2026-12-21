@@ -107,47 +107,22 @@ internal sealed partial class WebhookWorker
                     await context.Database.BeginTransactionAsync(
                         cancellationToken
                     );
-                int changed = await context
-                    .Set<WebhookSubscriptionRecord>()
-                    .Where(row =>
-                        row.Id == id
-                        && row.State == WebhookSubscriptionState.Enabled
-                    )
-                    .Where(condition)
-                    .ExecuteUpdateAsync(
-                        update =>
-                            update
-                                .SetProperty(
-                                    row => row.State,
-                                    WebhookSubscriptionState.Disabled
-                                )
-                                .SetProperty(
-                                    row => row.DisabledReason,
-                                    (WebhookDisableReason?)reason
-                                )
-                                .SetProperty(row => row.NoticeSent, true),
-                        cancellationToken
-                    );
+                int changed = await SetDisabledAsync(
+                    context,
+                    id,
+                    condition,
+                    reason,
+                    cancellationToken
+                );
                 if (changed != 1)
                 {
                     await transaction.RollbackAsync(cancellationToken);
                     return false;
                 }
-                await WebhookAudit.AppendAsync(
-                    runtime.Ports,
+                await AuditDisabledAsync(
                     context,
-                    "webhooks.subscription-auto-disabled",
-                    id.ToString("D"),
-                    AuditAction.Modified,
-                    [
-                        WebhookAudit.Change("state", "enabled", "disabled"),
-                        WebhookAudit.Change(
-                            "disabledReason",
-                            null,
-                            WebhookTelemetry.Name(reason)
-                        ),
-                    ],
-                    system: true,
+                    id,
+                    reason,
                     cancellationToken
                 );
                 await context.SaveChangesAsync(cancellationToken);
@@ -159,6 +134,70 @@ internal sealed partial class WebhookWorker
                 return;
             }
         }
+        await AnnounceDisabledAsync(id, reason, cancellationToken);
+    }
+
+    // The three parts of every automatic disable: the update of an enabled
+    // row that still meets the condition, the audit entry in the same
+    // transaction, and the metric and the observer after the commit.
+    private static Task<int> SetDisabledAsync(
+        DbContext context,
+        Guid id,
+        Expression<Func<WebhookSubscriptionRecord, bool>> condition,
+        WebhookDisableReason reason,
+        CancellationToken cancellationToken
+    ) =>
+        context
+            .Set<WebhookSubscriptionRecord>()
+            .Where(row =>
+                row.Id == id && row.State == WebhookSubscriptionState.Enabled
+            )
+            .Where(condition)
+            .ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(
+                            row => row.State,
+                            WebhookSubscriptionState.Disabled
+                        )
+                        .SetProperty(
+                            row => row.DisabledReason,
+                            (WebhookDisableReason?)reason
+                        )
+                        .SetProperty(row => row.NoticeSent, true),
+                cancellationToken
+            );
+
+    private Task AuditDisabledAsync(
+        DbContext context,
+        Guid id,
+        WebhookDisableReason reason,
+        CancellationToken cancellationToken
+    ) =>
+        WebhookAudit.AppendAsync(
+            runtime.Ports,
+            context,
+            "webhooks.subscription-auto-disabled",
+            id.ToString("D"),
+            AuditAction.Modified,
+            [
+                WebhookAudit.Change("state", "enabled", "disabled"),
+                WebhookAudit.Change(
+                    "disabledReason",
+                    null,
+                    WebhookTelemetry.Name(reason)
+                ),
+            ],
+            system: true,
+            cancellationToken
+        );
+
+    private async Task AnnounceDisabledAsync(
+        Guid id,
+        WebhookDisableReason reason,
+        CancellationToken cancellationToken
+    )
+    {
         WebhookTelemetry.Count(
             WebhookTelemetry.Disabled,
             "reason",

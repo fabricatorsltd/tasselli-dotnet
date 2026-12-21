@@ -64,6 +64,40 @@ public sealed class WebhookRoundTripTests
         Assert.Equal(status == 200, record.PausedUntilUtcTicks is null);
     }
 
+    // The counts of a host without a gate, above: one that answers Send adds no
+    // statement.
+    [Theory]
+    [InlineData(200, 3, 3)]
+    [InlineData(500, 4, 4)]
+    public async Task AGateThatSendsAddsNoStatement(
+        int status,
+        int reads,
+        int writes
+    )
+    {
+        var commands = new CommandCounter();
+        var gate = new ScriptedGate();
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(
+                extra: services =>
+                    services.AddSingleton<IWebhookDeliveryGate>(gate),
+                interceptors: [commands]
+            );
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(status);
+        await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+        await fixture.Worker().FanOutAsync(default);
+        WebhookDeliveryRecord claimed = Assert.Single(
+            await fixture.Worker().ClaimAsync(default)
+        );
+
+        commands.Reset();
+        await fixture.Worker().ProcessAsync(claimed);
+
+        Assert.Single(gate.Checks);
+        Assert.Equal((reads, writes), (commands.Reads, commands.Writes));
+    }
+
     [Fact]
     public async Task AFanOutPageReadsItsSubscriptionsOnceAndNeedsNoTransactionForAnUnsubscribedMessage()
     {

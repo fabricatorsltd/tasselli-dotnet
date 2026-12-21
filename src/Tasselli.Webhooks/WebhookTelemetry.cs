@@ -6,6 +6,9 @@ namespace Tasselli.Webhooks;
 // URL, host, subscription id or message id.
 internal static class WebhookTelemetry
 {
+    // A value without a name of its own: a missing case, which a test finds.
+    public const string Unknown = "unknown";
+
     public static readonly Meter Meter = new("Tasselli.Webhooks");
 
     public static readonly Counter<long> Published = Meter.CreateCounter<long>(
@@ -20,12 +23,17 @@ internal static class WebhookTelemetry
 
     public static readonly Counter<long> Completed = Meter.CreateCounter<long>(
         "tasselli.webhooks.deliveries.completed",
-        description: "Deliveries that ended, by reason: delivered, expired, disabled, url-changed, attempted or unreadable."
+        description: "Deliveries that ended, by reason: delivered, expired, disabled, url-changed, attempted, unreadable or refused."
     );
 
     public static readonly Counter<long> Disabled = Meter.CreateCounter<long>(
         "tasselli.webhooks.subscriptions.disabled",
-        description: "Subscriptions disabled, by reason: person, failing or gone."
+        description: "Subscriptions disabled, by reason: person, failing, gone or host."
+    );
+
+    public static readonly Counter<long> Gate = Meter.CreateCounter<long>(
+        "tasselli.webhooks.gate",
+        description: "Delivery gate checks, by decision: send, skip, disable or failed."
     );
 
     public static readonly Counter<long> ReceiverRequests =
@@ -51,7 +59,8 @@ internal static class WebhookTelemetry
             WebhookAttemptClass.Gone => "gone",
             WebhookAttemptClass.Status => "status",
             WebhookAttemptClass.Timeout => "timeout",
-            _ => "unreachable",
+            WebhookAttemptClass.Unreachable => "unreachable",
+            _ => Unknown,
         };
 
     public static string Name(WebhookDisableReason reason) =>
@@ -59,7 +68,9 @@ internal static class WebhookTelemetry
         {
             WebhookDisableReason.Person => "person",
             WebhookDisableReason.Failing => "failing",
-            _ => "gone",
+            WebhookDisableReason.Gone => "gone",
+            WebhookDisableReason.Host => "host",
+            _ => Unknown,
         };
 
     public static string Name(WebhookDeliveryEndReason? reason) =>
@@ -70,6 +81,8 @@ internal static class WebhookTelemetry
             WebhookDeliveryEndReason.Disabled => "disabled",
             WebhookDeliveryEndReason.UrlChanged => "url-changed",
             WebhookDeliveryEndReason.Attempted => "attempted",
-            _ => "unreadable",
+            WebhookDeliveryEndReason.Unreadable => "unreadable",
+            WebhookDeliveryEndReason.Refused => "refused",
+            _ => Unknown,
         };
 }

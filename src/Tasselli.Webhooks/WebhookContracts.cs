@@ -53,6 +53,9 @@ public enum WebhookDisableReason
 
     /// <summary>The endpoint kept answering 410.</summary>
     Gone = 2,
+
+    /// <summary>The host's delivery gate answered Disable.</summary>
+    Host = 3,
 }
 
 /// <summary>The class of one delivery attempt.</summary>
@@ -102,11 +105,14 @@ public enum WebhookDeliveryEndReason
     /// <summary>The subscription URL changed after the message was created.</summary>
     UrlChanged = 2,
 
-    /// <summary>A test message whose single attempt failed.</summary>
+    /// <summary>A test message whose single attempt failed, or whose gate check failed before it was sent.</summary>
     Attempted = 3,
 
     /// <summary>The stored payload did not open.</summary>
     Unreadable = 4,
+
+    /// <summary>The host's delivery gate answered Skip or Disable; nothing was sent.</summary>
+    Refused = 5,
 }
 
 /// <summary>An endpoint URL and the types it selects.</summary>
@@ -397,6 +403,53 @@ public interface IWebhookAccess
     );
 }
 
+/// <summary>What the host's delivery gate decides about one attempt. Zero is not a decision: a default value counts as a failed check.</summary>
+public enum WebhookGateDecision
+{
+    /// <summary>The attempt goes on.</summary>
+    Send = 1,
+
+    /// <summary>Ends this delivery with Refused and leaves the subscription alone.</summary>
+    Skip = 2,
+
+    /// <summary>Ends this delivery with Refused and disables the subscription with the reason Host.</summary>
+    Disable = 3,
+}
+
+/// <summary>The attempt a delivery gate is asked about.</summary>
+/// <param name="Scope">The tenant scope.</param>
+/// <param name="SubscriptionId">The subscription the attempt is for.</param>
+/// <param name="MessageId">The message id, which is the webhook-id the receiver sees.</param>
+/// <param name="Type">The event type; a test message has a reserved one.</param>
+/// <param name="MessageCreatedAt">When the message was created.</param>
+public sealed record WebhookDeliveryCheck(
+    string Scope,
+    Guid SubscriptionId,
+    string MessageId,
+    string Type,
+    DateTimeOffset MessageCreatedAt
+);
+
+/// <summary>
+/// Asked before every delivery attempt, test messages included, in the process
+/// that dispatches. Optional: register one singleton to use it. It has 5
+/// seconds and holds a sending slot meanwhile, so answer from memory or one
+/// indexed read.
+/// </summary>
+public interface IWebhookDeliveryGate
+{
+    /// <summary>
+    /// Decides one attempt. Answer Skip for what will not heal, and throw only
+    /// for a passing failure: after an exception, a timeout or an undefined
+    /// value nothing is sent, and the delivery is asked about again later until
+    /// it is older than MaximumAge. A test message ends at once instead.
+    /// </summary>
+    ValueTask<WebhookGateDecision> CheckAsync(
+        WebhookDeliveryCheck check,
+        CancellationToken cancellationToken
+    );
+}
+
 /// <summary>Tells the host when a subscription fails for long or is disabled.</summary>
 public interface IWebhookSubscriptionObserver
 {
@@ -406,14 +459,14 @@ public interface IWebhookSubscriptionObserver
         CancellationToken cancellationToken
     );
 
-    /// <summary>The subscription was disabled for Failing or Gone.</summary>
+    /// <summary>The subscription was disabled for Failing, Gone or Host, not by a person.</summary>
     Task DisabledAsync(
         WebhookSubscriptionNotice notice,
         CancellationToken cancellationToken
     );
 }
 
-/// <summary>What the observer is told; carries the URL origin, never its path or query.</summary>
+/// <summary>What the observer is told; carries the URL origin, never its path or query. When the reason is Host, FailingSince is the time of the disabling unless the subscription was failing, and LastClass says nothing about the reason: ignore it.</summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage(
     "Design",
     "CA1054:URI parameters should not be strings",

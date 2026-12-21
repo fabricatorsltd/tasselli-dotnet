@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -794,6 +795,74 @@ public sealed class WebhookRouteTests
         Assert.Throws<ArgumentException>(() =>
             app.MapTasselliWebhooks("/webhooks", " ", "webhooks")
         );
+    }
+
+    [Fact]
+    public async Task TheReasonsOfTheGateHaveTheirWireNames()
+    {
+        await using WebhookHttpFixture fixture =
+            await WebhookHttpFixture.CreateAsync();
+        foreach (
+            (WebhookDisableReason reason, string name) in new[]
+            {
+                (WebhookDisableReason.Host, "host"),
+            }
+        )
+        {
+            Guid id = await fixture.Store.SubscribeAsync(name);
+            await fixture.Store.PublishAsync(name);
+            await fixture.Store.Worker().FanOutAsync(default);
+            await fixture.Store.ReadAsync(context =>
+                context
+                    .Set<WebhookSubscriptionRecord>()
+                    .Where(row => row.Id == id)
+                    .ExecuteUpdateAsync(update =>
+                        update
+                            .SetProperty(
+                                row => row.State,
+                                WebhookSubscriptionState.Disabled
+                            )
+                            .SetProperty(
+                                row => row.DisabledReason,
+                                (WebhookDisableReason?)reason
+                            )
+                    )
+            );
+            await fixture.Store.ReadAsync(context =>
+                context
+                    .Set<WebhookDeliveryRecord>()
+                    .ExecuteUpdateAsync(update =>
+                        update
+                            .SetProperty(
+                                row => row.State,
+                                WebhookDeliveryState.Failed
+                            )
+                            .SetProperty(
+                                row => row.EndReason,
+                                (WebhookDeliveryEndReason?)
+                                    WebhookDeliveryEndReason.Refused
+                            )
+                    )
+            );
+            using HttpResponseMessage subscription = await fixture.SendAsync(
+                HttpMethod.Get,
+                $"/webhooks/subscriptions/{id}?scope={name}"
+            );
+            Assert.Contains(
+                "\"disabledReason\":\"" + name + "\"",
+                await subscription.Content.ReadAsStringAsync(),
+                StringComparison.Ordinal
+            );
+            using HttpResponseMessage deliveries = await fixture.SendAsync(
+                HttpMethod.Get,
+                $"/webhooks/subscriptions/{id}/deliveries?scope={name}"
+            );
+            Assert.Contains(
+                "\"endReason\":\"refused\"",
+                await deliveries.Content.ReadAsStringAsync(),
+                StringComparison.Ordinal
+            );
+        }
     }
 
     private static string Scope(string path, string scope) =>

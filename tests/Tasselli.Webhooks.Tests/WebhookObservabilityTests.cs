@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -444,7 +445,7 @@ public sealed class WebhookObservabilityTests
         Assert.Contains("class=status", tags);
         Assert.Contains("reason=delivered", tags);
         Assert.All(tags, tag =>
-            Assert.Matches("^(outcome|class|reason)=[a-z-]+$", tag)
+            Assert.Matches("^(outcome|class|reason|decision)=[a-z-]+$", tag)
         );
         Assert.DoesNotContain(tags, tag =>
             tag.Contains("tenant", StringComparison.Ordinal)
@@ -452,6 +453,65 @@ public sealed class WebhookObservabilityTests
         );
         _ = subscription;
     }
+
+    // A value without a case of its own would count under a wrong name.
+    [Fact]
+    public void EveryEnumValueHasItsOwnMetricName()
+    {
+        AssertNames<WebhookAttemptClass>(WebhookTelemetry.Name);
+        AssertNames<WebhookDisableReason>(WebhookTelemetry.Name);
+        AssertNames<WebhookDeliveryEndReason>(value =>
+            WebhookTelemetry.Name(value)
+        );
+        Assert.Equal("delivered", WebhookTelemetry.Name(null));
+        Assert.Equal(
+            WebhookTelemetry.Unknown,
+            WebhookTelemetry.Name((WebhookDisableReason)99)
+        );
+    }
+
+    [Fact]
+    public async Task TheGateCountsEachDecision()
+    {
+        var seen = new ConcurrentQueue<string>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Name == "tasselli.webhooks.gate")
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, _, tags, _) => seen.Enqueue(tags[0].Key + "=" + tags[0].Value)
+        );
+        listener.Start();
+        var gate = new ScriptedGate();
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(extra: services =>
+                services.AddSingleton<IWebhookDeliveryGate>(gate)
+            );
+        foreach (int decision in new[] { 1, 2, 3, 0 })
+        {
+            gate.Decision = (WebhookGateDecision)decision;
+            await fixture.SubscribeAsync("s" + decision);
+            await fixture.PublishAsync("s" + decision);
+            await fixture.PassAsync();
+        }
+        Assert.Contains("decision=send", seen);
+        Assert.Contains("decision=skip", seen);
+        Assert.Contains("decision=disable", seen);
+        Assert.Contains("decision=failed", seen);
+    }
+
+    private static void AssertNames<TEnum>(Func<TEnum, string> name)
+        where TEnum : struct, Enum =>
+        Assert.All(Enum.GetValues<TEnum>(), value =>
+            Assert.Equal(
+                JsonNamingPolicy.KebabCaseLower.ConvertName(value.ToString()),
+                name(value)
+            )
+        );
 
     private sealed class Author(string key) : IAuditActorSource
     {

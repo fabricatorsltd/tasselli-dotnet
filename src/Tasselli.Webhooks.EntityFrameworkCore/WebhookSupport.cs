@@ -10,7 +10,8 @@ using Tasselli.Auditing.EntityFrameworkCore;
 namespace Tasselli.Webhooks.EntityFrameworkCore;
 
 // The optional ports of the store: the audit trail, the security signals, the
-// observer and the type access. Each is null when the host did not register it.
+// observer, the type access and the delivery gate. Each is null when the host
+// did not register it.
 internal sealed class WebhookPorts(IServiceProvider services)
 {
     public IAuditTrail? Audit { get; } = Find<IAuditTrail>(services);
@@ -28,6 +29,9 @@ internal sealed class WebhookPorts(IServiceProvider services)
 
     public IWebhookTypeAccess? TypeAccess { get; } =
         Find<IWebhookTypeAccess>(services);
+
+    public IWebhookDeliveryGate? Gate { get; } =
+        Find<IWebhookDeliveryGate>(services);
 
     private static T? Find<T>(IServiceProvider services)
         where T : class => (T?)services.GetService(typeof(T));
