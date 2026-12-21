@@ -1097,21 +1097,9 @@ public sealed partial class InteractiveSessionService(
             // The host's policy ended the session: no refresh token of it
             // stays usable, so the client signs in again. The decision is
             // taken, so a client that goes away cannot stop the revoke.
-            await store.RevokeSessionAsync(
+            await EndOwnAsync(
                 state,
-                state.Id,
-                clock.GetUtcNow(),
-                false,
-                CancellationToken.None
-            );
-            await PublishAsync(
-                state.Authentication.Subject,
-                state.Id,
-                SessionEndReasons.AccessPolicy
-            );
-            await EmitAsync(
-                SecurityEventKind.ImpersonationEnded,
-                state,
+                SessionEndReasons.AccessPolicy,
                 CancellationToken.None
             );
             throw decided == RefreshAccessOutcome.Revoke
@@ -1415,18 +1403,7 @@ public sealed partial class InteractiveSessionService(
                 && grant.Session.AbsoluteExpiresAt > limit
         )
         {
-            await store.RevokeSessionAsync(
-                grant.Session,
-                grant.Session.Id,
-                clock.GetUtcNow(),
-                false,
-                cancellationToken
-            );
-            await EmitAsync(
-                SecurityEventKind.ImpersonationEnded,
-                grant.Session,
-                cancellationToken
-            );
+            await EndOwnAsync(grant.Session, null, cancellationToken);
             throw Invalid();
         }
         if (options.Admission is { } admit)
@@ -1644,10 +1621,11 @@ public sealed partial class InteractiveSessionService(
 
     // Ends a session by itself. The EF store tells whether it ended an
     // impersonation, so one that had ended already (another request, a prune)
-    // is not reported twice; any other store is taken to have ended it.
+    // is not reported twice; any other store is taken to have ended it. No
+    // reason publishes no session end, for a session nobody received.
     private async Task EndOwnAsync(
         SessionState state,
-        string reason,
+        string? reason,
         CancellationToken cancellationToken
     )
     {
@@ -1659,7 +1637,10 @@ public sealed partial class InteractiveSessionService(
                 false,
                 cancellationToken
             );
-        await PublishAsync(state.Authentication.Subject, state.Id, reason);
+        if (reason is not null)
+        {
+            await PublishAsync(state.Authentication.Subject, state.Id, reason);
+        }
         if (store is not ISessionShortcuts || ended.Count > 0)
         {
             await EmitAsync(

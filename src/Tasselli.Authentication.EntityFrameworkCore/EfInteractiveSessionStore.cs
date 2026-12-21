@@ -2021,13 +2021,18 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 string key = AuthenticationRules.SubjectKey(
                     initiator.Authentication.Subject
                 );
-                AuthenticationAccountRecord row = await LockAccountAsync(
+                bool own = !all && !others && targetSessionId == initiator.Id;
+                AuthenticationAccountRecord? row = await TryLockAccountAsync(
                     context,
                     key,
                     cancellationToken
                 );
+                if (row is null)
+                {
+                    // The account was erased with its sessions.
+                    return own ? [] : throw InvalidSession();
+                }
                 AuthenticationAccount account = DecodeAccount(row);
-                bool own = !all && !others && targetSessionId == initiator.Id;
                 InteractiveSessionRecord? actor = await context
                     .Set<InteractiveSessionRecord>()
                     .SingleOrDefaultAsync(
@@ -2262,6 +2267,14 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         TContext context,
         string key,
         CancellationToken cancellationToken
+    ) =>
+        await TryLockAccountAsync(context, key, cancellationToken)
+        ?? throw InvalidSession();
+
+    private static async Task<AuthenticationAccountRecord?> TryLockAccountAsync(
+        TContext context,
+        string key,
+        CancellationToken cancellationToken
     )
     {
         int claimed = await context
@@ -2275,13 +2288,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     ),
                 cancellationToken
             );
-        if (claimed != 1)
-        {
-            throw InvalidSession();
-        }
-        return await context
-            .Set<AuthenticationAccountRecord>()
-            .SingleAsync(value => value.Key == key, cancellationToken);
+        return claimed != 1
+            ? null
+            : await context
+                .Set<AuthenticationAccountRecord>()
+                .SingleAsync(value => value.Key == key, cancellationToken);
     }
 
     private static Task<string?> AccountForTokenAsync(

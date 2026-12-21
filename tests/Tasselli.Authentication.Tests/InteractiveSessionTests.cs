@@ -220,6 +220,39 @@ public sealed class InteractiveSessionTests
     }
 
     [Fact]
+    public async Task ASessionOfAnErasedAccountEndsItselfButNoOther()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant gone = await f.LoginAsync();
+        SessionState state = (
+            await f.Sessions.AuthenticateAsync(gone.AccessToken, f.Client(gone))
+        ).Session;
+        await using (
+            StrongAuthenticationTests.AuthenticationContext db =
+                f.Base.Factory.CreateDbContext()
+        )
+        {
+            await db.Set<InteractiveSessionRecord>().ExecuteDeleteAsync();
+            await db.Set<AuthenticationAccountRecord>().ExecuteDeleteAsync();
+        }
+
+        await RevokeAsync(state.Id);
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            RevokeAsync(Guid.NewGuid())
+        );
+
+        Task RevokeAsync(Guid target) =>
+            f.Base.Store.RevokeSessionAsync(
+                state,
+                target,
+                f.Base.Clock.GetUtcNow(),
+                false,
+                default
+            );
+    }
+
+    [Fact]
     public async Task ASessionPrunedMeanwhileCannotEndAnother()
     {
         await using var f = new SessionFixture();

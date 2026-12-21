@@ -645,6 +645,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
+        context.Database.AutoSavepointsEnabled = false;
         await using IDbContextTransaction transaction =
             await context.Database.BeginTransactionAsync(cancellationToken);
         int changed = await context

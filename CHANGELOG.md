@@ -43,8 +43,8 @@
   every call.
 - A logout whose session was pruned or ended by another request meanwhile
   succeeds and clears the browser cookies instead of answering 500 or 401, and
-  it does not report the end of an impersonation a second time. A session that
-  ended meanwhile and tries to end another is refused with
+  with the EF store it does not report the end of an impersonation a second
+  time. A session that ended meanwhile and tries to end another is refused with
   `Authentication.InvalidSession`. `PruneSessionsAsync` checks the expiry again
   when it deletes, so it keeps a session a refresh has just extended.
 - An authenticated request with the default principal source and the EF stores
@@ -95,7 +95,7 @@
   messages once and marks a message with no delivery to add without a
   transaction. Maintenance also ends the pending deliveries of a subscription
   that no longer exists. A subscription created while a pass runs can miss a
-  message of that pass; recovery adds it.
+  message of that pass; a `RecoverAsync` call can add it.
 - The notification mail fan-out writes each batch of up to 50 recipients to the
   EF mail outbox in one transaction, with one read of the deduplication markers.
   When a batch fails for any reason but cancellation, its recipients are

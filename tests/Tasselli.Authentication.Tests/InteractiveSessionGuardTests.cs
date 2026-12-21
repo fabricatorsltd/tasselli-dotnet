@@ -1123,6 +1123,42 @@ public sealed partial class ImpersonationTests
     }
 
     [Fact]
+    public async Task AnImpersonationThePolicyRevokesAfterItsLogoutIsReportedOnce()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        var sink = new SecurityEventSink();
+        InteractiveSessionService sessions = GuardService(
+            f,
+            f.Base.Store,
+            new AnyPrincipals(f.Principals.Policy),
+            new Lifetime(TimeSpan.FromHours(1)),
+            sink: sink
+        );
+        SessionGrant started = await StartedAsync(f);
+
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            sessions.RefreshAsync(
+                started.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                f.Client(started),
+                async (_, token) =>
+                {
+                    await sessions.LogoutAsync(
+                        started.RefreshToken,
+                        f.Client(started),
+                        token
+                    );
+                    return RefreshAccessOutcome.Revoke;
+                },
+                default
+            )
+        );
+
+        Assert.Single(sink.Of(SecurityEventKind.ImpersonationEnded));
+    }
+
+    [Fact]
     public async Task ARefreshAStoreDidNotCapEndsTheImpersonation()
     {
         await using var f = new SessionFixture();
