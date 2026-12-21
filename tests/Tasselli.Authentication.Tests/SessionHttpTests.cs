@@ -516,6 +516,43 @@ public sealed partial class SessionHttpTests
         Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
     }
 
+    // The session row is pruned while the logout runs.
+    [Theory]
+    [InlineData("authentication_accounts")]
+    [InlineData("interactive_sessions")]
+    public async Task ABrowserLogoutOfASessionPrunedMeanwhileClearsTheCookies(
+        string before
+    )
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync();
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Browser);
+        string[] cookies =
+        [
+            "__Host-tasselli-access",
+            "__Host-tasselli-refresh",
+            "__Host-tasselli-client",
+        ];
+        Assert.All(cookies, name => Assert.NotNull(caller.BrowserCookie(name)));
+        Guid session;
+        await using (
+            StrongAuthenticationTests.AuthenticationContext db =
+                host.State.Base.Factory.CreateDbContext()
+        )
+        {
+            session = (
+                await db.Set<InteractiveSessionRecord>().SingleAsync()
+            ).Id;
+        }
+
+        host.State.Base.Commands.Prune = (before, session);
+        using HttpResponseMessage logout = await caller.LogoutAsync();
+
+        Assert.Null(host.State.Base.Commands.Prune);
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        Assert.All(cookies, name => Assert.Null(caller.BrowserCookie(name)));
+    }
+
     [Theory]
     [InlineData("ios", "https://example.test")]
     [InlineData(

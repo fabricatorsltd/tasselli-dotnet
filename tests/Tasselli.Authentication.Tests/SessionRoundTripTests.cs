@@ -255,10 +255,9 @@ public sealed class SessionRoundTripTests
         );
     }
 
-    // The session to end is the one the store holds: one read of it, and its
-    // end and the audit row in the same save.
+    // One read of the session to end, one conditional update of it.
     [Fact]
-    public async Task ALogoutEndsTheSessionItAlreadyHolds()
+    public async Task ALogoutReadsAndEndsTheSessionOnce()
     {
         await using var h = new Harness();
         await h.InitializeAsync();

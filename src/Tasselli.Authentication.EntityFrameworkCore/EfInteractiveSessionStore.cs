@@ -2019,12 +2019,19 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     cancellationToken
                 );
                 AuthenticationAccount account = DecodeAccount(row);
-                InteractiveSessionRecord actor = await context
+                bool own = !all && !others && targetSessionId == initiator.Id;
+                InteractiveSessionRecord? actor = await context
                     .Set<InteractiveSessionRecord>()
-                    .SingleAsync(
+                    .SingleOrDefaultAsync(
                         value => value.Id == initiator.Id,
                         cancellationToken
                     );
+                if (actor is null)
+                {
+                    // Pruned since the caller read it. A session ending itself
+                    // has ended; it can no longer end another.
+                    return own ? [] : throw InvalidSession();
+                }
                 RequireSession(
                     actor,
                     account,
@@ -2054,24 +2061,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     );
                 }
                 List<EndedImpersonation> ended = [];
-                int changed;
-                if (
-                    !all
-                    && !others
-                    && targetSessionId == initiator.Id
-                    && actor.ActorAccountKey is null
-                )
+                // Impersonation sessions of this account that end here, from
+                // inside or from one of the target's own sessions; a session
+                // ending itself that is none needs no look.
+                if (!own || actor.ActorAccountKey is not null)
                 {
-                    // A session ending itself: RequireSession found it live
-                    // under the account lock, and it is no impersonation, so
-                    // the tracked row is the one target.
-                    actor.RevokedUtcTicks = now.UtcTicks;
-                    changed = 1;
-                }
-                else
-                {
-                    // Impersonation sessions of this account that end here,
-                    // from inside or from one of the target's own sessions.
                     await EndImpersonationsAsync(
                         context,
                         targets,
@@ -2080,17 +2074,17 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         ended,
                         cancellationToken
                     );
-                    changed =
-                        ended.Count
-                        + await targets.ExecuteUpdateAsync(
-                            update =>
-                                update.SetProperty(
-                                    value => value.RevokedUtcTicks,
-                                    now.UtcTicks
-                                ),
-                            cancellationToken
-                        );
                 }
+                int changed =
+                    ended.Count
+                    + await targets.ExecuteUpdateAsync(
+                        update =>
+                            update.SetProperty(
+                                value => value.RevokedUtcTicks,
+                                now.UtcTicks
+                            ),
+                        cancellationToken
+                    );
                 if (all || others)
                 {
                     await EndImpersonationsByAsync(

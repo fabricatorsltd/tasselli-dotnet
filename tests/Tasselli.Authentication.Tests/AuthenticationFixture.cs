@@ -296,6 +296,10 @@ internal sealed class StoreCommands : DbCommandInterceptor
     // Runs after each write that is no SaveChanges.
     public Action<string>? After { get; set; }
 
+    // Deletes the session, as a prune does, just before the next UPDATE of
+    // the table, a SaveChanges one included; null once it did.
+    public (string Table, Guid Session)? Prune { get; set; }
+
     public void Clear() => _texts.Clear();
 
     public override string ToString() => string.Join("\n---\n", _texts);
@@ -309,6 +313,7 @@ internal sealed class StoreCommands : DbCommandInterceptor
         CancellationToken cancellationToken = default
     )
     {
+        PruneBefore(command);
         _texts.Enqueue(command.CommandText);
         return ValueTask.FromResult(result);
     }
@@ -321,6 +326,7 @@ internal sealed class StoreCommands : DbCommandInterceptor
     )
     {
         Before?.Invoke(command.CommandText);
+        PruneBefore(command);
         _texts.Enqueue(command.CommandText);
         return ValueTask.FromResult(result);
     }
@@ -334,5 +340,30 @@ internal sealed class StoreCommands : DbCommandInterceptor
     {
         After?.Invoke(command.CommandText);
         return ValueTask.FromResult(result);
+    }
+
+    // On the command's own connection: SQLite has one writer at a time.
+    private void PruneBefore(DbCommand command)
+    {
+        if (
+            Prune is not { } prune
+            || !command.CommandText.Contains(
+                "UPDATE \"" + prune.Table + "\"",
+                StringComparison.Ordinal
+            )
+        )
+        {
+            return;
+        }
+        Prune = null;
+        using DbCommand delete = command.Connection!.CreateCommand();
+        delete.Transaction = command.Transaction;
+        delete.CommandText =
+            "DELETE FROM \"interactive_sessions\" WHERE \"Id\" = @id";
+        DbParameter id = delete.CreateParameter();
+        id.ParameterName = "@id";
+        id.Value = prune.Session;
+        delete.Parameters.Add(id);
+        Assert.Equal(1, delete.ExecuteNonQuery());
     }
 }

@@ -153,6 +153,83 @@ public sealed class InteractiveSessionTests
         await f.Sessions.LogoutAsync(next.RefreshToken, client);
     }
 
+    // A prune deletes the session after the logout read its token: before the
+    // store reads the row, or between that read and the update.
+    [Theory]
+    [InlineData("authentication_accounts")]
+    [InlineData("interactive_sessions")]
+    public async Task ALogoutOfASessionPrunedMeanwhileSucceedsWithoutAnAudit(
+        string before
+    )
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant gone = await f.LoginAsync();
+        SessionGrant other = await f.LoginAsync();
+
+        f.Base.Commands.Prune = (before, gone.Session.Id);
+        await f.Sessions.LogoutAsync(gone.RefreshToken, f.Client(gone));
+
+        Assert.Null(f.Base.Commands.Prune);
+        await f.Sessions.AuthenticateAsync(other.AccessToken, f.Client(other));
+        Assert.Equal(0, await RevokedAuditsAsync(f));
+    }
+
+    [Fact]
+    public async Task ASessionPrunedMeanwhileCannotEndAnother()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant gone = await f.LoginAsync();
+        SessionGrant other = await f.LoginAsync();
+
+        f.Base.Commands.Prune = ("authentication_accounts", gone.Session.Id);
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                f.Sessions.RevokeAsync(
+                    gone.AccessToken,
+                    f.Client(gone),
+                    other.Session.Id
+                )
+            );
+
+        Assert.Null(f.Base.Commands.Prune);
+        Assert.Equal("Authentication.InvalidSession", error.Code);
+        await f.Sessions.AuthenticateAsync(other.AccessToken, f.Client(other));
+        Assert.Equal(0, await RevokedAuditsAsync(f));
+    }
+
+    // Past the check of the caller, the audit follows the target: one row
+    // when it ended, none when the prune took it first.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EndingAnotherSessionIsAuditedWhenItEnded(
+        bool callerPruned
+    )
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant caller = await f.LoginAsync();
+        SessionGrant target = await f.LoginAsync();
+
+        f.Base.Commands.Prune = (
+            "interactive_sessions",
+            (callerPruned ? caller : target).Session.Id
+        );
+        await f.Sessions.RevokeAsync(
+            caller.AccessToken,
+            f.Client(caller),
+            target.Session.Id
+        );
+
+        Assert.Null(f.Base.Commands.Prune);
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.AuthenticateAsync(target.AccessToken, f.Client(target))
+        );
+        Assert.Equal(callerPruned ? 1 : 0, await RevokedAuditsAsync(f));
+    }
+
     [Fact]
     public async Task LostLoginResponseReplaysExactlyOneCommittedSession()
     {
@@ -392,6 +469,71 @@ public sealed class InteractiveSessionTests
         );
     }
 
+    // A node whose clock runs 2 seconds ahead prunes 29 seconds into the
+    // window of 30: a retry is refused, not taken for a replay. After the
+    // window the same request is one.
+    [Theory]
+    [InlineData(true, "Authentication.InvalidSession")]
+    [InlineData(false, "Authentication.RefreshConflict")]
+    public async Task ARetryAfterAnEarlyPruneIsRefusedAndOnlyAReplayRevokes(
+        bool sameRequest,
+        string refusal
+    )
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant first = await f.LoginAsync();
+        SessionClient client = f.Client(first);
+        string request = InteractiveSessionService.NewRequestId();
+        SessionGrant next = await f.Sessions.RefreshAsync(
+            first.RefreshToken,
+            request,
+            client
+        );
+        string again = sameRequest
+            ? request
+            : InteractiveSessionService.NewRequestId();
+        f.Base.Clock.Advance(TimeSpan.FromSeconds(29));
+        await f.Base.Store.PruneSessionsAsync(
+            f.Base.Clock.GetUtcNow().AddSeconds(2),
+            1000,
+            default
+        );
+        await using StrongAuthenticationTests.AuthenticationContext db =
+            f.Base.Factory.CreateDbContext();
+        InteractiveSessionTokenRecord used =
+            await db.Set<InteractiveSessionTokenRecord>()
+                .AsNoTracking()
+                .SingleAsync(row => row.Kind == 1 && row.UsedUtcTicks != null);
+        Assert.Null(used.ProtectedResponse);
+        Assert.Null(used.RetryUntilUtcTicks);
+
+        Assert.Equal(refusal, await RefusalAsync());
+        await f.Sessions.AuthenticateAsync(next.AccessToken, client);
+        Assert.Equal(0, await ReplaysAsync());
+
+        // The window ends 30 seconds after the use.
+        f.Base.Clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal("Authentication.InvalidSession", await RefusalAsync());
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.AuthenticateAsync(next.AccessToken, client)
+        );
+        Assert.Equal(1, await ReplaysAsync());
+
+        async Task<string> RefusalAsync() =>
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    f.Sessions.RefreshAsync(first.RefreshToken, again, client)
+                )
+            ).Code;
+
+        Task<int> ReplaysAsync() =>
+            db.Set<AuthenticationAuditRecord>()
+                .CountAsync(row =>
+                    row.EventCode == "Authentication.SessionReplayRevoked"
+                );
+    }
+
     [Fact]
     public async Task WrongBindingApplicationOrTransportCannotReadRefreshOrRevoke()
     {
@@ -486,71 +628,6 @@ public sealed class InteractiveSessionTests
         );
         f.Base.Failure.Enabled = false;
         await f.Sessions.RefreshAsync(grant.RefreshToken, id, f.Client(grant));
-    }
-
-    // A node whose clock runs 2 seconds ahead prunes 29 seconds into the
-    // window of 30: a retry is refused, not taken for a replay. After the
-    // window the same request is one.
-    [Theory]
-    [InlineData(true, "Authentication.InvalidSession")]
-    [InlineData(false, "Authentication.RefreshConflict")]
-    public async Task ARetryAfterAnEarlyPruneIsRefusedAndOnlyAReplayRevokes(
-        bool sameRequest,
-        string refusal
-    )
-    {
-        await using var f = new SessionFixture();
-        await f.InitializeAsync();
-        SessionGrant first = await f.LoginAsync();
-        SessionClient client = f.Client(first);
-        string request = InteractiveSessionService.NewRequestId();
-        SessionGrant next = await f.Sessions.RefreshAsync(
-            first.RefreshToken,
-            request,
-            client
-        );
-        string again = sameRequest
-            ? request
-            : InteractiveSessionService.NewRequestId();
-        f.Base.Clock.Advance(TimeSpan.FromSeconds(29));
-        await f.Base.Store.PruneSessionsAsync(
-            f.Base.Clock.GetUtcNow().AddSeconds(2),
-            1000,
-            default
-        );
-        await using StrongAuthenticationTests.AuthenticationContext db =
-            f.Base.Factory.CreateDbContext();
-        InteractiveSessionTokenRecord used =
-            await db.Set<InteractiveSessionTokenRecord>()
-                .AsNoTracking()
-                .SingleAsync(row => row.Kind == 1 && row.UsedUtcTicks != null);
-        Assert.Null(used.ProtectedResponse);
-        Assert.Null(used.RetryUntilUtcTicks);
-
-        Assert.Equal(refusal, await RefusalAsync());
-        await f.Sessions.AuthenticateAsync(next.AccessToken, client);
-        Assert.Equal(0, await ReplaysAsync());
-
-        // The window ends 30 seconds after the use.
-        f.Base.Clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.Equal("Authentication.InvalidSession", await RefusalAsync());
-        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
-            f.Sessions.AuthenticateAsync(next.AccessToken, client)
-        );
-        Assert.Equal(1, await ReplaysAsync());
-
-        async Task<string> RefusalAsync() =>
-            (
-                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
-                    f.Sessions.RefreshAsync(first.RefreshToken, again, client)
-                )
-            ).Code;
-
-        Task<int> ReplaysAsync() =>
-            db.Set<AuthenticationAuditRecord>()
-                .CountAsync(row =>
-                    row.EventCode == "Authentication.SessionReplayRevoked"
-                );
     }
 
     [Fact]
@@ -754,5 +831,15 @@ public sealed class InteractiveSessionTests
                 );
             }
         );
+    }
+
+    private static async Task<int> RevokedAuditsAsync(SessionFixture f)
+    {
+        await using StrongAuthenticationTests.AuthenticationContext db =
+            f.Base.Factory.CreateDbContext();
+        return await db.Set<AuthenticationAuditRecord>()
+            .CountAsync(row =>
+                row.EventCode == "Authentication.SessionRevoked"
+            );
     }
 }
