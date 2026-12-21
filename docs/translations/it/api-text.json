@@ -3255,5 +3255,7 @@
   "The requested limit.": "Il limite richiesto.",
   "The returned rows, at most Limit.": "Le righe restituite, al massimo Limit.",
   "True when the window held a look-ahead row or the read stopped before the feed head, so the next page can be read at once.": "True quando la finestra conteneva una riga aggiuntiva o la lettura si è fermata prima della testa del feed, quindi la pagina successiva si può leggere subito.",
+  "The cursor of the position the read covered: the last scanned one when it stopped before the head.": "Il cursore della posizione coperta dalla lettura: l'ultima esaminata quando si è fermata prima della testa.",
+  "True when positions after reachedCursor were left unread.": "True quando le posizioni dopo reachedCursor non sono state lette.",
   "Builds the page from a read that may have stopped before the feed head, such as one with a bound on the rows it scans. With stoppedBeforeHead a shorter or empty window continues at reachedCursor and HasMore is true.": "Costruisce la pagina da una lettura che può essersi fermata prima della testa del feed, per esempio perché limita le righe che esamina. Con stoppedBeforeHead una finestra più corta o vuota continua da reachedCursor e HasMore è true."
 }

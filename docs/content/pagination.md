@@ -118,14 +118,18 @@ ChangeFeedPage<Change> page = ChangeFeedPage<Change>.FromWindow(
     stoppedBeforeHead: stopped);
 ```
 
-Such a read must move forward: an empty window whose `reachedCursor` is the
-request's own `after` throws, because the client would poll it without end.
+Such a read must move forward, so `reachedCursor` has to be past `after`: a
+page that would return the request's own `after` throws, because the client
+would poll it without end. The check compares the cursor text, so with cursors
+that differ on every answer, such as encrypted tokens, the host must check the
+position itself.
 
 The window must be the raw result of one query that already applies every
 filter, authorization included, is bounded by the head, or by the last scanned
-position of a read that stopped before it, and is limited to `WindowSize`. Never filter it afterwards in memory: a window that comes back
-short because rows were dropped moves `NextCursor` to the head and silently
-skips every row between them. Read the head first and bound the rows by it in
+position of a read that stopped before it, and is limited to `WindowSize`.
+Never filter it afterwards in memory: a window that comes back short because
+rows were dropped moves `NextCursor` to the head and silently skips every row
+between them. Read the head first and bound the rows by it in
 the same snapshot; a head read after the rows can skip a change committed in
 between. The head must also be a position below which no row can still
 appear: a sequence number assigned before commit under READ COMMITTED can
@@ -136,7 +140,8 @@ from a sequence every tenant shares. A shared head moves whenever any tenant
 writes, so polling an empty feed tells the caller when and how much other
 tenants write. If the head must come from a shared sequence, return it inside a
 scoped token encrypted with a fresh nonce, so the cursor differs on every
-answer and the caller cannot tell when the head moved. Both cursors pass the
+answer and the caller cannot tell when the head moved. The same holds for the
+last scanned position of a read that stopped before the head. Both cursors pass the
 same length and character checks as `CursorPage<T>`. The JSON shape is
 `items`, `limit`, `nextCursor` and `hasMore`. `CursorPage<T>` is unchanged.
 

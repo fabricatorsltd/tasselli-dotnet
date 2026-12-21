@@ -294,15 +294,18 @@ public sealed class PaginationTests
         Assert.False(head.HasMore);
 
         // No progress and more to read would be polled without end.
-        Assert.Throws<ArgumentException>(() =>
-            ChangeFeedPage<int>.FromWindow(
-                request,
-                [],
-                item => "after-" + item,
-                "scan-0",
-                stoppedBeforeHead: true
-            )
-        );
+        foreach (int[] window in new int[][] { [], [1], [1, 2, 3] })
+        {
+            Assert.Throws<ArgumentException>(() =>
+                ChangeFeedPage<int>.FromWindow(
+                    request,
+                    window,
+                    _ => "scan-0",
+                    "scan-0",
+                    stoppedBeforeHead: true
+                )
+            );
+        }
     }
 
     [Fact]
@@ -356,7 +359,7 @@ public sealed class PaginationTests
             "head-35",
             json.RootElement.GetProperty("nextCursor").GetString()
         );
-        Assert.Throws<ArgumentException>(() =>
+        Assert.Throws<ArgumentException>("headCursor", () =>
             ChangeFeedPage<int>.FromWindow(later, [], _ => "next", "")
         );
         Assert.Throws<ArgumentException>(() =>

@@ -130,9 +130,11 @@ ChangeFeedPage<Change> page = ChangeFeedPage<Change>.FromWindow(
     stoppedBeforeHead: stopped);
 ```
 
-Una lettura di questo tipo deve avanzare: una finestra vuota il cui
-`reachedCursor` coincide con l'`after` della richiesta genera un'eccezione,
-perché il client la interrogherebbe senza fine.
+Una lettura di questo tipo deve avanzare, quindi `reachedCursor` deve essere
+oltre `after`: una pagina che restituirebbe lo stesso `after` della richiesta
+genera un'eccezione, perché il client la interrogherebbe senza fine. Il
+controllo confronta il testo dei cursori: con cursori diversi a ogni risposta,
+come i token cifrati, è l'host a dover controllare la posizione.
 
 La finestra deve essere il risultato grezzo di una sola query che applica già
 ogni filtro, autorizzazione compresa, è delimitata dalla testa, o dall'ultima
@@ -152,7 +154,8 @@ si sposta ogni volta che un tenant scrive, quindi interrogare un feed vuoto dice
 al chiamante quando e quanto scrivono gli altri tenant. Se la testa deve venire
 da una sequenza condivisa, restituiscila dentro un token legato allo scope e
 cifrato con un nonce nuovo, così il cursore cambia a ogni risposta e il
-chiamante non capisce quando la testa si è spostata. Entrambi i cursori
+chiamante non capisce quando la testa si è spostata. Lo stesso vale per
+l'ultima posizione esaminata da una lettura che si è fermata prima. Entrambi i cursori
 superano gli stessi controlli di lunghezza e di caratteri di `CursorPage<T>`. Il
 JSON contiene `items`, `limit`, `nextCursor` e `hasMore`. `CursorPage<T>` resta
 invariato.

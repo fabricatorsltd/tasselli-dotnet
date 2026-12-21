@@ -157,12 +157,14 @@ public sealed class ChangeFeedPage<T>
         Func<T, string> createCursor,
         string headCursor
     ) =>
-        FromWindow(
+        Create(
             request,
             window,
             createCursor,
             headCursor,
-            stoppedBeforeHead: false
+            false,
+            "head",
+            nameof(headCursor)
         );
 
     /// <summary>
@@ -181,11 +183,30 @@ public sealed class ChangeFeedPage<T>
         Func<T, string> createCursor,
         string reachedCursor,
         bool stoppedBeforeHead
+    ) =>
+        Create(
+            request,
+            window,
+            createCursor,
+            reachedCursor,
+            stoppedBeforeHead,
+            "reached",
+            nameof(reachedCursor)
+        );
+
+    private static ChangeFeedPage<T> Create(
+        CursorRequest request,
+        IReadOnlyList<T> window,
+        Func<T, string> createCursor,
+        string reachedCursor,
+        bool stoppedBeforeHead,
+        string cursorName,
+        string parameterName
     )
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(createCursor);
-        ArgumentNullException.ThrowIfNull(reachedCursor);
+        ArgumentNullException.ThrowIfNull(reachedCursor, parameterName);
         PaginationWindow.Validate(request, window, null);
         if (
             !PaginationParser.ValidCursor(
@@ -195,24 +216,8 @@ public sealed class ChangeFeedPage<T>
         )
         {
             throw new ArgumentException(
-                "The reached cursor is invalid.",
-                nameof(reachedCursor)
-            );
-        }
-        // HasMore with the caller's own cursor would be polled without end.
-        if (
-            stoppedBeforeHead
-            && window.Count == 0
-            && string.Equals(
-                reachedCursor,
-                request.After,
-                StringComparison.Ordinal
-            )
-        )
-        {
-            throw new ArgumentException(
-                "A read that stopped before the head must advance the cursor.",
-                nameof(reachedCursor)
+                $"The {cursorName} cursor is invalid.",
+                parameterName
             );
         }
         string next =
@@ -227,6 +232,17 @@ public sealed class ChangeFeedPage<T>
             throw new ArgumentException(
                 "The next cursor is invalid.",
                 nameof(createCursor)
+            );
+        }
+        // HasMore with the caller's own cursor would be polled without end.
+        if (
+            stoppedBeforeHead
+            && string.Equals(next, request.After, StringComparison.Ordinal)
+        )
+        {
+            throw new ArgumentException(
+                "A read that stopped before the head must advance the cursor.",
+                parameterName
             );
         }
         return new(request, window, next, stoppedBeforeHead);

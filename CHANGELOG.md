@@ -131,8 +131,7 @@
 - `ChangeFeedPage<T>.FromWindow` has an overload with `reachedCursor` and
   `stoppedBeforeHead`, for a read that stops before the feed head, such as one
   that bounds the rows it scans: a short or empty page then continues at the
-  reached position with `HasMore` true. An empty window that does not move the
-  cursor throws. The existing overload is unchanged.
+  reached position with `HasMore` true. A stopped page that does not move the cursor throws. The existing overload is unchanged.
 - `WebhookStoreOptions.Dispatch` (default true) turns the webhook dispatcher off
   in a process that only publishes and manages webhooks. With false, publishing,
   `IWebhookSubscriptions` and the subject erasure work as before, and the

@@ -3216,5 +3216,7 @@
   "The requested limit.",
   "The returned rows, at most Limit.",
   "True when the window held a look-ahead row or the read stopped before the feed head, so the next page can be read at once.",
+  "The cursor of the position the read covered: the last scanned one when it stopped before the head.",
+  "True when positions after reachedCursor were left unread.",
   "Builds the page from a read that may have stopped before the feed head, such as one with a bound on the rows it scans. With stoppedBeforeHead a shorter or empty window continues at reachedCursor and HasMore is true."
 ]
