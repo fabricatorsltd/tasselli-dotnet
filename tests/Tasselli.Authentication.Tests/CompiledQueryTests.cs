@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.Extensions.Caching.Memory;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
@@ -107,8 +108,12 @@ public sealed class CompiledQueryTests
             "Data Source=:memory:"
         );
         await connection.OpenAsync();
+        // The models of the tests beside this one can push a model out of the
+        // cache EF shares.
+        using var models = new MemoryCache(new MemoryCacheOptions());
         DbContextOptions<Filtered> options =
             new DbContextOptionsBuilder<Filtered>()
+                .UseMemoryCache(models)
                 .UseSqlite(connection)
                 .Options;
         await using var first = new Filtered(options, "a");

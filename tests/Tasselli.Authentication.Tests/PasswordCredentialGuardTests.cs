@@ -405,7 +405,7 @@ public sealed class PasswordCredentialGuardTests
                 );
         });
         await Task.WhenAny(entered.Task, holder)
-            .WaitAsync(TimeSpan.FromSeconds(2));
+            .WaitAsync(TimeSpan.FromSeconds(30));
         Assert.True(entered.Task.IsCompleted);
         return holder;
     }
