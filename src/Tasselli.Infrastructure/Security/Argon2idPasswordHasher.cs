@@ -40,18 +40,26 @@ public sealed class Argon2idPasswordHasher : IPasswordHasher
     {
         ArgumentNullException.ThrowIfNull(password);
 
-        return Argon2.Hash(new Argon2Config
+        byte[] bytes = Encoding.UTF8.GetBytes(password);
+        try
         {
-            Type = Argon2Type.HybridAddressing,
-            Version = Argon2Version.Nineteen,
-            Password = Encoding.UTF8.GetBytes(password),
-            Salt = RandomNumberGenerator.GetBytes(SaltLength),
-            MemoryCost = MemoryCost,
-            TimeCost = TimeCost,
-            Lanes = Parallelism,
-            Threads = Parallelism,
-            HashLength = HashLength,
-        });
+            return Argon2.Hash(new Argon2Config
+            {
+                Type = Argon2Type.HybridAddressing,
+                Version = Argon2Version.Nineteen,
+                Password = bytes,
+                Salt = RandomNumberGenerator.GetBytes(SaltLength),
+                MemoryCost = MemoryCost,
+                TimeCost = TimeCost,
+                Lanes = Parallelism,
+                Threads = Parallelism,
+                HashLength = HashLength,
+            });
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
     }
 
     public PasswordVerification Verify(string password, string expectedHash)
