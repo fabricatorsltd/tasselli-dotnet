@@ -456,6 +456,68 @@ public sealed class AuditChainTests
     }
 
     [Fact]
+    public async Task ASealerReadsTheCheckpointOnlyWhenOneIsDue()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        var counting = new ScanCountingSource(f.Source);
+        AuditChainSealer sealer = f.Sealer();
+        const string chain = "Records:default";
+
+        // The first seal signs the first checkpoint: it reads both.
+        await f.AddBatchesAsync("a");
+        Assert.Equal(
+            1,
+            await sealer.SealAsync(counting, chain, "sealer-a", default)
+        );
+        Assert.Equal(1, counting.Heads);
+        Assert.Equal(1, counting.LastCheckpoints);
+        Assert.Equal(
+            1,
+            (await f.Source.LastCheckpointAsync(chain, default))!.Sequence
+        );
+
+        // Two more entries stay under CheckpointEvery (3): nothing is read.
+        await f.AddBatchesAsync("b");
+        Assert.Equal(
+            1,
+            await sealer.SealAsync(counting, chain, "sealer-a", default)
+        );
+        Assert.Equal(1, counting.Heads);
+        Assert.Equal(1, counting.LastCheckpoints);
+
+        // The count is reached: due, so both are read and a checkpoint signed.
+        await f.AddBatchesAsync("c", "d");
+        Assert.Equal(
+            2,
+            await sealer.SealAsync(counting, chain, "sealer-a", default)
+        );
+        Assert.Equal(
+            4,
+            (await f.Source.LastCheckpointAsync(chain, default))!.Sequence
+        );
+
+        // An idle scan before the interval elapsed reads the head only.
+        int heads = counting.Heads;
+        int checkpoints = counting.LastCheckpoints;
+        Assert.Null(await sealer.CheckpointAsync(counting, chain, default));
+        Assert.Equal(heads + 1, counting.Heads);
+        Assert.Equal(checkpoints, counting.LastCheckpoints);
+
+        // A checkpoint another sealer signed meanwhile only postpones.
+        await f.AddBatchesAsync("e");
+        await f.SealAsync();
+        f.Clock.Advance(TimeSpan.FromHours(2));
+        Assert.NotNull(
+            await sealer.CheckpointAsync(counting, chain, default)
+        );
+        Assert.Equal(
+            5,
+            (await f.Source.LastCheckpointAsync(chain, default))!.Sequence
+        );
+    }
+
+    [Fact]
     public async Task TheHostedSealerScansForIdleChainsOncePerScanInterval()
     {
         await using var f = new AuditFixture();
@@ -3551,6 +3613,10 @@ public sealed class AuditChainTests
 
         public int Lists { get; private set; }
 
+        public int Heads { get; private set; }
+
+        public int LastCheckpoints { get; private set; }
+
         public AuditStream Stream => inner.Stream;
 
         public Task<IReadOnlyList<string>> ListPendingChainsAsync(
@@ -3608,12 +3674,20 @@ public sealed class AuditChainTests
         public Task<AuditChainHead?> ReadHeadAsync(
             string chainId,
             CancellationToken cancellationToken
-        ) => inner.ReadHeadAsync(chainId, cancellationToken);
+        )
+        {
+            Heads++;
+            return inner.ReadHeadAsync(chainId, cancellationToken);
+        }
 
         public Task<AuditCheckpoint?> LastCheckpointAsync(
             string chainId,
             CancellationToken cancellationToken
-        ) => inner.LastCheckpointAsync(chainId, cancellationToken);
+        )
+        {
+            LastCheckpoints++;
+            return inner.LastCheckpointAsync(chainId, cancellationToken);
+        }
 
         public Task<bool> AddCheckpointAsync(
             AuditCheckpoint checkpoint,
