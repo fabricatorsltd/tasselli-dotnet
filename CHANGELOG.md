@@ -304,8 +304,8 @@
   nothing (RFC 0016).
 - Breaking: `Argon2idPasswordHasher` runs only on Linux (glibc or musl; x64,
   arm64, arm), macOS (x64, arm64) and Windows (x64, x86, arm64). On any other
-  platform register your own `IPasswordHasher` before the Tasselli
-  registrations (RFC 0016).
+  platform register your own `IPasswordHasher` instead of
+  `Argon2idPasswordHasher` (RFC 0016).
 - Breaking: `Argon2idPasswordHasher.Verify` answers `Failed` for every value
   `IsSupportedHash` refuses. It accepts argon2id and argon2i at version 19, m
   from 4096 to 77824 KiB, t and p from 1 to 4, a salt of at least 8 bytes, a
@@ -317,8 +317,8 @@
   which the version before accepts, and one with non-ASCII characters. If you
   keep hashes in your own table, look for `,data=` in it before upgrading. The
   rows of Tasselli are encrypted and cannot be searched: after the upgrade the
-  counter `tasselli.password_login.unsupported_hashes` shows logins to accounts
-  with such a hash, which need a password reset (RFC 0016).
+  counter `tasselli.password_login.unsupported_hashes` counts the password
+  checks of accounts with such a hash, which need a password reset (RFC 0016).
 - Behavior change: `MaximumConcurrentVerifications` defaults to the smaller of
   the processor count and what fits in an eighth of the memory .NET reports, at
   19 MiB per check or the memory of `DummyHash` when that is larger. A small

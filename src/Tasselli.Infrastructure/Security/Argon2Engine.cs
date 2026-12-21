@@ -168,13 +168,13 @@ internal sealed class Argon2Engine(IArgon2Native native)
                 !Version.TryParse(version?.Split('-')[0], out Version? number)
                 || number < SodiumArgon2.MinimumVersion
                     ? new(
-                        $"Argon2idPasswordHasher needs libsodium {SodiumArgon2.MinimumVersion} or later and found {version ?? "no version"} on {RuntimeInformation.RuntimeIdentifier}. Deploy the file of the libsodium package Tasselli references. To run without libsodium, register your own IPasswordHasher before the Tasselli registrations.",
+                        $"Argon2idPasswordHasher needs libsodium {SodiumArgon2.MinimumVersion} or later and found {version ?? "no version"} on {RuntimeInformation.RuntimeIdentifier}. Deploy the file of the libsodium package Tasselli references. To run without libsodium, register your own IPasswordHasher instead of Argon2idPasswordHasher.",
                         null
                     )
                 : KnownHashes()
                     ? null
                 : new(
-                    $"libsodium {version} gave a wrong answer to a known Argon2 hash on {RuntimeInformation.RuntimeIdentifier}, so Argon2idPasswordHasher does not use it. Deploy the file of the libsodium package Tasselli references. To run without libsodium, register your own IPasswordHasher before the Tasselli registrations.",
+                    $"libsodium {version} gave a wrong answer to a known Argon2 hash on {RuntimeInformation.RuntimeIdentifier}, so Argon2idPasswordHasher does not use it. Deploy the file of the libsodium package Tasselli references. To run without libsodium, register your own IPasswordHasher instead of Argon2idPasswordHasher.",
                     null
                 );
         }
@@ -186,7 +186,7 @@ internal sealed class Argon2Engine(IArgon2Native native)
             )
         {
             return new(
-                $"Argon2idPasswordHasher could not load the native library libsodium on {RuntimeInformation.RuntimeIdentifier}. The libsodium package has no file for this platform, or the file or one of its dependencies is missing from the deployment. On Windows, install the Microsoft Visual C++ Redistributable. To run without libsodium, register your own IPasswordHasher before the Tasselli registrations.",
+                $"Argon2idPasswordHasher could not load the native library libsodium on {RuntimeInformation.RuntimeIdentifier}. The libsodium package has no file for this platform, or the file or one of its dependencies is missing from the deployment. On Windows, install the Microsoft Visual C++ Redistributable. To run without libsodium, register your own IPasswordHasher instead of Argon2idPasswordHasher.",
                 exception
             );
         }

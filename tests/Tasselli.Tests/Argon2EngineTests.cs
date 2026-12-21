@@ -67,7 +67,7 @@ public sealed class Argon2EngineTests
                 StringComparison.Ordinal
             );
             Assert.Contains(
-                "register your own IPasswordHasher before the Tasselli registrations.",
+                "register your own IPasswordHasher instead of Argon2idPasswordHasher.",
                 error.Message,
                 StringComparison.Ordinal
             );

@@ -88,7 +88,7 @@ Argon2idPasswordHasher could not load the native library libsodium on
 linux-s390x. The libsodium package has no file for this platform, or the file
 or one of its dependencies is missing from the deployment. On Windows, install
 the Microsoft Visual C++ Redistributable. To run without libsodium, register
-your own IPasswordHasher before the Tasselli registrations.
+your own IPasswordHasher instead of Argon2idPasswordHasher.
 ```
 
 There is no fallback to a managed implementation. The way out is the one that
@@ -572,8 +572,8 @@ The `CHANGELOG.md` entries, one per action:
   nothing (RFC 0016).
 - Breaking: `Argon2idPasswordHasher` runs only on Linux (glibc or musl; x64,
   arm64, arm), macOS (x64, arm64) and Windows (x64, x86, arm64). On any other
-  platform register your own `IPasswordHasher` before the Tasselli
-  registrations (RFC 0016).
+  platform register your own `IPasswordHasher` instead of
+  `Argon2idPasswordHasher` (RFC 0016).
 - Breaking: `Argon2idPasswordHasher.Verify` answers `Failed` for every value
   `IsSupportedHash` refuses. It accepts argon2id and argon2i at version 19, m
   from 4096 to 77824 KiB, t and p from 1 to 4, a salt of at least 8 bytes, a
