@@ -39,6 +39,54 @@ public sealed class PresenceStoreTests
         OnDatabaseAsync(true, ContractAsync);
 
     [Fact]
+    public async Task AFirstJoinReadsTheSessionOnceAndDeletesNothing()
+    {
+        await using PresenceDatabase database =
+            await PresenceDatabase.CreateAsync(false);
+        EfPresenceStore<PresenceDatabase.PresenceContext> store =
+            database.Store();
+        database.Faults.Recording = true;
+
+        Assert.Equal(
+            PresenceJoinResult.Joined,
+            await store.JoinAsync(KeyA, Entry(1, 1, 0), 20, Now)
+        );
+
+        Assert.Equal(
+            2,
+            database.Faults.Executed.Count(text =>
+                !text.StartsWith("PRAGMA", StringComparison.Ordinal)
+            )
+        );
+        Assert.DoesNotContain(
+            database.Faults.Executed,
+            text => text.StartsWith("DELETE", StringComparison.Ordinal)
+        );
+        Assert.Equal(
+            PresenceJoinResult.Coalesced,
+            await store.JoinAsync(KeyA, Entry(1, 1, 0), 20, Now)
+        );
+        Assert.Equal(
+            PresenceJoinResult.LimitReached,
+            await store.JoinAsync(KeyA, Entry(1, 1, 1), 1, Now)
+        );
+        // An expired row of the same client is replaced, not a duplicate.
+        Assert.Equal(
+            PresenceJoinResult.Joined,
+            await store.JoinAsync(
+                KeyA,
+                Entry(1, 1, 0),
+                1,
+                Now + TimeSpan.FromMinutes(5)
+            )
+        );
+        Assert.Contains(
+            database.Faults.Executed,
+            text => text.StartsWith("DELETE", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact]
     public Task TheSessionEndsHoldInMemory() =>
         SessionEndsAsync(new MemoryPresenceStore());
 

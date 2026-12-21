@@ -78,6 +78,11 @@ internal sealed class PresenceDatabase : IAsyncDisposable
     {
         public bool On { get; set; }
 
+        // The text of every command while Recording.
+        public bool Recording { get; set; }
+
+        public System.Collections.Concurrent.ConcurrentQueue<string> Executed { get; } = [];
+
         public override ValueTask<
             InterceptionResult<DbDataReader>
         > ReaderExecutingAsync(
@@ -119,6 +124,10 @@ internal sealed class PresenceDatabase : IAsyncDisposable
 
         private void Fail(DbCommand command)
         {
+            if (Recording)
+            {
+                Executed.Enqueue(command.CommandText);
+            }
             if (
                 On
                 && command.CommandText.Contains(

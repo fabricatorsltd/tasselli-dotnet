@@ -228,38 +228,50 @@ public sealed class EfPresenceStore<TContext>(
         {
             DbSet<PresenceEntryRecord> rows =
                 context.Set<PresenceEntryRecord>();
-            // A concurrent beat of the same client may have joined already:
-            // that coalesces before the cap, as in the memory store.
-            if (
-                await Row(rows, resourceKey, entry.SessionId, entry.ClientId)
-                    .AnyAsync(
-                        row => row.ExpiresUtcTicks > at,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false)
-            )
+            // One read of the session's rows: whether the client is live
+            // (a concurrent beat may have joined already, which coalesces
+            // before the cap, as in the memory store), how many are live
+            // and whether an expired row of this client is in the way.
+            string clientId = entry.ClientId;
+            var held = await rows.AsNoTracking()
+                .Where(row => row.SessionId == entry.SessionId)
+                .Select(row => new
+                {
+                    row.ResourceKey,
+                    row.ClientId,
+                    Live = row.ExpiresUtcTicks > at,
+                })
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+            bool Mine(string key, string client) =>
+                key == resourceKey && client == clientId;
+            if (held.Any(row => row.Live && Mine(row.ResourceKey, row.ClientId)))
             {
                 return PresenceJoinResult.Coalesced;
             }
             // Checked before the insert, not under a lock: concurrent joins
             // of one session can pass the cap by the number of racing beats.
-            int live = await rows.CountAsync(
-                    row =>
-                        row.SessionId == entry.SessionId
-                        && row.ExpiresUtcTicks > at,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-            if (live >= maximumEntries)
+            if (held.Count(row => row.Live) >= maximumEntries)
             {
                 return PresenceJoinResult.LimitReached;
             }
+            bool expiredInTheWay = held.Any(row =>
+                !row.Live && Mine(row.ResourceKey, row.ClientId)
+            );
             for (int attempt = 1; ; attempt++)
             {
-                await Row(rows, resourceKey, entry.SessionId, entry.ClientId)
-                    .Where(row => row.ExpiresUtcTicks <= at)
-                    .ExecuteDeleteAsync(cancellationToken)
-                    .ConfigureAwait(false);
+                if (expiredInTheWay || attempt > 1)
+                {
+                    await Row(
+                            rows,
+                            resourceKey,
+                            entry.SessionId,
+                            entry.ClientId
+                        )
+                        .Where(row => row.ExpiresUtcTicks <= at)
+                        .ExecuteDeleteAsync(cancellationToken)
+                        .ConfigureAwait(false);
+                }
                 PresenceEntryRecord record = Record(resourceKey, entry);
                 rows.Add(record);
                 try
