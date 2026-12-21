@@ -2056,6 +2056,9 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             {
                 await using TContext context =
                     await factory.CreateDbContextAsync(cancellationToken);
+                // No action continues after a failed SaveChanges, so EF's
+                // savepoint around each one is never rolled back to.
+                context.Database.AutoSavepointsEnabled = false;
                 await using IDbContextTransaction transaction =
                     await context.Database.BeginTransactionAsync(
                         cancellationToken

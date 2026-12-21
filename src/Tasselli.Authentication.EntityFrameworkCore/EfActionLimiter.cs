@@ -288,6 +288,7 @@ public sealed class EfActionLimiter<TContext>(
     {
         // A failed INSERT aborts a PostgreSQL transaction unless it runs in a
         // savepoint; rolling back to it keeps the caller's transaction usable.
+        // EF's own savepoint around SaveChanges would only repeat this one.
         await transaction.CreateSavepointAsync(Savepoint, cancellationToken);
         var row = new ActionLimitRecord
         {
@@ -296,6 +297,8 @@ public sealed class EfActionLimiter<TContext>(
             WindowTicks = key.Window.Ticks,
         };
         context.Add(row);
+        bool automatic = context.Database.AutoSavepointsEnabled;
+        context.Database.AutoSavepointsEnabled = false;
         try
         {
             await context.SaveChangesAsync(cancellationToken);
@@ -319,6 +322,7 @@ public sealed class EfActionLimiter<TContext>(
         }
         finally
         {
+            context.Database.AutoSavepointsEnabled = automatic;
             context.Entry(row).State = EntityState.Detached;
         }
     }
