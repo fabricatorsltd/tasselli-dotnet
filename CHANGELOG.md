@@ -3,9 +3,9 @@
 ## Unreleased
 
 - Fix the sessions elevated with a device key (since 0.35.0): the store saved
-  the elevation but refused to read it back, so every later request, refresh
-  and logout of that session failed. Sessions already elevated this way are
-  readable again after the upgrade.
+  the elevation but refused to read it back, so every later request, refresh and
+  logout of that session failed. Sessions already elevated this way are readable
+  again after the upgrade.
 - Fix the signal store and the webhook store under a retrying execution strategy
   (`EnableRetryOnFailure` on Npgsql or SQL Server): the signal flush, the alert
   window close, the webhook fan-out, the mark of an attempt, auto-disable, test
@@ -17,21 +17,21 @@
   more secret, which expires with the overlap, and a delete can answer
   `Webhooks.NotFound`.
 - A password login through the Tasselli login route sends fewer database
-  commands. The action limiter locks each row once, without locking a row it
-  has just inserted again, reads the locked rows in one query and writes them
-  in one `SaveChanges`; EF no longer adds its savepoints inside the
-  transactions Tasselli opens; a commit that keeps the account's passkey and
-  device key ids leaves the credential index alone; and the login flow reuses
-  the account read of the password check and builds the reserved continuation
-  instead of reading it back. On SQLite, a correct password with its limit
-  rows in place takes 31 commands instead of 41 and 8 transaction commands
-  instead of 12, and a first wrong password 15 and 6 instead of 23 and 14.
-  A provider that batches statements sends the limit writes as one batch. A
-  wrong password and an unknown login still send the same commands.
-  `EfActionLimiter` now writes through `SaveChanges` on the context it is
-  given, so that context's `SaveChanges` overrides and interceptors run on
-  every acquisition. `IStrongAuthenticationStore.TryCommitAsync` documents
-  that a commit changing a factor must raise `CredentialVersion`.
+  commands. The action limiter locks each row once, without locking a row it has
+  just inserted again, reads the locked rows in one query and writes them in one
+  `SaveChanges`; EF no longer adds its savepoints inside the transactions
+  Tasselli opens; a commit that keeps the account's passkey and device key ids
+  leaves the credential index alone; and the login flow reuses the account read
+  of the password check and builds the reserved continuation instead of reading
+  it back. On SQLite, a correct password with its limit rows in place takes 31
+  commands instead of 41 and 8 transaction commands instead of 12, and a first
+  wrong password 15 and 6 instead of 23 and 14. A provider that batches
+  statements sends the limit writes as one batch. A wrong password and an
+  unknown login still send the same commands. `EfActionLimiter` now writes
+  through `SaveChanges` on the context it is given, so that context's
+  `SaveChanges` overrides and interceptors run on every acquisition.
+  `IStrongAuthenticationStore.TryCommitAsync` documents that a commit changing a
+  factor must raise `CredentialVersion`.
 - `AddTasselliCache` uses the default `IFusionCache` the host registered with
   `AddFusionCache` and adds a local one only when there is none. Before, a host
   that registered its own cache first lost its configuration (default duration,
@@ -48,10 +48,11 @@
   sends one Tasselli query instead of two: the session query also reads the
   factor summary of the account. Every request still reads the store, so a
   revocation, a block or a factor change applies to the next one. A session
-  refresh sends 5 commands instead of 8, and a logout one fewer.
+  refresh sends three commands fewer: 5 instead of 8 on a provider that batches
+  the writes, 8 instead of 11 on SQLite. A logout sends one fewer.
 - A second factor, a passkey step-up, a device key and the redemption of a proof
-  no longer rewrite the credential index when the account's passkey and device
-  key ids stay the same. A discoverable passkey login finds its account in one
+  no longer check the credential index when the account's passkey and device key
+  ids stay the same. A discoverable passkey login finds its account in one
   query, and a password reset or email login link is read once.
 - `PruneSessionsAsync` clears the retry window of a used refresh token with its
   stored response, so later passes no longer walk it. A refresh then derives the
@@ -73,7 +74,8 @@
   chains per poll and goes on at the next poll while a full page signed or
   refused a chain; the scan of a tenant database, which took one page per
   interval, does the same. A scan that fails runs again after `PollInterval`, a
-  delay that doubles up to `CheckpointScanInterval`.
+  delay that doubles up to `CheckpointScanInterval`, and a sealing target that
+  fails no longer stops the other targets of the same pass.
 - The audit save interceptor detects changes once and asks the database guard,
   the context match and the capture policy once per partition in a save. The
   sealer reads the head and the last checkpoint of a chain again only when one
@@ -89,7 +91,8 @@
   statement as its counters; a fan-out pass reads the subscriptions of its
   messages once and marks a message with no delivery to add without a
   transaction. Maintenance also ends the pending deliveries of a subscription
-  that no longer exists.
+  that no longer exists. A subscription created while a pass runs can miss a
+  message of that pass; recovery adds it.
 - The notification mail fan-out writes each batch of up to 50 recipients to the
   EF mail outbox in one transaction, with one read of the deduplication markers.
   When a batch fails for any reason but cancellation, its recipients are
@@ -117,9 +120,10 @@
   256 values are padded to a power of two in the inbox and mail outbox queries,
   so one query shape serves any count.
 - EF no longer adds its savepoints inside the transactions that the audit,
-  access chain, detection, webhook, mail outbox and notification stores open.
-  They stay where host code gets the context: your own `IMailOutboxWriter` and
-  an `IMailOutboxObserver` call. A host context that turned
+  access chain, account, session, detection, webhook, mail outbox and
+  notification stores open. They stay where host code gets the context: your own
+  `IMailOutboxWriter`, an `IMailOutboxObserver` call and a password write with
+  an `IPasswordWriteParticipant`. A host context that turned
   `AutoSavepointsEnabled` off keeps it off.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
