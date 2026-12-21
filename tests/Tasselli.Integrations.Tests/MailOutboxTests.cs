@@ -637,7 +637,10 @@ public sealed class MailOutboxTests
         {
             for (int wait = 0; wait < 100; wait++)
             {
-                if (await ExpiredCountAsync(fixture) == 0)
+                if (
+                    transport.Sent.Count == 35
+                    && await ExpiredCountAsync(fixture) == 0
+                )
                 {
                     break;
                 }
