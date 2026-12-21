@@ -6,7 +6,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Auditing;
-using Tasselli.Auditing.EntityFrameworkCore;
 using Tasselli.Kernel.Webhooks;
 using Tasselli.Webhooks;
 using Tasselli.Webhooks.EntityFrameworkCore;

@@ -5,7 +5,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Tasselli.Application.Auditing;
 using Tasselli.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
-using Tasselli.Authentication.EntityFrameworkCore;
 
 namespace Tasselli.Integrations.Tests;
 

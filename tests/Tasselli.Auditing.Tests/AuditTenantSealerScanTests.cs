@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Tasselli.Application.Auditing;
 using Tasselli.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
 using Tasselli.Tenancy;

@@ -3,7 +3,6 @@ using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
-using Tasselli.Kernel.Webhooks;
 using Tasselli.Webhooks;
 using Tasselli.Webhooks.EntityFrameworkCore;
 
