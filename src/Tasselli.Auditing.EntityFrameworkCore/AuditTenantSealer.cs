@@ -168,7 +168,8 @@ public sealed class AuditTenantSealer : BackgroundService
     /// <summary>
     /// One pass over a database, for hosts with their own scheduler: seals
     /// its pending chains and, every CheckpointScanInterval, checkpoints its
-    /// idle chains and closes its legacy chains. Returns the entries sealed.
+    /// idle chains, one page per call, and closes its legacy chains. Returns
+    /// the entries sealed.
     /// </summary>
     public async Task<long> SealDatabaseAsync(
         TenantDatabase database,
@@ -176,102 +177,7 @@ public sealed class AuditTenantSealer : BackgroundService
     )
     {
         ArgumentNullException.ThrowIfNull(database);
-        DatabaseState state = State(database);
-        EfRecordsChainSource<DbContext> source = Source(
-            database,
-            TenantDatabaseAccess.Sealer
-        );
-        if (!await MapsTablesAsync(database, state, source, cancellationToken))
-        {
-            return 0;
-        }
-        short index = database.Index;
-        bool scan = state.TakeScan(
-            Now(),
-            _options.CheckpointScanInterval.Ticks
-        );
-        long total = 0;
-        foreach (
-            string chain in await source.ListPendingChainsAsync(
-                _options.ChainsPerPass,
-                state.Excluded(),
-                cancellationToken
-            )
-        )
-        {
-            switch (AuditChainClosing.Classify(chain, index))
-            {
-                case ChainPlace.Own:
-                    total += await _sealer.SealAsync(
-                        source,
-                        chain,
-                        Owner,
-                        index,
-                        cancellationToken
-                    );
-                    break;
-                case ChainPlace.Legacy
-                    when await source.IsClosedAsync(chain, cancellationToken):
-                    state.Exclude(chain);
-                    AuditMetrics.ClosedChainPending.Add(1, Tag(index));
-                    _logger.LogWarning(
-                        "Closed audit chain {ChainId} in tenant database {Index} has pending entries; they are not sealed.",
-                        chain,
-                        index
-                    );
-                    break;
-                case ChainPlace.Legacy:
-                    total += await _sealer.SealAsync(
-                        source,
-                        chain,
-                        Owner,
-                        index,
-                        cancellationToken
-                    );
-                    state.LegacyOpen = true;
-                    break;
-                default:
-                    state.Exclude(chain);
-                    AuditMetrics.ForeignChains.Add(1, Tag(index));
-                    _logger.LogWarning(
-                        "Audit chain {ChainId} has pending entries in tenant database {Index} but does not name it; it is not sealed there.",
-                        chain,
-                        index
-                    );
-                    break;
-            }
-        }
-        if (scan)
-        {
-            // A chain that went quiet still gets its interval checkpoint, so
-            // its last entries do not stay unsigned.
-            foreach (
-                string chain in await source.ListUncheckpointedChainsAsync(
-                    _options.ChainsPerPass,
-                    cancellationToken
-                )
-            )
-            {
-                if (AuditChainClosing.Classify(chain, index) == ChainPlace.Own)
-                {
-                    await _sealer.CheckpointAsync(
-                        source,
-                        chain,
-                        index,
-                        cancellationToken
-                    );
-                }
-            }
-            if (state.LegacyOpen)
-            {
-                state.LegacyOpen = await CloseLegacyChainsAsync(
-                    database,
-                    source,
-                    cancellationToken
-                );
-            }
-        }
-        return total;
+        return (await SealAndScanAsync(database, cancellationToken)).Sealed;
     }
 
     /// <summary>
@@ -323,6 +229,111 @@ public sealed class AuditTenantSealer : BackgroundService
         await Task.WhenAll(Passes.RunAsync(stoppingToken), targets);
     }
 
+    // More: another page of the checkpoint scan follows.
+    private async Task<(long Sealed, bool More)> SealAndScanAsync(
+        TenantDatabase database,
+        CancellationToken cancellationToken
+    )
+    {
+        DatabaseState state = State(database);
+        EfRecordsChainSource<DbContext> source = Source(
+            database,
+            TenantDatabaseAccess.Sealer
+        );
+        if (!await MapsTablesAsync(database, state, source, cancellationToken))
+        {
+            return (0, false);
+        }
+        short index = database.Index;
+        long total = 0;
+        foreach (
+            string chain in await source.ListPendingChainsAsync(
+                _options.ChainsPerPass,
+                state.Excluded(Now(), _options.CheckpointScanInterval.Ticks),
+                cancellationToken
+            )
+        )
+        {
+            switch (AuditChainClosing.Classify(chain, index))
+            {
+                case ChainPlace.Own:
+                    total += await _sealer.SealAsync(
+                        source,
+                        chain,
+                        Owner,
+                        index,
+                        cancellationToken
+                    );
+                    break;
+                case ChainPlace.Legacy
+                    when await source.IsClosedAsync(chain, cancellationToken):
+                    state.Exclude(chain);
+                    AuditMetrics.ClosedChainPending.Add(1, Tag(index));
+                    _logger.LogWarning(
+                        "Closed audit chain {ChainId} in tenant database {Index} has pending entries; they are not sealed.",
+                        chain,
+                        index
+                    );
+                    break;
+                case ChainPlace.Legacy:
+                    total += await _sealer.SealAsync(
+                        source,
+                        chain,
+                        Owner,
+                        index,
+                        cancellationToken
+                    );
+                    state.LegacyOpen = true;
+                    break;
+                default:
+                    state.Exclude(chain);
+                    AuditMetrics.ForeignChains.Add(1, Tag(index));
+                    _logger.LogWarning(
+                        "Audit chain {ChainId} has pending entries in tenant database {Index} but does not name it; it is not sealed there.",
+                        chain,
+                        index
+                    );
+                    break;
+            }
+        }
+        bool more = await state.Scan.RunAsync(
+            async () =>
+            {
+                if (
+                    await SealingTargets.ScanAsync(
+                        source,
+                        _sealer,
+                        index,
+                        _options.ChainsPerPass,
+                        state.Scan,
+                        chain =>
+                            AuditChainClosing.Classify(chain, index)
+                            == ChainPlace.Own,
+                        cancellationToken
+                    )
+                )
+                {
+                    return true;
+                }
+                // Once per scan, after its last page.
+                if (state.LegacyOpen)
+                {
+                    state.LegacyOpen = await CloseLegacyChainsAsync(
+                        database,
+                        source,
+                        cancellationToken
+                    );
+                }
+                return false;
+            },
+            _options.PollInterval,
+            _options.CheckpointScanInterval,
+            _clock,
+            cancellationToken
+        );
+        return (total, more);
+    }
+
     private Task<long> SealTargetsPassAsync(
         CheckpointScanGate[]? scans,
         CancellationToken cancellationToken
@@ -342,15 +353,16 @@ public sealed class AuditTenantSealer : BackgroundService
     private static KeyValuePair<string, object?> Tag(short index) =>
         new("tasselli.database", index);
 
-    // Found work only when entries were sealed: the passes rerun such a
-    // database at once, so a checkpoint, a skipped chain or maintenance
-    // must not count, or a database would be passed without pause.
+    // Found work only when entries were sealed or another scan page follows:
+    // the passes rerun such a database at once, behind those already due, so
+    // a last page, a skipped chain or maintenance must not count, or a
+    // database would be passed without pause.
     private async ValueTask<bool> PassAsync(
         TenantDatabase database,
         CancellationToken cancellationToken
     )
     {
-        long sealedEntries = await SealDatabaseAsync(
+        (long sealedEntries, bool more) = await SealAndScanAsync(
             database,
             cancellationToken
         );
@@ -372,7 +384,7 @@ public sealed class AuditTenantSealer : BackgroundService
                 );
             }
         }
-        return sealedEntries > 0;
+        return sealedEntries > 0 || more;
     }
 
     // Closes the open legacy chains of a database; true while one stays open.
@@ -635,8 +647,10 @@ public sealed class AuditTenantSealer : BackgroundService
         private readonly HashSet<string> _excluded = new(
             StringComparer.Ordinal
         );
-        private long _nextScan;
+        private readonly CheckpointScanGate _exclusions = new();
         private long _nextMaintenance = nextMaintenance;
+
+        public CheckpointScanGate Scan { get; } = new();
 
         public bool? MapsTables { get; set; }
 
@@ -644,10 +658,17 @@ public sealed class AuditTenantSealer : BackgroundService
         // sets it again.
         public bool LegacyOpen { get; set; } = true;
 
-        public string[] Excluded()
+        // Cleared once per scan interval, whatever the scan does, so foreign
+        // and closed chains are counted again.
+        public string[] Excluded(long now, long interval)
         {
             lock (_gate)
             {
+                if (_exclusions.Due(now, interval))
+                {
+                    _exclusions.Close(now, interval);
+                    _excluded.Clear();
+                }
                 return [.. _excluded];
             }
         }
@@ -657,22 +678,6 @@ public sealed class AuditTenantSealer : BackgroundService
             lock (_gate)
             {
                 _excluded.Add(chain);
-            }
-        }
-
-        // A due scan also clears the excluded chains, so foreign and closed
-        // chains are counted again once per scan interval.
-        public bool TakeScan(long now, long interval)
-        {
-            lock (_gate)
-            {
-                if (now < _nextScan)
-                {
-                    return false;
-                }
-                _nextScan = now + interval;
-                _excluded.Clear();
-                return true;
             }
         }
 
