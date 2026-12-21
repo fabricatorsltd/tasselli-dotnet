@@ -17,7 +17,7 @@ namespace Tasselli.Authentication.EntityFrameworkCore;
 public sealed class EfLoginContinuationStore<TContext>(
     IDbContextFactory<TContext> factory,
     IAuthenticationStateProtector protector
-) : ILoginContinuationStore
+) : ILoginContinuationStore, ILoginContinuationShortcuts
     where TContext : DbContext
 {
     /// <summary>Rows each purge statement deletes at most, 1 to 1000; 500 by default.</summary>
@@ -32,87 +32,16 @@ public sealed class EfLoginContinuationStore<TContext>(
 
     internal EfStrongAuthenticationStore<TContext>? Accounts { get; init; }
 
-    public async Task CreateAsync(
+    public Task CreateAsync(
         LoginContinuation continuation,
         CancellationToken cancellationToken
-    )
-    {
-        ArgumentNullException.ThrowIfNull(continuation);
-        if (
-            continuation.Id == Guid.Empty
-            || continuation.TokenHash.Length != 64
-            || continuation.BindingHash.Length != 64
-            || continuation.ConsumedAt is not null
-            || continuation.Attempts != 0
-            || continuation.ExpiresAt <= continuation.CreatedAt
-        )
-        {
-            throw new ArgumentException(
-                "Invalid login continuation.",
-                nameof(continuation)
-            );
-        }
-        string key = AuthenticationRules.SubjectKey(continuation.Subject);
-        // The row needs its account row; OIDC-only and email-link-only hosts
-        // may have none yet. A competing insert makes the commit return
-        // false, and the row exists either way.
-        // The registered store, when it is this one, so the initialization
-        // event gets its access context and chain rows like any other.
-        EfStrongAuthenticationStore<TContext> accounts = Accounts
-            ?? new(factory, protector);
-        if (
-            await accounts.ReadAsync(continuation.Subject, cancellationToken)
-            is null
-        )
-        {
-            await accounts.TryCommitAsync(
-                new(
-                    AuthenticationRules.Empty(continuation.Subject),
-                    -1,
-                    null,
-                    continuation.CreatedAt,
-                    1,
-                    "Authentication.SubjectInitialized"
-                ),
-                cancellationToken
-            );
-        }
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
-        context.Add(
-            new LoginContinuationRecord
-            {
-                Id = continuation.Id,
-                TokenHash = continuation.TokenHash,
-                AccountKey = key,
-                BindingHash = continuation.BindingHash,
-                Version = 0,
-                CreatedUtcTicks = continuation.CreatedAt.UtcTicks,
-                ExpiresUtcTicks = continuation.ExpiresAt.UtcTicks,
-                Attempts = 0,
-                ProtectedPayload = Protect(
-                    continuation.Id,
-                    new Payload(
-                        continuation.Subject,
-                        continuation.ApplicationId,
-                        continuation.PrimaryMethod,
-                        continuation.VerifiedAt,
-                        continuation.Epoch,
-                        continuation.Methods,
-                        continuation.Persistent,
-                        continuation.ProductContext,
-                        continuation.ExternalIdentity,
-                        continuation.EmailLinkLogin,
-                        continuation.Resolution,
-                        continuation.Deferred,
-                        continuation.Access
-                    )
-                ),
-            }
-        );
-        await context.SaveChangesAsync(cancellationToken);
-    }
+    ) => CreateAsync(continuation, false, cancellationToken);
+
+    Task ILoginContinuationShortcuts.CreateAsync(
+        LoginContinuation continuation,
+        bool accountExists,
+        CancellationToken cancellationToken
+    ) => CreateAsync(continuation, accountExists, cancellationToken);
 
     public async Task<LoginContinuation?> FindAsync(
         Guid id,
@@ -374,6 +303,110 @@ public sealed class EfLoginContinuationStore<TContext>(
                 return total;
             }
         }
+    }
+
+    private async Task CreateAsync(
+        LoginContinuation continuation,
+        bool accountExists,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(continuation);
+        if (
+            continuation.Id == Guid.Empty
+            || continuation.TokenHash.Length != 64
+            || continuation.BindingHash.Length != 64
+            || continuation.ConsumedAt is not null
+            || continuation.Attempts != 0
+            || continuation.ExpiresAt <= continuation.CreatedAt
+        )
+        {
+            throw new ArgumentException(
+                "Invalid login continuation.",
+                nameof(continuation)
+            );
+        }
+        string key = AuthenticationRules.SubjectKey(continuation.Subject);
+        // An account the caller read through the registered store, which is
+        // this one, is there; an insert that still misses it (an erasure
+        // meanwhile) takes the checked path below.
+        if (accountExists && Accounts is not null)
+        {
+            try
+            {
+                await InsertAsync(continuation, key, cancellationToken);
+                return;
+            }
+            catch (DbUpdateException) { }
+        }
+        // The row needs its account row; OIDC-only and email-link-only hosts
+        // may have none yet. A competing insert makes the commit return
+        // false, and the row exists either way.
+        // The registered store, when it is this one, so the initialization
+        // event gets its access context and chain rows like any other.
+        EfStrongAuthenticationStore<TContext> accounts = Accounts
+            ?? new(factory, protector);
+        if (
+            await accounts.ReadAsync(continuation.Subject, cancellationToken)
+            is null
+        )
+        {
+            await accounts.TryCommitAsync(
+                new(
+                    AuthenticationRules.Empty(continuation.Subject),
+                    -1,
+                    null,
+                    continuation.CreatedAt,
+                    1,
+                    "Authentication.SubjectInitialized"
+                ),
+                cancellationToken
+            );
+        }
+        await InsertAsync(continuation, key, cancellationToken);
+    }
+
+    private async Task InsertAsync(
+        LoginContinuation continuation,
+        string key,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        context.Add(
+            new LoginContinuationRecord
+            {
+                Id = continuation.Id,
+                TokenHash = continuation.TokenHash,
+                AccountKey = key,
+                BindingHash = continuation.BindingHash,
+                Version = 0,
+                CreatedUtcTicks = continuation.CreatedAt.UtcTicks,
+                ExpiresUtcTicks = continuation.ExpiresAt.UtcTicks,
+                Attempts = 0,
+                ProtectedPayload = Protect(
+                    continuation.Id,
+                    new Payload(
+                        continuation.Subject,
+                        continuation.ApplicationId,
+                        continuation.PrimaryMethod,
+                        continuation.VerifiedAt,
+                        continuation.Epoch,
+                        continuation.Methods,
+                        continuation.Persistent,
+                        continuation.ProductContext,
+                        continuation.ExternalIdentity,
+                        continuation.EmailLinkLogin,
+                        continuation.Resolution,
+                        continuation.Deferred,
+                        continuation.Access
+                    )
+                ),
+            }
+        );
+        await context.SaveChangesAsync(cancellationToken);
     }
 
     private string Protect(Guid id, Payload payload)

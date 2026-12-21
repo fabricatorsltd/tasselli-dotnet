@@ -366,22 +366,23 @@ public static partial class IdentityEndpoints
                             // The size of the product context, before any
                             // password is verified.
                             LoginFlowService.CheckStart(start);
-                            PasswordLoginResult result =
-                                await passwords.VerifyLoginAsync(
-                                    new(input.Login, input.Password, client)
-                                    {
-                                        NetworkPartition =
-                                            start.NetworkPartition,
-                                    },
-                                    false,
-                                    http.RequestAborted
-                                );
+                            (
+                                PasswordLoginResult result,
+                                AuthenticationAccount? read
+                            ) = await passwords.VerifyLoginReadAsync(
+                                new(input.Login, input.Password, client)
+                                {
+                                    NetworkPartition = start.NetworkPartition,
+                                },
+                                http.RequestAborted
+                            );
                             return Ok(
                                 await LoginValueAsync(
                                     http,
                                     transport,
                                     await flow.StartAsync(
                                         result,
+                                        read,
                                         start,
                                         http.RequestAborted
                                     )

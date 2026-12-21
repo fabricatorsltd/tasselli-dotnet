@@ -285,64 +285,7 @@ public sealed class LoginFlowService
         PasswordLoginResult result,
         LoginStart start,
         CancellationToken ct = default
-    )
-    {
-        ArgumentNullException.ThrowIfNull(result);
-        switch (result.Status)
-        {
-            case PasswordLoginStatus.Failed:
-                throw Refused(
-                    new StrongAuthenticationException(
-                        "Authentication.InvalidCredentials"
-                    )
-                );
-            case PasswordLoginStatus.Throttled:
-                throw Refused(
-                    new StrongAuthenticationException(
-                        "Authentication.AttemptsExceeded"
-                    )
-                    {
-                        RetryAfterSeconds = result.RetryAfterSeconds ?? 1,
-                    }
-                );
-            case PasswordLoginStatus.Blocked when !result.HasSecondFactor:
-                throw Refused(Blocked(result.BlockedReason));
-        }
-        if (
-            result
-            is not {
-                Subject: { } subject,
-                VerifiedAt: { } verifiedAt,
-                Epoch: { } epoch,
-            }
-        )
-        {
-            throw new ArgumentException(
-                "The password login result carries no verified subject.",
-                nameof(result)
-            );
-        }
-        return StartAsync(
-            subject,
-            LoginMethods.Password,
-            verifiedAt,
-            epoch,
-            start,
-            result.Status == PasswordLoginStatus.Blocked
-                ? new AccountResolution(
-                    subject,
-                    AccountResolutionStatus.Blocked
-                )
-                {
-                    Reason = result.BlockedReason,
-                }
-                : null,
-            null,
-            null,
-            result.Proof,
-            ct
-        );
-    }
+    ) => StartAsync(result, null, start, ct);
 
     /// <summary>OIDC callback: stores a continuation and returns its token without finishing; FinishAsync replaces it with the finish request's options.</summary>
     public async Task<string> StartDeferredAsync(
@@ -755,6 +698,81 @@ public sealed class LoginFlowService
         return identity;
     }
 
+    // read: the account PasswordCredentialService read before the hash, used
+    // in place of the reads that follow while it is the result's subject at
+    // the result's epoch. The epoch check, the account version CAS of the
+    // completion and RetryReadAsync refuse it once anything moved.
+    internal Task<LoginStep> StartAsync(
+        PasswordLoginResult result,
+        AuthenticationAccount? read,
+        LoginStart start,
+        CancellationToken ct
+    )
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        switch (result.Status)
+        {
+            case PasswordLoginStatus.Failed:
+                throw Refused(
+                    new StrongAuthenticationException(
+                        "Authentication.InvalidCredentials"
+                    )
+                );
+            case PasswordLoginStatus.Throttled:
+                throw Refused(
+                    new StrongAuthenticationException(
+                        "Authentication.AttemptsExceeded"
+                    )
+                    {
+                        RetryAfterSeconds = result.RetryAfterSeconds ?? 1,
+                    }
+                );
+            case PasswordLoginStatus.Blocked when !result.HasSecondFactor:
+                throw Refused(Blocked(result.BlockedReason));
+        }
+        if (
+            result
+            is not {
+                Subject: { } subject,
+                VerifiedAt: { } verifiedAt,
+                Epoch: { } epoch,
+            }
+        )
+        {
+            throw new ArgumentException(
+                "The password login result carries no verified subject.",
+                nameof(result)
+            );
+        }
+        return StartAsync(
+            subject,
+            LoginMethods.Password,
+            verifiedAt,
+            epoch,
+            start,
+            result.Status == PasswordLoginStatus.Blocked
+                ? new AccountResolution(
+                    subject,
+                    AccountResolutionStatus.Blocked
+                )
+                {
+                    Reason = result.BlockedReason,
+                }
+                : null,
+            null,
+            null,
+            result.Proof,
+            ct,
+            read: read is not null
+            && read.Subject == subject
+            && read.SecurityVersion == epoch.SecurityVersion
+            && read.SessionVersion == epoch.SessionVersion
+            && read.CredentialVersion == epoch.CredentialVersion
+                ? read
+                : null
+        );
+    }
+
     internal async Task<LoginStep> StartAsync(
         AuthenticationSubject subject,
         LoginMethods method,
@@ -768,7 +786,8 @@ public sealed class LoginFlowService
         CancellationToken ct,
         (Guid Id, string Secret)? token = null,
         LoginAccessState? carried = null,
-        bool laterStep = false
+        bool laterStep = false,
+        AuthenticationAccount? read = null
     )
     {
         // The finish of a deferred login is traced by FinishAsync.
@@ -792,6 +811,7 @@ public sealed class LoginFlowService
                     token,
                     carried,
                     laterStep,
+                    read,
                     ct
                 )
             );
@@ -1015,6 +1035,7 @@ public sealed class LoginFlowService
                 start.DeviceKey,
                 current.Resolution,
                 access,
+                null,
                 ct
             )
             : StrongAuthenticationMethods.None;
@@ -1452,6 +1473,7 @@ public sealed class LoginFlowService
         (Guid Id, string Secret)? token,
         LoginAccessState? carried,
         bool laterStep,
+        AuthenticationAccount? read,
         CancellationToken ct
     )
     {
@@ -1483,6 +1505,7 @@ public sealed class LoginFlowService
             start.DeviceKey,
             resolution,
             access,
+            read,
             ct
         );
         if (
@@ -1513,7 +1536,17 @@ public sealed class LoginFlowService
             Resolution = resolution,
             Access = access,
         };
-        await Continuations().CreateAsync(created, ct);
+        if (
+            read is not null
+            && Continuations() is ILoginContinuationShortcuts store
+        )
+        {
+            await store.CreateAsync(created, true, ct);
+        }
+        else
+        {
+            await Continuations().CreateAsync(created, ct);
+        }
         if (methods != StrongAuthenticationMethods.None)
         {
             // A remembered factor the client presented may stand for the
@@ -1540,7 +1573,7 @@ public sealed class LoginFlowService
             };
         }
         // The token lets a caller resend after a lost response.
-        return await FinishPrimaryAsync(created, start, minted, ct) with
+        return await FinishPrimaryAsync(created, start, minted, ct, read) with
         {
             Continuation = issued,
         };
@@ -1575,12 +1608,14 @@ public sealed class LoginFlowService
         string? namedKey,
         AccountResolution? resolution,
         LoginAccessState? access,
+        AuthenticationAccount? read,
         CancellationToken ct
     )
     {
         bool force = Forced(access);
         bool blocked = resolution?.Status == AccountResolutionStatus.Blocked;
-        AuthenticationAccount account = await _accounts.ReadAsync(subject, ct)
+        AuthenticationAccount account = read
+            ?? await _accounts.ReadAsync(subject, ct)
             ?? AuthenticationRules.Empty(subject);
         StrongAuthenticationMethods enrolled =
             (account.Totp is null ? default : StrongAuthenticationMethods.Totp)
@@ -1757,7 +1792,8 @@ public sealed class LoginFlowService
         LoginContinuation current,
         LoginStart start,
         AuthenticationTicket? minted,
-        CancellationToken ct
+        CancellationToken ct,
+        AuthenticationAccount? read = null
     )
     {
         string requestHash = RequestHash(start.RequestId);
@@ -1782,7 +1818,12 @@ public sealed class LoginFlowService
                 ? held
                 : await _actorScope.RunAsAsync(
                     Actor(current, start.Client),
-                    () => _proofs.CompletePrimaryLoginAsync(current.Epoch, ct)
+                    () =>
+                        _proofs.CompletePrimaryLoginAsync(
+                            current.Epoch,
+                            ct,
+                            read
+                        )
                 );
         return await CompleteAsync(
             reserved,

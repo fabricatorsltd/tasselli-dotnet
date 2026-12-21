@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics.Metrics;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security;
 using Tasselli.Application.Security.ActionLimits;
@@ -691,9 +692,37 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
     /// the continuation). Every result past the password check carries the
     /// LoginEpoch read before the hash.
     /// </summary>
+    internal Task<PasswordLoginResult> VerifyLoginAsync(
+        PasswordLoginRequest request,
+        bool mint,
+        CancellationToken cancellationToken
+    ) => VerifyLoginAsync(request, mint, null, cancellationToken);
+
+    /// <summary>VerifyLoginAsync without mint for the login endpoint, with the account read before the hash when the result carries a subject, for LoginFlowService.StartAsync.</summary>
+    internal async Task<(
+        PasswordLoginResult Result,
+        AuthenticationAccount? Account
+    )> VerifyLoginReadAsync(
+        PasswordLoginRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        var read = new StrongBox<AuthenticationAccount?>();
+        PasswordLoginResult result = await VerifyLoginAsync(
+            request,
+            false,
+            read,
+            cancellationToken
+        );
+        return (result, read.Value);
+    }
+
+    // accountRead receives the account read before the hash once the
+    // result is past the password check.
     internal async Task<PasswordLoginResult> VerifyLoginAsync(
         PasswordLoginRequest request,
         bool mint,
+        StrongBox<AuthenticationAccount?>? accountRead,
         CancellationToken cancellationToken
     )
     {
@@ -873,6 +902,8 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             return new(PasswordLoginStatus.Failed);
         }
 
+        // Every result from here on carries the subject and this epoch.
+        accountRead?.Value = account;
         try
         {
             // Best effort and not cancellable: a verified password keeps its

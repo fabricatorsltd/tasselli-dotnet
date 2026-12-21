@@ -990,7 +990,8 @@ public sealed partial class StrongAuthenticationService(
     /// <summary>The login flow's overload: the account read that mints the proof must still be at epoch, else Authentication.InvalidProof.</summary>
     internal async Task<AuthenticationTicket> CompletePrimaryLoginAsync(
         LoginEpoch? epoch,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        AuthenticationAccount? read = null
     )
     {
         AuthenticationActor actor = await ActorAsync(cancellationToken);
@@ -1003,10 +1004,15 @@ public sealed partial class StrongAuthenticationService(
         );
         RequirePrimary(actor, policy);
         RequireMethod(policy, StrongAuthenticationMethods.Primary);
-        AuthenticationAccount account = await AccountAsync(
-            subject,
-            cancellationToken
-        );
+        // read: the account the password check read, in place of a new
+        // read. Its epoch check then holds by construction; the version CAS
+        // of the commit and RetryReadAsync refuse it once a security,
+        // session or credential version moved.
+        CheckSubject(subject);
+        AuthenticationAccount account =
+            read is not null && read.Subject == subject
+                ? read
+                : await AccountAsync(subject, cancellationToken);
         CheckLoginEpoch(epoch, account);
         if (
             !AuthenticationRules.Meets(

@@ -14,3 +14,15 @@ internal interface IAccountCommitStore
         CancellationToken cancellationToken
     );
 }
+
+// The EF login continuation store, for the login flow. accountExists: the
+// flow read the subject's account through the registered account store, so
+// the create skips its own existence read.
+internal interface ILoginContinuationShortcuts
+{
+    Task CreateAsync(
+        LoginContinuation continuation,
+        bool accountExists,
+        CancellationToken cancellationToken
+    );
+}
