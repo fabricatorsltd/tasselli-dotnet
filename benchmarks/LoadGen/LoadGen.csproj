@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <AssemblyName>loadgen</AssemblyName>
+        <RootNamespace>Tasselli.Benchmarks.LoadGen</RootNamespace>
+        <!-- Workstation concurrent GC: short gen0 pauses on the sending
+             threads instead of server GC heaps on every generator core. -->
+        <ServerGarbageCollection>false</ServerGarbageCollection>
+        <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+        <TieredPGO>true</TieredPGO>
+    </PropertyGroup>
+</Project>
