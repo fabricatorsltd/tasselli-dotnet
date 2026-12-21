@@ -145,6 +145,8 @@ public sealed record WebhookDeliveryCheck(
 // Zero is not a decision: a default value is refused like a failure.
 public enum WebhookGateDecision { Send = 1, Skip = 2, Disable = 3 }
 
+public static class WebhookKeys { public const string ChallengeType = "tasselli.webhook.challenge"; }
+
 public interface IWebhookVerification
 {
     /// <summary>Queues a challenge and returns its delivery id.</summary>
@@ -255,14 +257,14 @@ Any other answer leaves the rows alone.
   cleared, so the rule covers retries, expired leases, redelivery and
   recovery. A row attempted before can still be collapsed by another one.
 - **No signal is lost** when a consumer has one subscription for the type, or
-  deduplicates per subscription. One that deduplicates across two can answer
-  200 to a first attempt without reading the feed, and the rows that attempt
-  ends are then lost if the other subscription does not send them. The guide
-  makes this a requirement of the flag. Under it, a row read in step 1 belongs
-  to a message committed before the POST began, so a receiver that reads the
-  feed on that POST sees its change. A row that appears later is not in the list. Each message keeps
-  its own row, age, URL rule and subject keys, so expiry, a URL change,
-  disabling, erasure and redelivery work as in RFC 0013.
+  deduplicates per subscription. One that deduplicates across two can answer 200
+  to a first attempt without reading the feed, and the rows that attempt ends
+  are then lost if the other subscription does not send them. The guide makes
+  this a requirement of the flag. Under it, a row read in step 1 belongs to a
+  message committed before the POST began, so a receiver that reads the feed on
+  that POST sees its change. A row that appears later is not in the list. Each
+  message keeps its own row, age, URL rule and subject keys, so expiry, a URL
+  change, disabling, erasure and redelivery work as in RFC 0013.
 - **Failures cost a spare signal, never a missing one.** The read has a budget
   of 2 seconds; a store error or timeout gives an empty list and the delivery
   is sent. A row claimed meanwhile is no longer `Pending` and is sent. A crash
@@ -345,12 +347,13 @@ not raise `Version`, like the other writes of the dispatcher.
   sent at the same moment. A host that wants it calls `SendChallengeAsync`
   after `CreateAsync`.
 
-**The answer.** The sender reads a challenge's response within the existing
-1 KiB cap. It is confirmed when the status is 200 and the body is a JSON
-object whose top-level string `challenge` equals the nonce (compared in fixed
-time). An endpoint that reflects the request fails, because there the nonce is
-inside `data`. The content type is not checked, and a compressed body is not
-decoded, so it does not match.
+**The answer.** The sender reads a challenge's response within the existing 1
+KiB cap. It is confirmed when the status is 200 and the body is a JSON object
+whose top-level string `challenge` equals the nonce (compared in fixed time). An
+endpoint that reflects the request fails, because there the nonce is inside
+`data`. A repeated member name is refused. The cap cuts the reply, so a longer
+one is judged by its first 1 KiB. The content type is not checked, and a
+compressed body is not decoded, so it does not match.
 
 - Confirmed: in one transaction the subscription gets `VerifiedAt = now`, and
   `Enabled` if it was `Unverified`, only while its `UrlChangedAt` is the one
@@ -363,7 +366,9 @@ decoded, so it does not match.
 
 **Before verification** a test is refused with `Webhooks.NotVerified` (409,
 new) when the option is on, `VerifiedAt` is null and the subscription is not
-`Enabled`: the challenge is the only thing sent to an unproven endpoint.
+`Enabled`: no event data is sent without a proof. A test queued before the
+subscription became `Unverified` may still arrive, and carries only the
+subscription id.
 Messages published meanwhile add no delivery. Plain recovery can fetch those
 created since the subscription's creation and its last URL change.
 
