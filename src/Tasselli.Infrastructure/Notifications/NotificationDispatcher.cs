@@ -35,6 +35,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     private readonly Lock _gate = new();
     private readonly Dictionary<short, Lease> _held = [];
     private readonly Dictionary<short, long> _maintenanceDue = [];
+    private readonly Dictionary<short, long> _readPurgeDue = [];
     private readonly ITenantDatabaseRouter _router;
     private readonly NotificationTypeRegistry _registry;
     private readonly IServiceScopeFactory _scopes;
@@ -384,8 +385,8 @@ internal sealed partial class NotificationDispatcher : BackgroundService
 
     // Retention of one database: expired notifications with everything that
     // hangs from them, finished realtime rows after a day, finished digests
-    // after 30 days, expired unsubscribe targets and read rows covered by a
-    // read-all watermark.
+    // after 30 days, expired unsubscribe targets and, once a day, read rows
+    // covered by a read-all watermark.
     internal async Task MaintainAsync(
         TenantDatabase database,
         CancellationToken cancellationToken
@@ -403,13 +404,18 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            long[] edge = await notifications
+            long[] due = await notifications
                 .Where(row => row.ExpiresUtcTicks <= now)
                 .OrderBy(row => row.ExpiresUtcTicks)
-                .Skip(batch - 1)
+                .Take(batch)
                 .Select(row => row.ExpiresUtcTicks)
-                .Take(1)
                 .ToArrayAsync(cancellationToken);
+            if (due.Length == 0)
+            {
+                // Nothing expired: the child deletes would match nothing.
+                break;
+            }
+            long[] edge = due.Length < batch ? [] : [due[^1]];
             long until = edge.Length == 0 ? now : edge[0];
             IQueryable<NotificationRecord> expired = notifications.Where(row =>
                 row.ExpiresUtcTicks <= until
@@ -490,6 +496,10 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             batch,
             cancellationToken
         );
+        if (!TakeReadPurge(database.Index))
+        {
+            return;
+        }
         IQueryable<NotificationReadMarkRecord> marks =
             context.Set<NotificationReadMarkRecord>();
         await MailStoreParts.DeleteBeforeAsync(
@@ -771,6 +781,23 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             );
 
     private long Now() => _clock.GetUtcNow().UtcTicks;
+
+    // The read rows a watermark covers have no index to find them, so the
+    // purge walks the table; once a day per database is enough, since a
+    // covered row only costs space and is hidden by the watermark.
+    private bool TakeReadPurge(short index)
+    {
+        long now = Now();
+        lock (_gate)
+        {
+            if (_readPurgeDue.TryGetValue(index, out long due) && now < due)
+            {
+                return false;
+            }
+            _readPurgeDue[index] = now + TimeSpan.FromDays(1).Ticks;
+            return true;
+        }
+    }
 
     private bool TakeMaintenance(short index)
     {

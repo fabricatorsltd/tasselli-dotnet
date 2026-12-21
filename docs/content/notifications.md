@@ -658,11 +658,12 @@ the packaged one. `ReplaceChanged` puts the packaged rows back over edits.
 Each database runs the purge every `MaintenanceInterval`, in batches of
 `PurgeBatchSize`: expired notifications with their texts, mentions, reads,
 deliveries and recipient rows; realtime deliveries one day after they ended;
-finished digests after 30 days; unsubscribe targets once expired; and read
-rows covered by the subject's read-all watermark. Mail outbox markers follow
-`MailOutboxOptions.MarkerRetention`, which never purges by default; keep it at
-least the notification lifetime plus the retry window (for example 120 days)
-so a late retry cannot send a mail twice.
+finished digests after 30 days; unsubscribe targets once expired; and, once a
+day per database and node, read rows covered by the subject's read-all
+watermark. Mail outbox markers follow `MailOutboxOptions.MarkerRetention`,
+which never purges by default; keep it at least the notification lifetime plus
+the retry window (for example 120 days) so a late retry cannot send a mail
+twice.
 
 ## One-click unsubscribe
 

@@ -704,8 +704,9 @@ ricevono il testo memorizzato e quelli inglesi quello incluso.
 Ogni database esegue la pulizia ogni `MaintenanceInterval`, a blocchi di
 `PurgeBatchSize`: le notifiche scadute con testi, menzioni, letture, consegne
 e righe dei destinatari; le consegne realtime un giorno dopo la fine; i
-digest conclusi dopo 30 giorni; i target di disiscrizione scaduti; le righe
-di lettura coperte dal watermark di lettura totale del soggetto. I marker
+digest conclusi dopo 30 giorni; i target di disiscrizione scaduti; e, una volta al
+giorno per database e nodo, le righe di lettura coperte dal watermark di
+lettura totale del soggetto. I marker
 dell'outbox seguono `MailOutboxOptions.MarkerRetention`, che di default non
 pulisce mai; tienilo almeno pari alla durata della notifica più la finestra
 dei tentativi (per esempio 120 giorni), così un tentativo tardivo non può

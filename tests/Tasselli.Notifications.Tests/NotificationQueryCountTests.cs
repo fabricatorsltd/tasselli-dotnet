@@ -141,6 +141,58 @@ public sealed class NotificationQueryCountTests
     }
 
     [Fact]
+    public async Task RetentionRunsNoChildDeletesWhenNothingExpiredAndPurgesReadRowsOncePerDay()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        await fixture.PublishAsync(Publication("a/1", "s-1"));
+        NotificationDispatcher dispatcher =
+            fixture.Services.GetRequiredService<NotificationDispatcher>();
+        fixture.Commands.Recording = true;
+
+        await dispatcher.MaintainAsync(Database, default);
+
+        Assert.DoesNotContain(
+            fixture.Commands.Executed,
+            command =>
+                command.Text.StartsWith("DELETE", StringComparison.Ordinal)
+                && command.Text.Contains(
+                    "notification_texts",
+                    StringComparison.Ordinal
+                )
+        );
+        Assert.Contains(
+            fixture.Commands.Executed,
+            command =>
+                command.Text.Contains(
+                    "notification_reads",
+                    StringComparison.Ordinal
+                )
+        );
+        while (fixture.Commands.Executed.TryDequeue(out _)) { }
+
+        await dispatcher.MaintainAsync(Database, default);
+
+        Assert.DoesNotContain(
+            fixture.Commands.Executed,
+            command =>
+                command.Text.Contains(
+                    "notification_reads",
+                    StringComparison.Ordinal
+                )
+        );
+        fixture.Clock.Advance(TimeSpan.FromDays(1) + TimeSpan.FromMinutes(1));
+        await dispatcher.MaintainAsync(Database, default);
+        Assert.Contains(
+            fixture.Commands.Executed,
+            command =>
+                command.Text.Contains(
+                    "notification_reads",
+                    StringComparison.Ordinal
+                )
+        );
+    }
+
+    [Fact]
     public void PaddedListsGrowToThePowerOfTwoByRepeatingTheLastItem()
     {
         Assert.Equal([1], EfNotificationInbox.Padded([1]));
