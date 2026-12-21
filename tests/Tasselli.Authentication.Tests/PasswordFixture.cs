@@ -4,6 +4,7 @@ using System.Text;
 using Isopoh.Cryptography.Argon2;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security;
@@ -100,11 +101,13 @@ internal sealed class PasswordFixture : IAsyncDisposable
     public PasswordFixture(
         bool postgres = false,
         Action<PasswordCredentialOptions>? configure = null,
-        Action<IServiceCollection>? more = null
+        Action<IServiceCollection>? more = null,
+        IInterceptor[]? interceptors = null
     )
     {
         _postgres = postgres;
         var options = new DbContextOptionsBuilder<PasswordContext>();
+        options.AddInterceptors(interceptors ?? []);
         if (postgres)
         {
             TestServer.Use(options, "passwords", retry: true);

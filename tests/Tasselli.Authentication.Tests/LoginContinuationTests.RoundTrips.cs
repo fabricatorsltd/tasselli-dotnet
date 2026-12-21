@@ -303,6 +303,262 @@ public sealed partial class LoginContinuationTests
         );
     }
 
+    [Fact]
+    public Task APasswordLoginTakesItsCountedCommands() =>
+        CommandCountsAsync(postgres: false);
+
+    // The server never sends more than SQLite, which batches no statements;
+    // the same suite on SQL Server checks only that a wrong password and an
+    // unknown login match.
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAPasswordLoginTakesItsCountedCommands() =>
+        CommandCountsAsync(postgres: true);
+
+    private static async Task CommandCountsAsync(bool postgres)
+    {
+        var commands = new LoginCommands();
+        var transactions = new LoginTransactions();
+        await using var f = new PasswordFixture(
+            postgres,
+            interceptors: [commands, transactions]
+        );
+        await f.InitializeAsync();
+        await f.SeedAsync();
+        Harness h = new(
+            f,
+            new EfLoginContinuationStore<PasswordContext>(
+                f.Factory,
+                f.StateProtector
+            )
+            {
+                Accounts = f.Store,
+            }
+        );
+
+        async Task<(int Commands, int Transactions)> CountAsync(
+            string login,
+            string password,
+            string network
+        )
+        {
+            SessionClient client = PasswordFixture.NewClient();
+            commands.Clear();
+            transactions.Clear();
+            (PasswordLoginResult result, AuthenticationAccount? read) =
+                await f.Passwords.VerifyLoginReadAsync(
+                    new(login, password, client) { NetworkPartition = network },
+                    default
+                );
+            if (result.Status == PasswordLoginStatus.Succeeded)
+            {
+                Assert.Equal(
+                    LoginStepStatus.SignedIn,
+                    (
+                        await h.Flow.StartAsync(
+                            result,
+                            read,
+                            Start(client, network),
+                            default
+                        )
+                    ).Status
+                );
+            }
+            else
+            {
+                Assert.Equal(PasswordLoginStatus.Failed, result.Status);
+            }
+            return (commands.Count, transactions.Count);
+        }
+
+        // Every limit row new, then every row there: a wrong password and an
+        // unknown login take the same commands either way. The first correct
+        // password finds its name rows and makes its pair and network rows.
+        (int, int) wrongCold = await CountAsync(
+            "alice@example.com",
+            "wrong password",
+            "198.51.100.1"
+        );
+        (int, int) unknownCold = await CountAsync(
+            "nobody@example.com",
+            "wrong password",
+            "198.51.100.2"
+        );
+        (int, int) wrong = await CountAsync(
+            "alice@example.com",
+            "wrong password",
+            "198.51.100.1"
+        );
+        (int, int) unknown = await CountAsync(
+            "nobody@example.com",
+            "wrong password",
+            "198.51.100.2"
+        );
+        (int, int) successNewNetwork = await CountAsync(
+            "alice@example.com",
+            PasswordFixture.Password,
+            "198.51.100.3"
+        );
+        (int, int) success = await CountAsync(
+            "alice@example.com",
+            PasswordFixture.Password,
+            "198.51.100.3"
+        );
+
+        Assert.Equal(wrongCold, unknownCold);
+        Assert.Equal(wrong, unknown);
+        // Commands and transaction commands (BEGIN, COMMIT, ROLLBACK and
+        // savepoints) on SQLite: before these counts were 23 and 14, 15 and
+        // 2, 45 and 18, 41 and 12.
+        (int, int)[] sqlite = [(15, 6), (12, 2), (33, 10), (31, 8)];
+        (int, int)[] counted = [wrongCold, wrong, successNewNetwork, success];
+        if (!postgres)
+        {
+            Assert.Equal(sqlite, counted);
+        }
+        else if (!TestServer.UsesSqlServer)
+        {
+            Assert.All(sqlite.Zip(counted), pair =>
+                Assert.True(
+                    pair.Second.Item1 <= pair.First.Item1
+                        && pair.Second.Item2 <= pair.First.Item2,
+                    pair.ToString()
+                )
+            );
+        }
+    }
+
+    private sealed class LoginCommands : DbCommandInterceptor
+    {
+        private int _count;
+
+        public int Count => Volatile.Read(ref _count);
+
+        public void Clear() => Volatile.Write(ref _count, 0);
+
+        public override ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Interlocked.Increment(ref _count);
+            return base.ReaderExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+
+        public override ValueTask<
+            InterceptionResult<int>
+        > NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Interlocked.Increment(ref _count);
+            return base.NonQueryExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+
+        public override ValueTask<
+            InterceptionResult<object>
+        > ScalarExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<object> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Interlocked.Increment(ref _count);
+            return base.ScalarExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+    }
+
+    // BEGIN, COMMIT, ROLLBACK and every savepoint command.
+    private sealed class LoginTransactions : DbTransactionInterceptor
+    {
+        private int _count;
+
+        public int Count => Volatile.Read(ref _count);
+
+        public void Clear() => Volatile.Write(ref _count, 0);
+
+        public override ValueTask<
+            InterceptionResult<DbTransaction>
+        > TransactionStartingAsync(
+            DbConnection connection,
+            TransactionStartingEventData eventData,
+            InterceptionResult<DbTransaction> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Interlocked.Increment(ref _count);
+            return base.TransactionStartingAsync(
+                connection,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction,
+            TransactionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default
+        ) => Counted(result);
+
+        public override ValueTask<InterceptionResult> TransactionRollingBackAsync(
+            DbTransaction transaction,
+            TransactionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default
+        ) => Counted(result);
+
+        public override ValueTask<InterceptionResult> CreatingSavepointAsync(
+            DbTransaction transaction,
+            TransactionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default
+        ) => Counted(result);
+
+        public override ValueTask<InterceptionResult> ReleasingSavepointAsync(
+            DbTransaction transaction,
+            TransactionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default
+        ) => Counted(result);
+
+        public override ValueTask<InterceptionResult> RollingBackToSavepointAsync(
+            DbTransaction transaction,
+            TransactionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default
+        ) => Counted(result);
+
+        private ValueTask<InterceptionResult> Counted(InterceptionResult result)
+        {
+            Interlocked.Increment(ref _count);
+            return ValueTask.FromResult(result);
+        }
+    }
+
     private sealed class AccountReads : DbCommandInterceptor
     {
         private int _count;
