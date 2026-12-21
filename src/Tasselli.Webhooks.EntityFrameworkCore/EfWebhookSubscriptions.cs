@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Data;
+using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Tasselli.Application.Auditing;
@@ -635,10 +636,11 @@ internal sealed partial class EfWebhookSubscriptions(
         CancellationToken cancellationToken
     )
     {
-        if (!StandardWebhookSigner.TryParseSecret(secret, out _))
+        if (!StandardWebhookSigner.TryParseSecret(secret, out byte[] key))
         {
             throw new WebhookException(WebhookErrors.Invalid);
         }
+        CryptographicOperations.ZeroMemory(key);
         return await AddSecretAsync(
             scope,
             id,

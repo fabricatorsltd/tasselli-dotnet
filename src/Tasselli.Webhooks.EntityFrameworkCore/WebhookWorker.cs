@@ -412,7 +412,15 @@ internal sealed partial class WebhookWorker(
     }
 
     // Sends one claimed row and marks it. Internal for the stale-lease test.
-    internal async Task ProcessAsync(WebhookDeliveryRecord row)
+    internal Task ProcessAsync(WebhookDeliveryRecord row) =>
+        ProcessAsync(row, []);
+
+    // Keys receives the decoded signing keys, zeroed when the send is over or
+    // does not happen. Internal for the test that reads them back.
+    internal async Task ProcessAsync(
+        WebhookDeliveryRecord row,
+        List<byte[]> keys
+    )
     {
         if (row.LeaseToken is not { } token)
         {
@@ -466,80 +474,91 @@ internal sealed partial class WebhookWorker(
             await EndAsync(row, token, WebhookDeliveryEndReason.Unreadable);
             return;
         }
-        // A secret that does not open is skipped; the others still sign.
-        List<byte[]> keys = [];
-        foreach (WebhookSecretRecord secret in loaded.Secrets)
+        Guid[] waiting;
+        WebhookSendOutcome outcome;
+        try
         {
-            string text;
-            try
+            // A secret that does not open is skipped; the others still sign.
+            foreach (WebhookSecretRecord secret in loaded.Secrets)
             {
-                text = runtime.Secrets.Unprotect(
-                    WebhookProtection.Secret(
-                        Settings.ProtectionAuthority,
-                        databaseIndex,
+                string text;
+                try
+                {
+                    text = runtime.Secrets.Unprotect(
+                        WebhookProtection.Secret(
+                            Settings.ProtectionAuthority,
+                            databaseIndex,
+                            row.SubscriptionId,
+                            secret.Id
+                        ),
+                        secret.Protected
+                    );
+                }
+                catch (CryptographicException error)
+                    when (WebhookProtection.DoesNotOpen(error))
+                {
+                    runtime.Logger.LogError(
+                        "Webhook secret {SecretId} of subscription {SubscriptionId} on database {Index} did not open.",
+                        secret.Id,
                         row.SubscriptionId,
-                        secret.Id
-                    ),
-                    secret.Protected
-                );
+                        databaseIndex
+                    );
+                    continue;
+                }
+                if (StandardWebhookSigner.TryParseSecret(text, out byte[] key))
+                {
+                    keys.Add(key);
+                }
             }
-            catch (CryptographicException error)
-                when (WebhookProtection.DoesNotOpen(error))
+            if (keys.Count == 0)
             {
-                runtime.Logger.LogError(
-                    "Webhook secret {SecretId} of subscription {SubscriptionId} on database {Index} did not open.",
-                    secret.Id,
+                await EndAsync(row, token, WebhookDeliveryEndReason.Unreadable);
+                return;
+            }
+            // Read before the gate and the POST, so the receiver is told after
+            // each of these happened. Only a first attempt: a receiver answers
+            // 2xx to a webhook-id it knows without acting on it.
+            waiting =
+                row.Attempts == 0 && runtime.Registry.Collapses(loaded.Type)
+                    ? await WaitingAsync(row, loaded.Type)
+                    : [];
+            if (
+                runtime.Ports.Gate is { } gate
+                && !await PassesGateAsync(gate, row, token, loaded)
+            )
+            {
+                return;
+            }
+            // Host shutdown never cancels a delivery that started: the send has
+            // its own timeout, and a cancelled delivery would be sent again.
+            if (!await RenewAsync(row.Id, token))
+            {
+                return;
+            }
+            // The attempt the renewal counted; the marks number and space it.
+            row.Attempts++;
+            outcome = await runtime.Sender!.SendAsync(
+                new WebhookSend(
+                    row.Scope,
                     row.SubscriptionId,
-                    databaseIndex
-                );
-                continue;
-            }
-            if (StandardWebhookSigner.TryParseSecret(text, out byte[] key))
+                    loaded.Url,
+                    row.MessageId,
+                    body,
+                    keys,
+                    loaded.Type == WebhookKeys.ChallengeType
+                        ? WebhookChallenge.Read(body)
+                        : null
+                ),
+                CancellationToken.None
+            );
+        }
+        finally
+        {
+            foreach (byte[] key in keys)
             {
-                keys.Add(key);
+                CryptographicOperations.ZeroMemory(key);
             }
         }
-        if (keys.Count == 0)
-        {
-            await EndAsync(row, token, WebhookDeliveryEndReason.Unreadable);
-            return;
-        }
-        // Read before the gate and the POST, so the receiver is told after
-        // each of these happened. Only a first attempt: a receiver answers 2xx
-        // to a webhook-id it knows without acting on it.
-        Guid[] waiting =
-            row.Attempts == 0 && runtime.Registry.Collapses(loaded.Type)
-                ? await WaitingAsync(row, loaded.Type)
-                : [];
-        if (
-            runtime.Ports.Gate is { } gate
-            && !await PassesGateAsync(gate, row, token, loaded)
-        )
-        {
-            return;
-        }
-        // Host shutdown never cancels a delivery that started: the send has
-        // its own timeout, and a cancelled delivery would be sent again.
-        if (!await RenewAsync(row.Id, token))
-        {
-            return;
-        }
-        // The attempt the renewal counted; the marks number and space it.
-        row.Attempts++;
-        WebhookSendOutcome outcome = await runtime.Sender!.SendAsync(
-            new WebhookSend(
-                row.Scope,
-                row.SubscriptionId,
-                loaded.Url,
-                row.MessageId,
-                body,
-                keys,
-                loaded.Type == WebhookKeys.ChallengeType
-                    ? WebhookChallenge.Read(body)
-                    : null
-            ),
-            CancellationToken.None
-        );
         if (runtime.Logger.IsEnabled(LogLevel.Information))
         {
             runtime.Logger.LogInformation(

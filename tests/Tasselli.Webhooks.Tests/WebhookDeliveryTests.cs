@@ -155,6 +155,107 @@ public sealed class WebhookDeliveryTests
     public Task ServerAnEndedSendPassesItsDatabaseAgainOnlyWithHalfTheSlotsFree() =>
         EndedHintsAsync(true);
 
+    // Whatever ends the attempt, no decoded key outlives it.
+    [Theory]
+    [InlineData("sent")]
+    [InlineData("challenge")]
+    [InlineData("skipped")]
+    [InlineData("gate-down")]
+    [InlineData("lease-lost")]
+    [InlineData("unreachable")]
+    public async Task TheDecodedSigningKeysAreClearedAfterTheAttempt(
+        string outcome
+    )
+    {
+        var gate = new ScriptedGate();
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(
+                configure: options =>
+                    options.VerifyEndpoints = outcome == "challenge",
+                extra: services =>
+                    services.AddSingleton<IWebhookDeliveryGate>(gate)
+            );
+        Guid subscription = await fixture.SubscribeAsync();
+        if (outcome == "challenge")
+        {
+            await fixture
+                .Services.GetRequiredService<IWebhookVerification>()
+                .SendChallengeAsync("tenant", subscription, default);
+        }
+        else
+        {
+            await fixture.PublishAsync();
+            await fixture.Worker().FanOutAsync(default);
+        }
+        if (outcome == "unreachable")
+        {
+            fixture.Network.Names["hooks.example.com"] =
+            [
+                IPAddress.Parse("10.0.0.5"),
+            ];
+        }
+        WebhookDeliveryRecord claimed = Assert.Single(
+            await fixture.Worker().ClaimAsync(default)
+        );
+        List<byte[]> keys = [];
+        bool decoded = false;
+        gate.Ask = (_, _) =>
+        {
+            decoded = keys.Count == 1 && keys[0].Any(value => value != 0);
+            if (outcome == "lease-lost")
+            {
+                fixture.Clock.Advance(TimeSpan.FromHours(1));
+            }
+            return outcome switch
+            {
+                "skipped" => new(WebhookGateDecision.Skip),
+                "gate-down" => throw new InvalidOperationException("down"),
+                _ => new(WebhookGateDecision.Send),
+            };
+        };
+
+        await fixture.Worker().ProcessAsync(claimed, keys);
+
+        Assert.True(decoded);
+        Assert.All(Assert.Single(keys), value => Assert.Equal(0, value));
+        Assert.Equal(
+            outcome is "sent" or "challenge" ? 1 : 0,
+            fixture.Receiver.Requests.Count
+        );
+    }
+
+    // Past 4,096 fresh keys nothing is dropped, and the limit of each key and
+    // its end after an hour stay exact.
+    [Fact]
+    public void ManySignalKeysKeepTheirLimitAndAreAllRaised()
+    {
+        const int Many = 5_000;
+        var written = new CapturedSignals();
+        var clock = new TestClock(WebhookStoreFixture.Start);
+        using ServiceProvider provider = new ServiceCollection()
+            .AddSingleton<ISecuritySignalWriter>(written)
+            .BuildServiceProvider();
+        var signals = new WebhookSignals(new WebhookPorts(provider), clock);
+        for (int round = 1; round <= 3; round++)
+        {
+            Raise();
+            Raise();
+            Assert.Equal(round * Many, written.Written.Count);
+            clock.Advance(TimeSpan.FromHours(1) - TimeSpan.FromSeconds(1));
+            Raise();
+            Assert.Equal(round * Many, written.Written.Count);
+            clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        void Raise()
+        {
+            for (int index = 0; index < Many; index++)
+            {
+                signals.UrlRefusedFor("scope" + index, null);
+            }
+        }
+    }
+
     [Theory]
     [InlineData("10.0.0.5")]
     [InlineData("127.0.0.1")]

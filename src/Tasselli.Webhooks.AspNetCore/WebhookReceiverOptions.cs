@@ -43,13 +43,16 @@ public sealed class WebhookReceiverOptions
 
     // The keys of the static secrets, or null when SecretsAsync is set or a
     // secret is refused.
-    internal WebhookReceiverKeys? StaticKeys()
+    internal WebhookReceiverKeys? StaticKeys() => StaticKeys([]);
+
+    // Keys receives what is decoded, zeroed when the answer is null. Internal
+    // for the test that reads them back.
+    internal WebhookReceiverKeys? StaticKeys(List<byte[]> keys)
     {
         if (SecretsAsync is not null || Secrets.IsDefaultOrEmpty)
         {
             return null;
         }
-        List<byte[]> keys = [];
         foreach (string secret in Secrets)
         {
             if (Scheme.HmacSettings is null)
@@ -61,6 +64,7 @@ public sealed class WebhookReceiverOptions
                     )
                 )
                 {
+                    Clear(keys);
                     return null;
                 }
                 keys.Add(key);
@@ -73,13 +77,27 @@ public sealed class WebhookReceiverOptions
                         < MinimumHmacSecretBytes
                 )
                 {
+                    Clear(keys);
                     return null;
                 }
                 keys.Add(Encoding.UTF8.GetBytes(secret));
             }
         }
         var result = new WebhookReceiverKeys("", keys);
-        return result.IsValid() ? result : null;
+        if (!result.IsValid())
+        {
+            Clear(keys);
+            return null;
+        }
+        return result;
+    }
+
+    internal static void Clear(IReadOnlyList<byte[]> keys)
+    {
+        foreach (byte[] key in keys)
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
     }
 }
 
@@ -153,10 +171,7 @@ internal sealed class WebhookReceiverOptionsValidator
         {
             return false;
         }
-        foreach (byte[] key in parsed.Keys)
-        {
-            CryptographicOperations.ZeroMemory(key);
-        }
+        WebhookReceiverOptions.Clear(parsed.Keys);
         return true;
     }
 

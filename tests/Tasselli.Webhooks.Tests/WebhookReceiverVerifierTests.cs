@@ -56,6 +56,52 @@ public sealed class WebhookReceiverVerifierTests
         Assert.Equal(Seconds, check.Timestamp);
     }
 
+    // A refused secret, or one too many, clears the keys decoded before it.
+    [Theory]
+    [InlineData(false, 1, true)]
+    [InlineData(false, 3, false)]
+    [InlineData(true, 1, true)]
+    [InlineData(true, 3, false)]
+    public void RefusedStaticSecretsLeaveNoDecodedKey(
+        bool hmac,
+        int valid,
+        bool invalid
+    )
+    {
+        string[] accepted =
+        [
+            .. Enumerable
+                .Range(0, valid)
+                .Select(_ => StandardWebhookSigner.GenerateSecret()),
+        ];
+        WebhookReceiverOptions Options(params string[] secrets) =>
+            new()
+            {
+                Scheme = hmac
+                    ? WebhookScheme.Hmac(settings =>
+                        settings.SignatureHeader = "X-Signature"
+                    )
+                    : WebhookScheme.Standard,
+                Secrets = [.. secrets],
+            };
+        List<byte[]> kept = [];
+        Assert.NotNull(Options(accepted).StaticKeys(kept));
+        Assert.All(kept, key => Assert.Contains(key, value => value != 0));
+
+        List<byte[]> cleared = [];
+        Assert.Null(
+            Options([
+                    .. accepted,
+                    invalid ? "short" : StandardWebhookSigner.GenerateSecret(),
+                ])
+                .StaticKeys(cleared)
+        );
+        Assert.Equal(invalid ? valid : valid + 1, cleared.Count);
+        Assert.All(cleared.SelectMany(key => key), value =>
+            Assert.Equal(0, value)
+        );
+    }
+
     [Fact]
     public void AStandardIdOutsidePrintableAsciiIsMalformed()
     {
