@@ -249,12 +249,18 @@ Any other answer leaves the rows alone.
 - **Only a first attempt collapses.** Consumers deduplicate by `webhook-id`, so
   a receiver that processed a message and lost the answer replies 200 to the
   retry without reading the feed again. A 2xx to a repeated id therefore says
-  nothing about later changes. `Attempts` is raised before the POST and never
+  nothing about later changes. An id also repeats through another subscription
+  of the scope that reaches the same consumer, which `Attempts` does not show:
+  see the condition below. `Attempts` is raised before the POST and never
   cleared, so the rule covers retries, expired leases, redelivery and
   recovery. A row attempted before can still be collapsed by another one.
-- **No signal is lost.** A row read in step 1 belongs to a message committed
-  before the POST began, so a receiver that reads the feed on that POST sees
-  its change. A row that appears later is not in the list. Each message keeps
+- **No signal is lost** when a consumer has one subscription for the type, or
+  deduplicates per subscription. One that deduplicates across two can answer
+  200 to a first attempt without reading the feed, and the rows that attempt
+  ends are then lost if the other subscription does not send them. The guide
+  makes this a requirement of the flag. Under it, a row read in step 1 belongs
+  to a message committed before the POST began, so a receiver that reads the
+  feed on that POST sees its change. A row that appears later is not in the list. Each message keeps
   its own row, age, URL rule and subject keys, so expiry, a URL change,
   disabling, erasure and redelivery work as in RFC 0013.
 - **Failures cost a spare signal, never a missing one.** The read has a budget
@@ -435,7 +441,9 @@ extended enums needs the new values.
   row claimed meanwhile is sent; more than 1,000 rows; a crash after the marks; other types, subscriptions and tests
   unaffected; recovery after an outage; erasure and a URL change of one
   message leave the others; two sends that collapse the same rows, on both
-  servers.
+  servers; two subscriptions of one consumer: a signal is lost when it
+  deduplicates across them, the documented limit, and none when it deduplicates
+  per subscription.
 - **Verification:** every row of the state table; a URL change followed by
   enable stays `Unverified`; a challenge answered after a URL change verifies
   nothing; wrong, nested, missing, oversized and non-JSON echoes; 201 with the
@@ -490,6 +498,8 @@ An unauthenticated caller reaches nothing new.
 - `DisableOnStatus` brings back the behavior RFC 0013 refused as a default.
 - Collapsing saves requests, not rows: a signal type still writes one delivery
   per message and subscription.
+- Collapsing asks for one subscription per consumer and type, or deduplication
+  per subscription, and Tasselli cannot check it.
 
 ## Rationale and alternatives
 
