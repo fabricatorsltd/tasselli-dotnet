@@ -304,6 +304,30 @@ public sealed class InteractiveSessionTests
         );
     }
 
+    [Fact]
+    public async Task APruneWithNothingToDoOnlyReads()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant live = await f.LoginAsync();
+        f.Base.Commands.Clear();
+
+        Assert.Equal(
+            0,
+            await f.Base.Store.PruneSessionsAsync(
+                f.Base.Clock.GetUtcNow(),
+                1000,
+                default
+            )
+        );
+
+        Assert.True(
+            f.Base.Commands.Count == 4 && f.Base.Commands.Of("SELECT", "") == 4,
+            f.Base.Commands.ToString()
+        );
+        await f.Sessions.AuthenticateAsync(live.AccessToken, f.Client(live));
+    }
+
     // The prune clears the retry window with the receipt; the used token is
     // still replay evidence, with the same request id or another.
     [Theory]

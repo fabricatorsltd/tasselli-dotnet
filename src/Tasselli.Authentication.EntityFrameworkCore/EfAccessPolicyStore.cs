@@ -1118,6 +1118,10 @@ internal sealed class EfAccessPolicyStore<TContext>
             .Select(row => row.AuditId)
             .Take(batchSize)
             .ToArrayAsync(cancellationToken);
+        if (expired.Length == 0)
+        {
+            return 0;
+        }
         return await context
             .Set<AuthenticationAuditAccessSourceRecord>()
             .Where(row => expired.Contains(row.AuditId))

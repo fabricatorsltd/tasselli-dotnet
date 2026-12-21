@@ -154,17 +154,43 @@ public sealed class EfActionLimiter<TContext>(
         return Result.Success();
     }
 
+    // The rows one purge statement deletes at most, so a long backlog never
+    // holds its locks in one statement.
+    internal int PurgeBatchSize { get; init; } = 500;
+
     /// <summary>Deletes rows whose every acquisition is outside its window.</summary>
-    public Task<int> PurgeAsync(
+    public async Task<int> PurgeAsync(
         DateTimeOffset now,
         CancellationToken cancellationToken = default
     )
     {
         long ticks = now.UtcTicks;
-        return context
+        IQueryable<ActionLimitRecord> purgeable = context
             .Set<ActionLimitRecord>()
-            .Where(row => row.ExpiresUtcTicks <= ticks)
-            .ExecuteDeleteAsync(cancellationToken);
+            .Where(row => row.ExpiresUtcTicks <= ticks);
+        int total = 0;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string[] keys = await purgeable
+                .OrderBy(row => row.ExpiresUtcTicks)
+                .ThenBy(row => row.KeyHash)
+                .Select(row => row.KeyHash)
+                .Take(PurgeBatchSize)
+                .ToArrayAsync(cancellationToken);
+            if (keys.Length == 0)
+            {
+                return total;
+            }
+            // The expiry again: a row renewed since the read stays.
+            total += await purgeable
+                .Where(row => keys.Contains(row.KeyHash))
+                .ExecuteDeleteAsync(cancellationToken);
+            if (keys.Length < PurgeBatchSize)
+            {
+                return total;
+            }
+        }
     }
 
     // Removes one acquisition recorded at acquiredAt from each key, in the

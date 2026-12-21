@@ -876,25 +876,28 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             .Select(value => value.Hash)
             .Take(batchSize)
             .ToArrayAsync(cancellationToken);
-        await context
-            .Set<InteractiveSessionTokenRecord>()
-            .Where(value => receipts.Contains(value.Hash))
-            .ExecuteUpdateAsync(
-                // The end of the window goes with the response, so the next
-                // pass does not walk the row again. A used token without one
-                // is past its window: a replay still revokes the family.
-                update =>
-                    update
-                        .SetProperty(
-                            value => value.ProtectedResponse,
-                            (string?)null
-                        )
-                        .SetProperty(
-                            value => value.RetryUntilUtcTicks,
-                            (long?)null
-                        ),
-                cancellationToken
-            );
+        if (receipts.Length > 0)
+        {
+            await context
+                .Set<InteractiveSessionTokenRecord>()
+                .Where(value => receipts.Contains(value.Hash))
+                .ExecuteUpdateAsync(
+                    // The end of the window goes with the response, so the next
+                    // pass does not walk the row again. A used token without one
+                    // is past its window: a replay still revokes the family.
+                    update =>
+                        update
+                            .SetProperty(
+                                value => value.ProtectedResponse,
+                                (string?)null
+                            )
+                            .SetProperty(
+                                value => value.RetryUntilUtcTicks,
+                                (long?)null
+                            ),
+                    cancellationToken
+                );
+        }
         string[] expired = await context
             .Set<InteractiveSessionTokenRecord>()
             .Where(value => value.ExpiresUtcTicks <= now.UtcTicks)
@@ -902,10 +905,14 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             .Select(value => value.Hash)
             .Take(batchSize)
             .ToArrayAsync(cancellationToken);
-        int deleted = await context
-            .Set<InteractiveSessionTokenRecord>()
-            .Where(value => expired.Contains(value.Hash))
-            .ExecuteDeleteAsync(cancellationToken);
+        int deleted = 0;
+        if (expired.Length > 0)
+        {
+            deleted += await context
+                .Set<InteractiveSessionTokenRecord>()
+                .Where(value => expired.Contains(value.Hash))
+                .ExecuteDeleteAsync(cancellationToken);
+        }
         Guid[] families = await context
             .Set<InteractiveSessionRecord>()
             .Where(value =>
@@ -916,10 +923,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             .Select(value => value.Id)
             .Take(batchSize)
             .ToArrayAsync(cancellationToken);
-        deleted += await context
-            .Set<InteractiveSessionRecord>()
-            .Where(value => families.Contains(value.Id))
-            .ExecuteDeleteAsync(cancellationToken);
+        if (families.Length > 0)
+        {
+            deleted += await context
+                .Set<InteractiveSessionRecord>()
+                .Where(value => families.Contains(value.Id))
+                .ExecuteDeleteAsync(cancellationToken);
+        }
         if (
             context.Model.FindEntityType(typeof(AuthenticationChallengeRecord))
             is null
@@ -936,11 +946,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             .Select(value => value.Key)
             .Take(batchSize)
             .ToArrayAsync(cancellationToken);
-        return deleted
-            + await context
-                .Set<AuthenticationChallengeRecord>()
-                .Where(value => challenges.Contains(value.Key))
-                .ExecuteDeleteAsync(cancellationToken);
+        return challenges.Length == 0
+            ? deleted
+            : deleted
+                + await context
+                    .Set<AuthenticationChallengeRecord>()
+                    .Where(value => challenges.Contains(value.Key))
+                    .ExecuteDeleteAsync(cancellationToken);
     }
 
     public Task<bool> LiftSessionRestrictionAsync(

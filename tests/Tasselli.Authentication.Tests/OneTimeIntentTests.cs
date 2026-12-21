@@ -634,6 +634,96 @@ public sealed class OneTimeIntentTests
     }
 
     [Fact]
+    public async Task APurgeDeletesABacklogInBatches()
+    {
+        var commands = new StoreCommands();
+        await using var f = new PrimitivesFixture(interceptors: [commands]);
+        await f.InitializeAsync();
+        var store = new EfOneTimeIntentStore<PrimitivesContext>(f)
+        {
+            PurgeBatchSize = 2,
+        };
+        OneTimeIntent intent = Intent("recovery");
+        for (int i = 0; i < 5; i++)
+        {
+            await store.AddAsync(intent with { Id = Guid.NewGuid() }, default);
+        }
+        OneTimeIntent kept = intent with
+        {
+            Id = Guid.NewGuid(),
+            ExpiresAt = intent.ExpiresAt.AddHours(1),
+        };
+        await store.AddAsync(kept, default);
+
+        commands.Clear();
+        DateTimeOffset cutoff = intent.ExpiresAt.AddTicks(1);
+        Assert.Equal(5, await store.PurgeAsync(cutoff, default));
+        Assert.Equal(3, commands.Of("DELETE", "one_time_intents"));
+        Assert.NotNull(await store.FindAsync(kept.Id, default));
+
+        commands.Clear();
+        Assert.Equal(0, await store.PurgeAsync(cutoff, default));
+        Assert.Equal(1, commands.Count);
+    }
+
+    // Stopped after its first batch, a purge keeps what it deleted and the
+    // next one finishes; a row renewed between the read of its key and the
+    // delete stays.
+    [Fact]
+    public async Task AStoppedPurgeResumesAndARenewedRowStays()
+    {
+        var commands = new StoreCommands();
+        await using var f = new PrimitivesFixture(interceptors: [commands]);
+        await f.InitializeAsync();
+        var store = new EfOneTimeIntentStore<PrimitivesContext>(f)
+        {
+            PurgeBatchSize = 2,
+        };
+        OneTimeIntent intent = Intent("recovery");
+        for (int i = 0; i < 5; i++)
+        {
+            await store.AddAsync(intent with { Id = Guid.NewGuid() }, default);
+        }
+        DateTimeOffset cutoff = intent.ExpiresAt.AddTicks(1);
+        using var stop = new CancellationTokenSource();
+        commands.After = _ => stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            store.PurgeAsync(cutoff, stop.Token)
+        );
+        commands.After = null;
+        Assert.Equal(3, await CountAsync());
+
+        // The rows of the next batch are renewed just before its delete.
+        commands.Before = text =>
+        {
+            if (!text.StartsWith("DELETE", StringComparison.Ordinal))
+            {
+                return;
+            }
+            commands.Before = null;
+            using PrimitivesContext other = f.CreateDbContext();
+            other
+                .Set<OneTimeIntentRecord>()
+                .OrderBy(row => row.Id)
+                .Take(1)
+                .ExecuteUpdate(update =>
+                    update.SetProperty(
+                        row => row.ExpiresUtcTicks,
+                        cutoff.AddHours(1).UtcTicks
+                    )
+                );
+        };
+        Assert.Equal(2, await store.PurgeAsync(cutoff, default));
+        Assert.Equal(1, await CountAsync());
+
+        async Task<int> CountAsync()
+        {
+            await using PrimitivesContext context = f.CreateDbContext();
+            return await context.Set<OneTimeIntentRecord>().CountAsync();
+        }
+    }
+
+    [Fact]
     public async Task ALoginOfTheMaximumLengthIsKeptAndOneMoreIsRefused()
     {
         await using var f = new PrimitivesFixture();

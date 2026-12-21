@@ -290,6 +290,12 @@ internal sealed class StoreCommands : DbCommandInterceptor
             && text.Contains(table, StringComparison.Ordinal)
         );
 
+    // Runs before each write that is no SaveChanges.
+    public Action<string>? Before { get; set; }
+
+    // Runs after each write that is no SaveChanges.
+    public Action<string>? After { get; set; }
+
     public void Clear() => _texts.Clear();
 
     public override string ToString() => string.Join("\n---\n", _texts);
@@ -314,7 +320,19 @@ internal sealed class StoreCommands : DbCommandInterceptor
         CancellationToken cancellationToken = default
     )
     {
+        Before?.Invoke(command.CommandText);
         _texts.Enqueue(command.CommandText);
+        return ValueTask.FromResult(result);
+    }
+
+    public override ValueTask<int> NonQueryExecutedAsync(
+        DbCommand command,
+        CommandExecutedEventData eventData,
+        int result,
+        CancellationToken cancellationToken = default
+    )
+    {
+        After?.Invoke(command.CommandText);
         return ValueTask.FromResult(result);
     }
 }

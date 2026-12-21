@@ -683,6 +683,58 @@ public sealed class ActionLimiterTests
     }
 
     [Fact]
+    public async Task APurgeRunsInBatchesAndACancellationKeepsThoseDone()
+    {
+        var commands = new StoreCommands();
+        await using var f = new PrimitivesFixture(interceptors: [commands]);
+        await f.InitializeAsync();
+        await AcquireAsync(
+            f,
+            Start,
+            [
+                .. Enumerable
+                    .Range(0, 5)
+                    .Select(i => new ActionLimitKey(
+                        "a",
+                        "p" + i,
+                        TimeSpan.FromHours(1),
+                        3
+                    )),
+                new("b", "p", TimeSpan.FromDays(1), 3),
+            ]
+        );
+        await using PrimitivesContext db = f.CreateDbContext();
+        var limiter = new EfActionLimiter<PrimitivesContext>(db, Options)
+        {
+            PurgeBatchSize = 2,
+        };
+        commands.Clear();
+        using var stop = new CancellationTokenSource();
+        commands.After = text =>
+        {
+            if (text.StartsWith("DELETE", StringComparison.Ordinal))
+            {
+                stop.Cancel();
+            }
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            limiter.PurgeAsync(Start.AddHours(1), stop.Token)
+        );
+        commands.After = null;
+        Assert.Equal(4, await db.Set<ActionLimitRecord>().CountAsync());
+
+        commands.Clear();
+        Assert.Equal(3, await limiter.PurgeAsync(Start.AddHours(1)));
+        Assert.Equal(2, commands.Of("DELETE", "action_limits"));
+        Assert.Equal(1, await db.Set<ActionLimitRecord>().CountAsync());
+
+        // Nothing left to delete, so nothing is deleted.
+        commands.Clear();
+        Assert.Equal(0, await limiter.PurgeAsync(Start.AddHours(1)));
+        Assert.Equal(1, commands.Count);
+    }
+
+    [Fact]
     public async Task AReleaseValidatesItsKeysAndSkipsAKeyWithoutARow()
     {
         await using var f = new PrimitivesFixture();

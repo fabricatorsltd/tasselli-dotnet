@@ -227,6 +227,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             .Select(row => row.AuditId)
             .Take(batchSize)
             .ToArrayAsync(cancellationToken);
+        if (expired.Length == 0)
+        {
+            return 0;
+        }
         return await context
             .Set<AuthenticationAccessContextRecord>()
             .Where(row => expired.Contains(row.AuditId))
