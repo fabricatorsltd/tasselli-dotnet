@@ -1144,24 +1144,28 @@ public sealed partial class InteractiveSessionService(
                     "Authentication.MfaLoginRequired"
                 );
         }
-        SessionGrant? grant = await store.RefreshSessionAsync(
-            new(
-                hash,
-                SecretHash(requestId),
-                _options.ApplicationId,
-                client,
-                NewCredentials(),
-                principal.Policy,
-                clock.GetUtcNow(),
-                _options.AccessLifetime,
-                _options.RefreshLifetime,
-                _options.RetryWindow
+        var request = new SessionRefresh(
+            hash,
+            SecretHash(requestId),
+            _options.ApplicationId,
+            client,
+            NewCredentials(),
+            principal.Policy,
+            clock.GetUtcNow(),
+            _options.AccessLifetime,
+            _options.RefreshLifetime,
+            _options.RetryWindow
+        )
+        {
+            AbsoluteLimit = limit,
+        };
+        SessionGrant? grant = store is ISessionShortcuts shortcuts
+            ? await shortcuts.RefreshSessionAsync(
+                request,
+                state.Authentication.Subject,
+                cancellationToken
             )
-            {
-                AbsoluteLimit = limit,
-            },
-            cancellationToken
-        );
+            : await store.RefreshSessionAsync(request, cancellationToken);
         if (grant is null)
         {
             // The EF store answers null after committing a replay revoke; any

@@ -197,6 +197,121 @@ public sealed class SessionRoundTripTests
             evaluator.FactorsAsync(h.Subject, default, fresh: true, seed: seed);
     }
 
+    // The session read, then under the lock the account row and one query
+    // for the token and its session.
+    [Fact]
+    public async Task ARefreshReadsTheSessionTheAccountAndTheTokenOnce()
+    {
+        await using var h = new Harness();
+        await h.InitializeAsync();
+        SessionGrant grant = await h.LoginAsync();
+
+        h.Commands.Clear();
+        SessionGrant next = await h.RefreshAsync(grant);
+
+        Assert.True(h.Commands.Of("SELECT", "") == 3, h.Commands.ToString());
+        Assert.Equal(1, h.Commands.Of("UPDATE", "authentication_accounts"));
+        await h.AuthenticateAsync(next);
+    }
+
+    // The subject the caller names only picks the row to lock: a token of
+    // another account is refused under it, and nothing rotates.
+    [Fact]
+    public async Task ARefreshRefusesATokenOfAnotherAccountOrOneThatIsGone()
+    {
+        await using var h = new Harness();
+        await h.InitializeAsync();
+        SessionGrant grant = await h.LoginAsync();
+        var other = new AuthenticationSubject(
+            "cloud",
+            TestUserIds.Of("user-2")
+        );
+        await h.EnrollAsync(other);
+        ISessionShortcuts store = h.Base.Store;
+
+        Assert.Equal(
+            "Authentication.InvalidSession",
+            await CodeAsync(() =>
+                store.RefreshSessionAsync(h.Rotation(grant), other, default)
+            )
+        );
+        await using (PasswordContext context = h.Base.Factory.CreateDbContext())
+        {
+            Assert.False(
+                await context
+                    .Set<InteractiveSessionTokenRecord>()
+                    .AnyAsync(row => row.UsedUtcTicks != null)
+            );
+            // Pruned after the caller read the session.
+            await context
+                .Set<InteractiveSessionTokenRecord>()
+                .ExecuteDeleteAsync();
+        }
+        Assert.Equal(
+            "Authentication.InvalidSession",
+            await CodeAsync(() =>
+                store.RefreshSessionAsync(h.Rotation(grant), h.Subject, default)
+            )
+        );
+    }
+
+    [Fact]
+    public Task SqliteConcurrentRefreshesOfOneTokenRotateItOnce() =>
+        ConcurrentRefreshesAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresConcurrentRefreshesOfOneTokenRotateItOnce() =>
+        ConcurrentRefreshesAsync(postgres: true);
+
+    // Different requests with one token: the account lock comes before the
+    // read of the token, so one rotates and the others see it used.
+    private static async Task ConcurrentRefreshesAsync(bool postgres)
+    {
+        await using var h = new Harness(postgres);
+        await h.InitializeAsync();
+        SessionGrant grant = await h.LoginAsync();
+
+        string[] results = await Task.WhenAll(
+            Enumerable
+                .Range(0, 8)
+                .Select(_ =>
+                    Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await h.RefreshAsync(grant);
+                            return "rotated";
+                        }
+                        catch (StrongAuthenticationException error)
+                        {
+                            return error.Code;
+                        }
+                    })
+                )
+        );
+
+        Assert.Single(results, "rotated");
+        Assert.Equal(
+            7,
+            results.Count(code => code == "Authentication.RefreshConflict")
+        );
+        await using PasswordContext context = h.Base.Factory.CreateDbContext();
+        Assert.Equal(
+            2,
+            await context
+                .Set<InteractiveSessionTokenRecord>()
+                .CountAsync(row => row.Kind == 1)
+        );
+        Assert.Equal(
+            1,
+            await context
+                .Set<AuthenticationAuditRecord>()
+                .CountAsync(row =>
+                    row.EventCode == "Authentication.SessionRefreshed"
+                )
+        );
+    }
+
     private static SessionClient Client(SessionGrant grant) =>
         new(grant.Session.Profile, grant.Session.ClientId, grant.Binding);
 
@@ -277,14 +392,50 @@ public sealed class SessionRoundTripTests
                 .AuthenticateAsync(grant.AccessToken, Client(grant));
         }
 
-        public async Task EnrollAsync()
+        public async Task<SessionGrant> RefreshAsync(SessionGrant grant)
+        {
+            using IServiceScope scope = Base.NewScope();
+            return await scope
+                .ServiceProvider.GetRequiredService<InteractiveSessionService>()
+                .RefreshAsync(
+                    grant.RefreshToken,
+                    InteractiveSessionService.NewRequestId(),
+                    Client(grant)
+                );
+        }
+
+        public SessionRefresh Rotation(SessionGrant grant) =>
+            new(
+                AuthenticationRules.Hash(grant.RefreshToken),
+                AuthenticationRules.Hash(AuthenticationRules.Token()),
+                "test-product",
+                Client(grant),
+                new(
+                    AuthenticationRules.Token(),
+                    AuthenticationRules.Token(),
+                    AuthenticationRules.Token()
+                ),
+                new(
+                    AuthenticationAssurance.Primary,
+                    StrongAuthenticationMethods.Primary,
+                    TimeSpan.FromDays(30)
+                ),
+                Base.Clock.GetUtcNow(),
+                TimeSpan.FromMinutes(5),
+                TimeSpan.FromDays(14),
+                TimeSpan.FromSeconds(30)
+            );
+
+        public Task EnrollAsync() => EnrollAsync(Subject);
+
+        public async Task EnrollAsync(AuthenticationSubject subject)
         {
             AuthenticationAccount? read = await Base.Store.ReadAsync(
-                Subject,
+                subject,
                 default
             );
             AuthenticationAccount account = read
-                ?? AuthenticationRules.Empty(Subject);
+                ?? AuthenticationRules.Empty(subject);
             Assert.True(
                 await Base.Store.TryCommitAsync(
                     new(

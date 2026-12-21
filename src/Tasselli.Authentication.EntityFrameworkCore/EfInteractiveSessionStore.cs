@@ -405,29 +405,42 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         SessionRefresh request,
         CancellationToken cancellationToken
     ) =>
+        ((ISessionShortcuts)this).RefreshSessionAsync(
+            request,
+            null,
+            cancellationToken
+        );
+
+    Task<SessionGrant?> ISessionShortcuts.RefreshSessionAsync(
+        SessionRefresh request,
+        AuthenticationSubject? subject,
+        CancellationToken cancellationToken
+    ) =>
         SessionTransactionAsync<SessionGrant?>(
             async context =>
             {
-                string? key = await AccountForTokenAsync(
-                    context,
-                    request.TokenHash,
-                    cancellationToken
-                ) ?? throw InvalidSession();
+                string key = subject is not null
+                    ? AuthenticationRules.SubjectKey(subject)
+                    : await AccountForTokenAsync(
+                        context,
+                        request.TokenHash,
+                        cancellationToken
+                    ) ?? throw InvalidSession();
                 AuthenticationAccount account = DecodeAccount(
                     await LockAccountAsync(context, key, cancellationToken)
                 );
-                InteractiveSessionTokenRecord token = await context
-                    .Set<InteractiveSessionTokenRecord>()
-                    .SingleAsync(
-                        value => value.Hash == request.TokenHash,
-                        cancellationToken
-                    );
-                InteractiveSessionRecord session = await context
-                    .Set<InteractiveSessionRecord>()
-                    .SingleAsync(
-                        value => value.Id == token.SessionId,
-                        cancellationToken
-                    );
+                // Both tracked, and read only under the account lock: the
+                // use of the token decides between a rotation and a replay.
+                var found = await (
+                    from stored in context.Set<InteractiveSessionTokenRecord>()
+                    join family in context.Set<InteractiveSessionRecord>()
+                        on stored.SessionId equals family.Id
+                    where stored.Hash == request.TokenHash
+                    select new { stored, family }
+                ).SingleOrDefaultAsync(cancellationToken)
+                    ?? throw InvalidSession();
+                InteractiveSessionTokenRecord token = found.stored;
+                InteractiveSessionRecord session = found.family;
                 RequireSession(
                     session,
                     account,

@@ -55,6 +55,15 @@ internal interface ISessionShortcuts : IAccountSource
         DateTimeOffset now,
         CancellationToken cancellationToken
     );
+
+    // RefreshSessionAsync for a token whose session the caller just read:
+    // the store locks the account of subject instead of looking it up (null),
+    // and refuses under that lock a token of any other account.
+    Task<SessionGrant?> RefreshSessionAsync(
+        SessionRefresh request,
+        AuthenticationSubject? subject,
+        CancellationToken cancellationToken
+    );
 }
 
 internal interface IAccountSource
