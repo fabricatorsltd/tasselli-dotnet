@@ -103,10 +103,13 @@ public sealed class PasswordResetTests
             );
         }
 
+        r.IntentCommands.Clear();
         Assert.Equal(
             PasswordResetStatus.Completed,
             await r.Reset.CompleteAsync(link.Token, NewPassword)
         );
+        // The policy check and the consumption share one read of the link.
+        Assert.Equal(1, r.IntentCommands.Of("SELECT", "one_time_intents"));
         Assert.Equal(
             PasswordResetStatus.AlreadyUsed,
             await r.Reset.CompleteAsync(link.Token, NewPassword)

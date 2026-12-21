@@ -133,7 +133,8 @@ internal sealed class CountingPolicyProvider : IIdentityPolicyProvider
 
 internal sealed class ResetFixture : IAsyncDisposable
 {
-    public PrimitivesFixture Intents { get; } = new();
+    public StoreCommands IntentCommands { get; } = new();
+    public PrimitivesFixture Intents { get; }
     public RecordingMailer Mailer { get; } = new();
     public SessionPrincipalSource Principals { get; }
     public PasswordFixture F { get; }
@@ -146,6 +147,7 @@ internal sealed class ResetFixture : IAsyncDisposable
         Action<IServiceCollection>? more = null
     )
     {
+        Intents = new(interceptors: [IntentCommands]);
         Principals = new(new("cloud", TestUserIds.Of("user-1")));
         F = new PasswordFixture(
             configure: options =>

@@ -864,6 +864,15 @@ public sealed partial class EmailLinkLoginTests
                 .GetProperty("code")
                 .GetString()
         );
+
+        // The next link is read once: the consumption decides on that read.
+        token = await RequestAsync(client, mailer);
+        race.Finds = 0;
+        JsonElement signedIn = await LoginHost.ValueAsync(
+            await CompleteAsync(client, token, requestId)
+        );
+        Assert.Equal("signedIn", signedIn.GetProperty("status").GetString());
+        Assert.Equal(1, race.Finds);
     }
 
     [Fact]
@@ -1345,6 +1354,8 @@ public sealed partial class EmailLinkLoginTests
     private sealed class ConcurrentConsumption
     {
         public bool Armed { get; set; }
+
+        public int Finds { get; set; }
     }
 
     // When armed, the next consumption is won by "another call": the row is
@@ -1362,7 +1373,11 @@ public sealed partial class EmailLinkLoginTests
         public Task<OneTimeIntent?> FindAsync(
             Guid id,
             CancellationToken cancellationToken
-        ) => inner.FindAsync(id, cancellationToken);
+        )
+        {
+            race.Finds++;
+            return inner.FindAsync(id, cancellationToken);
+        }
 
         public async Task<bool> TryConsumeAsync(
             Guid id,

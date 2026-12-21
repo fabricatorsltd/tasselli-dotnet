@@ -118,39 +118,7 @@ public sealed partial class OneTimeIntentService(
         {
             return invalid;
         }
-        long credentialVersion = await currentVersion(
-            intent.Subject,
-            cancellationToken
-        );
-        DateTimeOffset now = clock.GetUtcNow();
-        if (
-            await store.TryConsumeAsync(
-                id,
-                hash,
-                purpose,
-                credentialVersion,
-                now,
-                cancellationToken
-            )
-        )
-        {
-            return new(
-                OneTimeIntentStatus.Redeemed,
-                intent with
-                {
-                    ConsumedAt = now,
-                }
-            );
-        }
-        OneTimeIntent? current = await store.FindAsync(id, cancellationToken);
-        OneTimeIntentStatus status =
-            current is null ? OneTimeIntentStatus.Invalid
-            : current.ConsumedAt is not null ? OneTimeIntentStatus.AlreadyUsed
-            : current.ExpiresAt <= now ? OneTimeIntentStatus.Expired
-            : current.CredentialVersion != credentialVersion
-                ? OneTimeIntentStatus.CredentialChanged
-            : OneTimeIntentStatus.Invalid;
-        return new(status, null);
+        return await ConsumeAsync(intent, currentVersion, cancellationToken);
     }
 
     /// <summary>Marks a redeemed intent's follow-up as done; false if not consumed or already finished.</summary>
@@ -332,6 +300,57 @@ public sealed partial class OneTimeIntentService(
                 ? new(OneTimeIntentStatus.AlreadyUsed, null)
             : intent.ExpiresAt <= now ? new(OneTimeIntentStatus.Expired, null)
             : new(OneTimeIntentStatus.Redeemed, intent);
+    }
+
+    // Spends an intent FindRedeemableAsync returned for the caller's token,
+    // so its secret and purpose matched. The conditional write alone decides:
+    // one consumed, revoked or expired since that read is refused by it.
+    internal async Task<OneTimeIntentRedemption> ConsumeAsync(
+        OneTimeIntent intent,
+        Func<
+            AuthenticationSubject,
+            CancellationToken,
+            ValueTask<long>
+        > currentVersion,
+        CancellationToken cancellationToken
+    )
+    {
+        long credentialVersion = await currentVersion(
+            intent.Subject,
+            cancellationToken
+        );
+        DateTimeOffset now = clock.GetUtcNow();
+        if (
+            await store.TryConsumeAsync(
+                intent.Id,
+                intent.TokenHash,
+                intent.Purpose,
+                credentialVersion,
+                now,
+                cancellationToken
+            )
+        )
+        {
+            return new(
+                OneTimeIntentStatus.Redeemed,
+                intent with
+                {
+                    ConsumedAt = now,
+                }
+            );
+        }
+        OneTimeIntent? current = await store.FindAsync(
+            intent.Id,
+            cancellationToken
+        );
+        OneTimeIntentStatus status =
+            current is null ? OneTimeIntentStatus.Invalid
+            : current.ConsumedAt is not null ? OneTimeIntentStatus.AlreadyUsed
+            : current.ExpiresAt <= now ? OneTimeIntentStatus.Expired
+            : current.CredentialVersion != credentialVersion
+                ? OneTimeIntentStatus.CredentialChanged
+            : OneTimeIntentStatus.Invalid;
+        return new(status, null);
     }
 
     // Shared with LoginFlowService, whose tokens have the same format.

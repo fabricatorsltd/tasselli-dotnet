@@ -279,9 +279,8 @@ public sealed class EmailLinkLoginService
         // A password or factor change since the link was issued moved the
         // credential version, so the link no longer redeems.
         OneTimeIntentRedemption redemption = await _intents.ConsumeAsync(
-            token,
-            purpose,
-            epoch.CredentialVersion,
+            found,
+            (_, _) => ValueTask.FromResult(epoch.CredentialVersion),
             ct
         );
         if (redemption.Status == OneTimeIntentStatus.AlreadyUsed)

@@ -572,8 +572,7 @@ public sealed class PasswordResetService
                 ? ActorKey
                 : await IssuerAsync(found, cancellationToken);
         OneTimeIntentRedemption redemption = await _intents.ConsumeAsync(
-            token,
-            found.Purpose,
+            found,
             CredentialVersionAsync,
             cancellationToken
         );
