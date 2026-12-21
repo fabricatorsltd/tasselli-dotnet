@@ -282,7 +282,12 @@ internal static class WebhookReceiverFilter
             context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
             return;
         }
-        byte[]? body = await ReadAsync(context, options.MaximumBodyBytes);
+        byte[]? body = await ReadAsync(
+            context.Request.Body,
+            context.Request.ContentLength,
+            options.MaximumBodyBytes,
+            context.RequestAborted
+        );
         if (body is null)
         {
             Count(logger, name, TooLarge);
@@ -455,37 +460,60 @@ internal static class WebhookReceiverFilter
         await ReleaseAsync(store, key, claim.LeaseToken, logger, name);
     }
 
-    // Null when the body is over the limit.
-    private static async Task<byte[]?> ReadAsync(
-        HttpContext context,
-        int maximum
+    // Null when the body is over the limit. The declared length sizes a buffer
+    // only once at least a sixteenth of that size has arrived, so a caller
+    // that declares a large body and sends none of it pins nothing.
+    internal static async Task<byte[]?> ReadAsync(
+        Stream body,
+        long? declared,
+        int maximum,
+        CancellationToken cancellationToken
     )
     {
-        using var buffer = new MemoryStream();
-        byte[] chunk = new byte[16_384];
+        byte[] buffer = new byte[Math.Min(1024, maximum)];
+        byte[]? extra = null;
+        int length = 0;
         while (true)
         {
-            int read = await context.Request.Body.ReadAsync(
-                chunk.AsMemory(
-                    0,
-                    (int)Math.Min(chunk.Length, maximum + 1L - buffer.Length)
-                ),
-                context.RequestAborted
-            );
+            int read;
+            if (length < buffer.Length)
+            {
+                read = await body.ReadAsync(
+                    buffer.AsMemory(length),
+                    cancellationToken
+                );
+            }
+            else
+            {
+                // One more byte tells a full buffer that is the whole body
+                // from a longer one, whatever length was declared.
+                extra ??= new byte[1];
+                read = await body.ReadAsync(extra, cancellationToken);
+                if (read > 0)
+                {
+                    if (length == maximum)
+                    {
+                        return null;
+                    }
+                    Array.Resize(ref buffer, Grown(length, declared, maximum));
+                    buffer[length] = extra[0];
+                }
+            }
             if (read == 0)
             {
-                return buffer.ToArray();
+                // The request body from here on: exact, and never pooled.
+                return length == buffer.Length ? buffer : buffer[..length];
             }
-            await buffer.WriteAsync(
-                chunk.AsMemory(0, read),
-                context.RequestAborted
-            );
-            if (buffer.Length > maximum)
-            {
-                return null;
-            }
+            length += read;
         }
     }
+
+    private static int Grown(int length, long? declared, int maximum) =>
+        (int)(
+            declared is { } known && known > length && known <= maximum
+                ? Math.Min(known, length * 16L)
+                : Math.Min(maximum, length * 2L)
+        );
 
     private static async Task ReleaseAsync(
         IWebhookReceiptStore store,
