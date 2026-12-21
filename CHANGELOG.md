@@ -237,6 +237,21 @@
   for every subscription; otherwise a signal can be lost. A type without the
   flag runs the same queries as before, and no migration is needed. Clients of
   the routes see `collapsed`, on deliveries that are `delivered` (RFC 0015).
+- Webhooks: `WebhookOptions.VerifyEndpoints`, off by default, sends events only
+  to an endpoint that echoed a signed challenge. New subscriptions, and enabled
+  ones whose URL changes, are then `Unverified`, a new state, and receive
+  nothing but the challenge that `IWebhookVerification.SendChallengeAsync` or
+  the new `POST {prefix}/subscriptions/{id}/verify` route sends. Subscriptions
+  that are already enabled stay enabled. A test before the proof answers the new
+  `Webhooks.NotVerified`, and a 2xx without the echo ends the challenge with the
+  new end reason `Unconfirmed`. Migration: every host that maps the webhook
+  tables, also with the option off, generates one for the nullable column
+  `webhook_subscriptions.VerifiedUtcTicks`, and applies it before the new
+  version starts. Code that switches over `WebhookSubscriptionState` or
+  `WebhookDeliveryEndReason` needs the new values. With the option on, clients
+  of the routes see the state `unverified`, the reason `unconfirmed` and
+  `verifiedAt`; update a page that shows subscriptions before you turn it on
+  (RFC 0015).
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to

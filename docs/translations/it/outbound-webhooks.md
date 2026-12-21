@@ -92,7 +92,9 @@ ospitato, il suggerimento di lavoro e la cancellazione del soggetto. Richiede un
 `IBinarySecretProtector`; l'avvio fallisce senza. Le migrazioni le generi tu:
 Tasselli mappa sei tabelle (`webhook_subscriptions`, `webhook_secrets`,
 `webhook_messages`, `webhook_message_subjects`, `webhook_deliveries` e
-`webhook_attempts`) e non ne distribuisce nessuna.
+`webhook_attempts`) e non ne distribuisce nessuna. Un database creato prima che
+esistesse `VerifyEndpoints` ha bisogno di una colonna nullable in più,
+`webhook_subscriptions.VerifiedUtcTicks`, anche se l'opzione resta spenta.
 
 Pubblica dentro la transazione che modifica il record, come per una
 notifica:
@@ -217,13 +219,13 @@ internal sealed class TenantWebhookGate(ITenantDirectory tenants) : IWebhookDeli
   gate che continua a fallire per un tipo di evento rallenta il resto di quel
   tenant, anche di ore dietro un lungo arretrato di quel tipo.
 - **Rispondi in fretta.** Il gate gira per ogni tentativo, compresi nuovi
-  tentativi, riconsegne e messaggi di prova, e occupa uno slot di invio.
-  Rispondi dalla memoria o con una sola lettura indicizzata, e usa una factory
-  di contesti se legge un database.
-- Un messaggio di prova il cui controllo fallisce finisce subito con
-  `Attempted`, così la prova successiva aspetta solo il solito minuto.
-  `Disable` per la prova di una sottoscrizione già disabilitata rifiuta solo la
-  prova.
+  tentativi, riconsegne, messaggi di prova e challenge, e occupa uno slot di
+  invio. Rispondi dalla memoria o con una sola lettura indicizzata, e usa una
+  factory di contesti se legge un database.
+- Un messaggio di prova o una [challenge](doc:outbound-webhooks#verify-endpoints)
+  il cui controllo fallisce finisce subito con `Attempted`, così quello
+  successivo aspetta solo il solito minuto. `Disable` per uno dei due, quando la
+  sottoscrizione non è abilitata, rifiuta solo quell'invio.
 - `Disable` vale solo per la sottoscrizione come l'ha letta il dispatcher. Se
   intanto una persona l'ha modificata, non cambia nulla e il gate è interpellato
   di nuovo dopo il lease. Un tenant può riabilitare la sottoscrizione; il gate è
@@ -283,6 +285,92 @@ Che cosa aspettarsi:
   consegne in attesa non si possono leggere entro 2 secondi, o non si possono
   chiudere dopo il 2xx, restano e vengono inviate.
 
+### Verificare gli endpoint
+
+Un tenant può scrivere qualsiasi URL che passi il controllo, suo o no. Attiva
+`VerifyEndpoints` per inviare eventi solo a un endpoint che ha risposto di
+proposito a una challenge. È spento per impostazione predefinita.
+
+```csharp
+options.VerifyEndpoints = true;
+```
+
+Una nuova sottoscrizione è allora `Unverified`: non riceve eventi né messaggi di
+prova. La creazione non invia nulla, perché il ricevente non ha ancora il
+segreto. Quando il tenant lo ha installato,
+`IWebhookVerification.SendChallengeAsync` o la route `verify` invia un messaggio
+firmato del tipo riservato `tasselli.webhook.challenge`:
+
+```json
+{"type":"tasselli.webhook.challenge","timestamp":"2026-12-21T09:30:00.000Z","data":{"challenge":"mXq0..."}}
+```
+
+Il ricevente verifica la firma come per ogni messaggio e risponde **200** con lo
+stesso valore in un membro `challenge` di primo livello:
+
+```csharp
+// after the signature check; body is the verified request body
+using JsonDocument message = JsonDocument.Parse(body);
+if (message.RootElement.GetProperty("type").GetString() == "tasselli.webhook.challenge")
+{
+    string? challenge = message.RootElement.GetProperty("data").GetProperty("challenge").GetString();
+    return Results.Json(new { challenge });
+}
+```
+
+La risposta deve essere un oggetto JSON non compresso di al massimo 1 KiB, senza
+nomi di membri ripetuti. Il content type non è controllato. Un altro stato 2xx,
+come 204, e un 200 senza il valore esatto fanno finire la challenge `Failed` con
+`Unconfirmed`; qualsiasi altra risposta, redirect inclusi, la fa finire con
+`Attempted`. La sottoscrizione resta com'era, e il tenant può inviare un'altra
+challenge.
+
+Che cosa fa ogni modifica mentre l'opzione è attiva:
+
+| Modifica | Stato prima | Stato dopo | `VerifiedAt` dopo |
+| --- | --- | --- | --- |
+| Creazione | | `Unverified` | null |
+| Nuovo URL | `Enabled`, `Unverified` | `Unverified` | null |
+| Nuovo URL | `Disabled` | `Disabled` | null |
+| Abilitare | `Enabled` | `Enabled` | Invariato |
+| Abilitare, URL verificato | `Disabled`, `Unverified` | `Enabled` | Invariato |
+| Abilitare, URL non verificato | `Disabled`, `Unverified` | `Unverified` | null |
+| Disabilitare | Qualsiasi | `Disabled` | Invariato |
+| Challenge confermata | `Unverified` | `Enabled` | Adesso |
+| Challenge confermata | `Enabled`, `Disabled` | Invariato | Adesso |
+
+- **Una risposta vale solo per l'URL da cui arriva.** Se l'URL cambia mentre una
+  challenge è in volo, la sua risposta non verifica nulla. Una conferma non
+  abilita mai una sottoscrizione che intanto una persona ha disabilitato, ma la
+  sua prova è conservata: per abilitarla non serve un'altra challenge.
+- **Gli eventi pubblicati prima della verifica** non aggiungono consegne. Dopo,
+  `RecoverAsync` invia quelli creati a partire dalla creazione della
+  sottoscrizione e dal suo ultimo cambio di URL.
+- **Una alla volta.** Una challenge condivide il limite di un messaggio di
+  prova: `Webhooks.TestPending` finché uno dei due è in attesa, o meno di un
+  minuto dopo l'ultimo. Risponde `Webhooks.Conflict` quando l'URL è già
+  verificato. Aspetta la fine di una pausa, è tentata una volta, non è mai
+  riconsegnata né recuperata e non tocca mai lo stato di fallimento;
+  `DisableOnStatus` non è interpellato.
+- **Il valore resta fuori dai tuoi dati.** Sta solo nel payload sigillato, mai in
+  un log, in una voce di audit o in una risposta delle route, e la risposta a una
+  challenge non è mai salvata, nemmeno con `StoreResponseExcerpt` attivo.
+- Dimostra che chi controlla l'URL ha risposto di proposito, non che il
+  ricevente controlla le firme.
+
+**Con sottoscrizioni esistenti.** Quelle abilitate restano abilitate e
+continuano a ricevere quando attivi l'opzione. Ognuna ha bisogno di una
+challenge al prossimo cambio di URL, o quando è riabilitata dopo essere stata
+disabilitata. Per chiedere una prova a tutte, disabilitale prima: ognuna si può
+verificare mentre è disabilitata, e poi abilitare. Aggiorna una pagina che
+mostra le sottoscrizioni, o il codice che ne legge lo stato, prima di attivare
+l'opzione, così che conosca `unverified`.
+
+**Spenta di nuovo.** Una sottoscrizione rimasta `Unverified` continua a non
+ricevere eventi: la abilita una persona, e allora non serve una prova. Un cambio
+di URL azzera `VerifiedAt` anche con l'opzione spenta, quindi una vecchia prova
+non vale mai per un nuovo URL.
+
 ### Nuovi tentativi
 
 | Classe | Esito | Poi |
@@ -334,9 +422,9 @@ La prima risposta che riconosce disabilita la sottoscrizione con il motivo
 suo tentativo è registrato e `IWebhookSubscriptionObserver` è avvisato. Le altre
 consegne della sottoscrizione finiscono alla manutenzione successiva. La
 funzione è interpellata per ogni stato diverso da 2xx, mai per un messaggio di
-prova, un timeout o un endpoint irraggiungibile. Un'eccezione vale false. Se una
-persona ha modificato la sottoscrizione mentre la richiesta era in corso, la
-risposta è un fallimento ordinario ed è ritentata.
+prova, una challenge, un timeout o un endpoint irraggiungibile. Un'eccezione
+vale false. Se una persona ha modificato la sottoscrizione mentre la richiesta
+era in corso, la risposta è un fallimento ordinario ed è ritentata.
 
 **Basta un 404 isolato.** Se la funzione riconosce il 404, uno solo, come una
 risposta durante un deploy o da un proxy mal configurato, disabilita la
@@ -354,14 +442,14 @@ sono saltati.
 ### Manutenzione e retention
 
 Ogni `MaintenanceInterval` per database: una sottoscrizione che fallisce da
-`DisableAfter` con almeno dieci tentativi falliti è disabilitata con `Failing`, e
-una con una serie completa di 410 con `Gone`; le consegne in attesa di una
-sottoscrizione disabilitata finiscono `Disabled`, e così una consegna la cui
-sottoscrizione è stata eliminata mentre veniva scritta; le consegne oltre la loro età
-finiscono `Expired` anche se la sottoscrizione è in pausa; i segreti scaduti
-sono eliminati; e i messaggi più vecchi di `Retention` (14 giorni) sono
-eliminati con soggetti, consegne e tentativi, a meno che il messaggio non sia
-ancora distribuito o una consegna sia ancora in attesa.
+`DisableAfter` con almeno dieci tentativi falliti è disabilitata con `Failing`,
+e una con una serie completa di 410 con `Gone`; le consegne in attesa di una
+sottoscrizione disabilitata o non verificata finiscono `Disabled`, e così una
+consegna la cui sottoscrizione è stata eliminata mentre veniva scritta; le
+consegne oltre la loro età finiscono `Expired` anche se la sottoscrizione è in
+pausa; i segreti scaduti sono eliminati; e i messaggi più vecchi di `Retention`
+(14 giorni) sono eliminati con soggetti, consegne e tentativi, a meno che il
+messaggio non sia ancora distribuito o una consegna sia ancora in attesa.
 `IWebhookSubscriptionObserver` è avvisato una volta quando una sottoscrizione
 fallisce da `WarnAfter` e una volta quando è disabilitata, anche dal gate o da
 una risposta definitiva. L'observer gira dopo il commit, con un budget di 10
@@ -404,10 +492,12 @@ le loro righe aspettano un processo che consegna.
   ricaricata non cambia nulla finché il processo non riparte.
 
 Il gate delle consegne, `DisableOnStatus` e `CollapsePending()` agiscono solo
-nel processo che consegna.
-I contatori dei tentativi e dei completamenti, `tasselli.webhook.address-refused`
-e le chiamate a `IWebhookSubscriptionObserver` arrivano dal processo che
-consegna, e `HostOptions.ShutdownTimeout` conta solo lì.
+nel processo che consegna. `VerifyEndpoints` è letto dal processo che serve le
+chiamate di gestione e le route; il processo che consegna conferma una challenge
+qualunque sia la propria impostazione. I contatori dei tentativi e dei
+completamenti, `tasselli.webhook.address-refused` e le chiamate a
+`IWebhookSubscriptionObserver` arrivano dal processo che consegna, e
+`HostOptions.ShutdownTimeout` conta solo lì.
 
 ## Tenancy e cancellazione
 
@@ -468,19 +558,20 @@ route (o il tuo codice) chiedono prima a `IWebhookAccess`.
 - **Abilitare e disabilitare.** Una persona disabilita (`Person`); la
   manutenzione disabilita (`Failing`, `Gone`), e così il gate delle consegne
   (`Host`) e una risposta definitiva (`Rejected`, `Gone`). Abilitare azzera lo
-  stato di fallimento e la pausa.
+  stato di fallimento e la pausa. Con `VerifyEndpoints` attivo, per abilitare
+  serve un [URL verificato](doc:outbound-webhooks#verify-endpoints).
 - **Cambio di URL.** In una transazione cambiano l'URL, `UrlChangedAt` e la
   versione, e le consegne in attesa e in lease della sottoscrizione finiscono
   `Failed` con `UrlChanged`. Una consegna presa prima del cambio e rinnovata
   dopo finisce allo stesso modo senza POST, e un POST già in volo raggiunge il
   vecchio URL, quello a cui era indirizzato. Il nuovo URL riparte da capo: la
-  pausa, lo stato di fallimento e la serie di 410 sono azzerati. Cambiare solo
-  i tipi o la descrizione lascia com'erano `UrlChangedAt`, la pausa e lo stato
-  di fallimento. Un messaggio è confrontato con il cambio tramite la sua ora di
-  creazione, scritta dal nodo che lo ha pubblicato, e l'ora del cambio, scritta
-  dal nodo che lo ha servito: tieni sincronizzati gli orologi dei nodi con NTP,
-  perché un messaggio pubblicato entro lo scarto dal cambio può cadere da
-  entrambe le parti.
+  pausa, lo stato di fallimento, la serie di 410 e `VerifiedAt` sono azzerati.
+  Cambiare solo i tipi o la descrizione lascia com'erano `UrlChangedAt`, la
+  pausa e lo stato di fallimento. Un messaggio è confrontato con il cambio
+  tramite la sua ora di creazione, scritta dal nodo che lo ha pubblicato, e
+  l'ora del cambio, scritta dal nodo che lo ha servito: tieni sincronizzati gli
+  orologi dei nodi con NTP, perché un messaggio pubblicato entro lo scarto dal
+  cambio può cadere da entrambe le parti.
 - **Eliminare** rimuove la sottoscrizione con i suoi segreti, le consegne e i
   tentativi. `PurgeScopeAsync(scope)` elimina ogni riga di uno scope: chiamala
   dalla procedura di rimozione dei tenant del tuo host.
@@ -490,11 +581,12 @@ route (o il tuo codice) chiedono prima a `IWebhookAccess`.
 `SendTestAsync` mette in coda un messaggio del tipo riservato
 `tasselli.webhook.ping` e restituisce l'id della consegna; funziona su una
 sottoscrizione disabilitata, aspetta la fine della pausa della sottoscrizione
-come ogni consegna, è tentato una volta, non tocca mai lo stato di fallimento
-ed è rifiutato con `Webhooks.TestPending` finché un altro è in attesa o meno di
-un minuto dopo l'ultimo, così un tenant non può tenere occupato un endpoint
-lento con i test. Nulla aspetta l'endpoint del tenant: leggi il
-risultato dal log.
+come ogni consegna, è tentato una volta, non tocca mai lo stato di fallimento ed
+è rifiutato con `Webhooks.TestPending` finché un altro è in attesa o meno di un
+minuto dopo l'ultimo, così un tenant non può tenere occupato un endpoint lento
+con i test. Con `VerifyEndpoints` attivo, una sottoscrizione né verificata né
+abilitata risponde `Webhooks.NotVerified`: inviale una challenge. Nulla aspetta
+l'endpoint del tenant: leggi il risultato dal log.
 
 `ListDeliveriesAsync` pagina il log dal più recente (stato, motivo di fine,
 tipo, id del messaggio, tentativi, prossima scadenza, ultima classe e codice di
@@ -504,10 +596,10 @@ durata.
 `RedeliverAsync` invia di nuovo una consegna `Delivered` o `Failed` con lo
 stesso `webhook-id`, in scadenza adesso, con una nuova età. È rifiutata con
 `Webhooks.NotRedeliverable` per una consegna in attesa o in lease, un messaggio
-di test, un messaggio oltre la retention, una sottoscrizione disabilitata, un
-messaggio creato prima dell'ultimo cambio di URL della sottoscrizione, o un
-messaggio di un tipo che la sottoscrizione non seleziona più o che lo scope non
-può più vedere.
+di test, una challenge, un messaggio oltre la retention, una sottoscrizione non
+abilitata, un messaggio creato prima dell'ultimo cambio di URL della
+sottoscrizione, o un messaggio di un tipo che la sottoscrizione non seleziona
+più o che lo scope non può più vedere.
 
 `RecoverAsync(subscriptionId, since)` prende i messaggi dello scope creati a
 partire da `since`, dalla creazione della sottoscrizione e dal suo ultimo cambio
@@ -616,6 +708,7 @@ route.
 | `POST {prefix}/subscriptions/{id}/secrets` | Changes | 201, un nuovo segreto, una volta |
 | `DELETE {prefix}/subscriptions/{id}/secrets/{secretId}` | Group | 204 |
 | `POST {prefix}/subscriptions/{id}/test` | Group | 202, l'id della consegna |
+| `POST {prefix}/subscriptions/{id}/verify` | Group | 202, l'id della consegna di una challenge; mappata solo con `VerifyEndpoints` attivo |
 | `POST {prefix}/subscriptions/{id}/recover` | Group | Conteggi e se ne restano; `since` nel corpo |
 | `POST {prefix}/subscriptions/{id}/recover-across-url-change` | Changes | Lo stesso, oltre l'ultimo cambio di URL |
 | `GET {prefix}/subscriptions/{id}/deliveries?state=&type=&after=&limit=` | Group | Una pagina di consegne |
@@ -623,6 +716,8 @@ route.
 | `POST {prefix}/deliveries/{id}/redeliver` | Group | 202 |
 
 Ogni route prende anche `scope` nella query string; la tabella lo omette.
+Con `VerifyEndpoints` attivo, una sottoscrizione porta anche `verifiedAt`, null
+finché il suo URL non è verificato, e il suo `state` può essere `unverified`.
 
 `routes.Changes` contiene le route che possono mandare dati in un posto nuovo:
 creazione, aggiornamento, rotazione del segreto e recupero oltre un cambio di
@@ -713,8 +808,9 @@ sessione Tasselli: chi chiama con una API key viene rifiutato su queste route.
 | `Webhooks.UnknownType` | 400 | Un tipo non registrato o non visibile |
 | `Webhooks.Invalid` | 400 | Un corpo, un cursore o un filtro malformato |
 | `Webhooks.LimitReached` | 409 | Sottoscrizioni, tipi o segreti |
-| `Webhooks.Conflict` | 409 | Una `version` vecchia, un recupero su una sottoscrizione disabilitata, o una creazione che ha perso contro altre concorrenti |
-| `Webhooks.TestPending` | 409 | Un messaggio di test della sottoscrizione è in attesa o è stato inviato meno di un minuto fa |
+| `Webhooks.Conflict` | 409 | Una `version` vecchia, un recupero su una sottoscrizione non abilitata, una creazione che ha perso contro altre concorrenti, o una challenge per un URL verificato |
+| `Webhooks.TestPending` | 409 | Un messaggio di test o una challenge della sottoscrizione è in attesa o è stato inviato meno di un minuto fa |
+| `Webhooks.NotVerified` | 409 | Un messaggio di test per un URL non verificato, con `VerifyEndpoints` attivo |
 | `Webhooks.NotRedeliverable` | 409 | Vedi la riconsegna sopra |
 | `Webhooks.LastSecret` | 409 | Terminare l'unico segreto attivo |
 
@@ -729,10 +825,11 @@ chiave l'id della sottoscrizione (lo scope per un'eliminazione dello scope) e un
 codice motivo: `webhooks.subscription-created`, `-updated`, `webhooks.url-changed`,
 `webhooks.subscription-enabled`, `-disabled`, `-deleted`,
 `webhooks.secret-rotated`, `-imported`, `-expired`,
-`webhooks.secrets-resealed`, `webhooks.test-sent`,
+`webhooks.secrets-resealed`, `webhooks.test-sent`, `webhooks.challenge-sent`,
 `webhooks.redelivered`, `webhooks.recovered`,
-`webhooks.recovered-across-url-change`, `webhooks.scope-purged`, e
-`webhooks.subscription-auto-disabled` con un attore di sistema e il motivo
+`webhooks.recovered-across-url-change`, `webhooks.scope-purged`, e, con un
+attore di sistema, `webhooks.subscription-verified` e
+`webhooks.subscription-auto-disabled` con il motivo
 (`failing`, `gone`, `host` o `rejected`). Le modifiche ai
 campi registrano l'origine dell'URL (schema, host, porta), mai il percorso né la
 query, che possono contenere un token, e mai un segreto. La chiave dell'autore in
@@ -754,7 +851,7 @@ Senza l'audit trail nulla è registrato; è consigliato.
   `unreachable`;
 - `tasselli.webhooks.deliveries.completed{reason}`: `delivered`, `expired`,
   `disabled`, `url-changed`, `attempted`, `unreadable`, `refused`,
-  `collapsed`;
+  `unconfirmed`, `collapsed`;
 - `tasselli.webhooks.subscriptions.disabled{reason}`: `person`, `failing`,
   `gone`, `host`, `rejected`;
 - `tasselli.webhooks.gate{decision}`: `send`, `skip`, `disable`, `failed`; metti

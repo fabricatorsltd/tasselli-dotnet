@@ -92,7 +92,9 @@ dispatcher, the work hint and the subject erasure. It needs an
 `IBinarySecretProtector`; start fails without them. You generate your own
 migrations: Tasselli maps six tables (`webhook_subscriptions`,
 `webhook_secrets`, `webhook_messages`, `webhook_message_subjects`,
-`webhook_deliveries` and `webhook_attempts`) and ships none.
+`webhook_deliveries` and `webhook_attempts`) and ships none. A database created
+before `VerifyEndpoints` existed needs one nullable column more,
+`webhook_subscriptions.VerifiedUtcTicks`, also when the option stays off.
 
 Publish inside the transaction that changes the record, as with a
 notification:
@@ -211,12 +213,13 @@ internal sealed class TenantWebhookGate(ITenantDirectory tenants) : IWebhookDeli
   counts against the in-flight caps meanwhile, then goes behind the others of
   its subscription and scope. A gate that keeps failing for one event type
   slows the rest of that tenant, by hours behind a long backlog of that type.
-- **Answer fast.** The gate runs for every attempt, retries, redeliveries and
-  test messages included, and holds a sending slot. Answer from memory or with
-  one indexed read, and take a context factory if it reads a database.
-- A test message whose check fails ends at once with `Attempted`, so the next
-  test waits only its usual minute. `Disable` for a test of a subscription that
-  is already disabled only refuses the test.
+- **Answer fast.** The gate runs for every attempt, retries, redeliveries, test
+  messages and challenges included, and holds a sending slot. Answer from memory
+  or with one indexed read, and take a context factory if it reads a database.
+- A test message or a [challenge](doc:outbound-webhooks#verify-endpoints) whose
+  check fails ends at once with `Attempted`, so the next one waits only its usual
+  minute. `Disable` for either, when the subscription is not enabled, only
+  refuses it.
 - `Disable` applies only to the subscription as the dispatcher read it. When a
   person changed it meanwhile, nothing changes and the gate is asked again after
   the lease. A tenant can enable the subscription again; the gate is asked at
@@ -275,6 +278,88 @@ What to expect:
   deliveries cannot be read within 2 seconds, or cannot be ended after the 2xx,
   they stay and are sent.
 
+### Verify endpoints
+
+A tenant can type any URL that passes the check, its own or not. Turn
+`VerifyEndpoints` on to send events only to an endpoint that answered a
+challenge on purpose. It is off by default.
+
+```csharp
+options.VerifyEndpoints = true;
+```
+
+A new subscription is then `Unverified`: it gets no events and no test
+messages. Creation sends nothing, because the receiver does not have the secret
+yet. Once the tenant has installed it, `IWebhookVerification.SendChallengeAsync`
+or the `verify` route sends a signed message of the reserved type
+`tasselli.webhook.challenge`:
+
+```json
+{"type":"tasselli.webhook.challenge","timestamp":"2026-12-21T09:30:00.000Z","data":{"challenge":"mXq0..."}}
+```
+
+The receiver verifies the signature as for any message and answers **200** with
+the same value in a top-level `challenge`:
+
+```csharp
+// after the signature check; body is the verified request body
+using JsonDocument message = JsonDocument.Parse(body);
+if (message.RootElement.GetProperty("type").GetString() == "tasselli.webhook.challenge")
+{
+    string? challenge = message.RootElement.GetProperty("data").GetProperty("challenge").GetString();
+    return Results.Json(new { challenge });
+}
+```
+
+The answer must be an uncompressed JSON object of at most 1 KiB, with no
+repeated member name. The content type is not checked. Another 2xx status, such
+as 204, and a 200 without the exact value end the challenge `Failed` with
+`Unconfirmed`; any other answer, a redirect included, ends it with `Attempted`.
+The subscription stays as it was, and the tenant can send another challenge.
+
+What each change does while the option is on:
+
+| Change | State before | State after | `VerifiedAt` after |
+| --- | --- | --- | --- |
+| Create | | `Unverified` | null |
+| New URL | `Enabled`, `Unverified` | `Unverified` | null |
+| New URL | `Disabled` | `Disabled` | null |
+| Enable | `Enabled` | `Enabled` | Unchanged |
+| Enable, URL verified | `Disabled`, `Unverified` | `Enabled` | Unchanged |
+| Enable, URL not verified | `Disabled`, `Unverified` | `Unverified` | null |
+| Disable | Any | `Disabled` | Unchanged |
+| Challenge confirmed | `Unverified` | `Enabled` | Now |
+| Challenge confirmed | `Enabled`, `Disabled` | Unchanged | Now |
+
+- **An answer counts only for the URL it came from.** When the URL changes while
+  a challenge is on the wire, its answer verifies nothing. A confirmation never
+  enables a subscription that a person disabled meanwhile, but its proof is
+  kept: enabling it needs no other challenge.
+- **Events published before the verification** add no delivery. After it,
+  `RecoverAsync` sends those created since the subscription's creation and its
+  last URL change.
+- **One at a time.** A challenge shares the limit of a test message:
+  `Webhooks.TestPending` while either waits, or less than a minute after the
+  last one. It answers `Webhooks.Conflict` when the URL is already verified. It
+  waits out a pause, is attempted once, is never redelivered or recovered and
+  never touches the failure state; `DisableOnStatus` is not asked about it.
+- **The value stays out of your data.** It is in the sealed payload only, never
+  in a log, an audit entry or an answer of the routes, and the response to a
+  challenge is never stored, also with `StoreResponseExcerpt` on.
+- It proves that whoever controls the URL answered on purpose, not that the
+  receiver checks signatures.
+
+**With existing subscriptions.** Those that are enabled stay enabled and keep
+receiving when you turn the option on. Each needs a challenge at its next URL
+change, or when it is enabled again after a disable. To ask all of them for a
+proof, disable them first: each one can be verified while it is disabled, and
+then enabled. Update a page that shows subscriptions, or the code that reads
+their state, before you turn the option on, so that it knows `unverified`.
+
+**Turned off again.** A subscription left `Unverified` still gets no events: a
+person enables it, which then needs no proof. A URL change clears `VerifiedAt`
+with the option off too, so an old proof never counts for a new URL.
+
 ### Retries
 
 | Class | Outcome | Next |
@@ -324,8 +409,8 @@ The first answer it matches disables the subscription with the reason
 `Rejected`, or `Gone` for a 410: the delivery ends `Failed` with `Disabled`, its
 attempt is logged and `IWebhookSubscriptionObserver` is told. The other
 deliveries of the subscription end at the next maintenance. It is asked for
-every status other than 2xx, never for a test message, a timeout or an
-unreachable endpoint. An exception counts as false. When a person changed the
+every status other than 2xx, never for a test message, a challenge, a timeout or
+an unreachable endpoint. An exception counts as false. When a person changed the
 subscription while the request ran, the answer is an ordinary failure and is
 retried.
 
@@ -343,18 +428,17 @@ notice. An early start is harmless: delivered messages are skipped.
 ### Maintenance and retention
 
 Every `MaintenanceInterval` per database: a subscription failing for
-`DisableAfter` with at least ten failed attempts is disabled with `Failing`,
-and one with a complete 410 streak with `Gone`; the pending deliveries of a
-disabled subscription end `Disabled`, and so does one whose subscription was
-deleted while it was written; deliveries past their age end `Expired`
-even when their subscription is paused; expired secrets are deleted; and
-messages older than `Retention` (14 days) are deleted with their subjects,
-deliveries and attempts, unless the message is not fanned out yet or a
-delivery still waits. `IWebhookSubscriptionObserver` is told once when a
-subscription has been failing for `WarnAfter` and once when it is disabled;
-that includes a disable by the gate or by a final answer. The observer runs
-after the change committed, with a 10 second budget, and a failure is logged,
-not retried.
+`DisableAfter` with at least ten failed attempts is disabled with `Failing`, and
+one with a complete 410 streak with `Gone`; the pending deliveries of a disabled
+or unverified subscription end `Disabled`, and so does one whose subscription
+was deleted while it was written; deliveries past their age end `Expired` even
+when their subscription is paused; expired secrets are deleted; and messages
+older than `Retention` (14 days) are deleted with their subjects, deliveries and
+attempts, unless the message is not fanned out yet or a delivery still waits.
+`IWebhookSubscriptionObserver` is told once when a subscription has been failing
+for `WarnAfter` and once when it is disabled; that includes a disable by the
+gate or by a final answer. The observer runs after the change committed, with a
+10 second budget, and a failure is logged, not retried.
 
 ### Manage in one process, deliver in another
 
@@ -388,10 +472,12 @@ erasure work as before, and their rows wait for a process that dispatches.
   process restarts.
 
 The delivery gate, `DisableOnStatus` and `CollapsePending()` act in the
-dispatching process only.
-The attempt and completion counters, `tasselli.webhook.address-refused` and the
-`IWebhookSubscriptionObserver` calls come from the dispatching process, and
-`HostOptions.ShutdownTimeout` matters only there.
+dispatching process only. `VerifyEndpoints` is read by the process that serves
+the management calls and the routes; the dispatching process confirms a
+challenge whatever its own setting. The attempt and completion counters,
+`tasselli.webhook.address-refused` and the `IWebhookSubscriptionObserver` calls
+come from the dispatching process, and `HostOptions.ShutdownTimeout` matters
+only there.
 
 ## Tenancy and erasure
 
@@ -447,19 +533,21 @@ routes (or your own code) ask `IWebhookAccess` first.
   secret from another system with `ImportSecretAsync`; importing is not a route.
 - **Enable and disable.** A person disables (`Person`); maintenance disables
   (`Failing`, `Gone`), and so do the delivery gate (`Host`) and a final answer
-  (`Rejected`, `Gone`). Enabling clears the failure state and the pause.
+  (`Rejected`, `Gone`). Enabling clears the failure state and the pause. With
+  `VerifyEndpoints` on, enabling needs a
+  [verified URL](doc:outbound-webhooks#verify-endpoints).
 - **URL change.** In one transaction the URL changes, `UrlChangedAt` moves, the
   version goes up and the subscription's pending and leased deliveries end
   `Failed` with `UrlChanged`. A delivery claimed before the change and renewed
   after it ends the same way without a POST, and a POST already on the wire
   reaches the old URL, the one it was addressed to. The new URL gets a fresh
-  chance: the pause, the failure state and the 410 streak are cleared. Changing
-  only the types or the description leaves `UrlChangedAt`, the pause and the
-  failure state alone. A message is matched against the change by comparing
-  its creation time, set by the node that published it, with the change time,
-  set by the node that served the change: keep the clocks of your nodes in
-  sync with NTP, since a message published within the skew of the change can
-  fall on either side of it.
+  chance: the pause, the failure state and the 410 streak are cleared, and so is
+  `VerifiedAt`. Changing only the types or the description leaves
+  `UrlChangedAt`, the pause and the failure state alone. A message is matched
+  against the change by comparing its creation time, set by the node that
+  published it, with the change time, set by the node that served the change:
+  keep the clocks of your nodes in sync with NTP, since a message published
+  within the skew of the change can fall on either side of it.
 - **Delete** removes the subscription with its secrets, deliveries and
   attempts. `PurgeScopeAsync(scope)` deletes every row of a scope: call it from
   the host's tenant removal procedure.
@@ -469,10 +557,11 @@ routes (or your own code) ask `IWebhookAccess` first.
 `SendTestAsync` queues a message of the reserved type `tasselli.webhook.ping`
 and returns the delivery id; it works on a disabled subscription, waits out the
 subscription's pause like any delivery, is attempted once, never touches the
-failure state and is refused with `Webhooks.TestPending` while another one
-waits or less than a minute after the last one, so a tenant cannot keep a slow
-endpoint busy with tests. Nothing waits on the tenant's
-endpoint: read the result from the log.
+failure state and is refused with `Webhooks.TestPending` while another one waits
+or less than a minute after the last one, so a tenant cannot keep a slow
+endpoint busy with tests. With `VerifyEndpoints` on, a subscription that is
+neither verified nor enabled answers `Webhooks.NotVerified`: send it a
+challenge. Nothing waits on the tenant's endpoint: read the result from the log.
 
 `ListDeliveriesAsync` pages the log newest first (state, end reason, type,
 message id, attempts, next due, last class and status code) and
@@ -482,9 +571,9 @@ duration.
 `RedeliverAsync` sends a `Delivered` or `Failed` delivery again with the same
 `webhook-id`, due now, with a new age. It is refused with
 `Webhooks.NotRedeliverable` for a pending or leased delivery, a test message, a
-message past retention, a disabled subscription, a message created before
-the subscription's last URL change, or a message whose type the subscription
-no longer selects or the scope can no longer see.
+challenge, a message past retention, a subscription that is not enabled, a
+message created before the subscription's last URL change, or a message whose
+type the subscription no longer selects or the scope can no longer see.
 
 `RecoverAsync(subscriptionId, since)` takes the scope's messages created at or
 after `since`, the subscription's creation and its last URL change, within
@@ -586,6 +675,7 @@ before any route runs.
 | `POST {prefix}/subscriptions/{id}/secrets` | Changes | 201, a new secret, once |
 | `DELETE {prefix}/subscriptions/{id}/secrets/{secretId}` | Group | 204 |
 | `POST {prefix}/subscriptions/{id}/test` | Group | 202, the delivery id |
+| `POST {prefix}/subscriptions/{id}/verify` | Group | 202, the delivery id of a challenge; mapped only with `VerifyEndpoints` on |
 | `POST {prefix}/subscriptions/{id}/recover` | Group | Counts and whether more remain; body `since` |
 | `POST {prefix}/subscriptions/{id}/recover-across-url-change` | Changes | The same, across the last URL change |
 | `GET {prefix}/subscriptions/{id}/deliveries?state=&type=&after=&limit=` | Group | A page of deliveries |
@@ -593,6 +683,8 @@ before any route runs.
 | `POST {prefix}/deliveries/{id}/redeliver` | Group | 202 |
 
 Every route also takes `scope` in its query string; the table leaves it out.
+With `VerifyEndpoints` on, a subscription also carries `verifiedAt`, null until
+its URL is verified, and its `state` can be `unverified`.
 
 `routes.Changes` holds the routes that can send data to a new place: create,
 update, secret rotation and recovery across a URL change. Every `PATCH` is in
@@ -680,8 +772,9 @@ refused on these routes.
 | `Webhooks.UnknownType` | 400 | A type not registered or not visible |
 | `Webhooks.Invalid` | 400 | A malformed body, cursor or filter |
 | `Webhooks.LimitReached` | 409 | Subscriptions, types or secrets |
-| `Webhooks.Conflict` | 409 | A stale `version`, recovery on a disabled subscription, or a create that lost to concurrent ones |
-| `Webhooks.TestPending` | 409 | A test message of the subscription is pending or was sent less than a minute ago |
+| `Webhooks.Conflict` | 409 | A stale `version`, recovery on a subscription that is not enabled, a create that lost to concurrent ones, or a challenge for a verified URL |
+| `Webhooks.TestPending` | 409 | A test message or a challenge of the subscription is pending or was sent less than a minute ago |
+| `Webhooks.NotVerified` | 409 | A test message for a URL that is not verified, with `VerifyEndpoints` on |
 | `Webhooks.NotRedeliverable` | 409 | See redelivery above |
 | `Webhooks.LastSecret` | 409 | Expiring the only live secret |
 
@@ -696,10 +789,11 @@ the subscription id (the scope for a purge), and a reason code:
 `webhooks.subscription-created`, `-updated`, `webhooks.url-changed`,
 `webhooks.subscription-enabled`, `-disabled`, `-deleted`,
 `webhooks.secret-rotated`, `-imported`, `-expired`,
-`webhooks.secrets-resealed`, `webhooks.test-sent`,
+`webhooks.secrets-resealed`, `webhooks.test-sent`, `webhooks.challenge-sent`,
 `webhooks.redelivered`, `webhooks.recovered`,
-`webhooks.recovered-across-url-change`, `webhooks.scope-purged`, and
-`webhooks.subscription-auto-disabled` with a system actor and the reason
+`webhooks.recovered-across-url-change`, `webhooks.scope-purged`, and, with a
+system actor, `webhooks.subscription-verified` and
+`webhooks.subscription-auto-disabled` with the reason
 (`failing`, `gone`, `host` or `rejected`). Field changes record
 the URL origin (scheme, host, port), never the path or query, which can carry a
 token, and never a secret. The author's key in `created_by` and `updated_by`
@@ -721,7 +815,7 @@ audited; it is recommended.
   `unreachable`;
 - `tasselli.webhooks.deliveries.completed{reason}`: `delivered`, `expired`,
   `disabled`, `url-changed`, `attempted`, `unreadable`, `refused`,
-  `collapsed`;
+  `unconfirmed`, `collapsed`;
 - `tasselli.webhooks.subscriptions.disabled{reason}`: `person`, `failing`,
   `gone`, `host`, `rejected`;
 - `tasselli.webhooks.gate{decision}`: `send`, `skip`, `disable`, `failed`; alert
