@@ -84,6 +84,52 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         )
     );
 
+    // The account row under the lock TryLockAccountAsync takes, tracked.
+    private static readonly CompiledQuery<
+        TContext,
+        Func<
+            TContext,
+            string,
+            CancellationToken,
+            Task<AuthenticationAccountRecord>
+        >
+    > LockedAccountQuery = new(() =>
+        EF.CompileAsyncQuery(
+            (
+                TContext context,
+                string key,
+                CancellationToken cancellationToken
+            ) =>
+                context
+                    .Set<AuthenticationAccountRecord>()
+                    .AsTracking()
+                    .Single(value => value.Key == key)
+        )
+    );
+
+    // The refresh token and its session, both tracked.
+    private static readonly CompiledQuery<
+        TContext,
+        Func<TContext, string, CancellationToken, Task<TokenWithSession?>>
+    > TokenSessionQuery = new(() =>
+        EF.CompileAsyncQuery(
+            (
+                TContext context,
+                string hash,
+                CancellationToken cancellationToken
+            ) =>
+                (
+                    from token in context.Set<InteractiveSessionTokenRecord>()
+                    join family in context.Set<InteractiveSessionRecord>()
+                        on token.SessionId equals family.Id
+                    where token.Hash == hash
+                    select new TokenWithSession(token, family)
+                )
+                    .AsTracking()
+                    .SingleOrDefault()
+        )
+    );
+
     // Reads the models and the provider-reported connection names only; no
     // connection is opened.
     RememberedFactorSessionReach IRememberedFactorSessionReach.Reach(
@@ -496,16 +542,14 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 );
                 // Both tracked, and read only under the account lock: the
                 // use of the token decides between a rotation and a replay.
-                var found = await (
-                    from stored in context.Set<InteractiveSessionTokenRecord>()
-                    join family in context.Set<InteractiveSessionRecord>()
-                        on stored.SessionId equals family.Id
-                    where stored.Hash == request.TokenHash
-                    select new { stored, family }
-                ).SingleOrDefaultAsync(cancellationToken)
+                TokenWithSession found = await TokenSessionQuery.For(context)(
+                    context,
+                    request.TokenHash,
+                    cancellationToken
+                )
                     ?? throw InvalidSession();
-                InteractiveSessionTokenRecord token = found.stored;
-                InteractiveSessionRecord session = found.family;
+                InteractiveSessionTokenRecord token = found.Token;
+                InteractiveSessionRecord session = found.Family;
                 RequireSession(
                     session,
                     account,
@@ -2340,9 +2384,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             );
         return claimed != 1
             ? null
-            : await context
-                .Set<AuthenticationAccountRecord>()
-                .SingleAsync(value => value.Key == key, cancellationToken);
+            : await LockedAccountQuery.For(context)(
+                context,
+                key,
+                cancellationToken
+            );
     }
 
     private static Task<string?> AccountForTokenAsync(
@@ -2708,6 +2754,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         bool? HasRecovery,
         int? DeviceKeyCount,
         long? PasswordChangeRequiredUtcTicks
+    );
+
+    private sealed record TokenWithSession(
+        InteractiveSessionTokenRecord Token,
+        InteractiveSessionRecord Family
     );
 
     // Same JSON shape as SessionAuthentication, so rows from 0.21.x decode

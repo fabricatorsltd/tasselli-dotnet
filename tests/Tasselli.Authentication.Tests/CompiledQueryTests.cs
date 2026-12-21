@@ -90,6 +90,41 @@ public sealed class CompiledQueryTests
         Assert.NotSame(query.For(direct), query.For(retrying));
     }
 
+    // An unknown login runs the statements of a wrong password, in the same
+    // order, so neither the reads nor their cost tells them apart.
+    [Fact]
+    public async Task AnUnknownLoginRunsTheStatementsOfAWrongPassword()
+    {
+        var commands = new StoreCommands();
+        await using var f = new PasswordFixture(interceptors: [commands]);
+        await f.InitializeAsync();
+        await f.SeedAsync();
+        List<string> runs = [];
+        // The first round inserts the limit rows, the second finds them.
+        for (int round = 0; round < 2; round++)
+        {
+            foreach (string login in new[] { "alice@example.com", "nobody" })
+            {
+                commands.Clear();
+                PasswordLoginResult result = await f.LoginAsync(
+                    login,
+                    "wrong password",
+                    network: null
+                );
+                Assert.Equal(PasswordLoginStatus.Failed, result.Status);
+                runs.Add(commands.ToString());
+            }
+        }
+
+        Assert.Contains(
+            "authentication_passwords",
+            runs[2],
+            StringComparison.Ordinal
+        );
+        Assert.Equal(runs[0], runs[1]);
+        Assert.Equal(runs[2], runs[3]);
+    }
+
     private static PasswordContext Context(bool retries) =>
         new(
             new DbContextOptionsBuilder<PasswordContext>()

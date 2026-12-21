@@ -19,6 +19,28 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
 {
     private const string DeviceKeyIndexPrefix = "device-key:";
 
+    private static readonly CompiledQuery<
+        TContext,
+        Func<
+            TContext,
+            string,
+            CancellationToken,
+            Task<AuthenticationAccountRecord?>
+        >
+    > AccountQuery = new(() =>
+        EF.CompileAsyncQuery(
+            (
+                TContext context,
+                string key,
+                CancellationToken cancellationToken
+            ) =>
+                context
+                    .Set<AuthenticationAccountRecord>()
+                    .AsNoTracking()
+                    .SingleOrDefault(value => value.Key == key)
+        )
+    );
+
     private bool? _sessionsMapped;
 
     /// <summary>True when TContext maps the interactive sessions, so a password change or a factor commit can revoke the subject's other sessions.</summary>
@@ -45,13 +67,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        AuthenticationAccountRecord? row = await context
-            .Set<AuthenticationAccountRecord>()
-            .AsNoTracking()
-            .SingleOrDefaultAsync(
-                value => value.Key == AuthenticationRules.SubjectKey(subject),
-                cancellationToken
-            );
+        AuthenticationAccountRecord? row = await AccountQuery.For(context)(
+            context,
+            AuthenticationRules.SubjectKey(subject),
+            cancellationToken
+        );
         if (row is null)
         {
             return null;

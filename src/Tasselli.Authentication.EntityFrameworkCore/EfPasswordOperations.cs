@@ -16,6 +16,28 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     private const string PasswordResetIssued =
         "Authentication.PasswordResetIssued";
 
+    private static readonly CompiledQuery<
+        TContext,
+        Func<
+            TContext,
+            string,
+            CancellationToken,
+            Task<AuthenticationPasswordRecord?>
+        >
+    > PasswordQuery = new(() =>
+        EF.CompileAsyncQuery(
+            (
+                TContext context,
+                string key,
+                CancellationToken cancellationToken
+            ) =>
+                context
+                    .Set<AuthenticationPasswordRecord>()
+                    .AsNoTracking()
+                    .SingleOrDefault(value => value.AccountKey == key)
+        )
+    );
+
     private readonly IPasswordWriteParticipant<TContext>[] _passwordParticipants =
     [];
 
@@ -28,13 +50,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        AuthenticationPasswordRecord? row = await context
-            .Set<AuthenticationPasswordRecord>()
-            .AsNoTracking()
-            .SingleOrDefaultAsync(
-                value => value.AccountKey == key,
-                cancellationToken
-            );
+        AuthenticationPasswordRecord? row = await PasswordQuery.For(context)(
+            context,
+            key,
+            cancellationToken
+        );
         return row is null
             ? null
             : new(
