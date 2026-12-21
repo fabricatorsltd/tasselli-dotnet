@@ -387,6 +387,53 @@ public sealed class ActionLimiterTests
     }
 
     [Fact]
+    public async Task TheReadOfLockedRowsIgnoresTheHostsCollectionMode()
+    {
+        var commands = new CommandRecorder();
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        ActionLimitKey[] keys =
+        [
+            new("a", "p", TimeSpan.FromHours(1), 10),
+            new("b", "p", TimeSpan.FromHours(1), 10),
+        ];
+        await AcquireAsync(f, Start, keys);
+        await using var db = new PrimitivesContext(
+            new DbContextOptionsBuilder<PrimitivesContext>()
+                .UseSqlite("Data Source=" + f.Path + ";Pooling=False", sqlite =>
+                    sqlite.UseParameterizedCollectionMode(
+                        ParameterTranslationMode.Parameter
+                    )
+                )
+                .AddInterceptors(commands)
+                .Options
+        );
+        await using IDbContextTransaction transaction =
+            await db.Database.BeginTransactionAsync();
+
+        Assert.True(
+            (
+                await new EfActionLimiter<PrimitivesContext>(
+                    db,
+                    Options
+                ).TryAcquireAsync(keys, Start.AddMinutes(1))
+            ).IsSuccess
+        );
+
+        Assert.Equal(1, commands.Selects);
+        Assert.Contains(
+            " IN (@",
+            commands.LastSelect,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(
+            "json_each",
+            commands.LastSelect,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
     public async Task TheCallersContextIsLeftWithoutTrackedLimitRows()
     {
         await using var f = new PrimitivesFixture();
@@ -447,11 +494,10 @@ public sealed class ActionLimiterTests
         Assert.Equal(24, await CountAsync(f, b, Start));
     }
 
-    // Every acquisition reads its locked rows back in one query, which SQL
-    // Server runs under shared locks: it must not wait on, or deadlock with,
-    // another acquisition's rows.
+    // Concurrent acquisitions of separate and of shared rows, every row
+    // existing beforehand: all succeed and none is lost.
     [PostgresFact, Trait("Category", "Postgres")]
-    public async Task PostgresAcquisitionsOfOtherKeysReadTheirRowsWithoutBlocking()
+    public async Task PostgresConcurrentAcquisitionsOfExistingRowsAllCount()
     {
         await using var f = new PrimitivesFixture(postgres: true);
         await f.InitializeAsync();
@@ -888,6 +934,8 @@ public sealed class ActionLimiterTests
 
         public int Selects => _selects;
 
+        public string LastSelect { get; private set; } = "";
+
         public void Clear() => _selects = 0;
 
         public override ValueTask<
@@ -906,6 +954,7 @@ public sealed class ActionLimiterTests
             )
             {
                 Interlocked.Increment(ref _selects);
+                LastSelect = text;
             }
             return base.ReaderExecutingAsync(
                 command,

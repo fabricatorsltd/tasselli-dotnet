@@ -305,7 +305,9 @@ public sealed class EfActionLimiter<TContext>(
                 cancellationToken
             );
 
-    // The rows are locked, so they are all there.
+    // The rows are locked, so they are all there. One parameter per hash
+    // whatever collection mode the host chose: a primary key seek, never a
+    // scan that waits on rows other acquisitions hold.
     private async Task<Dictionary<string, string>> ReadAsync(
         List<string> hashes,
         CancellationToken cancellationToken
@@ -314,7 +316,7 @@ public sealed class EfActionLimiter<TContext>(
         Dictionary<string, string> stored = await context
             .Set<ActionLimitRecord>()
             .AsNoTracking()
-            .Where(row => hashes.Contains(row.KeyHash))
+            .Where(row => EF.MultipleParameters(hashes).Contains(row.KeyHash))
             .Select(row => new { row.KeyHash, row.Events })
             .ToDictionaryAsync(
                 row => row.KeyHash,
