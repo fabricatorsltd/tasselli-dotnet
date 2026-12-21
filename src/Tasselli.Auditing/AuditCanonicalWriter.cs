@@ -144,10 +144,20 @@ public sealed class AuditCanonicalWriter
     public static bool IsValid(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
+        // Most text has no surrogate, so nothing is left to pair.
+        ReadOnlySpan<char> text = value;
+        if (text.Contains('\0'))
+        {
+            return false;
+        }
+        if (!text.ContainsAnyInRange('\ud800', '\udfff'))
+        {
+            return true;
+        }
         for (int index = 0; index < value.Length; index++)
         {
             char item = value[index];
-            if (item == '\0' || char.IsLowSurrogate(item))
+            if (char.IsLowSurrogate(item))
             {
                 return false;
             }
@@ -192,9 +202,20 @@ public sealed class AuditCanonicalWriter
 /// <summary>Chain and checkpoint hashes (format 1); lowercase hex SHA-256.</summary>
 public static class AuditHashes
 {
+    private static readonly SearchValues<char> LowerHex = SearchValues.Create(
+        "0123456789abcdef"
+    );
+
     /// <summary>H(0) = SHA-256(prefix "genesis" || string ChainId).</summary>
-    public static string Genesis(string chainId) =>
-        new AuditCanonicalWriter("genesis").Text(chainId).Sha256();
+    public static string Genesis(string chainId)
+    {
+        using var hasher = new AuditCanonicalHasher(
+            "genesis",
+            stackalloc byte[AuditCanonicalHasher.BufferSize]
+        );
+        hasher.Text(chainId);
+        return hasher.Sha256();
+    }
 
     /// <summary>
     /// H(n) = SHA-256(prefix "link" || string ChainId || int64 n || raw
@@ -207,14 +228,19 @@ public static class AuditHashes
         string previousHash,
         string contentHash,
         AuditSealStatus status
-    ) =>
-        new AuditCanonicalWriter("link")
-            .Text(chainId)
-            .Number64(sequence)
-            .Hash(previousHash)
-            .Hash(contentHash)
-            .Number32((int)status)
-            .Sha256();
+    )
+    {
+        using var hasher = new AuditCanonicalHasher(
+            "link",
+            stackalloc byte[AuditCanonicalHasher.BufferSize]
+        );
+        hasher.Text(chainId);
+        hasher.Number64(sequence);
+        hasher.Hash(previousHash);
+        hasher.Hash(contentHash);
+        hasher.Number32((int)status);
+        return hasher.Sha256();
+    }
 
     /// <summary>
     /// Signed checkpoint bytes: prefix "checkpoint" || string ChainId ||
@@ -275,5 +301,5 @@ public static class AuditHashes
         Convert.ToHexStringLower(bytes);
 
     public static bool IsHash(string? value) =>
-        value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
+        value is { Length: 64 } && !value.AsSpan().ContainsAnyExcept(LowerHex);
 }

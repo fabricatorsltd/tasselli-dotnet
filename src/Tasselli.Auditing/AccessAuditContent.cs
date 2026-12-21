@@ -43,28 +43,32 @@ public sealed record AccessAuditContent(
     /// </summary>
     public string ComputeHash()
     {
-        AuditCanonicalWriter writer = new AuditCanonicalWriter("access")
-            .Uuid(Id)
-            .Text(ChainId)
-            .Number64(OccurredUtcTicks)
-            .Text(AuthorityHash)
-            .Text(AccountKey)
-            .Text(EventCode)
-            .Text(ActorKey)
-            .NullableUuid(SessionId);
-        writer.NullableHash(Commitment).NullableHash(Inspection?.Digest());
+        using var hasher = new AuditCanonicalHasher(
+            "access",
+            stackalloc byte[AuditCanonicalHasher.BufferSize]
+        );
+        hasher.Uuid(Id);
+        hasher.Text(ChainId);
+        hasher.Number64(OccurredUtcTicks);
+        hasher.Text(AuthorityHash);
+        hasher.Text(AccountKey);
+        hasher.Text(EventCode);
+        hasher.Text(ActorKey);
+        hasher.NullableUuid(SessionId);
+        hasher.NullableHash(Commitment);
+        hasher.NullableHash(Inspection?.Digest());
         // Appended only when present, so every older hash stays valid. The
         // action digest starts with 0x01 and the access digest with 0x02, so
         // neither reads as the other.
         if (Action is { } action)
         {
-            writer.NullableHash(action.Digest());
+            hasher.NullableHash(action.Digest());
         }
         if (Access is { } access)
         {
-            writer.TaggedHash(0x02, access.Digest(Id));
+            hasher.TaggedHash(0x02, access.Digest(Id));
         }
-        return writer.Sha256();
+        return hasher.Sha256();
     }
 
     /// <summary>The export form: every hashed column, plus the stored hash.</summary>
@@ -197,24 +201,27 @@ public sealed record AccessPolicyDetails(
     /// </summary>
     public string Digest(Guid auditId)
     {
-        AuditCanonicalWriter writer = new AuditCanonicalWriter("access-detail")
-            .Uuid(auditId)
-            .Text(Kind)
-            .Text(Point)
-            .Text(Outcome)
-            .Text(Reason)
-            .Text(RuleId)
-            .Text(ZoneId)
-            .Text(TenantId)
-            .Text(BlockId)
-            .Text(Country)
-            .NullableNumber64(HourStartUtcTicks)
-            .NullableNumber64(HourEndUtcTicks)
-            .NullableNumber64(HitCount)
-            .NullableNumber64(OverflowCount)
-            .Text(Change);
+        using var hasher = new AuditCanonicalHasher(
+            "access-detail",
+            stackalloc byte[AuditCanonicalHasher.BufferSize]
+        );
+        hasher.Uuid(auditId);
+        hasher.Text(Kind);
+        hasher.Text(Point);
+        hasher.Text(Outcome);
+        hasher.Text(Reason);
+        hasher.Text(RuleId);
+        hasher.Text(ZoneId);
+        hasher.Text(TenantId);
+        hasher.Text(BlockId);
+        hasher.Text(Country);
+        hasher.NullableNumber64(HourStartUtcTicks);
+        hasher.NullableNumber64(HourEndUtcTicks);
+        hasher.NullableNumber64(HitCount);
+        hasher.NullableNumber64(OverflowCount);
+        hasher.Text(Change);
         // A later field is appended here, and only when set.
-        return writer.Sha256();
+        return hasher.Sha256();
     }
 
     /// <summary>Writes the detail as a JSON object; Change stays a string, so its exact text round-trips.</summary>
@@ -303,16 +310,21 @@ public sealed record AccessActionDetails(
     /// string StateDigest || string OperationDigest || string Method),
     /// lowercase hex.
     /// </summary>
-    public string Digest() =>
-        new AuditCanonicalWriter("access-action")
-            .Text(Action)
-            .Text(ResourceKind)
-            .Text(TargetDigests)
-            .Text(RequestDigest)
-            .Text(StateDigest)
-            .Text(OperationDigest)
-            .Text(Method)
-            .Sha256();
+    public string Digest()
+    {
+        using var hasher = new AuditCanonicalHasher(
+            "access-action",
+            stackalloc byte[AuditCanonicalHasher.BufferSize]
+        );
+        hasher.Text(Action);
+        hasher.Text(ResourceKind);
+        hasher.Text(TargetDigests);
+        hasher.Text(RequestDigest);
+        hasher.Text(StateDigest);
+        hasher.Text(OperationDigest);
+        hasher.Text(Method);
+        return hasher.Sha256();
+    }
 
     /// <summary>Writes the details as a JSON object.</summary>
     public void Write(Utf8JsonWriter writer)
@@ -372,19 +384,22 @@ public sealed record AccessInspectionDetails(
     /// </summary>
     public string Digest()
     {
-        AuditCanonicalWriter writer = new AuditCanonicalWriter(
-            "access-inspection"
-        )
-            .Text(ChainId)
-            .Number64(FromSequence)
-            .Number64(ToSequence)
-            .Text(Format)
-            .Number32(IncludesProtectedValues ? 1 : 0)
-            .Text(PerformedByKey)
-            .Text(OnBehalfOfKey);
-        return (
-            Database is { } database ? writer.Number32(database) : writer
-        ).Sha256();
+        using var hasher = new AuditCanonicalHasher(
+            "access-inspection",
+            stackalloc byte[AuditCanonicalHasher.BufferSize]
+        );
+        hasher.Text(ChainId);
+        hasher.Number64(FromSequence);
+        hasher.Number64(ToSequence);
+        hasher.Text(Format);
+        hasher.Number32(IncludesProtectedValues ? 1 : 0);
+        hasher.Text(PerformedByKey);
+        hasher.Text(OnBehalfOfKey);
+        if (Database is { } database)
+        {
+            hasher.Number32(database);
+        }
+        return hasher.Sha256();
     }
 
     public void Write(Utf8JsonWriter writer)

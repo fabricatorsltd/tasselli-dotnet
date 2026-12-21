@@ -44,29 +44,34 @@ public sealed record AuditRecordContent(
     public const int HintedPayloadVersion = 2;
 
     /// <summary>ContentHash = SHA-256(prefix "entry" || the fields in declaration order).</summary>
-    public string ComputeHash() =>
-        new AuditCanonicalWriter("entry")
-            .Uuid(Id)
-            .Text(ChainId)
-            .Number64(RecordedUtcTicks)
-            .Number32(Stream)
-            .Number32(Action)
-            .Text(EntityType)
-            .Text(EntityKey)
-            .Text(PerformedByKey)
-            .Number32(ActorKind)
-            .Text(OnBehalfOfKey)
-            .NullableUuid(SessionId)
-            .Text(DisplayName)
-            .Text(ReasonCode)
-            .Text(ReasonText)
-            .Text(Authority)
-            .Text(CorrelationId)
-            .Uuid(TransactionId)
-            .NullableUuid(TargetEntryId)
-            .Number32(PayloadVersion)
-            .Text(Payload)
-            .Sha256();
+    public string ComputeHash()
+    {
+        using var hasher = new AuditCanonicalHasher(
+            "entry",
+            stackalloc byte[AuditCanonicalHasher.BufferSize]
+        );
+        hasher.Uuid(Id);
+        hasher.Text(ChainId);
+        hasher.Number64(RecordedUtcTicks);
+        hasher.Number32(Stream);
+        hasher.Number32(Action);
+        hasher.Text(EntityType);
+        hasher.Text(EntityKey);
+        hasher.Text(PerformedByKey);
+        hasher.Number32(ActorKind);
+        hasher.Text(OnBehalfOfKey);
+        hasher.NullableUuid(SessionId);
+        hasher.Text(DisplayName);
+        hasher.Text(ReasonCode);
+        hasher.Text(ReasonText);
+        hasher.Text(Authority);
+        hasher.Text(CorrelationId);
+        hasher.Uuid(TransactionId);
+        hasher.NullableUuid(TargetEntryId);
+        hasher.Number32(PayloadVersion);
+        hasher.Text(Payload);
+        return hasher.Sha256();
+    }
 
     /// <summary>The export form: every hashed column, plus the stored hash.</summary>
     public JsonElement ToJson(string storedContentHash)
