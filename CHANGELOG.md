@@ -183,6 +183,20 @@
   not call it keeps scheduling `PruneSessionsAsync`.
 - `PruneSessionsAsync` finds the sessions whose idle window ended through their
   expired tokens instead of scanning the sessions table. It needs no new index.
+- Upgrade note: an idle `AuditSealer` slows from one pass per second to one
+  every 5 seconds, so a new audit entry can stay unsealed for up to 5 seconds.
+  Set the new `AuditSealerOptions.IdleInterval` to `PollInterval` to keep the
+  previous pace; a value below `PollInterval` fails at startup. The registered
+  sealing targets of `AuditTenantSealer` slow down to 5 seconds too, or to its
+  `IdleInterval` when that is shorter.
+- Webhook signing and receiver verification no longer copy the body, and they
+  clear the signing keys they decode. The receiver reads a body into a buffer
+  that grows only as bytes arrive, never from the declared length alone.
+- Audit checkpoints, verification and sealing use much less memory on large
+  entries. The hashes are unchanged.
+- Microsoft Graph mail is encoded in one buffer, and a large draft no longer
+  writes the message once per file. Template model limits, inline images, idle
+  signal flushes, presence checks and session sweeps allocate less.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to
