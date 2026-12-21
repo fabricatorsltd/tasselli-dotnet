@@ -289,6 +289,8 @@ public sealed class EfAccessChainSource<TContext>(
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
+        // A failed SaveChanges leaves the transaction, which rolls back whole.
+        context.Database.AutoSavepointsEnabled = false;
         IExecutionStrategy strategy =
             context.Database.CreateExecutionStrategy();
         return await strategy.ExecuteAsync(async () =>
