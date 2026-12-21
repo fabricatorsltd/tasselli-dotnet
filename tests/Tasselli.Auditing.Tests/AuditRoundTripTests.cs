@@ -71,7 +71,7 @@ public sealed class AuditRoundTripTests
         bool enabled
     )
     {
-        var policy = new CountingPolicy(enabled);
+        var policy = new CountingPolicy(_ => enabled);
         await using var f = new AuditFixture(register: services =>
             services.AddSingleton<IAuditCapturePolicy>(policy)
         );
@@ -96,7 +96,45 @@ public sealed class AuditRoundTripTests
         Assert.Equal(enabled ? 4 : 0, (await f.EntriesAsync()).Count);
     }
 
-    private sealed class CountingPolicy(bool enabled) : IAuditCapturePolicy
+    // The answers are kept per partition: one partition that is off neither
+    // hides the other's records nor is captured with them.
+    [Theory]
+    [InlineData("t1")]
+    [InlineData("t2")]
+    public async Task ASaveAcrossTwoPartitionsCapturesOnlyTheOneThatIsOn(
+        string on
+    )
+    {
+        var policy = new CountingPolicy(partition => partition == on);
+        await using var f = new AuditFixture(
+            tenants: true,
+            register: services =>
+                services.AddSingleton<IAuditCapturePolicy>(policy)
+        );
+        await f.InitializeAsync();
+
+        using (f.Scope.RunAs(new AuditActor("job-1", AuditActorKind.Service)))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            db.AddRange(
+                new AuditBatch { Name = "a", Tenant = "t1" },
+                new AuditBatch { Name = "b", Tenant = "t2" },
+                new AuditBatch { Name = "c", Tenant = "t1" },
+                new AuditBatch { Name = "d", Tenant = "t2" }
+            );
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal(2, policy.Calls);
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+        Assert.Equal(2, entries.Count);
+        Assert.All(entries, entry =>
+            Assert.Equal("Records:" + on, entry.ChainId)
+        );
+    }
+
+    private sealed class CountingPolicy(Func<string, bool> enabled)
+        : IAuditCapturePolicy
     {
         private int _calls;
 
@@ -109,7 +147,7 @@ public sealed class AuditRoundTripTests
         )
         {
             Interlocked.Increment(ref _calls);
-            return ValueTask.FromResult(enabled);
+            return ValueTask.FromResult(enabled(partition));
         }
     }
 
