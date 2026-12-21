@@ -220,3 +220,41 @@ jobs:
           cache-dependency-path: '**/packages.lock.json'
       - run: dotnet restore --locked-mode
       - run: dotnet run --project build/Tasselli.Build -p:RestoreLockedMode=true -- sqlserver
+
+  # The platforms of RFC 0016 that the build matrix does not have. Only the
+  # tests with the Libsodium trait run here. No cache: these jobs restore a few
+  # projects, and saving only their packages would replace the cache of the
+  # whole solution.
+  argon2-linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet run --project build/Tasselli.Build -p:RestoreLockedMode=true -- argon2
+
+  argon2-linux-musl-x64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The image brings the SDK, which global.json must accept.
+    container: mcr.microsoft.com/dotnet/sdk:10.0.405-alpine3.24
+    steps:
+      - uses: actions/checkout@v7.0.1
+      # Without a C compiler the tests that fail an allocation skip themselves.
+      - run: apk add --no-cache gcc musl-dev
+      - run: dotnet run --project build/Tasselli.Build -p:RestoreLockedMode=true -- argon2
+
+  # The image in Argon2Checks.cs must have the Windows version of the runner.
+  argon2-windows-without-redistributable:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          global-json-file: global.json
+      - run: >-
+          dotnet run --project build/Tasselli.Build -p:RestoreLockedMode=true --
+          argon2 --missing-runtime
