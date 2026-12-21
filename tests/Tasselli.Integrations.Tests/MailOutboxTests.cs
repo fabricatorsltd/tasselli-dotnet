@@ -549,6 +549,73 @@ public sealed class MailOutboxTests
     }
 
     [Fact]
+    public async Task OutboxTransactionsSkipSavepointsExceptWhereAnObserverGetsTheContext()
+    {
+        var savepoints = new SavepointCounter();
+        await using var fixture = new MailOutboxFixture(
+            false,
+            null,
+            null,
+            false,
+            savepoints
+        );
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var observer = new RecordingObserver();
+        bool fail = false;
+        var transport = new RecordingTransport
+        {
+            Behavior = (message, _) =>
+                fail
+                    ? throw new MailSubmissionException(
+                        MailFailure.Unavailable,
+                        statusCode: 503
+                    )
+                    : Task.FromResult(
+                        new MailSubmission(
+                            message.MessageId,
+                            DateTimeOffset.UnixEpoch
+                        )
+                        {
+                            Transport = "fake",
+                            ProviderMessageId = "provider-1",
+                        }
+                    ),
+        };
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            Fast(options => options.MaxAttempts = 2),
+            services => services.AddSingleton<IMailOutboxObserver>(observer)
+        );
+        IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+        savepoints.Count = 0;
+
+        await outbox.EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+
+        Assert.Single(transport.Sent);
+        Assert.Equal(0, savepoints.Count);
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            Assert.Equal(
+                MailOutboxState.Accepted,
+                (await context.Set<MailOutboxRecord>().SingleAsync()).State
+            );
+        }
+        fail = true;
+        await outbox.EnqueueAndSaveAsync(MailOutboxFixture.Item("bob@example.test"));
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+        fixture.Clock.Advance(TimeSpan.FromHours(1));
+        savepoints.Count = 0;
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+        Assert.Equal(["failed"], observer.Calls);
+        Assert.True(savepoints.Count > 0);
+    }
+
+    [Fact]
     public async Task RetriesBackOffUntilMaxAttemptsAndThenFail()
     {
         await using var fixture = new MailOutboxFixture();
@@ -2108,4 +2175,27 @@ internal sealed class RecordingConnectedTransport : IConnectedMailTransport
 internal sealed class OutboxNote
 {
     public Guid Id { get; set; }
+}
+
+internal sealed class SavepointCounter
+    : Microsoft.EntityFrameworkCore.Diagnostics.DbTransactionInterceptor
+{
+    private int _count;
+
+    public int Count
+    {
+        get => Volatile.Read(ref _count);
+        set => Volatile.Write(ref _count, value);
+    }
+
+    public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult> CreatingSavepointAsync(
+        System.Data.Common.DbTransaction transaction,
+        Microsoft.EntityFrameworkCore.Diagnostics.TransactionEventData eventData,
+        Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult result,
+        CancellationToken cancellationToken = default
+    )
+    {
+        Interlocked.Increment(ref _count);
+        return ValueTask.FromResult(result);
+    }
 }

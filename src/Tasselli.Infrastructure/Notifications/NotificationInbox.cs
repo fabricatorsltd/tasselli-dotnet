@@ -457,11 +457,19 @@ internal sealed class EfNotificationInbox(
     }
 
     // The list grown to the next power of two by repeating its last item, so
-    // equal-meaning queries share a few shapes instead of one per count.
+    // equal-meaning queries share a few shapes instead of one per count. A
+    // list past MaximumPadded is left alone, so padding never pushes a long
+    // list over a provider's parameter limit.
+    internal const int MaximumPadded = 256;
+
     internal static IReadOnlyList<TItem> Padded<TItem>(
         IReadOnlyList<TItem> items
     )
     {
+        if (items.Count > MaximumPadded)
+        {
+            return items;
+        }
         int size = 1;
         while (size < items.Count)
         {

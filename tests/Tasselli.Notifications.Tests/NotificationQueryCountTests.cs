@@ -106,7 +106,7 @@ public sealed class NotificationQueryCountTests
     }
 
     [Fact]
-    public async Task MarkReadChecksVisibilityAndTheReadRowInOneQuery()
+    public async Task MarkReadIsOneReadAndOneInsert()
     {
         await using NotificationStoreFixture fixture = await CreateAsync();
         InboxPublishResult published = await fixture.PublishAsync(
@@ -117,7 +117,8 @@ public sealed class NotificationQueryCountTests
 
         await fixture.Inbox.MarkReadAsync(reader, "a/1", published.NotificationId);
 
-        Assert.Single(Reads(fixture, "notification_reads"));
+        // One read of visibility and the read row together, then the insert.
+        Assert.Equal(2, fixture.Commands.Executed.Count);
         Assert.Equal(1, await fixture.CountAsync<NotificationReadRecord>(0));
     }
 
@@ -196,6 +197,8 @@ public sealed class NotificationQueryCountTests
     public void PaddedListsGrowToThePowerOfTwoByRepeatingTheLastItem()
     {
         Assert.Equal([1], EfNotificationInbox.Padded([1]));
+        int[] many = [.. Enumerable.Range(0, 300)];
+        Assert.Same(many, EfNotificationInbox.Padded(many));
         Assert.Equal([1, 2], EfNotificationInbox.Padded([1, 2]));
         Assert.Equal([1, 2, 3, 3], EfNotificationInbox.Padded([1, 2, 3]));
         Assert.Equal(

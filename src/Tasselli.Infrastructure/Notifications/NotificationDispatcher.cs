@@ -404,18 +404,24 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            long[] due = await notifications
+            long[] edge = await notifications
                 .Where(row => row.ExpiresUtcTicks <= now)
                 .OrderBy(row => row.ExpiresUtcTicks)
-                .Take(batch)
+                .Skip(batch - 1)
                 .Select(row => row.ExpiresUtcTicks)
+                .Take(1)
                 .ToArrayAsync(cancellationToken);
-            if (due.Length == 0)
+            if (
+                edge.Length == 0
+                && !await notifications.AnyAsync(
+                    row => row.ExpiresUtcTicks <= now,
+                    cancellationToken
+                )
+            )
             {
                 // Nothing expired: the child deletes would match nothing.
                 break;
             }
-            long[] edge = due.Length < batch ? [] : [due[^1]];
             long until = edge.Length == 0 ? now : edge[0];
             IQueryable<NotificationRecord> expired = notifications.Where(row =>
                 row.ExpiresUtcTicks <= until

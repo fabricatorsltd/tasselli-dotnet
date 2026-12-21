@@ -52,7 +52,11 @@ public static class FusionCacheRegistration
     {
         ArgumentNullException.ThrowIfNull(services);
         // A second AddFusionCache call replaces the host's own configuration.
-        if (!services.Any(d => d.ServiceType == typeof(IFusionCache)))
+        if (
+            !services.Any(d =>
+                !d.IsKeyedService && d.ServiceType == typeof(IFusionCache)
+            )
+        )
         {
             services.AddFusionCache();
         }
