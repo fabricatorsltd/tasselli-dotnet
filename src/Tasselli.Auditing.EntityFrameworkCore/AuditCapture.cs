@@ -598,6 +598,9 @@ internal sealed class EfAuditCaptureSwitch(
 /// transaction, else at the commit (cleared at the save too, so a read
 /// between save and commit is cleared again). A generation per partition
 /// keeps a read that started before the clear from storing stale switches.
+/// A pending switch belongs to one lease of a pooled context: the next lease
+/// drops it, and clears its partition once more in case a transaction EF Core
+/// did not commit itself has committed it since.
 /// </summary>
 internal sealed class AuditCaptureCache
     : SaveChangesInterceptor,
@@ -609,10 +612,7 @@ internal sealed class AuditCaptureCache
     private readonly ConcurrentDictionary<string, long> _generations = new(
         StringComparer.Ordinal
     );
-    private readonly ConditionalWeakTable<
-        DbContext,
-        HashSet<string>
-    > _pending = [];
+    private readonly ConditionalWeakTable<DbContext, Pending> _pending = [];
 
     public IReadOnlyDictionary<string, bool>? Find(
         string partition,
@@ -645,22 +645,24 @@ internal sealed class AuditCaptureCache
     /// <summary>True while context holds an uncommitted switch for partition.</summary>
     public bool HasPending(DbContext context, string partition)
     {
-        if (!_pending.TryGetValue(context, out HashSet<string>? pending))
+        if (!_pending.TryGetValue(context, out Pending? pending))
         {
             return false;
         }
         lock (pending)
         {
-            return pending.Contains(partition);
+            Renew(context, pending);
+            return pending.Partitions.Contains(partition);
         }
     }
 
     public void Track(DbContext context, string partition)
     {
-        HashSet<string> pending = _pending.GetOrCreateValue(context);
+        Pending pending = _pending.GetOrCreateValue(context);
         lock (pending)
         {
-            pending.Add(partition);
+            Renew(context, pending);
+            pending.Partitions.Add(partition);
         }
         Clear(partition);
     }
@@ -757,25 +759,48 @@ internal sealed class AuditCaptureCache
 
     private string[] Snapshot(DbContext context, bool forget)
     {
-        if (!_pending.TryGetValue(context, out HashSet<string>? pending))
+        if (!_pending.TryGetValue(context, out Pending? pending))
         {
             return [];
         }
         lock (pending)
         {
-            string[] partitions = [.. pending];
+            Renew(context, pending);
+            string[] partitions = [.. pending.Partitions];
             if (forget)
             {
-                pending.Clear();
+                pending.Partitions.Clear();
             }
             return partitions;
         }
+    }
+
+    private void Renew(DbContext context, Pending pending)
+    {
+        if (pending.Lease == context.ContextId)
+        {
+            return;
+        }
+        foreach (string partition in pending.Partitions)
+        {
+            Clear(partition);
+        }
+        pending.Partitions.Clear();
+        pending.Lease = context.ContextId;
     }
 
     private void Clear(string partition)
     {
         _generations.AddOrUpdate(partition, 1, (_, value) => value + 1);
         _entries.TryRemove(partition, out _);
+    }
+
+    private sealed class Pending
+    {
+        public DbContextId Lease { get; set; }
+
+        public HashSet<string> Partitions { get; } =
+            new(StringComparer.Ordinal);
     }
 
     private sealed record Entry(
