@@ -58,8 +58,12 @@ protected override void OnModelCreating(ModelBuilder modelBuilder)
 
 La chiamata mappa cinque tabelle: `audit_entries`, `audit_pending`,
 `audit_seals`, `audit_chain_heads` e `audit_checkpoints`. Non hanno chiavi
-esterne verso le tue tabelle. Poi registra l'interceptor e indica a Tasselli
-chi agisce:
+esterne verso le tue tabelle. `audit_entries` ha gli indici usati dalle letture
+di Tasselli, che iniziano con la catena. Se la interroghi per attore, per
+transazione o per entità su più catene, aggiungi il tuo indice dopo la chiamata,
+per esempio `modelBuilder.Entity<AuditEntryRecord>().HasIndex(row => row.TransactionId)`;
+ognuno aggiunge una scrittura a ogni riga di audit. Poi registra l'interceptor e
+indica a Tasselli chi agisce:
 
 ```csharp
 builder.Services.AddDbContextFactory<AppDbContext>(options => options.UseNpgsql(connectionString));

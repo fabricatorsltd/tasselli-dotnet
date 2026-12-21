@@ -166,6 +166,8 @@ public sealed class NotificationReadConfiguration(
     {
         MailStoreParts.Table(builder, schema, table);
         builder.HasKey(row => new { row.SubjectKey, row.NotificationId });
+        // The purge of expired notifications deletes their reads.
+        builder.HasIndex(row => row.NotificationId);
         builder
             .Property(row => row.SubjectKey)
             .HasMaxLength(NotificationModel.SubjectKeyLength);

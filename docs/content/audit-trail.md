@@ -54,7 +54,11 @@ protected override void OnModelCreating(ModelBuilder modelBuilder)
 
 The call maps five tables: `audit_entries`, `audit_pending`, `audit_seals`,
 `audit_chain_heads` and `audit_checkpoints`. They hold no foreign key to your
-tables. Then register the interceptor and tell Tasselli who acts:
+tables. `audit_entries` has the indexes Tasselli's own reads use, which start with
+the chain. If you query it by actor, by transaction or by entity across chains,
+add your index after the call, for example
+`modelBuilder.Entity<AuditEntryRecord>().HasIndex(row => row.TransactionId)`;
+each one adds a write to every audited row. Then register the interceptor and tell Tasselli who acts:
 
 ```csharp
 builder.Services.AddDbContextFactory<AppDbContext>(options => options.UseNpgsql(connectionString));

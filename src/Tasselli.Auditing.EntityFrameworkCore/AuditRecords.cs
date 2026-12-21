@@ -233,18 +233,6 @@ public sealed class AuditEntryConfiguration(
             row.RecordedUtcTicks,
             row.Id,
         });
-        builder.HasIndex(row => new
-        {
-            row.EntityType,
-            row.EntityKey,
-            row.RecordedUtcTicks,
-        });
-        builder.HasIndex(row => new
-        {
-            row.PerformedByKey,
-            row.RecordedUtcTicks,
-        });
-        builder.HasIndex(row => row.TransactionId);
     }
 }
 
