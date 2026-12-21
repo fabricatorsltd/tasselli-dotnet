@@ -1111,6 +1111,17 @@ public sealed class InteractiveSessionStoreTests
                 default
             )
         );
+        // The login's retry window went with its response.
+        await using StrongAuthenticationTests.AuthenticationContext context =
+            f.Base.Factory.CreateDbContext();
+        Assert.False(
+            await context
+                .Set<InteractiveSessionTokenRecord>()
+                .AnyAsync(row =>
+                    row.RetryUntilUtcTicks != null
+                    || row.ProtectedResponse != null
+                )
+        );
     }
 
     [Fact]

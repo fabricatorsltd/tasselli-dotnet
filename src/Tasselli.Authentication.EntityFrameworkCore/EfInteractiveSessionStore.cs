@@ -1306,11 +1306,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     return null;
                 }
                 // Every credential issued before the raise ends here, the
-                // retry responses of the login and of past refreshes too. The
-                // expiry is the epoch, not now, so a request that read its
-                // clock before the raise or a node whose clock lags cannot
-                // use one either. An ended refresh token is refused without
-                // the replay revoke.
+                // retry responses of the login and of past refreshes too, with
+                // their windows. The expiry is the epoch, not now, so a request
+                // that read its clock before the raise or a node whose clock
+                // lags cannot use one either. An ended refresh token is refused
+                // without the replay revoke.
                 await context
                     .Set<InteractiveSessionTokenRecord>()
                     .Where(value =>
@@ -1333,10 +1333,15 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     )
                     .ExecuteUpdateAsync(
                         update =>
-                            update.SetProperty(
-                                value => value.ProtectedResponse,
-                                (string?)null
-                            ),
+                            update
+                                .SetProperty(
+                                    value => value.ProtectedResponse,
+                                    (string?)null
+                                )
+                                .SetProperty(
+                                    value => value.RetryUntilUtcTicks,
+                                    (long?)null
+                                ),
                         cancellationToken
                     );
                 family.ProtectedAuthentication = Protect(
