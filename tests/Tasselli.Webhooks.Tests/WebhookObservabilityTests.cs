@@ -474,6 +474,8 @@ public sealed class WebhookObservabilityTests
     [Fact]
     public async Task TheGateCountsEachDecision()
     {
+        // The meter is shared by the process; only this test's flow counts.
+        var own = new AsyncLocal<bool> { Value = true };
         var seen = new ConcurrentQueue<string>();
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, meterListener) =>
@@ -484,7 +486,13 @@ public sealed class WebhookObservabilityTests
             }
         };
         listener.SetMeasurementEventCallback<long>(
-            (_, _, tags, _) => seen.Enqueue(tags[0].Key + "=" + tags[0].Value)
+            (_, _, tags, _) =>
+            {
+                if (own.Value)
+                {
+                    seen.Enqueue(tags[0].Key + "=" + tags[0].Value);
+                }
+            }
         );
         listener.Start();
         var gate = new ScriptedGate();
@@ -499,10 +507,15 @@ public sealed class WebhookObservabilityTests
             await fixture.PublishAsync("s" + decision);
             await fixture.PassAsync();
         }
-        Assert.Contains("decision=send", seen);
-        Assert.Contains("decision=skip", seen);
-        Assert.Contains("decision=disable", seen);
-        Assert.Contains("decision=failed", seen);
+        Assert.Equal(
+            [
+                "decision=send",
+                "decision=skip",
+                "decision=disable",
+                "decision=failed",
+            ],
+            seen
+        );
     }
 
     private static void AssertNames<TEnum>(Func<TEnum, string> name)

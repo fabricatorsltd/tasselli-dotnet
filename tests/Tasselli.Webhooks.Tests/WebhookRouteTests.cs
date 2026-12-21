@@ -916,6 +916,41 @@ public sealed class WebhookRouteTests
         Assert.Empty(await fixture.Store.DeliveriesAsync());
     }
 
+    // The two shapes are written apart: a member added to one is in the other.
+    [Fact]
+    public async Task VerificationAddsOnlyVerifiedAtToASubscription()
+    {
+        string[] off = await NamesAsync(false);
+        Assert.Contains("secrets.id", off);
+        string[] on = await NamesAsync(true);
+        Assert.Equal([.. off, "verifiedAt"], on);
+
+        static async Task<string[]> NamesAsync(bool verify)
+        {
+            await using WebhookHttpFixture fixture =
+                await WebhookHttpFixture.CreateAsync(configure: options =>
+                    options.VerifyEndpoints = verify
+                );
+            Guid id = await fixture.Store.SubscribeAsync();
+            using HttpResponseMessage response = await fixture.SendAsync(
+                HttpMethod.Get,
+                $"/webhooks/subscriptions/{id}?scope=tenant"
+            );
+            using var body = JsonDocument.Parse(
+                await response.Content.ReadAsStringAsync()
+            );
+            JsonElement value = body.RootElement.GetProperty("value");
+            return
+            [
+                .. value
+                    .GetProperty("secrets")[0]
+                    .EnumerateObject()
+                    .Select(member => "secrets." + member.Name),
+                .. value.EnumerateObject().Select(member => member.Name),
+            ];
+        }
+    }
+
     [Fact]
     public async Task TheVerifyRouteQueuesAChallengeAndTheSubscriptionShowsItsProof()
     {
