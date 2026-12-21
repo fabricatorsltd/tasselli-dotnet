@@ -304,6 +304,22 @@ public sealed class PostgresSessionTests
     }
 
     [PostgresFact, Trait("Category", "Postgres")]
+    public Task APruneRacingRefreshesAndLogoutsRevokesNoOtherSession() =>
+        PruneRaceAsync(postgres: true);
+
+    [Fact]
+    public Task APruneRacingRefreshesAndLogoutsRevokesNoOtherSessionOnSqlite() =>
+        PruneRaceAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task LogoutsRacingThePruneOfTheirSessionsSucceed() =>
+        PrunedLogoutsAsync(postgres: true);
+
+    [Fact]
+    public Task LogoutsRacingThePruneOfTheirSessionsSucceedOnSqlite() =>
+        PrunedLogoutsAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
     public async Task AccessTokenReadReportsTheTokenExpiry()
     {
         await using var f = new SessionFixture(postgres: true);
@@ -319,6 +335,149 @@ public sealed class PostgresSessionTests
             )
                 .Session
                 .TokenExpiresAt
+        );
+    }
+
+    // The prune runs on a clock past every retry window, so it clears the
+    // responses while the sessions they belong to rotate again or end.
+    private static async Task PruneRaceAsync(bool postgres)
+    {
+        await using var f = new SessionFixture(postgres);
+        await f.InitializeAsync();
+        var sessions = new List<(SessionGrant First, SessionGrant Next)>();
+        for (int i = 0; i < 8; i++)
+        {
+            SessionGrant first = await f.LoginAsync();
+            sessions.Add((first, await RefreshAsync(first)));
+        }
+        DateTimeOffset ahead = f.Base.Clock.GetUtcNow().AddSeconds(31);
+
+        var prune = Task.Run(async () =>
+        {
+            for (int pass = 0; pass < 5; pass++)
+            {
+                await f.Base.Store.PruneSessionsAsync(ahead, 1000, default);
+            }
+        });
+        var logouts = Task.WhenAll(
+            sessions
+                .Skip(4)
+                .Select(pair =>
+                    Task.Run(() =>
+                        f.Sessions.LogoutAsync(
+                            pair.Next.RefreshToken,
+                            f.Client(pair.Next)
+                        )
+                    )
+                )
+        );
+        SessionGrant[] rotated = await Task.WhenAll(
+            sessions
+                .Take(4)
+                .Select(pair => Task.Run(() => RefreshAsync(pair.Next)))
+        );
+        await Task.WhenAll(prune, logouts);
+        await f.Base.Store.PruneSessionsAsync(ahead, 1000, default);
+
+        // Still inside the window here: a conflict, not a replay.
+        foreach ((SessionGrant first, _) in sessions.Take(4))
+        {
+            Assert.Equal(
+                "Authentication.RefreshConflict",
+                (
+                    await Assert.ThrowsAsync<StrongAuthenticationException>(
+                        () =>
+                            RefreshAsync(first)
+                    )
+                ).Code
+            );
+        }
+        foreach (SessionGrant grant in rotated)
+        {
+            await f.Sessions.AuthenticateAsync(
+                grant.AccessToken,
+                f.Client(grant)
+            );
+        }
+        await using StrongAuthenticationTests.AuthenticationContext db =
+            f.Base.Factory.CreateDbContext();
+        Assert.Equal(
+            sessions.Skip(4).Select(pair => pair.Next.Session.Id).Order(),
+            (
+                await db.Set<InteractiveSessionRecord>()
+                    .Where(row => row.RevokedUtcTicks != null)
+                    .Select(row => row.Id)
+                    .ToArrayAsync()
+            ).Order()
+        );
+        Assert.Equal(
+            4,
+            await db.Set<AuthenticationAuditRecord>()
+                .CountAsync(row =>
+                    row.EventCode == "Authentication.SessionRevoked"
+                )
+        );
+        Assert.False(
+            await db.Set<InteractiveSessionTokenRecord>()
+                .AnyAsync(row =>
+                    row.RetryUntilUtcTicks != null
+                    || row.ProtectedResponse != null
+                )
+        );
+
+        Task<SessionGrant> RefreshAsync(SessionGrant grant) =>
+            f.Sessions.RefreshAsync(
+                grant.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                f.Client(grant)
+            );
+    }
+
+    // The prune's clock is past the end of every session, the logouts' is
+    // not: each logout ends its row or finds it gone.
+    private static async Task PrunedLogoutsAsync(bool postgres)
+    {
+        await using var f = new SessionFixture(postgres);
+        await f.InitializeAsync();
+        var grants = new List<SessionGrant>();
+        for (int i = 0; i < 8; i++)
+        {
+            grants.Add(await f.LoginAsync());
+        }
+
+        await Task.WhenAll(
+            grants
+                .Select(grant =>
+                    Task.Run(() =>
+                        f.Sessions.LogoutAsync(
+                            grant.RefreshToken,
+                            f.Client(grant)
+                        )
+                    )
+                )
+                .Append(
+                    Task.Run(() =>
+                        f.Base.Store.PruneSessionsAsync(
+                            grants.Max(grant =>
+                                grant.Session.AbsoluteExpiresAt
+                            ),
+                            1000,
+                            default
+                        )
+                    )
+                )
+        );
+
+        await using StrongAuthenticationTests.AuthenticationContext db =
+            f.Base.Factory.CreateDbContext();
+        Assert.False(await db.Set<InteractiveSessionRecord>().AnyAsync());
+        Assert.InRange(
+            await db.Set<AuthenticationAuditRecord>()
+                .CountAsync(row =>
+                    row.EventCode == "Authentication.SessionRevoked"
+                ),
+            0,
+            grants.Count
         );
     }
 
