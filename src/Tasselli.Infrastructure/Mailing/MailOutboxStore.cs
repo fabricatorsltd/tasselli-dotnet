@@ -36,8 +36,12 @@ internal sealed class MailOutboxStore(
                     await using DbContext context = await open(
                         cancellationToken
                     );
-                    // A failed save ends the transaction; nothing resumes it.
-                    context.Database.AutoSavepointsEnabled = false;
+                    if (writer is EfMailOutboxWriter)
+                    {
+                        // A failed save ends the transaction; nothing resumes
+                        // it. A host's own writer may save and go on.
+                        context.Database.AutoSavepointsEnabled = false;
+                    }
                     await using IDbContextTransaction transaction =
                         await context.Database.BeginTransactionAsync(
                             cancellationToken
@@ -79,7 +83,9 @@ internal sealed class MailOutboxStore(
     // costs only that item. A DbUpdateException (a concurrent enqueue of a
     // marker, for one) fails the whole chunk and the caller falls back to the
     // per-item path, which settles each key itself.
-    internal async Task<IReadOnlyList<MailEnqueueResult?>> EnqueueManyAndSaveAsync(
+    internal async Task<
+        IReadOnlyList<MailEnqueueResult?>
+    > EnqueueManyAndSaveAsync(
         IReadOnlyList<MailOutboxItem> items,
         CancellationToken cancellationToken
     )
@@ -115,12 +121,11 @@ internal sealed class MailOutboxStore(
                         cancellationToken
                     );
                 var batching = (EfMailOutboxWriter)writer;
-                EfMailOutboxWriter.Batch batch =
-                    await batching.BeginBatchAsync(
-                        items,
-                        context,
-                        cancellationToken
-                    );
+                EfMailOutboxWriter.Batch batch = await batching.BeginBatchAsync(
+                    items,
+                    context,
+                    cancellationToken
+                );
                 var results = new MailEnqueueResult?[items.Count];
                 for (int index = 0; index < items.Count; index++)
                 {

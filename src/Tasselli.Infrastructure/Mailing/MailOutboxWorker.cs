@@ -51,8 +51,9 @@ internal sealed class MailOutboxWorker(
 
     // The hosted loops run the sweep and the expired-lease read only when a
     // recovery is due (every RecoveryInterval), not on every tick or batch.
-    internal static readonly TimeSpan RecoveryInterval =
-        TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan RecoveryInterval = TimeSpan.FromSeconds(
+        30
+    );
 
     internal async Task<int> DispatchAsync(
         bool recover,
@@ -1616,7 +1617,8 @@ internal sealed class MailOutboxWorker(
     // One transaction inside the context's execution strategy; the action
     // returns false to roll back without an error. No caller continues the
     // transaction after a failed save, so the savepoint EF adds to each save is
-    // skipped unless a host observer gets the context.
+    // skipped unless a host observer gets the context; the host's own setting
+    // then stays.
     private async Task TransactAsync(
         Func<DbContext, Task<bool>> action,
         CancellationToken cancellationToken,
@@ -1629,7 +1631,10 @@ internal sealed class MailOutboxWorker(
             .ExecuteAsync(async () =>
             {
                 await using DbContext context = await open(cancellationToken);
-                context.Database.AutoSavepointsEnabled = savepoints;
+                if (!savepoints)
+                {
+                    context.Database.AutoSavepointsEnabled = false;
+                }
                 await using IDbContextTransaction transaction =
                     await context.Database.BeginTransactionAsync(
                         cancellationToken

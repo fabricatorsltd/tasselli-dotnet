@@ -470,10 +470,7 @@ public sealed class MailOutboxTests
         MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
             provider
         );
-        async Task<Guid> ExpiredAsync(
-            string recipient,
-            MailOutboxState state
-        )
+        async Task<Guid> ExpiredAsync(string recipient, MailOutboxState state)
         {
             MailEnqueueResult added = await outbox.EnqueueAndSaveAsync(
                 MailOutboxFixture.Item(recipient)
@@ -606,13 +603,82 @@ public sealed class MailOutboxTests
             );
         }
         fail = true;
-        await outbox.EnqueueAndSaveAsync(MailOutboxFixture.Item("bob@example.test"));
+        await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item("bob@example.test")
+        );
         Assert.Equal(1, await dispatcher.DispatchOnceAsync());
         fixture.Clock.Advance(TimeSpan.FromHours(1));
         savepoints.Count = 0;
         Assert.Equal(1, await dispatcher.DispatchOnceAsync());
         Assert.Equal(["failed"], observer.Calls);
         Assert.True(savepoints.Count > 0);
+    }
+
+    [Fact]
+    public async Task AHostWriterKeepsTheAutomaticSavepoints()
+    {
+        var savepoints = new SavepointCounter();
+        await using var fixture = new MailOutboxFixture(
+            interceptors: savepoints
+        );
+        await fixture.InitializeAsync();
+        await using ServiceProvider provider = fixture.Services(
+            new RecordingTransport(),
+            extra: services =>
+                services.AddSingleton<IMailOutboxWriter>(
+                    provider => new HostWriter(
+                        ActivatorUtilities.CreateInstance<EfMailOutboxWriter>(
+                            provider
+                        )
+                    )
+                )
+        );
+        savepoints.Count = 0;
+
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+
+        Assert.True(savepoints.Count > 0);
+    }
+
+    [Fact]
+    public async Task AnObserverContextKeepsTheSavepointsTheHostTurnedOff()
+    {
+        var savepoints = new SavepointCounter();
+        await using var fixture = new MailOutboxFixture(
+            interceptors: savepoints
+        );
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var observer = new RecordingObserver { Throws = 1 };
+        await using ServiceProvider provider = fixture.Services(
+            new RecordingTransport
+            {
+                Behavior = (_, _) =>
+                    throw new MailSubmissionException(MailFailure.Rejected),
+            },
+            extra: services =>
+                services
+                    .AddSingleton<IMailOutboxObserver>(observer)
+                    .AddSingleton<IDbContextFactory<MailOutboxContext>>(
+                        new WithoutSavepoints(fixture)
+                    )
+        );
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+        savepoints.Count = 0;
+
+        // The first call throws and the maintenance delivers it again.
+        await dispatcher.DispatchOnceAsync();
+        await dispatcher.MaintainAsync();
+
+        Assert.Equal(["throw", "failed"], observer.Calls);
+        Assert.Equal(0, savepoints.Count);
     }
 
     [Fact]
@@ -2175,6 +2241,54 @@ internal sealed class RecordingConnectedTransport : IConnectedMailTransport
 internal sealed class OutboxNote
 {
     public Guid Id { get; set; }
+}
+
+// A host's own writer: with a recovery it first saves a note that fails, and
+// goes on in the same transaction.
+internal sealed class HostWriter(IMailOutboxWriter inner, Guid? taken = null)
+    : IMailOutboxWriter
+{
+    public async Task<MailOutboxEnqueueResult> EnqueueAsync(
+        MailOutboxItem item,
+        DbContext context,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (taken is { } id)
+        {
+            var note = new OutboxNote { Id = id };
+            context.Add(note);
+            await Assert.ThrowsAsync<DbUpdateException>(() =>
+                context.SaveChangesAsync(cancellationToken)
+            );
+            context.Entry(note).State = EntityState.Detached;
+        }
+        return await inner.EnqueueAsync(item, context, cancellationToken);
+    }
+
+    public Task<bool> AddMarkerAsync(
+        string key,
+        DbContext context,
+        CancellationToken cancellationToken = default
+    ) => inner.AddMarkerAsync(key, context, cancellationToken);
+
+    public Task<IReadOnlySet<string>> ExistingMarkersAsync(
+        IReadOnlyList<string> keys,
+        DbContext context,
+        CancellationToken cancellationToken = default
+    ) => inner.ExistingMarkersAsync(keys, context, cancellationToken);
+}
+
+internal sealed class WithoutSavepoints(
+    IDbContextFactory<MailOutboxContext> inner
+) : IDbContextFactory<MailOutboxContext>
+{
+    public MailOutboxContext CreateDbContext()
+    {
+        MailOutboxContext context = inner.CreateDbContext();
+        context.Database.AutoSavepointsEnabled = false;
+        return context;
+    }
 }
 
 internal sealed class SavepointCounter
