@@ -779,6 +779,28 @@ public sealed class MailOutboxTests
     }
 
     [Fact]
+    public async Task AClockSetBackDoesNotHoldTheSweep()
+    {
+        var sweeps = new SweepReads();
+        await using var fixture = new MailOutboxFixture(interceptors: sweeps);
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        await using ServiceProvider provider = fixture.Services(
+            new RecordingTransport()
+        );
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+        await dispatcher.HostedBatchAsync();
+        fixture.Clock.Advance(TimeSpan.FromHours(-1));
+
+        await dispatcher.HostedBatchAsync();
+        await dispatcher.HostedBatchAsync();
+
+        Assert.Equal(2, sweeps.Count);
+    }
+
+    [Fact]
     public async Task TheHostedLoopSweepsOnceWhileTheIntervalRuns()
     {
         var sweeps = new SweepReads();

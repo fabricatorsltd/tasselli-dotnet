@@ -1710,7 +1710,8 @@ internal sealed class MailOutboxRecovery(TimeProvider clock)
     )
     {
         long now = clock.GetUtcNow().UtcTicks;
-        if (now < _due)
+        // A due time further away than the interval: the clock was set back.
+        if (now < _due && _due - now <= Interval.Ticks)
         {
             return await worker.DispatchAsync(false, cancellationToken);
         }
