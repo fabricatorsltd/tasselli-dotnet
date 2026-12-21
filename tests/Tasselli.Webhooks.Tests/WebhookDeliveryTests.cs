@@ -1,8 +1,13 @@
 using System.Net;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.Secrets;
 using Tasselli.Kernel.Webhooks;
+using Tasselli.Security.DataProtection;
+using Tasselli.Tenancy;
 using Tasselli.Webhooks;
 using Tasselli.Webhooks.EntityFrameworkCore;
 
@@ -629,6 +634,69 @@ public sealed class WebhookDeliveryTests
         );
         Assert.Equal(WebhookDeliveryEndReason.Unreadable, delivery.EndReason);
         Assert.Empty(fixture.Receiver.Requests);
+    }
+
+    // Data Protection reports a key store it cannot reach with the type of a
+    // value that does not open; the delivery waits for its lease instead.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnUnreachableKeyStoreDoesNotEndTheDelivery(bool payload)
+    {
+        var store = new WebhookKeyStore();
+        // Never fails, so one path is tested at a time.
+        var other = new DataProtectionSecretProtector(
+            new EphemeralDataProtectionProvider()
+        );
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(extra: Protect);
+        await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+        await fixture.Worker().FanOutAsync(default);
+
+        store.Down = true;
+        await DispatchAsync();
+        WebhookDeliveryRecord waiting = Assert.Single(
+            await fixture.DeliveriesAsync()
+        );
+        Assert.Equal(WebhookDeliveryState.Leased, waiting.State);
+        Assert.Equal(0, waiting.Attempts);
+        Assert.Empty(fixture.Receiver.Requests);
+
+        store.Down = false;
+        fixture.Clock.Advance(TimeSpan.FromMinutes(30));
+        await DispatchAsync();
+        Assert.Single(fixture.Receiver.Requests);
+        Assert.Equal(
+            WebhookDeliveryState.Delivered,
+            Assert.Single(await fixture.DeliveriesAsync()).State
+        );
+
+        // A node with no key in memory.
+        async Task DispatchAsync()
+        {
+            using IHost node = fixture.BuildHost(extra: Protect);
+            var worker = new WebhookWorker(
+                node.Services.GetRequiredService<WebhookRuntime>(),
+                async cancellationToken =>
+                    await fixture.Router.OpenAsync(
+                        new TenantDatabase(0),
+                        TenantDatabaseAccess.Application,
+                        cancellationToken
+                    ),
+                0
+            );
+            Assert.Equal(1, await worker.DispatchOnceAsync(default));
+        }
+
+        void Protect(IServiceCollection services)
+        {
+            DataProtectionSecretProtector cold = store.Protector();
+            services.AddSingleton<IBinarySecretProtector>(
+                payload ? cold : other
+            );
+            services.AddSingleton<ISecretProtector>(payload ? other : cold);
+        }
     }
 
     private static async Task DeliveredAsync(bool server)

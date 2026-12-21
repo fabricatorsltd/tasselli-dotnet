@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -74,6 +75,26 @@ public interface IWebhookPublisher
 // database, and the row, so a value copied elsewhere does not open.
 internal static class WebhookProtection
 {
+    // Data Protection also reports a key store it cannot reach as a
+    // cryptographic error, with the store's failure inside. That says nothing
+    // about the value, so the caller fails and tries again later. A malformed
+    // value carries a format error at most.
+    public static bool DoesNotOpen(CryptographicException error)
+    {
+        for (
+            Exception? inner = error.InnerException;
+            inner is not null;
+            inner = inner.InnerException
+        )
+        {
+            if (inner is not (CryptographicException or FormatException))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static SecretProtectionScope Message(
         string authority,
         short database,

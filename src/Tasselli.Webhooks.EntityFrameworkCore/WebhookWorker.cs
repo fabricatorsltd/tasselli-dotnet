@@ -447,7 +447,8 @@ internal sealed partial class WebhookWorker(
                 WebhookProtection.MaximumPayload(Settings)
             );
         }
-        catch (CryptographicException)
+        catch (CryptographicException error)
+            when (WebhookProtection.DoesNotOpen(error))
         {
             runtime.Logger.LogError(
                 "Webhook delivery {DeliveryId} of database {Index} did not open.",
@@ -474,7 +475,8 @@ internal sealed partial class WebhookWorker(
                     secret.Protected
                 );
             }
-            catch (CryptographicException)
+            catch (CryptographicException error)
+                when (WebhookProtection.DoesNotOpen(error))
             {
                 runtime.Logger.LogError(
                     "Webhook secret {SecretId} of subscription {SubscriptionId} on database {Index} did not open.",

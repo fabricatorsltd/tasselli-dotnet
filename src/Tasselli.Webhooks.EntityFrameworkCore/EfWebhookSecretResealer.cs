@@ -165,7 +165,8 @@ internal sealed partial class EfWebhookSubscriptions : IWebhookSecretResealer
             {
                 text = runtime.Secrets.Unprotect(protection, secret.Protected);
             }
-            catch (CryptographicException error) when (DoesNotOpen(error))
+            catch (CryptographicException error)
+                when (WebhookProtection.DoesNotOpen(error))
             {
                 // Counted below.
             }
@@ -181,25 +182,5 @@ internal sealed partial class EfWebhookSubscriptions : IWebhookSecretResealer
             return null;
         }
         return runtime.Secrets.Protect(protection, text);
-    }
-
-    // Data Protection also reports a key store it cannot reach as a
-    // cryptographic error, with the store's failure inside. That says nothing
-    // about the secret, so it fails the call. A malformed value carries a
-    // format error at most.
-    private static bool DoesNotOpen(CryptographicException error)
-    {
-        for (
-            Exception? inner = error.InnerException;
-            inner is not null;
-            inner = inner.InnerException
-        )
-        {
-            if (inner is not (CryptographicException or FormatException))
-            {
-                return false;
-            }
-        }
-        return true;
     }
 }

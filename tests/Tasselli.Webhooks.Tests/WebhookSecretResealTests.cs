@@ -1,10 +1,6 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
-using System.Xml.Linq;
-using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.DataProtection.KeyManagement;
-using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,7 +8,6 @@ using Microsoft.Extensions.Logging;
 using Tasselli.Application.Auditing;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Auditing.EntityFrameworkCore;
-using Tasselli.Security.DataProtection;
 using Tasselli.Webhooks;
 using Tasselli.Webhooks.EntityFrameworkCore;
 
@@ -163,13 +158,13 @@ public sealed class WebhookSecretResealTests
     [Fact]
     public async Task AnUnreachableKeyStoreIsNotAnUnreadableSecret()
     {
-        var store = new KeyStore();
-        var protector = new Replaceable(DataProtection(store));
+        var store = new WebhookKeyStore();
+        var protector = new Replaceable(store.Protector());
         await using WebhookStoreFixture fixture = await FixtureAsync(protector);
         await CreateAsync(fixture);
         Dictionary<Guid, string> before = await SealedAsync(fixture);
 
-        protector.Inner = DataProtection(store);
+        protector.Inner = store.Protector();
         store.Down = true;
         CryptographicException error =
             await Assert.ThrowsAsync<CryptographicException>(() =>
@@ -179,7 +174,7 @@ public sealed class WebhookSecretResealTests
         Assert.Equal(before, await SealedAsync(fixture));
 
         store.Down = false;
-        protector.Inner = DataProtection(store);
+        protector.Inner = store.Protector();
         Assert.Equal(new WebhookSecretReseal(1, 0), await ResealAsync(fixture));
         Assert.NotEqual(before, await SealedAsync(fixture));
     }
@@ -188,7 +183,7 @@ public sealed class WebhookSecretResealTests
     public async Task EveryDamagedDataProtectionValueCountsAsUnreadable()
     {
         await using WebhookStoreFixture fixture = await FixtureAsync(
-            new Replaceable(DataProtection(new KeyStore()))
+            new Replaceable(new WebhookKeyStore().Protector())
         );
         await CreateAsync(fixture);
         (Guid id, string value) = Assert.Single(await SealedAsync(fixture));
@@ -199,7 +194,8 @@ public sealed class WebhookSecretResealTests
             value + "AAAA",
             value[..^8] + "AAAAAAAA",
             // Sealed under a key this ring does not hold.
-            DataProtection(new KeyStore())
+            new WebhookKeyStore()
+                .Protector()
                 .Protect(new SecretProtectionScope("webhooks", ["x"]), "x"),
         ];
         foreach (string item in damaged)
@@ -715,20 +711,6 @@ public sealed class WebhookSecretResealTests
             retry: retry
         );
 
-    private static DataProtectionSecretProtector DataProtection(KeyStore store)
-    {
-        var services = new ServiceCollection();
-        services.AddDataProtection().SetApplicationName("reseal-tests");
-        services.Configure<KeyManagementOptions>(options =>
-            options.XmlRepository = store
-        );
-        return new(
-            services
-                .BuildServiceProvider()
-                .GetRequiredService<IDataProtectionProvider>()
-        );
-    }
-
     // Seals with the current key and opens with the readable ones, each value
     // bound to its scope. OnProtect runs once, after the reseal read its rows
     // and before it writes any.
@@ -809,19 +791,6 @@ public sealed class WebhookSecretResealTests
             SecretProtectionScope scope,
             string ciphertext
         ) => Inner.Unprotect(scope, ciphertext);
-    }
-
-    private sealed class KeyStore : IXmlRepository
-    {
-        private readonly List<XElement> _elements = [];
-
-        public bool Down { get; set; }
-
-        public IReadOnlyCollection<XElement> GetAllElements() =>
-            Down ? throw new TransientDbException() : [.. _elements];
-
-        public void StoreElement(XElement element, string friendlyName) =>
-            _elements.Add(element);
     }
 
     private sealed class Trail : IAuditTrail

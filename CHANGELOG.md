@@ -147,6 +147,10 @@
   writes a `webhooks.secrets-resealed` audit entry per changed subscription.
   Payloads and response excerpts are not resealed: keep the old key for
   `Retention` plus `MaximumAge`, as the outbound webhooks guide describes.
+- A webhook delivery whose node cannot reach the key store of Data Protection
+  waits for its lease and is tried again, as documented. It ended as
+  `Unreadable` for good before, because Data Protection reports that failure
+  with the exception type of a damaged value.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to
