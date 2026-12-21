@@ -7,6 +7,7 @@ internal static class Program
     private const string Usage =
         "Usage: verify [--skip-documentation] [--skip-lint] [--platform-tests|--unit-tests-only]"
         + "|lint|format|postgres|sqlserver|packages [feed]"
+        + "|libsodium [--offline]"
         + "|mutation [--logs] [--since commit [--plan]] [--all-tests] "
         + "[project ... [--mutate glob ...]]";
 
@@ -59,6 +60,12 @@ internal static class Program
                     break;
                 case "sqlserver":
                     await SqlServerChecks.VerifyAsync();
+                    break;
+                case "libsodium" when args.Length == 1:
+                    await LibsodiumChecks.WatchAsync();
+                    break;
+                case "libsodium" when args[1..] is ["--offline"]:
+                    await LibsodiumChecks.VerifyPinAsync();
                     break;
                 case "mutation":
                     await MutationChecks.VerifyAsync([.. args.Skip(1)], Usage);

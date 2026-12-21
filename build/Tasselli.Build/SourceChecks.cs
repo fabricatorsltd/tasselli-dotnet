@@ -236,6 +236,7 @@ internal static partial class SourceChecks
     {
         VerifyChangelog();
         VerifyNoHandWrittenSql();
+        LibsodiumChecks.VerifyList();
         string[] files = OwnedFiles();
         await RunAsync("tool", "restore");
         await UnusedUsingsAsync(verify: true);

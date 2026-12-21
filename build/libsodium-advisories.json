@@ -1,0 +1,14 @@
+[
+  {
+    "cve": "CVE-2025-69277",
+    "summary": "crypto_core_ed25519_is_valid_point accepts some points outside the main group.",
+    "introduced": null,
+    "fixed": "1.0.21",
+    "sources": [
+      "https://www.cve.org/CVERecord?id=CVE-2025-69277",
+      "https://00f.net/2025/12/30/libsodium-vulnerability/",
+      "https://github.com/jedisct1/libsodium/releases/tag/1.0.21-RELEASE",
+      "https://www.nuget.org/packages/libsodium/1.0.20.2"
+    ]
+  }
+]
