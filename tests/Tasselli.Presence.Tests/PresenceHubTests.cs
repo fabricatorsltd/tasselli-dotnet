@@ -463,6 +463,38 @@ public sealed class PresenceHubTests
         Assert.Equal(1, watches.Count);
     }
 
+    // A check that finds the same groups makes no group call, and still ends a
+    // row of failures.
+    [Fact]
+    public async Task ACheckWithTheSameGroupsCallsNoGroupAndResetsTheFailures()
+    {
+        await using PresenceHost host = await PresenceHost.StartAsync();
+        await using Watcher anna = await Watcher.StartAsync(
+            host,
+            PresenceHost.Caller(1)
+        );
+        await anna.Connection.InvokeAsync("Watch", "order", "8812");
+        PresenceWatches watches =
+            host.App.Services.GetRequiredService<PresenceWatches>();
+        var groups = new FailingGroups();
+        for (int round = 0; round < 3; round++)
+        {
+            host.Authorizer.Answer = (_, _, _) =>
+                ValueTask.FromResult(PresenceAccess.Shared);
+            await CheckAsync(host, groups);
+            await CheckAsync(host, groups);
+            host.Authorizer.Answer = (_, _, _) =>
+                throw new InvalidOperationException("down");
+            await CheckAsync(host, groups);
+            await CheckAsync(host, groups);
+            Assert.Equal(1, watches.Count);
+        }
+        Assert.Empty(groups.Removed);
+        await CheckAsync(host, groups);
+        Assert.Equal(0, watches.Count);
+        await anna.DeniedAsync();
+    }
+
     [Fact]
     public async Task TheCheckFollowsTheVisibleGroups()
     {

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Tasselli.Authentication;
 using static Tasselli.Integrations.Tests.RealtimeHost;
 
@@ -10,6 +11,38 @@ namespace Tasselli.Integrations.Tests;
 [Collection(FlowSpanCollection.Name)]
 public sealed class FlowSpanTests
 {
+    // One connection fills one slice of the sweep: the empty ones make no
+    // check and still take their share of the interval.
+    [Fact]
+    public async Task ASweepWithEmptySlicesChecksOncePerInterval()
+    {
+        using var spans = new FlowSpans();
+        await using var data =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await data.InitializeAsync();
+        await using RealtimeHost host = await RealtimeHost.StartAsync(
+            data.Store,
+            data.Clock,
+            configure: options =>
+                options.ReauthenticationInterval = TimeSpan.FromSeconds(1)
+        );
+        Session session = await host.LoginAsync(data.Subject);
+        await using Watch watch = await host.ConnectAsync(session);
+        long started = Stopwatch.GetTimestamp();
+        while (spans.Named("tasselli.realtime.session_check").Length < 3)
+        {
+            Assert.True(
+                Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(20)
+            );
+            await Task.Delay(50);
+        }
+        // Three checks are in three sweeps, so a whole one is between them.
+        Assert.True(
+            Stopwatch.GetElapsedTime(started) >= TimeSpan.FromSeconds(0.9)
+        );
+        await StayOpenAsync(watch);
+    }
+
     [Fact]
     public async Task ConnectCheckAndEndSpansCarryOutcomesOnly()
     {
