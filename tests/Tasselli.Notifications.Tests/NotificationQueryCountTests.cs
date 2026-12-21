@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Notifications;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Infrastructure.Notifications;
@@ -250,6 +251,14 @@ public sealed class NotificationQueryCountTests
     }
 
     [Fact]
+    public Task TwoDispatchersClaimEveryDigestOnceOnSqlite() =>
+        TwoDispatchersAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task TwoDispatchersClaimEveryDigestOnceOnTheTestServer() =>
+        TwoDispatchersAsync(server: true);
+
+    [Fact]
     public async Task ADigestBatchReadsItsCandidatesOnce()
     {
         await using NotificationStoreFixture fixture = await CreateAsync();
@@ -286,6 +295,63 @@ public sealed class NotificationQueryCountTests
                 text.Contains("ORDER BY", StringComparison.Ordinal)
                 && !text.Contains("Attempts", StringComparison.Ordinal)
         );
+    }
+
+    private static async Task TwoDispatchersAsync(bool server)
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            server
+        );
+        await using (DbContext context = fixture.Open(0))
+        {
+            for (int number = 1; number <= 45; number++)
+            {
+                AuthenticationSubject subject = Subject(number);
+                context.Add(
+                    new NotificationDigestRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        SubjectKey = NotificationSubjects.Key(subject),
+                        Scope = "a/1",
+                        PeriodKey = "d:2026-12-03",
+                        DueUtcTicks = fixture.Clock.Now.UtcTicks - number,
+                        State = NotificationDigestState.Pending,
+                        SubjectAuthority = subject.Authority,
+                        SubjectUserId = subject.UserId,
+                    }
+                );
+            }
+            await context.SaveChangesAsync();
+        }
+        using IHost other = fixture.Build();
+        NotificationDispatcher[] dispatchers =
+        [
+            fixture.Services.GetRequiredService<NotificationDispatcher>(),
+            other.Services.GetRequiredService<NotificationDispatcher>(),
+        ];
+
+        int claimed = 0;
+        for (int round = 0; round < 3; round++)
+        {
+            int[] counts = await Task.WhenAll(
+                dispatchers.Select(dispatcher =>
+                    Task.Run(() => dispatcher.SendDigestsAsync(Database, default))
+                )
+            );
+            claimed += counts.Sum();
+        }
+
+        // Each digest is claimed by exactly one dispatcher; an attempt is
+        // counted once per claim.
+        await using DbContext check = fixture.Open(0);
+        NotificationDigestRecord[] rows = await check
+            .Set<NotificationDigestRecord>()
+            .AsNoTracking()
+            .ToArrayAsync();
+        Assert.Equal(45, rows.Length);
+        Assert.All(rows, row => Assert.NotEqual(NotificationDigestState.Pending, row.State));
+        Assert.Equal(45, claimed);
+        Assert.All(rows, row => Assert.Equal(1, row.Attempts));
     }
 
     private static string[] Counts(NotificationStoreFixture fixture) =>

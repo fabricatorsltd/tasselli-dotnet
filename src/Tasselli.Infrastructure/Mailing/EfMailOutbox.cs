@@ -13,7 +13,7 @@ public sealed class EfMailOutbox<TContext>(
     IOptions<MailOutboxOptions> options,
     IBinarySecretProtector protector,
     TimeProvider clock
-) : IMailOutbox
+) : IMailOutbox, IBatchMailOutbox
     where TContext : DbContext
 {
     public const int MaximumPageSize = MailOutboxStore.MaximumPageSize;
@@ -31,6 +31,11 @@ public sealed class EfMailOutbox<TContext>(
         MailOutboxItem item,
         CancellationToken cancellationToken = default
     ) => _store.EnqueueAndSaveAsync(item, cancellationToken);
+
+    Task<IReadOnlyList<MailEnqueueResult?>> IBatchMailOutbox.EnqueueManyAndSaveAsync(
+        IReadOnlyList<MailOutboxItem> items,
+        CancellationToken cancellationToken
+    ) => _store.EnqueueManyAndSaveAsync(items, cancellationToken);
 
     public Task<bool> CancelAsync(
         Guid id,
@@ -57,4 +62,18 @@ public sealed class EfMailOutbox<TContext>(
         int sampleSize,
         CancellationToken cancellationToken = default
     ) => _store.ProbeKeyRingAsync(sampleSize, cancellationToken);
+}
+
+/// <summary>
+/// What the notification fan-out uses when the registered outbox is the EF
+/// one: a chunk of items in one transaction. An entry is null for an item the
+/// outbox refused, and a DbUpdateException means the caller enqueues the
+/// items one by one.
+/// </summary>
+internal interface IBatchMailOutbox
+{
+    Task<IReadOnlyList<MailEnqueueResult?>> EnqueueManyAndSaveAsync(
+        IReadOnlyList<MailOutboxItem> items,
+        CancellationToken cancellationToken
+    );
 }

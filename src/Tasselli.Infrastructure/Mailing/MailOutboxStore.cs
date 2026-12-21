@@ -73,6 +73,71 @@ internal sealed class MailOutboxStore(
         }
     }
 
+    // The items of one chunk in one transaction: the markers are read once and
+    // the rows are saved together. An entry is null for an item the outbox
+    // refuses with an ArgumentException, which leaves nothing tracked and
+    // costs only that item. A DbUpdateException (a concurrent enqueue of a
+    // marker, for one) fails the whole chunk and the caller falls back to the
+    // per-item path, which settles each key itself.
+    internal async Task<IReadOnlyList<MailEnqueueResult?>> EnqueueManyAndSaveAsync(
+        IReadOnlyList<MailOutboxItem> items,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        await using DbContext strategyContext = await open(cancellationToken);
+        return await strategyContext
+            .Database.CreateExecutionStrategy()
+            .ExecuteAsync(async () =>
+            {
+                await using DbContext context = await open(cancellationToken);
+                // A failed save ends the transaction; nothing resumes it.
+                context.Database.AutoSavepointsEnabled = false;
+                await using IDbContextTransaction transaction =
+                    await context.Database.BeginTransactionAsync(
+                        cancellationToken
+                    );
+                var batching = writer as EfMailOutboxWriter;
+                EfMailOutboxWriter.Batch? batch =
+                    batching is null
+                        ? null
+                        : await batching.BeginBatchAsync(
+                            items,
+                            context,
+                            cancellationToken
+                        );
+                var results = new MailEnqueueResult?[items.Count];
+                for (int index = 0; index < items.Count; index++)
+                {
+                    try
+                    {
+                        MailOutboxEnqueueResult added =
+                            batching is null
+                                ? await writer.EnqueueAsync(
+                                    items[index],
+                                    context,
+                                    cancellationToken
+                                )
+                                : await batching.EnqueueCoreAsync(
+                                    items[index],
+                                    context,
+                                    batch,
+                                    cancellationToken
+                                );
+                        results[index] = new MailEnqueueResult(
+                            added.ItemId,
+                            added.MessageId,
+                            added.Duplicate
+                        );
+                    }
+                    catch (ArgumentException) { }
+                }
+                await context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return (IReadOnlyList<MailEnqueueResult?>)results;
+            });
+    }
+
     public async Task<bool> CancelAsync(
         Guid id,
         CancellationToken cancellationToken = default

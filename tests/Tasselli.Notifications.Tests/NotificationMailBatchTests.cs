@@ -1,0 +1,391 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Notifications;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Infrastructure.Mailing;
+using Tasselli.Infrastructure.Notifications;
+using Tasselli.Kernel.Common.Pagination;
+using Tasselli.Tenancy;
+using static Tasselli.Integrations.Tests.NotificationStoreFixture;
+
+namespace Tasselli.Integrations.Tests;
+
+// The mail fan-out enqueues each 50-recipient chunk in one outbox
+// transaction when the registered outbox is the EF one, and one by one
+// otherwise.
+public sealed class NotificationMailBatchTests
+{
+    private static readonly TenantDatabase Database = new(0);
+
+    [Fact]
+    public async Task AChunkIsOneOutboxTransactionAndTheMarksFollow()
+    {
+        await using NotificationStoreFixture fixture = await GroupAsync(
+            120,
+            real: true
+        );
+        fixture.Commands.Recording = true;
+
+        await DrainAsync(fixture);
+
+        await using DbContext context = fixture.Open(0);
+        MailOutboxRecord[] mails = await context
+            .Set<MailOutboxRecord>()
+            .AsNoTracking()
+            .ToArrayAsync();
+        NotificationRecipientRecord[] recipients = await context
+            .Set<NotificationRecipientRecord>()
+            .AsNoTracking()
+            .ToArrayAsync();
+        Assert.Equal(120, mails.Length);
+        Assert.Equal(120, await context.Set<MailOutboxMarkerRecord>().CountAsync());
+        Assert.All(recipients, row =>
+        {
+            Assert.Equal(NotificationRecipientState.Done, row.State);
+            Assert.Equal(
+                row.MailItemId,
+                mails.Single(mail =>
+                    mail.DeduplicationKey == "tn:" + row.Id.ToString("N")
+                ).Id
+            );
+        });
+        string[] texts = [.. fixture.Commands.Executed.Select(c => c.Text)];
+        // The inserts stay one command each on SQLite; every other command
+        // is the Done mark of a recipient or a per-chunk read. Before, each
+        // recipient also cost a marker read.
+        Assert.True(
+            texts.Count(text =>
+                !text.StartsWith("INSERT", StringComparison.Ordinal)
+            ) <= 120 + 40
+        );
+        Assert.True(
+            texts.Count(text =>
+                text.StartsWith("SELECT", StringComparison.Ordinal)
+                && text.Contains("mail_outbox_markers", StringComparison.Ordinal)
+            ) <= 6
+        );
+    }
+
+    [Fact]
+    public async Task ACrashAfterTheEnqueueAndBeforeTheMarkIsRepairedByTheKey()
+    {
+        var crash = new CrashOnce();
+        await using NotificationStoreFixture fixture = await GroupAsync(
+            5,
+            real: true,
+            extra: services =>
+                services.AddSingleton<IMailOutbox>(provider =>
+                    crash.Wrap(
+                        ActivatorUtilities.CreateInstance<
+                            EfMailOutbox<TenantStoreContext>
+                        >(provider)
+                    )
+                )
+        );
+        NotificationDispatcher dispatcher =
+            fixture.Services.GetRequiredService<NotificationDispatcher>();
+
+        await dispatcher.FanOutAsync(Database, default);
+
+        Assert.Equal(1, crash.Calls);
+        Assert.Equal(5, await fixture.CountAsync<MailOutboxRecord>(0));
+        Assert.DoesNotContain(
+            await Recipients(fixture),
+            row => row.State == NotificationRecipientState.Done
+        );
+        fixture.Clock.Advance(TimeSpan.FromMinutes(3));
+
+        await DrainAsync(fixture);
+
+        Assert.Equal(5, await fixture.CountAsync<MailOutboxRecord>(0));
+        await using DbContext context = fixture.Open(0);
+        MailOutboxRecord[] mails = await context
+            .Set<MailOutboxRecord>()
+            .AsNoTracking()
+            .ToArrayAsync();
+        NotificationRecipientRecord[] recipients = await Recipients(fixture);
+        Assert.All(recipients, row =>
+        {
+            Assert.Equal(NotificationRecipientState.Done, row.State);
+            Assert.Equal(
+                row.MailItemId,
+                mails.Single(mail =>
+                    mail.DeduplicationKey == "tn:" + row.Id.ToString("N")
+                ).Id
+            );
+        });
+    }
+
+    [Fact]
+    public async Task OneRefusedRecipientSkipsOnlyThatRecipient()
+    {
+        await using NotificationStoreFixture fixture = await GroupAsync(
+            50,
+            real: true,
+            bad: [7]
+        );
+
+        await DrainAsync(fixture);
+
+        NotificationRecipientRecord[] recipients = await Recipients(fixture);
+        Assert.Equal(49, await fixture.CountAsync<MailOutboxRecord>(0));
+        Assert.Equal(49, await fixture.CountAsync<MailOutboxMarkerRecord>(0));
+        NotificationRecipientRecord skipped = Assert.Single(
+            recipients,
+            row => row.State == NotificationRecipientState.Skipped
+        );
+        Assert.Equal(NotificationSubjects.Key(Subject(7)), skipped.SubjectKey);
+        Assert.Null(skipped.MailItemId);
+        Assert.Equal(
+            49,
+            recipients.Count(row => row.State == NotificationRecipientState.Done)
+        );
+    }
+
+    [Fact]
+    public async Task ARefusedItemOfADirectBatchLeavesNothingAndTheOthersSave()
+    {
+        await using NotificationStoreFixture fixture = await GroupAsync(
+            1,
+            real: true
+        );
+        IBatchMailOutbox outbox = Batch(fixture);
+
+        IReadOnlyList<MailEnqueueResult?> results =
+            await outbox.EnqueueManyAndSaveAsync(
+                [Item("a@example.test", "k-1"), Item("bad\u0001@x", "k-2"), Item("c@example.test", "k-3")],
+                default
+            );
+
+        Assert.NotNull(results[0]);
+        Assert.Null(results[1]);
+        Assert.NotNull(results[2]);
+        Assert.Equal(2, await fixture.CountAsync<MailOutboxRecord>(0));
+        Assert.Equal(2, await fixture.CountAsync<MailOutboxMarkerRecord>(0));
+    }
+
+    [Fact]
+    public async Task ADuplicateKeyInAChunkAndAnExistingMarkerReturnTheFirstItem()
+    {
+        await using NotificationStoreFixture fixture = await GroupAsync(
+            1,
+            real: true
+        );
+        IBatchMailOutbox bulk = Batch(fixture);
+        IMailOutbox single = fixture.Services.GetRequiredService<IMailOutbox>();
+        MailEnqueueResult existing = await single.EnqueueAndSaveAsync(
+            Item("old@example.test", "tn:old")
+        );
+
+        IReadOnlyList<MailEnqueueResult?> results =
+            await bulk.EnqueueManyAndSaveAsync(
+                [
+                    Item("a@example.test", "tn:new"),
+                    Item("b@example.test", "TN:NEW"),
+                    Item("c@example.test", "tn:old"),
+                ],
+                default
+            );
+
+        Assert.False(results[0]!.Duplicate);
+        Assert.True(results[1]!.Duplicate);
+        Assert.Equal(results[0]!.ItemId, results[1]!.ItemId);
+        Assert.True(results[2]!.Duplicate);
+        Assert.Equal(existing.ItemId, results[2]!.ItemId);
+        Assert.Equal(2, await fixture.CountAsync<MailOutboxRecord>(0));
+        Assert.Equal(2, await fixture.CountAsync<MailOutboxMarkerRecord>(0));
+    }
+
+    [Fact]
+    public async Task AConflictingBatchFallsBackToOneByOneWithoutLosingARecipient()
+    {
+        var crash = new CrashOnce { Conflict = true };
+        await using NotificationStoreFixture fixture = await GroupAsync(
+            60,
+            real: true,
+            extra: services =>
+                services.AddSingleton<IMailOutbox>(provider =>
+                    crash.Wrap(
+                        ActivatorUtilities.CreateInstance<
+                            EfMailOutbox<TenantStoreContext>
+                        >(provider)
+                    )
+                )
+        );
+
+        await DrainAsync(fixture);
+
+        Assert.True(crash.Calls >= 1);
+        Assert.Equal(60, await fixture.CountAsync<MailOutboxRecord>(0));
+        Assert.All(
+            await Recipients(fixture),
+            row => Assert.Equal(NotificationRecipientState.Done, row.State)
+        );
+    }
+
+    [Fact]
+    public async Task ACustomOutboxIsCalledOncePerRecipientAndARefusalSkipsOnlyIt()
+    {
+        await using NotificationStoreFixture fixture = await GroupAsync(60);
+        string refused = "a" + Subject(9).UserId.ToString("N")[..8] + "@example.com";
+        fixture.Outbox.OnEnqueue = item =>
+            item.Recipient == refused
+                ? throw new ArgumentException("refused")
+                : Task.CompletedTask;
+
+        await DrainAsync(fixture);
+
+        Assert.Equal(60, fixture.Outbox.Items.Count);
+        NotificationRecipientRecord[] recipients = await Recipients(fixture);
+        Assert.Single(
+            recipients,
+            row => row.State == NotificationRecipientState.Skipped
+        );
+        Assert.Equal(
+            59,
+            recipients.Count(row => row.State == NotificationRecipientState.Done)
+        );
+    }
+
+    private static async Task<NotificationStoreFixture> GroupAsync(
+        int count,
+        bool real = false,
+        int[]? bad = null,
+        Action<IServiceCollection>? extra = null
+    )
+    {
+        NotificationStoreFixture fixture = await CreateAsync(
+            realOutbox: real,
+            extra: extra
+        );
+        AuthenticationSubject[] members =
+        [
+            .. Enumerable.Range(1, count).Select(Subject),
+        ];
+        fixture.Access.Members["team"] = members;
+        for (int index = 0; index < members.Length; index++)
+        {
+            fixture.Directory.Addresses[members[index]] =
+                bad?.Contains(index + 1) == true
+                    ? "bad\u0001@example.com"
+                    : "a" + members[index].UserId.ToString("N")[..8] + "@example.com";
+        }
+        await fixture.PublishAsync(
+            Publication("a/1", "s-1", InboxAudience.ForGroup("team"), type: MailType)
+        );
+        return fixture;
+    }
+
+    private static IBatchMailOutbox Batch(NotificationStoreFixture fixture) =>
+        (IBatchMailOutbox)fixture.Services.GetRequiredService<IMailOutbox>();
+
+    private static MailOutboxItem Item(string recipient, string key) =>
+        new(
+            NotificationMailTemplates.AppId,
+            NotificationMailTemplates.NotificationKey,
+            recipient,
+            JsonSerializer.SerializeToElement(new { Title = "t" })
+        )
+        {
+            DeduplicationKey = key,
+        };
+
+    private static async Task DrainAsync(NotificationStoreFixture fixture)
+    {
+        NotificationDispatcher dispatcher =
+            fixture.Services.GetRequiredService<NotificationDispatcher>();
+        for (int round = 0; round < 1000; round++)
+        {
+            if (!await dispatcher.PassAsync(Database, default))
+            {
+                return;
+            }
+        }
+        throw new InvalidOperationException("The dispatcher never went idle.");
+    }
+
+    private static async Task<NotificationRecipientRecord[]> Recipients(
+        NotificationStoreFixture fixture
+    )
+    {
+        await using DbContext context = fixture.Open(0);
+        return await context
+            .Set<NotificationRecipientRecord>()
+            .AsNoTracking()
+            .ToArrayAsync();
+    }
+
+    // Lets the first batch commit and then fails, as a crash before the mark
+    // does; with Conflict it fails the batch with a DbUpdateException before
+    // anything is written, as a lost marker race does.
+    private sealed class CrashOnce
+    {
+        private readonly int[] _count = [0];
+
+        public bool Conflict { get; init; }
+
+        public int Calls => Volatile.Read(ref _count[0]);
+
+        public IMailOutbox Wrap(IMailOutbox inner) => new Wrapper(this, inner);
+
+        private sealed class Wrapper(CrashOnce owner, IMailOutbox inner)
+            : IMailOutbox,
+                IBatchMailOutbox
+        {
+            public async Task<IReadOnlyList<MailEnqueueResult?>> EnqueueManyAndSaveAsync(
+                IReadOnlyList<MailOutboxItem> items,
+                CancellationToken cancellationToken
+            )
+            {
+                bool first = Interlocked.Increment(ref owner._count[0]) == 1;
+                if (first && owner.Conflict)
+                {
+                    throw new DbUpdateException("conflict");
+                }
+                IReadOnlyList<MailEnqueueResult?> results =
+                    await ((IBatchMailOutbox)inner).EnqueueManyAndSaveAsync(
+                        items,
+                        cancellationToken
+                    );
+                if (first)
+                {
+                    throw new InvalidOperationException("crash before the mark");
+                }
+                return results;
+            }
+
+            public Task<MailEnqueueResult> EnqueueAndSaveAsync(
+                MailOutboxItem item,
+                CancellationToken cancellationToken = default
+            ) => inner.EnqueueAndSaveAsync(item, cancellationToken);
+
+            public Task<bool> CancelAsync(
+                Guid id,
+                CancellationToken cancellationToken = default
+            ) => inner.CancelAsync(id, cancellationToken);
+
+            public Task<MailRequeueResult> RequeueUnknownAsync(
+                Guid id,
+                CancellationToken cancellationToken = default
+            ) => inner.RequeueUnknownAsync(id, cancellationToken);
+
+            public Task<bool> AbandonUnknownAsync(
+                Guid id,
+                CancellationToken cancellationToken = default
+            ) => inner.AbandonUnknownAsync(id, cancellationToken);
+
+            public Task<OffsetPage<MailOutboxEntry>> QueryAsync(
+                MailOutboxFilter filter,
+                OffsetPaginationRequest page,
+                CancellationToken cancellationToken = default
+            ) => inner.QueryAsync(filter, page, cancellationToken);
+
+            public Task<MailKeyRingProbe> ProbeKeyRingAsync(
+                int sampleSize,
+                CancellationToken cancellationToken = default
+            ) => inner.ProbeKeyRingAsync(sampleSize, cancellationToken);
+        }
+    }
+}

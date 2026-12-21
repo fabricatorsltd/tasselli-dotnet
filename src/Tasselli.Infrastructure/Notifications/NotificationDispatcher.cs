@@ -1313,6 +1313,11 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                     ],
                     cancellationToken
                 );
+            var ready = new List<(
+                NotificationRecipientRecord Row,
+                MailOutboxItem Item
+            )>();
+            var skipped = new List<Guid>();
             foreach (RecipientPlan plan in batch)
             {
                 NotificationRecipientRecord row = rows[plan.Key];
@@ -1322,14 +1327,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                         is not { } item
                 )
                 {
-                    await MarkAsync(
-                        context,
-                        row.Id,
-                        NotificationRecipientState.Skipped,
-                        null,
-                        cancellationToken
-                    );
-                    NotificationTelemetry.MailSkipped.Add(1);
+                    skipped.Add(row.Id);
                     continue;
                 }
                 if (targets is not null)
@@ -1342,29 +1340,62 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                         ),
                     };
                 }
-                MailEnqueueResult result;
+                ready.Add((row, item));
+            }
+            // The EF outbox takes the chunk in one transaction. The outbox
+            // may live in another database than the notification rows, so
+            // the marks below are separate statements, and the "tn:" key
+            // covers a crash between the two.
+            IReadOnlyList<MailEnqueueResult?>? results = null;
+            if (outbox is IBatchMailOutbox bulk && ready.Count > 0)
+            {
                 try
                 {
-                    result = await outbox.EnqueueAndSaveAsync(
-                        item,
+                    results = await bulk.EnqueueManyAndSaveAsync(
+                        [.. ready.Select(entry => entry.Item)],
                         cancellationToken
                     );
                 }
-                catch (ArgumentException error)
+                catch (DbUpdateException)
+                {
+                    // A concurrent enqueue of a marker: each recipient
+                    // settles its own key below.
+                    _logger.LogInformation(
+                        "A mail outbox batch conflicted; its recipients are enqueued one by one."
+                    );
+                }
+            }
+            for (int position = 0; position < ready.Count; position++)
+            {
+                (NotificationRecipientRecord row, MailOutboxItem item) = ready[
+                    position
+                ];
+                MailEnqueueResult? result;
+                if (results is not null)
+                {
+                    result = results[position];
+                }
+                else
+                {
+                    try
+                    {
+                        result = await outbox.EnqueueAndSaveAsync(
+                            item,
+                            cancellationToken
+                        );
+                    }
+                    catch (ArgumentException)
+                    {
+                        result = null;
+                    }
+                }
+                if (result is null)
                 {
                     // An address or item the outbox refuses.
                     _logger.LogWarning(
-                        "The mail outbox refused a notification mail with {ErrorType}; the recipient is skipped.",
-                        error.GetType().Name
+                        "The mail outbox refused a notification mail; the recipient is skipped."
                     );
-                    await MarkAsync(
-                        context,
-                        row.Id,
-                        NotificationRecipientState.Skipped,
-                        null,
-                        cancellationToken
-                    );
-                    NotificationTelemetry.MailSkipped.Add(1);
+                    skipped.Add(row.Id);
                     continue;
                 }
                 await MarkAsync(
@@ -1376,6 +1407,11 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 );
                 enqueued++;
                 NotificationTelemetry.MailEnqueued.Add(1);
+            }
+            if (skipped.Count > 0)
+            {
+                await MarkSkippedAsync(context, skipped, cancellationToken);
+                NotificationTelemetry.MailSkipped.Add(skipped.Count);
             }
         }
         return (enqueued, true);
@@ -1472,6 +1508,37 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                         .SetProperty(row => row.MailItemId, mailItemId),
                 cancellationToken
             );
+
+    // The recipients that need no mail, in one guarded statement.
+    private static async Task MarkSkippedAsync(
+        DbContext context,
+        List<Guid> ids,
+        CancellationToken cancellationToken
+    )
+    {
+        foreach (Guid[] chunk in ids.Chunk(ImmediateBatch))
+        {
+            await context
+                .Set<NotificationRecipientRecord>()
+                .Where(row => row.State == NotificationRecipientState.Pending)
+                .Where(
+                    EfNotificationInbox.In<NotificationRecipientRecord, Guid>(
+                        row => row.Id,
+                        chunk
+                    )
+                )
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(
+                                row => row.State,
+                                NotificationRecipientState.Skipped
+                            )
+                            .SetProperty(row => row.MailItemId, (Guid?)null),
+                    cancellationToken
+                );
+        }
+    }
 
     // Extends the lease while the token still holds it; with a cursor, also
     // stores the next fan-out position.

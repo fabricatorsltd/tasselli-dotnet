@@ -115,10 +115,77 @@ internal sealed class EfMailOutboxWriter(
     private readonly MailAttachmentPolicy _policy = attachmentPolicy
         ?? MailAttachmentPolicy.Default;
 
-    public async Task<MailOutboxEnqueueResult> EnqueueAsync(
+    public Task<MailOutboxEnqueueResult> EnqueueAsync(
         MailOutboxItem item,
         DbContext context,
         CancellationToken cancellationToken = default
+    ) => EnqueueCoreAsync(item, context, null, cancellationToken);
+
+    // What a batch reads once for all its items: the markers that already
+    // exist, by key without case like the tracked ones, and the database
+    // index of the context.
+    internal sealed class Batch
+    {
+        public Dictionary<string, MailOutboxMarkerRecord> Markers { get; } =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        public short? Database { get; init; }
+    }
+
+    internal async Task<Batch> BeginBatchAsync(
+        IReadOnlyList<MailOutboxItem> items,
+        DbContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        var batch = new Batch
+        {
+            Database = await DatabaseAsync(context, cancellationToken),
+        };
+        string[] keys =
+        [
+            .. items
+                .Select(item => item?.DeduplicationKey)
+                .OfType<string>()
+                .Where(key => Key(key))
+                .Distinct(StringComparer.OrdinalIgnoreCase),
+        ];
+        if (
+            keys.Length == 0
+            || context.Model.FindEntityType(typeof(MailOutboxMarkerRecord))
+                is null
+        )
+        {
+            return batch;
+        }
+        foreach (string[] chunk in keys.Chunk(MarkersPerRead))
+        {
+            foreach (
+                MailOutboxMarkerRecord marker in await context
+                    .Set<MailOutboxMarkerRecord>()
+                    .AsNoTracking()
+                    .Where(
+                        MailStoreParts.In<MailOutboxMarkerRecord, string>(
+                            row => row.Key,
+                            chunk
+                        )
+                    )
+                    .ToArrayAsync(cancellationToken)
+            )
+            {
+                batch.Markers.TryAdd(marker.Key, marker);
+            }
+        }
+        return batch;
+    }
+
+    // With a batch, the marker and the database index come from its single
+    // reads; a duplicate then carries the item id without a message id.
+    internal async Task<MailOutboxEnqueueResult> EnqueueCoreAsync(
+        MailOutboxItem item,
+        DbContext context,
+        Batch? batch,
+        CancellationToken cancellationToken
     )
     {
         ArgumentNullException.ThrowIfNull(item);
@@ -133,11 +200,17 @@ internal sealed class EfMailOutboxWriter(
             MailOutboxMarkerRecord? marker = await FindMarkerAsync(
                 key,
                 context,
+                batch,
                 cancellationToken
             );
             if (marker is not null)
             {
-                return await DuplicateAsync(marker, context, cancellationToken);
+                return await DuplicateAsync(
+                    marker,
+                    context,
+                    batch is not null,
+                    cancellationToken
+                );
             }
         }
         long ticks = now.UtcTicks;
@@ -145,7 +218,9 @@ internal sealed class EfMailOutboxWriter(
         byte[] envelope = MailOutboxEnvelope.Model(
             id,
             item,
-            await DatabaseAsync(context, cancellationToken)
+            batch is not null
+                ? batch.Database
+                : await DatabaseAsync(context, cancellationToken)
         );
         if (envelope.Length > settings.MaximumPayloadBytes)
         {
@@ -228,7 +303,10 @@ internal sealed class EfMailOutboxWriter(
         ArgumentNullException.ThrowIfNull(context);
         RequireKey(key);
         RequireMarkers(context);
-        if (await FindMarkerAsync(key, context, cancellationToken) is not null)
+        if (
+            await FindMarkerAsync(key, context, null, cancellationToken)
+            is not null
+        )
         {
             return false;
         }
@@ -380,6 +458,7 @@ internal sealed class EfMailOutboxWriter(
     private static async Task<MailOutboxMarkerRecord?> FindMarkerAsync(
         string key,
         DbContext context,
+        Batch? batch,
         CancellationToken cancellationToken
     )
     {
@@ -394,6 +473,10 @@ internal sealed class EfMailOutboxWriter(
                     StringComparison.OrdinalIgnoreCase
                 )
             );
+        if (tracked is null && batch is not null)
+        {
+            return batch.Markers.GetValueOrDefault(key);
+        }
         return tracked
             ?? await context
                 .Set<MailOutboxMarkerRecord>()
@@ -405,6 +488,7 @@ internal sealed class EfMailOutboxWriter(
     private static async Task<MailOutboxEnqueueResult> DuplicateAsync(
         MailOutboxMarkerRecord marker,
         DbContext context,
+        bool withoutMessageId,
         CancellationToken cancellationToken
     )
     {
@@ -417,6 +501,10 @@ internal sealed class EfMailOutboxWriter(
         )
         {
             return new(Guid.Empty, "", true, null);
+        }
+        if (withoutMessageId)
+        {
+            return new(itemId, "", true, null);
         }
         string? messageId = await context
             .Set<MailOutboxRecord>()
