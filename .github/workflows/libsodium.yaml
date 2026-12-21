@@ -1,0 +1,56 @@
+name: Libsodium
+
+# The release scan knows no advisory for the libsodium package, so this
+# compares the pinned version with upstream, nuget.org and
+# build/libsodium-advisories.json (RFC 0016).
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      report: ${{ steps.check.outputs.report }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          global-json-file: global.json
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: dotnet run --project build/Tasselli.Build -p:RestoreLockedMode=true -- libsodium
+
+  # Also after a check that failed or timed out: a failed scheduled run may
+  # notify one person only.
+  issue:
+    needs: check
+    if: always() && (needs.check.result != 'success' || needs.check.outputs.report != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/libsodium-issue.sh
+          sparse-checkout-cone-mode: false
+      - name: Open the issue or leave the one already open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.check.outputs.report }}
+        run: bash scripts/libsodium-issue.sh

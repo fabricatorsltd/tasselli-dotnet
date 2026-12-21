@@ -79,6 +79,9 @@ jobs:
       - name: Verify release admission without polling
         if: runner.os == 'macOS'
         run: bash scripts/test-release-gate.sh
+      - name: Verify the libsodium issue script without GitHub
+        if: runner.os == 'macOS'
+        run: bash scripts/test-libsodium-issue.sh
   # The integration shards, planned from one list: the named shards below,
   # and "remaining" for every other tests/*.Tests project, so the shards
   # always cover every test project once. Tasselli.Tests runs in the build
