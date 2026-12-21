@@ -221,8 +221,9 @@ internal sealed class TenantWebhookGate(ITenantDirectory tenants) : IWebhookDeli
   Rispondi dalla memoria o con una sola lettura indicizzata, e usa una factory
   di contesti se legge un database.
 - Un messaggio di prova il cui controllo fallisce finisce subito con
-  `Attempted`, così non blocca la prova successiva. `Disable` per la prova di una
-  sottoscrizione già disabilitata rifiuta solo la prova.
+  `Attempted`, così la prova successiva aspetta solo il solito minuto.
+  `Disable` per la prova di una sottoscrizione già disabilitata rifiuta solo la
+  prova.
 - `Disable` vale solo per la sottoscrizione come l'ha letta il dispatcher. Se
   intanto una persona l'ha modificata, non cambia nulla e il gate è interpellato
   di nuovo dopo il lease. Un tenant può riabilitare la sottoscrizione; il gate è

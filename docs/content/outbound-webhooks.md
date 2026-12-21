@@ -215,8 +215,8 @@ internal sealed class TenantWebhookGate(ITenantDirectory tenants) : IWebhookDeli
   test messages included, and holds a sending slot. Answer from memory or with
   one indexed read, and take a context factory if it reads a database.
 - A test message whose check fails ends at once with `Attempted`, so the next
-  test is not held. `Disable` for a test of a subscription that is already
-  disabled only refuses the test.
+  test waits only its usual minute. `Disable` for a test of a subscription that
+  is already disabled only refuses the test.
 - `Disable` applies only to the subscription as the dispatcher read it. When a
   person changed it meanwhile, nothing changes and the gate is asked again after
   the lease. A tenant can enable the subscription again; the gate is asked at
