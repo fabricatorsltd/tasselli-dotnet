@@ -58,6 +58,18 @@ public static class RequestDiagnostics
             "ms"
         );
 
+    private static readonly Action<
+        ILogger,
+        string,
+        string,
+        int,
+        Exception?
+    > RequestCompleted = LoggerMessage.Define<string, string, int>(
+        LogLevel.Information,
+        default,
+        "HTTP {Method} {Route} completed with {Status}"
+    );
+
     public static IApplicationBuilder UseTasselliRequestDiagnosticsWithPolicy(
         this IApplicationBuilder app,
         Action<RequestDiagnosticsOptions>? configure = null
@@ -195,11 +207,12 @@ public static class RequestDiagnostics
                     await next(context);
                     if (logger.IsEnabled(LogLevel.Information))
                     {
-                        logger.LogInformation(
-                            "HTTP {Method} {Route} completed with {Status}",
+                        RequestCompleted(
+                            logger,
                             Method(context),
                             Route(context),
-                            context.Response.StatusCode
+                            context.Response.StatusCode,
+                            null
                         );
                     }
                 }

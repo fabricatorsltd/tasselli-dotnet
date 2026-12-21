@@ -17,6 +17,13 @@ public sealed class McpDispatcher(
     ILogger<McpDispatcher> logger
 )
 {
+    private static readonly Action<ILogger, string, Exception?> ToolCompleted =
+        LoggerMessage.Define<string>(
+            LogLevel.Information,
+            default,
+            "MCP tool {ToolId} completed"
+        );
+
     public async Task<ToolSearchResult> SearchAsync(
         ClaimsPrincipal user,
         string? query = null,
@@ -264,7 +271,7 @@ public sealed class McpDispatcher(
             outcome = McpTelemetry.Success;
             if (logger.IsEnabled(LogLevel.Information))
             {
-                logger.LogInformation("MCP tool {ToolId} completed", name);
+                ToolCompleted(logger, name, null);
             }
             return result;
         }
