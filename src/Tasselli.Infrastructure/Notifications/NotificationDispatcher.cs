@@ -502,7 +502,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             batch,
             cancellationToken
         );
-        if (!TakeReadPurge(database.Index))
+        if (!ReadPurgeDue(database.Index, now))
         {
             return;
         }
@@ -531,6 +531,10 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             batch,
             cancellationToken
         );
+        lock (_gate)
+        {
+            _readPurgeDue[database.Index] = now + TimeSpan.FromDays(1).Ticks;
+        }
     }
 
     // Steps 2.1 and 2.2 of the fan-out for one page: the subjects the
@@ -797,18 +801,14 @@ internal sealed partial class NotificationDispatcher : BackgroundService
 
     // The read rows a watermark covers have no index to find them, so the
     // purge walks the table; once a day per database is enough, since a
-    // covered row only costs space and is hidden by the watermark.
-    private bool TakeReadPurge(short index)
+    // covered row only costs space and is hidden by the watermark. The day
+    // starts when a purge succeeds, so the next maintenance retries a failure.
+    private bool ReadPurgeDue(short index, long now)
     {
-        long now = Now();
         lock (_gate)
         {
-            if (_readPurgeDue.TryGetValue(index, out long due) && now < due)
-            {
-                return false;
-            }
-            _readPurgeDue[index] = now + TimeSpan.FromDays(1).Ticks;
-            return true;
+            return !_readPurgeDue.TryGetValue(index, out long due)
+                || now >= due;
         }
     }
 

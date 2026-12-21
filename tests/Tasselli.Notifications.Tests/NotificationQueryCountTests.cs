@@ -201,6 +201,33 @@ public sealed class NotificationQueryCountTests
     }
 
     [Fact]
+    public async Task AFailedReadPurgeIsRetriedAtTheNextMaintenance()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        NotificationDispatcher dispatcher =
+            fixture.Services.GetRequiredService<NotificationDispatcher>();
+        int purges = 0;
+        fixture.Commands.AfterReader = command =>
+            command.CommandText.Contains(
+                "notification_reads",
+                StringComparison.Ordinal
+            )
+            && ++purges == 1
+                ? throw new TimeoutException()
+                : Task.CompletedTask;
+
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            dispatcher.MaintainAsync(Database, default)
+        );
+        await dispatcher.MaintainAsync(Database, default);
+        Assert.Equal(2, purges);
+
+        // The retry succeeded, so the day starts there.
+        await dispatcher.MaintainAsync(Database, default);
+        Assert.Equal(2, purges);
+    }
+
+    [Fact]
     public async Task TheCatalogCacheIsBoundedAndKeepsTheEntriesInUse()
     {
         var catalog = new NotificationStoreFixture.FakeCatalog();
