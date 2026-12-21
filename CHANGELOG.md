@@ -197,6 +197,22 @@
 - Microsoft Graph mail is encoded in one buffer, and a large draft no longer
   writes the message once per file. Template model limits, inline images, idle
   signal flushes, presence checks and session sweeps allocate less.
+- The session, account, password and refresh token reads of the EF stores are
+  compiled once per EF model. On SQLite an authenticated request allocates about
+  47 KB less in its session authentication.
+- JSON bodies of the session and identity routes are read into a buffer sized
+  from the declared length and cleared after use; the size cap still counts the
+  bytes read. `Argon2idPasswordHasher.Hash` clears the password bytes it
+  encoded.
+- MCP size limits count characters without building strings, and a tool search
+  reuses the search text and the descriptor length of each tool. Limits and
+  authorization are unchanged.
+- Token, subject and API key hashing use stack buffers that are cleared, and the
+  fixed session cookie purposes keep their Data Protection protector. Stored
+  hashes and cookies stay valid.
+- `FusionCacheService` reuses the entry options of its last duration, so a
+  change made to `DefaultEntryOptions` after the first call may not apply to a
+  duration already in use.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to
