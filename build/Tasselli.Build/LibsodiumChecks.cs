@@ -186,9 +186,18 @@ internal static partial class LibsodiumChecks
         {
             return ("", false);
         }
+        // The first line is what a notification shows.
+        string[] affected =
+        [
+            .. list.Where(entry => entry.Covers(pinned))
+                .Select(entry => entry.Cve)
+                .Distinct(StringComparer.Ordinal),
+        ];
         string[] lines =
         [
-            "The weekly check of the pinned libsodium found something to do.",
+            affected.Length > 0
+                ? $"**The pinned libsodium {pin} is on the list of affected versions: {string.Join(", ", affected)}.**"
+                : "The weekly check of the pinned libsodium found something to do.",
             "",
             .. findings.Select(finding => "- " + finding),
             "",
@@ -355,6 +364,11 @@ internal static partial class LibsodiumChecks
             && Listed("1.0.18.4", list).Count == 0
             && Listed("1.0.20.2", list).Count == 0
             && Listed("9.0.0", LibsodiumAdvisories.Parse(open)).Count == 1
+            && Assess("1.0.19", list, null, same, TextWriter.Null)
+                .Report.StartsWith(
+                    "**The pinned libsodium 1.0.19 is on the list of affected versions: CVE-2020-0001.**\n",
+                    StringComparison.Ordinal
+                )
             // No answer, or another form: the rest is still reported.
             && Finds("1.0.22", null, same, "no usable answer")
             && Finds(
