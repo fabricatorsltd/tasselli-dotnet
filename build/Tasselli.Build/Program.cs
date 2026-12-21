@@ -7,7 +7,7 @@ internal static class Program
     private const string Usage =
         "Usage: verify [--skip-documentation] [--skip-lint] [--platform-tests|--unit-tests-only]"
         + "|lint|format|postgres|sqlserver|packages [feed]"
-        + "|libsodium [--offline]"
+        + "|argon2 [--missing-runtime]|libsodium [--offline]"
         + "|mutation [--logs] [--since commit [--plan]] [--all-tests] "
         + "[project ... [--mutate glob ...]]";
 
@@ -60,6 +60,12 @@ internal static class Program
                     break;
                 case "sqlserver":
                     await SqlServerChecks.VerifyAsync();
+                    break;
+                case "argon2" when args.Length == 1:
+                    await Argon2Checks.VerifyAsync();
+                    break;
+                case "argon2" when args[1..] is ["--missing-runtime"]:
+                    await Argon2Checks.VerifyMissingRuntimeAsync();
                     break;
                 case "libsodium" when args.Length == 1:
                     await LibsodiumChecks.WatchAsync();

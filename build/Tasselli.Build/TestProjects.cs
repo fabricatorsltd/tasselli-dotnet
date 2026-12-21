@@ -10,6 +10,8 @@ namespace Tasselli.Build;
 // filtered run instead of being skipped.
 internal static partial class TestProjects
 {
+    public static Regex Libsodium => LibsodiumTrait();
+
     public static Regex Platform => PlatformTrait();
 
     public static Regex Postgres => PostgresTrait();
@@ -55,6 +57,9 @@ internal static partial class TestProjects
                     .Split('/', '\\')
                     .Any(part => part is "bin" or "obj")
             );
+
+    [GeneratedRegex(@"\bTrait\s*\(\s*""Category""\s*,\s*""Libsodium""\s*\)")]
+    private static partial Regex LibsodiumTrait();
 
     [GeneratedRegex(@"\bTrait\s*\(\s*""Platform""\s*,\s*""true""\s*\)")]
     private static partial Regex PlatformTrait();
