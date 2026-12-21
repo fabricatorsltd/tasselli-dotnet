@@ -207,7 +207,14 @@ public sealed class AuditChainSealer(
         short database,
         CancellationToken cancellationToken
     ) =>
-        CheckpointAsync(source, chainId, database, false, null, cancellationToken);
+        CheckpointAsync(
+            source,
+            chainId,
+            database,
+            false,
+            null,
+            cancellationToken
+        );
 
     // The checkpoint that closes a legacy chain: signed at the head whatever
     // the due rule, or the last one when it already covers the head, and
@@ -218,7 +225,14 @@ public sealed class AuditChainSealer(
         short database,
         CancellationToken cancellationToken
     ) =>
-        CheckpointAsync(source, chainId, database, true, null, cancellationToken);
+        CheckpointAsync(
+            source,
+            chainId,
+            database,
+            true,
+            null,
+            cancellationToken
+        );
 
     internal static void RequireOwner(string owner)
     {

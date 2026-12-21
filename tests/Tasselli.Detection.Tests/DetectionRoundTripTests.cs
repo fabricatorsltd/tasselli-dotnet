@@ -9,8 +9,8 @@ public sealed class DetectionRoundTripTests
     public async Task AFlushOpensNoSavepointForItsMarkers()
     {
         var savepoints = new SavepointCounter();
-        await using var f = new SignalFixture(
-            customize: builder => builder.AddInterceptors(savepoints)
+        await using var f = new SignalFixture(customize: builder =>
+            builder.AddInterceptors(savepoints)
         );
 
         await f.WriteAsync(

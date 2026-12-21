@@ -13,9 +13,7 @@ public sealed class WebhookRoundTripTests
     {
         var savepoints = new SavepointCounter();
         await using WebhookStoreFixture fixture =
-            await WebhookStoreFixture.CreateAsync(
-                interceptors: [savepoints]
-            );
+            await WebhookStoreFixture.CreateAsync(interceptors: [savepoints]);
         await fixture.SubscribeAsync();
         await fixture.PublishAsync();
         (int fanned, int claimed) = await fixture.PassAsync();

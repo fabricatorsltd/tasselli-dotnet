@@ -508,9 +508,7 @@ public sealed class AuditChainTests
         await f.AddBatchesAsync("e");
         await f.SealAsync();
         f.Clock.Advance(TimeSpan.FromHours(2));
-        Assert.NotNull(
-            await sealer.CheckpointAsync(counting, chain, default)
-        );
+        Assert.NotNull(await sealer.CheckpointAsync(counting, chain, default));
         Assert.Equal(
             5,
             (await f.Source.LastCheckpointAsync(chain, default))!.Sequence
@@ -3634,7 +3632,10 @@ public sealed class AuditChainTests
         )
         {
             Lists++;
-            return inner.ListUncheckpointedChainsAsync(limit, cancellationToken);
+            return inner.ListUncheckpointedChainsAsync(
+                limit,
+                cancellationToken
+            );
         }
 
         public Task<AuditChainHead?> TryLeaseAsync(
