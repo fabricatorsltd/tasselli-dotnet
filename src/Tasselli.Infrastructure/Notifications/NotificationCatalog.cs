@@ -343,7 +343,12 @@ internal sealed class NotificationCatalogCache(
             return;
         }
         // Idle entries first, then the least recently used, down to the cap.
-        foreach (KeyValuePair<(string Authority, string App, string Tenant, string Locale), Entry> pair in _entries)
+        foreach (
+            KeyValuePair<
+                (string Authority, string App, string Tenant, string Locale),
+                Entry
+            > pair in _entries
+        )
         {
             if (now - pair.Value.UsedAt >= IdleAfter && pair.Key != key)
             {
@@ -351,7 +356,10 @@ internal sealed class NotificationCatalogCache(
             }
         }
         foreach (
-            KeyValuePair<(string Authority, string App, string Tenant, string Locale), Entry> pair in _entries
+            KeyValuePair<
+                (string Authority, string App, string Tenant, string Locale),
+                Entry
+            > pair in _entries
                 .OrderBy(pair => pair.Value.UsedAt)
                 .Take(Math.Max(0, _entries.Count - MaximumEntries))
         )

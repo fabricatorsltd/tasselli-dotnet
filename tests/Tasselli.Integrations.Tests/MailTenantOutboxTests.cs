@@ -63,7 +63,10 @@ public sealed class MailTenantOutboxTests
                 .Where(row => row.Id == id)
                 .ExecuteUpdateAsync(update =>
                     update
-                        .SetProperty(row => row.State, MailOutboxState.Submitting)
+                        .SetProperty(
+                            row => row.State,
+                            MailOutboxState.Submitting
+                        )
                         .SetProperty(row => row.Attempts, 1)
                         .SetProperty(row => row.LeaseToken, Guid.NewGuid())
                         .SetProperty(row => row.LeaseExpiresUtcTicks, 1L)
@@ -76,7 +79,10 @@ public sealed class MailTenantOutboxTests
 
         await dispatcher.PassAsync(fixture.Database(1), default);
 
-        Assert.Equal(MailOutboxState.UnknownOutcome, await StateAsync(1, first));
+        Assert.Equal(
+            MailOutboxState.UnknownOutcome,
+            await StateAsync(1, first)
+        );
         Guid second = await ExpiredSubmittingAsync(1, "b@example.test");
         Guid other = await ExpiredSubmittingAsync(2, "c@example.test");
 
@@ -84,7 +90,10 @@ public sealed class MailTenantOutboxTests
         await dispatcher.PassAsync(fixture.Database(2), default);
 
         Assert.Equal(MailOutboxState.Submitting, await StateAsync(1, second));
-        Assert.Equal(MailOutboxState.UnknownOutcome, await StateAsync(2, other));
+        Assert.Equal(
+            MailOutboxState.UnknownOutcome,
+            await StateAsync(2, other)
+        );
     }
 
     [Fact]

@@ -617,27 +617,34 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                     stored.TryGetValue(key, out InboxSetting chosen)
                         ? chosen
                         : type.Default(InboxChannel.Mail)
-                ) is InboxSetting.Daily or InboxSetting.Weekly
+                )
+                    is InboxSetting.Daily
+                        or InboxSetting.Weekly
             ),
         ];
-        Dictionary<string, InboxDigestSettings> digests = digestKeys.Length == 0
-            ? []
-            : (
-                await context
-                    .Set<NotificationDigestSettingRecord>()
-                    .AsNoTracking()
-                    .Where(row => row.Scope == scope)
-                    .Where(
-                        EfNotificationInbox.In<
-                            NotificationDigestSettingRecord,
-                            string
-                        >(row => row.SubjectKey, digestKeys)
+        Dictionary<string, InboxDigestSettings> digests =
+            digestKeys.Length == 0
+                ? []
+                : (
+                    await context
+                        .Set<NotificationDigestSettingRecord>()
+                        .AsNoTracking()
+                        .Where(row => row.Scope == scope)
+                        .Where(
+                            EfNotificationInbox.In<
+                                NotificationDigestSettingRecord,
+                                string
+                            >(row => row.SubjectKey, digestKeys)
+                        )
+                        .ToArrayAsync(cancellationToken)
+                ).ToDictionary(
+                    row => row.SubjectKey,
+                    row => new InboxDigestSettings(
+                        row.Enabled,
+                        row.Hour,
+                        row.Weekday
                     )
-                    .ToArrayAsync(cancellationToken)
-            ).ToDictionary(
-                row => row.SubjectKey,
-                row => new InboxDigestSettings(row.Enabled, row.Hour, row.Weekday)
-            );
+                );
         DateTimeOffset now = _clock.GetUtcNow();
         var plans = new List<RecipientPlan>();
         for (int index = 0; index < allowed.Length; index++)
@@ -1313,10 +1320,11 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                     ],
                     cancellationToken
                 );
-            var ready = new List<(
-                NotificationRecipientRecord Row,
-                MailOutboxItem Item
-            )>();
+            var ready =
+                new List<(
+                    NotificationRecipientRecord Row,
+                    MailOutboxItem Item
+                )>();
             var skipped = new List<Guid>();
             foreach (RecipientPlan plan in batch)
             {

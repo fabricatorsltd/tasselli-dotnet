@@ -32,7 +32,9 @@ public sealed class EfMailOutbox<TContext>(
         CancellationToken cancellationToken = default
     ) => _store.EnqueueAndSaveAsync(item, cancellationToken);
 
-    Task<IReadOnlyList<MailEnqueueResult?>> IBatchMailOutbox.EnqueueManyAndSaveAsync(
+    Task<
+        IReadOnlyList<MailEnqueueResult?>
+    > IBatchMailOutbox.EnqueueManyAndSaveAsync(
         IReadOnlyList<MailOutboxItem> items,
         CancellationToken cancellationToken
     ) => _store.EnqueueManyAndSaveAsync(items, cancellationToken);

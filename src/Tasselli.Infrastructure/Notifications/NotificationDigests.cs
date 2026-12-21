@@ -1058,7 +1058,7 @@ internal sealed partial class NotificationDispatcher
                             ),
                         locale
                     )
-                        is not { } text
+                    is not { } text
                 )
                 {
                     continue;

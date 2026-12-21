@@ -81,7 +81,8 @@ internal sealed class PresenceDatabase : IAsyncDisposable
         // The text of every command while Recording.
         public bool Recording { get; set; }
 
-        public System.Collections.Concurrent.ConcurrentQueue<string> Executed { get; } = [];
+        public System.Collections.Concurrent.ConcurrentQueue<string> Executed { get; } =
+        [];
 
         public override ValueTask<
             InterceptionResult<DbDataReader>

@@ -84,9 +84,11 @@ public sealed class ServiceTests
             AddHostCache();
         }
         using ServiceProvider provider = services.BuildServiceProvider();
-        IFusionCache fusion =
-            provider.GetRequiredService<IFusionCache>();
-        Assert.Equal(TimeSpan.FromMinutes(7), fusion.DefaultEntryOptions.Duration);
+        IFusionCache fusion = provider.GetRequiredService<IFusionCache>();
+        Assert.Equal(
+            TimeSpan.FromMinutes(7),
+            fusion.DefaultEntryOptions.Duration
+        );
         ICacheService cache = provider.GetRequiredService<ICacheService>();
         await cache.SetAsync("probe", 5, TimeSpan.FromMinutes(1));
         Assert.Equal(5, await fusion.GetOrDefaultAsync<int>("probe"));

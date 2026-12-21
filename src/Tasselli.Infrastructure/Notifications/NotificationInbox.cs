@@ -46,8 +46,7 @@ internal sealed class EfNotificationInbox(
             scope,
             cancellationToken
         );
-        var heads =
-            new List<(Store Store, List<Head> Rows, bool More)>();
+        var heads = new List<(Store Store, List<Head> Rows, bool More)>();
         foreach (Store store in reading.Stores)
         {
             IQueryable<NotificationRecord> rows = Visible(reading, store);
@@ -497,10 +496,14 @@ internal sealed class EfNotificationInbox(
         Expression.Lambda<Func<T, bool>>(
             Balanced(
                 [
-                    .. Padded(values).Select(value =>
-                        (Expression)
-                            Expression.Equal(property.Body, Captured.Of(value))
-                    ),
+                    .. Padded(values)
+                        .Select(value =>
+                            (Expression)
+                                Expression.Equal(
+                                    property.Body,
+                                    Captured.Of(value)
+                                )
+                        ),
                 ],
                 false
             ),
@@ -926,19 +929,20 @@ internal sealed class EfNotificationInbox(
         {
             Expression group = Balanced(
                 [
-                    .. Padded(groups).Select(item =>
-                        (Expression)
-                            Expression.AndAlso(
-                                Expression.Equal(
-                                    audience,
-                                    Captured.Of(item.Key)
-                                ),
-                                Expression.GreaterThanOrEqual(
-                                    created,
-                                    Captured.Of(item.JoinedAt.UtcTicks)
+                    .. Padded(groups)
+                        .Select(item =>
+                            (Expression)
+                                Expression.AndAlso(
+                                    Expression.Equal(
+                                        audience,
+                                        Captured.Of(item.Key)
+                                    ),
+                                    Expression.GreaterThanOrEqual(
+                                        created,
+                                        Captured.Of(item.JoinedAt.UtcTicks)
+                                    )
                                 )
-                            )
-                    ),
+                        ),
                 ],
                 false
             );

@@ -245,7 +245,9 @@ public sealed class EfPresenceStore<TContext>(
                 .ConfigureAwait(false);
             bool Mine(string key, string client) =>
                 key == resourceKey && client == clientId;
-            if (held.Any(row => row.Live && Mine(row.ResourceKey, row.ClientId)))
+            if (
+                held.Any(row => row.Live && Mine(row.ResourceKey, row.ClientId))
+            )
             {
                 return PresenceJoinResult.Coalesced;
             }

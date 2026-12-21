@@ -58,9 +58,8 @@ public sealed class PresenceStoreTests
                 !text.StartsWith("PRAGMA", StringComparison.Ordinal)
             )
         );
-        Assert.DoesNotContain(
-            database.Faults.Executed,
-            text => text.StartsWith("DELETE", StringComparison.Ordinal)
+        Assert.DoesNotContain(database.Faults.Executed, text =>
+            text.StartsWith("DELETE", StringComparison.Ordinal)
         );
         Assert.Equal(
             PresenceJoinResult.Coalesced,
@@ -80,9 +79,8 @@ public sealed class PresenceStoreTests
                 Now + TimeSpan.FromMinutes(5)
             )
         );
-        Assert.Contains(
-            database.Faults.Executed,
-            text => text.StartsWith("DELETE", StringComparison.Ordinal)
+        Assert.Contains(database.Faults.Executed, text =>
+            text.StartsWith("DELETE", StringComparison.Ordinal)
         );
     }
 
