@@ -165,6 +165,71 @@ public sealed class CommandCounter : DbCommandInterceptor
     }
 }
 
+// Counts the transaction round trips the command interceptor cannot see:
+// commit, rollback and savepoints. BEGIN travels with the first command.
+public sealed class TransactionCounter : DbTransactionInterceptor
+{
+    public override InterceptionResult TransactionCommitting(DbTransaction transaction, TransactionEventData eventData, InterceptionResult result)
+    {
+        BenchHost.CountDbTransactionCommand();
+        return result;
+    }
+
+    public override ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+    {
+        BenchHost.CountDbTransactionCommand();
+        return ValueTask.FromResult(result);
+    }
+
+    public override InterceptionResult TransactionRollingBack(DbTransaction transaction, TransactionEventData eventData, InterceptionResult result)
+    {
+        BenchHost.CountDbTransactionCommand();
+        return result;
+    }
+
+    public override ValueTask<InterceptionResult> TransactionRollingBackAsync(DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+    {
+        BenchHost.CountDbTransactionCommand();
+        return ValueTask.FromResult(result);
+    }
+
+    public override InterceptionResult CreatingSavepoint(DbTransaction transaction, TransactionEventData eventData, InterceptionResult result)
+    {
+        BenchHost.CountDbTransactionCommand();
+        return result;
+    }
+
+    public override ValueTask<InterceptionResult> CreatingSavepointAsync(DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+    {
+        BenchHost.CountDbTransactionCommand();
+        return ValueTask.FromResult(result);
+    }
+
+    public override InterceptionResult ReleasingSavepoint(DbTransaction transaction, TransactionEventData eventData, InterceptionResult result)
+    {
+        BenchHost.CountDbTransactionCommand();
+        return result;
+    }
+
+    public override ValueTask<InterceptionResult> ReleasingSavepointAsync(DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+    {
+        BenchHost.CountDbTransactionCommand();
+        return ValueTask.FromResult(result);
+    }
+
+    public override InterceptionResult RollingBackToSavepoint(DbTransaction transaction, TransactionEventData eventData, InterceptionResult result)
+    {
+        BenchHost.CountDbTransactionCommand();
+        return result;
+    }
+
+    public override ValueTask<InterceptionResult> RollingBackToSavepointAsync(DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+    {
+        BenchHost.CountDbTransactionCommand();
+        return ValueTask.FromResult(result);
+    }
+}
+
 public static class IdentityBench
 {
     public const string Authority = "bench";
@@ -174,10 +239,11 @@ public static class IdentityBench
         "user" + index.ToString("D6", System.Globalization.CultureInfo.InvariantCulture)
         + "@bench.test";
 
-    // BENCH_LIMITS=shipped keeps every Tasselli default limit; raised (the
-    // default for throughput runs) sets each login, reset and email-link limit
-    // to its ceiling, 1000 per second, so a run measures the work and not the
-    // limiter's 429.
+    // BENCH_LIMITS=shipped keeps every Tasselli default limit. raised (the
+    // default for throughput runs) keeps each login, reset and email-link
+    // limit's windows, so the limiter does the same work per request, and
+    // raises each window's maximum to the ceiling of 1000, so a run measures
+    // the work and not the limiter's 429.
     public static bool RaisedLimits =>
         !string.Equals(
             Environment.GetEnvironmentVariable("BENCH_LIMITS"),
@@ -185,10 +251,11 @@ public static class IdentityBench
             StringComparison.OrdinalIgnoreCase
         );
 
-    private static readonly AttemptLimit Ceiling = new(
-        ActionLimits.MinimumWindow,
-        ActionLimits.MaximumPerWindow
-    );
+    private static AttemptLimit Raise(AttemptLimit limit) =>
+        limit with { Max = ActionLimits.MaximumPerWindow };
+
+    private static ImmutableArray<AttemptLimit> Raise(ImmutableArray<AttemptLimit> limits) =>
+        [.. limits.Select(Raise)];
 
     public static void AddServices(
         WebApplicationBuilder builder,
@@ -202,11 +269,15 @@ public static class IdentityBench
         string home = Environment.GetEnvironmentVariable("BENCH_HOME") ?? AppContext.BaseDirectory;
 
         services.AddSingleton<CommandCounter>();
+        services.AddSingleton<TransactionCounter>();
         services.AddDbContextFactory<BenchDbContext>(
             (provider, options) =>
                 options
                     .UseNpgsql(connection)
-                    .AddInterceptors(provider.GetRequiredService<CommandCounter>())
+                    .AddInterceptors(
+                        provider.GetRequiredService<CommandCounter>(),
+                        provider.GetRequiredService<TransactionCounter>()
+                    )
         );
         services
             .AddDataProtection()
@@ -258,17 +329,19 @@ public static class IdentityBench
             options.LoginMethods = LoginMethods.Password;
             if (RaisedLimits)
             {
-                options.Password.LoginPairLimit = Ceiling;
-                options.Password.LoginNameLimits = [Ceiling];
-                options.Password.NetworkLimit = Ceiling;
-                options.Password.ResetPairLimit = Ceiling;
-                options.Password.ResetLoginLimits = [Ceiling];
-                options.Password.ResetAccountLimits = [Ceiling];
-                options.Password.ResetNetworkLimit = Ceiling;
-                options.EmailLink.PairLimit = Ceiling;
-                options.EmailLink.LoginLimits = [Ceiling];
-                options.EmailLink.AccountLimits = [Ceiling];
-                options.EmailLink.NetworkLimit = Ceiling;
+                PasswordCredentialOptions password = options.Password;
+                password.LoginPairLimit = Raise(password.LoginPairLimit);
+                password.LoginNameLimits = Raise(password.LoginNameLimits);
+                password.NetworkLimit = Raise(password.NetworkLimit);
+                password.ResetPairLimit = Raise(password.ResetPairLimit);
+                password.ResetLoginLimits = Raise(password.ResetLoginLimits);
+                password.ResetAccountLimits = Raise(password.ResetAccountLimits);
+                password.ResetNetworkLimit = Raise(password.ResetNetworkLimit);
+                TasselliEmailLinkOptions link = options.EmailLink;
+                link.PairLimit = Raise(link.PairLimit);
+                link.LoginLimits = Raise(link.LoginLimits);
+                link.AccountLimits = Raise(link.AccountLimits);
+                link.NetworkLimit = Raise(link.NetworkLimit);
             }
             identity?.Invoke(options);
         });
@@ -282,7 +355,7 @@ public static class IdentityBench
         app.MapTasselliLogin();
         app.MapTasselliPasswordRoutes();
         BenchHost.MapAdmin(app);
-        app.MapPost("/bench/reset", ResetAsync).RequireHost(BenchHost.AdminHost);
+        BenchHost.AdminOnly(app.MapPost("/bench/reset", ResetAsync));
     }
 
     // Clears the state a run leaves behind (sessions, limiter counters,
@@ -328,7 +401,13 @@ public static class IdentityBench
             string login = Login(i);
             if (!existing.Contains(login))
             {
-                missing.Add(new BenchUser { UserId = Guid.CreateVersion7(), Login = login });
+                missing.Add(
+                    new BenchUser
+                    {
+                        UserId = Guid.CreateVersion7(),
+                        Login = login,
+                    }
+                );
             }
         }
         Console.WriteLine($"seeding {missing.Count} of {accounts} accounts");
@@ -338,21 +417,26 @@ public static class IdentityBench
             new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount },
             async (user, cancellationToken) =>
             {
+                // The password first: a seed interrupted in between leaves an
+                // account no login resolves to, and the next seed makes a new
+                // one, rather than a login without a password.
+                await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
+                {
+                    await scope
+                        .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+                        .SetPasswordAsync(
+                            new(Authority, user.UserId),
+                            Password,
+                            "bench:seed",
+                            FactorChangeSessionEffect.Preserve,
+                            cancellationToken
+                        );
+                }
                 await using (BenchDbContext context = await factory.CreateDbContextAsync(cancellationToken))
                 {
                     context.Add(user);
                     await context.SaveChangesAsync(cancellationToken);
                 }
-                await using AsyncServiceScope scope = app.Services.CreateAsyncScope();
-                await scope
-                    .ServiceProvider.GetRequiredService<PasswordCredentialService>()
-                    .SetPasswordAsync(
-                        new(Authority, user.UserId),
-                        Password,
-                        "bench:seed",
-                        FactorChangeSessionEffect.Preserve,
-                        cancellationToken
-                    );
                 int count = Interlocked.Increment(ref done);
                 if (count % 1000 == 0)
                 {

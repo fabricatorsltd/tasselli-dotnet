@@ -2,7 +2,7 @@
 // floor that every Tasselli scenario is reported against.
 using Tasselli.Benchmarks;
 
-WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(args);
+WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Logging.ClearProviders();
 BenchHost.Configure(builder);
 WebApplication app = builder.Build();

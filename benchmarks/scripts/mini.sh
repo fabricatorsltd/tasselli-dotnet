@@ -22,11 +22,21 @@ cd "$BENCH"
 
 ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time()*1000'; }
 
+# Stops the app this script started and waits until it has exited.
+stop_app() {
+    [ -f app.pid ] || return 0
+    pid=$(cat app.pid)
+    kill "$pid" 2>/dev/null || true
+    n=0
+    while kill -0 "$pid" 2>/dev/null && [ $n -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
+    rm -f app.pid
+}
+
 case "$1" in
 start)
     app=$2
     export BENCH_LIMITS=${3:-raised}
-    [ -f app.pid ] && kill "$(cat app.pid)" 2>/dev/null && sleep 1 || true
+    stop_app
     t0=$(ms)
     # Run through the shared dotnet host, not the apphost, so no new binary
     # path meets the application firewall.
@@ -43,8 +53,7 @@ start)
         "$app" "$BENCH_LIMITS" "$(cat app.pid)" $((t1 - t0)) "$rss" | tee "start-$app.json"
     ;;
 stop)
-    [ -f app.pid ] && kill "$(cat app.pid)" 2>/dev/null || true
-    rm -f app.pid
+    stop_app
     ;;
 seed)
     "$DOTNET" "$2/bench-$2.dll" seed "$3"
@@ -75,13 +84,34 @@ metrics)
     ;;
 reset)
     curl -sf -X POST http://127.0.0.1:5081/bench/reset > "$2" || echo '{}' > "$2"
+    curl -sf -X POST http://127.0.0.1:5081/bench/reset-detection >> "$2" || true
+    # Vacuum the bench database after the mass delete, so autovacuum does not
+    # start in the middle of the next run. Only the bench database.
+    if [ -f "$BENCH/pg-container" ]; then
+        docker exec "$(cat "$BENCH/pg-container")" psql -q -U postgres -d tasselli_bench -c 'VACUUM (ANALYZE)' >/dev/null
+    fi
     ;;
 sample)
+    # Every second: wall clock in ms, the app's RSS, and its metrics snapshot
+    # (CPU seconds, allocations, GC, database commands), one JSON line each,
+    # so the measured window can be cut out and growth over a soak is visible.
     secs=$2; out=$3; pid=$(cat app.pid)
-    echo "epoch,cpu_percent,rss_kb" > "$out"
+    : > "$out"
+    # The database runs apart from the app; its container's CPU and memory
+    # go to a side file (docker stats refreshes about every 2 s).
+    dbpid=
+    if [ -f "$BENCH/pg-container" ]; then
+        docker stats --format '{{.CPUPerc}} {{.MemUsage}}' "$(cat "$BENCH/pg-container")" 2>/dev/null |
+            perl -pe 'BEGIN { $| = 1 } s/\e\[[0-9;]*[A-Za-z]//g' |
+            while read -r line; do [ -n "$line" ] && echo "$(ms) $line"; done > "${out%.jsonl}.db.txt" &
+        dbpid=$!
+    fi
+    trap '[ -n "$dbpid" ] && pkill -P "$dbpid" 2>/dev/null; [ -n "$dbpid" ] && kill "$dbpid" 2>/dev/null; exit 0' TERM INT EXIT
     i=0
     while [ $i -lt "$secs" ] && kill -0 "$pid" 2>/dev/null; do
-        echo "$(date +%s),$(ps -o %cpu=,rss= -p "$pid" | awk '{print $1","$2}')" >> "$out"
+        rss=$(ps -o rss= -p "$pid" | tr -d ' ')
+        m=$(curl -sf http://127.0.0.1:5081/bench/metrics || echo null)
+        echo "{\"epochMs\":$(ms),\"rssKb\":${rss:-0},\"metrics\":$m}" >> "$out"
         sleep 1
         i=$((i + 1))
     done

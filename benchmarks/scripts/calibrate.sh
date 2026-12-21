@@ -29,6 +29,4 @@ for rate in $RATES; do
     done
 done
 ssh "$MINI" "cd tasselli-bench && sh src/scripts/mini.sh stop"
-ssh "$NODE" "cd tasselli-bench && DOTNET_ROOT=\$HOME/.dotnet taskset -c $CPUS \$HOME/.dotnet/dotnet loadgen/loadgen.dll summarize results/$dir/*-r[0-9].json > results/$dir/summary.txt"
-"$here/fetch.sh" "$dir"
-cat "$here/../results/$dir/summary.txt"
+"$here/summarize.sh" "$dir"

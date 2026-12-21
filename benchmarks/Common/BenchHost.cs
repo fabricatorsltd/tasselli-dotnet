@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,12 +14,16 @@ public static class BenchHost
 {
     public const int AppPort = 5080;
     public const int AdminPort = 5081;
-    public const string AdminHost = "*:5081";
 
     private static long _dbCommands;
     private static readonly DateTime StartedAt = Process.GetCurrentProcess().StartTime.ToUniversalTime();
 
+    private static long _dbTransactionCommands;
+
     public static void CountDbCommand() => Interlocked.Increment(ref _dbCommands);
+
+    public static void CountDbTransactionCommand() =>
+        Interlocked.Increment(ref _dbTransactionCommands);
 
     // The app answers plain HTTP on AppPort and believes X-Forwarded-For and
     // X-Forwarded-Proto from the networks in BENCH_TRUSTED_PROXIES (the load
@@ -50,8 +55,18 @@ public static class BenchHost
 
     public static void MapAdmin(IEndpointRouteBuilder app)
     {
-        app.MapGet("/bench/metrics", Snapshot).RequireHost(AdminHost);
+        AdminOnly(app.MapGet("/bench/metrics", Snapshot));
     }
+
+    // Admin routes answer only on the loopback admin listener; the Host
+    // header is not enough, since any client can send one.
+    public static RouteHandlerBuilder AdminOnly(RouteHandlerBuilder route) =>
+        route.AddEndpointFilter(
+            (context, next) =>
+                context.HttpContext.Connection.LocalPort == AdminPort
+                    ? next(context)
+                    : ValueTask.FromResult<object?>(Results.NotFound())
+        );
 
     public static object Snapshot()
     {
@@ -73,6 +88,9 @@ public static class BenchHost
             threads = process.Threads.Count,
             threadPoolThreads = ThreadPool.ThreadCount,
             dbCommands = Interlocked.Read(ref _dbCommands),
+            dbTransactionCommands = Interlocked.Read(ref _dbTransactionCommands),
+            gcHeapCountSetting = AppContext.GetData("GCHeapCount")?.ToString(),
+            gcDynamicAdaptationSetting = AppContext.GetData("System.GC.DynamicAdaptationMode")?.ToString(),
             serverGc = System.Runtime.GCSettings.IsServerGC,
             processorCount = Environment.ProcessorCount,
         };

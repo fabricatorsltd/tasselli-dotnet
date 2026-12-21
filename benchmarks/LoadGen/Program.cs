@@ -77,6 +77,10 @@ internal sealed record Options
                 _ => throw new ArgumentException("Unknown option --" + key),
             };
         }
+        if (o.Sessions < 1 || o.Rate <= 0 || o.Workers < 1 || o.Conns < 1)
+        {
+            throw new ArgumentException("--sessions, --rate, --workers and --conns must be positive.");
+        }
         if (o.Mode == "rtt")
         {
             o = o with { Conns = 1, Workers = 1 };
@@ -456,7 +460,7 @@ internal static class Program
                 status = (int)response.StatusCode;
             }
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException)
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException or OperationCanceledException)
         {
             status = 0;
         }
@@ -480,6 +484,7 @@ internal static class Program
         );
         var results = new List<Sample>[_o.Workers];
         long transportErrors = 0;
+        long lastCompletion = 0;
         long start = Stopwatch.GetTimestamp() + frequency / 5;
         long measureFrom = start + (long)(warmupCount * interval);
         Task[] workers = new Task[_o.Workers];
@@ -498,6 +503,10 @@ internal static class Program
                     }
                     if (sched >= measureFrom)
                     {
+                        long finished = sched + s.Latency;
+                        long seen;
+                        while ((seen = Interlocked.Read(ref lastCompletion)) < finished
+                            && Interlocked.CompareExchange(ref lastCompletion, finished, seen) != seen) { }
                         results[index].Add(s);
                     }
                 }
@@ -510,6 +519,19 @@ internal static class Program
         TimeSpan gcPauseBefore = GC.GetTotalPauseDuration();
         // The scheduler runs on its own thread so pool starvation cannot
         // delay it; sleeping to 1 ms early then spinning keeps it precise.
+        // The measured-window snapshot is taken off the scheduler thread, at
+        // the first measured send time.
+        Task snapshot = Task.Run(async () =>
+        {
+            TimeSpan wait = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), measureFrom);
+            if (wait > TimeSpan.Zero)
+            {
+                await Task.Delay(wait);
+            }
+            cpuBefore = CpuSnapshot.Read(_o.Cpus);
+            connectsBefore = Interlocked.Read(ref _connects);
+            gcPauseBefore = GC.GetTotalPauseDuration();
+        });
         var scheduler = new Thread(() =>
         {
             for (long i = 0; i < total; i++)
@@ -536,12 +558,6 @@ internal static class Program
                     blocked++;
                     channel.Writer.WriteAsync((i, sched)).AsTask().GetAwaiter().GetResult();
                 }
-                if (i == warmupCount)
-                {
-                    cpuBefore = CpuSnapshot.Read(_o.Cpus);
-                    connectsBefore = Interlocked.Read(ref _connects);
-                    gcPauseBefore = GC.GetTotalPauseDuration();
-                }
             }
         })
         {
@@ -551,6 +567,7 @@ internal static class Program
         };
         scheduler.Start();
         await Task.Run(scheduler.Join);
+        await snapshot;
         long end = Stopwatch.GetTimestamp();
         CpuSnapshot cpuAfter = CpuSnapshot.Read(_o.Cpus);
         long connectsAfter = Interlocked.Read(ref _connects);
@@ -562,6 +579,19 @@ internal static class Program
         List<Sample> all = [.. results.SelectMany(r => r)];
         double seconds = (end - measureFrom) / (double)frequency;
         JsonObject report = Report(all, seconds);
+        // Offered: what the scheduler sent. Completed: answers with a status
+        // (timeouts excluded) over the time to the last measured answer.
+        long answered = all.Count(sample => sample.Status != 0);
+        report["offeredRate"] = all.Count / seconds;
+        // Wall-clock bounds of the measured window, to cut the app host's
+        // per-second samples (the hosts' clocks are NTP-synced).
+        long nowTicks = Stopwatch.GetTimestamp();
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        report["measuredFromUtcMs"] = nowMs - (nowTicks - measureFrom) * 1000 / frequency;
+        report["measuredToUtcMs"] = nowMs - (nowTicks - Math.Max(lastCompletion, end)) * 1000 / frequency;
+        report["completedRate"] = lastCompletion > measureFrom
+            ? answered / ((lastCompletion - measureFrom) / (double)frequency)
+            : 0;
         report["scheduleBlocked"] = blocked;
         report["drainSeconds"] = (drained - end) / (double)frequency;
         report["transportErrorsIncludingWarmup"] = transportErrors;
@@ -729,11 +759,11 @@ internal sealed class CpuSnapshot
             double t = 0;
             for (int i = 0; i < 8; i++)
             {
-                t += a[i] - b[i];
+                t += Delta(a, b, i);
             }
-            double idle = (a[3] - b[3]) + (a[4] - b[4]);
+            double idle = Delta(a, b, 3) + Delta(a, b, 4);
             busy += t - idle;
-            steal += a[7] - b[7];
+            steal += Delta(a, b, 7);
             total += t;
             perCpu[n.ToString(CultureInfo.InvariantCulture)] = t > 0 ? Math.Round((t - idle) / t * 100, 2) : 0;
         }
@@ -748,6 +778,10 @@ internal sealed class CpuSnapshot
             ["measuredSeconds"] = seconds,
         };
     }
+
+    // Counters such as iowait can go backwards; a negative step counts as 0.
+    private static double Delta(ulong[] a, ulong[] b, int i) =>
+        Math.Max(0, (long)a[i] - (long)b[i]);
 
     private static HashSet<int> ParseList(string list)
     {
@@ -774,9 +808,10 @@ internal static class Summarize
     public static void Print(string[] files)
     {
         var groups = new SortedDictionary<string, List<JsonNode>>(StringComparer.Ordinal);
-        foreach (string file in files)
+        foreach (string file in files.Where(File.Exists))
         {
             JsonNode node = JsonNode.Parse(File.ReadAllText(file))!;
+            AddServerCost(node, Path.ChangeExtension(file, ".samples.jsonl"));
             string label = (string?)node["config"]?["Label"] ?? Path.GetFileNameWithoutExtension(file);
             int cut = label.LastIndexOf("-r", StringComparison.Ordinal);
             string key = cut > 0 && int.TryParse(label.AsSpan(cut + 2), CultureInfo.InvariantCulture, out _) ? label[..cut] : label;
@@ -786,7 +821,7 @@ internal static class Summarize
             }
             list.Add(node);
         }
-        Console.WriteLine("group | runs | rate | p50 median ms | p50 CV % | p95 median ms | p95 CV % | p99 median ms | statuses | gen busy % | gen steal % | gen cores | lag p99 max ms | reuse min");
+        Console.WriteLine("group | runs | offered/s | completed/s | error % | app cpu ms/req | app alloc KB/req | db cmds/req | db tx cmds/req | app rss max MB | p50 median ms | p50 CV % | p95 median ms | p95 CV % | p99 median ms | statuses | gen busy % | gen steal % | gen cores | lag p99 max ms | reuse min");
         foreach ((string key, List<JsonNode> runs) in groups)
         {
             double[] p50 = [.. runs.Select(r => (double)r["latencyMs"]!["p50"]!)];
@@ -801,8 +836,73 @@ internal static class Summarize
                 }
             }
             Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"{key} | {runs.Count} | {runs.Average(r => (double)r["achievedRate"]!):F0} | {Median(p50):F3} | {Cv(p50):F1} | {Median(p95):F3} | {Cv(p95):F1} | {Median(p99):F3} | {string.Join(" ", statuses.Select(p => p.Key + ":" + p.Value))} | {runs.Average(r => (double?)r["generator"]!["cpuSetBusyPercent"] ?? 0):F1} | {runs.Max(r => (double?)r["generator"]!["cpuSetStealPercent"] ?? 0):F3} | {runs.Average(r => (double)r["generator"]!["processCpuCores"]!):F2} | {runs.Max(r => (double)r["sendLagMs"]!["p99"]!):F3} | {runs.Min(r => (double)r["connReuseRatio"]!):F4}"));
+                $"{key} | {runs.Count} | {runs.Average(r => (double)r["achievedRate"]!):F0} | {runs.Average(r => (double?)r["completedRate"] ?? 0):F0} | {ErrorPercent(statuses):F2} | {MedianCost(runs, "cpuMs"):F3} | {MedianCost(runs, "allocKb"):F1} | {MedianCost(runs, "db"):F2} | {MedianCost(runs, "dbTx"):F2} | {MedianCost(runs, "rssMaxMb"):F0} | {Median(p50):F3} | {Cv(p50):F1} | {Median(p95):F3} | {Cv(p95):F1} | {Median(p99):F3} | {string.Join(" ", statuses.Select(p => p.Key + ":" + p.Value))} | {runs.Average(r => (double?)r["generator"]!["cpuSetBusyPercent"] ?? 0):F1} | {runs.Max(r => (double?)r["generator"]!["cpuSetStealPercent"] ?? 0):F3} | {runs.Average(r => (double)r["generator"]!["processCpuCores"]!):F2} | {runs.Max(r => (double)r["sendLagMs"]!["p99"]!):F3} | {runs.Min(r => (double)r["connReuseRatio"]!):F4}"));
         }
+    }
+
+    // Per-request app cost from the app host's per-second samples: the last
+    // sample at or before the measured window and the first at or after it,
+    // divided by the answers in the window. One-second sampling puts up to a
+    // second of warmup or drain at each edge.
+    private static void AddServerCost(JsonNode run, string samples)
+    {
+        if (!File.Exists(samples) || run["measuredFromUtcMs"] is null)
+        {
+            return;
+        }
+        long from = (long)run["measuredFromUtcMs"]!;
+        long to = (long)run["measuredToUtcMs"]!;
+        List<JsonNode> lines = [.. File.ReadLines(samples)
+            .Where(line => line.Length > 0)
+            .Select(line => JsonNode.Parse(line)!)
+            .Where(line => line["metrics"] is JsonObject)];
+        JsonNode? first = lines.LastOrDefault(line => (long)line["epochMs"]! <= from);
+        JsonNode? last = lines.FirstOrDefault(line => (long)line["epochMs"]! >= to);
+        if (first is null || last is null)
+        {
+            return;
+        }
+        long answered = run["statuses"]!.AsObject()
+            .Where(p => p.Key != "0")
+            .Sum(p => (long)p.Value!);
+        if (answered == 0)
+        {
+            return;
+        }
+        double D(JsonNode line, string name) => (double)line["metrics"]![name]!;
+        run["serverCost"] = new JsonObject
+        {
+            ["cpuMs"] = (D(last, "cpuSeconds") - D(first, "cpuSeconds")) * 1000 / answered,
+            ["allocKb"] = (D(last, "allocatedBytes") - D(first, "allocatedBytes")) / 1024 / answered,
+            ["db"] = (D(last, "dbCommands") - D(first, "dbCommands")) / answered,
+            ["dbTx"] = last["metrics"]!["dbTransactionCommands"] is null
+                ? 0
+                : (D(last, "dbTransactionCommands") - D(first, "dbTransactionCommands")) / answered,
+            ["rssMaxMb"] = lines
+                .Where(line => (long)line["epochMs"]! >= from && (long)line["epochMs"]! <= to)
+                .Select(line => (double)line["rssKb"]! / 1024)
+                .DefaultIfEmpty(0)
+                .Max(),
+        };
+    }
+
+    private static double MedianCost(List<JsonNode> runs, string name)
+    {
+        double[] values = [.. runs
+            .Where(run => run["serverCost"] is not null)
+            .Select(run => (double)run["serverCost"]![name]!)];
+        return values.Length == 0 ? double.NaN : Median(values);
+    }
+
+    // Timeouts, 429 and 5xx over all answers. A 4xx that the scenario expects
+    // (400 for a wrong password, 404 for a honeypot) is not an error.
+    private static double ErrorPercent(SortedDictionary<string, long> statuses)
+    {
+        long total = statuses.Values.Sum();
+        long errors = statuses
+            .Where(p => p.Key is "0" or "429" || p.Key.StartsWith('5'))
+            .Sum(p => p.Value);
+        return total == 0 ? 0 : errors * 100.0 / total;
     }
 
     private static double Median(double[] values)

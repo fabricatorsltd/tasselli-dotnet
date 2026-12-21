@@ -16,7 +16,7 @@ and is not built by `scripts/verify.sh` or CI.
 | --- | --- |
 | `Baseline/` | The empty endpoint without Tasselli: the network, Kestrel and generator floor |
 | `Minimal/` | Password identity and sessions only |
-| `Full/` | Minimal plus password reset, email-link login, security alerts and honeypot routes |
+| `Full/` | Minimal plus password reset, email-link login, security alerts (a sink that drops alerts) and honeypot routes |
 | `Common/` | Shared host code: ports, trusted proxy, metrics, the product ports, seeding and reset |
 | `LoadGen/` | Open-loop HTTP load generator (console app) |
 | `scripts/` | Shell scripts that drive the runs over ssh |
@@ -26,7 +26,13 @@ and is not built by `scripts/verify.sh` or CI.
 
 - App host: the apps and PostgreSQL (database `tasselli_bench`) on one machine.
   The apps listen on port 5080 for load and on 127.0.0.1:5081 for the
-  metrics snapshot and the run reset.
+  metrics snapshot and the run reset (the admin routes answer only on that
+  listener). In the reference setup the app host is a macOS machine and
+  PostgreSQL runs in a container under Docker Desktop, so every database
+  round trip also crosses the Docker port forwarder and VM; a native or Linux
+  database answers faster. The database's CPU is not part of the app's CPU
+  numbers: `mini.sh sample` records the container's CPU and memory next to
+  the app samples when `~/tasselli-bench/pg-container` names the container.
 - Load generator: a separate Linux machine, pinned to a CPU set with
   `taskset`.
 - Controller: any machine with ssh access to both. It runs no build and no
@@ -52,7 +58,8 @@ keys see many clients. TLS handshake and encryption costs are not measured.
 (sleep, then spin for the last 2 ms) and measures latency from the scheduled
 send time, so a slow answer or a busy generator becomes latency instead of a
 lower rate (no coordinated omission). It keeps every sample and reports exact
-percentiles, the send lag (actual minus scheduled send), the connection reuse
+percentiles (nearest rank), the offered rate and the completed rate (answers
+over the time to the last answer), the send lag (actual minus scheduled send), the connection reuse
 ratio, the generator's own CPU and GC pause time, and the busy and steal
 percentages of its CPU set from `/proc/stat`. It uses workstation concurrent
 GC, so collections do not stop server GC heaps on every generator core; the
@@ -95,7 +102,9 @@ Tasselli's login limits would turn a load test into 429 answers. The apps read
 `BENCH_LIMITS`:
 
 - `raised` (default for throughput runs): every password login, reset and
-  email-link limit set to its ceiling, 1000 per second per key.
+  email-link limit keeps its shipped windows, so the limiter reads and writes
+  the same rows per request, and each window's maximum is raised to the
+  ceiling, 1000. With `--xff 4096` and 20000 accounts no key fills.
 - `shipped`: Tasselli's defaults. The `shipped` suite step logs in from one
   address at 2 per second for 5 minutes, so `password.network` (300 per 15
   minutes) answers 429 after 300 attempts.
@@ -109,8 +118,10 @@ of the generator's addresses.
 
 Before each run `run.sh` calls `POST /bench/reset` on the admin port, which
 deletes sessions, tokens, limiter counters, continuations, challenges,
-one-time intents and audit rows with EF Core `ExecuteDelete`. Accounts and
-passwords stay, so runs are independent.
+one-time intents and audit rows with EF Core `ExecuteDelete`, and on Full
+`POST /bench/reset-detection` deletes the detection rows; then `mini.sh`
+runs `VACUUM (ANALYZE)` on the bench database. Accounts and passwords stay,
+so runs are independent.
 
 ### Product side
 
@@ -127,11 +138,17 @@ parameters.
 ## Server-side metrics
 
 `GET 127.0.0.1:5081/bench/metrics` returns process CPU seconds, working set,
-managed heap, total allocated bytes, GC counts and pause time, thread counts
-and the number of database commands (an EF Core command interceptor).
-`run.sh` reads it before and after each run, so per-request CPU,
-allocations and round trips are the differences divided by the requests.
-`mini.sh sample` records the app's CPU percent and RSS every second.
+managed heap, total allocated bytes, GC counts and pause time, thread counts,
+the database commands (an EF Core command interceptor: queries and
+statements) and the transaction commands (commit, rollback and savepoints,
+from a transaction interceptor). Their sum is the database round trips.
+
+`mini.sh sample` writes the snapshot and the RSS every second during a run.
+`summarize` cuts that series at the generator's measured window (the
+`measuredFromUtcMs` and `measuredToUtcMs` of each result) and divides by the
+answers in the window, so the generator's setup and warmup are left out, up
+to the one-second sampling step at each edge. The hosts' clocks must be
+synced. Before and after snapshots of each run are kept as well.
 
 ## Running
 
@@ -144,7 +161,7 @@ PostgreSQL reachable from the app host. Copy `benchmarks/` to
 taskset -c 0-5,12-17 dotnet publish LoadGen -c Release -o ~/tasselli-bench/loadgen
 
 # App host: publish the apps and seed the accounts (also creates the schema).
-for a in Baseline Minimal Full; do
+for a in Baseline Minimal Full LoadGen; do
     l=$(echo $a | tr A-Z a-z)
     dotnet publish $a -c Release -o ~/tasselli-bench/$l
 done
@@ -152,6 +169,7 @@ sh ~/tasselli-bench/src/scripts/mini.sh seed full 20000
 
 # Controller.
 scripts/calibrate.sh                      # empty endpoint, RTT and rates, 5 runs each
+scripts/summarize.sh DIR                  # fetch and summarize any results directory
 scripts/footprint.sh                      # startup and idle RSS, 5 starts per app
 scripts/suite.sh minimal load             # low, medium, high, 5 runs each
 scripts/suite.sh minimal saturation
@@ -168,6 +186,15 @@ address as a CIDR (for example `192.0.2.10/32`) in
 `~/tasselli-bench/trusted-proxies`. Every run first waits up to
 `IDLE_WAIT` seconds for the app host's CPU to be `IDLE_MIN` percent idle and
 records its load, top processes and containers.
+
+### What Full does not include
+
+Full adds the features that change the measured routes. It has no second
+factor enrolled on the accounts, no access policy (`AddTasselliAccess`), no
+decoy accounts or credentials, no audit trail export, notifications,
+presence, search, webhooks, MCP or OIDC. Honeypots run with
+`TrustedClientAddress` off, so they measure the untrusted path (one global
+aggregate).
 
 ## Reading the results
 

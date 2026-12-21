@@ -13,17 +13,23 @@ IDLE_WAIT=${IDLE_WAIT:-300}
 IDLE_MIN=${IDLE_MIN:-85}
 dir=$1; label=$2; shift 2
 
+# Stop the sampler and take the after snapshot even when the generator fails.
+finish() {
+    # Let the sampler write one more line after the last answer.
+    sleep 2
+    ssh "$MINI" "cd tasselli-bench && kill \$(cat results/$dir/.sampler 2>/dev/null) 2>/dev/null; rm -f results/$dir/.sampler;
+        if curl -sf -o /dev/null http://127.0.0.1:5081/bench/metrics; then sh src/scripts/mini.sh metrics results/$dir/$label.after.json; fi"
+}
+trap finish EXIT
+
 ssh "$MINI" "mkdir -p tasselli-bench/results/$dir && cd tasselli-bench &&
     sh src/scripts/mini.sh idle results/$dir/$label.idle.txt $IDLE_WAIT $IDLE_MIN >/dev/null &&
-    (curl -sf -o /dev/null http://127.0.0.1:5081/bench/metrics || exit 0) &&
-    sh src/scripts/mini.sh reset results/$dir/$label.reset.json &&
-    sh src/scripts/mini.sh metrics results/$dir/$label.before.json &&
-    (nohup sh src/scripts/mini.sh sample 7200 results/$dir/$label.samples.csv >/dev/null 2>&1 & echo \$! > results/$dir/.sampler)"
+    if curl -sf -o /dev/null http://127.0.0.1:5081/bench/metrics; then
+        sh src/scripts/mini.sh reset results/$dir/$label.reset.json &&
+        sh src/scripts/mini.sh metrics results/$dir/$label.before.json; fi &&
+    (nohup sh src/scripts/mini.sh sample 7200 results/$dir/$label.samples.jsonl </dev/null >/dev/null 2>&1 & echo \$! > results/$dir/.sampler)"
 
 ssh "$NODE" "mkdir -p tasselli-bench/results/$dir && cd tasselli-bench &&
     DOTNET_ROOT=\$HOME/.dotnet taskset -c $CPUS \$HOME/.dotnet/dotnet loadgen/loadgen.dll \
     --url $APP_URL --cpus $CPUS --label $label --out results/$dir/$label.json $*"
 
-ssh "$MINI" "cd tasselli-bench && kill \$(cat results/$dir/.sampler) 2>/dev/null; rm -f results/$dir/.sampler;
-    (curl -sf -o /dev/null http://127.0.0.1:5081/bench/metrics || exit 0) &&
-    sh src/scripts/mini.sh metrics results/$dir/$label.after.json"

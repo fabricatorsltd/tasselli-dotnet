@@ -90,4 +90,4 @@ soak)
     ;;
 esac
 ssh "$MINI" "cd tasselli-bench && sh src/scripts/mini.sh stop"
-"$here/fetch.sh" "$dir"
+"$here/summarize.sh" "$dir"

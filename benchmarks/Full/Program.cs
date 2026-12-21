@@ -59,6 +59,7 @@ app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
 IdentityBench.MapRoutes(app);
+BenchHost.AdminOnly(app.MapPost("/bench/reset-detection", ResetDetectionAsync));
 
 if (args.Length >= 1 && args[0] == "seed")
 {
@@ -84,6 +85,25 @@ if (args.Length >= 1 && args[0] == "seed")
     return seeded;
 }
 return await IdentityBench.RunAsync(app, args);
+
+// Deletes every detection row (signals, markers, deliveries). The entities
+// are internal to Tasselli, so the sets are reached through the model.
+static async Task<IResult> ResetDetectionAsync(IDbContextFactory<DetectionDbContext> factory)
+{
+    await using DetectionDbContext context = await factory.CreateDbContextAsync();
+    System.Reflection.MethodInfo set = typeof(DbContext).GetMethod(nameof(DbContext.Set), Type.EmptyTypes)!;
+    System.Reflection.MethodInfo delete = typeof(EntityFrameworkQueryableExtensions)
+        .GetMethods()
+        .Single(method => method.Name == nameof(EntityFrameworkQueryableExtensions.ExecuteDeleteAsync));
+    var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+    foreach (Microsoft.EntityFrameworkCore.Metadata.IEntityType type in context.Model.GetEntityTypes())
+    {
+        object query = set.MakeGenericMethod(type.ClrType).Invoke(context, null)!;
+        var task = (Task<int>)delete.MakeGenericMethod(type.ClrType).Invoke(null, [query, CancellationToken.None])!;
+        counts[type.GetTableName() ?? type.ClrType.Name] = await task;
+    }
+    return Results.Ok(counts);
+}
 
 internal sealed class DetectionDbContext(DbContextOptions<DetectionDbContext> options)
     : DbContext(options)
