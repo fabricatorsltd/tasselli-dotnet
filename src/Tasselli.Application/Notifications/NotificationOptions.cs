@@ -47,7 +47,8 @@ public sealed class NotificationOptions
     /// <summary>
     /// How long a catalog snapshot is reused; zero reads the source on every
     /// publication. 0 to 1 hour, default 30 seconds. When the source fails
-    /// the last good snapshot is used at any age.
+    /// the last good snapshot is used at any age, unless the cache dropped it
+    /// as idle (it holds at most 1,024 entries).
     /// </summary>
     public TimeSpan CatalogCacheDuration { get; set; } =
         TimeSpan.FromSeconds(30);

@@ -75,7 +75,9 @@ Registra AddTasselliCache nell'host attendibile e inietta ICacheService. Ricava
 gli identificativi di tenant, azienda e app dal contesto autorizzato sul server,
 senza accettare l'ambito della cache da un corpo JSON arbitrario. La cache è locale
 per impostazione predefinita. Configura esplicitamente la condivisione della cache
-e l'invalidazione tra repliche nel deployment.
+e l'invalidazione tra repliche nel deployment: AddTasselliCache usa l'IFusionCache
+registrato dall'host con AddFusionCache, prima o dopo, e ne aggiunge una locale
+solo quando non ce n'è.
 
 Prosegui con [la tua prima API](doc:first-api), [la scelta degli adattatori](doc:packages)
 e [l'uso sicuro della cache](doc:caching).

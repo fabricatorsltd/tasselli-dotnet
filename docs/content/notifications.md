@@ -255,7 +255,10 @@ a security notice.
 Catalog snapshots are cached in process per authority, app, tenant and locale
 for `CatalogCacheDuration`. When the source throws or exceeds `CatalogTimeout`,
 the last good snapshot is served at any age and
-`tasselli.notifications.stale_catalogs` counts it.
+`tasselli.notifications.stale_catalogs` counts it. The cache holds at most 1,024
+entries; past that, the entries nobody asked for in the last 10 minutes go
+first, then the least recently used, and a key that was dropped has no last
+good snapshot to serve if its source then fails.
 
 At start the host formats the base patterns of every registered type in every
 configured locale with the type's `Sample`. A failure in the default locale

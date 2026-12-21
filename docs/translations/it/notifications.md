@@ -269,7 +269,10 @@ sicurezza.
 Gli snapshot dei cataloghi restano in cache nel processo per autorità, app,
 tenant e locale per `CatalogCacheDuration`. Quando la sorgente lancia
 un'eccezione o supera `CatalogTimeout`, viene servito l'ultimo snapshot valido
-di qualsiasi età e `tasselli.notifications.stale_catalogs` lo conta.
+di qualsiasi età e `tasselli.notifications.stale_catalogs` lo conta. La cache
+contiene al massimo 1.024 voci; oltre, vengono scartate prima quelle non
+richieste negli ultimi 10 minuti, poi le meno usate di recente, e una chiave
+scartata non ha un ultimo snapshot valido da servire se la sorgente poi fallisce.
 
 All'avvio l'host formatta i pattern di base di ogni tipo registrato in ogni
 locale configurato con il `Sample` del tipo. Un errore nel locale predefinito

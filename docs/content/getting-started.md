@@ -59,7 +59,9 @@ the process loses the value. No database, ASP.NET host or external cache is requ
 Register AddTasselliCache in the trusted host and inject ICacheService. Derive
 tenant, company and app identifiers from authorized server context. Do not accept
 cache scope from an arbitrary JSON body. The default is local cache; shared cache
-and invalidation across replicas require explicit deployment configuration.
+and invalidation across replicas require explicit deployment configuration:
+AddTasselliCache uses the IFusionCache the host registered with AddFusionCache,
+before or after it, and adds a local one only when there is none.
 
 Next: [create your first API](doc:first-api), [select adapters](doc:packages)
 and [cache safely](doc:caching).
