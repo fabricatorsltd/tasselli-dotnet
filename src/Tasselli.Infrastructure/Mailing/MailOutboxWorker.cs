@@ -1380,7 +1380,8 @@ internal sealed class MailOutboxWorker(
                 }
                 return true;
             },
-            cancellationToken
+            cancellationToken,
+            observer is not null && notify
         );
         if (completed is not null)
         {
@@ -1545,7 +1546,8 @@ internal sealed class MailOutboxWorker(
                         );
                         return true;
                     },
-                    cancellationToken
+                    cancellationToken,
+                    true
                 );
             }
             catch (Exception error)
@@ -1592,10 +1594,13 @@ internal sealed class MailOutboxWorker(
     }
 
     // One transaction inside the context's execution strategy; the action
-    // returns false to roll back without an error.
+    // returns false to roll back without an error. No caller continues the
+    // transaction after a failed save, so the savepoint EF adds to each save is
+    // skipped unless a host observer gets the context.
     private async Task TransactAsync(
         Func<DbContext, Task<bool>> action,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool savepoints = false
     )
     {
         await using DbContext strategyContext = await open(cancellationToken);
@@ -1604,6 +1609,7 @@ internal sealed class MailOutboxWorker(
             .ExecuteAsync(async () =>
             {
                 await using DbContext context = await open(cancellationToken);
+                context.Database.AutoSavepointsEnabled = savepoints;
                 await using IDbContextTransaction transaction =
                     await context.Database.BeginTransactionAsync(
                         cancellationToken

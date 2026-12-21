@@ -36,6 +36,8 @@ internal sealed class MailOutboxStore(
                     await using DbContext context = await open(
                         cancellationToken
                     );
+                    // A failed save ends the transaction; nothing resumes it.
+                    context.Database.AutoSavepointsEnabled = false;
                     await using IDbContextTransaction transaction =
                         await context.Database.BeginTransactionAsync(
                             cancellationToken
