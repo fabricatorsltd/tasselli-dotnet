@@ -526,7 +526,8 @@ allows only 1.0.20.x, restore reports NU1608, an error where warnings are errors
   signature of nuget.org and no author signature; the macOS file is signed
   ad hoc.
 - Its description reads "Internal implementation package not meant for direct
-  consumption. Please do not reference directly" (question 2).
+  consumption. Please do not reference directly". Its author says a direct
+  reference is fine (question 2).
 - libsodium is under the ISC licence, which asks for its notice in copies. Our
   packages do not contain the files, so the duty falls on whoever ships the
   application; the guide says so. Isopoh is CC0 and asks for nothing. The
@@ -791,9 +792,10 @@ An unauthenticated caller reaches nothing new. Audit entries do not change.
 
 ## Unresolved questions
 
-Accepted on 2026-12-21 with the recommendation of each question below. The
-author of the package has not answered question 2 yet; if they object, only the
-way we get the native files changes.
+Accepted on 2026-12-21 with the recommendation of each question below. On the
+same day the author of the package
+[answered](https://github.com/jedisct1/libsodium/discussions/1547#discussioncomment-20606352)
+question 2: a direct reference is fine.
 
 1. **Can we accept that the work memory is not locked or wiped?** Isopoh does
    both for that memory and libsodium does neither, so a dump or swap taken
