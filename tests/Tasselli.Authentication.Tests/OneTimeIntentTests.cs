@@ -42,6 +42,14 @@ public sealed class OneTimeIntentTests
         LegacySpellingAsync(postgres: true);
 
     [Fact]
+    public Task SqliteAPurgeDeletesMoreThanOneFullBatch() =>
+        LargePurgeAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAPurgeDeletesMoreThanOneFullBatch() =>
+        LargePurgeAsync(postgres: true);
+
+    [Fact]
     public async Task AStoreWithoutRevocationThrowsNotSupported()
     {
         var service = new OneTimeIntentService(
@@ -1020,6 +1028,42 @@ public sealed class OneTimeIntentTests
                 clock
             ),
             clock
+        );
+    }
+
+    // Two full batches of 500 and a rest, all with one expiry.
+    private static async Task LargePurgeAsync(bool postgres)
+    {
+        await using var f = new PrimitivesFixture(postgres);
+        await f.InitializeAsync();
+        var store = new EfOneTimeIntentStore<PrimitivesContext>(f);
+        OneTimeIntent kept = Intent("recovery");
+        await store.AddAsync(kept, default);
+        await using (PrimitivesContext context = f.CreateDbContext())
+        {
+            context.AddRange(
+                Enumerable
+                    .Range(0, 1201)
+                    .Select(_ => new OneTimeIntentRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        Purpose = kept.Purpose,
+                        Authority = Subject.Authority,
+                        UserId = AuthenticationRules.UserId(Subject.UserId),
+                        TokenHash = kept.TokenHash,
+                        CreatedUtcTicks = kept.CreatedAt.UtcTicks,
+                        ExpiresUtcTicks = kept.ExpiresAt.UtcTicks - 1,
+                    })
+            );
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(1201, await store.PurgeAsync(kept.ExpiresAt, default));
+
+        await using PrimitivesContext db = f.CreateDbContext();
+        Assert.Equal(
+            kept.Id,
+            (await db.Set<OneTimeIntentRecord>().SingleAsync()).Id
         );
     }
 
