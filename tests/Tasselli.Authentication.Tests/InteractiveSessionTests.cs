@@ -75,7 +75,11 @@ public sealed class InteractiveSessionTests
         {
             Assert.All(
                 await db.Set<InteractiveSessionTokenRecord>().ToArrayAsync(),
-                row => Assert.Null(row.ProtectedResponse)
+                row =>
+                {
+                    Assert.Null(row.ProtectedResponse);
+                    Assert.Null(row.RetryUntilUtcTicks);
+                }
             );
             Assert.Single(
                 await db.Set<InteractiveSessionTokenRecord>()
@@ -297,6 +301,70 @@ public sealed class InteractiveSessionTests
             (
                 await f.Base.Store.ReadAsync(f.Base.Subject, default)
             )!.SessionVersion
+        );
+    }
+
+    // The prune clears the retry window with the receipt; the used token is
+    // still replay evidence, with the same request id or another.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AReplayAfterThePruneStillRevokesTheFamily(
+        bool sameRequest
+    )
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant first = await f.LoginAsync();
+        SessionClient client = f.Client(first);
+        string request = InteractiveSessionService.NewRequestId();
+        SessionGrant next = await f.Sessions.RefreshAsync(
+            first.RefreshToken,
+            request,
+            client
+        );
+        f.Base.Clock.Advance(TimeSpan.FromSeconds(31));
+        await f.Base.Store.PruneSessionsAsync(
+            f.Base.Clock.GetUtcNow(),
+            1000,
+            default
+        );
+        await using StrongAuthenticationTests.AuthenticationContext db =
+            f.Base.Factory.CreateDbContext();
+        Assert.Null(
+            (
+                await db.Set<InteractiveSessionTokenRecord>()
+                    .SingleAsync(row =>
+                        row.Kind == 1 && row.UsedUtcTicks != null
+                    )
+            ).RetryUntilUtcTicks
+        );
+        await f.Sessions.AuthenticateAsync(next.AccessToken, client);
+
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.RefreshAsync(
+                first.RefreshToken,
+                sameRequest
+                    ? request
+                    : InteractiveSessionService.NewRequestId(),
+                client
+            )
+        );
+
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.AuthenticateAsync(next.AccessToken, client)
+        );
+        Assert.NotNull(
+            (
+                await db.Set<InteractiveSessionRecord>().SingleAsync()
+            ).RevokedUtcTicks
+        );
+        Assert.Equal(
+            1,
+            await db.Set<AuthenticationAuditRecord>()
+                .CountAsync(row =>
+                    row.EventCode == "Authentication.SessionReplayRevoked"
+                )
         );
     }
 

@@ -516,6 +516,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     }
                     session.RevokedUtcTicks = request.Now.UtcTicks;
                     token.ProtectedResponse = null;
+                    token.RetryUntilUtcTicks = null;
                     await AddAuditAsync(
                         context,
                         Audit(
@@ -879,11 +880,19 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             .Set<InteractiveSessionTokenRecord>()
             .Where(value => receipts.Contains(value.Hash))
             .ExecuteUpdateAsync(
+                // The end of the window goes with the response, so the next
+                // pass does not walk the row again. A used token without one
+                // is past its window: a replay still revokes the family.
                 update =>
-                    update.SetProperty(
-                        value => value.ProtectedResponse,
-                        (string?)null
-                    ),
+                    update
+                        .SetProperty(
+                            value => value.ProtectedResponse,
+                            (string?)null
+                        )
+                        .SetProperty(
+                            value => value.RetryUntilUtcTicks,
+                            (long?)null
+                        ),
                 cancellationToken
             );
         string[] expired = await context
