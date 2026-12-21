@@ -11,6 +11,7 @@ using Tasselli.Application.Security.Erasure;
 using Tasselli.Authentication;
 using Tasselli.Infrastructure.Mailing;
 using Tasselli.Kernel.Common.Pagination;
+using Tasselli.Tenancy;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -33,6 +34,58 @@ public sealed class MailTenantOutboxTests
     [PostgresFact, Trait("Category", "Postgres")]
     public Task ServerTwoNodesShareOneTenantDatabaseWithoutDoubleSends() =>
         TwoNodesAsync(true);
+
+    [Fact]
+    public async Task APassSweepsExpiredSubmissionsOnlyEveryThirtySecondsPerDatabase()
+    {
+        await using var fixture = new MailTenantFixture(3);
+        await fixture.InitializeAsync();
+        await using ServiceProvider provider = fixture.Services(
+            new RecordingTransport()
+        );
+        ITenantMailOutbox outbox =
+            provider.GetRequiredService<ITenantMailOutbox>();
+        MailOutboxTenantDispatcher dispatcher =
+            provider.GetRequiredService<MailOutboxTenantDispatcher>();
+        async Task<Guid> ExpiredSubmittingAsync(int index, string recipient)
+        {
+            MailEnqueueResult added = await outbox
+                .For(fixture.Database(index))
+                .EnqueueAndSaveAsync(MailTenantFixture.Item(recipient));
+            await using DbContext context = await fixture.Router.OpenAsync(
+                fixture.Database(index),
+                TenantDatabaseAccess.Application,
+                default
+            );
+            Guid id = added.ItemId;
+            await context
+                .Set<MailOutboxRecord>()
+                .Where(row => row.Id == id)
+                .ExecuteUpdateAsync(update =>
+                    update
+                        .SetProperty(row => row.State, MailOutboxState.Submitting)
+                        .SetProperty(row => row.Attempts, 1)
+                        .SetProperty(row => row.LeaseToken, Guid.NewGuid())
+                        .SetProperty(row => row.LeaseExpiresUtcTicks, 1L)
+                );
+            return id;
+        }
+        async Task<MailOutboxState> StateAsync(int index, Guid id) =>
+            (await fixture.RowsAsync(index)).Single(row => row.Id == id).State;
+        Guid first = await ExpiredSubmittingAsync(1, "a@example.test");
+
+        await dispatcher.PassAsync(fixture.Database(1), default);
+
+        Assert.Equal(MailOutboxState.UnknownOutcome, await StateAsync(1, first));
+        Guid second = await ExpiredSubmittingAsync(1, "b@example.test");
+        Guid other = await ExpiredSubmittingAsync(2, "c@example.test");
+
+        await dispatcher.PassAsync(fixture.Database(1), default);
+        await dispatcher.PassAsync(fixture.Database(2), default);
+
+        Assert.Equal(MailOutboxState.Submitting, await StateAsync(1, second));
+        Assert.Equal(MailOutboxState.UnknownOutcome, await StateAsync(2, other));
+    }
 
     [Fact]
     public async Task TheDatabaseIndexReachesTheTransportTheSourceTheEntryAndTheClassifier()

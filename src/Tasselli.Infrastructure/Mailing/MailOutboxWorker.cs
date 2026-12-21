@@ -45,13 +45,30 @@ internal sealed class MailOutboxWorker(
     /// number of items claimed. The hosted loop calls it; tests and manual
     /// drains may call it directly.
     /// </summary>
-    public async Task<int> DispatchOnceAsync(
+    public Task<int> DispatchOnceAsync(
         CancellationToken stoppingToken = default
+    ) => DispatchAsync(true, stoppingToken);
+
+    // The hosted loops run the sweep and the expired-lease read only when a
+    // recovery is due (every RecoveryInterval), not on every tick or batch.
+    internal static readonly TimeSpan RecoveryInterval =
+        TimeSpan.FromSeconds(30);
+
+    internal async Task<int> DispatchAsync(
+        bool recover,
+        CancellationToken stoppingToken
     )
     {
         MailOutboxOptions settings = options.Value;
-        await SweepAsync(settings, stoppingToken);
-        MailOutboxRecord[] rows = await ClaimAsync(settings, stoppingToken);
+        if (recover)
+        {
+            await SweepAsync(settings, stoppingToken);
+        }
+        MailOutboxRecord[] rows = await ClaimAsync(
+            settings,
+            recover,
+            stoppingToken
+        );
         await Parallel.ForEachAsync(
             rows,
             new ParallelOptions
@@ -352,6 +369,7 @@ internal sealed class MailOutboxWorker(
 
     private async Task<MailOutboxRecord[]> ClaimAsync(
         MailOutboxOptions settings,
+        bool includeExpired,
         CancellationToken cancellationToken
     )
     {
@@ -368,16 +386,18 @@ internal sealed class MailOutboxWorker(
             .Take(take)
             .Select(row => new { row.Id, row.Sender })
             .ToArrayAsync(cancellationToken);
-        var expired = await set.AsNoTracking()
-            .Where(row =>
-                row.State == MailOutboxState.Leased
-                && row.LeaseExpiresUtcTicks <= now
-            )
-            .OrderBy(row => row.LeaseExpiresUtcTicks)
-            .ThenBy(row => row.Id)
-            .Take(take)
-            .Select(row => new { row.Id, row.Sender })
-            .ToArrayAsync(cancellationToken);
+        var expired = includeExpired
+            ? await set.AsNoTracking()
+                .Where(row =>
+                    row.State == MailOutboxState.Leased
+                    && row.LeaseExpiresUtcTicks <= now
+                )
+                .OrderBy(row => row.LeaseExpiresUtcTicks)
+                .ThenBy(row => row.Id)
+                .Take(take)
+                .Select(row => new { row.Id, row.Sender })
+                .ToArrayAsync(cancellationToken)
+            : [];
         Guid[] candidates =
         [
             .. pending

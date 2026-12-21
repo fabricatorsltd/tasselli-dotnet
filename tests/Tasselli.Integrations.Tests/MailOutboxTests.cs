@@ -459,6 +459,96 @@ public sealed class MailOutboxTests
     }
 
     [Fact]
+    public async Task TheHostedLoopSweepsAndReadsExpiredLeasesOnlyEveryThirtySeconds()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(transport);
+        IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+        async Task<Guid> ExpiredAsync(
+            string recipient,
+            MailOutboxState state
+        )
+        {
+            MailEnqueueResult added = await outbox.EnqueueAndSaveAsync(
+                MailOutboxFixture.Item(recipient)
+            );
+            await using MailOutboxContext context = fixture.CreateDbContext();
+            Guid id = added.ItemId;
+            await context
+                .Set<MailOutboxRecord>()
+                .Where(row => row.Id == id)
+                .ExecuteUpdateAsync(update =>
+                    update
+                        .SetProperty(row => row.State, state)
+                        .SetProperty(row => row.Attempts, 1)
+                        .SetProperty(row => row.LeaseToken, Guid.NewGuid())
+                        .SetProperty(
+                            row => row.LeaseExpiresUtcTicks,
+                            fixture.Clock.GetUtcNow().UtcTicks - 1
+                        )
+                );
+            return id;
+        }
+        async Task<MailOutboxState> StateAsync(Guid id)
+        {
+            await using MailOutboxContext check = fixture.CreateDbContext();
+            return (await check.Set<MailOutboxRecord>().FindAsync(id))!.State;
+        }
+        Guid firstSubmitting = await ExpiredAsync(
+            "a@example.test",
+            MailOutboxState.Submitting
+        );
+
+        await dispatcher.HostedBatchAsync();
+
+        Assert.Equal(
+            MailOutboxState.UnknownOutcome,
+            await StateAsync(firstSubmitting)
+        );
+        Guid secondSubmitting = await ExpiredAsync(
+            "b@example.test",
+            MailOutboxState.Submitting
+        );
+        Guid expiredLease = await ExpiredAsync(
+            "c@example.test",
+            MailOutboxState.Leased
+        );
+        fixture.Clock.Advance(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(0, await dispatcher.HostedBatchAsync());
+
+        Assert.Equal(
+            MailOutboxState.Submitting,
+            await StateAsync(secondSubmitting)
+        );
+        Assert.Equal(MailOutboxState.Leased, await StateAsync(expiredLease));
+        fixture.Clock.Advance(TimeSpan.FromSeconds(21));
+
+        Assert.Equal(1, await dispatcher.HostedBatchAsync());
+
+        Assert.Equal(
+            MailOutboxState.UnknownOutcome,
+            await StateAsync(secondSubmitting)
+        );
+        Assert.Single(transport.Sent);
+        Guid third = await ExpiredAsync(
+            "d@example.test",
+            MailOutboxState.Submitting
+        );
+
+        // The direct call keeps its contract: it always sweeps.
+        await dispatcher.DispatchOnceAsync();
+
+        Assert.Equal(MailOutboxState.UnknownOutcome, await StateAsync(third));
+    }
+
+    [Fact]
     public async Task RetriesBackOffUntilMaxAttemptsAndThenFail()
     {
         await using var fixture = new MailOutboxFixture();

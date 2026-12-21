@@ -94,7 +94,7 @@ public sealed class MailOutboxDispatcher<TContext>(
                         await MaintainAsync(stoppingToken);
                     }
                     while (
-                        await DispatchOnceAsync(stoppingToken)
+                        await HostedBatchAsync(stoppingToken)
                             == settings.BatchSize
                         && !stoppingToken.IsCancellationRequested
                     ) { }
@@ -160,4 +160,22 @@ public sealed class MailOutboxDispatcher<TContext>(
         MailOutboxWorker.ValidVerdict(verdict);
 
     private long Now() => clock.GetUtcNow().UtcTicks;
+
+    private long _recoveryDue;
+
+    // One batch of the hosted loop: the sweep of expired submissions and the
+    // read of expired leases run at most every RecoveryInterval.
+    internal async Task<int> HostedBatchAsync(
+        CancellationToken stoppingToken = default
+    )
+    {
+        await _worker.RequireModelAsync(stoppingToken);
+        long now = Now();
+        bool recover = now >= _recoveryDue;
+        if (recover)
+        {
+            _recoveryDue = now + MailOutboxWorker.RecoveryInterval.Ticks;
+        }
+        return await _worker.DispatchAsync(recover, stoppingToken);
+    }
 }

@@ -42,6 +42,7 @@ internal sealed class MailOutboxTenantDispatcher : BackgroundService
     private readonly HashSet<short> _mapped = [];
     private readonly HashSet<short> _unmapped = [];
     private readonly Dictionary<short, long> _maintenanceDue = [];
+    private readonly Dictionary<short, long> _recoveryDue = [];
     private readonly MailSenderPauses _pauses = new();
     private readonly ITenantDatabaseRouter _router;
     private readonly IServiceScopeFactory _scopes;
@@ -111,7 +112,11 @@ internal sealed class MailOutboxTenantDispatcher : BackgroundService
         {
             return false;
         }
-        bool found = await worker.DispatchOnceAsync(cancellationToken) > 0;
+        bool found =
+            await worker.DispatchAsync(
+                TakeRecovery(database.Index),
+                cancellationToken
+            ) > 0;
         if (TakeMaintenance(database.Index))
         {
             try
@@ -221,6 +226,20 @@ internal sealed class MailOutboxTenantDispatcher : BackgroundService
             }
             _maintenanceDue[index] =
                 now + _options.Value.MaintenanceInterval.Ticks;
+            return true;
+        }
+    }
+
+    private bool TakeRecovery(short index)
+    {
+        long now = _clock.GetUtcNow().UtcTicks;
+        lock (_gate)
+        {
+            if (_recoveryDue.TryGetValue(index, out long due) && now < due)
+            {
+                return false;
+            }
+            _recoveryDue[index] = now + MailOutboxWorker.RecoveryInterval.Ticks;
             return true;
         }
     }
