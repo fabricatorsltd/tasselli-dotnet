@@ -41,9 +41,7 @@ internal sealed partial class EfWebhookSubscriptions
         await using (context)
         {
             await FindAsync(context, scope, id, cancellationToken);
-            IExecutionStrategy strategy =
-                context.Database.CreateExecutionStrategy();
-            return await strategy.ExecuteAsync(async () =>
+            return await WebhookStrategy.RunAsync(context, async () =>
             {
                 context.ChangeTracker.Clear();
                 await using IDbContextTransaction transaction =
@@ -343,9 +341,7 @@ internal sealed partial class EfWebhookSubscriptions
             {
                 throw new WebhookException(WebhookErrors.NotRedeliverable);
             }
-            IExecutionStrategy strategy =
-                context.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(async () =>
+            await WebhookStrategy.RunAsync(context, async () =>
             {
                 context.ChangeTracker.Clear();
                 await using IDbContextTransaction transaction =
@@ -525,119 +521,131 @@ internal sealed partial class EfWebhookSubscriptions
         CancellationToken cancellationToken
     )
     {
-        IExecutionStrategy strategy =
-            context.Database.CreateExecutionStrategy();
-        return await strategy.ExecuteAsync(async () =>
+        for (int attempt = 1; ; attempt++)
         {
-            context.ChangeTracker.Clear();
-            for (int attempt = 1; ; attempt++)
-            {
-                WebhookDeliveryRecord[] existing =
-                    batch.Length == 0
-                        ? []
-                        : await context
-                            .Set<WebhookDeliveryRecord>()
-                            .AsNoTracking()
-                            .Where(row =>
-                                row.SubscriptionId == id
-                                && batch.Contains(row.MessageId)
-                            )
-                            .ToArrayAsync(cancellationToken);
-                if (RecoveryBatchRead is { } read)
+            // Each attempt runs in the execution strategy on its own, so a
+            // retrying strategy runs the attempt again, never the loop.
+            (int, int, int)? done = await WebhookStrategy.RunAsync(
+                context,
+                async () =>
                 {
-                    await read();
-                }
-                await using IDbContextTransaction transaction =
-                    await context.Database.BeginTransactionAsync(
-                        cancellationToken
-                    );
-                try
-                {
-                    await LockAsync(context, scope, id, cancellationToken);
-                    int inserted = 0;
-                    int reset = 0;
-                    int skipped = 0;
-                    foreach (string messageId in batch)
-                    {
-                        WebhookDeliveryRecord? row = existing.FirstOrDefault(
-                            item => item.MessageId == messageId
-                        );
-                        if (row is null)
-                        {
-                            context
+                    context.ChangeTracker.Clear();
+                    WebhookDeliveryRecord[] existing =
+                        batch.Length == 0
+                            ? []
+                            : await context
                                 .Set<WebhookDeliveryRecord>()
-                                .Add(
-                                    new()
-                                    {
-                                        Id = Guid.NewGuid(),
-                                        MessageId = messageId,
-                                        SubscriptionId = id,
-                                        Scope = scope,
-                                        State = WebhookDeliveryState.Pending,
-                                        CreatedUtcTicks = now,
-                                        DueUtcTicks = now,
-                                        AgeFromUtcTicks = now,
-                                        UrlAcceptedUtcTicks = accepted,
-                                    }
-                                );
-                            inserted++;
-                        }
-                        else if (
-                            row.State == WebhookDeliveryState.Failed
-                            && await ResetAsync(
-                                context,
-                                row.Id,
-                                scope,
-                                now,
-                                acrossUrlChange,
-                                accepted,
-                                failedOnly: true,
-                                cancellationToken
-                            ) == 1
-                        )
-                        {
-                            reset++;
-                        }
-                        else
-                        {
-                            skipped++;
-                        }
+                                .AsNoTracking()
+                                .Where(row =>
+                                    row.SubscriptionId == id
+                                    && batch.Contains(row.MessageId)
+                                )
+                                .ToArrayAsync(cancellationToken);
+                    if (RecoveryBatchRead is { } read)
+                    {
+                        await read();
                     }
-                    await WebhookAudit.AppendAsync(
-                        runtime.Ports,
-                        context,
-                        acrossUrlChange
-                            ? "webhooks.recovered-across-url-change"
-                            : "webhooks.recovered",
-                        id.ToString("D"),
-                        AuditAction.Annotated,
-                        [
-                            WebhookAudit.Change("inserted", null, inserted),
-                            WebhookAudit.Change("reset", null, reset),
-                        ],
-                        system: false,
-                        cancellationToken
-                    );
-                    await context.SaveChangesAsync(cancellationToken);
-                    await transaction.CommitAsync(cancellationToken);
-                    return (inserted, reset, skipped);
-                }
-                catch (Exception error)
-                    when (WebhookWorker.IsStoreFailure(error)
-                        && attempt < RecoveryAttempts
-                    )
-                {
-                    // A deadlock victim's transaction is already rolled back by
-                    // SQL Server; its rollback here may throw.
+                    await using IDbContextTransaction transaction =
+                        await context.Database.BeginTransactionAsync(
+                            cancellationToken
+                        );
                     try
                     {
-                        await transaction.RollbackAsync(CancellationToken.None);
+                        await LockAsync(context, scope, id, cancellationToken);
+                        int inserted = 0;
+                        int reset = 0;
+                        int skipped = 0;
+                        foreach (string messageId in batch)
+                        {
+                            WebhookDeliveryRecord? row =
+                                existing.FirstOrDefault(item =>
+                                    item.MessageId == messageId
+                                );
+                            if (row is null)
+                            {
+                                context
+                                    .Set<WebhookDeliveryRecord>()
+                                    .Add(
+                                        new()
+                                        {
+                                            Id = Guid.NewGuid(),
+                                            MessageId = messageId,
+                                            SubscriptionId = id,
+                                            Scope = scope,
+                                            State =
+                                                WebhookDeliveryState.Pending,
+                                            CreatedUtcTicks = now,
+                                            DueUtcTicks = now,
+                                            AgeFromUtcTicks = now,
+                                            UrlAcceptedUtcTicks = accepted,
+                                        }
+                                    );
+                                inserted++;
+                            }
+                            else if (
+                                row.State == WebhookDeliveryState.Failed
+                                && await ResetAsync(
+                                    context,
+                                    row.Id,
+                                    scope,
+                                    now,
+                                    acrossUrlChange,
+                                    accepted,
+                                    failedOnly: true,
+                                    cancellationToken
+                                ) == 1
+                            )
+                            {
+                                reset++;
+                            }
+                            else
+                            {
+                                skipped++;
+                            }
+                        }
+                        await WebhookAudit.AppendAsync(
+                            runtime.Ports,
+                            context,
+                            acrossUrlChange
+                                ? "webhooks.recovered-across-url-change"
+                                : "webhooks.recovered",
+                            id.ToString("D"),
+                            AuditAction.Annotated,
+                            [
+                                WebhookAudit.Change("inserted", null, inserted),
+                                WebhookAudit.Change("reset", null, reset),
+                            ],
+                            system: false,
+                            cancellationToken
+                        );
+                        await context.SaveChangesAsync(cancellationToken);
+                        await transaction.CommitAsync(cancellationToken);
+                        return ((int, int, int)?)(inserted, reset, skipped);
                     }
-                    catch (InvalidOperationException) { }
-                    context.ChangeTracker.Clear();
+                    catch (Exception error)
+                        when (WebhookWorker.IsStoreFailure(error)
+                            && attempt < RecoveryAttempts
+                        )
+                    {
+                        // A deadlock victim's transaction is already rolled back by
+                        // SQL Server; its rollback here may throw.
+                        try
+                        {
+                            await transaction.RollbackAsync(
+                                CancellationToken.None
+                            );
+                        }
+                        catch (InvalidOperationException) { }
+                        context.ChangeTracker.Clear();
+                        return null;
+                    }
                 }
+            );
+            if (done is { } result)
+            {
+                return result;
             }
-        });
+        }
     }
 
     // A Failed delivery, or with failedOnly false a Delivered one, waits

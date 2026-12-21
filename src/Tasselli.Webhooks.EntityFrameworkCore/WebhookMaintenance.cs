@@ -99,9 +99,7 @@ internal sealed partial class WebhookWorker
         }
         await using (DbContext context = await open(cancellationToken))
         {
-            IExecutionStrategy strategy =
-                context.Database.CreateExecutionStrategy();
-            bool disabled = await strategy.ExecuteAsync(async () =>
+            bool disabled = await WebhookStrategy.RunAsync(context, async () =>
             {
                 context.ChangeTracker.Clear();
                 await using IDbContextTransaction transaction =

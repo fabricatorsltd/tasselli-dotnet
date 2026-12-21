@@ -41,9 +41,6 @@ internal sealed class EfSignalStore<TContext>(
         AlertDeliveryState.Failed,
     ];
 
-    // The attempts run inside the execution strategy, which a provider
-    // configured to retry on failure requires of a transaction; each attempt
-    // opens its own context, so a strategy retry starts clean.
     public async Task WriteAsync(
         IReadOnlyList<SecuritySignal> batch,
         CancellationToken cancellationToken
@@ -55,36 +52,43 @@ internal sealed class EfSignalStore<TContext>(
         );
         IExecutionStrategy strategy =
             context.Database.CreateExecutionStrategy();
-        await strategy.ExecuteAsync(async () =>
+        for (int attempt = 1; ; attempt++)
         {
-            for (int attempt = 1; ; attempt++)
+            try
             {
-                try
-                {
-                    await WriteOnceAsync(batch, cancellationToken);
-                    return;
-                }
-                catch (Exception error)
-                    when (error is DbUpdateException or DbException)
-                {
-                    logger.LogWarning(
-                        "Signal flush attempt {Attempt} failed with {ErrorType}.",
-                        attempt,
-                        error.GetType().Name
-                    );
-                    if (attempt >= Attempts)
-                    {
-                        // The database, not the batch, is the problem; the caller
-                        // keeps the batch.
-                        throw;
-                    }
-                    await Task.Delay(
-                        TimeSpan.FromMilliseconds(50 * attempt),
-                        cancellationToken
-                    );
-                }
+                // A retrying execution strategy, which refuses a transaction
+                // it does not run, owns the transient failures of one
+                // attempt; the loop retries what it does not, such as a
+                // marker another node inserted first.
+                await (
+                    strategy.RetriesOnFailure
+                        ? strategy.ExecuteAsync(() =>
+                            WriteOnceAsync(batch, cancellationToken)
+                        )
+                        : WriteOnceAsync(batch, cancellationToken)
+                );
+                return;
             }
-        });
+            catch (Exception error)
+                when (error is DbUpdateException or DbException)
+            {
+                logger.LogWarning(
+                    "Signal flush attempt {Attempt} failed with {ErrorType}.",
+                    attempt,
+                    error.GetType().Name
+                );
+                if (attempt >= Attempts)
+                {
+                    // The database, not the batch, is the problem; the caller
+                    // keeps the batch.
+                    throw;
+                }
+                await Task.Delay(
+                    TimeSpan.FromMilliseconds(50 * attempt),
+                    cancellationToken
+                );
+            }
+        }
     }
 
     public async Task<int> CloseWindowsAsync(
@@ -114,36 +118,43 @@ internal sealed class EfSignalStore<TContext>(
                 .ToArrayAsync(cancellationToken);
         }
         int created = 0;
-        // A window closed before a strategy retry fails its claim the second
-        // time, so it is not counted twice.
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
         IExecutionStrategy strategy =
             context.Database.CreateExecutionStrategy();
-        await strategy.ExecuteAsync(async () =>
+        foreach (SecurityAlertMarkerRecord marker in candidates)
         {
-            foreach (SecurityAlertMarkerRecord marker in candidates)
+            try
             {
-                try
+                if (
+                    await (
+                        strategy.RetriesOnFailure
+                            ? strategy.ExecuteAsync(() =>
+                                CloseOneAsync(marker, now, cancellationToken)
+                            )
+                            : CloseOneAsync(marker, now, cancellationToken)
+                    )
+                )
                 {
-                    if (await CloseOneAsync(marker, now, cancellationToken))
-                    {
-                        created++;
-                    }
-                }
-                catch (Exception error)
-                    when (error is DbUpdateException or DbException)
-                {
-                    // The claim rolled back with the transaction; the next pass
-                    // finds the window again.
-                    logger.LogWarning(
-                        "Closing an alert window failed with {ErrorType}.",
-                        error.GetType().Name
-                    );
+                    created++;
                 }
             }
-        });
+            catch (Exception error)
+                when (error
+                        is DbUpdateException
+                            or DbException
+                            or RetryLimitExceededException
+                )
+            {
+                // The claim rolled back with the transaction; the next pass
+                // finds the window again.
+                logger.LogWarning(
+                    "Closing an alert window failed with {ErrorType}.",
+                    error.GetType().Name
+                );
+            }
+        }
         return created;
     }
 

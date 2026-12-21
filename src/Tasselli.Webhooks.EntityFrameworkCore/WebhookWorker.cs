@@ -479,10 +479,17 @@ internal sealed partial class WebhookWorker(
     }
 
     // A database failure that loses this step only: a driver error, a unique
-    // violation, or the transient failure the default execution strategy wraps.
+    // violation, the transient failure the default execution strategy wraps,
+    // or the one a retrying strategy gave up on.
     internal static bool IsStoreFailure(Exception error) =>
-        error is DbException or DbUpdateException
-        || error is InvalidOperationException { InnerException: DbException };
+        error is DbException or DbUpdateException or RetryLimitExceededException
+        || error
+            is InvalidOperationException
+            {
+                InnerException: DbException
+                    or DbUpdateException
+                    or TimeoutException
+            };
 
     private long Now() => runtime.Clock.GetUtcNow().UtcTicks;
 
@@ -571,9 +578,7 @@ internal sealed partial class WebhookWorker(
     )
     {
         await using DbContext context = await open(cancellationToken);
-        IExecutionStrategy strategy =
-            context.Database.CreateExecutionStrategy();
-        return await strategy.ExecuteAsync(async () =>
+        return await WebhookStrategy.RunAsync(context, async () =>
         {
             context.ChangeTracker.Clear();
             var message = await context
@@ -1075,11 +1080,7 @@ internal sealed partial class WebhookWorker(
             );
         }
         int changed = await MarkAsync(
-            async (context, cancel) =>
-            {
-                IExecutionStrategy strategy =
-                    context.Database.CreateExecutionStrategy();
-                return await strategy.ExecuteAsync(async () =>
+            (context, cancel) => WebhookStrategy.RunAsync(context, async () =>
                 {
                     context.ChangeTracker.Clear();
                     await using IDbContextTransaction transaction =
@@ -1161,8 +1162,7 @@ internal sealed partial class WebhookWorker(
                     await context.SaveChangesAsync(cancel);
                     await transaction.CommitAsync(cancel);
                     return 1;
-                });
-            }
+                })
         );
         if (changed == 0)
         {
@@ -1362,7 +1362,8 @@ internal sealed partial class WebhookWorker(
                     || error is TimeoutException or OperationCanceledException
                 )
             {
-                if (attempt >= attempts)
+                // A retrying strategy already ran its own attempts.
+                if (attempt >= attempts || error is RetryLimitExceededException)
                 {
                     runtime.Logger.LogError(
                         "A webhook delivery mark failed with {ErrorType}.",

@@ -4,7 +4,6 @@ using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Security.Secrets;
@@ -325,18 +324,6 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
         }
         return () => new WebhookContext(options, index);
     }
-
-    // Refuses a transaction it does not run, as EnableRetryOnFailure does,
-    // and retries a commit that TransientCommitException failed.
-    internal sealed class RetryingStrategy(
-        ExecutionStrategyDependencies dependencies
-    ) : ExecutionStrategy(dependencies, 3, TimeSpan.Zero)
-    {
-        protected override bool ShouldRetryOn(Exception exception) =>
-            exception is TransientCommitException;
-    }
-
-    internal sealed class TransientCommitException : Exception;
 
     // The context of the fixture; the host's own contexts get the hint
     // interceptor through the registered forwarder.

@@ -3,7 +3,6 @@ using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -1215,11 +1214,19 @@ public sealed class SignalStoreTests
 
     // A strategy that refuses a transaction it does not run, as
     // EnableRetryOnFailure does; the first commit of the flush and of the
-    // window close fails once and the strategy runs each again.
-    [Fact]
-    public async Task SignalsAndWindowsAreWrittenUnderARetryingExecutionStrategy()
+    // window close fails once and the strategy runs each again, with a
+    // failure only the strategy sees or a provider failure.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SignalsAndWindowsAreWrittenUnderARetryingExecutionStrategy(
+        bool provider
+    )
     {
         var commit = new FailingCommit();
+        Func<Exception>? failure = provider
+            ? () => new TransientDbException()
+            : null;
         await using var fixture = new SignalFixture(customize: builder =>
         {
             new SqliteDbContextOptionsBuilder(builder).ExecutionStrategy(
@@ -1227,7 +1234,7 @@ public sealed class SignalStoreTests
             );
             builder.AddInterceptors(commit);
         });
-        commit.Arm();
+        commit.Arm(failure);
         await fixture.WriteAsync(
             fixture.Signal(source: "ip:198.51.100.7", placement: "t1"),
             fixture.Signal(source: "ip:198.51.100.7", placement: "t1")
@@ -1237,7 +1244,7 @@ public sealed class SignalStoreTests
         Assert.Single(await fixture.AlertsAsync());
         fixture.Clock.Advance(TimeSpan.FromHours(1) + TimeSpan.FromSeconds(31));
 
-        commit.Arm();
+        commit.Arm(failure);
         Assert.Equal(1, await fixture.Store.CloseWindowsAsync(default));
 
         Assert.False(commit.Armed);
@@ -1437,40 +1444,6 @@ public sealed class SignalStoreTests
     }
 
     private sealed class FakeDbException : DbException;
-
-    private sealed class TransientCommitException : Exception;
-
-    private sealed class RetryingStrategy(
-        ExecutionStrategyDependencies dependencies
-    ) : ExecutionStrategy(dependencies, 3, TimeSpan.Zero)
-    {
-        protected override bool ShouldRetryOn(Exception exception) =>
-            exception is TransientCommitException;
-    }
-
-    // Fails the next commit once armed, before it reaches the database.
-    private sealed class FailingCommit : DbTransactionInterceptor
-    {
-        private int _armed;
-
-        public bool Armed => Volatile.Read(ref _armed) == 1;
-
-        public void Arm() => Volatile.Write(ref _armed, 1);
-
-        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
-            DbTransaction transaction,
-            TransactionEventData eventData,
-            InterceptionResult result,
-            CancellationToken cancellationToken = default
-        )
-        {
-            if (Interlocked.Exchange(ref _armed, 0) == 1)
-            {
-                throw new TransientCommitException();
-            }
-            return ValueTask.FromResult(result);
-        }
-    }
 
     private sealed class OtherContext(DbContextOptions<OtherContext> options)
         : DbContext(options);

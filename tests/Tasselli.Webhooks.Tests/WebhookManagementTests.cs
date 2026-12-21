@@ -127,6 +127,76 @@ public sealed class WebhookManagementTests
         RetryingAsync(true);
 
     [Fact]
+    public Task EveryTransactionRetriesAProviderFailureUnderARetryingStrategy() =>
+        RetryingAsync(false, provider: true);
+
+    // A commit that lands and whose acknowledgement is lost runs again, as a
+    // session commit does. A rotation then leaves one more secret, which
+    // expires with the overlap like the one it replaced; a delete that ran
+    // again finds the row gone and answers NotFound, with one audit entry.
+    [Fact]
+    public async Task ALostCommitAcknowledgementRunsTheChangeAgain()
+    {
+        var commit = new FailingCommit();
+        var trail = new CommittedTrail();
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(
+                extra: services => services.AddSingleton<IAuditTrail>(trail),
+                interceptors: [trail, commit],
+                retry: true
+            );
+        IWebhookSubscriptions service = Service(fixture);
+        (WebhookSubscription subscription, _) = await service.CreateAsync(
+            "tenant",
+            Request(),
+            default
+        );
+
+        commit.Arm(afterCommit: true);
+        WebhookSecretIssued rotated = await service.RotateSecretAsync(
+            "tenant",
+            subscription.Id,
+            null,
+            default
+        );
+
+        Assert.False(commit.Armed);
+        WebhookSubscription current = (
+            await service.GetAsync("tenant", subscription.Id, default)
+        )!;
+        Assert.Equal(3, current.Secrets.Length);
+        Assert.Equal(
+            rotated.SecretId,
+            Assert.Single(current.Secrets, item => item.ExpiresAt is null).Id
+        );
+        Assert.All(
+            current.Secrets.Where(item => item.Id != rotated.SecretId),
+            item =>
+                Assert.Equal(
+                    fixture.Clock.GetUtcNow().AddHours(24),
+                    item.ExpiresAt
+                )
+        );
+
+        commit.Arm(afterCommit: true);
+        Assert.Equal(
+            WebhookErrors.NotFound,
+            await CodeAsync(
+                service.DeleteAsync("tenant", subscription.Id, default)
+            )
+        );
+
+        Assert.False(commit.Armed);
+        Assert.Null(await service.GetAsync("tenant", subscription.Id, default));
+        Assert.Equal(
+            1,
+            trail.Committed.Count(code =>
+                code == "webhooks.subscription-deleted"
+            )
+        );
+    }
+
+    [Fact]
     public async Task ATestIsRefusedForAMinuteAfterTheLastOne()
     {
         await using WebhookStoreFixture fixture =
@@ -1255,7 +1325,7 @@ public sealed class WebhookManagementTests
     // refuses a transaction it does not run. On SQLite one commit of each
     // step also fails and the strategy runs the step again, which must leave
     // exactly what one run leaves.
-    private static async Task RetryingAsync(bool server)
+    private static async Task RetryingAsync(bool server, bool provider = false)
     {
         var commit = new FailingCommit();
         await using WebhookStoreFixture fixture =
@@ -1269,7 +1339,7 @@ public sealed class WebhookManagementTests
         {
             if (!server)
             {
-                commit.Arm();
+                commit.Arm(provider ? () => new TransientDbException() : null);
             }
             T result = await call();
             Assert.False(commit.Armed);
@@ -1323,10 +1393,24 @@ public sealed class WebhookManagementTests
             service.SendTestAsync("tenant", subscription.Id, default)
         );
         await fixture.PublishAsync();
-        Assert.Equal(
-            1,
-            await Step(() => fixture.Worker().FanOutAsync(default))
-        );
+        if (provider)
+        {
+            // The fan-out's own filter takes a provider failure: the message
+            // keeps its lease and the first pass after it fans it out.
+            Assert.Equal(
+                0,
+                await Step(() => fixture.Worker().FanOutAsync(default))
+            );
+            fixture.Clock.Advance(WebhookWorker.FanOutLease);
+            Assert.Equal(1, await fixture.Worker().FanOutAsync(default));
+        }
+        else
+        {
+            Assert.Equal(
+                1,
+                await Step(() => fixture.Worker().FanOutAsync(default))
+            );
+        }
         Assert.Equal(
             2,
             await Step(() => fixture.Worker().DispatchOnceAsync(default))
@@ -1426,27 +1510,43 @@ public sealed class WebhookManagementTests
         Assert.Null(await service.GetAsync("gone", gone.Id, default));
     }
 
-    // Fails the next commit once armed, before it reaches the database.
-    private sealed class FailingCommit : DbTransactionInterceptor
+    // Keeps the audit codes of the transactions that committed.
+    private sealed class CommittedTrail : DbTransactionInterceptor, IAuditTrail
     {
-        private int _armed;
+        private readonly List<string> _pending = [];
 
-        public bool Armed => Volatile.Read(ref _armed) == 1;
+        public List<string> Committed { get; } = [];
 
-        public void Arm() => Volatile.Write(ref _armed, 1);
-
-        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
-            DbTransaction transaction,
-            TransactionEventData eventData,
-            InterceptionResult result,
+        public override ValueTask<DbTransaction> TransactionStartedAsync(
+            DbConnection connection,
+            TransactionEndEventData eventData,
+            DbTransaction result,
             CancellationToken cancellationToken = default
         )
         {
-            if (Interlocked.Exchange(ref _armed, 0) == 1)
-            {
-                throw new WebhookStoreFixture.TransientCommitException();
-            }
+            _pending.Clear();
             return ValueTask.FromResult(result);
+        }
+
+        public override Task TransactionCommittedAsync(
+            DbTransaction transaction,
+            TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Committed.AddRange(_pending);
+            _pending.Clear();
+            return Task.CompletedTask;
+        }
+
+        public ValueTask AppendAsync(
+            DbContext context,
+            AuditEntryDraft draft,
+            CancellationToken cancellationToken
+        )
+        {
+            _pending.Add(draft.Reason?.Code ?? "");
+            return ValueTask.CompletedTask;
         }
     }
 

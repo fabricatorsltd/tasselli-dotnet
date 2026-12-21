@@ -97,51 +97,61 @@ internal sealed partial class EfWebhookSubscriptions(
             long now = Now();
             var id = Guid.NewGuid();
             string? actor = await ActorAsync(cancellationToken);
-            // The strategy runs the whole loop: the attempts keep their count
-            // and their Conflict, and a retrying strategy gets only what they
-            // do not catch, from a cleared tracker and under the same id.
-            IExecutionStrategy strategy =
-                context.Database.CreateExecutionStrategy();
-            WebhookSecretIssued issued = await strategy.ExecuteAsync(async () =>
+            WebhookSecretIssued issued;
+            for (int attempt = 1; ; attempt++)
             {
-                context.ChangeTracker.Clear();
-                for (int attempt = 1; ; attempt++)
-                {
-                    // The count and the insert run in one serializable
-                    // transaction, so concurrent creates of a scope never pass
-                    // the limit together: the provider fails all but one of them,
-                    // which count again. A failed attempt rolls back on dispose.
-                    await using IDbContextTransaction transaction =
-                        await context.Database.BeginTransactionAsync(
-                            IsolationLevel.Serializable,
-                            cancellationToken
-                        );
-                    try
-                    {
-                        WebhookSecretIssued inserted = await InsertAsync(
-                            context,
-                            database,
-                            scope,
-                            id,
-                            actor,
-                            now,
-                            request,
-                            checkedRequest,
-                            cancellationToken
-                        );
-                        await transaction.CommitAsync(cancellationToken);
-                        return inserted;
-                    }
-                    catch (Exception error) when (LostCreate(error))
+                // The count and the insert run in one serializable
+                // transaction, so concurrent creates of a scope never pass
+                // the limit together: the provider fails all but one of them,
+                // which count again. A failed attempt rolls back on dispose.
+                // A retrying execution strategy runs one attempt again, from
+                // a cleared tracker; the attempts keep their count and their
+                // Conflict.
+                WebhookSecretIssued? inserted = await WebhookStrategy.RunAsync(
+                    context,
+                    async () =>
                     {
                         context.ChangeTracker.Clear();
-                        if (attempt >= CreateAttempts)
+                        await using IDbContextTransaction transaction =
+                            await context.Database.BeginTransactionAsync(
+                                IsolationLevel.Serializable,
+                                cancellationToken
+                            );
+                        try
                         {
-                            throw new WebhookException(WebhookErrors.Conflict);
+                            WebhookSecretIssued created = await InsertAsync(
+                                context,
+                                database,
+                                scope,
+                                id,
+                                actor,
+                                now,
+                                request,
+                                checkedRequest,
+                                cancellationToken
+                            );
+                            await transaction.CommitAsync(cancellationToken);
+                            return created;
+                        }
+                        catch (Exception error) when (LostCreate(error))
+                        {
+                            context.ChangeTracker.Clear();
+                            if (attempt >= CreateAttempts)
+                            {
+                                throw new WebhookException(
+                                    WebhookErrors.Conflict
+                                );
+                            }
+                            return null;
                         }
                     }
+                );
+                if (inserted is not null)
+                {
+                    issued = inserted;
+                    break;
                 }
-            });
+            }
             WebhookSubscription subscription = await ReadAsync(
                 context,
                 scope,
@@ -188,9 +198,7 @@ internal sealed partial class EfWebhookSubscriptions(
             );
             long now = Now();
             string? actor = await ActorAsync(cancellationToken);
-            IExecutionStrategy strategy =
-                context.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(async () =>
+            await WebhookStrategy.RunAsync(context, async () =>
             {
                 context.ChangeTracker.Clear();
                 await using IDbContextTransaction transaction =
@@ -374,9 +382,7 @@ internal sealed partial class EfWebhookSubscriptions(
                 throw new WebhookException(WebhookErrors.Conflict);
             }
             string? actor = await ActorAsync(cancellationToken);
-            IExecutionStrategy strategy =
-                context.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(async () =>
+            await WebhookStrategy.RunAsync(context, async () =>
             {
                 context.ChangeTracker.Clear();
                 await using IDbContextTransaction transaction =
@@ -492,9 +498,7 @@ internal sealed partial class EfWebhookSubscriptions(
         await using (context)
         {
             await FindAsync(context, scope, id, cancellationToken);
-            IExecutionStrategy strategy =
-                context.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(async () =>
+            await WebhookStrategy.RunAsync(context, async () =>
             {
                 context.ChangeTracker.Clear();
                 await using IDbContextTransaction transaction =
@@ -596,9 +600,7 @@ internal sealed partial class EfWebhookSubscriptions(
         {
             await FindAsync(context, scope, id, cancellationToken);
             long now = Now();
-            IExecutionStrategy strategy =
-                context.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(async () =>
+            await WebhookStrategy.RunAsync(context, async () =>
             {
                 context.ChangeTracker.Clear();
                 await using IDbContextTransaction transaction =
@@ -691,9 +693,7 @@ internal sealed partial class EfWebhookSubscriptions(
         (DbContext context, _) = await OpenAsync(scope, cancellationToken);
         await using (context)
         {
-            IExecutionStrategy strategy =
-                context.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(async () =>
+            await WebhookStrategy.RunAsync(context, async () =>
             {
                 context.ChangeTracker.Clear();
                 await using IDbContextTransaction transaction =
@@ -1031,9 +1031,7 @@ internal sealed partial class EfWebhookSubscriptions(
                 cancellationToken
             );
             long now = Now();
-            IExecutionStrategy strategy =
-                context.Database.CreateExecutionStrategy();
-            return await strategy.ExecuteAsync(async () =>
+            return await WebhookStrategy.RunAsync(context, async () =>
             {
                 context.ChangeTracker.Clear();
                 await using IDbContextTransaction transaction =

@@ -8,7 +8,10 @@
   messages, redelivery, recovery and every subscription change opened their
   transaction outside the strategy, which refuses it, so each of them failed.
   They now run inside `CreateExecutionStrategy()`, and a retry starts again from
-  a cleared tracker.
+  a cleared tracker. Under a retrying strategy a commit whose acknowledgement is
+  lost runs again, as a session commit does: a secret rotation can leave one
+  more secret, which expires with the overlap, and a delete can answer
+  `Webhooks.NotFound`.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to

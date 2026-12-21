@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Tasselli.Application.Auditing;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Auditing.EntityFrameworkCore;
@@ -119,6 +120,26 @@ internal sealed class WebhookSignals(WebhookPorts ports, TimeProvider clock)
                 }
             );
         }
+    }
+}
+
+// Runs a unit of work inside a retrying execution strategy, which refuses a
+// transaction it does not run, so a transient failure runs the unit again.
+// The default strategy retries nothing, and the unit runs as it is.
+internal static class WebhookStrategy
+{
+    public static Task RunAsync(DbContext context, Func<Task> unit)
+    {
+        IExecutionStrategy strategy =
+            context.Database.CreateExecutionStrategy();
+        return strategy.RetriesOnFailure ? strategy.ExecuteAsync(unit) : unit();
+    }
+
+    public static Task<T> RunAsync<T>(DbContext context, Func<Task<T>> unit)
+    {
+        IExecutionStrategy strategy =
+            context.Database.CreateExecutionStrategy();
+        return strategy.RetriesOnFailure ? strategy.ExecuteAsync(unit) : unit();
     }
 }
 
