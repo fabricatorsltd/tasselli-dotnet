@@ -232,8 +232,16 @@ public sealed class ApiKeyInfrastructureTests
         Sha256ApiKeyHasher hasher = new();
         await store.AddConsumerAsync(new("mirror", "Mirror", ["read"]));
         await store.AddConsumerAsync(new("off", "Off", ["read"], false));
-        await store.TryAddKeyAsync(Key("live", "live-key", now, hasher), 5, now);
-        await store.TryAddKeyAsync(Key("gone", "gone-key", now, hasher), 5, now);
+        await store.TryAddKeyAsync(
+            Key("live", "live-key", now, hasher),
+            5,
+            now
+        );
+        await store.TryAddKeyAsync(
+            Key("gone", "gone-key", now, hasher),
+            5,
+            now
+        );
         await store.RevokeKeyAsync("gone", now);
         ApiKeyRecord orphan = new(
             "orphan",
