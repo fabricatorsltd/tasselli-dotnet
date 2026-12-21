@@ -376,6 +376,14 @@ public sealed partial class PresenceWatches(
                 return;
             }
             string[] visible = Names(watch.Key, access);
+            // Nothing to join, leave or reset: both are in ordinal order.
+            if (
+                watch.Failures == 0
+                && watch.Groups.AsSpan().SequenceEqual(visible)
+            )
+            {
+                return;
+            }
             // Both sets recorded first, so a failure half way leaves no
             // joined group unrecorded.
             slot.Current = watch with

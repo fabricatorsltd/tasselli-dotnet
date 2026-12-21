@@ -298,22 +298,26 @@ internal sealed partial class RealtimeSessionSweep(
                 int to = connections.Length * (index + 1) / Slices;
                 try
                 {
-                    await Parallel.ForEachAsync(
-                        connections[from..to],
-                        new ParallelOptions
-                        {
-                            MaxDegreeOfParallelism = Parallelism,
-                            CancellationToken = stoppingToken,
-                        },
-                        (connection, token) =>
-                            new ValueTask(
-                                checks.SweepOneAsync(
-                                    registry,
-                                    connection,
-                                    token
+                    // An empty slice still takes its share of the interval.
+                    if (from < to)
+                    {
+                        await Parallel.ForEachAsync(
+                            connections[from..to],
+                            new ParallelOptions
+                            {
+                                MaxDegreeOfParallelism = Parallelism,
+                                CancellationToken = stoppingToken,
+                            },
+                            (connection, token) =>
+                                new ValueTask(
+                                    checks.SweepOneAsync(
+                                        registry,
+                                        connection,
+                                        token
+                                    )
                                 )
-                            )
-                    );
+                        );
+                    }
                     TimeSpan left =
                         slice
                         - TimeSpan.FromMilliseconds(

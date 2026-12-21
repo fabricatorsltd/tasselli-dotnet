@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Data.Common;
+using System.Runtime.ExceptionServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -889,6 +890,88 @@ public sealed class SignalStoreTests
         Assert.Empty(await fixture.SignalRowsAsync());
     }
 
+    // An idle pass opens one context; the second is for the claims.
+    [Fact]
+    public async Task AWindowCloseWithNothingToCloseOpensOneContext()
+    {
+        await using var fixture = new SignalFixture();
+        var factory = new CountingFactory(fixture);
+        var store = new EfSignalStore<SignalTestContext>(
+            factory,
+            fixture.Crypto,
+            fixture.SignalCodec,
+            fixture.AlertCodec,
+            fixture.Admission,
+            Microsoft.Extensions.Options.Options.Create(fixture.Options),
+            fixture.Clock,
+            NullLogger<EfSignalStore<SignalTestContext>>.Instance
+        );
+
+        Assert.Equal(0, await store.CloseWindowsAsync(default));
+
+        Assert.Equal(1, factory.Created);
+    }
+
+    // The loop waits without an exception per interval, and a signal queued
+    // after many idle ones is still flushed at the next interval.
+    [Fact]
+    public async Task IdleIntervalsThrowNothingAndTheNextOneStillFlushes()
+    {
+        var written = new ConcurrentQueue<string>();
+        var store = new HookedStore(
+            (batch, _) =>
+            {
+                foreach (SecuritySignal signal in batch)
+                {
+                    written.Enqueue(signal.Rule);
+                }
+                return Task.CompletedTask;
+            },
+            _ => Task.FromResult(0)
+        );
+        await using var fixture = new SignalFixture(options =>
+            options.FlushInterval = TimeSpan.FromSeconds(5)
+        );
+        var clock = new HeldClock(fixture.Clock);
+        using SignalFlushService service = Loop(fixture, store, clock);
+        var loop = new AsyncLocal<bool>();
+        int thrown = 0;
+        void Count(object? sender, FirstChanceExceptionEventArgs args)
+        {
+            if (loop.Value)
+            {
+                Interlocked.Increment(ref thrown);
+            }
+        }
+
+        AppDomain.CurrentDomain.FirstChanceException += Count;
+        try
+        {
+            using var timeout = new CancellationTokenSource(
+                TimeSpan.FromSeconds(5)
+            );
+            loop.Value = true;
+            await service.StartAsync(default);
+            for (int i = 0; i < 20; i++)
+            {
+                await clock.FireAsync(TimeSpan.FromSeconds(5), timeout.Token);
+            }
+            Assert.True(fixture.Writer.TryWrite(fixture.Signal()));
+            Assert.Empty(written);
+            await clock.FireAsync(TimeSpan.FromSeconds(5), timeout.Token);
+            while (written.IsEmpty)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+            Assert.Equal(0, Volatile.Read(ref thrown));
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.FirstChanceException -= Count;
+            await service.StopAsync(default);
+        }
+    }
+
     [Fact]
     public async Task AWindowCloseThatFailsIsLeftForTheNextPass()
     {
@@ -1365,13 +1448,11 @@ public sealed class SignalStoreTests
             TimeSpan period
         )
         {
-            _timers.Enqueue((dueTime, () => callback(state)));
-            return clock.CreateTimer(
-                callback,
-                state,
-                Timeout.InfiniteTimeSpan,
-                Timeout.InfiniteTimeSpan
+            var timer = new HeldTimer(due =>
+                _timers.Enqueue((due, () => callback(state)))
             );
+            timer.Change(dueTime, period);
+            return timer;
         }
 
         // Fires the next timer due after the given time, passing over the
@@ -1396,6 +1477,32 @@ public sealed class SignalStoreTests
                 await Task.Delay(10, cancellationToken);
             }
         }
+    }
+
+    private sealed class CountingFactory(SignalFixture fixture)
+        : IDbContextFactory<SignalTestContext>
+    {
+        public int Created { get; private set; }
+
+        public SignalTestContext CreateDbContext()
+        {
+            Created++;
+            return fixture.CreateDbContext();
+        }
+    }
+
+    // Reports each time it is armed.
+    private sealed class HeldTimer(Action<TimeSpan> armed) : ITimer
+    {
+        public bool Change(TimeSpan dueTime, TimeSpan period)
+        {
+            armed(dueTime);
+            return true;
+        }
+
+        public void Dispose() { }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     // Fails the first count saves.

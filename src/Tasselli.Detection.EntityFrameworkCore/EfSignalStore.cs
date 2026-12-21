@@ -118,6 +118,10 @@ internal sealed class EfSignalStore<TContext>(
                 .Take(WindowBatch)
                 .ToArrayAsync(cancellationToken);
         }
+        if (candidates.Length == 0)
+        {
+            return 0;
+        }
         int created = 0;
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken

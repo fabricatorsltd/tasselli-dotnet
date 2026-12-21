@@ -126,11 +126,17 @@ internal sealed class SignalFlushService(
             );
         }
         int failures = 0;
+        await using ITimer timer = clock.CreateTimer(
+            static state => ((SecuritySignalWriter)state!).WakeFlush(),
+            writer,
+            Timeout.InfiniteTimeSpan,
+            Timeout.InfiniteTimeSpan
+        );
         try
         {
             while (!stoppingToken.IsCancellationRequested)
             {
-                await WaitAsync(stoppingToken);
+                await WaitAsync(timer, stoppingToken);
                 try
                 {
                     while (
@@ -276,25 +282,15 @@ internal sealed class SignalFlushService(
         );
     }
 
-    // Returns at the flush interval, or at once when 500 are queued.
-    private async Task WaitAsync(CancellationToken stoppingToken)
+    // Returns at the flush interval, or at once when 500 are queued. The
+    // timer is armed again for each wait; one that fires late only wakes the
+    // next wait early.
+    private async Task WaitAsync(ITimer timer, CancellationToken stoppingToken)
     {
         if (writer.Pending < SecuritySignalWriter.FlushThreshold)
         {
-            using var timeout = new CancellationTokenSource(
-                options.Value.FlushInterval,
-                clock
-            );
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(
-                stoppingToken,
-                timeout.Token
-            );
-            try
-            {
-                await writer.Wake.WaitToReadAsync(linked.Token);
-            }
-            catch (OperationCanceledException)
-                when (!stoppingToken.IsCancellationRequested) { }
+            timer.Change(options.Value.FlushInterval, Timeout.InfiniteTimeSpan);
+            await writer.Wake.WaitToReadAsync(stoppingToken);
         }
         while (writer.Wake.TryRead(out _)) { }
     }

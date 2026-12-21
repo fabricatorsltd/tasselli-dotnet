@@ -46,7 +46,7 @@ internal sealed class SecuritySignalWriter
     // Signals queued and not yet drained.
     internal int Pending => Volatile.Read(ref _pending);
 
-    // Completes a read when a flush is due early.
+    // Completes a read when a flush is due, early or at its interval.
     internal ChannelReader<bool> Wake => _wake.Reader;
 
     public SecuritySignalWriter(IOptions<DetectionOptions> options)
@@ -104,6 +104,10 @@ internal sealed class SecuritySignalWriter
         return Enqueue(signal.Severity, new Queued(null, signal, false));
     }
 
+    // Wakes the flush for its interval, through the channel an early flush
+    // uses, so the loop waits on one thing.
+    internal void WakeFlush() => _wake.Writer.TryWrite(true);
+
     // Moves up to max queued signals into the list, highest severity first,
     // each finished as the class comment says; returns how many left the
     // queues (a raw signal with an invalid rule leaves and is counted as
@@ -154,7 +158,7 @@ internal sealed class SecuritySignalWriter
         }
         if (Interlocked.Increment(ref _pending) >= FlushThreshold)
         {
-            _wake.Writer.TryWrite(true);
+            WakeFlush();
         }
         return true;
     }
