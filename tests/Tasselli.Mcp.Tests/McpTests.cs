@@ -258,7 +258,7 @@ public sealed class McpTests
         Assert.Equal("Mcp.ResultTooLarge", error.Code);
     }
 
-    // The limits count characters, not bytes: "é" is two bytes in UTF-8.
+    // The limits count characters, not bytes: U+00E9 is two bytes in UTF-8.
     [Theory]
     [InlineData('a')]
     [InlineData('\u00e9')]
@@ -405,7 +405,7 @@ public sealed class McpTests
         Assert.Equal(expected, page.Tools.Length);
         Assert.Equal(expected, page.NextOffset);
 
-        // The escaped form counts: "é" is six characters there.
+        // The escaped form counts: U+00E9 is six characters there.
         static ToolDescriptor Large(string id)
         {
             var descriptor = new ToolDescriptor(
