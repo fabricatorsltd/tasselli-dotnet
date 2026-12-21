@@ -15,6 +15,8 @@ using Tasselli.Tenancy;
 
 namespace Tasselli.Integrations.Tests;
 
+// One collection: both classes write to index 1 and one counts its measurements.
+[Collection("Audit tenant sealer")]
 public sealed class AuditTenantSealerTests
 {
     private static readonly AuditActor Worker = new(

@@ -10,6 +10,7 @@ namespace Tasselli.Integrations.Tests;
 
 // The checkpoint scan of the tenant databases: its pages, its failures and a
 // clock that was set back.
+[Collection("Audit tenant sealer")]
 public sealed class AuditTenantSealerScanTests
 {
     private readonly ForeignChainLog _log = new();
