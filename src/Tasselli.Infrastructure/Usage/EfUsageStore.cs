@@ -743,8 +743,10 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
             int updated = 0;
             for (int batch = 0; batch < maximumBatches; batch++)
             {
+                // Two ranges, since PostgreSQL cannot use an index for <>.
                 List<string> subjects = await rows.Where(row =>
-                        row.RankHalfLifeSeconds != halfLifeSeconds
+                        row.RankHalfLifeSeconds < halfLifeSeconds
+                        || row.RankHalfLifeSeconds > halfLifeSeconds
                     )
                     .Select(row => row.SubjectKey)
                     .Distinct()
@@ -760,7 +762,10 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
                 // Server divides integers.
                 updated += await rows.Where(row =>
                         subjects.Contains(row.SubjectKey)
-                        && row.RankHalfLifeSeconds != halfLifeSeconds
+                        && (
+                            row.RankHalfLifeSeconds < halfLifeSeconds
+                            || row.RankHalfLifeSeconds > halfLifeSeconds
+                        )
                     )
                     .ExecuteUpdateAsync(
                         update =>
