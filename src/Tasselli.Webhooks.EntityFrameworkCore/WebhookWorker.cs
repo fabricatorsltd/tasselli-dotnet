@@ -916,20 +916,22 @@ internal sealed partial class WebhookWorker(
         // as the start moves and the chosen scopes gain deliveries in flight.
         int count = scopes.Length;
         int start = Interlocked.Increment(ref _rotation) % count;
-        (string Scope, int InFlight, int Index)[] ordered = scopes
-            .Select(
-                (item, index) =>
-                    (
-                        item.Scope,
-                        InFlight: flying
-                            .Where(row => row.Scope == item.Scope)
-                            .Sum(row => row.Count),
-                        Index: index
-                    )
-            )
-            .OrderBy(item => item.InFlight)
-            .ThenBy(item => (item.Index - start + count) % count)
-            .ToArray();
+        (string Scope, int InFlight, int Index)[] ordered =
+        [
+            .. scopes
+                .Select(
+                    (item, index) =>
+                        (
+                            item.Scope,
+                            InFlight: flying
+                                .Where(row => row.Scope == item.Scope)
+                                .Sum(row => row.Count),
+                            Index: index
+                        )
+                )
+                .OrderBy(item => item.InFlight)
+                .ThenBy(item => (item.Index - start + count) % count),
+        ];
         var turns = new List<Queue<Guid>>();
         foreach ((string Scope, int InFlight, int Index) item in ordered)
         {

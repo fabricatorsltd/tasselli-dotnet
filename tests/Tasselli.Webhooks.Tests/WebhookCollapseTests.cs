@@ -1303,7 +1303,7 @@ public sealed class WebhookCollapseTests(ITestOutputHelper output)
         WebhookDeliveryEndReason? reason
     )
     {
-        HashSet<Guid> wanted = ids.ToHashSet();
+        HashSet<Guid> wanted = [.. ids];
         WebhookDeliveryRecord[] rows =
         [
             .. (await fixture.DeliveriesAsync()).Where(row =>
