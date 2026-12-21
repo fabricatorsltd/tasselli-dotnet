@@ -118,23 +118,22 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        string? key = await context
-            .Set<AuthenticationCredentialRecord>()
+        AuthenticationAccountRecord? row = await (
+            from index in context.Set<AuthenticationCredentialRecord>()
+            join owner in context.Set<AuthenticationAccountRecord>()
+                on index.AccountKey equals owner.Key
+            where
+                index.AuthorityHash == realm
+                && index.CredentialHash == credential
+            select owner
+        )
             .AsNoTracking()
-            .Where(row =>
-                row.AuthorityHash == realm && row.CredentialHash == credential
-            )
-            .Select(row => row.AccountKey)
             .SingleOrDefaultAsync(cancellationToken);
-        if (key is null)
+        if (row is null)
         {
             return null;
         }
 
-        AuthenticationAccountRecord row = await context
-            .Set<AuthenticationAccountRecord>()
-            .AsNoTracking()
-            .SingleAsync(account => account.Key == key, cancellationToken);
         AuthenticationAccount account = DecodeAccount(row);
         if (
             account.Subject.Authority != authority

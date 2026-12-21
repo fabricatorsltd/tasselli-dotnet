@@ -155,10 +155,17 @@ public sealed partial class PasskeyTests
             AuthenticatedAt = null,
         };
         AuthenticationOptions login = await service.BeginPasskeyLoginAsync();
+        fixture.Commands.Clear();
         AuthenticationTicket ticket = await service.CompletePasskeyLoginAsync(
             login.ChallengeId,
             device.Assert(login.PublicKeyJson)
         );
+        // The credential id and its account in one read.
+        Assert.Equal(
+            1,
+            fixture.Commands.Of("SELECT", "authentication_accounts")
+        );
+        Assert.Equal(1, fixture.Commands.Of("SELECT", "\"CredentialHash\" = "));
         Assert.Equal(
             AuthenticationAssurance.PhishingResistant,
             ticket.Assurance
