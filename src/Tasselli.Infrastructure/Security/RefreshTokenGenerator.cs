@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using Tasselli.Application.Security;
 
@@ -15,9 +16,12 @@ public sealed class RefreshTokenGenerator : IRefreshTokenGenerator
 {
     private const int SecretSize = 32;
 
-    public GeneratedRefreshToken Generate() =>
-        new(Convert.ToBase64String(RandomNumberGenerator.GetBytes(SecretSize))
-            .TrimEnd('=')
-            .Replace('+', '-')
-            .Replace('/', '_'));
+    public GeneratedRefreshToken Generate()
+    {
+        Span<byte> secret = stackalloc byte[SecretSize];
+        RandomNumberGenerator.Fill(secret);
+        GeneratedRefreshToken token = new(Base64Url.EncodeToString(secret));
+        CryptographicOperations.ZeroMemory(secret);
+        return token;
+    }
 }

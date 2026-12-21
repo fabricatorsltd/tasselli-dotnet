@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -6,25 +7,47 @@ namespace Tasselli.Authentication;
 
 public static class AuthenticationRules
 {
-    public static string Token() =>
-        Convert
-            .ToBase64String(RandomNumberGenerator.GetBytes(32))
-            .TrimEnd('=')
-            .Replace('+', '-')
-            .Replace('/', '_');
+    private const int StackBytes = 512;
 
-    public static string Hash(string value) =>
-        Convert.ToHexStringLower(
-            SHA256.HashData(Encoding.UTF8.GetBytes(value))
-        );
+    public static string Token()
+    {
+        Span<byte> secret = stackalloc byte[32];
+        RandomNumberGenerator.Fill(secret);
+        string token = Base64Url.EncodeToString(secret);
+        CryptographicOperations.ZeroMemory(secret);
+        return token;
+    }
+
+    public static string Hash(string value)
+    {
+        int count = Encoding.UTF8.GetByteCount(value);
+        Span<byte> bytes =
+            count <= StackBytes ? stackalloc byte[StackBytes] : new byte[count];
+        bytes = bytes[..Encoding.UTF8.GetBytes(value, bytes)];
+        return Digest(bytes);
+    }
 
     /// <summary>
     /// The account key K: lowercase hex SHA-256 of the UTF-8 authority, a
     /// 0x00 byte and the lowercase "D" text of the user id. Throws
     /// Authentication.InvalidInput for an invalid authority or Guid.Empty.
     /// </summary>
-    public static string SubjectKey(AuthenticationSubject subject) =>
-        Hash(Text(subject.Authority, 128) + "\0" + UserId(subject.UserId));
+    public static string SubjectKey(AuthenticationSubject subject)
+    {
+        string authority = Text(subject.Authority, 128);
+        if (subject.UserId == Guid.Empty)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidInput"
+            );
+        }
+        // At most three bytes for each of the 128 characters.
+        Span<byte> bytes = stackalloc byte[StackBytes];
+        int length = Encoding.UTF8.GetBytes(authority, bytes);
+        bytes[length++] = 0;
+        subject.UserId.TryFormat(bytes[length..], out int written, "D");
+        return Digest(bytes[..(length + written)]);
+    }
 
     /// <summary>The lowercase "D" text of a user id; throws Authentication.InvalidInput for Guid.Empty.</summary>
     public static string UserId(Guid userId) =>
@@ -39,7 +62,7 @@ public static class AuthenticationRules
         if (
             string.IsNullOrWhiteSpace(value)
             || value.Length > maximum
-            || value.Any(char.IsControl)
+            || HasControl(value)
         )
         {
             throw new StrongAuthenticationException(
@@ -121,4 +144,25 @@ public static class AuthenticationRules
             userId.ToString("D"),
             StringComparison.Ordinal
         );
+
+    // The lowercase hex SHA-256; clears the input, which can be a token.
+    private static string Digest(Span<byte> value)
+    {
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(value, digest);
+        CryptographicOperations.ZeroMemory(value);
+        return Convert.ToHexStringLower(digest);
+    }
+
+    private static bool HasControl(string value)
+    {
+        foreach (char character in value)
+        {
+            if (char.IsControl(character))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 }

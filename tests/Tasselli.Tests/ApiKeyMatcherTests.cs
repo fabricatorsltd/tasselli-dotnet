@@ -44,4 +44,25 @@ public sealed class ApiKeyMatcherTests
         Assert.True(ApiKeyMatcher.Matches("two", keys));
         Assert.False(ApiKeyMatcher.Matches("four", keys));
     }
+
+    // Around the size that no longer fits the stack buffer, in one byte and
+    // in three bytes a character, next to keys of other lengths.
+    [Theory]
+    [InlineData('a', 255)]
+    [InlineData('a', 256)]
+    [InlineData('a', 257)]
+    [InlineData('\u6f22', 85)]
+    [InlineData('\u6f22', 86)]
+    [InlineData('\u6f22', 400)]
+    public void Matches_keys_of_any_size_and_alphabet(char letter, int length)
+    {
+        string key = new(letter, length);
+        string other = new string(letter, length - 1) + "b";
+
+        Assert.True(ApiKeyMatcher.Matches(key, [key]));
+        Assert.True(ApiKeyMatcher.Matches(key, ["short", other, key]));
+        Assert.True(ApiKeyMatcher.Matches(key, [key, other, "short"]));
+        Assert.False(ApiKeyMatcher.Matches(key, ["short", other, key + "a"]));
+        Assert.False(ApiKeyMatcher.Matches("short", [key, other]));
+    }
 }

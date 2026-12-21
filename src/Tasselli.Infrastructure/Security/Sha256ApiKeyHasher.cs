@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Security.Cryptography;
-using System.Text;
 using Tasselli.Application.Security;
 
 namespace Tasselli.Infrastructure.Security;
@@ -16,7 +15,8 @@ public sealed class Sha256ApiKeyHasher : IApiKeyHasher
     public string Hash(string plaintext)
     {
         ArgumentNullException.ThrowIfNull(plaintext);
-        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(plaintext));
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        Utf8Sha256.HashData(plaintext, digest);
         return Convert.ToHexStringLower(digest);
     }
 
@@ -25,7 +25,8 @@ public sealed class Sha256ApiKeyHasher : IApiKeyHasher
         ArgumentNullException.ThrowIfNull(plaintext);
         ArgumentNullException.ThrowIfNull(expectedHash);
 
-        byte[] actual = SHA256.HashData(Encoding.UTF8.GetBytes(plaintext));
+        Span<byte> actual = stackalloc byte[SHA256.HashSizeInBytes];
+        Utf8Sha256.HashData(plaintext, actual);
         Span<byte> expected = stackalloc byte[SHA256.HashSizeInBytes];
         OperationStatus status = Convert.FromHexString(
             expectedHash,

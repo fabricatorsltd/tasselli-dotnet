@@ -14,21 +14,35 @@ namespace Tasselli.Kernel.AspNetCore;
 /// </summary>
 public static class ApiKeyMatcher
 {
+    private const int StackBytes = 256;
+
     /// <summary>True when <paramref name="presented"/> equals one of <paramref name="keys"/>.</summary>
     public static bool Matches(string presented, IReadOnlyList<string> keys)
     {
         ArgumentNullException.ThrowIfNull(presented);
         ArgumentNullException.ThrowIfNull(keys);
 
-        byte[] presentedBytes = Encoding.UTF8.GetBytes(presented);
+        Span<byte> presentedBuffer = stackalloc byte[StackBytes];
+        Span<byte> candidateBuffer = stackalloc byte[StackBytes];
+        Span<byte> presentedBytes = Encode(presented, presentedBuffer);
         bool matched = false;
 
         for (int i = 0; i < keys.Count; i++)
         {
-            byte[] candidate = Encoding.UTF8.GetBytes(keys[i]);
+            Span<byte> candidate = Encode(keys[i], candidateBuffer);
             matched |= CryptographicOperations.FixedTimeEquals(presentedBytes, candidate);
+            CryptographicOperations.ZeroMemory(candidate);
         }
 
+        CryptographicOperations.ZeroMemory(presentedBytes);
         return matched;
+    }
+
+    // The UTF-8 bytes in the buffer, or in an array when they do not fit.
+    private static Span<byte> Encode(string key, Span<byte> buffer)
+    {
+        int count = Encoding.UTF8.GetByteCount(key);
+        Span<byte> bytes = count <= buffer.Length ? buffer : new byte[count];
+        return bytes[..Encoding.UTF8.GetBytes(key, bytes)];
     }
 }

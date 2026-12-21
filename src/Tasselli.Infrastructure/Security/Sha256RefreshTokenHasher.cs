@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text;
 using Tasselli.Application.Security;
 
 namespace Tasselli.Infrastructure.Security;
@@ -18,7 +17,8 @@ public sealed class Sha256RefreshTokenHasher : IRefreshTokenHasher
     {
         ArgumentNullException.ThrowIfNull(token);
 
-        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(token));
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        Utf8Sha256.HashData(token, digest);
         return Convert.ToHexStringLower(digest);
     }
 }
