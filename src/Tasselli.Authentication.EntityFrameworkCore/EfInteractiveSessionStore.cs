@@ -19,6 +19,71 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     private const int RefreshTokenKind = 1;
     private const int LoginReceiptKind = 2;
 
+    // Every request with a session runs it.
+    private static readonly CompiledQuery<
+        TContext,
+        Func<
+            TContext,
+            string,
+            int,
+            long,
+            string,
+            string,
+            int,
+            string,
+            CancellationToken,
+            Task<StoredSession?>
+        >
+    > ReadSessionQuery = new(() =>
+        EF.CompileAsyncQuery(
+            (
+                TContext context,
+                string hash,
+                int kind,
+                long now,
+                string applicationId,
+                string binding,
+                int profile,
+                string clientId,
+                CancellationToken cancellationToken
+            ) =>
+                (
+                    from token in context.Set<InteractiveSessionTokenRecord>()
+                    join family in context.Set<InteractiveSessionRecord>()
+                        on token.SessionId equals family.Id
+                    join account in context.Set<AuthenticationAccountRecord>()
+                        on family.AccountKey equals account.Key
+                    where
+                        token.Hash == hash
+                        && token.Kind == kind
+                        && token.CreatedUtcTicks <= now
+                        && token.ExpiresUtcTicks > now
+                        && family.CreatedUtcTicks <= now
+                        && family.RevokedUtcTicks == null
+                        && family.AbsoluteExpiresUtcTicks > now
+                        && family.RefreshExpiresUtcTicks > now
+                        && family.ApplicationId == applicationId
+                        && family.BindingHash == binding
+                        && family.Profile == profile
+                        && family.ClientId == clientId
+                        && family.SecurityVersion == account.SecurityVersion
+                        && family.SessionVersion == account.SessionVersion
+                    select new StoredSession(
+                        family,
+                        token.ExpiresUtcTicks,
+                        account.CredentialVersion,
+                        account.HasTotp,
+                        account.PasskeyCount,
+                        account.HasRecovery,
+                        account.DeviceKeyCount,
+                        account.PasswordChangeRequiredUtcTicks
+                    )
+                )
+                    .AsNoTracking()
+                    .SingleOrDefault()
+        )
+    );
+
     // Reads the models and the provider-reported connection names only; no
     // connection is opened.
     RememberedFactorSessionReach IRememberedFactorSessionReach.Reach(
@@ -628,49 +693,23 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        string binding = AuthenticationRules.Hash(client.Binding);
-        int kind = refresh ? RefreshTokenKind : AccessTokenKind;
-        var session = await (
-            from token in context.Set<InteractiveSessionTokenRecord>()
-            join family in context.Set<InteractiveSessionRecord>()
-                on token.SessionId equals family.Id
-            join account in context.Set<AuthenticationAccountRecord>()
-                on family.AccountKey equals account.Key
-            where
-                token.Hash == tokenHash
-                && token.Kind == kind
-                && token.CreatedUtcTicks <= now.UtcTicks
-                && token.ExpiresUtcTicks > now.UtcTicks
-                && family.CreatedUtcTicks <= now.UtcTicks
-                && family.RevokedUtcTicks == null
-                && family.AbsoluteExpiresUtcTicks > now.UtcTicks
-                && family.RefreshExpiresUtcTicks > now.UtcTicks
-                && family.ApplicationId == applicationId
-                && family.BindingHash == binding
-                && family.Profile == (int)client.Profile
-                && family.ClientId == client.ClientId
-                && family.SecurityVersion == account.SecurityVersion
-                && family.SessionVersion == account.SessionVersion
-            select new
-            {
-                family,
-                token.ExpiresUtcTicks,
-                account.CredentialVersion,
-                account.HasTotp,
-                account.PasskeyCount,
-                account.HasRecovery,
-                account.DeviceKeyCount,
-                account.PasswordChangeRequiredUtcTicks,
-            }
-        )
-            .AsNoTracking()
-            .SingleOrDefaultAsync(cancellationToken);
+        StoredSession? session = await ReadSessionQuery.For(context)(
+            context,
+            tokenHash,
+            refresh ? RefreshTokenKind : AccessTokenKind,
+            now.UtcTicks,
+            applicationId,
+            AuthenticationRules.Hash(client.Binding),
+            (int)client.Profile,
+            client.ClientId,
+            cancellationToken
+        );
         // Only impersonation rows pay the extra read of the staff account.
         if (
             session is null
             || !await ActorCurrentAsync(
                 context,
-                session.family,
+                session.Family,
                 cancellationToken
             )
         )
@@ -678,7 +717,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             return null;
         }
         SessionState state = DecodeSession(
-            session.family,
+            session.Family,
             session.CredentialVersion
         ) with
         {
@@ -2658,6 +2697,18 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
 
     private static StrongAuthenticationException InvalidSession() =>
         new("Authentication.InvalidSession");
+
+    // The session read: its row, and what the token and the account add.
+    private sealed record StoredSession(
+        InteractiveSessionRecord Family,
+        long ExpiresUtcTicks,
+        long? CredentialVersion,
+        bool? HasTotp,
+        int? PasskeyCount,
+        bool? HasRecovery,
+        int? DeviceKeyCount,
+        long? PasswordChangeRequiredUtcTicks
+    );
 
     // Same JSON shape as SessionAuthentication, so rows from 0.21.x decode
     // with no restriction and rows from 0.23.x with no elevation.
