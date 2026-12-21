@@ -50,21 +50,23 @@ public sealed class AuditChainSealer(
     ];
 
     // Chains whose head was refused, with the time of the next attempt: a
-    // refused chain is not rescanned on every pass. Keyed by database index
-    // and chain id, since an unprefixed legacy chain id such as
-    // Records:default exists in several tenant databases; one database is 0.
+    // refused chain is not rescanned on every pass. Keyed by database and
+    // chain id, since an unprefixed legacy chain id such as Records:default
+    // exists in several tenant databases: a tenant database is its index, and
+    // every source a caller supplies is 0.
     private readonly ConcurrentDictionary<
-        (short Database, string Chain),
+        (int Database, string Chain),
         long
     > _refused = new();
 
     // The newest checkpoint this sealer saw per database and chain: while it
-    // says nothing is due, the head and the checkpoint are not read again.
-    // Another node's checkpoint only postpones the due time, so a cached
-    // answer of "not due" never hides a due checkpoint, and a due answer is
-    // read again before anything is signed.
+    // says nothing is due, a sealed batch reads neither the head nor the
+    // checkpoint. Another node's checkpoint only postpones the due time, and
+    // a due answer is read again before anything is signed. A scan never
+    // trusts it, so it finds a checkpoint deleted since, and a source a
+    // caller supplies has none: its database is not known.
     private readonly ConcurrentDictionary<
-        (short Database, string Chain),
+        (int Database, string Chain),
         CheckpointMark
     > _known = new();
 
@@ -79,20 +81,20 @@ public sealed class AuditChainSealer(
         string chainId,
         string owner,
         CancellationToken cancellationToken
-    ) => SealAsync(source, chainId, owner, 0, cancellationToken);
+    ) => SealAsync(source, chainId, owner, null, cancellationToken);
 
     /// <summary>Signs a checkpoint at the head when due; returns it, or null.</summary>
     public Task<AuditCheckpoint?> CheckpointAsync(
         IAuditChainSource source,
         string chainId,
         CancellationToken cancellationToken
-    ) => CheckpointAsync(source, chainId, 0, cancellationToken);
+    ) => CheckpointAsync(source, chainId, null, cancellationToken);
 
     internal async Task<long> SealAsync(
         IAuditChainSource source,
         string chainId,
         string owner,
-        short database,
+        int? database,
         CancellationToken cancellationToken
     )
     {
@@ -204,7 +206,7 @@ public sealed class AuditChainSealer(
     internal Task<AuditCheckpoint?> CheckpointAsync(
         IAuditChainSource source,
         string chainId,
-        short database,
+        int? database,
         CancellationToken cancellationToken
     ) =>
         CheckpointAsync(
@@ -249,7 +251,7 @@ public sealed class AuditChainSealer(
     private async Task<AuditCheckpoint?> CheckpointAsync(
         IAuditChainSource source,
         string chainId,
-        short database,
+        int? database,
         bool final,
         long? knownHead,
         CancellationToken cancellationToken
@@ -261,9 +263,14 @@ public sealed class AuditChainSealer(
             return null;
         }
         long now = clock.GetUtcNow().UtcTicks;
-        _known.TryGetValue((database, chainId), out CheckpointMark? mark);
+        (int Database, string Chain) key = (database ?? 0, chainId);
         // The caller holds the lease and just sealed up to knownHead.
-        if (!final && knownHead is { } sealedTo && !DueAt(mark, sealedTo, now))
+        if (
+            database is not null
+            && knownHead is { } sealedTo
+            && _known.TryGetValue(key, out CheckpointMark? mark)
+            && !DueAt(mark, sealedTo, now)
+        )
         {
             return null;
         }
@@ -275,17 +282,17 @@ public sealed class AuditChainSealer(
         {
             return null;
         }
-        if (!final && !DueAt(mark, head.Sequence, now))
-        {
-            return null;
-        }
         AuditCheckpoint? last = await source.LastCheckpointAsync(
             chainId,
             cancellationToken
         );
-        if (last is not null)
+        if (last is null)
         {
-            _known[(database, chainId)] = new CheckpointMark(
+            _known.TryRemove(key, out _);
+        }
+        else if (database is not null)
+        {
+            _known[key] = new CheckpointMark(
                 last.Sequence,
                 last.CreatedUtcTicks
             );
@@ -303,7 +310,12 @@ public sealed class AuditChainSealer(
                 return null;
             }
             return last.ExternalReceipt is null
-                ? await AnchorAsync(source, last, database, cancellationToken)
+                ? await AnchorAsync(
+                    source,
+                    last,
+                    (short?)database,
+                    cancellationToken
+                )
                 : last;
         }
         bool due =
@@ -314,11 +326,7 @@ public sealed class AuditChainSealer(
                     || now - (last?.CreatedUtcTicks ?? 0)
                         >= settings.CheckpointInterval.Ticks
                 );
-        if (
-            !due
-            || _refused.TryGetValue((database, chainId), out long retry)
-                && now < retry
-        )
+        if (!due || _refused.TryGetValue(key, out long retry) && now < retry)
         {
             return null;
         }
@@ -338,11 +346,10 @@ public sealed class AuditChainSealer(
         if (!await FollowsAsync(source, head, last, cancellationToken))
         {
             AuditMetrics.CheckpointsRefused.Add(1);
-            _refused[(database, chainId)] =
-                now + settings.CheckpointInterval.Ticks;
+            _refused[key] = now + settings.CheckpointInterval.Ticks;
             return null;
         }
-        _refused.TryRemove((database, chainId), out _);
+        _refused.TryRemove(key, out _);
         // Only a checkpoint that is signed has a span.
         using Activity? activity = AuditActivities.Source.StartActivity(
             AuditActivities.Checkpoint
@@ -390,14 +397,17 @@ public sealed class AuditChainSealer(
                     : null;
             }
             activity?.SetTag("tasselli.audit.written", true);
-            _known[(database, chainId)] = new CheckpointMark(
-                checkpoint.Sequence,
-                checkpoint.CreatedUtcTicks
-            );
+            if (database is not null)
+            {
+                _known[key] = new CheckpointMark(
+                    checkpoint.Sequence,
+                    checkpoint.CreatedUtcTicks
+                );
+            }
             return await AnchorAsync(
                 source,
                 checkpoint,
-                final ? database : null,
+                final ? (short?)database : null,
                 cancellationToken
             );
         }
@@ -407,12 +417,11 @@ public sealed class AuditChainSealer(
         }
     }
 
-    // False only when the remembered checkpoint, which is never newer than
-    // the stored one, proves that none is due at this head: a head behind it
-    // means the database was replaced, so the checkpoint is read again.
-    private bool DueAt(CheckpointMark? mark, long head, long now) =>
-        mark is null
-        || head < mark.Sequence
+    // False only when the remembered checkpoint proves that none is due at
+    // this head: a head behind it means the database was replaced, so the
+    // checkpoint is read again.
+    private bool DueAt(CheckpointMark mark, long head, long now) =>
+        head < mark.Sequence
         || head - mark.Sequence >= settings.CheckpointEvery
         || head > mark.Sequence
             && now - mark.CreatedUtcTicks >= settings.CheckpointInterval.Ticks;

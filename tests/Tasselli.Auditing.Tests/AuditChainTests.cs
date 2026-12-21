@@ -20,7 +20,7 @@ using Tasselli.Kernel.Common;
 
 namespace Tasselli.Integrations.Tests;
 
-public sealed class AuditChainTests
+public sealed partial class AuditChainTests
 {
     private const string Chain = "Records:default";
 
@@ -468,7 +468,7 @@ public sealed class AuditChainTests
         await f.AddBatchesAsync("a");
         Assert.Equal(
             1,
-            await sealer.SealAsync(counting, chain, "sealer-a", default)
+            await sealer.SealAsync(counting, chain, "sealer-a", 0, default)
         );
         Assert.Equal(1, counting.Heads);
         Assert.Equal(1, counting.LastCheckpoints);
@@ -481,7 +481,7 @@ public sealed class AuditChainTests
         await f.AddBatchesAsync("b");
         Assert.Equal(
             1,
-            await sealer.SealAsync(counting, chain, "sealer-a", default)
+            await sealer.SealAsync(counting, chain, "sealer-a", 0, default)
         );
         Assert.Equal(1, counting.Heads);
         Assert.Equal(1, counting.LastCheckpoints);
@@ -490,28 +490,45 @@ public sealed class AuditChainTests
         await f.AddBatchesAsync("c", "d");
         Assert.Equal(
             2,
-            await sealer.SealAsync(counting, chain, "sealer-a", default)
+            await sealer.SealAsync(counting, chain, "sealer-a", 0, default)
         );
         Assert.Equal(
             4,
             (await f.Source.LastCheckpointAsync(chain, default))!.Sequence
         );
 
-        // An idle scan before the interval elapsed reads the head only.
+        // An idle scan reads both: it finds a checkpoint deleted since.
         int heads = counting.Heads;
         int checkpoints = counting.LastCheckpoints;
-        Assert.Null(await sealer.CheckpointAsync(counting, chain, default));
+        Assert.Null(await sealer.CheckpointAsync(counting, chain, 0, default));
         Assert.Equal(heads + 1, counting.Heads);
-        Assert.Equal(checkpoints, counting.LastCheckpoints);
+        Assert.Equal(checkpoints + 1, counting.LastCheckpoints);
 
-        // A checkpoint another sealer signed meanwhile only postpones.
+        // Another sealer seals and signs the head at 5 and this one still
+        // remembers 4. At 7 it takes one as due, reads the newer checkpoint
+        // and signs nothing.
         await f.AddBatchesAsync("e");
         await f.SealAsync();
-        f.Clock.Advance(TimeSpan.FromHours(2));
-        Assert.NotNull(await sealer.CheckpointAsync(counting, chain, default));
+        Assert.Equal(5, (await f.SignHeadAsync())!.Sequence);
+        await f.AddBatchesAsync("f", "g");
+        checkpoints = counting.LastCheckpoints;
+        Assert.Equal(
+            2,
+            await sealer.SealAsync(counting, chain, "sealer-a", 0, default)
+        );
+        Assert.Equal(checkpoints + 1, counting.LastCheckpoints);
         Assert.Equal(
             5,
             (await f.Source.LastCheckpointAsync(chain, default))!.Sequence
+        );
+
+        // It only postponed: one interval later the head is signed.
+        f.Clock.Advance(TimeSpan.FromHours(2));
+        Assert.Equal(
+            7,
+            (
+                await sealer.CheckpointAsync(counting, chain, 0, default)
+            )!.Sequence
         );
     }
 
