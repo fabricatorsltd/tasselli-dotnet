@@ -37,11 +37,12 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     private readonly IAccessContextObserver[] _accessObservers = [];
     private readonly TimeProvider _clock = TimeProvider.System;
 
-    // Events per context instance: an execution-strategy retry uses a new
-    // context, so a failed attempt's events are never reported.
+    // Events per context instance and lease: an execution-strategy retry uses
+    // a new context, so a failed attempt's events are never reported. A pool
+    // hands the same instance out again under another lease.
     private readonly ConditionalWeakTable<
         DbContext,
-        List<AccessContextEvent>
+        PendingAccess
     > _pendingAccess = [];
 
     private bool? _accessContextMapped;
@@ -386,24 +387,25 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         }
         if (_accessObservers.Length > 0)
         {
-            _pendingAccess
-                .GetOrCreateValue(context)
-                .Add(
-                    new(
-                        audit.Id,
-                        audit.EventCode,
-                        new DateTimeOffset(
-                            audit.OccurredUtcTicks,
-                            TimeSpan.Zero
-                        )
-                    )
-                    {
-                        AccountKey = audit.AccountKey,
-                        SessionId = sessionId,
-                        ActorKey = audit.ActorKey,
-                        Client = client,
-                    }
-                );
+            PendingAccess pending = _pendingAccess.GetOrCreateValue(context);
+            if (pending.Lease != context.ContextId)
+            {
+                pending.Events.Clear();
+                pending.Lease = context.ContextId;
+            }
+            pending.Events.Add(
+                new(
+                    audit.Id,
+                    audit.EventCode,
+                    new DateTimeOffset(audit.OccurredUtcTicks, TimeSpan.Zero)
+                )
+                {
+                    AccountKey = audit.AccountKey,
+                    SessionId = sessionId,
+                    ActorKey = audit.ActorKey,
+                    Client = client,
+                }
+            );
         }
     }
 
@@ -413,17 +415,16 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         CancellationToken cancellationToken
     )
     {
-        if (
-            !_pendingAccess.TryGetValue(
-                context,
-                out List<AccessContextEvent>? events
-            )
-        )
+        if (!_pendingAccess.TryGetValue(context, out PendingAccess? pending))
         {
             return;
         }
         _pendingAccess.Remove(context);
-        foreach (AccessContextEvent accessEvent in events)
+        if (pending.Lease != context.ContextId)
+        {
+            return;
+        }
+        foreach (AccessContextEvent accessEvent in pending.Events)
         {
             foreach (IAccessContextObserver observer in _accessObservers)
             {
@@ -539,6 +540,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             : throw new StrongAuthenticationException(
                 "Authentication.InvalidInput"
             );
+    }
+
+    private sealed class PendingAccess
+    {
+        public DbContextId Lease { get; set; }
+
+        public List<AccessContextEvent> Events { get; } = [];
     }
 }
 
