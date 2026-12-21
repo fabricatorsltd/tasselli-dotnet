@@ -225,6 +225,14 @@ row, so several dispatchers on several nodes can share the table. For each item
 it renders once, stores the encrypted result, moves the item to `Submitting`
 and submits. Every later attempt sends the same content.
 
+Items a stopped node left behind are recovered once their `Lease` ends: a leased
+item is claimed again, and a `Submitting` one becomes an unknown outcome. The
+dispatcher looks for them when it starts and then every 30 seconds, at the first
+poll after that, so a recovery can start up to 30 seconds later than the next
+poll. While more of them wait it looks again with every batch, and it claims
+them before the pending items. A failed look is retried at the next poll, then
+every 30 seconds while it keeps failing. `DispatchOnceAsync` always looks.
+
 | Result | Item state | Observer |
 | --- | --- | --- |
 | Accepted by the transport | `Accepted`; payloads are deleted | none |
@@ -507,13 +515,16 @@ dispatchers are registered. The call requires an `ITenantDatabaseRouter` and
 | `IdleInterval` | 30 s | the ceiling of the interval, which doubles while a database finds no work; `PollInterval` to 1 day |
 
 Each pass handles one database: it opens a context with
-`router.OpenAsync(database, Application)`, sweeps expired `Submitting` rows,
-claims at most `BatchSize` due items and processes them with `Parallelism`, then
-runs that database's own maintenance when its `MaintenanceInterval` is due. A
+`router.OpenAsync(database, Application)`, claims at most `BatchSize` due items
+and processes them with `Parallelism`, then runs that database's own maintenance
+when its `MaintenanceInterval` is due. At the first pass after each 30 seconds it
+recovers the expired rows of that database before claiming the due ones, so on an
+idle database a recovery also waits for the next pass, up to `IdleInterval`. A
 database whose context does not map the outbox is logged once and skipped; a
 database whose pass throws is skipped for the passes' `FailureDelay`, and the
-other databases continue. A database that claimed an item is passed again at once,
-after the other due databases, so one busy tenant cannot starve the rest: with `D`
+other databases continue. A database that claimed an item, or marked a full batch
+of expired `Submitting` rows, is passed again at once, after the other due
+databases, so one busy tenant cannot starve the rest: with `D`
 databases due, one waits at most `ceil(D / DatabaseParallelism)` batch durations.
 One batch lasts at most about `ceil(BatchSize / Parallelism)` times
 `SubmitTimeout`, plus rendering and the attachment source calls. Polling cost grows

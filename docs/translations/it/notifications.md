@@ -537,8 +537,11 @@ database viene ripassato subito finché l'espansione ha pagine. Una pagina:
    digest e inserisce le righe dei destinatari della pagina che non ha
    ancora (vedi [Digest](doc:notifications#digest)). Un nuovo tentativo trova le righe di
    quello precedente e ne riusa gli id.
-4. Accoda i destinatari Immediate con `IMailOutbox.EnqueueAndSaveAsync` a
-   gruppi di 50, rinnovando il lease prima di ogni gruppo, con
+4. Accoda i destinatari Immediate a gruppi di 50, rinnovando il lease prima di
+   ogni gruppo. L'outbox EF scrive un gruppo in una sola transazione e, se il
+   gruppo fallisce, passa a una mail alla volta; con un tuo `IMailOutbox` o
+   `IMailOutboxWriter` ogni destinatario è una chiamata a
+   `EnqueueAndSaveAsync`, segnata prima della successiva. Ogni mail ha
    `DeduplicationKey = "tn:" + recipientId`, il template
    `NotificationMailTemplates.NotificationKey` dell'app
    `NotificationMailTemplates.AppId`, il testo memorizzato nella prima lingua
@@ -1384,6 +1387,11 @@ aperta.
 | Conteggio dei non letti per un lettore tra 10 000 lettori | nessuna | p95 al massimo 50 ms | p95 di 0,60 ms in ogni prova (262 100 righe) |
 | 1 000 database inattivi con `IdleInterval` di 30 secondi | circa 100 query al secondo per nodo (INFERRED) | al massimo 200 query al secondo per nodo | 150 istruzioni al secondo per nodo: 100 per le query di presa in carico, 50 per la pulizia di retention (15 istruzioni per database ogni 5 minuti) |
 | Un avviso a 10 000 osservatori | circa 5 000 letture al secondo (INFERRED) | le letture raggruppate del conteggio finiscono entro `spreadMs` più 3 secondi | da 2,3 a 3,8 s, nel processo, 40 connessioni nel pool |
+
+La prova a riposo precede due risparmi della pulizia: senza nulla da eliminare
+ora esegue 8 istruzioni per database, circa 27 al secondo per nodo con 1 000
+database (INFERRED), più altre 2 una volta al giorno per database per le righe di
+lettura.
 
 La prova a riposo ha usato 1 000 indici del router su un solo database fisico,
 quindi il costo di un pool di connessioni per database non è misurato; la prova

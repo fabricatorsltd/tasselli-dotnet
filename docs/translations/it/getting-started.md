@@ -77,7 +77,8 @@ senza accettare l'ambito della cache da un corpo JSON arbitrario. La cache è lo
 per impostazione predefinita. Configura esplicitamente la condivisione della cache
 e l'invalidazione tra repliche nel deployment: AddTasselliCache usa l'IFusionCache
 registrato dall'host con AddFusionCache, prima o dopo, e ne aggiunge una locale
-solo quando non ce n'è.
+solo quando non ce n'è. Tasselli condivide quindi la cache predefinita dell'host:
+uno svuotamento completo da parte dell'host rimuove anche le sue voci.
 
 Prosegui con [la tua prima API](doc:first-api), [la scelta degli adattatori](doc:packages)
 e [l'uso sicuro della cache](doc:caching).

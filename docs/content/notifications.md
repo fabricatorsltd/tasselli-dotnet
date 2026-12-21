@@ -508,9 +508,11 @@ again at once while the fan-out has pages left. A page:
    (guarded by its token), attaches the digest recipients and inserts the
    page's recipient rows it does not hold yet (see [Digest](doc:notifications#digest)). A
    retry finds the rows of an earlier attempt and reuses their ids.
-4. Enqueues the Immediate recipients through `IMailOutbox.EnqueueAndSaveAsync`
-   in batches of 50, renewing the lease before each batch, with
-   `DeduplicationKey = "tn:" + recipientId`, template
+4. Enqueues the Immediate recipients in batches of 50, renewing the lease before
+   each batch. The EF outbox writes a batch in one transaction, and falls back
+   to one mail at a time when the batch fails; with your own `IMailOutbox` or
+   `IMailOutboxWriter`, each recipient is one `EnqueueAndSaveAsync` call, marked
+   before the next. Each mail has `DeduplicationKey = "tn:" + recipientId`, template
    `NotificationMailTemplates.NotificationKey` of app
    `NotificationMailTemplates.AppId`, the stored text in the first locale of
    the directory locale's fallback chain, and a model of `Title`, `Text`,
@@ -1294,6 +1296,10 @@ the reads and reads only the count unless the bell is open.
 | Unread count for one reader among 10 000 readers | none | p95 at most 50 ms | 0.60 ms p95 in each run (262 100 rows) |
 | 1 000 idle databases at the 30-second `IdleInterval` | about 100 queries per second per node (INFERRED) | at most 200 queries per second per node | 150 statements per second per node: 100 for the claim queries, 50 for the retention purge (15 statements per database every 5 minutes) |
 | One notice to 10 000 watchers | about 5 000 reads per second (INFERRED) | the coalesced count reads finish within `spreadMs` plus 3 seconds | 2.3 to 3.8 s, in process, 40 pooled connections |
+
+The idle run predates two savings of the purge: with nothing to delete it now
+runs 8 statements per database, about 27 per second per node for 1 000 databases
+(INFERRED), plus 2 more once a day per database for the read rows.
 
 The idle run used 1 000 router indexes on one physical database, so the cost of
 a connection pool per database is not measured; the hub run had no BFF hop and
