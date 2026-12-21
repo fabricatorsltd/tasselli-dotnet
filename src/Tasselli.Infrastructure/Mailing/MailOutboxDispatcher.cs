@@ -56,9 +56,10 @@ public sealed class MailOutboxDispatcher<TContext>(
     }
 
     /// <summary>
-    /// Sweeps expired submissions, then claims and sends one batch. Returns the
-    /// number of items claimed. The hosted loop calls it; tests and manual
-    /// drains may call it directly.
+    /// Sweeps expired submissions, then claims and sends one batch, expired
+    /// leases first. Returns the number of items claimed. For tests and manual
+    /// drains: the hosted loop looks for expired rows only every 30 seconds,
+    /// and on every batch while more of them wait.
     /// </summary>
     public async Task<int> DispatchOnceAsync(
         CancellationToken stoppingToken = default
@@ -93,11 +94,14 @@ public sealed class MailOutboxDispatcher<TContext>(
                             Now() + settings.MaintenanceInterval.Ticks;
                         await MaintainAsync(stoppingToken);
                     }
-                    while (
-                        await HostedBatchAsync(stoppingToken)
-                            == settings.BatchSize
+                    MailOutboxPass pass;
+                    do
+                    {
+                        pass = await HostedBatchAsync(stoppingToken);
+                    } while (
+                        (pass.Claimed == settings.BatchSize || pass.SweptFull)
                         && !stoppingToken.IsCancellationRequested
-                    ) { }
+                    );
                 }
                 catch (Exception error)
                     when (error is not OperationCanceledException
@@ -161,21 +165,14 @@ public sealed class MailOutboxDispatcher<TContext>(
 
     private long Now() => clock.GetUtcNow().UtcTicks;
 
-    private long _recoveryDue;
+    private readonly MailOutboxRecovery _recovery = new(clock);
 
-    // One batch of the hosted loop: the sweep of expired submissions and the
-    // read of expired leases run at most every RecoveryInterval.
-    internal async Task<int> HostedBatchAsync(
+    // One batch of the hosted loop.
+    internal async Task<MailOutboxPass> HostedBatchAsync(
         CancellationToken stoppingToken = default
     )
     {
         await _worker.RequireModelAsync(stoppingToken);
-        long now = Now();
-        bool recover = now >= _recoveryDue;
-        if (recover)
-        {
-            _recoveryDue = now + MailOutboxWorker.RecoveryInterval.Ticks;
-        }
-        return await _worker.DispatchAsync(recover, stoppingToken);
+        return await _recovery.DispatchAsync(_worker, stoppingToken);
     }
 }

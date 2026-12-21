@@ -97,6 +97,119 @@ public sealed class MailTenantOutboxTests
     }
 
     [Fact]
+    public async Task ABacklogOfExpiredRowsIsRecoveredBeforeADatabaseGoesIdle()
+    {
+        await using var fixture = new MailTenantFixture(2);
+        await fixture.InitializeAsync();
+        var transport = new RecordingTransport();
+        var clock = new TestClock(DateTimeOffset.UtcNow);
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            extra: services => services.AddSingleton<TimeProvider>(clock)
+        );
+        IMailOutbox outbox = provider
+            .GetRequiredService<ITenantMailOutbox>()
+            .For(fixture.Database(1));
+        for (int index = 0; index < 60; index++)
+        {
+            await outbox.EnqueueAndSaveAsync(MailTenantFixture.Item());
+        }
+        MailOutboxRecord[] rows = await fixture.RowsAsync(1);
+        await using (
+            DbContext context = await fixture.Router.OpenAsync(
+                fixture.Database(1),
+                TenantDatabaseAccess.Application,
+                default
+            )
+        )
+        {
+            for (int index = 0; index < rows.Length; index++)
+            {
+                Guid id = rows[index].Id;
+                MailOutboxState state =
+                    index < 35
+                        ? MailOutboxState.Leased
+                        : MailOutboxState.Submitting;
+                await context
+                    .Set<MailOutboxRecord>()
+                    .Where(row => row.Id == id)
+                    .ExecuteUpdateAsync(update =>
+                        update
+                            .SetProperty(row => row.State, state)
+                            .SetProperty(row => row.Attempts, 1)
+                            .SetProperty(row => row.LeaseToken, Guid.NewGuid())
+                            .SetProperty(row => row.LeaseExpiresUtcTicks, 1L)
+                    );
+            }
+        }
+        MailOutboxTenantDispatcher dispatcher =
+            provider.GetRequiredService<MailOutboxTenantDispatcher>();
+
+        int passes = 0;
+        while (await dispatcher.PassAsync(fixture.Database(1), default))
+        {
+            Assert.True(++passes < 20);
+        }
+
+        rows = await fixture.RowsAsync(1);
+        Assert.Equal(35, transport.Sent.Count);
+        Assert.Equal(
+            25,
+            rows.Count(row => row.State == MailOutboxState.UnknownOutcome)
+        );
+        Assert.Equal(
+            35,
+            rows.Count(row => row.State == MailOutboxState.Accepted)
+        );
+    }
+
+    [Fact]
+    public async Task ASweepAloneKeepsADatabasePassing()
+    {
+        await using var fixture = new MailTenantFixture(2);
+        await fixture.InitializeAsync();
+        await using ServiceProvider provider = fixture.Services(
+            new RecordingTransport()
+        );
+        IMailOutbox outbox = provider
+            .GetRequiredService<ITenantMailOutbox>()
+            .For(fixture.Database(1));
+        for (int index = 0; index < 15; index++)
+        {
+            await outbox.EnqueueAndSaveAsync(MailTenantFixture.Item());
+        }
+        await using (
+            DbContext context = await fixture.Router.OpenAsync(
+                fixture.Database(1),
+                TenantDatabaseAccess.Application,
+                default
+            )
+        )
+        {
+            await context
+                .Set<MailOutboxRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update
+                        .SetProperty(
+                            row => row.State,
+                            MailOutboxState.Submitting
+                        )
+                        .SetProperty(row => row.LeaseToken, Guid.NewGuid())
+                        .SetProperty(row => row.LeaseExpiresUtcTicks, 1L)
+                );
+        }
+        MailOutboxTenantDispatcher dispatcher =
+            provider.GetRequiredService<MailOutboxTenantDispatcher>();
+
+        Assert.True(await dispatcher.PassAsync(fixture.Database(1), default));
+        Assert.False(await dispatcher.PassAsync(fixture.Database(1), default));
+
+        Assert.All(await fixture.RowsAsync(1), row =>
+            Assert.Equal(MailOutboxState.UnknownOutcome, row.State)
+        );
+    }
+
+    [Fact]
     public async Task TheDatabaseIndexReachesTheTransportTheSourceTheEntryAndTheClassifier()
     {
         await using var fixture = new MailTenantFixture(3);

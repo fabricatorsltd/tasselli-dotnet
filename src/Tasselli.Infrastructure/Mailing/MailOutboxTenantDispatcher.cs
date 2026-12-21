@@ -42,7 +42,7 @@ internal sealed class MailOutboxTenantDispatcher : BackgroundService
     private readonly HashSet<short> _mapped = [];
     private readonly HashSet<short> _unmapped = [];
     private readonly Dictionary<short, long> _maintenanceDue = [];
-    private readonly Dictionary<short, long> _recoveryDue = [];
+    private readonly Dictionary<short, MailOutboxRecovery> _recoveries = [];
     private readonly MailSenderPauses _pauses = new();
     private readonly ITenantDatabaseRouter _router;
     private readonly IServiceScopeFactory _scopes;
@@ -99,9 +99,9 @@ internal sealed class MailOutboxTenantDispatcher : BackgroundService
         await base.StartAsync(cancellationToken);
     }
 
-    // One batch of one database. Found work only when an item was claimed:
-    // the passes rerun such a database at once, after a pass of every other
-    // due database.
+    // One batch of one database. Found work only when an item was claimed or
+    // a full batch of expired submissions was swept: the passes rerun such a
+    // database at once, after a pass of every other due database.
     internal async ValueTask<bool> PassAsync(
         TenantDatabase database,
         CancellationToken cancellationToken
@@ -112,11 +112,8 @@ internal sealed class MailOutboxTenantDispatcher : BackgroundService
         {
             return false;
         }
-        bool found =
-            await worker.DispatchAsync(
-                TakeRecovery(database.Index),
-                cancellationToken
-            ) > 0;
+        MailOutboxPass pass = await Recovery(database.Index)
+            .DispatchAsync(worker, cancellationToken);
         if (TakeMaintenance(database.Index))
         {
             try
@@ -135,7 +132,7 @@ internal sealed class MailOutboxTenantDispatcher : BackgroundService
                 );
             }
         }
-        return found;
+        return pass.Claimed > 0 || pass.SweptFull;
     }
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
@@ -230,17 +227,15 @@ internal sealed class MailOutboxTenantDispatcher : BackgroundService
         }
     }
 
-    private bool TakeRecovery(short index)
+    private MailOutboxRecovery Recovery(short index)
     {
-        long now = _clock.GetUtcNow().UtcTicks;
         lock (_gate)
         {
-            if (_recoveryDue.TryGetValue(index, out long due) && now < due)
+            if (!_recoveries.TryGetValue(index, out MailOutboxRecovery? found))
             {
-                return false;
+                _recoveries[index] = found = new(_clock);
             }
-            _recoveryDue[index] = now + MailOutboxWorker.RecoveryInterval.Ticks;
-            return true;
+            return found;
         }
     }
 }

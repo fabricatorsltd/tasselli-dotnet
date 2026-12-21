@@ -41,31 +41,23 @@ internal sealed class MailOutboxWorker(
     private short? DatabaseIndex => databaseIndex;
 
     /// <summary>
-    /// Sweeps expired submissions, then claims and sends one batch. Returns the
-    /// number of items claimed. The hosted loop calls it; tests and manual
-    /// drains may call it directly.
+    /// Sweeps expired submissions, then claims and sends one batch, expired
+    /// leases first. Returns the number of items claimed. Tests and manual
+    /// drains call it; the hosted loops go through MailOutboxRecovery.
     /// </summary>
-    public Task<int> DispatchOnceAsync(
+    public async Task<int> DispatchOnceAsync(
         CancellationToken stoppingToken = default
-    ) => DispatchAsync(true, stoppingToken);
+    ) => (await DispatchAsync(true, stoppingToken)).Claimed;
 
-    // The hosted loops run the sweep and the expired-lease read only when a
-    // recovery is due (every RecoveryInterval), not on every tick or batch.
-    internal static readonly TimeSpan RecoveryInterval = TimeSpan.FromSeconds(
-        30
-    );
-
-    internal async Task<int> DispatchAsync(
+    // With recover, the sweep and the expired-lease read run too.
+    internal async Task<MailOutboxPass> DispatchAsync(
         bool recover,
         CancellationToken stoppingToken
     )
     {
         MailOutboxOptions settings = options.Value;
-        if (recover)
-        {
-            await SweepAsync(settings, stoppingToken);
-        }
-        MailOutboxRecord[] rows = await ClaimAsync(
+        bool swept = recover && await SweepAsync(settings, stoppingToken);
+        (MailOutboxRecord[] rows, bool left) = await ClaimAsync(
             settings,
             recover,
             stoppingToken
@@ -78,7 +70,7 @@ internal sealed class MailOutboxWorker(
             },
             async (row, _) => await ProcessAsync(row, settings, stoppingToken)
         );
-        return rows.Length;
+        return new(rows.Length, swept, left);
     }
 
     /// <summary>
@@ -368,7 +360,10 @@ internal sealed class MailOutboxWorker(
 
     private long Now() => clock.GetUtcNow().UtcTicks;
 
-    private async Task<MailOutboxRecord[]> ClaimAsync(
+    // Expired leases first, so a pending backlog never holds them back. Left
+    // is true when expired leases that could be claimed remain, or when the
+    // read came back full and may hide some.
+    private async Task<(MailOutboxRecord[] Rows, bool Left)> ClaimAsync(
         MailOutboxOptions settings,
         bool includeExpired,
         CancellationToken cancellationToken
@@ -399,29 +394,38 @@ internal sealed class MailOutboxWorker(
                 .Select(row => new { row.Id, row.Sender })
                 .ToArrayAsync(cancellationToken)
             : [];
-        Guid[] candidates =
+        Guid[] recovered =
+        [
+            .. expired
+                .Where(candidate => Paused(candidate.Sender, now) is null)
+                .Select(candidate => candidate.Id),
+        ];
+        Guid[] due =
         [
             .. pending
-                .Concat(expired)
                 .Where(candidate => Paused(candidate.Sender, now) is null)
                 .Select(candidate => candidate.Id)
-                .Distinct(),
+                .Except(recovered),
         ];
-        RandomNumberGenerator.Shuffle(candidates.AsSpan());
+        RandomNumberGenerator.Shuffle(recovered.AsSpan());
+        RandomNumberGenerator.Shuffle(due.AsSpan());
+        Guid[] candidates = [.. recovered, .. due];
+        bool left = expired.Length == take;
         var token = Guid.NewGuid();
         long until = now + settings.Lease.Ticks;
         int won = 0;
-        foreach (Guid id in candidates)
+        for (int index = 0; index < candidates.Length; index++)
         {
             if (won >= settings.BatchSize)
             {
+                left |= index < recovered.Length;
                 break;
             }
             try
             {
                 won += await ClaimRowAsync(
                     set,
-                    id,
+                    candidates[index],
                     now,
                     token,
                     until,
@@ -431,22 +435,26 @@ internal sealed class MailOutboxWorker(
             catch (DbException)
             {
                 // A lock conflict or deadlock loses this claim only.
+                left |= index < recovered.Length;
             }
         }
         MailTelemetry.OutboxClaimed.Add(won);
-        return won == 0
-            ? []
-            : await set.AsNoTracking()
-                .Where(row =>
-                    row.LeaseToken == token
-                    && row.State == MailOutboxState.Leased
-                )
-                .ToArrayAsync(cancellationToken);
+        MailOutboxRecord[] rows =
+            won == 0
+                ? []
+                : await set.AsNoTracking()
+                    .Where(row =>
+                        row.LeaseToken == token
+                        && row.State == MailOutboxState.Leased
+                    )
+                    .ToArrayAsync(cancellationToken);
+        return (rows, left);
     }
 
     // Expired Submitting rows: the node may have sent the mail, so the
-    // outcome is unknown. The lease token stays for a late completion.
-    private async Task SweepAsync(
+    // outcome is unknown. The lease token stays for a late completion. Returns
+    // whether the read came back full, so more rows may wait.
+    private async Task<bool> SweepAsync(
         MailOutboxOptions settings,
         CancellationToken cancellationToken
     )
@@ -509,6 +517,7 @@ internal sealed class MailOutboxWorker(
                 expired: now
             );
         }
+        return rows.Length == settings.BatchSize;
     }
 
     private async Task ProcessAsync(
@@ -1669,6 +1678,54 @@ internal sealed class MailOutboxWorker(
         public MailDeliveryStatus LogStatus { get; init; }
         public MailDeliveryRecord? Log { get; init; }
         public ObserverCall Observer { get; init; }
+    }
+}
+
+/// <summary>
+/// What one batch did: the items claimed, whether the sweep of expired
+/// submissions came back full (its rows were marked, so another run makes
+/// progress), and whether expired leases were left behind.
+/// </summary>
+internal readonly record struct MailOutboxPass(
+    int Claimed,
+    bool SweptFull,
+    bool ExpiredLeft
+);
+
+/// <summary>
+/// When the hosted loops run the sweep and the expired-lease read of one
+/// database: every Interval, and again with the next batch while a backlog of
+/// expired rows is left. Not thread-safe; a database runs one pass at a time.
+/// </summary>
+internal sealed class MailOutboxRecovery(TimeProvider clock)
+{
+    public static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
+
+    private long _due;
+    private bool _failed;
+
+    public async Task<MailOutboxPass> DispatchAsync(
+        MailOutboxWorker worker,
+        CancellationToken cancellationToken
+    )
+    {
+        long now = clock.GetUtcNow().UtcTicks;
+        if (now < _due)
+        {
+            return await worker.DispatchAsync(false, cancellationToken);
+        }
+        long next = now + Interval.Ticks;
+        // A first failure leaves the recovery due for the next batch; while it
+        // keeps failing it waits for the interval, so pending mail still goes.
+        _due = _failed ? next : now;
+        _failed = true;
+        MailOutboxPass pass = await worker.DispatchAsync(
+            true,
+            cancellationToken
+        );
+        _failed = false;
+        _due = pass.SweptFull || pass.ExpiredLeft ? now : next;
+        return pass;
     }
 }
 

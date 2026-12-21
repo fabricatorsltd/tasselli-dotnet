@@ -518,7 +518,7 @@ public sealed class MailOutboxTests
         );
         fixture.Clock.Advance(TimeSpan.FromSeconds(10));
 
-        Assert.Equal(0, await dispatcher.HostedBatchAsync());
+        Assert.Equal(0, (await dispatcher.HostedBatchAsync()).Claimed);
 
         Assert.Equal(
             MailOutboxState.Submitting,
@@ -527,7 +527,7 @@ public sealed class MailOutboxTests
         Assert.Equal(MailOutboxState.Leased, await StateAsync(expiredLease));
         fixture.Clock.Advance(TimeSpan.FromSeconds(21));
 
-        Assert.Equal(1, await dispatcher.HostedBatchAsync());
+        Assert.Equal(1, (await dispatcher.HostedBatchAsync()).Claimed);
 
         Assert.Equal(
             MailOutboxState.UnknownOutcome,
@@ -613,6 +613,219 @@ public sealed class MailOutboxTests
         Assert.Equal(["failed"], observer.Calls);
         Assert.True(savepoints.Count > 0);
     }
+
+    [Fact]
+    public async Task TheHostedLoopRecoversABacklogOfExpiredRowsInOneTick()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        // One tick only: the clock stands still and the next poll is far.
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            options => options.PollInterval = TimeSpan.FromMinutes(5)
+        );
+        await ExpiredAsync(fixture, provider, 35, MailOutboxState.Leased);
+        await ExpiredAsync(fixture, provider, 25, MailOutboxState.Submitting);
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+
+        await dispatcher.StartAsync(default);
+        try
+        {
+            for (int wait = 0; wait < 100; wait++)
+            {
+                if (await ExpiredCountAsync(fixture) == 0)
+                {
+                    break;
+                }
+                await Task.Delay(100);
+            }
+        }
+        finally
+        {
+            await dispatcher.StopAsync(default);
+        }
+
+        Assert.Equal(0, await ExpiredCountAsync(fixture));
+        Assert.Equal(35, transport.Sent.Count);
+    }
+
+    [Fact]
+    public async Task ExpiredLeasesGoBeforeAPendingBacklog()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(transport);
+        IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
+        await ExpiredAsync(fixture, provider, 12, MailOutboxState.Leased);
+        for (int index = 0; index < 40; index++)
+        {
+            await outbox.EnqueueAndSaveAsync(
+                MailOutboxFixture.Item("p" + index + "@example.test")
+            );
+        }
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+
+        Assert.Equal(
+            new MailOutboxPass(10, false, true),
+            await dispatcher.HostedBatchAsync()
+        );
+        Assert.Equal(
+            new MailOutboxPass(10, false, false),
+            await dispatcher.HostedBatchAsync()
+        );
+
+        Assert.Equal(0, await ExpiredCountAsync(fixture));
+        Assert.Equal(
+            8,
+            transport.Sent.Count(mail => mail.To[0].StartsWith('p'))
+        );
+    }
+
+    [Fact]
+    public async Task ExpiredRowsOfAPausedSenderNeverKeepTheLoopRunning()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport
+        {
+            Behavior = (_, _) =>
+                throw new MailSubmissionException(
+                    MailFailure.Throttled,
+                    retryAfter: TimeSpan.FromMinutes(10),
+                    statusCode: 429
+                ),
+        };
+        await using ServiceProvider provider = fixture.Services(transport);
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+        await ExpiredAsync(fixture, provider, 5, MailOutboxState.Leased);
+
+        Assert.Equal(default, await dispatcher.HostedBatchAsync());
+
+        // A read full of them may hide others: due again, at the next poll.
+        await ExpiredAsync(fixture, provider, 30, MailOutboxState.Leased);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Equal(
+            new MailOutboxPass(0, false, true),
+            await dispatcher.HostedBatchAsync()
+        );
+        Assert.Single(transport.Sent);
+    }
+
+    [Fact]
+    public async Task AFailedSweepIsRetriedAtTheNextPollAndThenEveryThirtySeconds()
+    {
+        var sweeps = new SweepReads();
+        await using var fixture = new MailOutboxFixture(interceptors: sweeps);
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(transport);
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+        await ExpiredAsync(fixture, provider, 1, MailOutboxState.Submitting);
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        async Task FailsAsync() =>
+            await Assert.ThrowsAsync<TimeoutException>(() =>
+                dispatcher.HostedBatchAsync()
+            );
+        var poll = TimeSpan.FromSeconds(5);
+        sweeps.Failing = true;
+
+        await FailsAsync();
+        fixture.Clock.Advance(poll);
+        await FailsAsync();
+        fixture.Clock.Advance(poll);
+
+        // Still failing: no sweep at this poll, and the pending mail goes.
+        Assert.Equal(1, (await dispatcher.HostedBatchAsync()).Claimed);
+        Assert.Equal(2, sweeps.Count);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(25));
+        await FailsAsync();
+        fixture.Clock.Advance(poll);
+        await dispatcher.HostedBatchAsync();
+        Assert.Equal(3, sweeps.Count);
+
+        sweeps.Failing = false;
+        fixture.Clock.Advance(TimeSpan.FromSeconds(25));
+        await dispatcher.HostedBatchAsync();
+        Assert.Equal(0, await ExpiredCountAsync(fixture));
+
+        // A success starts over: the next failure is retried at once.
+        sweeps.Failing = true;
+        fixture.Clock.Advance(TimeSpan.FromSeconds(30));
+        await FailsAsync();
+        await FailsAsync();
+    }
+
+    [Fact]
+    public async Task TheHostedLoopSweepsOnceWhileTheIntervalRuns()
+    {
+        var sweeps = new SweepReads();
+        await using var fixture = new MailOutboxFixture(interceptors: sweeps);
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            options => options.PollInterval = TimeSpan.FromMilliseconds(100)
+        );
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+
+        await dispatcher.StartAsync(default);
+        try
+        {
+            // Each mail needs a later poll than the one before.
+            for (int mail = 1; mail <= 3; mail++)
+            {
+                await provider
+                    .GetRequiredService<IMailOutbox>()
+                    .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+                for (
+                    int wait = 0;
+                    wait < 300 && transport.Sent.Count < mail;
+                    wait++
+                )
+                {
+                    await Task.Delay(50);
+                }
+                Assert.Equal(mail, transport.Sent.Count);
+            }
+        }
+        finally
+        {
+            await dispatcher.StopAsync(default);
+        }
+
+        Assert.Equal(1, sweeps.Count);
+    }
+
+    [Fact]
+    public Task SqliteTwoDispatchersRecoverAnExpiredBacklogOnce() =>
+        TwoDispatchersRecoverAnExpiredBacklogOnceAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresTwoDispatchersRecoverAnExpiredBacklogOnce() =>
+        TwoDispatchersRecoverAnExpiredBacklogOnceAsync(true);
 
     [Fact]
     public async Task AHostWriterKeepsTheAutomaticSavepoints()
@@ -2066,6 +2279,94 @@ public sealed class MailOutboxTests
         }
     }
 
+    private static async Task TwoDispatchersRecoverAnExpiredBacklogOnceAsync(
+        bool postgres
+    )
+    {
+        await using var fixture = new MailOutboxFixture(postgres);
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider first = fixture.Services(transport);
+        await using ServiceProvider second = fixture.Services(transport);
+        await ExpiredAsync(fixture, first, 35, MailOutboxState.Leased);
+
+        for (
+            int round = 0;
+            round < 20 && await ExpiredCountAsync(fixture) > 0;
+            round++
+        )
+        {
+            await Task.WhenAll(
+                new[] { first, second }.Select(provider =>
+                    Task.Run(() => Dispatcher(provider).HostedBatchAsync())
+                )
+            );
+        }
+
+        Assert.Equal(0, await ExpiredCountAsync(fixture));
+        Assert.Equal(35, transport.Sent.Count);
+        Assert.Equal(
+            35,
+            transport.Sent.Select(mail => mail.MessageId).Distinct().Count()
+        );
+    }
+
+    // Items a stopped node left behind with a lease that ran out.
+    private static async Task ExpiredAsync(
+        MailOutboxFixture fixture,
+        ServiceProvider provider,
+        int count,
+        MailOutboxState state
+    )
+    {
+        var ids = new List<Guid>();
+        for (int index = 0; index < count; index++)
+        {
+            ids.Add(
+                (
+                    await provider
+                        .GetRequiredService<IMailOutbox>()
+                        .EnqueueAndSaveAsync(
+                            MailOutboxFixture.Item(
+                                "e" + index + "@example.test"
+                            )
+                        )
+                ).ItemId
+            );
+        }
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        long expired = fixture.Clock.GetUtcNow().UtcTicks - 1;
+        foreach (Guid id in ids)
+        {
+            await context
+                .Set<MailOutboxRecord>()
+                .Where(row => row.Id == id)
+                .ExecuteUpdateAsync(update =>
+                    update
+                        .SetProperty(row => row.State, state)
+                        .SetProperty(row => row.Attempts, 1)
+                        .SetProperty(row => row.LeaseToken, Guid.NewGuid())
+                        .SetProperty(row => row.LeaseExpiresUtcTicks, expired)
+                );
+        }
+    }
+
+    private static async Task<int> ExpiredCountAsync(MailOutboxFixture fixture)
+    {
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        return await context
+            .Set<MailOutboxRecord>()
+            .CountAsync(row =>
+                (
+                    row.State == MailOutboxState.Leased
+                    || row.State == MailOutboxState.Submitting
+                )
+                && row.LeaseExpiresUtcTicks <= now
+            );
+    }
+
     private static Action<MailOutboxOptions> Fast(
         Action<MailOutboxOptions> configure
     ) =>
@@ -2288,6 +2589,45 @@ internal sealed class WithoutSavepoints(
         MailOutboxContext context = inner.CreateDbContext();
         context.Database.AutoSavepointsEnabled = false;
         return context;
+    }
+}
+
+// Counts the reads of the sweep, which alone selects the bookkeeping columns
+// without the payload, and fails them on demand.
+internal sealed class SweepReads
+    : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+{
+    private int _count;
+
+    public int Count => Volatile.Read(ref _count);
+
+    public bool Failing { get; set; }
+
+    public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+        DbCommand command,
+        Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+        Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<DbDataReader> result,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (
+            command.CommandText.Contains(
+                "UnknownAttempts",
+                StringComparison.Ordinal
+            )
+            && !command.CommandText.Contains(
+                "RenderedPayload",
+                StringComparison.Ordinal
+            )
+        )
+        {
+            Interlocked.Increment(ref _count);
+            if (Failing)
+            {
+                throw new TimeoutException();
+            }
+        }
+        return ValueTask.FromResult(result);
     }
 }
 
