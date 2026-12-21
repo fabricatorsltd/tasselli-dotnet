@@ -195,6 +195,14 @@ Dopo l'aggiornamento, un BFF SvelteKit che genera il proprio `traceparent` deve
 essere reso attendibile in questo modo. Altrimenti l'API avvia una nuova traccia
 e l'id mostrato dal BFF differisce da `X-Tasselli-TraceId`.
 
+## Ordine del gate di accesso
+
+`AddTasselliAccess` installa la risoluzione dell'indirizzo e il gate dopo la
+correlazione delle richieste, quindi i log del gate riportano l'id di traccia.
+Registrare un filtro marcato `IRequestCorrelationStartupFilter` dopo
+`AddTasselliAccess` fa fallire l'avvio (vedi
+[i controlli all'avvio](/tasselli-dotnet/0.37.0/en/conditional-access#start-checks)).
+
 ## Contratto dei tempi di risposta
 
 Server-Timing descrive il lavoro del backend fino **all'inizio della
