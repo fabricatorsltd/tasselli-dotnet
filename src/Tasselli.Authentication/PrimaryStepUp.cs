@@ -140,7 +140,8 @@ public sealed partial class StrongAuthenticationService
             cancellationToken,
             consumeChallenge: false,
             authenticatedAt: actor.AuthenticatedAt,
-            recentProviderSession: recentProviderSession
+            recentProviderSession: recentProviderSession,
+            stored: account
         );
     }
 

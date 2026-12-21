@@ -524,7 +524,8 @@ public sealed partial class StrongAuthenticationService
                 challenge,
                 "Authentication.DeviceKeyVerified",
                 Apply,
-                cancellationToken
+                cancellationToken,
+                stored: account
             );
             return null;
         }
@@ -537,7 +538,8 @@ public sealed partial class StrongAuthenticationService
             achieved,
             Apply,
             cancellationToken,
-            eventCode: "Authentication.DeviceKeyVerified"
+            eventCode: "Authentication.DeviceKeyVerified",
+            stored: account
         );
     }
 
@@ -815,7 +817,8 @@ public sealed partial class StrongAuthenticationService
             cancellationToken,
             actionChallengeId: state.ActionChallengeId,
             eventCode: "Authentication.DeviceKeyVerified",
-            factorId: key.Id
+            factorId: key.Id,
+            stored: account
         );
     }
 

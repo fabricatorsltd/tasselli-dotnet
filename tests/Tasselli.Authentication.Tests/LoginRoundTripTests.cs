@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -110,6 +111,88 @@ public sealed class LoginRoundTripTests
         );
         Assert.False(await IndexedAsync(f, "passkey-1"));
         Assert.True(await IndexedAsync(f, "passkey-2"));
+    }
+
+    // A step-up and its redemption: two commits, neither of which touches the
+    // index rows.
+    [Theory]
+    [InlineData(StrongAuthenticationMethods.Totp)]
+    [InlineData(StrongAuthenticationMethods.DeviceKey)]
+    public async Task AStepUpAndItsRedemptionLeaveTheIndexAlone(
+        StrongAuthenticationMethods method
+    )
+    {
+        await using var h = new DeviceKeyHarness();
+        await h.InitializeAsync();
+        using ECDsa key = h.NewKey();
+        DeviceKeyChallenge enroll =
+            await h.Service.BeginDeviceKeyEnrollmentAsync("iPhone");
+        await h.Service.CompleteDeviceKeyEnrollmentAsync(
+            enroll.ChallengeId,
+            DeviceKeyHarness.PublicKey(key),
+            DeviceKeyHarness.Sign(key, enroll)
+        );
+        string secret = Totp.CreateSecret();
+        AuthenticationAccount account = await h.AccountAsync();
+        Assert.True(
+            await h.F.Store.TryCommitAsync(
+                new(
+                    account with
+                    {
+                        Totp = new(
+                            "totp",
+                            "Authenticator",
+                            secret,
+                            0,
+                            h.F.Clock.GetUtcNow()
+                        ),
+                    },
+                    account.Version,
+                    null,
+                    h.F.Clock.GetUtcNow(),
+                    5,
+                    "Authentication.TotpEnrolled"
+                ),
+                default
+            )
+        );
+
+        h.F.Commands.Clear();
+        AuthenticationTicket ticket;
+        if (method == StrongAuthenticationMethods.Totp)
+        {
+            AuthenticationOptions begun =
+                await h.Service.BeginVerificationAsync(method);
+            ticket = await h.Service.CompleteVerificationAsync(
+                begun.ChallengeId,
+                h.F.Code(secret)
+            );
+        }
+        else
+        {
+            DeviceKeyChallenge begun =
+                await h.Service.BeginDeviceKeyStepUpAsync(
+                    DeviceKeyHarness.KeyId(key)
+                );
+            ticket = await h.Service.CompleteDeviceKeyStepUpAsync(
+                begun.ChallengeId,
+                DeviceKeyHarness.Sign(key, begun)
+            );
+        }
+        await h.Service.RedeemAsync(
+            ticket.Token,
+            h.F.Subject,
+            AuthenticationPurpose.StepUp
+        );
+
+        Assert.Equal(2, h.F.Commands.Of("UPDATE", "\"ProtectedPayload\""));
+        Assert.Equal(0, h.F.Commands.Of("", "authentication_credentials"));
+        await using StrongAuthenticationTests.AuthenticationContext context =
+            h.F.Factory.CreateDbContext();
+        Assert.Equal(
+            1,
+            await context.Set<AuthenticationCredentialRecord>().CountAsync()
+        );
     }
 
     private static PasskeyCredential Passkey(string id, DateTimeOffset now) =>

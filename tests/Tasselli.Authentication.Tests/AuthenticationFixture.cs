@@ -25,6 +25,7 @@ public sealed partial class StrongAuthenticationTests
             new("cloud", TestUserIds.Of("user-1"));
         public TestClock Clock { get; } = new();
         public AuditFailure Failure { get; } = new();
+        public StoreCommands Commands { get; } = new();
         public AuthenticationFactory Factory { get; }
         public EfStrongAuthenticationStore<AuthenticationContext> Store { get; }
         public IAuthenticationStateProtector StateProtector { get; } =
@@ -50,7 +51,10 @@ public sealed partial class StrongAuthenticationTests
                     "Data Source=" + Path + ";Pooling=False;Default Timeout=30"
                 );
             }
-            Factory = new(options.AddInterceptors(Failure).Options, access);
+            Factory = new(
+                options.AddInterceptors(Failure, Commands).Options,
+                access
+            );
             Store = new(Factory, StateProtector);
             Authority = new(
                 new(

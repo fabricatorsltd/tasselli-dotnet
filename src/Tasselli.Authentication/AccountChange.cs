@@ -113,7 +113,8 @@ public sealed partial class StrongAuthenticationService
                     "Authentication.AccountChangeProofRecovery",
                 _ => "Authentication.AccountChangeProofPrimary",
             },
-            cancellationToken
+            cancellationToken,
+            stored: account
         );
         return new(
             subject,

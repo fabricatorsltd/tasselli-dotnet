@@ -1134,7 +1134,8 @@ public sealed partial class StrongAuthenticationService(
             cancellationToken,
             consumeChallenge: false,
             authenticatedAt: authenticatedAt,
-            remembered: grant
+            remembered: grant,
+            stored: account
         );
     }
 
@@ -1524,7 +1525,8 @@ public sealed partial class StrongAuthenticationService(
                 challenge,
                 "Authentication.Verified",
                 apply,
-                cancellationToken
+                cancellationToken,
+                stored: account
             );
             return null;
         }
@@ -1539,7 +1541,8 @@ public sealed partial class StrongAuthenticationService(
             cancellationToken,
             factorId: challenge.Method == StrongAuthenticationMethods.Totp
                 ? account.Totp?.Id
-                : null
+                : null,
+            stored: account
         );
     }
 
@@ -1652,7 +1655,8 @@ public sealed partial class StrongAuthenticationService(
             account.SecurityVersion,
             null,
             "Authentication.ProofRedeemed",
-            cancellationToken
+            cancellationToken,
+            stored: account
         );
         if (weak)
         {
@@ -1889,6 +1893,9 @@ public sealed partial class StrongAuthenticationService(
             )
                 ? Used(fresh)
                 : throw Error("Authentication.InvalidProof");
+        // Never verified.Account: a host's verifier may return another copy.
+        // A discoverable login has no read of its own, so its index is
+        // synchronized.
         if (!mint)
         {
             await CommitRetryingAsync(
@@ -1896,7 +1903,8 @@ public sealed partial class StrongAuthenticationService(
                 challenge,
                 "Authentication.Verified",
                 Apply,
-                token
+                token,
+                stored: expected
             );
             return null;
         }
@@ -1909,7 +1917,8 @@ public sealed partial class StrongAuthenticationService(
             achieved,
             Apply,
             token,
-            factorId: asserted.Id
+            factorId: asserted.Id,
+            stored: expected
         );
     }
 
@@ -2020,7 +2029,8 @@ public sealed partial class StrongAuthenticationService(
     }
 
     // A factor enrollment: the same retry rule as a completion, with the
-    // change rebuilt (and its checks repeated) on each fresh read.
+    // change rebuilt (and its checks repeated) on each fresh read. stored,
+    // when given, is the store's own read at the version of read.
     private async Task CommitRetryingAsync(
         AuthenticationAccount read,
         AuthenticationChallenge? challenge,
@@ -2028,7 +2038,8 @@ public sealed partial class StrongAuthenticationService(
         Func<AuthenticationAccount, AuthenticationAccount> rebuild,
         CancellationToken token,
         Guid? keepSession = null,
-        Func<ImmutableArray<string>>? followedBy = null
+        Func<ImmutableArray<string>>? followedBy = null,
+        AuthenticationAccount? stored = null
     )
     {
         AuthenticationAccount changed = rebuild(read);
@@ -2046,7 +2057,8 @@ public sealed partial class StrongAuthenticationService(
                     eventCode,
                     token,
                     keepSession,
-                    followedBy?.Invoke() ?? []
+                    followedBy?.Invoke() ?? [],
+                    stored
                 )
             )
             {
@@ -2063,6 +2075,7 @@ public sealed partial class StrongAuthenticationService(
             changed = rebuild(fresh);
             expectedVersion = fresh.Version;
             priorSecurityVersion = fresh.SecurityVersion;
+            stored = fresh;
         }
     }
 
@@ -2626,7 +2639,8 @@ public sealed partial class StrongAuthenticationService(
         AuthenticationChallenge? challenge,
         string eventCode,
         CancellationToken token,
-        Guid? keepSession = null
+        Guid? keepSession = null,
+        AuthenticationAccount? stored = null
     )
     {
         if (
@@ -2637,7 +2651,8 @@ public sealed partial class StrongAuthenticationService(
                 challenge,
                 eventCode,
                 token,
-                keepSession
+                keepSession,
+                stored: stored
             )
         )
         {

@@ -43,6 +43,7 @@ public sealed partial class PasskeyTests
         AuthenticationOptions stepUp = await service.BeginVerificationAsync(
             StrongAuthenticationMethods.Passkey
         );
+        fixture.Commands.Clear();
         AuthenticationTicket ticket = await service.CompletePasskeyStepUpAsync(
             stepUp.ChallengeId,
             device.Assert(stepUp.PublicKeyJson)
@@ -52,6 +53,9 @@ public sealed partial class PasskeyTests
             fixture.Subject,
             AuthenticationPurpose.StepUp
         );
+        // Neither commit changed a credential id, so the index rows of the
+        // account are not read or rewritten.
+        Assert.Equal(0, fixture.Commands.Of("", "authentication_credentials"));
         Assert.Equal(
             AuthenticationAssurance.PhishingResistant,
             proof.Assurance
@@ -62,6 +66,59 @@ public sealed partial class PasskeyTests
                 stepUp.ChallengeId,
                 device.Assert(stepUp.PublicKeyJson)
             )
+        );
+    }
+
+    // A host's verifier hands back its own copy of the account, here with one
+    // more passkey: the commit writes it, so the index gets its row.
+    [Fact]
+    public async Task AVerifierThatChangesTheCredentialsStillUpdatesTheIndex()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Passkey,
+            new AddingVerifier(Verifier(fixture, services))
+        );
+        using var device = new SoftwareAuthenticator();
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+        await service.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            device.Register(registration.PublicKeyJson),
+            "Device passkey"
+        );
+        fixture.Authority.Policy = fixture.Authority.Policy with
+        {
+            AllowStepUpFromExistingSession = true,
+        };
+        AuthenticationOptions stepUp = await service.BeginVerificationAsync(
+            StrongAuthenticationMethods.Passkey
+        );
+        await service.CompletePasskeyStepUpAsync(
+            stepUp.ChallengeId,
+            device.Assert(stepUp.PublicKeyJson)
+        );
+
+        Assert.Equal(
+            2,
+            (await fixture.Store.ReadAsync(fixture.Subject, default))!
+                .Passkeys
+                .Length
+        );
+        Assert.Equal(
+            fixture.Subject,
+            (
+                await fixture.Store.FindByPasskeyAsync(
+                    fixture.Subject.Authority,
+                    AddingVerifier.Added,
+                    default
+                )
+            )?.Subject
         );
     }
 
@@ -1397,5 +1454,64 @@ public sealed partial class PasskeyTests
             int maximumAttempts,
             CancellationToken cancellationToken
         ) => throw new NotSupportedException();
+    }
+
+    private sealed class AddingVerifier(IPasskeyVerifier inner)
+        : IPasskeyVerifier
+    {
+        public const string Added = "added-by-the-verifier";
+
+        public Task<PasskeyOptions> CreateRegistrationAsync(
+            AuthenticationAccount account,
+            CancellationToken cancellationToken
+        ) => inner.CreateRegistrationAsync(account, cancellationToken);
+
+        public Task<PasskeyCredential> VerifyRegistrationAsync(
+            AuthenticationAccount account,
+            string state,
+            string credentialJson,
+            CancellationToken cancellationToken
+        ) =>
+            inner.VerifyRegistrationAsync(
+                account,
+                state,
+                credentialJson,
+                cancellationToken
+            );
+
+        public Task<PasskeyOptions> CreateAssertionAsync(
+            string authority,
+            AuthenticationAccount? account,
+            CancellationToken cancellationToken
+        ) => inner.CreateAssertionAsync(authority, account, cancellationToken);
+
+        public async Task<VerifiedPasskey> VerifyAssertionAsync(
+            string authority,
+            AuthenticationAccount? account,
+            string state,
+            string credentialJson,
+            CancellationToken cancellationToken
+        )
+        {
+            VerifiedPasskey verified = await inner.VerifyAssertionAsync(
+                authority,
+                account,
+                state,
+                credentialJson,
+                cancellationToken
+            );
+            return verified with
+            {
+                Account = verified.Account with
+                {
+                    Passkeys = verified.Account.Passkeys.Add(
+                        verified.Credential with
+                        {
+                            Id = Added,
+                        }
+                    ),
+                },
+            };
+        }
     }
 }
