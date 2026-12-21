@@ -1,4 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Tasselli.Detection.EntityFrameworkCore;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -20,5 +23,52 @@ public sealed class DetectionRoundTripTests
 
         Assert.NotEmpty(await f.MarkersAsync());
         Assert.Equal(0, savepoints.Created);
+    }
+
+    [Fact]
+    public async Task AFlushThatCommitsDeliveriesWakesTheDispatcherAndAQuietOneDoesNot()
+    {
+        await using var f = new SignalFixture();
+        var wake = new AlertDispatchWake();
+        var store = new EfSignalStore<SignalTestContext>(
+            f,
+            f.Crypto,
+            f.SignalCodec,
+            f.AlertCodec,
+            f.Admission,
+            Options.Create(f.Options),
+            f.Clock,
+            NullLogger<EfSignalStore<SignalTestContext>>.Instance,
+            wake
+        );
+
+        await store.WriteAsync(
+            [f.Signal("rule.a", source: "10.0.0.1")],
+            default
+        );
+
+        Assert.NotEmpty(await f.DeliveryRowsAsync());
+        Assert.True(
+            await wake.WaitAsync(
+                TimeSpan.FromSeconds(30),
+                TimeProvider.System,
+                default
+            )
+        );
+
+        // The same signal again only counts on the marker: no new delivery.
+        int rows = (await f.DeliveryRowsAsync()).Count;
+        await store.WriteAsync(
+            [f.Signal("rule.a", source: "10.0.0.1")],
+            default
+        );
+        Assert.Equal(rows, (await f.DeliveryRowsAsync()).Count);
+        Assert.False(
+            await wake.WaitAsync(
+                TimeSpan.FromMilliseconds(200),
+                TimeProvider.System,
+                default
+            )
+        );
     }
 }

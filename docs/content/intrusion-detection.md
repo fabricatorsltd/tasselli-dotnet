@@ -1149,7 +1149,11 @@ again after `FlushInterval` plus your longest node clock skew.
 Every node runs the signal queue, the dispatcher and the sweep. The dispatcher
 leases each delivery by a compare-and-swap, so two nodes never deliver the same
 row at the same time, and a lease that expires while a sink still works lets
-another node send it again: make your receiver idempotent on the alert `id`. The
+another node send it again: make your receiver idempotent on the alert `id`. A
+dispatcher that finds nothing to deliver polls every second at first, then waits
+longer up to 15 seconds, and never past the next retry or lease expiry. It is
+woken at once by an alert its own node commits; an alert another node commits
+waits at most 15 seconds for this one. The
 registry is sharded in 64 rows and each node reloads changed shards every
 `RefreshInterval`, so a new decoy is recognized on every node within one
 interval. Honeypot counting, the mail digest limit and the caps are per node, as

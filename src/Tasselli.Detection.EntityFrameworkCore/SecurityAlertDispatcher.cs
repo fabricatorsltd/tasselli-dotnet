@@ -46,13 +46,18 @@ internal sealed class SecurityAlertDispatcher<TContext>(
     IAlertPlaintextCodec codec,
     IOptions<DetectionOptions> options,
     TimeProvider clock,
-    ILogger<SecurityAlertDispatcher<TContext>> logger
+    ILogger<SecurityAlertDispatcher<TContext>> logger,
+    AlertDispatchWake? wake = null
 ) : BackgroundService
     where TContext : DbContext
 {
     internal const int BatchSize = 20;
     internal const int Parallelism = 4;
     internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
+
+    // The wait doubles while a pass finds nothing to claim, up to this, and
+    // never passes the next retry or lease expiry.
+    internal static readonly TimeSpan IdleCeiling = TimeSpan.FromSeconds(15);
     internal static readonly TimeSpan Lease = TimeSpan.FromMinutes(3);
     internal static readonly TimeSpan FirstBackoff = TimeSpan.FromSeconds(1);
     internal static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(15);
@@ -62,6 +67,10 @@ internal sealed class SecurityAlertDispatcher<TContext>(
 
     private const int MarkAttempts = 3;
 
+    private static readonly TimeSpan MinimumWait = TimeSpan.FromMilliseconds(
+        100
+    );
+
     // Lease must exceed SinkTimeout plus MarkTimeout with a margin.
     private static readonly TimeSpan MarkTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan SinkTimeout = TimeSpan.FromSeconds(60);
@@ -69,6 +78,7 @@ internal sealed class SecurityAlertDispatcher<TContext>(
     private readonly Dictionary<string, ISecurityAlertSink> _sinks = Index(
         sinks
     );
+    private readonly AlertDispatchWake _wake = wake ?? new AlertDispatchWake();
 
     /// <summary>
     /// Claims and delivers one batch and returns the number of rows claimed.
@@ -136,17 +146,35 @@ internal sealed class SecurityAlertDispatcher<TContext>(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using PeriodicTimer timer = new(PollInterval, clock);
+        TimeSpan idle = PollInterval;
         try
         {
-            do
+            while (true)
             {
+                TimeSpan wait = PollInterval;
                 try
                 {
-                    while (
-                        await DispatchOnceAsync(stoppingToken) == BatchSize
+                    int claimed = 0;
+                    int pass;
+                    do
+                    {
+                        pass = await DispatchOnceAsync(stoppingToken);
+                        claimed += pass;
+                    } while (
+                        pass == BatchSize
                         && !stoppingToken.IsCancellationRequested
-                    ) { }
+                    );
+                    if (claimed > 0)
+                    {
+                        idle = PollInterval;
+                    }
+                    else
+                    {
+                        wait = await IdleWaitAsync(idle, stoppingToken);
+                        idle = TimeSpan.FromTicks(
+                            Math.Min(idle.Ticks * 2, IdleCeiling.Ticks)
+                        );
+                    }
                 }
                 catch (Exception error)
                     when (error is not OperationCanceledException
@@ -157,14 +185,52 @@ internal sealed class SecurityAlertDispatcher<TContext>(
                         "Alert dispatch failed with {ErrorType}.",
                         error.GetType().Name
                     );
+                    idle = PollInterval;
                 }
-            } while (await timer.WaitForNextTickAsync(stoppingToken));
+                if (await _wake.WaitAsync(wait, clock, stoppingToken))
+                {
+                    idle = PollInterval;
+                }
+            }
         }
         catch (OperationCanceledException)
             when (stoppingToken.IsCancellationRequested)
         {
             // Normal host shutdown.
         }
+    }
+
+    // The wait after an idle pass: the current idle interval, cut to the
+    // earliest pending retry or lease expiry when that comes sooner. The
+    // first idle wait is the poll interval and reads nothing.
+    private async Task<TimeSpan> IdleWaitAsync(
+        TimeSpan idle,
+        CancellationToken cancellationToken
+    )
+    {
+        if (idle <= PollInterval)
+        {
+            return idle;
+        }
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        DbSet<SecurityAlertDeliveryRecord> set =
+            context.Set<SecurityAlertDeliveryRecord>();
+        long? next = await set.AsNoTracking()
+            .Where(row => row.State == AlertDeliveryState.Pending)
+            .Select(row => (long?)row.DueUtcTicks)
+            .Concat(
+                set.AsNoTracking()
+                    .Where(row => row.State == AlertDeliveryState.Leased)
+                    .Select(row => row.LeaseExpiresUtcTicks)
+            )
+            .MinAsync(cancellationToken);
+        return next is not { } due
+            ? idle
+            : TimeSpan.FromTicks(
+                Math.Clamp(due - Now(), MinimumWait.Ticks, idle.Ticks)
+            );
     }
 
     private static Dictionary<string, ISecurityAlertSink> Index(

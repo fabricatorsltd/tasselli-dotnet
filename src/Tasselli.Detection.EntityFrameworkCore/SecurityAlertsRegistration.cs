@@ -82,6 +82,7 @@ public static class SecurityAlertsRegistration
             provider.GetRequiredService<SecuritySignalWriter>()
         );
         services.TryAddSingleton<AlertAdmission>();
+        services.TryAddSingleton<AlertDispatchWake>();
         services.TryAddSingleton<ISignalStore, EfSignalStore<TContext>>();
         services.TryAddSingleton<IDrillStore, EfDrillStore<TContext>>();
         services.TryAddSingleton<

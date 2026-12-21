@@ -23,7 +23,8 @@ internal sealed class EfSignalStore<TContext>(
     AlertAdmission admission,
     IOptions<DetectionOptions> options,
     TimeProvider clock,
-    ILogger<EfSignalStore<TContext>> logger
+    ILogger<EfSignalStore<TContext>> logger,
+    AlertDispatchWake? wake = null
 ) : ISignalStore
     where TContext : DbContext
 {
@@ -167,6 +168,7 @@ internal sealed class EfSignalStore<TContext>(
         DateTimeOffset now = clock.GetUtcNow();
         Dictionary<string, int> suppressed = new(StringComparer.Ordinal);
         int unencodable = 0;
+        bool delivered = false;
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
@@ -207,11 +209,16 @@ internal sealed class EfSignalStore<TContext>(
             if (decision.Alert is { } admitted)
             {
                 AddDeliveries(context, admitted, now);
+                delivered |= !admitted.Sinks.IsEmpty;
             }
         }
         await ledger.FlushAsync(cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        if (delivered)
+        {
+            wake?.Signal();
+        }
         Report(suppressed, unencodable);
     }
 
@@ -391,6 +398,10 @@ internal sealed class EfSignalStore<TContext>(
         await ledger.FlushAsync(cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        if (result.Alert is { Sinks.IsEmpty: false })
+        {
+            wake?.Signal();
+        }
         Dictionary<string, int> suppressed = new(StringComparer.Ordinal);
         if (result.Suppressed is { } capClass)
         {

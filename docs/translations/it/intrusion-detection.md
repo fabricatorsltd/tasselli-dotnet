@@ -1225,7 +1225,12 @@ Ogni nodo esegue la coda dei segnali, il dispatcher e lo sweep. Il dispatcher
 assegna in lease ogni consegna con un compare-and-swap, quindi due nodi non
 consegnano mai la stessa riga nello stesso momento, e un lease che scade mentre
 un sink sta ancora lavorando lascia che un altro nodo la invii di nuovo: rendi
-idempotente il tuo ricevente sull'`id` dell'avviso. Il registro è suddiviso in
+idempotente il tuo ricevente sull'`id` dell'avviso. Un dispatcher che non trova
+nulla da consegnare interroga ogni secondo all'inizio, poi attende sempre più a
+lungo fino a 15 secondi, mai oltre il prossimo nuovo tentativo o la scadenza di
+un lease. Viene svegliato subito da un avviso che il suo stesso nodo conferma;
+un avviso confermato da un altro nodo attende al massimo 15 secondi per questo.
+Il registro è suddiviso in
 64 righe e ogni nodo ricarica gli shard cambiati a ogni `RefreshInterval`, così
 un nuovo decoy è riconosciuto da ogni nodo entro un intervallo. Il conteggio
 degli honeypot, il limite del digest delle email e i limiti sono per nodo, come

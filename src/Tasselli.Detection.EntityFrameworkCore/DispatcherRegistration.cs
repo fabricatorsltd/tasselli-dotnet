@@ -26,6 +26,7 @@ internal static class DispatcherRegistration
             return;
         }
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<AlertDispatchWake>();
         services.TryAddSingleton(dispatcher);
         services.AddSingleton<IHostedService>(provider =>
             (IHostedService)provider.GetRequiredService(dispatcher)
