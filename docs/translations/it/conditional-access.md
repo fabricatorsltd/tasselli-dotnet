@@ -488,8 +488,12 @@ nominare la zona di un altro tenant né una zona dell'host non marcata.
   accettare le attenuazioni dell'host per le proprie sessioni. Non può mai crearne
   una né nominare una zona per essa. Vedi
   [lascia che un tenant accetti le attenuazioni](doc:conditional-access#let-a-tenant-accept-the-relaxations).
-- **Gli elenchi dei tenant sono in cache per tenant per 30 secondi.** Un errore
-  di lettura dello store fa fallire subito quel tenant in modo chiuso.
+- **Gli elenchi dei tenant sono in cache per tenant per 30 secondi.** Una
+  scrittura tramite lo store vale subito sul nodo che l'ha ricevuta, dopo il suo
+  commit; gli altri nodi si allineano entro i 30 secondi. Finché una sorgente di
+  zone fallisce, resta in vigore l'ultimo snapshot valido come sopra, senza la
+  scrittura. Un errore di lettura dello store fa fallire subito quel tenant in
+  modo chiuso.
 - **Sollevare un segnale.** Una modifica a una zona di ammissione che aggiunge più
   di un IPv4 `/24` o di un IPv6 `/48`, o che introduce una rete più ampia del
   minimo predefinito (solo `AllowWideZones` ne ammette una), solleva

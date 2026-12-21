@@ -457,7 +457,10 @@ an unmarked host zone.
   host's relaxations for its own sessions. It can never create one or name a
   zone for one. See
   [let a tenant accept the relaxations](doc:conditional-access#let-a-tenant-accept-the-relaxations).
-- **Tenant lists are cached per tenant for 30 seconds.** A read failure of the
+- **Tenant lists are cached per tenant for 30 seconds.** A write through the
+  store applies at once on the node that took it, after its commit; the other
+  nodes follow within the 30 seconds. While a zone source fails, the last good
+  snapshot stays in force as above, without the write. A read failure of the
   store fails that tenant closed at once.
 - **Raising a signal.** A change to an allow zone that adds more than one IPv4 `/24`
   or one IPv6 `/48`, or that brings in a network wider than the default minimum

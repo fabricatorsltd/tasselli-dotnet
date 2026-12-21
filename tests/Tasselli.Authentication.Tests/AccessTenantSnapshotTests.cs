@@ -69,6 +69,99 @@ public sealed class AccessTenantSnapshotTests
         SourceFailureAsync(postgres: true);
 
     [Fact]
+    public Task SqliteAWriteOnThisNodeAppliesToTheNextRead() =>
+        WriteAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAWriteOnThisNodeAppliesToTheNextRead() =>
+        WriteAsync(postgres: true);
+
+    // The load reads the stored policy, then waits for the source; a write
+    // commits meanwhile. The caller that waited gets the policy it read, and
+    // the next one does not.
+    [Fact]
+    public async Task ALoadThatBeganBeforeAWriteIsNotKept()
+    {
+        await using var f = new AccessStoreFixture(false);
+        await f.InitializeAsync();
+        var reading = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        var source = new FakeSource(
+            async (_, _) =>
+            {
+                reading.TrySetResult();
+                await release.Task;
+                return [TenantZone("remote", "203.0.114.0/24")];
+            }
+        );
+        EfAccessPolicyStore<AccessStoreContext> store = f.Store(source: source);
+        EfAccessTenantSnapshots<AccessStoreContext> snapshots = Snapshots(
+            f,
+            store: store
+        );
+
+        Task<AccessTenantSnapshot?> before = snapshots
+            .GetAsync(Tenant, default)
+            .AsTask();
+        await reading.Task;
+        await store.PutCountriesAsync(
+            Tenant,
+            Countries(deny: ["DE"]),
+            f.ByStaff,
+            default
+        );
+        // Queued behind the load, after the write.
+        Task<AccessTenantSnapshot?> after = snapshots
+            .GetAsync(Tenant, default)
+            .AsTask();
+        release.SetResult();
+
+        Assert.Null((await before)!.Countries);
+        Assert.Equal(
+            "DE",
+            Assert.Single((await after)!.Countries!.DenyCountries)
+        );
+        Assert.Same(await after, await snapshots.GetAsync(Tenant, default));
+        Assert.Equal(2, source.Calls);
+    }
+
+    // The write ends the snapshot as its 30 seconds would: a source that is
+    // down then still falls back to the last good one.
+    [Fact]
+    public async Task AWriteWhileTheSourceIsDownKeepsTheLastGoodSnapshot()
+    {
+        await using var f = new AccessStoreFixture(false);
+        await f.InitializeAsync();
+        bool down = false;
+        var source = new FakeSource(
+            (_, _) =>
+                down
+                    ? throw new InvalidOperationException("down")
+                    : Result([TenantZone("remote", "203.0.114.0/24")])
+        );
+        EfAccessPolicyStore<AccessStoreContext> store = f.Store(source: source);
+        EfAccessTenantSnapshots<AccessStoreContext> snapshots = Snapshots(
+            f,
+            store: store
+        );
+        AccessTenantSnapshot? good = await snapshots.GetAsync(Tenant, default);
+        Assert.NotNull(good);
+
+        down = true;
+        await store.PutCountriesAsync(
+            Tenant,
+            Countries(deny: ["DE"]),
+            f.ByStaff,
+            default
+        );
+        Assert.Same(good, await snapshots.GetAsync(Tenant, default));
+        Assert.Same(good, await snapshots.GetAsync(Tenant, default));
+        Assert.Equal(2, source.Calls);
+        f.Clock.Now = Start.AddMinutes(5).AddSeconds(1);
+        Assert.Null(await snapshots.GetAsync(Tenant, default));
+    }
+
+    [Fact]
     public async Task ATenantIdThatIsNotValidIsNullWithoutARead()
     {
         await using var f = new AccessStoreFixture(false);
@@ -601,8 +694,9 @@ public sealed class AccessTenantSnapshotTests
         );
         Assert.Null(first.Countries);
 
-        // A change made after the load is not seen inside the 30 seconds.
-        await store.DeleteRuleAsync(Tenant, "from-hq", f.ByStaff, default);
+        // A change another node made after the load is not seen inside the 30
+        // seconds.
+        await f.Store().DeleteRuleAsync(Tenant, "from-hq", f.ByStaff, default);
         int reads = f.Creates;
         f.Clock.Now = Start.AddSeconds(29);
         Assert.Same(first, await snapshots.GetAsync(Tenant, default));
@@ -628,6 +722,56 @@ public sealed class AccessTenantSnapshotTests
         // The referable host zone is part of every tenant's index.
         Assert.NotNull(other.Index.Find("hq"));
         Assert.Null(other.Index.Find("secret"));
+    }
+
+    private static async Task WriteAsync(bool postgres)
+    {
+        await using var f = new AccessStoreFixture(postgres);
+        await f.InitializeAsync();
+        EfAccessPolicyStore<AccessStoreContext> store = f.Store();
+        EfAccessTenantSnapshots<AccessStoreContext> snapshots = Snapshots(
+            f,
+            store: store
+        );
+        EfAccessTenantSnapshots<AccessStoreContext> otherNode = Snapshots(f);
+        AccessTenantSnapshot? empty = await snapshots.GetAsync(Tenant, default);
+        AccessTenantSnapshot? neighbour = await snapshots.GetAsync(
+            "tenant-2",
+            default
+        );
+        AccessTenantSnapshot? remote = await otherNode.GetAsync(
+            Tenant,
+            default
+        );
+        Assert.Empty(empty!.Zones);
+
+        // A write that rolls back leaves the snapshot in place, unread.
+        f.FailCommit = true;
+        await Assert.ThrowsAnyAsync<Exception>(() => PutAsync());
+        f.FailCommit = false;
+        int reads = f.Creates;
+        Assert.Same(empty, await snapshots.GetAsync(Tenant, default));
+        Assert.Equal(reads, f.Creates);
+
+        await PutAsync();
+        TenantNetworkZone zone = Assert.Single(
+            (await snapshots.GetAsync(Tenant, default))!.Zones
+        );
+        Assert.True(zone.Deny);
+        // Only that tenant, and only on the node that wrote.
+        Assert.Same(neighbour, await snapshots.GetAsync("tenant-2", default));
+        Assert.Same(remote, await otherNode.GetAsync(Tenant, default));
+
+        await store.DeleteZoneAsync(Tenant, "banned", f.ByStaff, default);
+        Assert.Empty((await snapshots.GetAsync(Tenant, default))!.Zones);
+
+        Task PutAsync() =>
+            store.PutZoneAsync(
+                Tenant,
+                TenantZone("banned", "203.0.113.0/24", deny: true),
+                f.ByStaff,
+                default
+            );
     }
 
     private static async Task StoreDownAsync(bool postgres)

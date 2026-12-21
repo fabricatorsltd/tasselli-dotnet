@@ -11,6 +11,9 @@ namespace Tasselli.Authentication.EntityFrameworkCore;
 // The tenant policy the evaluator reads, cached per tenant.
 //
 // A snapshot is good for 30 seconds. After that the next caller reloads it.
+// A write of the tenant's policy through this node's store ends it at once,
+// after its commit; a load that began before that commit is not kept. Other
+// nodes wait for the 30 seconds.
 // A failed read of the Tasselli store fails the tenant closed at once (null),
 // as does a stored policy that does not validate, such as a rule that names
 // a zone that no longer resolves. With an IAccessZoneSource the zones come
@@ -64,6 +67,7 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
         _time = time ?? TimeProvider.System;
         _logger = logger ?? NullLogger.Instance;
         _signals = signals;
+        store.TenantCommitted += Evict;
     }
 
     public async ValueTask<AccessTenantSnapshot?> GetAsync(
@@ -94,12 +98,18 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
                 return loaded.Snapshot;
             }
             Prune(now);
+            // Read before the load, so a write that commits during it leaves
+            // the result behind the entry's generation.
+            long generation = entry.Generation;
             Result result = await LoadAsync(
                 tenantId,
                 entry,
                 now,
                 cancellationToken
-            );
+            ) with
+            {
+                Generation = generation,
+            };
             entry.Last = result;
             entry.Touched = now;
             return result.Snapshot;
@@ -107,6 +117,16 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
         finally
         {
             entry.Gate.Release();
+        }
+    }
+
+    // As if the 30 seconds had passed: the last result stays only as the
+    // good snapshot a failing zone source falls back to.
+    private void Evict(string tenantId)
+    {
+        if (_entries.TryGetValue(tenantId, out Entry? entry))
+        {
+            entry.Advance();
         }
     }
 
@@ -383,23 +403,30 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
         AccessTenantSnapshot? Snapshot,
         DateTimeOffset LoadedAt,
         DateTimeOffset? GoodAt = null,
-        DateTimeOffset? RetryAt = null
+        DateTimeOffset? RetryAt = null,
+        long Generation = 0
     );
 
     private sealed class Entry
     {
+        private long _generation;
+
+        public long Generation => Interlocked.Read(ref _generation);
+
         public SemaphoreSlim Gate { get; } = new(1, 1);
 
         public Result? Last { get; set; }
 
         public DateTimeOffset Touched { get; set; }
 
+        public void Advance() => Interlocked.Increment(ref _generation);
+
         // The last result while it still answers: a good snapshot for 30
         // seconds, a remembered failure until its retry instant.
         public Result? Current(DateTimeOffset now)
         {
             Result? last = Last;
-            if (last is null)
+            if (last is null || last.Generation != Generation)
             {
                 return null;
             }

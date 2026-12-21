@@ -64,6 +64,10 @@ internal sealed class EfAccessPolicyStore<TContext>
     private readonly TimeSpan _sourceRetention;
     private readonly AccessIpPrecision _ipPrecision;
 
+    // Raised with the tenant id after a write of its policy committed: the
+    // snapshots of this node drop what they hold. Never on a rollback.
+    internal event Action<string>? TenantCommitted;
+
     // True when the access context captures client addresses, so the hourly
     // refusal rows get their source partition side rows.
     public bool CapturesSources { get; }
@@ -1421,12 +1425,13 @@ internal sealed class EfAccessPolicyStore<TContext>
         return written;
     }
 
-    private Task<T> WriteAsync<T>(
+    private async Task<T> WriteAsync<T>(
         string tenantId,
         Func<TContext, DateTimeOffset, Task<T>> body,
         CancellationToken cancellationToken
-    ) =>
-        _audit.AccessPolicyTransactionAsync(
+    )
+    {
+        T result = await _audit.AccessPolicyTransactionAsync(
             async context =>
             {
                 DateTimeOffset now = _time.GetUtcNow();
@@ -1435,6 +1440,12 @@ internal sealed class EfAccessPolicyStore<TContext>
             },
             cancellationToken
         );
+        if (tenantId.Length > 0)
+        {
+            TenantCommitted?.Invoke(tenantId);
+        }
+        return result;
+    }
 
     // A no-op update of the scope's reserved row locks it until the commit,
     // so concurrent writers of one scope run one after the other and each
