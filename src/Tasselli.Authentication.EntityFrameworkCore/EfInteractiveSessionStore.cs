@@ -2030,27 +2030,44 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         && value.ApplicationId == initiator.ApplicationId
                     );
                 }
-                // Impersonation sessions of this account that end here, from
-                // inside or from one of the target's own sessions.
                 List<EndedImpersonation> ended = [];
-                await EndImpersonationsAsync(
-                    context,
-                    targets,
-                    account.Subject.Authority,
-                    now,
-                    ended,
-                    cancellationToken
-                );
-                int changed =
-                    ended.Count
-                    + await targets.ExecuteUpdateAsync(
-                        update =>
-                            update.SetProperty(
-                                value => value.RevokedUtcTicks,
-                                now.UtcTicks
-                            ),
+                int changed;
+                if (
+                    !all
+                    && !others
+                    && targetSessionId == initiator.Id
+                    && actor.ActorAccountKey is null
+                )
+                {
+                    // A session ending itself: RequireSession found it live
+                    // under the account lock, and it is no impersonation, so
+                    // the tracked row is the one target.
+                    actor.RevokedUtcTicks = now.UtcTicks;
+                    changed = 1;
+                }
+                else
+                {
+                    // Impersonation sessions of this account that end here,
+                    // from inside or from one of the target's own sessions.
+                    await EndImpersonationsAsync(
+                        context,
+                        targets,
+                        account.Subject.Authority,
+                        now,
+                        ended,
                         cancellationToken
                     );
+                    changed =
+                        ended.Count
+                        + await targets.ExecuteUpdateAsync(
+                            update =>
+                                update.SetProperty(
+                                    value => value.RevokedUtcTicks,
+                                    now.UtcTicks
+                                ),
+                            cancellationToken
+                        );
+                }
                 if (all || others)
                 {
                     await EndImpersonationsByAsync(

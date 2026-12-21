@@ -102,7 +102,7 @@ public sealed class SessionEndGuardTests
             [
                 "EfInteractiveSessionStore.cs:RevokeSessionsAsync:RevokedUtcTicks"
             ] = (
-                1,
+                2,
                 "Logout; Revoke one or all; Revoke the others; Impersonation ended by the service"
             ),
             [

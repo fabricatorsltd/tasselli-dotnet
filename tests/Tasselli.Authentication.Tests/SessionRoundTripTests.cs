@@ -255,6 +255,43 @@ public sealed class SessionRoundTripTests
         );
     }
 
+    // The session to end is the one the store holds: one read of it, and its
+    // end and the audit row in the same save.
+    [Fact]
+    public async Task ALogoutEndsTheSessionItAlreadyHolds()
+    {
+        await using var h = new Harness();
+        await h.InitializeAsync();
+        SessionGrant grant = await h.LoginAsync();
+        SessionGrant other = await h.LoginAsync();
+
+        h.Commands.Clear();
+        using (IServiceScope scope = h.Base.NewScope())
+        {
+            await scope
+                .ServiceProvider.GetRequiredService<InteractiveSessionService>()
+                .LogoutAsync(grant.RefreshToken, Client(grant));
+        }
+
+        // The refresh token's session, the account, the session.
+        Assert.True(h.Commands.Of("SELECT", "") == 3, h.Commands.ToString());
+        Assert.Equal(1, h.Commands.Of("UPDATE", "interactive_sessions"));
+        Assert.Equal(
+            "Authentication.InvalidSession",
+            await CodeAsync(() => h.AuthenticateAsync(grant))
+        );
+        await h.AuthenticateAsync(other);
+        await using PasswordContext context = h.Base.Factory.CreateDbContext();
+        Assert.Equal(
+            1,
+            await context
+                .Set<AuthenticationAuditRecord>()
+                .CountAsync(row =>
+                    row.EventCode == "Authentication.SessionRevoked"
+                )
+        );
+    }
+
     [Fact]
     public Task SqliteConcurrentRefreshesOfOneTokenRotateItOnce() =>
         ConcurrentRefreshesAsync(postgres: false);
