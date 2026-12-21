@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
@@ -392,27 +393,50 @@ public static class SessionEndpoints
         {
             throw new BadHttpRequestException("JSON required.");
         }
-        byte[] buffer = new byte[maximumBytes + 1];
-        int length = 0,
-            read;
-        while (
-            length < buffer.Length
-            && (
-                read = await http.Request.Body.ReadAsync(
-                    buffer.AsMemory(length),
-                    http.RequestAborted
-                )
-            ) > 0
-        )
+        // The declared length only sizes the first buffer: the cap counts the
+        // bytes read, and a body past its declared length still fits.
+        byte[] buffer = new byte[
+            (int)
+                Math.Clamp(
+                    http.Request.ContentLength ?? maximumBytes,
+                    0,
+                    maximumBytes
+                ) + 1
+        ];
+        try
         {
-            length += read;
+            int length = 0,
+                read;
+            while (
+                (
+                    read = await http.Request.Body.ReadAsync(
+                        buffer.AsMemory(length),
+                        http.RequestAborted
+                    )
+                ) > 0
+            )
+            {
+                length += read;
+                if (length > maximumBytes)
+                {
+                    throw new BadHttpRequestException("Input too large.");
+                }
+                if (length == buffer.Length)
+                {
+                    byte[] larger = new byte[maximumBytes + 1];
+                    buffer.CopyTo(larger, 0);
+                    CryptographicOperations.ZeroMemory(buffer);
+                    buffer = larger;
+                }
+            }
+            return JsonSerializer.Deserialize<T>(buffer.AsSpan(0, length), Json)
+                ?? throw new BadHttpRequestException("JSON required.");
         }
-        if (length > maximumBytes)
+        finally
         {
-            throw new BadHttpRequestException("Input too large.");
+            // The body can hold passwords and tokens.
+            CryptographicOperations.ZeroMemory(buffer);
         }
-        return JsonSerializer.Deserialize<T>(buffer.AsSpan(0, length), Json)
-            ?? throw new BadHttpRequestException("JSON required.");
     }
 
     // An account change proof belongs to its change (RFC 0010): /elevate
