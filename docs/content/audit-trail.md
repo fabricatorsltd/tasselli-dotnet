@@ -701,7 +701,9 @@ builder.Services.AddTasselliAuditSealer<AppDbContext>(
   longer). An entry written after a quiet period can therefore stay unsealed
   for up to 5 seconds before a pass finds it. A pass that finds entries, or
   that fails, brings `PollInterval` back. Set `IdleInterval` to `PollInterval`
-  to poll at a constant pace; a shorter value fails at startup. The search for
+  to poll at a constant pace; a shorter value fails at startup. A value equal to
+  the default of that moment counts as not set and still follows a `PollInterval`
+  you configure later, so set `PollInterval` first. The search for
   due checkpoints runs in these passes: once the sealer has slowed down, it runs
   at most once per `IdleInterval`, even when `CheckpointScanInterval` is
   shorter.

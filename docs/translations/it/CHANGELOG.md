@@ -1,46 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- Correzione degli osservatori del contesto di accesso con una factory di
-  contesti in pool: in un host con `AddPooledDbContextFactory` e un
-  `IAccessContextObserver`, l'evento di un salvataggio fallito o ripetuto
-  restava sul contesto in pool, e un osservatore poteva riceverlo con una
-  richiesta successiva, con la chiave dell'account e i dati del client della
-  prima. L'evento viene ora scartato insieme all'uso del contesto che lo ha
-  scritto. Gli host con una factory senza pool, o senza osservatori, non erano
-  interessati.
-- Correzione degli interruttori di cattura con una factory di contesti in pool:
-  un interruttore scritto con `IAuditCaptureSwitch` in una transazione mai
-  confermata restava in sospeso sul contesto in pool, quindi un salvataggio
-  successivo poteva registrare un tipo la cui cattura è spenta. Nessuna voce è
-  andata persa.
-- I simboli dei pacchetti contengono percorsi dei sorgenti normalizzati, quindi
-  un debugger trova i sorgenti tramite SourceLink.
-- Documentazione: una guida per eseguire Tasselli in produzione, con
-  impostazioni del runtime, memoria del container, modalità non supportate, limiti delle
-  connessioni, contesti in pool, timeout dei comandi e nuovi tentativi.
-- I pacchetti `Tasselli.Authentication.AspNetCore`,
-  `Tasselli.Detection.AspNetCore`, `Tasselli.Notifications.AspNetCore`,
-  `Tasselli.Presence.AspNetCore`, `Tasselli.Search.AspNetCore` e
-  `Tasselli.Webhooks.AspNetCore` contengono codice delle route generato in
-  compilazione invece che all'avvio. In un host di prova con 140 endpoint
-  l'avvio è sceso da 236 a 207 ms e la prima risposta da 74 a 31 ms. Route,
-  risposte e documento OpenAPI sono gli stessi, e un host non ha bisogno di
-  nuove impostazioni.
-- Nota di aggiornamento: un host che mappa route di questi sei pacchetti e
-  imposta `TypeInfoResolver = null` nelle opzioni JSON HTTP non si avvia più.
-  Lascia il valore predefinito, oppure imposta un `DefaultJsonTypeInfoResolver`
-  o un `JsonSerializerContext` generato dai sorgenti.
-- Nota di aggiornamento: un servizio mancante di una route di questi sei
-  pacchetti ora ferma sempre l'host all'avvio, con un errore che nomina il
-  servizio o la registrazione da aggiungere. Prima un host si avviava senza
-  `CredentialService`, `LoginFlowService`, `PasswordCredentialService`,
-  `PasswordResetService`, `EmailLinkLoginService`, `ISecurityDrill`,
-  `DrillLoopback` o, per la route delle credenziali client, `TimeProvider`, e le
-  route che ne hanno bisogno fallivano alla chiamata. I metodi `Add` di Tasselli
-  li registrano tutti.
-
 ## 0.37.0 (2026-12-21)
 
 - Ricerca e memoria d'uso (RFC 0007), entrambe opt-in. `AddTasselliSearch`

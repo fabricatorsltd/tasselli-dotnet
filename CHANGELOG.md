@@ -267,8 +267,8 @@
   `AddPooledDbContextFactory` and an `IAccessContextObserver`, the event of a
   save that failed or was retried stayed on the pooled context, and an observer
   could receive it with a later request, with the account key and the client
-  data of the first one. The event is now dropped with the lease of the context
-  that wrote it. Hosts with a context factory without a pool, or without an
+  data of the first one. An event now reaches no observer after the lease of the
+  context that wrote it. Hosts with a context factory without a pool, or without an
   observer, were not affected.
 - Fix the capture switches over a pooled context factory: a switch written with
   `IAuditCaptureSwitch` in a transaction that never committed stayed pending on
@@ -292,12 +292,12 @@
   `JsonSerializerContext`.
 - Upgrade note: a missing service of a route of those six packages now always
   stops the host at start, with an error that names the service or the
-  registration to add.
-  Before, a host started without `CredentialService`, `LoginFlowService`,
-  `PasswordCredentialService`, `PasswordResetService`, `EmailLinkLoginService`,
-  `ISecurityDrill`, `DrillLoopback` or, for the client credentials route,
-  `TimeProvider`, and the routes that need them failed when called. The `Add`
-  methods of Tasselli register all of them.
+  registration to add. Before, a host started without some of them, for example
+  `CredentialService`, `LoginFlowService`, `PasswordCredentialService`,
+  `PasswordResetService`, `EmailLinkLoginService`, `ISecurityDrill`,
+  `DrillLoopback` or, for the client credentials route, `TimeProvider`, and the
+  routes that need them failed when called. The `Add` methods of Tasselli
+  register all of them.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to
