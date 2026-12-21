@@ -28,7 +28,7 @@ internal static class WebhookTelemetry
 
     public static readonly Counter<long> Disabled = Meter.CreateCounter<long>(
         "tasselli.webhooks.subscriptions.disabled",
-        description: "Subscriptions disabled, by reason: person, failing, gone or host."
+        description: "Subscriptions disabled, by reason: person, failing, gone, host or rejected."
     );
 
     public static readonly Counter<long> Gate = Meter.CreateCounter<long>(
@@ -70,6 +70,7 @@ internal static class WebhookTelemetry
             WebhookDisableReason.Failing => "failing",
             WebhookDisableReason.Gone => "gone",
             WebhookDisableReason.Host => "host",
+            WebhookDisableReason.Rejected => "rejected",
             _ => Unknown,
         };
 

@@ -90,6 +90,9 @@ public sealed class WebhookOptions
     /// <summary>Stores the first 256 bytes of each response, sealed; default false.</summary>
     public bool StoreResponseExcerpt { get; set; }
 
+    /// <summary>Answers true for a non-2xx status that disables the subscription at once, with Rejected, or Gone for a 410; null by default. Never asked for a test message, a timeout or an unreachable endpoint. An exception counts as false.</summary>
+    public Func<int, bool>? DisableOnStatus { get; set; }
+
     /// <summary>Redacted.</summary>
     public override string ToString() => "[webhook options]";
 }

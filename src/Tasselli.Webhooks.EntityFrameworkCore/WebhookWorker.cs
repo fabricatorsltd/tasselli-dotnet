@@ -538,7 +538,7 @@ internal sealed partial class WebhookWorker(
         {
             runtime.Signals.AddressRefusedFor(row.SubscriptionId);
         }
-        await CompleteAsync(row, token, outcome);
+        await CompleteAsync(row, token, outcome, loaded.Version);
     }
 
     // A database failure that loses this step only: a driver error, a unique
@@ -1308,7 +1308,8 @@ internal sealed partial class WebhookWorker(
     private async Task CompleteAsync(
         WebhookDeliveryRecord row,
         Guid token,
-        WebhookSendOutcome outcome
+        WebhookSendOutcome outcome,
+        long version
     )
     {
         long now = Now();
@@ -1339,12 +1340,8 @@ internal sealed partial class WebhookWorker(
                 }
             }
         }
-        WebhookDeliveryState newState =
-            delivered ? WebhookDeliveryState.Delivered
-            : retryDue is not null ? WebhookDeliveryState.Pending
-            : WebhookDeliveryState.Failed;
-        long dueValue = retryDue ?? row.DueUtcTicks;
-        long? completedValue = retryDue is null ? now : null;
+        WebhookDisableReason? final = FinalAnswer(row, outcome);
+        bool disabled = false;
         byte[]? excerpt = null;
         if (outcome.Excerpt is { } text)
         {
@@ -1365,6 +1362,28 @@ internal sealed partial class WebhookWorker(
                     context.ChangeTracker.Clear();
                     await using IDbContextTransaction transaction =
                         await context.Database.BeginTransactionAsync(cancel);
+                    // A final answer disables the subscription the worker
+                    // read. One that changed since, perhaps because a person
+                    // just fixed it, gets an ordinary failure.
+                    disabled =
+                        final is { } reason
+                        && await SetDisabledAsync(
+                            context,
+                            row.SubscriptionId,
+                            item => item.Version == version,
+                            reason,
+                            cancel
+                        ) == 1;
+                    long? retry = disabled ? null : retryDue;
+                    WebhookDeliveryEndReason? end = disabled
+                        ? WebhookDeliveryEndReason.Disabled
+                        : ended;
+                    WebhookDeliveryState newState =
+                        delivered ? WebhookDeliveryState.Delivered
+                        : retry is not null ? WebhookDeliveryState.Pending
+                        : WebhookDeliveryState.Failed;
+                    long dueValue = retry ?? row.DueUtcTicks;
+                    long? completedValue = retry is null ? now : null;
                     // A non-ping attempt that changes the subscription row
                     // updates it before the delivery row, so two deliveries of
                     // one subscription never wait on each other's rows in
@@ -1376,7 +1395,7 @@ internal sealed partial class WebhookWorker(
                             row,
                             outcome,
                             now,
-                            retryDue,
+                            retry,
                             cancel
                         );
                     }
@@ -1391,7 +1410,7 @@ internal sealed partial class WebhookWorker(
                             update =>
                                 update
                                     .SetProperty(item => item.State, newState)
-                                    .SetProperty(item => item.EndReason, ended)
+                                    .SetProperty(item => item.EndReason, end)
                                     .SetProperty(
                                         item => item.DueUtcTicks,
                                         dueValue
@@ -1439,6 +1458,15 @@ internal sealed partial class WebhookWorker(
                                 SealedExcerpt = excerpt,
                             }
                         );
+                    if (disabled)
+                    {
+                        await AuditDisabledAsync(
+                            context,
+                            row.SubscriptionId,
+                            final!.Value,
+                            cancel
+                        );
+                    }
                     await context.SaveChangesAsync(cancel);
                     await transaction.CommitAsync(cancel);
                     return 1;
@@ -1457,14 +1485,62 @@ internal sealed partial class WebhookWorker(
         {
             WebhookTelemetry.AttemptDuration.Record(milliseconds / 1000d);
         }
-        if (retryDue is null)
+        if (disabled || retryDue is null)
         {
             WebhookTelemetry.Count(
                 WebhookTelemetry.Completed,
                 "reason",
-                WebhookTelemetry.Name(delivered ? null : ended)
+                WebhookTelemetry.Name(
+                    delivered ? null
+                    : disabled ? WebhookDeliveryEndReason.Disabled
+                    : ended
+                )
             );
         }
+        if (disabled)
+        {
+            await AnnounceAsync(row.SubscriptionId, final!.Value);
+        }
+    }
+
+    // The reason to disable for, when the host says the status is final; null
+    // for a test message and for an attempt with no answer.
+    private WebhookDisableReason? FinalAnswer(
+        WebhookDeliveryRecord row,
+        WebhookSendOutcome outcome
+    )
+    {
+        if (
+            Settings.DisableOnStatus is not { } matches
+            || row.Ping
+            || outcome.Class
+                is not (WebhookAttemptClass.Status or WebhookAttemptClass.Gone)
+            || outcome.StatusCode is not { } status
+        )
+        {
+            return null;
+        }
+        try
+        {
+            if (!matches(status))
+            {
+                return null;
+            }
+        }
+        catch (Exception error)
+        {
+            runtime.Logger.LogWarning(
+                "DisableOnStatus failed for webhook delivery {DeliveryId} of subscription {SubscriptionId} on database {Index} with {ErrorType}.",
+                row.Id,
+                row.SubscriptionId,
+                databaseIndex,
+                error.GetType().Name
+            );
+            return null;
+        }
+        return outcome.Class == WebhookAttemptClass.Gone
+            ? WebhookDisableReason.Gone
+            : WebhookDisableReason.Rejected;
     }
 
     // A 2xx clears the failure state. Any other answer starts or extends it,

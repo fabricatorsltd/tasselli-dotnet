@@ -798,7 +798,7 @@ public sealed class WebhookRouteTests
     }
 
     [Fact]
-    public async Task TheReasonsOfTheGateHaveTheirWireNames()
+    public async Task TheReasonsOfTheGateAndOfAFinalAnswerHaveTheirWireNames()
     {
         await using WebhookHttpFixture fixture =
             await WebhookHttpFixture.CreateAsync();
@@ -806,6 +806,7 @@ public sealed class WebhookRouteTests
             (WebhookDisableReason reason, string name) in new[]
             {
                 (WebhookDisableReason.Host, "host"),
+                (WebhookDisableReason.Rejected, "rejected"),
             }
         )
         {

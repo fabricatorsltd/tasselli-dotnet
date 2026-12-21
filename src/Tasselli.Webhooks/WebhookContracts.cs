@@ -51,11 +51,14 @@ public enum WebhookDisableReason
     /// <summary>It kept failing.</summary>
     Failing = 1,
 
-    /// <summary>The endpoint kept answering 410.</summary>
+    /// <summary>The endpoint kept answering 410, or answered one that DisableOnStatus matches.</summary>
     Gone = 2,
 
     /// <summary>The host's delivery gate answered Disable.</summary>
     Host = 3,
+
+    /// <summary>The endpoint answered a status that DisableOnStatus matches.</summary>
+    Rejected = 4,
 }
 
 /// <summary>The class of one delivery attempt.</summary>
@@ -459,7 +462,7 @@ public interface IWebhookSubscriptionObserver
         CancellationToken cancellationToken
     );
 
-    /// <summary>The subscription was disabled for Failing, Gone or Host, not by a person.</summary>
+    /// <summary>The subscription was disabled for Failing, Gone, Host or Rejected, not by a person.</summary>
     Task DisabledAsync(
         WebhookSubscriptionNotice notice,
         CancellationToken cancellationToken

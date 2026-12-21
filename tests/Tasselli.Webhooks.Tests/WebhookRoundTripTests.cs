@@ -64,12 +64,12 @@ public sealed class WebhookRoundTripTests
         Assert.Equal(status == 200, record.PausedUntilUtcTicks is null);
     }
 
-    // The counts of a host without a gate, above: one that answers Send adds no
-    // statement.
+    // The counts of a host without a gate or a callback, above: a gate that
+    // answers Send and a callback that does not match add no statement.
     [Theory]
     [InlineData(200, 3, 3)]
     [InlineData(500, 4, 4)]
-    public async Task AGateThatSendsAddsNoStatement(
+    public async Task AGateThatSendsAndACallbackThatDoesNotMatchAddNoStatement(
         int status,
         int reads,
         int writes
@@ -79,6 +79,7 @@ public sealed class WebhookRoundTripTests
         var gate = new ScriptedGate();
         await using WebhookStoreFixture fixture =
             await WebhookStoreFixture.CreateAsync(
+                configure: options => options.DisableOnStatus = _ => false,
                 extra: services =>
                     services.AddSingleton<IWebhookDeliveryGate>(gate),
                 interceptors: [commands]
