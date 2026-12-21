@@ -107,7 +107,9 @@ internal static class NotificationSubjects
 // Catalog snapshots per (authority, app, tenant, locale). A fresh entry is
 // reused for CatalogCacheDuration; when the source throws or times out the
 // last good snapshot is served at any age. Cancellation by the caller is not
-// a source failure.
+// a source failure. Past MaximumEntries the entries nobody asked for lately
+// are dropped, so a key that is evicted and then fails to read has no last
+// good snapshot to serve.
 internal sealed class NotificationCatalogCache(
     ITranslationCatalogSource source,
     IOptions<NotificationOptions> options,
@@ -123,6 +125,11 @@ internal sealed class NotificationCatalogCache(
         250
     );
     private static readonly TimeSpan FailureBackoff = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan IdleAfter = TimeSpan.FromMinutes(10);
+
+    internal const int MaximumEntries = 1024;
+
+    internal int Count => _entries.Count;
 
     private readonly ConcurrentDictionary<
         (string Authority, string App, string Tenant, string Locale),
@@ -153,12 +160,13 @@ internal sealed class NotificationCatalogCache(
             locale
         );
         DateTimeOffset now = clock.GetUtcNow();
-        if (
-            _entries.TryGetValue(key, out Entry? cached)
-            && now - cached.ReadAt < settings.CatalogCacheDuration
-        )
+        if (_entries.TryGetValue(key, out Entry? cached))
         {
-            return new(true, cached.Snapshot);
+            cached.UsedAt = now;
+            if (now - cached.ReadAt < settings.CatalogCacheDuration)
+            {
+                return new(true, cached.Snapshot);
+            }
         }
         TranslationCatalogScope scope = new(
             settings.CatalogAuthority,
@@ -202,7 +210,7 @@ internal sealed class NotificationCatalogCache(
                 locale,
                 timeout.Token
             );
-            _entries[key] = new(snapshot, now);
+            Store(key, new(snapshot, now), now);
             return new(true, snapshot);
         }
         catch (Exception error)
@@ -299,9 +307,14 @@ internal sealed class NotificationCatalogCache(
             TranslationCatalogSnapshot? read = await source
                 .ReadAsync(scope, locale, timeout.Token)
                 .WaitAsync(limit);
-            _entries[key] = new(
-                SecurityNotificationCatalog.Compose(scope, locale, read),
-                clock.GetUtcNow()
+            DateTimeOffset readAt = clock.GetUtcNow();
+            Store(
+                key,
+                new(
+                    SecurityNotificationCatalog.Compose(scope, locale, read),
+                    readAt
+                ),
+                readAt
             );
             _failures.TryRemove(key, out _);
         }
@@ -318,10 +331,62 @@ internal sealed class NotificationCatalogCache(
         }
     }
 
-    private sealed record Entry(
-        TranslationCatalogSnapshot? Snapshot,
-        DateTimeOffset ReadAt
-    );
+    private void Store(
+        (string, string, string, string) key,
+        Entry entry,
+        DateTimeOffset now
+    )
+    {
+        _entries[key] = entry;
+        if (_entries.Count <= MaximumEntries)
+        {
+            return;
+        }
+        // Idle entries first, then the least recently used, down to the cap.
+        foreach (KeyValuePair<(string Authority, string App, string Tenant, string Locale), Entry> pair in _entries)
+        {
+            if (now - pair.Value.UsedAt >= IdleAfter && pair.Key != key)
+            {
+                _entries.TryRemove(pair);
+            }
+        }
+        foreach (
+            KeyValuePair<(string Authority, string App, string Tenant, string Locale), Entry> pair in _entries
+                .OrderBy(pair => pair.Value.UsedAt)
+                .Take(Math.Max(0, _entries.Count - MaximumEntries))
+        )
+        {
+            if (pair.Key != key)
+            {
+                _entries.TryRemove(pair);
+            }
+        }
+        foreach (
+            KeyValuePair<
+                (string Authority, string App, string Tenant, string Locale),
+                DateTimeOffset
+            > failure in _failures
+        )
+        {
+            if (now - failure.Value >= FailureBackoff)
+            {
+                _failures.TryRemove(failure);
+            }
+        }
+    }
+
+    private sealed class Entry(
+        TranslationCatalogSnapshot? snapshot,
+        DateTimeOffset readAt
+    )
+    {
+        public TranslationCatalogSnapshot? Snapshot { get; } = snapshot;
+
+        public DateTimeOffset ReadAt { get; } = readAt;
+
+        // Read and written without a lock; a lost update only delays eviction.
+        public DateTimeOffset UsedAt { get; set; } = readAt;
+    }
 }
 
 // Available is false when the source failed with no earlier snapshot; a null

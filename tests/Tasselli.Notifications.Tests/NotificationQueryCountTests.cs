@@ -195,6 +195,38 @@ public sealed class NotificationQueryCountTests
     }
 
     [Fact]
+    public async Task TheCatalogCacheIsBoundedAndKeepsTheEntriesInUse()
+    {
+        var catalog = new NotificationStoreFixture.FakeCatalog();
+        var clock = new NotificationStoreFixture.ManualClock();
+        var cache = new NotificationCatalogCache(
+            catalog,
+            Microsoft.Extensions.Options.Options.Create(
+                new NotificationOptions
+                {
+                    CatalogCacheDuration = TimeSpan.FromHours(1),
+                }
+            ),
+            clock,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<NotificationCatalogCache>.Instance
+        );
+        await cache.ReadAsync("hot", null, "en", default);
+        for (int tenant = 0; tenant < NotificationCatalogCache.MaximumEntries + 50; tenant++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await cache.ReadAsync("hot", null, "en", default);
+            await cache.ReadAsync("app", "t" + tenant, "en", default);
+        }
+
+        Assert.True(cache.Count <= NotificationCatalogCache.MaximumEntries);
+        int reads = catalog.Reads;
+        await cache.ReadAsync("hot", null, "en", default);
+        Assert.Equal(reads, catalog.Reads);
+        await cache.ReadAsync("app", "t0", "en", default);
+        Assert.Equal(reads + 1, catalog.Reads);
+    }
+
+    [Fact]
     public void PaddedListsGrowToThePowerOfTwoByRepeatingTheLastItem()
     {
         Assert.Equal([1], EfNotificationInbox.Padded([1]));
