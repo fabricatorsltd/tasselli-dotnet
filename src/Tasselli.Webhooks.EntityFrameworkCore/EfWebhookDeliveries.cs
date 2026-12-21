@@ -41,105 +41,115 @@ internal sealed partial class EfWebhookSubscriptions
         await using (context)
         {
             await FindAsync(context, scope, id, cancellationToken);
-            await using IDbContextTransaction transaction =
-                await context.Database.BeginTransactionAsync(cancellationToken);
-            // The subscription row serializes concurrent calls, so only one
-            // of them sees no pending ping.
-            await LockAsync(context, scope, id, cancellationToken);
-            DateTimeOffset moment = runtime.Clock.GetUtcNow();
-            long now = moment.UtcTicks;
-            long recent = now - TestInterval.Ticks;
-            bool pending = await context
-                .Set<WebhookDeliveryRecord>()
-                .AnyAsync(
-                    row =>
-                        row.SubscriptionId == id
-                        && row.Scope == scope
-                        && row.Ping
-                        && (
-                            row.State == WebhookDeliveryState.Pending
-                            || row.State == WebhookDeliveryState.Leased
-                            || row.CreatedUtcTicks > recent
-                        ),
+            IExecutionStrategy strategy =
+                context.Database.CreateExecutionStrategy();
+            return await strategy.ExecuteAsync(async () =>
+            {
+                context.ChangeTracker.Clear();
+                await using IDbContextTransaction transaction =
+                    await context.Database.BeginTransactionAsync(
+                        cancellationToken
+                    );
+                // The subscription row serializes concurrent calls, so only one
+                // of them sees no pending ping.
+                await LockAsync(context, scope, id, cancellationToken);
+                DateTimeOffset moment = runtime.Clock.GetUtcNow();
+                long now = moment.UtcTicks;
+                long recent = now - TestInterval.Ticks;
+                bool pending = await context
+                    .Set<WebhookDeliveryRecord>()
+                    .AnyAsync(
+                        row =>
+                            row.SubscriptionId == id
+                            && row.Scope == scope
+                            && row.Ping
+                            && (
+                                row.State == WebhookDeliveryState.Pending
+                                || row.State == WebhookDeliveryState.Leased
+                                || row.CreatedUtcTicks > recent
+                            ),
+                        cancellationToken
+                    );
+                if (pending)
+                {
+                    throw new WebhookException(WebhookErrors.TestPending);
+                }
+                string messageId = "msg_" + Guid.NewGuid().ToString("N");
+                var buffer = new ArrayBufferWriter<byte>(256);
+                using (var writer = new Utf8JsonWriter(buffer))
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("type", WebhookKeys.PingType);
+                    writer.WriteString(
+                        "timestamp",
+                        moment.UtcDateTime.ToString(
+                            "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
+                            CultureInfo.InvariantCulture
+                        )
+                    );
+                    writer.WriteStartObject("data");
+                    writer.WriteString("subscriptionId", id.ToString("D"));
+                    writer.WriteEndObject();
+                    writer.WriteEndObject();
+                }
+                context
+                    .Set<WebhookMessageRecord>()
+                    .Add(
+                        new()
+                        {
+                            Id = messageId,
+                            Scope = scope,
+                            Type = WebhookKeys.PingType,
+                            SourceKey =
+                                WebhookKeys.ReservedSourcePrefix
+                                + "ping:"
+                                + Guid.NewGuid().ToString("N"),
+                            CreatedUtcTicks = now,
+                            State = WebhookMessageState.FannedOut,
+                            Sealed = runtime.Payloads.Protect(
+                                WebhookProtection.Message(
+                                    runtime.Options.ProtectionAuthority,
+                                    database.Index,
+                                    messageId
+                                ),
+                                buffer.WrittenSpan,
+                                WebhookProtection.MaximumPayload(
+                                    runtime.Options
+                                )
+                            ),
+                        }
+                    );
+                var deliveryId = Guid.NewGuid();
+                context
+                    .Set<WebhookDeliveryRecord>()
+                    .Add(
+                        new()
+                        {
+                            Id = deliveryId,
+                            MessageId = messageId,
+                            SubscriptionId = id,
+                            Scope = scope,
+                            State = WebhookDeliveryState.Pending,
+                            CreatedUtcTicks = now,
+                            DueUtcTicks = now,
+                            AgeFromUtcTicks = now,
+                            Ping = true,
+                        }
+                    );
+                await WebhookAudit.AppendAsync(
+                    runtime.Ports,
+                    context,
+                    "webhooks.test-sent",
+                    id.ToString("D"),
+                    AuditAction.Annotated,
+                    [],
+                    system: false,
                     cancellationToken
                 );
-            if (pending)
-            {
-                throw new WebhookException(WebhookErrors.TestPending);
-            }
-            string messageId = "msg_" + Guid.NewGuid().ToString("N");
-            var buffer = new ArrayBufferWriter<byte>(256);
-            using (var writer = new Utf8JsonWriter(buffer))
-            {
-                writer.WriteStartObject();
-                writer.WriteString("type", WebhookKeys.PingType);
-                writer.WriteString(
-                    "timestamp",
-                    moment.UtcDateTime.ToString(
-                        "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
-                        CultureInfo.InvariantCulture
-                    )
-                );
-                writer.WriteStartObject("data");
-                writer.WriteString("subscriptionId", id.ToString("D"));
-                writer.WriteEndObject();
-                writer.WriteEndObject();
-            }
-            context
-                .Set<WebhookMessageRecord>()
-                .Add(
-                    new()
-                    {
-                        Id = messageId,
-                        Scope = scope,
-                        Type = WebhookKeys.PingType,
-                        SourceKey =
-                            WebhookKeys.ReservedSourcePrefix
-                            + "ping:"
-                            + Guid.NewGuid().ToString("N"),
-                        CreatedUtcTicks = now,
-                        State = WebhookMessageState.FannedOut,
-                        Sealed = runtime.Payloads.Protect(
-                            WebhookProtection.Message(
-                                runtime.Options.ProtectionAuthority,
-                                database.Index,
-                                messageId
-                            ),
-                            buffer.WrittenSpan,
-                            WebhookProtection.MaximumPayload(runtime.Options)
-                        ),
-                    }
-                );
-            var deliveryId = Guid.NewGuid();
-            context
-                .Set<WebhookDeliveryRecord>()
-                .Add(
-                    new()
-                    {
-                        Id = deliveryId,
-                        MessageId = messageId,
-                        SubscriptionId = id,
-                        Scope = scope,
-                        State = WebhookDeliveryState.Pending,
-                        CreatedUtcTicks = now,
-                        DueUtcTicks = now,
-                        AgeFromUtcTicks = now,
-                        Ping = true,
-                    }
-                );
-            await WebhookAudit.AppendAsync(
-                runtime.Ports,
-                context,
-                "webhooks.test-sent",
-                id.ToString("D"),
-                AuditAction.Annotated,
-                [],
-                system: false,
-                cancellationToken
-            );
-            await context.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            return deliveryId;
+                await context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return deliveryId;
+            });
         }
     }
 
@@ -333,34 +343,42 @@ internal sealed partial class EfWebhookSubscriptions
             {
                 throw new WebhookException(WebhookErrors.NotRedeliverable);
             }
-            await using IDbContextTransaction transaction =
-                await context.Database.BeginTransactionAsync(cancellationToken);
-            int changed = await ResetAsync(
-                context,
-                row.Id,
-                scope,
-                now,
-                false,
-                null,
-                failedOnly: false,
-                cancellationToken
-            );
-            if (changed != 1)
+            IExecutionStrategy strategy =
+                context.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
             {
-                throw new WebhookException(WebhookErrors.NotRedeliverable);
-            }
-            await WebhookAudit.AppendAsync(
-                runtime.Ports,
-                context,
-                "webhooks.redelivered",
-                row.SubscriptionId.ToString("D"),
-                AuditAction.Annotated,
-                [],
-                system: false,
-                cancellationToken
-            );
-            await context.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+                context.ChangeTracker.Clear();
+                await using IDbContextTransaction transaction =
+                    await context.Database.BeginTransactionAsync(
+                        cancellationToken
+                    );
+                int changed = await ResetAsync(
+                    context,
+                    row.Id,
+                    scope,
+                    now,
+                    false,
+                    null,
+                    failedOnly: false,
+                    cancellationToken
+                );
+                if (changed != 1)
+                {
+                    throw new WebhookException(WebhookErrors.NotRedeliverable);
+                }
+                await WebhookAudit.AppendAsync(
+                    runtime.Ports,
+                    context,
+                    "webhooks.redelivered",
+                    row.SubscriptionId.ToString("D"),
+                    AuditAction.Annotated,
+                    [],
+                    system: false,
+                    cancellationToken
+                );
+                await context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            });
         }
     }
 
@@ -507,111 +525,119 @@ internal sealed partial class EfWebhookSubscriptions
         CancellationToken cancellationToken
     )
     {
-        for (int attempt = 1; ; attempt++)
+        IExecutionStrategy strategy =
+            context.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
         {
-            WebhookDeliveryRecord[] existing =
-                batch.Length == 0
-                    ? []
-                    : await context
-                        .Set<WebhookDeliveryRecord>()
-                        .AsNoTracking()
-                        .Where(row =>
-                            row.SubscriptionId == id
-                            && batch.Contains(row.MessageId)
-                        )
-                        .ToArrayAsync(cancellationToken);
-            if (RecoveryBatchRead is { } read)
+            context.ChangeTracker.Clear();
+            for (int attempt = 1; ; attempt++)
             {
-                await read();
-            }
-            await using IDbContextTransaction transaction =
-                await context.Database.BeginTransactionAsync(cancellationToken);
-            try
-            {
-                await LockAsync(context, scope, id, cancellationToken);
-                int inserted = 0;
-                int reset = 0;
-                int skipped = 0;
-                foreach (string messageId in batch)
-                {
-                    WebhookDeliveryRecord? row = existing.FirstOrDefault(item =>
-                        item.MessageId == messageId
-                    );
-                    if (row is null)
-                    {
-                        context
+                WebhookDeliveryRecord[] existing =
+                    batch.Length == 0
+                        ? []
+                        : await context
                             .Set<WebhookDeliveryRecord>()
-                            .Add(
-                                new()
-                                {
-                                    Id = Guid.NewGuid(),
-                                    MessageId = messageId,
-                                    SubscriptionId = id,
-                                    Scope = scope,
-                                    State = WebhookDeliveryState.Pending,
-                                    CreatedUtcTicks = now,
-                                    DueUtcTicks = now,
-                                    AgeFromUtcTicks = now,
-                                    UrlAcceptedUtcTicks = accepted,
-                                }
-                            );
-                        inserted++;
-                    }
-                    else if (
-                        row.State == WebhookDeliveryState.Failed
-                        && await ResetAsync(
-                            context,
-                            row.Id,
-                            scope,
-                            now,
-                            acrossUrlChange,
-                            accepted,
-                            failedOnly: true,
-                            cancellationToken
-                        ) == 1
-                    )
-                    {
-                        reset++;
-                    }
-                    else
-                    {
-                        skipped++;
-                    }
+                            .AsNoTracking()
+                            .Where(row =>
+                                row.SubscriptionId == id
+                                && batch.Contains(row.MessageId)
+                            )
+                            .ToArrayAsync(cancellationToken);
+                if (RecoveryBatchRead is { } read)
+                {
+                    await read();
                 }
-                await WebhookAudit.AppendAsync(
-                    runtime.Ports,
-                    context,
-                    acrossUrlChange
-                        ? "webhooks.recovered-across-url-change"
-                        : "webhooks.recovered",
-                    id.ToString("D"),
-                    AuditAction.Annotated,
-                    [
-                        WebhookAudit.Change("inserted", null, inserted),
-                        WebhookAudit.Change("reset", null, reset),
-                    ],
-                    system: false,
-                    cancellationToken
-                );
-                await context.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-                return (inserted, reset, skipped);
-            }
-            catch (Exception error)
-                when (WebhookWorker.IsStoreFailure(error)
-                    && attempt < RecoveryAttempts
-                )
-            {
-                // A deadlock victim's transaction is already rolled back by
-                // SQL Server; its rollback here may throw.
+                await using IDbContextTransaction transaction =
+                    await context.Database.BeginTransactionAsync(
+                        cancellationToken
+                    );
                 try
                 {
-                    await transaction.RollbackAsync(CancellationToken.None);
+                    await LockAsync(context, scope, id, cancellationToken);
+                    int inserted = 0;
+                    int reset = 0;
+                    int skipped = 0;
+                    foreach (string messageId in batch)
+                    {
+                        WebhookDeliveryRecord? row = existing.FirstOrDefault(
+                            item => item.MessageId == messageId
+                        );
+                        if (row is null)
+                        {
+                            context
+                                .Set<WebhookDeliveryRecord>()
+                                .Add(
+                                    new()
+                                    {
+                                        Id = Guid.NewGuid(),
+                                        MessageId = messageId,
+                                        SubscriptionId = id,
+                                        Scope = scope,
+                                        State = WebhookDeliveryState.Pending,
+                                        CreatedUtcTicks = now,
+                                        DueUtcTicks = now,
+                                        AgeFromUtcTicks = now,
+                                        UrlAcceptedUtcTicks = accepted,
+                                    }
+                                );
+                            inserted++;
+                        }
+                        else if (
+                            row.State == WebhookDeliveryState.Failed
+                            && await ResetAsync(
+                                context,
+                                row.Id,
+                                scope,
+                                now,
+                                acrossUrlChange,
+                                accepted,
+                                failedOnly: true,
+                                cancellationToken
+                            ) == 1
+                        )
+                        {
+                            reset++;
+                        }
+                        else
+                        {
+                            skipped++;
+                        }
+                    }
+                    await WebhookAudit.AppendAsync(
+                        runtime.Ports,
+                        context,
+                        acrossUrlChange
+                            ? "webhooks.recovered-across-url-change"
+                            : "webhooks.recovered",
+                        id.ToString("D"),
+                        AuditAction.Annotated,
+                        [
+                            WebhookAudit.Change("inserted", null, inserted),
+                            WebhookAudit.Change("reset", null, reset),
+                        ],
+                        system: false,
+                        cancellationToken
+                    );
+                    await context.SaveChangesAsync(cancellationToken);
+                    await transaction.CommitAsync(cancellationToken);
+                    return (inserted, reset, skipped);
                 }
-                catch (InvalidOperationException) { }
-                context.ChangeTracker.Clear();
+                catch (Exception error)
+                    when (WebhookWorker.IsStoreFailure(error)
+                        && attempt < RecoveryAttempts
+                    )
+                {
+                    // A deadlock victim's transaction is already rolled back by
+                    // SQL Server; its rollback here may throw.
+                    try
+                    {
+                        await transaction.RollbackAsync(CancellationToken.None);
+                    }
+                    catch (InvalidOperationException) { }
+                    context.ChangeTracker.Clear();
+                }
             }
-        }
+        });
     }
 
     // A Failed delivery, or with failedOnly false a Delivered one, waits

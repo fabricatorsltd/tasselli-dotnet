@@ -132,6 +132,87 @@ public sealed class SignalPostgresTests
         }
     }
 
+    // EnableRetryOnFailure refuses a transaction its strategy does not run;
+    // the flush and the window close run theirs inside it.
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task SignalsAndWindowsAreWrittenUnderARetryingExecutionStrategy()
+    {
+        var builder = new DbContextOptionsBuilder<SignalTestContext>();
+        TestServer.UseConnection(
+            builder,
+            TestServer.ConnectionString(
+                TestServer.NewDatabase("signals"),
+                pooling: false
+            ),
+            retry: true
+        );
+        var factory = new FixedFactory(builder.Options);
+        try
+        {
+            await using (SignalTestContext setup = factory.CreateDbContext())
+            {
+                await setup.Database.EnsureCreatedAsync();
+            }
+            var options = new DetectionOptions
+            {
+                Key = DetectionTestTime.Key(1),
+            };
+            IOptions<DetectionOptions> wrapped = Options.Create(options);
+            TestClock clock = DetectionTestTime.Clock();
+            NamedSink[] sinks = [new NamedSink("sink-a")];
+            using var crypto = new DetectionCrypto(
+                options.Key,
+                options.BucketSize
+            );
+            var store = new EfSignalStore<SignalTestContext>(
+                factory,
+                crypto,
+                new SignalPlaintextCodec(),
+                new AlertPlaintextCodec(),
+                new AlertAdmission(
+                    crypto,
+                    new DefaultAlertRouter(sinks),
+                    sinks,
+                    wrapped,
+                    NullLogger<AlertAdmission>.Instance
+                ),
+                wrapped,
+                clock,
+                NullLogger<EfSignalStore<SignalTestContext>>.Instance
+            );
+            SecuritySignal Signal() =>
+                new(
+                    Guid.NewGuid(),
+                    "test.rule",
+                    SecuritySeverity.High,
+                    clock.GetUtcNow()
+                )
+                {
+                    SourcePartition = "ip:198.51.100.7",
+                    PlacementKey = "t1",
+                };
+
+            await store.WriteAsync([Signal(), Signal()], default);
+            clock.Advance(TimeSpan.FromHours(1) + TimeSpan.FromSeconds(31));
+
+            Assert.Equal(1, await store.CloseWindowsAsync(default));
+            await using SignalTestContext verify = factory.CreateDbContext();
+            Assert.Equal(
+                2,
+                await verify.Set<SecuritySignalRecord>().CountAsync()
+            );
+            Assert.Equal(
+                2,
+                await verify.Set<SecurityAlertDeliveryRecord>().CountAsync()
+            );
+        }
+        finally
+        {
+            await using SignalTestContext cleanup = factory.CreateDbContext();
+            await cleanup.Database.EnsureDeletedAsync();
+        }
+    }
+
     private sealed class FixedFactory(
         DbContextOptions<SignalTestContext> options
     ) : IDbContextFactory<SignalTestContext>

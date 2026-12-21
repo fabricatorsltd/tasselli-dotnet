@@ -119,6 +119,14 @@ public sealed class WebhookManagementTests
     public Task ServerConcurrentTestsQueueOnePing() => TestRaceAsync(true);
 
     [Fact]
+    public Task EveryTransactionRunsUnderARetryingExecutionStrategy() =>
+        RetryingAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerEveryTransactionRunsUnderARetryingExecutionStrategy() =>
+        RetryingAsync(true);
+
+    [Fact]
     public async Task ATestIsRefusedForAMinuteAfterTheLastOne()
     {
         await using WebhookStoreFixture fixture =
@@ -1241,6 +1249,205 @@ public sealed class WebhookManagementTests
         }
         await context.SaveChangesAsync();
         return ids;
+    }
+
+    // Each transaction of the store and the worker under a strategy that
+    // refuses a transaction it does not run. On SQLite one commit of each
+    // step also fails and the strategy runs the step again, which must leave
+    // exactly what one run leaves.
+    private static async Task RetryingAsync(bool server)
+    {
+        var commit = new FailingCommit();
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(
+                server,
+                interceptors: server ? null : [commit],
+                retry: true
+            );
+        IWebhookSubscriptions service = Service(fixture);
+        async Task<T> Step<T>(Func<Task<T>> call)
+        {
+            if (!server)
+            {
+                commit.Arm();
+            }
+            T result = await call();
+            Assert.False(commit.Armed);
+            return result;
+        }
+        DateTimeOffset begin = fixture.Clock.GetUtcNow();
+        (WebhookSubscription subscription, _) = await Step(() =>
+            service.CreateAsync("tenant", Request(), default)
+        );
+        WebhookSecretIssued rotated = await Step(() =>
+            service.RotateSecretAsync("tenant", subscription.Id, null, default)
+        );
+        await Step(async () =>
+        {
+            await service.ExpireSecretAsync(
+                "tenant",
+                subscription.Id,
+                rotated.SecretId,
+                default
+            );
+            return true;
+        });
+        WebhookSubscription updated = await Step(() =>
+            service.UpdateAsync(
+                "tenant",
+                subscription.Id,
+                Request("http://hooks.example.com:8080/new"),
+                subscription.Version,
+                default
+            )
+        );
+        WebhookSubscription disabled = await Step(() =>
+            service.SetEnabledAsync(
+                "tenant",
+                subscription.Id,
+                false,
+                updated.Version,
+                default
+            )
+        );
+        await Step(() =>
+            service.SetEnabledAsync(
+                "tenant",
+                subscription.Id,
+                true,
+                disabled.Version,
+                default
+            )
+        );
+        Guid ping = await Step(() =>
+            service.SendTestAsync("tenant", subscription.Id, default)
+        );
+        await fixture.PublishAsync();
+        Assert.Equal(
+            1,
+            await Step(() => fixture.Worker().FanOutAsync(default))
+        );
+        Assert.Equal(
+            2,
+            await Step(() => fixture.Worker().DispatchOnceAsync(default))
+        );
+        WebhookDeliveryRecord[] rows = await fixture.DeliveriesAsync();
+        Assert.Equal(2, rows.Length);
+        Assert.All(rows, row =>
+            Assert.Equal(WebhookDeliveryState.Delivered, row.State)
+        );
+        Assert.Equal(
+            2,
+            await fixture.ReadAsync(context =>
+                context.Set<WebhookAttemptRecord>().CountAsync()
+            )
+        );
+        WebhookDeliveryRecord delivered = rows.Single(row => row.Id != ping);
+        fixture.Clock.Advance(TimeSpan.FromMinutes(10));
+        await Step(async () =>
+        {
+            await service.RedeliverAsync("tenant", delivered.Id, default);
+            return true;
+        });
+        Assert.Equal(
+            WebhookDeliveryState.Pending,
+            (await fixture.DeliveriesAsync())
+                .Single(row => row.Id == delivered.Id)
+                .State
+        );
+        await fixture.ReadAsync(context =>
+            context
+                .Set<WebhookDeliveryRecord>()
+                .Where(row => row.Id == delivered.Id)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(
+                        row => row.State,
+                        WebhookDeliveryState.Failed
+                    )
+                )
+        );
+        WebhookRecovery recovery = await Step(() =>
+            service.RecoverAsync(
+                "tenant",
+                subscription.Id,
+                begin,
+                false,
+                default
+            )
+        );
+        Assert.Equal(0, recovery.Inserted);
+        Assert.Equal(1, recovery.Reset);
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+        await fixture.ReadAsync(context =>
+            context
+                .Set<WebhookSubscriptionRecord>()
+                .Where(row => row.Id == subscription.Id)
+                .ExecuteUpdateAsync(update =>
+                    update
+                        .SetProperty(
+                            row => row.FailingSinceUtcTicks,
+                            (long?)(now - TimeSpan.FromDays(6).Ticks)
+                        )
+                        .SetProperty(row => row.FailureCount, 10)
+                )
+        );
+        await Step(async () =>
+        {
+            await fixture
+                .Worker()
+                .DisableOneAsync(
+                    subscription.Id,
+                    WebhookDisableReason.Failing,
+                    now,
+                    default
+                );
+            return true;
+        });
+        Assert.Equal(
+            WebhookSubscriptionState.Disabled,
+            (await fixture.SubscriptionAsync(subscription.Id)).State
+        );
+        await Step(async () =>
+        {
+            await service.DeleteAsync("tenant", subscription.Id, default);
+            return true;
+        });
+        Assert.Empty(await fixture.DeliveriesAsync());
+        (WebhookSubscription gone, _) = await service.CreateAsync(
+            "gone",
+            Request(),
+            default
+        );
+        await Step(async () =>
+        {
+            await service.PurgeScopeAsync("gone", default);
+            return true;
+        });
+        Assert.Null(await service.GetAsync("gone", gone.Id, default));
+    }
+
+    // Fails the next commit once armed, before it reaches the database.
+    private sealed class FailingCommit : DbTransactionInterceptor
+    {
+        private int _armed;
+
+        public bool Armed => Volatile.Read(ref _armed) == 1;
+
+        public void Arm() => Volatile.Write(ref _armed, 1);
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction,
+            TransactionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (Interlocked.Exchange(ref _armed, 0) == 1)
+            {
+                throw new WebhookStoreFixture.TransientCommitException();
+            }
+            return ValueTask.FromResult(result);
+        }
     }
 
     private static IWebhookSubscriptions Service(WebhookStoreFixture fixture) =>

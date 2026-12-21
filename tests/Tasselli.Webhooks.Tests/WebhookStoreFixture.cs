@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Security.Secrets;
@@ -63,13 +64,18 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
         Action<WebhookOptions>? configure = null,
         Action<WebhookStoreOptions>? store = null,
         Action<IServiceCollection>? extra = null,
-        IInterceptor[]? interceptors = null
+        IInterceptor[]? interceptors = null,
+        bool retry = false
     )
     {
         var fixture = new WebhookStoreFixture(server);
         for (short index = 0; index < databases; index++)
         {
-            fixture._openers[index] = fixture.Database(index, interceptors);
+            fixture._openers[index] = fixture.Database(
+                index,
+                interceptors,
+                retry
+            );
             await using WebhookContext context = fixture._openers[index]();
             await context.Database.EnsureCreatedAsync();
         }
@@ -277,15 +283,20 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
 
     private Func<WebhookContext> Database(
         short index,
-        IInterceptor[]? interceptors
+        IInterceptor[]? interceptors,
+        bool retry
     )
     {
         DbContextOptions<WebhookContext> options;
         if (_server)
         {
-            options = TestServer.Options<WebhookContext>(
-                TestServer.ConnectionString(TestServer.NewDatabase("webhooks"))
+            var builder = new DbContextOptionsBuilder<WebhookContext>();
+            TestServer.UseConnection(
+                builder,
+                TestServer.ConnectionString(TestServer.NewDatabase("webhooks")),
+                retry
             );
+            options = builder.Options;
         }
         else
         {
@@ -295,7 +306,15 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
             );
             _files.Add(path);
             options = new DbContextOptionsBuilder<WebhookContext>()
-                .UseSqlite("Data Source=" + path + ";Pooling=False")
+                .UseSqlite("Data Source=" + path + ";Pooling=False", sqlite =>
+                {
+                    if (retry)
+                    {
+                        sqlite.ExecutionStrategy(
+                            dependencies => new RetryingStrategy(dependencies)
+                        );
+                    }
+                })
                 .Options;
         }
         if (interceptors is not null)
@@ -306,6 +325,18 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
         }
         return () => new WebhookContext(options, index);
     }
+
+    // Refuses a transaction it does not run, as EnableRetryOnFailure does,
+    // and retries a commit that TransientCommitException failed.
+    internal sealed class RetryingStrategy(
+        ExecutionStrategyDependencies dependencies
+    ) : ExecutionStrategy(dependencies, 3, TimeSpan.Zero)
+    {
+        protected override bool ShouldRetryOn(Exception exception) =>
+            exception is TransientCommitException;
+    }
+
+    internal sealed class TransientCommitException : Exception;
 
     // The context of the fixture; the host's own contexts get the hint
     // interceptor through the registered forwarder.

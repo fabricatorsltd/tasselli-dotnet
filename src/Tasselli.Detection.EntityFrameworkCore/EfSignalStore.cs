@@ -41,39 +41,50 @@ internal sealed class EfSignalStore<TContext>(
         AlertDeliveryState.Failed,
     ];
 
+    // The attempts run inside the execution strategy, which a provider
+    // configured to retry on failure requires of a transaction; each attempt
+    // opens its own context, so a strategy retry starts clean.
     public async Task WriteAsync(
         IReadOnlyList<SecuritySignal> batch,
         CancellationToken cancellationToken
     )
     {
         ArgumentNullException.ThrowIfNull(batch);
-        for (int attempt = 1; ; attempt++)
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        IExecutionStrategy strategy =
+            context.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
         {
-            try
+            for (int attempt = 1; ; attempt++)
             {
-                await WriteOnceAsync(batch, cancellationToken);
-                return;
-            }
-            catch (Exception error)
-                when (error is DbUpdateException or DbException)
-            {
-                logger.LogWarning(
-                    "Signal flush attempt {Attempt} failed with {ErrorType}.",
-                    attempt,
-                    error.GetType().Name
-                );
-                if (attempt >= Attempts)
+                try
                 {
-                    // The database, not the batch, is the problem; the caller
-                    // keeps the batch.
-                    throw;
+                    await WriteOnceAsync(batch, cancellationToken);
+                    return;
                 }
-                await Task.Delay(
-                    TimeSpan.FromMilliseconds(50 * attempt),
-                    cancellationToken
-                );
+                catch (Exception error)
+                    when (error is DbUpdateException or DbException)
+                {
+                    logger.LogWarning(
+                        "Signal flush attempt {Attempt} failed with {ErrorType}.",
+                        attempt,
+                        error.GetType().Name
+                    );
+                    if (attempt >= Attempts)
+                    {
+                        // The database, not the batch, is the problem; the caller
+                        // keeps the batch.
+                        throw;
+                    }
+                    await Task.Delay(
+                        TimeSpan.FromMilliseconds(50 * attempt),
+                        cancellationToken
+                    );
+                }
             }
-        }
+        });
     }
 
     public async Task<int> CloseWindowsAsync(
@@ -103,26 +114,36 @@ internal sealed class EfSignalStore<TContext>(
                 .ToArrayAsync(cancellationToken);
         }
         int created = 0;
-        foreach (SecurityAlertMarkerRecord marker in candidates)
+        // A window closed before a strategy retry fails its claim the second
+        // time, so it is not counted twice.
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        IExecutionStrategy strategy =
+            context.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
         {
-            try
+            foreach (SecurityAlertMarkerRecord marker in candidates)
             {
-                if (await CloseOneAsync(marker, now, cancellationToken))
+                try
                 {
-                    created++;
+                    if (await CloseOneAsync(marker, now, cancellationToken))
+                    {
+                        created++;
+                    }
+                }
+                catch (Exception error)
+                    when (error is DbUpdateException or DbException)
+                {
+                    // The claim rolled back with the transaction; the next pass
+                    // finds the window again.
+                    logger.LogWarning(
+                        "Closing an alert window failed with {ErrorType}.",
+                        error.GetType().Name
+                    );
                 }
             }
-            catch (Exception error)
-                when (error is DbUpdateException or DbException)
-            {
-                // The claim rolled back with the transaction; the next pass
-                // finds the window again.
-                logger.LogWarning(
-                    "Closing an alert window failed with {ErrorType}.",
-                    error.GetType().Name
-                );
-            }
-        }
+        });
         return created;
     }
 

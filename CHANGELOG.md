@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fix the signal store and the webhook store under a retrying execution strategy
+  (`EnableRetryOnFailure` on Npgsql or SQL Server): the signal flush, the alert
+  window close, the webhook fan-out, the mark of an attempt, auto-disable, test
+  messages, redelivery, recovery and every subscription change opened their
+  transaction outside the strategy, which refuses it, so each of them failed.
+  They now run inside `CreateExecutionStrategy()`, and a retry starts again from
+  a cleared tracker.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to
