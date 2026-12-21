@@ -24,6 +24,7 @@
     <Compile Include="../Tasselli.Testing/CountingLogger.cs" Link="Shared/CountingLogger.cs" />
     <Compile Include="../Tasselli.Testing/PostgresFactAttribute.cs" Link="Shared/PostgresFactAttribute.cs" />
     <Compile Include="../Tasselli.Testing/RetryingStrategy.cs" Link="Shared/RetryingStrategy.cs" />
+    <Compile Include="../Tasselli.Testing/SavepointCounter.cs" Link="Shared/SavepointCounter.cs" />
     <Compile Include="../Tasselli.Testing/TestClock.cs" Link="Shared/TestClock.cs" />
     <Compile Include="../Tasselli.Testing/TestServer.cs" Link="Shared/TestServer.cs" />
     <Compile Include="../Tasselli.Testing/TestUserIds.cs" Link="Shared/TestUserIds.cs" />

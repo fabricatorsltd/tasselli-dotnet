@@ -170,6 +170,8 @@ internal sealed class EfSignalStore<TContext>(
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
+        // A failed save abandons the attempt with its transaction.
+        context.Database.AutoSavepointsEnabled = false;
         await using IDbContextTransaction transaction =
             await context.Database.BeginTransactionAsync(cancellationToken);
         var ledger = new EfMarkerLedger(context);
@@ -323,6 +325,8 @@ internal sealed class EfSignalStore<TContext>(
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
+        // A failed save abandons the attempt with its transaction.
+        context.Database.AutoSavepointsEnabled = false;
         await using IDbContextTransaction transaction =
             await context.Database.BeginTransactionAsync(cancellationToken);
         DbSet<SecurityAlertMarkerRecord> markers =

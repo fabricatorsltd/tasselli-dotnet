@@ -778,14 +778,15 @@ internal sealed partial class EfWebhookSubscriptions(
             scope,
             cancellationToken
         ) ?? throw new WebhookException(WebhookErrors.NotFound);
-        return (
-            await router.OpenAsync(
-                database,
-                TenantDatabaseAccess.Application,
-                cancellationToken
-            ),
-            database
+        DbContext context = await router.OpenAsync(
+            database,
+            TenantDatabaseAccess.Application,
+            cancellationToken
         );
+        // A failed save abandons its transaction or is retried whole, so no
+        // save needs a savepoint.
+        context.Database.AutoSavepointsEnabled = false;
+        return (context, database);
     }
 
     private static async Task<WebhookSubscriptionRecord> FindAsync(

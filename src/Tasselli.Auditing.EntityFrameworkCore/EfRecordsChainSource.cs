@@ -240,6 +240,8 @@ public sealed class EfRecordsChainSource<TContext>
         }
         AuditSeal last = seals[^1];
         await using DbContext context = await _open(cancellationToken);
+        // A failed save abandons the transaction, so no savepoint is needed.
+        context.Database.AutoSavepointsEnabled = false;
         IExecutionStrategy strategy =
             context.Database.CreateExecutionStrategy();
         return await strategy.ExecuteAsync(async () =>

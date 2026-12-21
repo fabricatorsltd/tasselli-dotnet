@@ -99,6 +99,7 @@ internal sealed partial class WebhookWorker
         }
         await using (DbContext context = await open(cancellationToken))
         {
+            context.Database.AutoSavepointsEnabled = false;
             bool disabled = await WebhookStrategy.RunAsync(context, async () =>
             {
                 context.ChangeTracker.Clear();

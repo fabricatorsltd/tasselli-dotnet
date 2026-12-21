@@ -578,6 +578,8 @@ internal sealed partial class WebhookWorker(
     )
     {
         await using DbContext context = await open(cancellationToken);
+        // A failed save rolls the attempt back, so no savepoint is needed.
+        context.Database.AutoSavepointsEnabled = false;
         return await WebhookStrategy.RunAsync(context, async () =>
         {
             context.ChangeTracker.Clear();
@@ -1355,6 +1357,7 @@ internal sealed partial class WebhookWorker(
                     runtime.Clock
                 );
                 await using DbContext context = await open(timeout.Token);
+                context.Database.AutoSavepointsEnabled = false;
                 return await mark(context, timeout.Token);
             }
             catch (Exception error)
