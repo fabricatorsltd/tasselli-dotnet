@@ -3,7 +3,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
+using Tasselli.Application.Services;
 
 namespace Tasselli.Infrastructure.Mailing;
 
@@ -55,12 +58,55 @@ public sealed class MailTemplateConfiguration(string? schema = null)
     }
 }
 
+/// <summary>Settings of the stored mail templates.</summary>
+public sealed class MailTemplateStoreOptions
+{
+    /// <summary>
+    /// Keeps template sources in the registered ICacheService, keyed by their
+    /// revision; default true, without effect when none is registered. A read
+    /// still asks the database for the current revision, so an edit applies on
+    /// the next render on every instance.
+    /// </summary>
+    public bool Cache { get; set; } = true;
+
+    /// <summary>How long a cached source is kept; 1 second to 7 days, default 1 hour.</summary>
+    public TimeSpan CacheDuration { get; set; } = TimeSpan.FromHours(1);
+
+    internal bool IsValid() =>
+        CacheDuration >= TimeSpan.FromSeconds(1)
+        && CacheDuration <= TimeSpan.FromDays(7);
+}
+
 public sealed class EfMailTemplateStore<TContext>(
     IDbContextFactory<TContext> factory
 ) : IMailTemplateStore
     where TContext : DbContext
 {
     private const int SyncKeysPerRead = 64;
+    private const string CachePrefix = "tasselli:mail-template:";
+
+    private readonly ICacheService? _cache;
+    private readonly TimeSpan _cacheDuration;
+    private readonly ILogger? _logger;
+
+    /// <summary>Also keeps the template sources in the cache, as the options say.</summary>
+    public EfMailTemplateStore(
+        IDbContextFactory<TContext> factory,
+        ICacheService cache,
+        IOptions<MailTemplateStoreOptions> options,
+        ILogger<EfMailTemplateStore<TContext>> logger
+    )
+        : this(factory)
+    {
+        ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.Value.Cache)
+        {
+            _cache = cache;
+            _cacheDuration = options.Value.CacheDuration;
+            _logger = logger;
+        }
+    }
 
     public async Task<IReadOnlyList<MailTemplate>> ReadAsync(
         string appId,
@@ -80,14 +126,138 @@ public sealed class EfMailTemplateStore<TContext>(
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        MailTemplateRecord[] rows = await context
+        IQueryable<MailTemplateRecord> query = context
             .Set<MailTemplateRecord>()
             .AsNoTracking()
             .Where(row => row.AppId == appId && row.Key == key)
-            .Where(ValueIn(nameof(MailTemplateRecord.Locale), locales))
+            .Where(ValueIn(nameof(MailTemplateRecord.Locale), locales));
+        if (_cache is null)
+        {
+            return
+            [
+                .. (await query.ToArrayAsync(cancellationToken)).Select(Map),
+            ];
+        }
+        var stored = await query
+            .Select(row => new
+            {
+                row.AppId,
+                row.Key,
+                row.Locale,
+                row.Revision,
+                row.UpdatedUtcTicks,
+            })
             .ToArrayAsync(cancellationToken);
-        return [.. rows.Select(Map)];
+        var templates = new List<MailTemplate>(stored.Length);
+        foreach (var row in stored)
+        {
+            if (
+                await CachedAsync(row.Revision, cancellationToken)
+                is not { } content
+            )
+            {
+                break;
+            }
+            templates.Add(
+                new(
+                    row.AppId,
+                    row.Key,
+                    row.Locale,
+                    content,
+                    row.Revision,
+                    Utc(row.UpdatedUtcTicks)
+                )
+            );
+        }
+        if (templates.Count == stored.Length)
+        {
+            return templates;
+        }
+        // One read of the whole rows, so that sources and revisions agree even
+        // when an edit lands in between.
+        MailTemplate[] rows =
+        [
+            .. (await query.ToArrayAsync(cancellationToken)).Select(Map),
+        ];
+        foreach (MailTemplate row in rows)
+        {
+            await CacheAsync(row, cancellationToken);
+        }
+        return rows;
     }
+
+    // The revision is a hash of the sources, so it alone names them, in every
+    // app and database, and an entry never goes stale. An entry that does not
+    // match its key, whatever wrote it, is not used.
+    private async Task<MailTemplateContent?> CachedAsync(
+        string revision,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            MailTemplateContent? content =
+                await _cache!.GetOrDefaultAsync<MailTemplateContent>(
+                    CachePrefix + revision,
+                    cancellationToken
+                );
+            return content is not null && Matches(content, revision)
+                ? content
+                : null;
+        }
+        catch (Exception error)
+            when (!cancellationToken.IsCancellationRequested)
+        {
+            CacheFailed(error);
+            return null;
+        }
+    }
+
+    // A row seeded with a revision of its own making is never cached: an edit
+    // that keeps the revision would not be seen.
+    private async Task CacheAsync(
+        MailTemplate row,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!Matches(row.Content, row.Revision))
+        {
+            return;
+        }
+        try
+        {
+            await _cache!.SetAsync(
+                CachePrefix + row.Revision,
+                row.Content,
+                _cacheDuration,
+                cancellationToken
+            );
+        }
+        catch (Exception error)
+            when (!cancellationToken.IsCancellationRequested)
+        {
+            CacheFailed(error);
+        }
+    }
+
+    private static bool Matches(MailTemplateContent content, string revision)
+    {
+        try
+        {
+            return content.ComputeRevision() == revision;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    // A cache that does not answer costs a read, not the mail.
+    private void CacheFailed(Exception error) =>
+        _logger?.LogWarning(
+            "The mail template cache failed with {ErrorType}; the database was read.",
+            error.GetType().Name
+        );
 
     public async Task<MailTemplate?> SaveAsync(
         string appId,
@@ -501,12 +671,33 @@ internal sealed class LocaleValue(string value)
 
 public static class MailTemplateStoreRegistration
 {
+    /// <summary>
+    /// Registers the stored mail templates of TContext. With an ICacheService
+    /// registered, such as the one of AddTasselliCache, the sources are cached.
+    /// </summary>
     public static IServiceCollection AddTasselliMailTemplateStore<TContext>(
         this IServiceCollection services
+    )
+        where TContext : DbContext =>
+        services.AddTasselliMailTemplateStore<TContext>(static _ => { });
+
+    /// <summary>Registers the stored mail templates of TContext with settings, such as the cache switched off.</summary>
+    public static IServiceCollection AddTasselliMailTemplateStore<TContext>(
+        this IServiceCollection services,
+        Action<MailTemplateStoreOptions> configure
     )
         where TContext : DbContext
     {
         ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
+        services
+            .AddOptions<MailTemplateStoreOptions>()
+            .Configure(configure)
+            .Validate(
+                options => options.IsValid(),
+                "Invalid mail template store configuration."
+            )
+            .ValidateOnStart();
         services.TryAddScoped<
             IMailTemplateStore,
             EfMailTemplateStore<TContext>

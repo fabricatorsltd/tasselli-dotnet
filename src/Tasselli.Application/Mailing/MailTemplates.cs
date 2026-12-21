@@ -248,9 +248,9 @@ public sealed record LocalizedMail(
 
 /// <summary>
 /// Resolves (app, key, locale) through the fallback chain with one store read
-/// and renders through ITemplateRenderer. There is no lookup cache: parsing is
-/// cached by the renderer per source content, so edits and new rows apply on
-/// the next render.
+/// and renders through ITemplateRenderer. Parsing is cached by the renderer per
+/// source content, and a store may cache sources by revision, so edits and new
+/// rows apply on the next render.
 /// </summary>
 public sealed partial class LocalizedMailTemplates(
     IMailTemplateStore store,

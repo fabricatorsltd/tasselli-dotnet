@@ -327,11 +327,28 @@ tramite `LocalizedMailTemplates.SaveAsync`, che usa la forma del locale presente
 nell'allowlist e rifiuta gli altri; lo store da solo accetta qualsiasi tag ben
 formato, e una riga con un locale fuori dall'allowlist non viene mai servita.
 
-Non esiste una cache di ricerca dei template. Ogni generazione esegue una query
-indicizzata e la cache di parsing di Scriban usa come chiave uno SHA-256 di ogni
-sorgente, quindi una riga modificata o appena aggiunta vale dalla generazione
-successiva su ogni istanza. Aggiungi una tua cache solo se la chiave è la riga
-risolta (app, chiave, locale risolto e revisione), mai il locale richiesto.
+Ogni generazione chiede al database quali righe e revisioni esistono, con una
+query indicizzata, quindi una riga modificata o appena aggiunta vale dalla
+generazione successiva su ogni istanza. Quando l'host registra un
+`ICacheService`, per esempio con `AddTasselliCache`, i sorgenti arrivano da lì:
+la chiave di una voce è la sua revisione, che è un hash dei sorgenti, quindi la
+voce non diventa mai obsoleta e non va invalidata. La prima generazione di una
+revisione esegue una seconda query per riempire la cache. Una cache che fallisce,
+o che restituisce un contenuto diverso dalla sua revisione, costa una lettura del
+database e nient'altro. Una riga la cui revisione salvata non è il
+`ComputeRevision()` del suo contenuto non viene mai messa in cache. Se modifichi
+le righe con il tuo SQL, cambia anche la revisione.
+
+```csharp
+builder.Services.AddTasselliMailTemplateStore<AppDbContext>(options =>
+{
+    options.CacheDuration = TimeSpan.FromHours(6); // default 1 hour
+    // options.Cache = false; reads the whole rows on every render
+});
+```
+
+Anche la cache di parsing di Scriban usa come chiave uno SHA-256 di ogni
+sorgente.
 
 ## Limiti
 

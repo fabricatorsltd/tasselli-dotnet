@@ -314,11 +314,26 @@ conflict. Save through `LocalizedMailTemplates.SaveAsync`, which stores the
 allowlisted spelling of the locale and rejects others; the store alone accepts
 any well-formed tag, and a row whose locale is not allowlisted is never served.
 
-There is no template lookup cache. Each render runs one indexed query, and the
-Scriban parse cache is keyed by a SHA-256 of each source, so an edited or newly
-added row applies on the next render on every instance. Add your own cache only
-if it is keyed by the resolved row (app, key, resolved locale and revision),
-never by the requested locale.
+Each render asks the database which rows and revisions exist, with one indexed
+query, so an edited or newly added row applies on the next render on every
+instance. When the host registers an `ICacheService`, for example with
+`AddTasselliCache`, the sources themselves come from it: an entry is keyed by
+its revision, which is a hash of the sources, so it never goes stale and needs
+no invalidation. The first render of a revision runs a second query to fill the
+cache. A cache that fails, or returns something that does not match its
+revision, costs a read of the database and nothing else. A row whose stored
+revision is not `ComputeRevision()` of its content is never cached. If you
+change rows with your own SQL, change the revision too.
+
+```csharp
+builder.Services.AddTasselliMailTemplateStore<AppDbContext>(options =>
+{
+    options.CacheDuration = TimeSpan.FromHours(6); // default 1 hour
+    // options.Cache = false; reads the whole rows on every render
+});
+```
+
+The Scriban parse cache is keyed by a SHA-256 of each source as well.
 
 ## Bounds
 

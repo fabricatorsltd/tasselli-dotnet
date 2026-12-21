@@ -131,7 +131,8 @@
 - `ChangeFeedPage<T>.FromWindow` has an overload with `reachedCursor` and
   `stoppedBeforeHead`, for a read that stops before the feed head, such as one
   that bounds the rows it scans: a short or empty page then continues at the
-  reached position with `HasMore` true. A stopped page that does not move the cursor throws. The existing overload is unchanged.
+  reached position with `HasMore` true. A stopped page that does not move the
+  cursor throws. The existing overload is unchanged.
 - `WebhookStoreOptions.Dispatch` (default true) turns the webhook dispatcher off
   in a process that only publishes and manages webhooks. With false, publishing,
   `IWebhookSubscriptions` and the subject erasure work as before, and the
@@ -161,6 +162,25 @@
   its key as revoked. An unknown key keeps its 401 and never reaches the hook.
   `AdmitAsync` is unchanged; setting both fails options validation. On an MCP
   endpoint the refusal metric still counts such a request as `unauthenticated`.
+- Schema change: `notification_reads` gains an index on `NotificationId`, which
+  the purge of expired notifications needs, and `audit_entries` loses three
+  indexes that no Tasselli query used: (EntityType, EntityKey,
+  RecordedUtcTicks), (PerformedByKey, RecordedUtcTicks) and TransactionId.
+  Generate your migration; on large tables create the index online or
+  concurrently. If your own queries use one of the three, add it to your model
+  before you generate the migration, as the audit trail guide shows.
+- Stored mail templates take their sources from the registered `ICacheService`,
+  such as the one of `AddTasselliCache`, by default. Entries are keyed by
+  revision and every render still asks the database for the current one, so an
+  edit applies at once on every instance. A host without an `ICacheService` sees
+  no change. `AddTasselliMailTemplateStore` has an overload with
+  `MailTemplateStoreOptions`: `Cache` turns it off, `CacheDuration` (1 hour)
+  bounds it.
+- `AddTasselliSessionPruning` prunes expired sessions, tokens and challenges in
+  the background, every 15 minutes by default. It is opt-in: a host that does
+  not call it keeps scheduling `PruneSessionsAsync`.
+- `PruneSessionsAsync` finds the sessions whose idle window ended through their
+  expired tokens instead of scanning the sessions table. It needs no new index.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to
