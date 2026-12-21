@@ -51,7 +51,8 @@ internal sealed class SessionPruningWork(
                     .ConfigureAwait(false);
             }
             total += deleted;
-            // Fewer rows than one full batch of any kind: nothing is left.
+            // No kind filled a batch. What this misses, such as retry receipts,
+            // which are cleared and not counted, waits for the next run.
             if (deleted < settings.BatchSize)
             {
                 break;

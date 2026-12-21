@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
 
 namespace Tasselli.Authentication.AspNetCore;
 
@@ -44,11 +45,19 @@ public static class SessionPruningRegistration
 
 internal sealed partial class SessionPruner(
     SessionPruningWork work,
+    IServiceProviderIsService services,
     IOptions<SessionPruningOptions> options,
     TimeProvider clock,
     ILogger<SessionPruner> logger
 ) : BackgroundService
 {
+    public override Task StartAsync(CancellationToken cancellationToken) =>
+        services.IsService(typeof(IInteractiveSessionStore))
+            ? base.StartAsync(cancellationToken)
+            : throw new InvalidOperationException(
+                "AddTasselliSessionPruning needs an IInteractiveSessionStore."
+            );
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         TimeSpan interval = options.Value.Interval;

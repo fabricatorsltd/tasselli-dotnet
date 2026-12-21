@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -96,6 +97,48 @@ public sealed class SessionPruningTests
             service => service.ServiceType == typeof(IHostedService)
         );
 
+    [Fact]
+    public async Task TheServiceGoesOnAfterAFailureAndStopsAtOnce()
+    {
+        IInteractiveSessionStore store = DispatchProxy.Create<
+            IInteractiveSessionStore,
+            FailingOnce
+        >();
+        var calls = (FailingOnce)(object)store;
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(new QuickTimers());
+        services.AddScoped(_ => store);
+        services.AddTasselliSessionPruning();
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        IHostedService pruner = Assert.Single(
+            provider.GetServices<IHostedService>()
+        );
+
+        await pruner.StartAsync(default);
+        await calls.Third.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        await pruner.StopAsync(default).WaitAsync(TimeSpan.FromSeconds(20));
+
+        int stopped = calls.Count;
+        await Task.Delay(50);
+        Assert.Equal(stopped, calls.Count);
+    }
+
+    [Fact]
+    public async Task AHostWithoutASessionStoreFailsAtStart()
+    {
+        await using ServiceProvider provider = new ServiceCollection()
+            .AddLogging()
+            .AddTasselliSessionPruning()
+            .BuildServiceProvider();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Assert
+                .Single(provider.GetServices<IHostedService>())
+                .StartAsync(default)
+        );
+    }
+
     private static async Task DrainAsync(bool server)
     {
         await using var f = new SessionFixture(server);
@@ -152,5 +195,53 @@ public sealed class SessionPruningTests
         await using StrongAuthenticationTests.AuthenticationContext db =
             f.Base.Factory.CreateDbContext();
         return await db.Set<InteractiveSessionRecord>().CountAsync();
+    }
+
+    public class FailingOnce : DispatchProxy
+    {
+        private int _count;
+
+        public int Count => Volatile.Read(ref _count);
+
+        public TaskCompletionSource Third { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override object? Invoke(
+            MethodInfo? targetMethod,
+            object?[]? args
+        )
+        {
+            Assert.Equal(
+                nameof(IInteractiveSessionStore.PruneSessionsAsync),
+                targetMethod!.Name
+            );
+            int count = Interlocked.Increment(ref _count);
+            if (count == 3)
+            {
+                Third.TrySetResult();
+            }
+            return count == 1
+                ? Task.FromException<int>(new TimeoutException())
+                : Task.FromResult(0);
+        }
+    }
+
+    // Every wait of the service lasts a millisecond.
+    private sealed class QuickTimers : TimeProvider
+    {
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        ) =>
+            System.CreateTimer(
+                callback,
+                state,
+                dueTime == Timeout.InfiniteTimeSpan
+                    ? dueTime
+                    : TimeSpan.FromMilliseconds(1),
+                period
+            );
     }
 }

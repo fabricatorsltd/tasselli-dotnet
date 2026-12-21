@@ -321,9 +321,11 @@ instance. When the host registers an `ICacheService`, for example with
 its revision, which is a hash of the sources, so it never goes stale and needs
 no invalidation. The first render of a revision runs a second query to fill the
 cache. A cache that fails, or returns something that does not match its
-revision, costs a read of the database and nothing else. A row whose stored
-revision is not `ComputeRevision()` of its content is never cached. If you
-change rows with your own SQL, change the revision too.
+revision, costs a read of the database; one that does not answer costs up to a
+quarter of a second more. A row whose stored revision is not `ComputeRevision()`
+of its content is not put in the cache. If you change the sources with your own
+SQL, set the new revision too: with the old one, a cached copy of the old text
+is sent until it expires.
 
 ```csharp
 builder.Services.AddTasselliMailTemplateStore<AppDbContext>(options =>

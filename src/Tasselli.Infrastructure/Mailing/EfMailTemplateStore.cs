@@ -84,6 +84,9 @@ public sealed class EfMailTemplateStore<TContext>(
 {
     private const int SyncKeysPerRead = 64;
     private const string CachePrefix = "tasselli:mail-template:";
+    private static readonly TimeSpan CacheBudget = TimeSpan.FromMilliseconds(
+        250
+    );
 
     private readonly ICacheService? _cache;
     private readonly TimeSpan _cacheDuration;
@@ -149,12 +152,10 @@ public sealed class EfMailTemplateStore<TContext>(
             })
             .ToArrayAsync(cancellationToken);
         var templates = new List<MailTemplate>(stored.Length);
+        using var reads = new CacheCalls(_cache, _logger, cancellationToken);
         foreach (var row in stored)
         {
-            if (
-                await CachedAsync(row.Revision, cancellationToken)
-                is not { } content
-            )
+            if (await CachedAsync(reads, row.Revision) is not { } content)
             {
                 break;
             }
@@ -179,9 +180,17 @@ public sealed class EfMailTemplateStore<TContext>(
         [
             .. (await query.ToArrayAsync(cancellationToken)).Select(Map),
         ];
-        foreach (MailTemplate row in rows)
+        if (!reads.Failed)
         {
-            await CacheAsync(row, cancellationToken);
+            using var writes = new CacheCalls(
+                _cache,
+                _logger,
+                cancellationToken
+            );
+            foreach (MailTemplate row in rows)
+            {
+                await CacheAsync(writes, row);
+            }
         }
         return rows;
     }
@@ -189,54 +198,41 @@ public sealed class EfMailTemplateStore<TContext>(
     // The revision is a hash of the sources, so it alone names them, in every
     // app and database, and an entry never goes stale. An entry that does not
     // match its key, whatever wrote it, is not used.
-    private async Task<MailTemplateContent?> CachedAsync(
-        string revision,
-        CancellationToken cancellationToken
+    private static async Task<MailTemplateContent?> CachedAsync(
+        CacheCalls calls,
+        string revision
     )
     {
-        try
-        {
-            MailTemplateContent? content =
-                await _cache!.GetOrDefaultAsync<MailTemplateContent>(
+        MailTemplateContent? content = await calls.RunAsync(
+            (cache, token) =>
+                cache.GetOrDefaultAsync<MailTemplateContent>(
                     CachePrefix + revision,
-                    cancellationToken
-                );
-            return content is not null && Matches(content, revision)
-                ? content
-                : null;
-        }
-        catch (Exception error)
-            when (!cancellationToken.IsCancellationRequested)
-        {
-            CacheFailed(error);
-            return null;
-        }
+                    token
+                )
+        );
+        return content is not null && Matches(content, revision)
+            ? content
+            : null;
     }
 
     // A row seeded with a revision of its own making is never cached: an edit
     // that keeps the revision would not be seen.
-    private async Task CacheAsync(
-        MailTemplate row,
-        CancellationToken cancellationToken
-    )
+    private async Task CacheAsync(CacheCalls calls, MailTemplate row)
     {
-        if (!Matches(row.Content, row.Revision))
+        if (Matches(row.Content, row.Revision))
         {
-            return;
-        }
-        try
-        {
-            await _cache!.SetAsync(
-                CachePrefix + row.Revision,
-                row.Content,
-                _cacheDuration,
-                cancellationToken
+            await calls.RunAsync(
+                async (cache, token) =>
+                {
+                    await cache.SetAsync(
+                        CachePrefix + row.Revision,
+                        row.Content,
+                        _cacheDuration,
+                        token
+                    );
+                    return true;
+                }
             );
-        }
-        catch (Exception error)
-            when (!cancellationToken.IsCancellationRequested)
-        {
-            CacheFailed(error);
         }
     }
 
@@ -252,12 +248,58 @@ public sealed class EfMailTemplateStore<TContext>(
         }
     }
 
-    // A cache that does not answer costs a read, not the mail.
-    private void CacheFailed(Exception error) =>
-        _logger?.LogWarning(
-            "The mail template cache failed with {ErrorType}; the database was read.",
-            error.GetType().Name
-        );
+    // The cache calls of one phase of a read, within one time budget. A cache
+    // that fails or does not answer costs that time and a read, not the mail;
+    // after the first failure it is not asked again. The wait ends even when
+    // the cache ignores its token.
+    private sealed class CacheCalls : IDisposable
+    {
+        private readonly ICacheService _cache;
+        private readonly ILogger? _logger;
+        private readonly CancellationToken _caller;
+        private readonly CancellationTokenSource _budget;
+
+        public CacheCalls(
+            ICacheService cache,
+            ILogger? logger,
+            CancellationToken caller
+        )
+        {
+            _cache = cache;
+            _logger = logger;
+            _caller = caller;
+            _budget = CancellationTokenSource.CreateLinkedTokenSource(caller);
+            _budget.CancelAfter(CacheBudget);
+        }
+
+        public bool Failed { get; private set; }
+
+        public async Task<T?> RunAsync<T>(
+            Func<ICacheService, CancellationToken, Task<T?>> call
+        )
+        {
+            if (Failed)
+            {
+                return default;
+            }
+            try
+            {
+                return await call(_cache, _budget.Token)
+                    .WaitAsync(_budget.Token);
+            }
+            catch (Exception error) when (!_caller.IsCancellationRequested)
+            {
+                Failed = true;
+                _logger?.LogWarning(
+                    "The mail template cache failed with {ErrorType}; the database was read.",
+                    error.GetType().Name
+                );
+                return default;
+            }
+        }
+
+        public void Dispose() => _budget.Dispose();
+    }
 
     public async Task<MailTemplate?> SaveAsync(
         string appId,

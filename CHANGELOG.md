@@ -172,8 +172,10 @@
 - Stored mail templates take their sources from the registered `ICacheService`,
   such as the one of `AddTasselliCache`, by default. Entries are keyed by
   revision and every render still asks the database for the current one, so an
-  edit applies at once on every instance. A host without an `ICacheService` sees
-  no change. `AddTasselliMailTemplateStore` has an overload with
+  edit through the store applies at once on every instance. If you edit the
+  sources with your own SQL, set the new `Revision` too, or a cached copy of the
+  old text is sent until it expires. A host without an `ICacheService` sees no
+  change. `AddTasselliMailTemplateStore` has an overload with
   `MailTemplateStoreOptions`: `Cache` turns it off, `CacheDuration` (1 hour)
   bounds it.
 - `AddTasselliSessionPruning` prunes expired sessions, tokens and challenges in

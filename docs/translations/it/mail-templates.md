@@ -335,9 +335,11 @@ la chiave di una voce è la sua revisione, che è un hash dei sorgenti, quindi l
 voce non diventa mai obsoleta e non va invalidata. La prima generazione di una
 revisione esegue una seconda query per riempire la cache. Una cache che fallisce,
 o che restituisce un contenuto diverso dalla sua revisione, costa una lettura del
-database e nient'altro. Una riga la cui revisione salvata non è il
-`ComputeRevision()` del suo contenuto non viene mai messa in cache. Se modifichi
-le righe con il tuo SQL, cambia anche la revisione.
+database; una che non risponde costa fino a un quarto di secondo in più. Una riga
+la cui revisione salvata non è il `ComputeRevision()` del suo contenuto non viene
+messa in cache. Se modifichi i sorgenti con il tuo SQL, imposta anche la nuova
+revisione: con quella vecchia, una copia in cache del vecchio testo viene inviata
+fino alla scadenza.
 
 ```csharp
 builder.Services.AddTasselliMailTemplateStore<AppDbContext>(options =>

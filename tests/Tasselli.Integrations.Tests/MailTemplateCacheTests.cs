@@ -137,6 +137,40 @@ public sealed class MailTemplateCacheTests
         }
     }
 
+    // The cache ignores its token, as a host's own may.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACacheThatNeverAnswersIsAskedOnceAndTheMailGoesOn(
+        bool onRead
+    )
+    {
+        var cache = new HungCache(onRead);
+        await using Harness h = await Harness.CreateAsync(cache);
+        await h.SaveAsync("en", "Hello");
+        await h.SaveAsync("it", "Ciao");
+
+        IReadOnlyList<MailTemplate> rows = await h.ReadAsync()
+            .WaitAsync(TimeSpan.FromSeconds(20));
+
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(onRead ? (1, 0) : (1, 1), (cache.Reads, cache.Writes));
+    }
+
+    [Fact]
+    public async Task ACallerThatGivesUpIsNotAnsweredFromTheDatabase()
+    {
+        await using Harness h = await Harness.CreateAsync(new HungCache(true));
+        await h.SaveAsync("en", "Hello");
+        using var gone = new CancellationTokenSource(
+            TimeSpan.FromMilliseconds(50)
+        );
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            h.Store.ReadAsync("qa", "welcome", ["en"], gone.Token)
+        );
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -306,6 +340,47 @@ public sealed class MailTemplateCacheTests
             }
             return ValueTask.FromResult(result);
         }
+    }
+
+    private sealed class HungCache(bool onRead) : ICacheService
+    {
+        public int Reads { get; private set; }
+
+        public int Writes { get; private set; }
+
+        public Task<T?> GetOrSetAsync<T>(
+            string key,
+            Func<CancellationToken, Task<T>> factory,
+            TimeSpan duration,
+            CancellationToken token = default
+        ) => throw new NotSupportedException();
+
+        public Task<T?> GetOrDefaultAsync<T>(
+            string key,
+            CancellationToken token = default
+        )
+        {
+            Reads++;
+            return onRead
+                ? new TaskCompletionSource<T?>().Task
+                : Task.FromResult(default(T));
+        }
+
+        public Task SetAsync<T>(
+            string key,
+            T value,
+            TimeSpan duration,
+            CancellationToken token = default
+        )
+        {
+            Writes++;
+            return new TaskCompletionSource().Task;
+        }
+
+        public Task RemoveAsync(
+            string key,
+            CancellationToken token = default
+        ) => throw new NotSupportedException();
     }
 
     // Answers with a forged entry, or fails when there is none.
