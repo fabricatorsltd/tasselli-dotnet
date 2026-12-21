@@ -360,6 +360,8 @@ internal sealed class NotificationCatalogCache(
                 (string Authority, string App, string Tenant, string Locale),
                 Entry
             > pair in _entries
+                // One atomic copy: LINQ's own fails when an entry is added.
+                .ToArray()
                 .OrderBy(pair => pair.Value.UsedAt)
                 .Take(Math.Max(0, _entries.Count - MaximumEntries))
         )
