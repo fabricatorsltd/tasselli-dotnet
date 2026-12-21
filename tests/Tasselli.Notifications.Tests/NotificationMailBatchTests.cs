@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -421,6 +422,66 @@ public sealed class NotificationMailBatchTests
         Assert.Equal((short)0, content.Database);
     }
 
+    [Fact]
+    public Task TwoDispatchersOnOneChunkAfterALeaseExpirySendEachMailOnceOnSqlite() =>
+        TwoDispatchersOnOneChunkAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task TwoDispatchersOnOneChunkAfterALeaseExpirySendEachMailOnceOnTheTestServer() =>
+        TwoDispatchersOnOneChunkAsync(server: true);
+
+    // Server only: SQLite locks the second writer out instead of answering a
+    // unique violation.
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task ABatchThatLosesAMarkerRaceSettlesEachKeyOnTheTestServer()
+    {
+        await using NotificationStoreFixture fixture = await GroupAsync(
+            5,
+            real: true,
+            server: true
+        );
+        IMailOutbox single = fixture.Services.GetRequiredService<IMailOutbox>();
+        MailEnqueueResult? raced = null;
+        int reads = 0;
+        // Between the batch's marker read and its save, another enqueue
+        // commits one of its keys.
+        fixture.Commands.AfterReader = async command =>
+        {
+            if (
+                command.CommandText.Contains(
+                    "mail_outbox_markers",
+                    StringComparison.Ordinal
+                )
+                && Interlocked.Increment(ref reads) == 1
+            )
+            {
+                string key = command
+                    .Parameters.Cast<DbParameter>()
+                    .Select(parameter => parameter.Value)
+                    .OfType<string>()
+                    .First(value =>
+                        value.StartsWith("tn:", StringComparison.Ordinal)
+                    );
+                raced = await single.EnqueueAndSaveAsync(
+                    Item("race@example.test", key)
+                );
+            }
+        };
+
+        await DrainAsync(fixture);
+
+        Assert.NotNull(raced);
+        Assert.False(raced.Duplicate);
+        // The unique violation really happened.
+        Assert.NotEmpty(fixture.Commands.Errors);
+        Assert.Equal(5, await fixture.CountAsync<MailOutboxRecord>(0));
+        NotificationRecipientRecord[] recipients = await Recipients(fixture);
+        Assert.All(recipients, row =>
+            Assert.Equal(NotificationRecipientState.Done, row.State)
+        );
+        Assert.Single(recipients, row => row.MailItemId == raced.ItemId);
+    }
+
     // Only the mail in flight can be sent twice when the writer ignores the
     // deduplication key and the node stops.
     [Fact]
@@ -454,14 +515,86 @@ public sealed class NotificationMailBatchTests
         Assert.Equal(5, await fixture.CountAsync<MailOutboxRecord>(0));
     }
 
+    // The first dispatcher holds its chunk past the lease; the second claims
+    // the delivery and enqueues the same chunk, on the server at the same time.
+    private static async Task TwoDispatchersOnOneChunkAsync(bool server)
+    {
+        var slow = new CrashOnce();
+        await using NotificationStoreFixture fixture = await GroupAsync(
+            50,
+            real: true,
+            server: server,
+            extra: services =>
+                services.AddSingleton<IMailOutbox>(provider =>
+                    slow.Wrap(
+                        ActivatorUtilities.CreateInstance<
+                            EfMailOutbox<TenantStoreContext>
+                        >(provider)
+                    )
+                )
+        );
+        using IHost other = fixture.Build();
+        NotificationDispatcher first =
+            fixture.Services.GetRequiredService<NotificationDispatcher>();
+        NotificationDispatcher second =
+            other.Services.GetRequiredService<NotificationDispatcher>();
+        Task<bool>? taken = null;
+        slow.Before = async () =>
+        {
+            fixture.Clock.Advance(TimeSpan.FromMinutes(3));
+            taken = Task.Run(() => second.FanOutAsync(Database, default));
+            if (!server)
+            {
+                await taken;
+            }
+        };
+
+        await first.FanOutAsync(Database, default);
+        Assert.NotNull(taken);
+        await taken;
+        fixture.Clock.Advance(TimeSpan.FromMinutes(3));
+        while (await second.FanOutAsync(Database, default)) { }
+
+        await using DbContext context = fixture.Open(0);
+        MailOutboxRecord[] mails = await context
+            .Set<MailOutboxRecord>()
+            .AsNoTracking()
+            .ToArrayAsync();
+        Assert.Equal(50, mails.Length);
+        Assert.All(await Recipients(fixture), row =>
+        {
+            Assert.Equal(NotificationRecipientState.Done, row.State);
+            Assert.Equal(
+                row.MailItemId,
+                mails
+                    .Single(mail =>
+                        mail.DeduplicationKey == "tn:" + row.Id.ToString("N")
+                    )
+                    .Id
+            );
+        });
+        Assert.Equal(
+            NotificationDeliveryState.Done,
+            (
+                await context
+                    .Set<NotificationDeliveryRecord>()
+                    .SingleAsync(row =>
+                        row.Channel == NotificationDeliveryChannel.Mail
+                    )
+            ).State
+        );
+    }
+
     private static async Task<NotificationStoreFixture> GroupAsync(
         int count,
         bool real = false,
+        bool server = false,
         int[]? bad = null,
         Action<IServiceCollection>? extra = null
     )
     {
         NotificationStoreFixture fixture = await CreateAsync(
+            server,
             realOutbox: real,
             extra: extra
         );
@@ -596,6 +729,9 @@ public sealed class NotificationMailBatchTests
 
         public bool LostCommit { get; init; }
 
+        // When set, runs before the first batch, which then succeeds.
+        public Func<Task>? Before { get; set; }
+
         public CancellationTokenSource Stopping { get; } = new();
 
         public int Calls => Volatile.Read(ref _count[0]);
@@ -616,6 +752,11 @@ public sealed class NotificationMailBatchTests
             )
             {
                 bool first = Interlocked.Increment(ref owner._count[0]) == 1;
+                if (first && owner.Before is { } before)
+                {
+                    first = false;
+                    await before();
+                }
                 if (first && owner.Conflict)
                 {
                     throw new DbUpdateException("conflict");

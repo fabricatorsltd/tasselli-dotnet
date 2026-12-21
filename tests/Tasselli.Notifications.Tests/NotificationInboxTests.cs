@@ -56,6 +56,14 @@ public sealed class NotificationInboxTests
         GroupPairsAsync(server: true);
 
     [Fact]
+    public Task APageOf256GroupsCarriesTheReadFlagsOnSqlite() =>
+        GroupReadFlagsAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task APageOf256GroupsCarriesTheReadFlagsOnTheTestServer() =>
+        GroupReadFlagsAsync(server: true);
+
+    [Fact]
     public Task PreferencesAndDigestSettingsAreStoredPerScopeOnSqlite() =>
         PreferencesAsync(server: false);
 
@@ -619,6 +627,61 @@ public sealed class NotificationInboxTests
             5,
             (await fixture.Inbox.UnreadAsync(reader, "a/1")).Unread
         );
+    }
+
+    private static async Task GroupReadFlagsAsync(bool server)
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            server
+        );
+        DateTimeOffset start = fixture.Clock.Now;
+        var ids = new List<Guid>();
+        foreach (int index in new[] { 0, 90, 180, 255 })
+        {
+            fixture.Clock.Advance(Minute);
+            ids.Add(
+                (
+                    await fixture.PublishAsync(
+                        Publication(
+                            "a/1",
+                            "g-" + index,
+                            InboxAudience.ForGroup("group-" + index)
+                        )
+                    )
+                ).NotificationId
+            );
+        }
+        InboxGroup[] groups =
+        [
+            .. Enumerable
+                .Range(0, 256)
+                .Select(index => new InboxGroup("group-" + index, start)),
+        ];
+        ClaimsPrincipal ada = fixture.Access.Reader(
+            "ada",
+            "a/1",
+            Subject(1),
+            null,
+            groups
+        );
+        ClaimsPrincipal bob = fixture.Access.Reader(
+            "bob",
+            "a/1",
+            Subject(2),
+            null,
+            groups
+        );
+        await fixture.Inbox.MarkReadAsync(ada, "a/1", ids[0]);
+        await fixture.Inbox.MarkReadAsync(ada, "a/1", ids[2]);
+        await fixture.Inbox.MarkReadAsync(bob, "a/1", ids[1]);
+
+        InboxPage page = await fixture.Inbox.ListAsync(ada, "a/1", null, 50);
+
+        Assert.Equal(
+            [(ids[3], false), (ids[2], true), (ids[1], false), (ids[0], true)],
+            page.Items.Select(item => (item.Id, item.Read))
+        );
+        Assert.Equal(2, (await fixture.Inbox.UnreadAsync(ada, "a/1")).Unread);
     }
 
     private static async Task PreferencesAsync(bool server)

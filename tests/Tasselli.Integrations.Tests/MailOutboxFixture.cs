@@ -96,7 +96,16 @@ internal sealed class MailOutboxFixture
         else
         {
             options.UseSqlite(
-                "Data Source=" + Path + ";Pooling=False;Default Timeout=30"
+                "Data Source=" + Path + ";Pooling=False;Default Timeout=30",
+                sqlite =>
+                {
+                    if (retryOnFailure)
+                    {
+                        sqlite.ExecutionStrategy(
+                            dependencies => new RetryingStrategy(dependencies)
+                        );
+                    }
+                }
             );
         }
         _options = options

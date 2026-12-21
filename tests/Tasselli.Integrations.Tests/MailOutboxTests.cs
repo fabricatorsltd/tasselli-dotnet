@@ -831,6 +831,23 @@ public sealed class MailOutboxTests
         TwoDispatchersRecoverAnExpiredBacklogOnceAsync(true);
 
     [Fact]
+    public Task SqliteABatchWhoseCommitReportsAFailureIsRetriedOnce() =>
+        LostBatchCommitAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresABatchWhoseCommitReportsAFailureIsRetriedOnce() =>
+        LostBatchCommitAsync(true);
+
+    [Fact]
+    public Task SqliteAHostWriterGoesOnAfterAFailedSave() =>
+        HostWriterRecoversAsync(false);
+
+    // PostgreSQL aborts a transaction whose failed save has no savepoint.
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAHostWriterGoesOnAfterAFailedSave() =>
+        HostWriterRecoversAsync(true);
+
+    [Fact]
     public async Task AHostWriterKeepsTheAutomaticSavepoints()
     {
         var savepoints = new SavepointCounter();
@@ -2280,6 +2297,89 @@ public sealed class MailOutboxTests
             await dispatcher.DispatchOnceAsync();
             fixture.Clock.Advance(TimeSpan.FromHours(1));
         }
+    }
+
+    // The strategy runs the batch again: the markers of the commit that landed
+    // answer it.
+    private static async Task LostBatchCommitAsync(bool postgres)
+    {
+        var commit = new FailingCommit();
+        await using var fixture = new MailOutboxFixture(
+            postgres,
+            retryOnFailure: true,
+            interceptors: commit
+        );
+        await fixture.InitializeAsync();
+        await using ServiceProvider provider = fixture.Services(
+            new RecordingTransport()
+        );
+        var outbox = (IBatchMailOutbox)
+            provider.GetRequiredService<IMailOutbox>();
+        // The server providers' strategies take a timeout as transient.
+        commit.Arm(
+            postgres ? () => new TimeoutException() : null,
+            afterCommit: true
+        );
+
+        IReadOnlyList<MailEnqueueResult?> results =
+            await outbox.EnqueueManyAndSaveAsync(
+                [
+                    .. Enumerable
+                        .Range(0, 3)
+                        .Select(index =>
+                            MailOutboxFixture.Item() with
+                            {
+                                DeduplicationKey = "k-" + index,
+                            }
+                        ),
+                ],
+                default
+            );
+
+        Assert.False(commit.Armed);
+        Assert.All(results, result => Assert.True(result!.Duplicate));
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        Guid[] rows = await context
+            .Set<MailOutboxRecord>()
+            .Select(row => row.Id)
+            .ToArrayAsync();
+        Assert.Equal(rows.Order(), results.Select(row => row!.ItemId).Order());
+        Assert.Equal(3, rows.Length);
+    }
+
+    private static async Task HostWriterRecoversAsync(bool postgres)
+    {
+        await using var fixture = new MailOutboxFixture(postgres);
+        await fixture.InitializeAsync();
+        var taken = Guid.NewGuid();
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            context.Add(new OutboxNote { Id = taken });
+            await context.SaveChangesAsync();
+        }
+        await using ServiceProvider provider = fixture.Services(
+            new RecordingTransport(),
+            extra: services =>
+                services.AddSingleton<IMailOutboxWriter>(
+                    provider => new HostWriter(
+                        ActivatorUtilities.CreateInstance<EfMailOutboxWriter>(
+                            provider
+                        ),
+                        taken
+                    )
+                )
+        );
+
+        MailEnqueueResult added = await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+
+        await using MailOutboxContext check = fixture.CreateDbContext();
+        Assert.Equal(
+            added.ItemId,
+            (await check.Set<MailOutboxRecord>().SingleAsync()).Id
+        );
+        Assert.Equal(1, await check.Set<OutboxNote>().CountAsync());
     }
 
     private static async Task TwoDispatchersRecoverAnExpiredBacklogOnceAsync(
