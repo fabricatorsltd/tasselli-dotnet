@@ -619,6 +619,9 @@ internal static class Program
         }
         double seconds = (Stopwatch.GetTimestamp() - t0) / (double)Stopwatch.Frequency;
         JsonObject report = Report(all, seconds);
+        // Sequential: every answer completes inside the measured time.
+        report["offeredRate"] = all.Count / seconds;
+        report["completedRate"] = all.Count(sample => sample.Status != 0) / seconds;
         long connects = Interlocked.Read(ref _connects) - connectsBefore;
         report["newConnections"] = connects;
         report["connReuseRatio"] = 1 - connects / (double)Math.Max(all.Count, 1);
