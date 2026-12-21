@@ -967,8 +967,10 @@ checkpoint: the last checkpoint's signature must verify, and every seal after
 it must link to it with its recomputed content hash. A refusal is counted in
 `tasselli.audit.checkpoints_refused`, and that chain is not checked again
 before `CheckpointInterval` has passed, so its later entries stay unsigned
-until the cause is removed. The signature is checked with the signer's public
-keys and the registered verification keys (`AuditExportOptions.PublicKeys`):
+until the cause is removed. A source you pass to `SealAsync` or
+`CheckpointAsync` yourself is checked again on every call. The signature is
+checked with the signer's public keys and the registered verification keys
+(`AuditExportOptions.PublicKeys`):
 keep the public key of every key that signed a checkpoint in one of them
 (`RetiredKeys` for the PEM signer), or a rotation stops checkpointing.
 

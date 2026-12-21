@@ -52,9 +52,9 @@ public sealed class AuditChainSealer(
     // Chains whose head was refused, with the time of the next attempt: a
     // refused chain is not rescanned on every pass. Keyed by database and
     // chain id, since an unprefixed legacy chain id such as Records:default
-    // exists in several tenant databases: a tenant database is its index, a
-    // sealing target the negative number of TargetDatabase, and every source
-    // a caller supplies is 0.
+    // exists in several tenant databases: a tenant database is its index and
+    // a sealing target the negative number of TargetDatabase. A source a
+    // caller supplies has no entry: its database is not known.
     private readonly ConcurrentDictionary<
         (int Database, string Chain),
         long
@@ -107,6 +107,8 @@ public sealed class AuditChainSealer(
         RequireOwner(owner);
         long total = 0;
         int batches = 0;
+        // A refused chain is verified once per call, whatever its source.
+        bool refused = false;
         // Started once a batch is found, so an idle pass leaves no span.
         Activity? activity = null;
         try
@@ -168,14 +170,18 @@ public sealed class AuditChainSealer(
                         );
                     }
                 }
-                await CheckpointAsync(
-                    source,
-                    chainId,
-                    database,
-                    false,
-                    headSequence,
-                    cancellationToken
-                );
+                if (!refused)
+                {
+                    await CheckpointAsync(
+                        source,
+                        chainId,
+                        database,
+                        false,
+                        headSequence,
+                        () => refused = true,
+                        cancellationToken
+                    );
+                }
                 if (batch.Count < settings.BatchSize)
                 {
                     return total;
@@ -220,6 +226,7 @@ public sealed class AuditChainSealer(
             database,
             false,
             null,
+            null,
             cancellationToken
         );
 
@@ -237,6 +244,7 @@ public sealed class AuditChainSealer(
             chainId,
             database,
             true,
+            null,
             null,
             cancellationToken
         );
@@ -259,6 +267,7 @@ public sealed class AuditChainSealer(
         int? database,
         bool final,
         long? knownHead,
+        Action? refused,
         CancellationToken cancellationToken
     )
     {
@@ -331,7 +340,12 @@ public sealed class AuditChainSealer(
                     || now - (last?.CreatedUtcTicks ?? 0)
                         >= settings.CheckpointInterval.Ticks
                 );
-        if (!due || _refused.TryGetValue(key, out long retry) && now < retry)
+        if (
+            !due
+            || database is not null
+                && _refused.TryGetValue(key, out long retry)
+                && now < retry
+        )
         {
             return null;
         }
@@ -351,10 +365,17 @@ public sealed class AuditChainSealer(
         if (!await FollowsAsync(source, head, last, cancellationToken))
         {
             AuditMetrics.CheckpointsRefused.Add(1);
-            _refused[key] = now + settings.CheckpointInterval.Ticks;
+            if (database is not null)
+            {
+                _refused[key] = now + settings.CheckpointInterval.Ticks;
+            }
+            refused?.Invoke();
             return null;
         }
-        _refused.TryRemove(key, out _);
+        if (database is not null)
+        {
+            _refused.TryRemove(key, out _);
+        }
         // Only a checkpoint that is signed has a span.
         using Activity? activity = AuditActivities.Source.StartActivity(
             AuditActivities.Checkpoint
@@ -397,6 +418,7 @@ public sealed class AuditChainSealer(
                         database,
                         true,
                         null,
+                        refused,
                         cancellationToken
                     )
                     : null;

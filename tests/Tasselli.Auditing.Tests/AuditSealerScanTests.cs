@@ -81,6 +81,53 @@ public sealed partial class AuditChainTests
         }
     }
 
+    // The sealer cannot tell the databases of two sources apart.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefusedChainOfOneSourceDoesNotHoldTheSameChainIdOfAnother(
+        bool throughFactory
+    )
+    {
+        await using AuditFixture a = await SealedAsync(false, 6);
+        await using var b = new AuditFixture();
+        await b.InitializeAsync();
+        await b.AddBatchesAsync("a");
+        await RewriteFromAsync(a, 2);
+        await DeleteCheckpointsAsync(a, 3);
+        using AuditSealer sealer = Manual(a);
+
+        foreach (AuditFixture f in new[] { a, b })
+        {
+            Assert.Equal(
+                f == a ? 0 : 1,
+                throughFactory
+                    ? await sealer.SealAsync(f, Chain)
+                    : await sealer.SealAsync(f.Source, Chain)
+            );
+        }
+
+        Assert.Equal(3, await SignedToAsync(a));
+        Assert.Equal(1, await SignedToAsync(b));
+    }
+
+    [Fact]
+    public async Task ARefusedChainOfASourceIsVerifiedOncePerCall()
+    {
+        await using AuditFixture f = await SealedAsync(false, 6);
+        await RewriteFromAsync(f, 2);
+        await DeleteCheckpointsAsync(f, 3);
+        await f.AddBatchesAsync("a", "b", "c", "d", "e", "f", "g");
+        var counting = new ScanCountingSource(f.Source);
+        using AuditSealer sealer = Manual(f);
+
+        // Three batches, each one due a checkpoint.
+        Assert.Equal(7, await sealer.SealAsync(counting, Chain));
+        Assert.Equal(1, counting.Scans);
+        Assert.Equal(0, await sealer.SealAsync(counting, Chain));
+        Assert.Equal(2, counting.Scans);
+    }
+
     [Fact]
     public async Task ARefusedChainOfOneTargetDoesNotHoldTheSameChainIdOfAnother()
     {

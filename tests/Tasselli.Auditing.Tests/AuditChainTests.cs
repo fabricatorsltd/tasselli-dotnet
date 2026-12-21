@@ -1878,6 +1878,7 @@ public sealed partial class AuditChainTests
                 await sealer.CheckpointAsync(
                     counting,
                     "Records:default",
+                    0,
                     default
                 )
             );
@@ -1886,6 +1887,7 @@ public sealed partial class AuditChainTests
                 await sealer.CheckpointAsync(
                     counting,
                     "Records:default",
+                    0,
                     default
                 )
             );
@@ -1895,6 +1897,7 @@ public sealed partial class AuditChainTests
                 await sealer.CheckpointAsync(
                     counting,
                     "Records:default",
+                    0,
                     default
                 )
             );

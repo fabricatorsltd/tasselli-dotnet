@@ -1037,10 +1037,11 @@ firmato: la firma dell'ultimo checkpoint deve essere valida, e ogni sigillo
 successivo deve collegarsi a esso con il proprio hash di contenuto ricalcolato.
 Un rifiuto è contato in `tasselli.audit.checkpoints_refused`, e quella chain
 non viene ricontrollata prima che sia passato `CheckpointInterval`, quindi le
-sue voci successive restano non firmate finché la causa non è rimossa. La
-firma è controllata con le chiavi pubbliche del signer e con le chiavi di
-verifica registrate (`AuditExportOptions.PublicKeys`): conserva in una delle
-due la chiave pubblica di ogni chiave che ha firmato un checkpoint
+sue voci successive restano non firmate finché la causa non è rimossa. Una
+sorgente che passi tu a `SealAsync` o `CheckpointAsync` viene ricontrollata a
+ogni chiamata. La firma è controllata con le chiavi pubbliche del signer e con
+le chiavi di verifica registrate (`AuditExportOptions.PublicKeys`): conserva in
+una delle due la chiave pubblica di ogni chiave che ha firmato un checkpoint
 (`RetiredKeys` per il signer PEM), altrimenti una rotazione ferma i
 checkpoint.
 
