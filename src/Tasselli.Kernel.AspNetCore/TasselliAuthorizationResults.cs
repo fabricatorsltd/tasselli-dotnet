@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
@@ -62,10 +63,57 @@ public sealed class TasselliAuthorizationResultHandler(
             await inner.HandleAsync(next, context, policy, authorizeResult);
             return;
         }
+        if (await UnavailableAsync(context, policy) is { } unavailable)
+        {
+            context.Response.Headers.RetryAfter =
+                unavailable.RetryAfterSeconds.ToString(
+                    CultureInfo.InvariantCulture
+                );
+            await TasselliDenials.WriteAsync(
+                context,
+                unavailable,
+                StatusCodes.Status503ServiceUnavailable
+            );
+            return;
+        }
         (Error error, int status) = authorizeResult.Challenged
             ? Challenge(await FailureAsync(context, policy))
             : Forbid(authorizeResult.AuthorizationFailure);
         await TasselliDenials.WriteAsync(context, error, status);
+    }
+
+    // An API key this policy evaluated and whose admission check could not be
+    // made. The result is asked for again, not taken from the feature, so a
+    // scheme that forwards to the API key scheme counts and one outside the
+    // policy does not; the handlers answer from what they already evaluated.
+    private static async Task<RetryAfterError?> UnavailableAsync(
+        HttpContext context,
+        AuthorizationPolicy policy
+    )
+    {
+        if (context.Features.Get<ApiKeyUnavailableResult>() is null)
+        {
+            return null;
+        }
+        IReadOnlyList<string> schemes = policy.AuthenticationSchemes;
+        if (schemes.Count == 0)
+        {
+            AuthenticationScheme? fallback = await context
+                .RequestServices.GetRequiredService<IAuthenticationSchemeProvider>()
+                .GetDefaultAuthenticateSchemeAsync();
+            schemes = fallback is null ? [] : [fallback.Name];
+        }
+        foreach (string scheme in schemes)
+        {
+            if (
+                await context.AuthenticateAsync(scheme)
+                is ApiKeyUnavailableResult unavailable
+            )
+            {
+                return unavailable.Error;
+            }
+        }
+        return null;
     }
 
     // A failure of a scheme this policy did not evaluate, for example a stale
@@ -183,7 +231,8 @@ public static class TasselliAuthorizationResults
     /// <summary>
     /// Answers authorization challenges and forbids of these endpoints with a ResultEnvelope:
     /// Authentication.InvalidSession or SessionRestricted from a rejecting scheme, Authentication.Unauthorized
-    /// otherwise, the error of a TasselliAuthorizationFailureReason, or Authorization.Forbidden. Schemes are not
+    /// otherwise, the error of a TasselliAuthorizationFailureReason, or Authorization.Forbidden. An API key whose
+    /// admission check is unavailable answers 503 with Retry-After instead of any of them. Schemes are not
     /// challenged or forbidden, so no WWW-Authenticate header is sent. Requires AddTasselliAuthorizationResults.
     /// </summary>
     public static TBuilder WithTasselliDenials<TBuilder>(

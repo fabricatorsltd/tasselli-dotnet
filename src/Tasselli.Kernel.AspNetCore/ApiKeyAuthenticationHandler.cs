@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -8,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
+using Microsoft.Net.Http.Headers;
 using Tasselli.Kernel.Common;
 using Tasselli.Kernel.Security;
 
@@ -28,6 +30,13 @@ public sealed partial class ApiKeyAuthenticationHandler
     private static readonly JsonSerializerOptions DefaultSerializerOptions =
         new(JsonSerializerDefaults.Web);
     private readonly IApiKeyResolver? _resolver;
+    private ApiKeyUnavailableResult? _unavailable;
+
+    // An API key scheme of this request is unavailable and a scheme challenged
+    // earlier, that one or another, already wrote the answer.
+    private bool UnavailableAnswerStarted =>
+        Response.HasStarted
+        && Context.Features.Get<ApiKeyUnavailableResult>() is not null;
 
     /// <summary>Constructs the handler. Called by the authentication framework.</summary>
     public ApiKeyAuthenticationHandler(
@@ -80,7 +89,18 @@ public sealed partial class ApiKeyAuthenticationHandler
 
         ClaimsPrincipal? principal = ResolvePrincipal(key);
 
-        if (principal is null || !await AdmittedAsync(principal))
+        ApiKeyAdmission admission = principal is null
+            ? ApiKeyAdmission.Refused
+            : await AdmissionAsync(principal);
+
+        if (admission.RetryAfterSeconds is { } retryAfterSeconds)
+        {
+            _unavailable = new ApiKeyUnavailableResult(retryAfterSeconds);
+            Context.Features.Set(_unavailable);
+            return _unavailable;
+        }
+
+        if (principal is null || !admission.IsAdmitted)
         {
             return AuthenticateResult.Fail("Invalid API key.");
         }
@@ -92,19 +112,55 @@ public sealed partial class ApiKeyAuthenticationHandler
     /// <inheritdoc />
     protected override Task HandleChallengeAsync(
         AuthenticationProperties properties
-    ) => WriteChallengeAsync();
+    ) =>
+        UnavailableAnswerStarted ? Task.CompletedTask
+        : _unavailable is { } unavailable
+            ? WriteUnavailableAsync(unavailable.Error)
+        : WriteChallengeAsync();
 
+    // A forbid with an unavailable check: another scheme authenticated the
+    // request, and the key may have granted what it lacks.
     /// <inheritdoc />
     protected override Task HandleForbiddenAsync(
         AuthenticationProperties properties
     ) =>
-        WriteEnvelopeAsync(
+        UnavailableAnswerStarted ? Task.CompletedTask
+        : _unavailable is { } unavailable
+            ? WriteUnavailableAsync(unavailable.Error)
+        : WriteEnvelopeAsync(
             Error.Forbidden(
                 "Authorization.Forbidden",
                 "The API key does not grant the required scope."
             ),
             StatusCodes.Status403Forbidden
         );
+
+    private async ValueTask<ApiKeyAdmission> AdmissionAsync(
+        ClaimsPrincipal principal
+    )
+    {
+        if (Options.EvaluateAdmissionAsync is not { } evaluate)
+        {
+            return await AdmittedAsync(principal)
+                ? ApiKeyAdmission.Admitted
+                : ApiKeyAdmission.Refused;
+        }
+        CancellationToken cancellationToken = Context.RequestAborted;
+        try
+        {
+            return await evaluate(Context, principal, cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception error)
+        {
+            LogAdmissionUnavailable(Logger, error.GetType().FullName);
+            return ApiKeyAdmission.Unavailable();
+        }
+    }
 
     // The host's admission check after a match; false or an exception refuses
     // with the same failure as an unknown key.
@@ -137,6 +193,15 @@ public sealed partial class ApiKeyAuthenticationHandler
         Message = "The API key admission hook threw {ExceptionType}; the request is refused."
     )]
     private static partial void LogAdmissionFailed(
+        ILogger logger,
+        string? exceptionType
+    );
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "The API key admission check threw {ExceptionType}; the request is answered as unavailable."
+    )]
+    private static partial void LogAdmissionUnavailable(
         ILogger logger,
         string? exceptionType
     );
@@ -198,6 +263,20 @@ public sealed partial class ApiKeyAuthenticationHandler
             envelope,
             serializerOptions,
             Context.RequestAborted
+        );
+    }
+
+    private Task WriteUnavailableAsync(RetryAfterError error)
+    {
+        // A scheme challenged earlier may have asked for other credentials.
+        Response.Headers.Remove(HeaderNames.WWWAuthenticate);
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers.RetryAfter = error.RetryAfterSeconds.ToString(
+            CultureInfo.InvariantCulture
+        );
+        return WriteEnvelopeAsync(
+            error,
+            StatusCodes.Status503ServiceUnavailable
         );
     }
 

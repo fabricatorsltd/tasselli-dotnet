@@ -53,10 +53,30 @@ public sealed class ApiKeyAuthenticationOptions : AuthenticationSchemeOptions
         ValueTask<bool>
     >? AdmitAsync { get; set; }
 
+    /// <summary>
+    /// Null by default. Runs when and with what AdmitAsync does, and can also answer that the check could not be
+    /// made, for a host whose own store can fail: the request is then not authenticated and its challenge answers
+    /// 503 with Retry-After instead of 401, so a client retries instead of taking its key as revoked. An exception
+    /// or a timeout means the same; only the cancellation of the request itself passes through. An unknown key
+    /// never reaches it and keeps its 401. Setting AdmitAsync too fails options validation.
+    /// </summary>
+    public Func<
+        HttpContext,
+        ClaimsPrincipal,
+        CancellationToken,
+        ValueTask<ApiKeyAdmission>
+    >? EvaluateAdmissionAsync { get; set; }
+
     public override void Validate()
     {
         base.Validate();
         ArgumentException.ThrowIfNullOrWhiteSpace(HeaderName);
         ArgumentOutOfRangeException.ThrowIfLessThan(MaximumKeyLength, 1);
+        if (AdmitAsync is not null && EvaluateAdmissionAsync is not null)
+        {
+            throw new InvalidOperationException(
+                "Set either AdmitAsync or EvaluateAdmissionAsync for an API key scheme, not both."
+            );
+        }
     }
 }

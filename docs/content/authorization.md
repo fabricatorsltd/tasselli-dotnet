@@ -219,7 +219,9 @@ answers that endpoint's challenges and forbids with a `ResultEnvelope`:
 `Authentication.InvalidSession` (401) or `Authentication.SessionRestricted`
 (403) when the session scheme rejected the request, `Authentication.Unauthorized`
 (401) otherwise, the error of a `TasselliAuthorizationFailureReason`, or
-`Authorization.Forbidden` (403). No `WWW-Authenticate` header is sent on those
+`Authorization.Forbidden` (403). An API key whose
+[admission check is unavailable](doc:request-security#api-keys) answers 503 with
+`Retry-After` instead of any of them. No `WWW-Authenticate` header is sent on those
 endpoints. Every other endpoint, the `/auth/session/*` routes included, keeps
 its body: the session routes still answer the flat `{ "code": ..., "traceId": ... }`
 shape, and API-key and MCP endpoints keep their challenges. The assurance

@@ -70,6 +70,57 @@ builder.Services
 
 `IClientStanding` rappresenta il servizio del prodotto.
 
+Con `AdmitAsync` un client non può distinguere una chiave revocata da
+un'indisponibilità dello store del prodotto: entrambe rispondono 401, e un client
+automatico smette di riprovare. Per distinguerle imposta invece
+`EvaluateAdmissionAsync`. Viene eseguito nello stesso punto, con gli stessi
+argomenti e a ogni richiesta con una chiave corrispondente, e restituisce un
+`ApiKeyAdmission`. Impostare entrambi gli hook fa fallire la validazione delle
+opzioni:
+
+```csharp
+options.EvaluateAdmissionAsync = async (context, principal, cancellationToken) =>
+    await context.RequestServices
+        .GetRequiredService<IClientStanding>()
+        .IsActiveAsync(
+            principal.FindFirstValue(TasselliClaimTypes.KeyId),
+            cancellationToken
+        )
+        ? ApiKeyAdmission.Admitted
+        : ApiKeyAdmission.Refused;
+```
+
+- `Admitted` lascia proseguire la richiesta, e `Refused` risponde con il 401 di
+  una chiave sconosciuta.
+- `Unavailable(retryAfter)` dice che il controllo non è stato possibile. La
+  richiesta non è autenticata, e il suo challenge risponde 503 con `Retry-After`,
+  senza `WWW-Authenticate` e con l'errore `Authentication.ApiKeyCheckUnavailable`.
+  L'attesa è arrotondata per eccesso ai secondi interi e tenuta tra un secondo e
+  un'ora; se manca vale 30 secondi.
+- Un'eccezione o un timeout nell'hook valgono come `Unavailable()`, e ne viene
+  registrato solo il tipo. Passa solo l'annullamento della richiesta stessa.
+
+Una chiave sconosciuta risponde 401 senza chiamare l'hook, quindi un 503 conferma
+a chi lo riceve che la chiave corrisponde: solo chi possiede già una chiave
+corrispondente viene a sapere che il controllo non è disponibile.
+
+Un controllo non disponibile non dà alcun risultato di autenticazione, invece di
+un fallimento, quindi il codice che conta `AuthenticateResult.Failure` non scambia
+un'indisponibilità per un attacco alle credenziali. Ne consegue che:
+
+- Un endpoint che consente l'accesso anonimo viene eseguito senza l'identità della
+  chiave, come per una chiave rifiutata.
+- Quando un altro schema della policy autentica la richiesta, questa prosegue con
+  quella sola identità. Se quell'identità non è autorizzata, lo schema API key
+  risponde 503 invece di 403, perché la chiave poteva concedere ciò che manca.
+- ASP.NET Core esegue il challenge di ogni schema di una policy, uno dopo l'altro,
+  e lo schema API key scrive un corpo, quindi elencalo per ultimo: uno schema
+  successivo che imposta uno stato fallisce sulla risposta già iniziata. Tra più
+  schemi API key risponde il primo a ricevere il challenge.
+  `WithTasselliDenials()` scrive una sola risposta per l'intera policy, 503 quando
+  uno qualsiasi degli schemi API key della policy non è disponibile; vedi
+  [autorizzazione](doc:authorization).
+
 ## Sessioni umane
 
 Nello stack legacy rilasciato, le righe di refresh e il contatore delle

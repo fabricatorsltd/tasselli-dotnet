@@ -62,6 +62,54 @@ builder.Services
 
 `IClientStanding` stands for the product's own service.
 
+With `AdmitAsync` a client cannot tell a revoked key from an outage of the
+product's own store: both answer 401, and an automatic client stops retrying.
+Set `EvaluateAdmissionAsync` instead to tell them apart. It runs at the same
+point, with the same arguments and on every request with a matching key, and
+returns an `ApiKeyAdmission`. Setting both hooks fails options validation:
+
+```csharp
+options.EvaluateAdmissionAsync = async (context, principal, cancellationToken) =>
+    await context.RequestServices
+        .GetRequiredService<IClientStanding>()
+        .IsActiveAsync(
+            principal.FindFirstValue(TasselliClaimTypes.KeyId),
+            cancellationToken
+        )
+        ? ApiKeyAdmission.Admitted
+        : ApiKeyAdmission.Refused;
+```
+
+- `Admitted` lets the request go on, and `Refused` answers the 401 of an unknown
+  key.
+- `Unavailable(retryAfter)` says that the check could not be made. The request is
+  not authenticated, and its challenge answers 503 with `Retry-After`, no
+  `WWW-Authenticate` and the error `Authentication.ApiKeyCheckUnavailable`. The
+  delay is rounded up to whole seconds and kept between one second and one hour;
+  without one it is 30 seconds.
+- An exception or a timeout in the hook counts as `Unavailable()` and logs only
+  its type. Only the cancellation of the request itself passes through.
+
+An unknown key answers 401 without a call to the hook, so a 503 confirms to its
+sender that the key matches: only someone who already holds a matching key learns
+that the check is unavailable.
+
+An unavailable check gives no authentication result instead of a failure, so code
+that counts `AuthenticateResult.Failure` does not take an outage for an attack on
+credentials. What follows from that:
+
+- An endpoint that allows anonymous access runs without the key's identity, as it
+  does for a refused key.
+- When another scheme of the policy authenticates the request, the request goes on
+  with that identity alone. If that identity is not allowed, the API key scheme
+  answers 503 instead of 403, because the key may have granted what is missing.
+- ASP.NET Core challenges every scheme of a policy in turn, and the API key scheme
+  writes a body, so list it last: a scheme challenged after it that sets a status
+  fails on the started response. Of several API key schemes, the first one
+  challenged answers. `WithTasselliDenials()` writes one answer for the whole
+  policy, 503 when any API key scheme of the policy is unavailable; see
+  [authorization](doc:authorization).
+
 ## Human sessions
 
 In the released legacy stack, refresh rows and the session counter share one database. Revocation

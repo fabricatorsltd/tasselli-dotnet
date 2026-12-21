@@ -151,6 +151,15 @@
   waits for its lease and is tried again, as documented. It ended as
   `Unreadable` for good before, because Data Protection reports that failure
   with the exception type of a damaged value.
+- `ApiKeyAuthenticationOptions.EvaluateAdmissionAsync`, null by default, is an
+  admission hook that returns an `ApiKeyAdmission`: `Admitted`, `Refused` or
+  `Unavailable(retryAfter)`. When the check is unavailable, throws or times out,
+  the request is not authenticated and its challenge answers 503 with
+  `Retry-After` and `Authentication.ApiKeyCheckUnavailable` instead of 401, also
+  on `WithTasselliDenials()` endpoints, so a client retries instead of taking
+  its key as revoked. An unknown key keeps its 401 and never reaches the hook.
+  `AdmitAsync` is unchanged; setting both fails options validation. On an MCP
+  endpoint the refusal metric still counts such a request as `unauthenticated`.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to

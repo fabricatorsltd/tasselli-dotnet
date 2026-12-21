@@ -240,6 +240,9 @@ risponde ai challenge e ai forbid di quell'endpoint con un `ResultEnvelope`:
 (403) quando lo schema di sessione ha rifiutato la richiesta,
 `Authentication.Unauthorized` (401) negli altri casi, l'errore di una
 `TasselliAuthorizationFailureReason`, oppure `Authorization.Forbidden` (403).
+Una chiave API il cui
+[controllo di ammissione non è disponibile](doc:request-security#api-keys)
+risponde 503 con `Retry-After` al posto di tutti questi.
 Su quegli endpoint non viene inviato l'header `WWW-Authenticate`. Ogni altro
 endpoint, comprese le route `/auth/session/*`, mantiene il proprio corpo: le
 route di sessione rispondono ancora con la forma piatta `{ "code": ..., "traceId": ... }`
