@@ -545,9 +545,11 @@ publish would also be late: a flaw becomes known between releases. So:
   upstream release and the latest package on nuget.org, which can get a fourth
   number for a fix (1.0.20.2), and checks the pin against the list. When the pin
   is behind or listed, or the check itself fails, it opens an issue in the
-  repository, or leaves the one already open; only that job gets the permission
-  to write issues. The issue is assigned to @pietrodicaprio and @mirkobrombin,
-  so GitHub notifies both: a failed scheduled run may notify one person only.
+  repository, or adds a comment that mentions both people to the one already
+  open when the result differs from the last one there; only that job gets the
+  permission to write issues. The issue is assigned to @pietrodicaprio and
+  @mirkobrombin, so GitHub notifies both: a failed scheduled run may notify one
+  person only.
 - The `supply-chain` job of `publish.yaml` checks the list too, and stops the
   release when the pin is on it.
 
