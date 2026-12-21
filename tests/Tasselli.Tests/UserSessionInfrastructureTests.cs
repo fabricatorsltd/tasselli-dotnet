@@ -13,6 +13,7 @@ using Xunit;
 
 namespace Tasselli.Tests;
 
+[Trait("Category", "Libsodium")]
 public sealed class UserSessionInfrastructureTests
 {
     [Fact]

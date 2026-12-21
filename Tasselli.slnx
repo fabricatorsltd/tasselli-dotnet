@@ -49,6 +49,7 @@
     <Project Path="samples/Tasselli.DeveloperMcp/Tasselli.DeveloperMcp.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Tasselli.Argon2Probe/Tasselli.Argon2Probe.csproj" />
     <Project Path="tests/Tasselli.Auditing.Tests/Tasselli.Auditing.Tests.csproj" />
     <Project Path="tests/Tasselli.Authentication.OpenIdConnect.Tests/Tasselli.Authentication.OpenIdConnect.Tests.csproj" />
     <Project Path="tests/Tasselli.Authentication.Tests/Tasselli.Authentication.Tests.csproj" />

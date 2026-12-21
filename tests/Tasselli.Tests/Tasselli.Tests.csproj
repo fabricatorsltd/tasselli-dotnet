@@ -25,6 +25,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="Native/**" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference
+      Include="..\Tasselli.Argon2Probe\Tasselli.Argon2Probe.csproj"
+      ReferenceOutputAssembly="false"
+    />
     <ProjectReference Include="..\..\src\Tasselli.Application\Tasselli.Application.csproj" />
     <ProjectReference Include="..\..\src\Tasselli.Infrastructure\Tasselli.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Tasselli.Kernel\Tasselli.Kernel.csproj" />
