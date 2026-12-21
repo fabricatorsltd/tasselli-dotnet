@@ -199,7 +199,9 @@
   signal flushes, presence checks and session sweeps allocate less.
 - The session, account, password and refresh token reads of the EF stores are
   compiled once per EF model. On SQLite an authenticated request allocates about
-  47 KB less in its session authentication.
+  47 KB less in its session authentication. `ReadAsync` of the account store
+  throws `Authentication.InvalidInput` for an invalid subject directly, not
+  inside the `InvalidOperationException` of EF.
 - JSON bodies of the session and identity routes are read into a buffer sized
   from the declared length and cleared after use; the size cap still counts the
   bytes read. `Argon2idPasswordHasher.Hash` clears the password bytes it
@@ -208,8 +210,9 @@
   reuses the search text and the descriptor length of each tool. Limits and
   authorization are unchanged.
 - Token, subject and API key hashing use stack buffers that are cleared, and the
-  fixed session cookie purposes keep their Data Protection protector. Stored
-  hashes and cookies stay valid.
+  fixed session cookie purposes keep their Data Protection protector, so an
+  `IDataProtectionProvider` of your own is asked for them once per process, not
+  on every call. Stored hashes and cookies stay valid.
 - `FusionCacheService` reuses the entry options of its last duration, so a
   change made to `DefaultEntryOptions` after the first call may not apply to a
   duration already in use.

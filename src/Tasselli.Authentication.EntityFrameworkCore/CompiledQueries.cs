@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Tasselli.Authentication.EntityFrameworkCore;
 
@@ -22,9 +23,10 @@ internal sealed class CompiledQuery<TContext, TQuery>(Func<TQuery> compile)
                 new(compile(), compile())
             );
         }
-        return context.Database.CreateExecutionStrategy().RetriesOnFailure
-            ? pair.Retrying
-            : pair.Direct;
+        // A strategy already running decides first, as it does when EF compiles.
+        bool retries = ExecutionStrategy.Current?.RetriesOnFailure
+            ?? context.Database.CreateExecutionStrategy().RetriesOnFailure;
+        return retries ? pair.Retrying : pair.Direct;
     }
 
     private sealed record Pair(TQuery Direct, TQuery Retrying);

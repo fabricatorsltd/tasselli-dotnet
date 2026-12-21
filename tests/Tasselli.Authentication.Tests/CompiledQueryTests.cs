@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.Common;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -88,6 +89,73 @@ public sealed class CompiledQueryTests
         Assert.Same(query.For(direct), query.For(again));
         Assert.Same(query.For(retrying), query.For(retrying));
         Assert.NotSame(query.For(direct), query.For(retrying));
+
+        // A new strategy says it does not retry inside a running one.
+        Func<object> outside = query.For(retrying);
+        Func<object> inside = await retrying
+            .Database.CreateExecutionStrategy()
+            .ExecuteAsync(() => Task.FromResult(query.For(retrying)));
+        Assert.Same(outside, inside);
+    }
+
+    // A filter on a member of the context reads the context of the call, not
+    // the one the query was compiled with.
+    [Fact]
+    public async Task AQueryFilterUsesTheContextOfTheCall()
+    {
+        await using var connection = new SqliteConnection(
+            "Data Source=:memory:"
+        );
+        await connection.OpenAsync();
+        DbContextOptions<Filtered> options =
+            new DbContextOptionsBuilder<Filtered>()
+                .UseSqlite(connection)
+                .Options;
+        await using var first = new Filtered(options, "a");
+        await using var second = new Filtered(options, "b");
+        await first.Database.EnsureCreatedAsync();
+        first.AddRange(
+            new FilteredRow { Id = 1, Tenant = "a" },
+            new FilteredRow { Id = 2, Tenant = "b" }
+        );
+        await first.SaveChangesAsync();
+        var query = new CompiledQuery<
+            Filtered,
+            Func<Filtered, CancellationToken, Task<string?>>
+        >(() =>
+            EF.CompileAsyncQuery(
+                (Filtered context, CancellationToken _) =>
+                    context
+                        .Set<FilteredRow>()
+                        .Select(row => row.Tenant)
+                        .SingleOrDefault()
+            )
+        );
+
+        Assert.Same(first.Model, second.Model);
+        Assert.Same(query.For(first), query.For(second));
+        Assert.Equal("a", await query.For(first)(first, default));
+        Assert.Equal("b", await query.For(second)(second, default));
+        Assert.Equal("a", await query.For(first)(first, default));
+    }
+
+    [Fact]
+    public async Task AnInvalidSubjectAnswersItsOwnCode()
+    {
+        await using var f = new PasswordFixture();
+        await f.InitializeAsync();
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                f.Store.ReadAsync(
+                    f.Subject with
+                    {
+                        UserId = Guid.Empty,
+                    },
+                    default
+                )
+            );
+        Assert.Equal("Authentication.InvalidInput", error.Code);
     }
 
     // An unknown login runs the statements of a wrong password, in the same
@@ -166,6 +234,25 @@ public sealed class CompiledQueryTests
             f.Clock.GetUtcNow(),
             default
         );
+
+    private sealed class Filtered(
+        DbContextOptions<Filtered> options,
+        string tenant
+    ) : DbContext(options)
+    {
+        public string Tenant { get; } = tenant;
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+            modelBuilder
+                .Entity<FilteredRow>()
+                .HasQueryFilter(row => row.Tenant == Tenant);
+    }
+
+    private sealed class FilteredRow
+    {
+        public int Id { get; set; }
+        public string Tenant { get; set; } = "";
+    }
 
     private sealed class RenamedTables(ModelCustomizerDependencies dependencies)
         : RelationalModelCustomizer(dependencies)
