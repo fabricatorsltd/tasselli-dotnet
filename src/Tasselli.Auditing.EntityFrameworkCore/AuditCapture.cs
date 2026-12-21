@@ -290,7 +290,8 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
     }
 
     // An "off" is honoured only for a row the writer wrote: one with a pending
-    // row, or a seal no earlier than the row's own time less the skew.
+    // row, or a seal no earlier than the row's own time less the skew. One
+    // read answers both.
     private static async Task<HashSet<Guid>> BookkeptAsync(
         DbContext context,
         string chainId,
@@ -300,31 +301,43 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
     )
     {
         Guid[] ids = [.. recorded.Keys];
-        IQueryable<Guid> pending = context
+        IQueryable<AuditPendingRecord> pending = context
             .Set<AuditPendingRecord>()
-            .AsNoTracking()
-            .Where(row => row.ChainId == chainId && ids.Contains(row.EntryId))
-            .Select(row => row.EntryId);
-        IQueryable<SealTime> seals = context
+            .AsNoTracking();
+        IQueryable<AuditSealRecord> seals = context
             .Set<AuditSealRecord>()
+            .AsNoTracking();
+        IQueryable<Bookkeeping> books = context
+            .Set<AuditEntryRecord>()
             .AsNoTracking()
-            .Where(row => row.ChainId == chainId && ids.Contains(row.EntryId))
-            .Select(row => new SealTime(row.EntryId, row.SealedUtcTicks));
+            .Where(entry => entry.ChainId == chainId && ids.Contains(entry.Id))
+            .Select(entry => new Bookkeeping(
+                entry.Id,
+                pending.Any(row =>
+                    row.ChainId == chainId && row.EntryId == entry.Id
+                ),
+                seals
+                    .Where(row =>
+                        row.ChainId == chainId && row.EntryId == entry.Id
+                    )
+                    .Max(row => (long?)row.SealedUtcTicks)
+            ));
 #pragma warning disable CA1849 // The synchronous save must stay synchronous.
-        List<Guid> waiting = sync
-            ? [.. pending]
-            : await pending.ToListAsync(cancellationToken);
-        List<SealTime> sealedRows = sync
-            ? [.. seals]
-            : await seals.ToListAsync(cancellationToken);
+        List<Bookkeeping> found = sync
+            ? [.. books]
+            : await books.ToListAsync(cancellationToken);
 #pragma warning restore CA1849
-        HashSet<Guid> kept = [.. waiting];
-        foreach (SealTime seal in sealedRows)
+        HashSet<Guid> kept = [];
+        foreach (Bookkeeping book in found)
         {
             // A row dated after its own seal was not written at that time.
-            if (recorded[seal.EntryId] <= seal.SealedUtcTicks + ClockSkew.Ticks)
+            if (
+                book.Pending
+                || book.SealedUtcTicks is { } sealedAt
+                    && recorded[book.EntryId] <= sealedAt + ClockSkew.Ticks
+            )
             {
-                kept.Add(seal.EntryId);
+                kept.Add(book.EntryId);
             }
         }
         return kept;
@@ -396,7 +409,11 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
             : throw new AuditException(AuditErrorCodes.InvalidPartition);
     }
 
-    private sealed record SealTime(Guid EntryId, long SealedUtcTicks);
+    private sealed record Bookkeeping(
+        Guid EntryId,
+        bool Pending,
+        long? SealedUtcTicks
+    );
 }
 
 internal static class AuditCaptureSwitches

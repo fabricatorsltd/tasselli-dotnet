@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
 
 namespace Tasselli.Integrations.Tests;
@@ -60,6 +62,55 @@ public sealed class AuditRoundTripTests
         // The interceptor reads Entries, which detects, and EF detects once
         // more before it writes.
         Assert.Equal(2, detections);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASaveAsksTheCapturePolicyOncePerEntityTypeAndAgainOnTheNextSave(
+        bool enabled
+    )
+    {
+        var policy = new CountingPolicy(enabled);
+        await using var f = new AuditFixture(register: services =>
+            services.AddSingleton<IAuditCapturePolicy>(policy)
+        );
+        await f.InitializeAsync();
+
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            db.AddRange(
+                new AuditBatch { Name = "a" },
+                new AuditBatch { Name = "b" },
+                new AuditBatch { Name = "c" }
+            );
+            await db.SaveChangesAsync();
+            Assert.Equal(1, policy.Calls);
+
+            // A policy that said "off" is asked again on every save.
+            db.Add(new AuditBatch { Name = "d" });
+            await db.SaveChangesAsync();
+            Assert.Equal(2, policy.Calls);
+        }
+        Assert.Equal(enabled ? 4 : 0, (await f.EntriesAsync()).Count);
+    }
+
+    private sealed class CountingPolicy(bool enabled) : IAuditCapturePolicy
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public ValueTask<bool> IsEnabledAsync(
+            string partition,
+            string entityType,
+            CancellationToken cancellationToken
+        )
+        {
+            Interlocked.Increment(ref _calls);
+            return ValueTask.FromResult(enabled);
+        }
     }
 
     private sealed class InterceptedFactory(

@@ -205,6 +205,41 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         AuditActor? actor = null;
         var rows = new List<object>();
         var deferred = new List<Deferred>();
+        // The guard, the context match and the capture policy answer once per
+        // partition (and entity type) in this save; the next save asks again.
+        var guarded = new HashSet<string>(StringComparer.Ordinal);
+        var matched = new HashSet<string>(StringComparer.Ordinal);
+        var captured = new Dictionary<(string, string), bool>();
+        async ValueTask GuardOnceAsync(string partition)
+        {
+            if (guarded.Add(partition))
+            {
+                await _writer.GuardAsync(context, partition, cancellationToken);
+            }
+        }
+        async ValueTask<bool> CapturedOnceAsync(
+            string partition,
+            string entityType
+        )
+        {
+            if (captured.TryGetValue((partition, entityType), out bool known))
+            {
+                if (!known)
+                {
+                    AuditMetrics.CaptureSkipped.Add(1);
+                }
+                return known;
+            }
+            bool enabled = await _writer.IsCapturedAsync(
+                context,
+                partition,
+                entityType,
+                sync,
+                cancellationToken
+            );
+            captured[(partition, entityType)] = enabled;
+            return enabled;
+        }
         foreach (Root root in roots)
         {
             EntityEntry entry = root.Entry;
@@ -258,25 +293,25 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                         : null,
                     cancellationToken
                 );
-                await _writer.GuardAsync(context, partition, cancellationToken);
+                await GuardOnceAsync(partition);
                 if (
-                    !await _writer.IsCapturedAsync(
-                        context,
+                    !await CapturedOnceAsync(
                         partition,
-                        root.Settings.EntityType,
-                        sync,
-                        cancellationToken
+                        root.Settings.EntityType
                     )
                 )
                 {
                     continue;
                 }
                 actor ??= await _writer.ActorAsync(cancellationToken);
-                await _writer.MatchContextAsync(
-                    actor,
-                    partition,
-                    cancellationToken
-                );
+                if (matched.Add(partition))
+                {
+                    await _writer.MatchContextAsync(
+                        actor,
+                        partition,
+                        cancellationToken
+                    );
+                }
             }
             else
             {
@@ -301,14 +336,11 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                         );
                     }
                 }
-                await _writer.GuardAsync(context, partition, cancellationToken);
+                await GuardOnceAsync(partition);
                 if (
-                    !await _writer.IsCapturedAsync(
-                        context,
+                    !await CapturedOnceAsync(
                         partition,
-                        root.Settings.EntityType,
-                        sync,
-                        cancellationToken
+                        root.Settings.EntityType
                     )
                 )
                 {
