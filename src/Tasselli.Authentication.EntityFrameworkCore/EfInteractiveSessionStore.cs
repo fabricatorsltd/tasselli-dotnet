@@ -904,31 +904,42 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     cancellationToken
                 );
         }
-        string[] expired = await context
+        var expired = await context
             .Set<InteractiveSessionTokenRecord>()
             .Where(value => value.ExpiresUtcTicks <= now.UtcTicks)
             .OrderBy(value => value.ExpiresUtcTicks)
-            .Select(value => value.Hash)
+            .Select(value => new { value.Hash, value.SessionId })
             .Take(batchSize)
             .ToArrayAsync(cancellationToken);
         int deleted = 0;
         if (expired.Length > 0)
         {
+            string[] hashes = [.. expired.Select(value => value.Hash)];
             deleted += await context
                 .Set<InteractiveSessionTokenRecord>()
-                .Where(value => expired.Contains(value.Hash))
+                .Where(value => hashes.Contains(value.Hash))
                 .ExecuteDeleteAsync(cancellationToken);
         }
-        Guid[] families = await context
-            .Set<InteractiveSessionRecord>()
-            .Where(value =>
-                value.AbsoluteExpiresUtcTicks <= now.UtcTicks
-                || value.RefreshExpiresUtcTicks <= now.UtcTicks
-            )
-            .OrderBy(value => value.AbsoluteExpiresUtcTicks)
-            .Select(value => value.Id)
-            .Take(batchSize)
-            .ToArrayAsync(cancellationToken);
+        // The last refresh token of a session expires with its idle window, so
+        // the expired tokens name the sessions that may have ended there. An
+        // index on RefreshExpiresUtcTicks would find them too, but every
+        // refresh would have to maintain it. A session this misses, after a
+        // failure between the two deletes, goes at its absolute expiry.
+        Guid[] families =
+        [
+            .. expired.Select(value => value.SessionId).Distinct(),
+        ];
+        if (families.Length < batchSize)
+        {
+            Guid[] ended = await context
+                .Set<InteractiveSessionRecord>()
+                .Where(value => value.AbsoluteExpiresUtcTicks <= now.UtcTicks)
+                .OrderBy(value => value.AbsoluteExpiresUtcTicks)
+                .Select(value => value.Id)
+                .Take(batchSize - families.Length)
+                .ToArrayAsync(cancellationToken);
+            families = [.. families.Union(ended)];
+        }
         if (families.Length > 0)
         {
             deleted += await context

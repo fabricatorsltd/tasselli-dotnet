@@ -120,6 +120,17 @@ le prove di replay fino alla scadenza e gli ID di audit degli eventi di sicurezz
 per il periodo richiesto. La stessa chiamata a PruneSessionsAsync elimina anche le
 challenge scadute.
 
+Nulla viene pulito finché l'host non lo chiede. `AddTasselliSessionPruning` lo fa
+in background, su ogni istanza che lo chiama; senza, pianifica tu
+`PruneSessionsAsync`, altrimenti le tabelle crescono senza limite:
+
+```csharp
+builder.Services.AddTasselliSessionPruning(options =>
+{
+    options.Interval = TimeSpan.FromMinutes(15); // the default
+});
+```
+
 ## Id utente
 
 Un utente è `AuthenticationSubject(Authority, Guid UserId)`: un

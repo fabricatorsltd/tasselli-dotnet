@@ -1,0 +1,156 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+
+namespace Tasselli.Integrations.Tests;
+
+public sealed class SessionPruningTests
+{
+    [Fact]
+    public Task ARunDrainsIdleSessionsInBatchesAndKeepsALiveOne() =>
+        DrainAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresARunDrainsIdleSessionsInBatchesAndKeepsALiveOne() =>
+        DrainAsync(true);
+
+    [Fact]
+    public async Task ARunStopsAtItsBatchLimitAndTheNextGoesOn()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        for (int login = 0; login < 3; login++)
+        {
+            await f.LoginAsync();
+        }
+        f.Base.Clock.Advance(TimeSpan.FromDays(365));
+        await using ServiceProvider provider = Provider(f, options =>
+        {
+            options.BatchSize = 1;
+            options.MaximumBatches = 1;
+        });
+
+        await Pruner(provider).PruneOnceAsync(default);
+        Assert.Equal(2, await SessionsAsync(f));
+        await Pruner(provider).PruneOnceAsync(default);
+        Assert.Equal(1, await SessionsAsync(f));
+    }
+
+    [Fact]
+    public async Task ASessionWhoseTokensAreGoneEndsAtItsAbsoluteExpiry()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant grant = await f.LoginAsync();
+        await using (
+            StrongAuthenticationTests.AuthenticationContext db =
+                f.Base.Factory.CreateDbContext()
+        )
+        {
+            await db.Set<InteractiveSessionTokenRecord>().ExecuteDeleteAsync();
+        }
+
+        await f.Base.Store.PruneSessionsAsync(
+            grant.Session.AbsoluteExpiresAt,
+            1000,
+            default
+        );
+
+        Assert.Equal(0, await SessionsAsync(f));
+    }
+
+    [Theory]
+    [InlineData(59, 500, 100)]
+    [InlineData(86401, 500, 100)]
+    [InlineData(900, 0, 100)]
+    [InlineData(900, 1001, 100)]
+    [InlineData(900, 500, 0)]
+    [InlineData(900, 500, 1001)]
+    public void ASettingOutOfRangeIsRefused(int seconds, int batch, int batches)
+    {
+        using ServiceProvider provider = new ServiceCollection()
+            .AddTasselliSessionPruning(options =>
+            {
+                options.Interval = TimeSpan.FromSeconds(seconds);
+                options.BatchSize = batch;
+                options.MaximumBatches = batches;
+            })
+            .BuildServiceProvider();
+
+        Assert.Throws<OptionsValidationException>(() =>
+            provider.GetRequiredService<IOptions<SessionPruningOptions>>().Value
+        );
+    }
+
+    [Fact]
+    public void ASecondCallRegistersNoSecondPruner() =>
+        Assert.Single(
+            new ServiceCollection()
+                .AddTasselliSessionPruning()
+                .AddTasselliSessionPruning(),
+            service => service.ServiceType == typeof(IHostedService)
+        );
+
+    private static async Task DrainAsync(bool server)
+    {
+        await using var f = new SessionFixture(server);
+        await f.InitializeAsync();
+        SessionGrant idle = await f.LoginAsync();
+        await f.LoginAsync();
+        SessionGrant live = await f.LoginAsync();
+        DateTimeOffset end = idle.Session.RefreshExpiresAt;
+        Assert.True(end < idle.Session.AbsoluteExpiresAt);
+        // A refresh halfway through moves the idle window of one session.
+        f.Base.Clock.Advance((end - f.Base.Clock.GetUtcNow()) / 2);
+        live = await f.Sessions.RefreshAsync(
+            live.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            f.Client(live)
+        );
+        f.Base.Clock.Advance(end - f.Base.Clock.GetUtcNow());
+        await using ServiceProvider provider = Provider(f, options =>
+            options.BatchSize = 1
+        );
+
+        Assert.True(await Pruner(provider).PruneOnceAsync(default) > 2);
+
+        Assert.Equal(1, await SessionsAsync(f));
+        await f.Sessions.RefreshAsync(
+            live.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            f.Client(live)
+        );
+        Assert.Equal(0, await Pruner(provider).PruneOnceAsync(default));
+    }
+
+    private static ServiceProvider Provider(
+        SessionFixture f,
+        Action<SessionPruningOptions> configure
+    )
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(f.Base.Clock);
+        services.AddScoped<IInteractiveSessionStore>(_ => f.Base.Store);
+        services.AddTasselliSessionPruning(configure);
+        return services.BuildServiceProvider();
+    }
+
+    private static SessionPruningWork Pruner(IServiceProvider provider)
+    {
+        Assert.Single(provider.GetServices<IHostedService>());
+        return provider.GetRequiredService<SessionPruningWork>();
+    }
+
+    private static async Task<int> SessionsAsync(SessionFixture f)
+    {
+        await using StrongAuthenticationTests.AuthenticationContext db =
+            f.Base.Factory.CreateDbContext();
+        return await db.Set<InteractiveSessionRecord>().CountAsync();
+    }
+}

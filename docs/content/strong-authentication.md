@@ -104,6 +104,17 @@ events use idempotent InvalidateSubjectAsync; products schedule bounded pruning
 without deleting unexpired replay evidence or security-event audit IDs too soon.
 The same PruneSessionsAsync call also deletes expired challenges.
 
+Nothing prunes until the host asks for it. `AddTasselliSessionPruning` does it in
+the background, on every instance that calls it; without it, schedule
+`PruneSessionsAsync` yourself, or the tables grow without limit:
+
+```csharp
+builder.Services.AddTasselliSessionPruning(options =>
+{
+    options.Interval = TimeSpan.FromMinutes(15); // the default
+});
+```
+
 ## User ids
 
 A user is `AuthenticationSubject(Authority, Guid UserId)`: an
