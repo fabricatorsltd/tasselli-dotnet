@@ -265,7 +265,7 @@ public static class IdentityBench
         IServiceCollection services = builder.Services;
         string connection =
             Environment.GetEnvironmentVariable("BENCH_DB")
-            ?? "Host=127.0.0.1;Port=55432;Username=postgres;Database=tasselli_bench;Maximum Pool Size=200";
+            ?? "Host=127.0.0.1;Port=55432;Username=postgres;Database=tasselli_bench;Maximum Pool Size=90";
         string home = Environment.GetEnvironmentVariable("BENCH_HOME") ?? AppContext.BaseDirectory;
 
         services.AddSingleton<CommandCounter>();

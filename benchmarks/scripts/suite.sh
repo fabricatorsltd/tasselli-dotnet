@@ -41,7 +41,8 @@ run() {
     label=$1; scenario=$2; rate=$3; workers=$4; conns=$5; shift 5
     "$here/run.sh" "$dir" "$label" --scenario "$scenario" --rate "$rate" \
         --duration "$DURATION" --warmup 10 --workers "$workers" --conns "$conns" \
-        --accounts "$ACCOUNTS" --xff "$XFF" "$@"
+        --accounts "$ACCOUNTS" --xff "$XFF" "$@" ||
+        echo "== run $label failed, continuing" >&2
 }
 
 case "$set" in

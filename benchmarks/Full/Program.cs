@@ -32,7 +32,7 @@ builder.Services.AddSingleton<IEmailLinkLoginMailer, NullMailer>();
 
 string connection =
     Environment.GetEnvironmentVariable("BENCH_DB")
-    ?? "Host=127.0.0.1;Port=55432;Username=postgres;Database=tasselli_bench;Maximum Pool Size=200";
+    ?? "Host=127.0.0.1;Port=55432;Username=postgres;Database=tasselli_bench;Maximum Pool Size=90";
 builder.Services.AddDbContextFactory<DetectionDbContext>(
     (provider, options) =>
         options
