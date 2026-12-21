@@ -8,7 +8,7 @@ namespace Tasselli.Infrastructure.Security.Persistence;
 public sealed class EfApiConsumerStore<TContext>(
     IDbContextFactory<TContext> factory,
     Func<TContext, DbSet<ApiConsumer>> consumerSetSelector,
-    Func<TContext, DbSet<ApiKeyRecord>> keySetSelector) : IApiConsumerStore
+    Func<TContext, DbSet<ApiKeyRecord>> keySetSelector) : IApiConsumerStore, IUsableApiKeySnapshotSource
     where TContext : DbContext
 {
     public async Task<ApiConsumer?> GetConsumerAsync(
@@ -33,16 +33,31 @@ public sealed class EfApiConsumerStore<TContext>(
             .ToListAsync(cancellationToken);
     }
 
-    public async Task<IReadOnlyList<ApiKeySnapshotEntry>> LoadSnapshotAsync(
-        CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<ApiKeySnapshotEntry>> LoadSnapshotAsync(
+        CancellationToken cancellationToken = default) =>
+        LoadSnapshotAsync(usableOnly: false, cancellationToken);
+
+    // The cache drops revoked keys and disabled consumers, so it never loads them.
+    Task<IReadOnlyList<ApiKeySnapshotEntry>> IUsableApiKeySnapshotSource.LoadUsableSnapshotAsync(
+        CancellationToken cancellationToken) =>
+        LoadSnapshotAsync(usableOnly: true, cancellationToken);
+
+    private async Task<IReadOnlyList<ApiKeySnapshotEntry>> LoadSnapshotAsync(
+        bool usableOnly,
+        CancellationToken cancellationToken)
     {
         await using TContext context = await factory.CreateDbContextAsync(cancellationToken);
-        DbSet<ApiConsumer> consumers = consumerSetSelector(context);
-        DbSet<ApiKeyRecord> keys = keySetSelector(context);
+        IQueryable<ApiConsumer> consumers = consumerSetSelector(context).AsNoTracking();
+        IQueryable<ApiKeyRecord> keys = keySetSelector(context).AsNoTracking();
+        if (usableOnly)
+        {
+            consumers = consumers.Where(static consumer => consumer.Enabled);
+            keys = keys.Where(static key => key.RevokedUtc == null);
+        }
 
         var rows = await (
-                from key in keys.AsNoTracking()
-                join consumer in consumers.AsNoTracking() on key.ConsumerId equals consumer.Id
+                from key in keys
+                join consumer in consumers on key.ConsumerId equals consumer.Id
                 select new { Consumer = consumer, Key = key })
             .ToListAsync(cancellationToken);
 
@@ -151,4 +166,10 @@ public sealed class EfApiConsumerStore<TContext>(
 
         await context.SaveChangesAsync(cancellationToken);
     }
+}
+
+// What the snapshot cache loads when the store can filter in the query.
+internal interface IUsableApiKeySnapshotSource
+{
+    Task<IReadOnlyList<ApiKeySnapshotEntry>> LoadUsableSnapshotAsync(CancellationToken cancellationToken);
 }

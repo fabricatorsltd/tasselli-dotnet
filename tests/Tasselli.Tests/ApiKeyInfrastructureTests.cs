@@ -214,6 +214,62 @@ public sealed class ApiKeyInfrastructureTests
     }
 
     [Fact]
+    public async Task Ef_store_snapshot_cache_loads_only_usable_keys_and_the_public_load_is_unchanged()
+    {
+        DbContextOptions<StoreContext> options =
+            new DbContextOptionsBuilder<StoreContext>()
+                .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+                .ConfigureWarnings(warnings =>
+                    warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning)
+                )
+                .Options;
+        EfApiConsumerStore<StoreContext> store = new(
+            new StoreFactory(options),
+            static context => context.ApiConsumers,
+            static context => context.ApiKeys
+        );
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        Sha256ApiKeyHasher hasher = new();
+        await store.AddConsumerAsync(new("mirror", "Mirror", ["read"]));
+        await store.AddConsumerAsync(new("off", "Off", ["read"], false));
+        await store.TryAddKeyAsync(Key("live", "live-key", now, hasher), 5, now);
+        await store.TryAddKeyAsync(Key("gone", "gone-key", now, hasher), 5, now);
+        await store.RevokeKeyAsync("gone", now);
+        ApiKeyRecord orphan = new(
+            "orphan",
+            "off",
+            hasher.Hash("off-key"),
+            "fab_off_orphan",
+            now,
+            now.AddDays(30)
+        );
+        await using (StoreContext context = new(options))
+        {
+            context.ApiKeys.Add(orphan);
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(3, (await store.LoadSnapshotAsync()).Count);
+        IUsableApiKeySnapshotSource source = store;
+        ApiKeySnapshotEntry usable = Assert.Single(
+            await source.LoadUsableSnapshotAsync(CancellationToken.None)
+        );
+        Assert.Equal("live", usable.Key.Id);
+        ApiKeyProviderOptions providerOptions = new();
+        using ApiKeySnapshotCache cache = new(
+            store,
+            hasher,
+            new ChannelApiKeyUsageSink(providerOptions),
+            providerOptions,
+            TimeProvider.System
+        );
+        await cache.InitializeAsync();
+        Assert.Equal("live", cache.Resolve("live-key")?.KeyId);
+        Assert.Null(cache.Resolve("gone-key"));
+        Assert.Null(cache.Resolve("off-key"));
+    }
+
+    [Fact]
     public async Task Hosted_lifecycle_fails_startup_when_initial_hydration_fails()
     {
         MaintenanceStore store = new()

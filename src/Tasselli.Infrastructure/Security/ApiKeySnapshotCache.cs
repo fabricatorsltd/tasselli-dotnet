@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using Tasselli.Application.Security;
+using Tasselli.Infrastructure.Security.Persistence;
 using Tasselli.Kernel.Security;
 
 namespace Tasselli.Infrastructure.Security;
@@ -58,7 +59,9 @@ public sealed class ApiKeySnapshotCache : IApiKeyResolver, IApiKeyCacheInvalidat
         await _refreshGate.WaitAsync(cancellationToken);
         try
         {
-            IReadOnlyList<ApiKeySnapshotEntry> rows = await _store.LoadSnapshotAsync(cancellationToken);
+            IReadOnlyList<ApiKeySnapshotEntry> rows = _store is IUsableApiKeySnapshotSource source
+                ? await source.LoadUsableSnapshotAsync(cancellationToken)
+                : await _store.LoadSnapshotAsync(cancellationToken);
             DateTimeOffset nowUtc = _timeProvider.GetUtcNow();
             var entries = new Dictionary<string, SnapshotEntry>(StringComparer.Ordinal);
 
