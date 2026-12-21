@@ -60,6 +60,9 @@ internal sealed class WebhookRuntime(
     // starts a dispatcher without one.
     public bool Dispatch => Sender is not null;
 
+    // The dispatcher's stop: what fails after it may fail because of it.
+    public CancellationToken Stopping { get; set; }
+
     public WebhookPorts Ports { get; } = ports;
 
     public WebhookSignals Signals { get; } = signals;
@@ -151,7 +154,6 @@ internal sealed partial class WebhookWorker(
     internal const int FailuresBeforeDisable = 10;
     internal static readonly TimeSpan FanOutLease = TimeSpan.FromMinutes(2);
     internal static readonly TimeSpan GoneSpan = TimeSpan.FromHours(1);
-    private static readonly TimeSpan MarkTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan LeaseMargin = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ObserverBudget = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan GateBudget = TimeSpan.FromSeconds(5);
@@ -160,6 +162,9 @@ internal sealed partial class WebhookWorker(
     private readonly HashSet<Task> _sends = [];
     private int _rotation;
     private int _sending;
+
+    // The budget of one mark. Tests shorten it.
+    internal TimeSpan MarkTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
     private WebhookOptions Settings => runtime.Options;
 
@@ -1325,7 +1330,10 @@ internal sealed partial class WebhookWorker(
 
     // The attempt, the delivery's new state and the subscription's counters
     // in one transaction. A delivery whose lease is gone changes nothing.
-    // Answers whether this call committed the marks.
+    // A disable and a confirmation commit with their audit entry or not at all;
+    // when that unit fails, the marks run once more without the effect, so an
+    // answered delivery is not sent again at every lease. Answers whether this
+    // call committed the marks.
     private async Task<bool> CompleteAsync(
         WebhookDeliveryRecord row,
         Guid token,
@@ -1371,6 +1379,8 @@ internal sealed partial class WebhookWorker(
         }
         WebhookDisableReason? final = FinalAnswer(row, outcome);
         bool disabled = false;
+        // The last run of the unit got as far as its audit entry.
+        bool audited = false;
         byte[]? excerpt = null;
         if (outcome.Excerpt is { } text)
         {
@@ -1385,157 +1395,57 @@ internal sealed partial class WebhookWorker(
                 1024
             );
         }
-        int changed = await MarkAsync(
-            (context, cancel) => WebhookStrategy.RunAsync(context, async () =>
+        string failure = "a store failure";
+        int changed;
+        try
+        {
+            changed = await MarkAsync(
+                async (context, cancel) =>
                 {
-                    context.ChangeTracker.Clear();
-                    await using IDbContextTransaction transaction =
-                        await context.Database.BeginTransactionAsync(cancel);
-                    // A final answer disables the subscription the worker
-                    // read. One that changed since, perhaps because a person
-                    // just fixed it, gets an ordinary failure.
-                    disabled =
-                        final is { } reason
-                        && await SetDisabledAsync(
-                            context,
-                            row.SubscriptionId,
-                            item => item.Version == version,
-                            reason,
-                            cancel
-                        ) == 1;
-                    long? retry = disabled ? null : retryDue;
-                    WebhookDeliveryEndReason? end = disabled
-                        ? WebhookDeliveryEndReason.Disabled
-                        : ended;
-                    WebhookDeliveryState newState =
-                        delivered ? WebhookDeliveryState.Delivered
-                        : retry is not null ? WebhookDeliveryState.Pending
-                        : WebhookDeliveryState.Failed;
-                    long dueValue = retry ?? row.DueUtcTicks;
-                    long? completedValue = retry is null ? now : null;
-                    // A non-ping attempt that changes the subscription row
-                    // updates it before the delivery row, so two deliveries of
-                    // one subscription never wait on each other's rows in
-                    // opposite orders.
-                    if (!row.Ping)
+                    try
                     {
-                        await SubscriptionEffectsAsync(
-                            context,
-                            row,
-                            outcome,
-                            now,
-                            retry,
-                            cancel
-                        );
+                        return await UnitAsync(context, cancel);
                     }
-                    else if (
-                        challenge
-                        && delivered
-                        && await VerifyAsync(
-                            context,
-                            row,
-                            loaded.UrlChanged,
-                            now,
-                            cancel
-                        ) != 1
-                    )
+                    catch (Exception error)
+                        when (audited && cancel.IsCancellationRequested)
                     {
-                        // The URL that answered is no longer the one stored.
-                        await transaction.RollbackAsync(cancel);
+                        // The budget is spent, and another run with the entry
+                        // could outlive the lease.
+                        failure = error.GetType().Name;
                         return 0;
                     }
-                    int marked = await context
-                        .Set<WebhookDeliveryRecord>()
-                        .Where(item =>
-                            item.Id == row.Id
-                            && item.LeaseToken == token
-                            && item.State == WebhookDeliveryState.Leased
-                        )
-                        .ExecuteUpdateAsync(
-                            update =>
-                                update
-                                    .SetProperty(item => item.State, newState)
-                                    .SetProperty(item => item.EndReason, end)
-                                    .SetProperty(
-                                        item => item.DueUtcTicks,
-                                        dueValue
-                                    )
-                                    .SetProperty(
-                                        item => item.CompletedUtcTicks,
-                                        completedValue
-                                    )
-                                    .SetProperty(
-                                        item => item.LastClass,
-                                        (WebhookAttemptClass?)outcome.Class
-                                    )
-                                    .SetProperty(
-                                        item => item.LastStatus,
-                                        outcome.StatusCode
-                                    )
-                                    .SetProperty(
-                                        item => item.LeaseToken,
-                                        (Guid?)null
-                                    )
-                                    .SetProperty(
-                                        item => item.LeaseExpiresUtcTicks,
-                                        (long?)null
-                                    ),
-                            cancel
-                        );
-                    if (marked == 0)
-                    {
-                        await transaction.RollbackAsync(cancel);
-                        return 0;
-                    }
-                    context
-                        .Set<WebhookAttemptRecord>()
-                        .Add(
-                            new()
-                            {
-                                DeliveryId = row.Id,
-                                Number = row.Attempts,
-                                Scope = row.Scope,
-                                AtUtcTicks = now,
-                                Class = outcome.Class,
-                                Status = outcome.StatusCode,
-                                DurationMilliseconds =
-                                    outcome.DurationMilliseconds,
-                                SealedExcerpt = excerpt,
-                            }
-                        );
-                    if (disabled)
-                    {
-                        await AuditDisabledAsync(
-                            context,
-                            row.SubscriptionId,
-                            final!.Value,
-                            cancel
-                        );
-                    }
-                    if (challenge && delivered)
-                    {
-                        await WebhookAudit.AppendAsync(
-                            runtime.Ports,
-                            context,
-                            "webhooks.subscription-verified",
-                            row.SubscriptionId.ToString("D"),
-                            AuditAction.Modified,
-                            [
-                                WebhookAudit.Change(
-                                    "url",
-                                    null,
-                                    WebhookAudit.Origin(loaded.Url.AbsoluteUri)
-                                ),
-                            ],
-                            system: true,
-                            cancel
-                        );
-                    }
-                    await context.SaveChangesAsync(cancel);
-                    await transaction.CommitAsync(cancel);
-                    return 1;
-                })
-        );
+                }
+            );
+        }
+        catch (Exception error)
+            when (audited && !runtime.Stopping.IsCancellationRequested)
+        {
+            failure = error.GetType().Name;
+            changed = 0;
+        }
+        if (
+            changed == 0
+            && audited
+            && !runtime.Stopping.IsCancellationRequested
+        )
+        {
+            runtime.Logger.LogError(
+                "The marks of webhook delivery {DeliveryId} of subscription {SubscriptionId} on database {Index} failed with their audit entry, with {ErrorType}; they run again without the disable or the verification.",
+                row.Id,
+                row.SubscriptionId,
+                databaseIndex,
+                failure
+            );
+            final = null;
+            if (challenge)
+            {
+                delivered = false;
+                ended = WebhookDeliveryEndReason.Attempted;
+            }
+            // A unit that did commit, its acknowledgement lost, cleared the
+            // lease token: this one then changes nothing.
+            changed = await MarkAsync(UnitAsync);
+        }
         if (changed == 0)
         {
             return false;
@@ -1566,6 +1476,157 @@ internal sealed partial class WebhookWorker(
             await AnnounceAsync(row.SubscriptionId, final!.Value);
         }
         return true;
+
+        Task<int> UnitAsync(DbContext context, CancellationToken cancel) =>
+            WebhookStrategy.RunAsync(context, async () =>
+            {
+                context.ChangeTracker.Clear();
+                audited = false;
+                await using IDbContextTransaction transaction =
+                    await context.Database.BeginTransactionAsync(cancel);
+                // A final answer disables the subscription the worker
+                // read. One that changed since, perhaps because a person
+                // just fixed it, gets an ordinary failure.
+                disabled =
+                    final is { } reason
+                    && await SetDisabledAsync(
+                        context,
+                        row.SubscriptionId,
+                        item => item.Version == version,
+                        reason,
+                        cancel
+                    ) == 1;
+                long? retry = disabled ? null : retryDue;
+                WebhookDeliveryEndReason? end = disabled
+                    ? WebhookDeliveryEndReason.Disabled
+                    : ended;
+                WebhookDeliveryState newState =
+                    delivered ? WebhookDeliveryState.Delivered
+                    : retry is not null ? WebhookDeliveryState.Pending
+                    : WebhookDeliveryState.Failed;
+                long dueValue = retry ?? row.DueUtcTicks;
+                long? completedValue = retry is null ? now : null;
+                // A non-ping attempt that changes the subscription row
+                // updates it before the delivery row, so two deliveries of
+                // one subscription never wait on each other's rows in
+                // opposite orders.
+                if (!row.Ping)
+                {
+                    await SubscriptionEffectsAsync(
+                        context,
+                        row,
+                        outcome,
+                        now,
+                        retry,
+                        cancel
+                    );
+                }
+                else if (
+                    challenge
+                    && delivered
+                    && await VerifyAsync(
+                        context,
+                        row,
+                        loaded.UrlChanged,
+                        now,
+                        cancel
+                    ) != 1
+                )
+                {
+                    // The URL that answered is no longer the one stored.
+                    await transaction.RollbackAsync(cancel);
+                    return 0;
+                }
+                int marked = await context
+                    .Set<WebhookDeliveryRecord>()
+                    .Where(item =>
+                        item.Id == row.Id
+                        && item.LeaseToken == token
+                        && item.State == WebhookDeliveryState.Leased
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update
+                                .SetProperty(item => item.State, newState)
+                                .SetProperty(item => item.EndReason, end)
+                                .SetProperty(item => item.DueUtcTicks, dueValue)
+                                .SetProperty(
+                                    item => item.CompletedUtcTicks,
+                                    completedValue
+                                )
+                                .SetProperty(
+                                    item => item.LastClass,
+                                    (WebhookAttemptClass?)outcome.Class
+                                )
+                                .SetProperty(
+                                    item => item.LastStatus,
+                                    outcome.StatusCode
+                                )
+                                .SetProperty(
+                                    item => item.LeaseToken,
+                                    (Guid?)null
+                                )
+                                .SetProperty(
+                                    item => item.LeaseExpiresUtcTicks,
+                                    (long?)null
+                                ),
+                        cancel
+                    );
+                if (marked == 0)
+                {
+                    await transaction.RollbackAsync(cancel);
+                    return 0;
+                }
+                context
+                    .Set<WebhookAttemptRecord>()
+                    .Add(
+                        new()
+                        {
+                            DeliveryId = row.Id,
+                            Number = row.Attempts,
+                            Scope = row.Scope,
+                            AtUtcTicks = now,
+                            Class = outcome.Class,
+                            Status = outcome.StatusCode,
+                            DurationMilliseconds = outcome.DurationMilliseconds,
+                            SealedExcerpt = excerpt,
+                        }
+                    );
+                audited =
+                    runtime.Ports.Audit is not null
+                    && (disabled || challenge && delivered);
+                if (disabled)
+                {
+                    await AuditDisabledAsync(
+                        context,
+                        row.SubscriptionId,
+                        final!.Value,
+                        cancel
+                    );
+                }
+                if (challenge && delivered)
+                {
+                    await WebhookAudit.AppendAsync(
+                        runtime.Ports,
+                        context,
+                        "webhooks.subscription-verified",
+                        row.SubscriptionId.ToString("D"),
+                        AuditAction.Modified,
+                        [
+                            WebhookAudit.Change(
+                                "url",
+                                null,
+                                WebhookAudit.Origin(loaded.Url.AbsoluteUri)
+                            ),
+                        ],
+                        system: true,
+                        cancel
+                    );
+                }
+                await context.SaveChangesAsync(cancel);
+                await transaction.CommitAsync(cancel);
+                return 1;
+            });
     }
 
     // Records the proof of the URL the challenge was sent to, whatever the

@@ -114,6 +114,7 @@ internal sealed class WebhookDispatcher : BackgroundService
             );
             return;
         }
+        _runtime.Stopping = stoppingToken;
         await Passes.RunAsync(stoppingToken);
         await DrainAsync();
     }
