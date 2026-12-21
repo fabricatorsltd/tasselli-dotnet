@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
@@ -101,20 +102,22 @@ public sealed class EfActionLimiter<TContext>(
             .. keys.Select(key => (key, KeyHash(key)))
                 .OrderBy(item => item.Item2, StringComparer.Ordinal),
         ];
+        Dictionary<string, string> stored = await LockAsync(
+            transaction,
+            ordered,
+            cancellationToken
+        );
         long[][] live = new long[ordered.Length][];
         long wait = 0;
         ActionLimitKey? denied = null;
         for (int i = 0; i < ordered.Length; i++)
         {
             (ActionLimitKey key, string hash) = ordered[i];
-            string events = await LockAsync(
-                transaction,
-                key,
-                hash,
-                cancellationToken
-            );
             long start = ticks - key.Window.Ticks;
-            live[i] = [.. Parse(events).Where(value => value > start).Order()];
+            live[i] =
+            [
+                .. Parse(stored[hash]).Where(value => value > start).Order(),
+            ];
             if (live[i].Length >= key.Max)
             {
                 long retry = live[i][^key.Max] + key.Window.Ticks - ticks;
@@ -135,6 +138,7 @@ public sealed class EfActionLimiter<TContext>(
                 )
             );
         }
+        var writes = new List<(string, string, long)>(ordered.Length);
         for (int i = 0; i < ordered.Length; i++)
         {
             (ActionLimitKey key, string hash) = ordered[i];
@@ -144,17 +148,9 @@ public sealed class EfActionLimiter<TContext>(
                 next.Select(item => item.ToString(CultureInfo.InvariantCulture))
             );
             long expires = next.Max() + key.Window.Ticks;
-            await context
-                .Set<ActionLimitRecord>()
-                .Where(row => row.KeyHash == hash)
-                .ExecuteUpdateAsync(
-                    update =>
-                        update
-                            .SetProperty(row => row.Events, value)
-                            .SetProperty(row => row.ExpiresUtcTicks, expires),
-                    cancellationToken
-                );
+            writes.Add((hash, value, expires));
         }
+        await WriteAsync(writes, cancellationToken);
         return Result.Success();
     }
 
@@ -184,7 +180,14 @@ public sealed class EfActionLimiter<TContext>(
             ?? throw new InvalidOperationException(
                 "Release action limits inside the caller's transaction."
             );
+        if (context.ChangeTracker.HasChanges())
+        {
+            throw new InvalidOperationException(
+                "Release action limits before making other changes on the context."
+            );
+        }
         long ticks = acquiredAt.UtcTicks;
+        List<(ActionLimitKey Key, string Hash)> locked = [];
         foreach (
             (ActionLimitKey key, string hash) in keys.Select(key =>
                     (key, KeyHash(key))
@@ -192,32 +195,23 @@ public sealed class EfActionLimiter<TContext>(
                 .OrderBy(item => item.Item2, StringComparer.Ordinal)
         )
         {
-            int claimed = await context
-                .Set<ActionLimitRecord>()
-                .Where(row => row.KeyHash == hash)
-                .ExecuteUpdateAsync(
-                    update =>
-                        update.SetProperty(
-                            row => row.WindowTicks,
-                            row => row.WindowTicks
-                        ),
-                    cancellationToken
-                );
-            if (claimed == 0)
+            if (await ClaimAsync(hash, cancellationToken) == 1)
             {
-                continue;
+                locked.Add((key, hash));
             }
-            List<long> events =
-            [
-                .. Parse(
-                    await context
-                        .Set<ActionLimitRecord>()
-                        .AsNoTracking()
-                        .Where(row => row.KeyHash == hash)
-                        .Select(row => row.Events)
-                        .SingleAsync(cancellationToken)
-                ),
-            ];
+        }
+        if (locked.Count == 0)
+        {
+            return;
+        }
+        Dictionary<string, string> stored = await ReadAsync(
+            [.. locked.Select(item => item.Hash)],
+            cancellationToken
+        );
+        var writes = new List<(string, string, long)>(locked.Count);
+        foreach ((ActionLimitKey key, string hash) in locked)
+        {
+            List<long> events = [.. Parse(stored[hash])];
             if (!events.Remove(ticks))
             {
                 continue;
@@ -230,56 +224,174 @@ public sealed class EfActionLimiter<TContext>(
             );
             long expires =
                 events.Count == 0 ? ticks : events.Max() + key.Window.Ticks;
-            await context
-                .Set<ActionLimitRecord>()
-                .Where(row => row.KeyHash == hash)
-                .ExecuteUpdateAsync(
-                    update =>
-                        update
-                            .SetProperty(row => row.Events, value)
-                            .SetProperty(row => row.ExpiresUtcTicks, expires),
-                    cancellationToken
-                );
+            writes.Add((hash, value, expires));
         }
+        await WriteAsync(writes, cancellationToken);
     }
 
-    private async Task<string> LockAsync(
+    // Every row locked one by one in digest order, then read in one query;
+    // a row this call inserted holds no events and is not read.
+    private async Task<Dictionary<string, string>> LockAsync(
+        IDbContextTransaction transaction,
+        (ActionLimitKey Key, string Hash)[] ordered,
+        CancellationToken cancellationToken
+    )
+    {
+        var inserted = new Dictionary<string, string>(StringComparer.Ordinal);
+        List<string> existing = [];
+        foreach ((ActionLimitKey key, string hash) in ordered)
+        {
+            if (await LockAsync(transaction, key, hash, cancellationToken))
+            {
+                existing.Add(hash);
+            }
+            else
+            {
+                inserted[hash] = "";
+            }
+        }
+        if (existing.Count == 0)
+        {
+            return inserted;
+        }
+        Dictionary<string, string> stored = await ReadAsync(
+            existing,
+            cancellationToken
+        );
+        foreach ((string hash, string events) in inserted)
+        {
+            stored[hash] = events;
+        }
+        return stored;
+    }
+
+    // True when an existing row is locked, false when this call inserted
+    // it: the insert holds the row until the transaction ends. A concurrent
+    // insert or a purge between the steps costs one more attempt.
+    private async Task<bool> LockAsync(
         IDbContextTransaction transaction,
         ActionLimitKey key,
         string hash,
         CancellationToken cancellationToken
     )
     {
-        // Lock, or insert and lock again. A concurrent insert or a purge between
-        // the steps costs one more attempt.
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            int claimed = await context
-                .Set<ActionLimitRecord>()
-                .Where(row => row.KeyHash == hash)
-                .ExecuteUpdateAsync(
-                    update =>
-                        update.SetProperty(
-                            row => row.WindowTicks,
-                            row => row.WindowTicks
-                        ),
-                    cancellationToken
-                );
-            if (claimed == 1)
+            if (await ClaimAsync(hash, cancellationToken) == 1)
             {
-                return await context
-                    .Set<ActionLimitRecord>()
-                    .AsNoTracking()
-                    .Where(row => row.KeyHash == hash)
-                    .Select(row => row.Events)
-                    .SingleAsync(cancellationToken);
+                return true;
             }
-            await InsertAsync(transaction, key, hash, cancellationToken);
+            if (await InsertAsync(transaction, key, hash, cancellationToken))
+            {
+                return false;
+            }
         }
         throw new InvalidOperationException("Action limit row is unavailable.");
     }
 
-    private async Task InsertAsync(
+    private Task<int> ClaimAsync(
+        string hash,
+        CancellationToken cancellationToken
+    ) =>
+        context
+            .Set<ActionLimitRecord>()
+            .Where(row => row.KeyHash == hash)
+            .ExecuteUpdateAsync(
+                update =>
+                    update.SetProperty(
+                        row => row.WindowTicks,
+                        row => row.WindowTicks
+                    ),
+                cancellationToken
+            );
+
+    // The rows are locked, so they are all there.
+    private async Task<Dictionary<string, string>> ReadAsync(
+        List<string> hashes,
+        CancellationToken cancellationToken
+    )
+    {
+        Dictionary<string, string> stored = await context
+            .Set<ActionLimitRecord>()
+            .AsNoTracking()
+            .Where(row => hashes.Contains(row.KeyHash))
+            .Select(row => new { row.KeyHash, row.Events })
+            .ToDictionaryAsync(
+                row => row.KeyHash,
+                row => row.Events,
+                StringComparer.Ordinal,
+                cancellationToken
+            );
+        return stored.Count == hashes.Count
+            ? stored
+            : throw new InvalidOperationException(
+                "Action limit row is unavailable."
+            );
+    }
+
+    // One SaveChanges for every row, one batch where the provider batches.
+    // The rows are already locked, so the statement order takes no new lock.
+    // A row the caller's context tracks is written by its own statement.
+    private async Task WriteAsync(
+        List<(string Hash, string Events, long Expires)> writes,
+        CancellationToken cancellationToken
+    )
+    {
+        if (writes.Count == 0)
+        {
+            return;
+        }
+        if (context.ChangeTracker.Entries<ActionLimitRecord>().Any())
+        {
+            foreach ((string hash, string value, long expires) in writes)
+            {
+                await context
+                    .Set<ActionLimitRecord>()
+                    .Where(row => row.KeyHash == hash)
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update
+                                .SetProperty(row => row.Events, value)
+                                .SetProperty(
+                                    row => row.ExpiresUtcTicks,
+                                    expires
+                                ),
+                        cancellationToken
+                    );
+            }
+            return;
+        }
+        List<ActionLimitRecord> rows = [];
+        bool automatic = context.Database.AutoSavepointsEnabled;
+        context.Database.AutoSavepointsEnabled = false;
+        try
+        {
+            foreach ((string hash, string value, long expires) in writes)
+            {
+                var row = new ActionLimitRecord
+                {
+                    KeyHash = hash,
+                    Events = value,
+                    ExpiresUtcTicks = expires,
+                };
+                rows.Add(row);
+                EntityEntry<ActionLimitRecord> entry = context.Attach(row);
+                entry.Property(item => item.Events).IsModified = true;
+                entry.Property(item => item.ExpiresUtcTicks).IsModified = true;
+            }
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        finally
+        {
+            context.Database.AutoSavepointsEnabled = automatic;
+            foreach (ActionLimitRecord row in rows)
+            {
+                context.Entry(row).State = EntityState.Detached;
+            }
+        }
+    }
+
+    private async Task<bool> InsertAsync(
         IDbContextTransaction transaction,
         ActionLimitKey key,
         string hash,
@@ -302,6 +414,7 @@ public sealed class EfActionLimiter<TContext>(
         try
         {
             await context.SaveChangesAsync(cancellationToken);
+            return true;
         }
         catch (DbUpdateException inserted)
         {
@@ -319,6 +432,7 @@ public sealed class EfActionLimiter<TContext>(
             {
                 ExceptionDispatchInfo.Throw(inserted);
             }
+            return false;
         }
         finally
         {

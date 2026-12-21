@@ -341,13 +341,85 @@ public sealed class ActionLimiterTests
 
         string[] second = [.. recorder.Statements];
 
-        // The first call misses each row, inserts it and locks it again, so
-        // every key's locks finish before the next key's start.
-        Assert.Equal(8, first.Length);
+        // The first call misses each row and inserts it, which holds it, so
+        // every key's lock finishes before the next key's starts.
+        Assert.Equal(4, first.Length);
         Assert.Equal(first.Order(StringComparer.Ordinal), first);
         Assert.Equal(4, second.Length);
         Assert.Equal(second.Order(StringComparer.Ordinal), second);
         Assert.Equal(first.Distinct(), second);
+    }
+
+    [Fact]
+    public async Task LockedRowsAreReadInOneQueryAndWrittenInOneSave()
+    {
+        var commands = new CommandRecorder();
+        var savepoints = new SavepointRecorder();
+        await using var f = new PrimitivesFixture(false, commands, savepoints);
+        await f.InitializeAsync();
+        ActionLimitKey[] keys =
+        [
+            new("a", "p1", TimeSpan.FromHours(1), 10),
+            new("b", "p2", TimeSpan.FromHours(1), 10),
+        ];
+
+        // A first acquisition inserts both rows, each under the limiter's
+        // own savepoint, and reads nothing back.
+        Assert.True((await AcquireAsync(f, Start, keys)).IsSuccess);
+        Assert.Equal(0, commands.Selects);
+        Assert.Equal(2, savepoints.Created);
+        Assert.Equal(0, savepoints.Released);
+        commands.Clear();
+        savepoints.Clear();
+
+        Assert.True(
+            (await AcquireAsync(f, Start.AddMinutes(1), keys)).IsSuccess
+        );
+        Assert.Equal(1, commands.Selects);
+        Assert.Equal(0, savepoints.Created);
+        commands.Clear();
+
+        await ReleaseAsync(f, Start.AddMinutes(1), keys);
+        Assert.Equal(1, commands.Selects);
+        Assert.Equal(0, savepoints.Created);
+        Assert.Equal(1, await CountAsync(f, keys[0], Start.AddMinutes(1)));
+        Assert.Equal(1, await CountAsync(f, keys[1], Start.AddMinutes(1)));
+    }
+
+    [Fact]
+    public async Task TheCallersContextIsLeftWithoutTrackedLimitRows()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        ActionLimitKey key = new("a", "p", TimeSpan.FromHours(1), 10);
+        await AcquireAsync(f, Start, key);
+        await using PrimitivesContext db = f.CreateDbContext();
+        // A row the caller already tracks is written by its own statement.
+        ActionLimitRecord tracked = await db.Set<ActionLimitRecord>()
+            .SingleAsync();
+        await using IDbContextTransaction transaction =
+            await db.Database.BeginTransactionAsync();
+        var limiter = new EfActionLimiter<PrimitivesContext>(db, Options);
+
+        Assert.True(
+            (
+                await limiter.TryAcquireAsync([key], Start.AddMinutes(1))
+            ).IsSuccess
+        );
+        await limiter.ReleaseAsync([key], Start.AddMinutes(1), default);
+        Assert.True(
+            (
+                await limiter.TryAcquireAsync(
+                    [key, new("b", "p", TimeSpan.FromHours(1), 10)],
+                    Start.AddMinutes(2)
+                )
+            ).IsSuccess
+        );
+        await transaction.CommitAsync();
+
+        Assert.False(db.ChangeTracker.HasChanges());
+        Assert.Same(tracked, Assert.Single(db.ChangeTracker.Entries()).Entity);
+        Assert.Equal(2, await CountAsync(f, key, Start.AddMinutes(2)));
     }
 
     [PostgresFact, Trait("Category", "Postgres")]
@@ -762,6 +834,88 @@ public sealed class ActionLimiterTests
             }
             return base.NonQueryExecutingAsync(
                 command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+    }
+
+    private sealed class CommandRecorder : DbCommandInterceptor
+    {
+        private int _selects;
+
+        public int Selects => _selects;
+
+        public void Clear() => _selects = 0;
+
+        public override ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            string text = command.CommandText.TrimStart();
+            if (
+                text.StartsWith("SELECT", StringComparison.Ordinal)
+                && text.Contains("action_limits", StringComparison.Ordinal)
+            )
+            {
+                Interlocked.Increment(ref _selects);
+            }
+            return base.ReaderExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+    }
+
+    private sealed class SavepointRecorder : DbTransactionInterceptor
+    {
+        private int _created;
+        private int _released;
+
+        public int Created => _created;
+
+        public int Released => _released;
+
+        public void Clear()
+        {
+            _created = 0;
+            _released = 0;
+        }
+
+        public override ValueTask<InterceptionResult> CreatingSavepointAsync(
+            DbTransaction transaction,
+            TransactionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Interlocked.Increment(ref _created);
+            return base.CreatingSavepointAsync(
+                transaction,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+
+        public override ValueTask<InterceptionResult> ReleasingSavepointAsync(
+            DbTransaction transaction,
+            TransactionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Interlocked.Increment(ref _released);
+            return base.ReleasingSavepointAsync(
+                transaction,
                 eventData,
                 result,
                 cancellationToken
