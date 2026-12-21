@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -931,26 +932,28 @@ internal sealed partial class WebhookWorker(
             runtime.Clock
         );
         await using DbContext context = await open(budget.Token);
-        var subscription = await context
-            .Set<WebhookSubscriptionRecord>()
-            .AsNoTracking()
-            .Where(item =>
-                item.Id == row.SubscriptionId && item.Scope == row.Scope
-            )
-            .Select(item => new
+        // One read for the subscription and the message, whose payload is
+        // read once; the secrets stay a query of their own, or the payload
+        // would repeat for each of them.
+        var loaded = await (
+            from subscription in context
+                .Set<WebhookSubscriptionRecord>()
+                .AsNoTracking()
+            where
+                subscription.Id == row.SubscriptionId
+                && subscription.Scope == row.Scope
+            from message in context.Set<WebhookMessageRecord>().AsNoTracking()
+            where message.Id == row.MessageId && message.Scope == row.Scope
+            select new
             {
-                item.State,
-                item.Url,
-                item.UrlChangedUtcTicks,
-            })
-            .FirstOrDefaultAsync(budget.Token);
-        var message = await context
-            .Set<WebhookMessageRecord>()
-            .AsNoTracking()
-            .Where(item => item.Id == row.MessageId && item.Scope == row.Scope)
-            .Select(item => new { item.CreatedUtcTicks, item.Sealed })
-            .FirstOrDefaultAsync(budget.Token);
-        if (subscription is null || message is null)
+                subscription.State,
+                subscription.Url,
+                subscription.UrlChangedUtcTicks,
+                message.CreatedUtcTicks,
+                message.Sealed,
+            }
+        ).FirstOrDefaultAsync(budget.Token);
+        if (loaded is null)
         {
             return null;
         }
@@ -968,11 +971,11 @@ internal sealed partial class WebhookWorker(
             .Take(WebhookKeys.MaximumSecrets)
             .ToArrayAsync(budget.Token);
         return new Loaded(
-            subscription.State,
-            new Uri(subscription.Url),
-            subscription.UrlChangedUtcTicks,
-            message.CreatedUtcTicks,
-            message.Sealed,
+            loaded.State,
+            new Uri(loaded.Url),
+            loaded.UrlChangedUtcTicks,
+            loaded.CreatedUtcTicks,
+            loaded.Sealed,
             secrets
         );
     }
@@ -1277,7 +1280,8 @@ internal sealed partial class WebhookWorker(
                             .SetProperty(
                                 item => item.GoneLastUtcTicks,
                                 (long?)now
-                            ),
+                            )
+                            .SetPause(retryDue),
                     cancellationToken
                 );
         }
@@ -1303,29 +1307,15 @@ internal sealed partial class WebhookWorker(
                             .SetProperty(
                                 item => item.GoneLastUtcTicks,
                                 (long?)null
-                            ),
+                            )
+                            .SetPause(retryDue),
                     cancellationToken
                 );
         }
-        if (retryDue is not { } due)
+        if (retryDue is null)
         {
             return;
         }
-        await set.Where(item =>
-                item.Id == id
-                && (
-                    item.PausedUntilUtcTicks == null
-                    || item.PausedUntilUtcTicks < due
-                )
-            )
-            .ExecuteUpdateAsync(
-                update =>
-                    update.SetProperty(
-                        item => item.PausedUntilUtcTicks,
-                        (long?)due
-                    ),
-                cancellationToken
-            );
         long? paused = await set.AsNoTracking()
             .Where(item => item.Id == id)
             .Select(item => item.PausedUntilUtcTicks)
@@ -1397,5 +1387,29 @@ internal sealed partial class WebhookWorker(
     )
     {
         public override string ToString() => "[loaded webhook delivery]";
+    }
+}
+
+internal static class WebhookUpdates
+{
+    // Raises the pause of the subscription to due in the same statement,
+    // never lowering a longer one; nothing changes without a due time.
+    public static UpdateSettersBuilder<WebhookSubscriptionRecord> SetPause(
+        this UpdateSettersBuilder<WebhookSubscriptionRecord> update,
+        long? due
+    )
+    {
+        if (due is { } pause)
+        {
+            update.SetProperty(
+                item => item.PausedUntilUtcTicks,
+                item =>
+                    item.PausedUntilUtcTicks == null
+                    || item.PausedUntilUtcTicks < pause
+                        ? (long?)pause
+                        : item.PausedUntilUtcTicks
+            );
+        }
+        return update;
     }
 }

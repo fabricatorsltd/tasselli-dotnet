@@ -29,6 +29,39 @@ public sealed class WebhookRoundTripTests
         Assert.Equal(0, savepoints.Created);
     }
 
+    [Theory]
+    [InlineData(200, 3, 3)]
+    [InlineData(500, 4, 4)]
+    public async Task ASendReadsTheSubscriptionAndMessageOnceAndPausesInTheFailureMark(
+        int status,
+        int reads,
+        int writes
+    )
+    {
+        var commands = new CommandCounter();
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(interceptors: [commands]);
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(status);
+        Guid subscription = await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+        await fixture.Worker().FanOutAsync(default);
+        WebhookDeliveryRecord claimed = Assert.Single(
+            await fixture.Worker().ClaimAsync(default)
+        );
+
+        commands.Reset();
+        await fixture.Worker().ProcessAsync(claimed);
+
+        // Reads: the subscription with its message, the secrets, the attempt
+        // row's insert and, after a failure, the pause. Writes: the renewal,
+        // the subscription's marks and the delivery's.
+        Assert.Equal((reads, writes), (commands.Reads, commands.Writes));
+        WebhookSubscriptionRecord record = await fixture.SubscriptionAsync(
+            subscription
+        );
+        Assert.Equal(status == 200, record.PausedUntilUtcTicks is null);
+    }
+
     [Fact]
     public async Task AClaimStopsReadingScopesOnceEnoughHaveRows()
     {
