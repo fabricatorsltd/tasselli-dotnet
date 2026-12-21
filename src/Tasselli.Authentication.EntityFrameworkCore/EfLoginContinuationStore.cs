@@ -327,7 +327,11 @@ public sealed class EfLoginContinuationStore<TContext>(
                 await InsertAsync(continuation, key, cancellationToken);
                 return;
             }
-            catch (DbUpdateException) { }
+            catch (DbUpdateException)
+            {
+                // The foreign key turns an erased account into this. A
+                // duplicate id fails again on the checked insert below.
+            }
         }
         // The row needs its account row; OIDC-only and email-link-only hosts
         // may have none yet. A competing insert makes the commit return
