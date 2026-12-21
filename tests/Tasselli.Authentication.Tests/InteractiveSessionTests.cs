@@ -153,13 +153,56 @@ public sealed class InteractiveSessionTests
         await f.Sessions.LogoutAsync(next.RefreshToken, client);
     }
 
-    // A prune deletes the session after the logout read its token: before the
-    // store reads the row, or between that read and the update.
+    [Fact]
+    public async Task APruneKeepsASessionExtendedSinceItsRead()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant extended = await f.LoginAsync();
+        SessionGrant expired = await f.LoginAsync();
+        DateTimeOffset now = extended.Session.AbsoluteExpiresAt;
+        long later = now.AddDays(1).UtcTicks;
+        f.Base.Commands.Before = text =>
+        {
+            if (!text.Contains("DELETE FROM \"interactive_sessions\""))
+            {
+                return;
+            }
+            f.Base.Commands.Before = null;
+            using StrongAuthenticationTests.AuthenticationContext db =
+                f.Base.Factory.CreateDbContext();
+            db.Set<InteractiveSessionRecord>()
+                .Where(row => row.Id == extended.Session.Id)
+                .ExecuteUpdate(update =>
+                    update
+                        .SetProperty(row => row.AbsoluteExpiresUtcTicks, later)
+                        .SetProperty(row => row.RefreshExpiresUtcTicks, later)
+                );
+        };
+
+        await f.Base.Store.PruneSessionsAsync(now, 1000, default);
+
+        Assert.Null(f.Base.Commands.Before);
+        await using StrongAuthenticationTests.AuthenticationContext left =
+            f.Base.Factory.CreateDbContext();
+        InteractiveSessionRecord kept = Assert.Single(
+            await left.Set<InteractiveSessionRecord>().ToArrayAsync()
+        );
+        Assert.Equal(extended.Session.Id, kept.Id);
+        Assert.NotEqual(expired.Session.Id, kept.Id);
+    }
+
+    // A prune deletes the session, or another request revokes it, after the
+    // logout read its token: before the store reads the row, or between that
+    // read and the update.
     [Theory]
-    [InlineData("authentication_accounts")]
-    [InlineData("interactive_sessions")]
-    public async Task ALogoutOfASessionPrunedMeanwhileSucceedsWithoutAnAudit(
-        string before
+    [InlineData("authentication_accounts", false)]
+    [InlineData("interactive_sessions", false)]
+    [InlineData("authentication_accounts", true)]
+    [InlineData("interactive_sessions", true)]
+    public async Task ALogoutOfASessionEndedMeanwhileSucceedsWithoutAnAudit(
+        string before,
+        bool revoked
     )
     {
         await using var f = new SessionFixture();
@@ -167,6 +210,7 @@ public sealed class InteractiveSessionTests
         SessionGrant gone = await f.LoginAsync();
         SessionGrant other = await f.LoginAsync();
 
+        f.Base.Commands.PruneRevokes = revoked;
         f.Base.Commands.Prune = (before, gone.Session.Id);
         await f.Sessions.LogoutAsync(gone.RefreshToken, f.Client(gone));
 

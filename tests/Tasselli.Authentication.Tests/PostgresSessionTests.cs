@@ -312,6 +312,14 @@ public sealed class PostgresSessionTests
         PruneRaceAsync(postgres: false);
 
     [PostgresFact, Trait("Category", "Postgres")]
+    public Task ConcurrentLogoutsOfOneSessionAllSucceed() =>
+        SameSessionLogoutsAsync(postgres: true);
+
+    [Fact]
+    public Task ConcurrentLogoutsOfOneSessionAllSucceedOnSqlite() =>
+        SameSessionLogoutsAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
     public Task LogoutsRacingThePruneOfTheirSessionsSucceed() =>
         PrunedLogoutsAsync(postgres: true);
 
@@ -431,6 +439,36 @@ public sealed class PostgresSessionTests
                 InteractiveSessionService.NewRequestId(),
                 f.Client(grant)
             );
+    }
+
+    private static async Task SameSessionLogoutsAsync(bool postgres)
+    {
+        await using var f = new SessionFixture(postgres);
+        await f.InitializeAsync();
+        SessionGrant grant = await f.LoginAsync();
+
+        await Task.WhenAll(
+            Enumerable
+                .Range(0, 6)
+                .Select(_ =>
+                    Task.Run(() =>
+                        f.Sessions.LogoutAsync(
+                            grant.RefreshToken,
+                            f.Client(grant)
+                        )
+                    )
+                )
+        );
+
+        await using StrongAuthenticationTests.AuthenticationContext db =
+            f.Base.Factory.CreateDbContext();
+        Assert.Equal(
+            1,
+            await db.Set<AuthenticationAuditRecord>()
+                .CountAsync(row =>
+                    row.EventCode == "Authentication.SessionRevoked"
+                )
+        );
     }
 
     // The prune's clock is past the end of every session, the logouts' is

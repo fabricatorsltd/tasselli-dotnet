@@ -520,21 +520,9 @@ public sealed partial class InteractiveSessionService(
         );
         if (state is not null)
         {
-            await store.RevokeSessionAsync(
+            await EndOwnAsync(
                 state,
-                state.Id,
-                clock.GetUtcNow(),
-                false,
-                cancellationToken
-            );
-            await PublishAsync(
-                state.Authentication.Subject,
-                state.Id,
-                SessionEndReasons.Logout
-            );
-            await EmitAsync(
-                SecurityEventKind.ImpersonationEnded,
-                state,
+                SessionEndReasons.Logout,
                 cancellationToken
             );
         }
@@ -578,21 +566,9 @@ public sealed partial class InteractiveSessionService(
                     ImpersonationActions.SessionRevocation
                 );
             }
-            await store.RevokeSessionAsync(
+            await EndOwnAsync(
                 identity.Session,
-                identity.Session.Id,
-                clock.GetUtcNow(),
-                false,
-                cancellationToken
-            );
-            await PublishAsync(
-                identity.Session.Authentication.Subject,
-                identity.Session.Id,
-                SessionEndReasons.Revoked
-            );
-            await EmitAsync(
-                SecurityEventKind.ImpersonationEnded,
-                identity.Session,
+                SessionEndReasons.Revoked,
                 cancellationToken
             );
             return;
@@ -1662,20 +1638,36 @@ public sealed partial class InteractiveSessionService(
     // Revokes an impersonation session (ImpersonationEnded rows) and rejects.
     private async Task EndAsync(SessionState state, CancellationToken token)
     {
-        await store.RevokeSessionAsync(
-            state,
-            state.Id,
-            clock.GetUtcNow(),
-            false,
-            token
-        );
-        await PublishAsync(
-            state.Authentication.Subject,
-            state.Id,
-            SessionEndReasons.Impersonation
-        );
-        await EmitAsync(SecurityEventKind.ImpersonationEnded, state, token);
+        await EndOwnAsync(state, SessionEndReasons.Impersonation, token);
         throw Invalid();
+    }
+
+    // Ends a session by itself. The EF store tells whether it ended an
+    // impersonation, so one that had ended already (another request, a prune)
+    // is not reported twice; any other store is taken to have ended it.
+    private async Task EndOwnAsync(
+        SessionState state,
+        string reason,
+        CancellationToken cancellationToken
+    )
+    {
+        IReadOnlyList<EndedImpersonation> ended =
+            await store.RevokeSessionReportingAsync(
+                state,
+                state.Id,
+                clock.GetUtcNow(),
+                false,
+                cancellationToken
+            );
+        await PublishAsync(state.Authentication.Subject, state.Id, reason);
+        if (store is not ISessionShortcuts || ended.Count > 0)
+        {
+            await EmitAsync(
+                SecurityEventKind.ImpersonationEnded,
+                state,
+                cancellationToken
+            );
+        }
     }
 
     // At refresh the product decides again; no authorizer or a null grant

@@ -933,7 +933,15 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         {
             deleted += await context
                 .Set<InteractiveSessionRecord>()
-                .Where(value => families.Contains(value.Id))
+                // The expiry again: a refresh may have extended a session
+                // since the read.
+                .Where(value =>
+                    families.Contains(value.Id)
+                    && (
+                        value.AbsoluteExpiresUtcTicks <= now.UtcTicks
+                        || value.RefreshExpiresUtcTicks <= now.UtcTicks
+                    )
+                )
                 .ExecuteDeleteAsync(cancellationToken);
         }
         if (
@@ -2026,10 +2034,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         value => value.Id == initiator.Id,
                         cancellationToken
                     );
-                if (actor is null)
+                if (actor is null || own && Ended(actor, account, now))
                 {
-                    // Pruned since the caller read it. A session ending itself
-                    // has ended; it can no longer end another.
+                    // Pruned or ended since the caller read it. A session
+                    // ending itself has nothing left to end; it can no longer
+                    // end another.
                     return own ? [] : throw InvalidSession();
                 }
                 RequireSession(
@@ -2328,20 +2337,28 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         if (
             session.AccountKey
                 != AuthenticationRules.SubjectKey(account.Subject)
-            || session.SecurityVersion != account.SecurityVersion
-            || session.SessionVersion != account.SessionVersion
             || session.ApplicationId != applicationId
             || session.Profile != (int)profile
             || session.ClientId != clientId
-            || session.RevokedUtcTicks is not null
             || session.CreatedUtcTicks > now.UtcTicks
-            || session.AbsoluteExpiresUtcTicks <= now.UtcTicks
-            || session.RefreshExpiresUtcTicks <= now.UtcTicks
+            || Ended(session, account, now)
         )
         {
             throw InvalidSession();
         }
     }
+
+    // Revoked, expired or left behind by a version bump of its account.
+    private static bool Ended(
+        InteractiveSessionRecord session,
+        AuthenticationAccount account,
+        DateTimeOffset now
+    ) =>
+        session.SecurityVersion != account.SecurityVersion
+        || session.SessionVersion != account.SessionVersion
+        || session.RevokedUtcTicks is not null
+        || session.AbsoluteExpiresUtcTicks <= now.UtcTicks
+        || session.RefreshExpiresUtcTicks <= now.UtcTicks;
 
     private static void RequireBinding(
         InteractiveSessionRecord session,

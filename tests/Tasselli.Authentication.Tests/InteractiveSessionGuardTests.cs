@@ -1095,6 +1095,33 @@ public sealed partial class ImpersonationTests
         Assert.Single(sink.Of(SecurityEventKind.ImpersonationEnded));
     }
 
+    // Another request or a prune ended it first: that end has its own report.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnImpersonationEndedMeanwhileIsNotReportedByItsLogout(
+        bool revoked
+    )
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        var sink = new SecurityEventSink();
+        InteractiveSessionService sessions = GuardService(
+            f,
+            f.Base.Store,
+            new AnyPrincipals(f.Principals.Policy),
+            sink: sink
+        );
+        SessionGrant started = await StartedAsync(f);
+        f.Base.Commands.PruneRevokes = revoked;
+        f.Base.Commands.Prune = ("authentication_accounts", started.Session.Id);
+
+        await sessions.LogoutAsync(started.RefreshToken, f.Client(started));
+
+        Assert.Null(f.Base.Commands.Prune);
+        Assert.Empty(sink.Of(SecurityEventKind.ImpersonationEnded));
+    }
+
     [Fact]
     public async Task ARefreshAStoreDidNotCapEndsTheImpersonation()
     {

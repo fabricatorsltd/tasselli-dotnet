@@ -41,9 +41,12 @@
   refusal in a source passed to `SealAsync` or `CheckpointAsync` no longer holds
   back the same chain id of another database. Such a chain is verified again on
   every call.
-- A logout whose session was pruned meanwhile succeeds and clears the browser
-  cookies instead of answering 500. A session pruned meanwhile that tries to end
-  another is refused with `Authentication.InvalidSession`.
+- A logout whose session was pruned or ended by another request meanwhile
+  succeeds and clears the browser cookies instead of answering 500 or 401, and
+  it does not report the end of an impersonation a second time. A session that
+  ended meanwhile and tries to end another is refused with
+  `Authentication.InvalidSession`. `PruneSessionsAsync` checks the expiry again
+  when it deletes, so it keeps a session a refresh has just extended.
 - An authenticated request with the default principal source and the EF stores
   sends one Tasselli query instead of two: the session query also reads the
   factor summary of the account. Every request still reads the store, so a

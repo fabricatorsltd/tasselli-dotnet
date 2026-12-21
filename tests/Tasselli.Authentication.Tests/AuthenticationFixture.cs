@@ -300,6 +300,9 @@ internal sealed class StoreCommands : DbCommandInterceptor
     // the table, a SaveChanges one included; null once it did.
     public (string Table, Guid Session)? Prune { get; set; }
 
+    // Revokes the session there instead, as another request does.
+    public bool PruneRevokes { get; set; }
+
     public void Clear() => _texts.Clear();
 
     public override string ToString() => string.Join("\n---\n", _texts);
@@ -360,6 +363,11 @@ internal sealed class StoreCommands : DbCommandInterceptor
         delete.Transaction = command.Transaction;
         delete.CommandText =
             "DELETE FROM \"interactive_sessions\" WHERE \"Id\" = @id";
+        if (PruneRevokes)
+        {
+            delete.CommandText =
+                "UPDATE \"interactive_sessions\" SET \"RevokedUtcTicks\" = 1 WHERE \"Id\" = @id";
+        }
         DbParameter id = delete.CreateParameter();
         id.ParameterName = "@id";
         id.Value = prune.Session;
